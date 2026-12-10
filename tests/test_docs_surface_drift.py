@@ -153,7 +153,8 @@ check("6b no action appears twice in the README action table",
 # The actual-dispatch comparison below must instead fail 7a naming `probe`.
 def _mutated_door(extra_key: str):
     tmp = Path(tempfile.mkdtemp(prefix=".tmp-door-mut-"))
-    for f in ("__init__.py", "wfcommon.py", "orphan_watch.py", "wfstart.py"):
+    for f in ("__init__.py", "wfcommon.py", "orphan_watch.py", "wfstart.py",
+              "notice_spool.py"):  # est-i9bn0 H: __init__.py binds it at import
         (tmp / f).write_bytes((root / f).read_bytes())
     p = tmp / "__init__.py"
     src = p.read_text(encoding="utf-8")

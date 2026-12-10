@@ -38,7 +38,14 @@ by the amends revision:
 Together, the amends row, the named efp movement, and the
 `graph.amended` / `graph.reloaded` event pair in `events.jsonl` ARE the proof:
 `to_efp` equals the efp recomputed from `graph.json`, so "the amendment was
-applied" is checkable from the journal, not remembered.
+applied" is checkable from the journal, not remembered. The `graph.reloaded`
+row carries `sha` — the sha256[:16] of the graph.json bytes the reload actually
+read — and `amend` — the content of the `restart.request` it consumed, i.e. the
+applying amend's own revision `<seq>:<sha16>` written there by the door — so the
+applied-amend reply's OBSERVED claim is matched to THIS amend's request and the
+bytes actually loaded: a row naming only the sha could be an older cycle's reload
+of identical bytes, and a reload-shaped line at the right file offset names
+nothing at all.
 
 Laws that keep the evidence honest:
 

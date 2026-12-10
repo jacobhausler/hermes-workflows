@@ -60,7 +60,8 @@ class BudgetShapeWarning(unittest.TestCase):
     def assert_ok(self, result):
         self.assertIs(result.get("ok"), True, result)
         self.assertEqual(result["errors"], [])
-        self.assertIn("lane", result["resolved_routes"])
+        self.assertIn("lane", {nid for row in result["resolved_routes"]
+                               for nid in (row.get("nodes") or [])})
 
     def test_below_equal_above_each_p95(self):
         for shape, preset in self.door._common.SHAPE_PRESETS.items():

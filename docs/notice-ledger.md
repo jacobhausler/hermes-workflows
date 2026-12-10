@@ -46,8 +46,9 @@ notify() call under the same tid (`wake_attempts` on the row counts the
 attempts; `WF_WAKE_NATIVE_ATTEMPTS`, default 3), and the terminal wake gets
 an exit-cadence re-notify grace (`WF_WAKE_TERMINAL_DELAYS`) — a last event
 has no next event to piggyback. A named admission refusal rides its code
-(`session_busy`, `runtime_coordination_required`); only an un-named exception
-keeps `transport_error`. The watchdog's reap-wake dedupe follows the same
+(`session_busy`, `runtime_coordination_required`, `session_locked`); only an
+un-named exception keeps `transport_error`. The watchdog's reap-wake dedupe
+follows the same
 settle law: a `delivered:false` row does not dedupe a re-drive.
 
 `StateIdentityLedger` — `notices/state_seen.json`:
@@ -67,8 +68,10 @@ The cascade LEAD is noticed IMMEDIATELY when its commit is observed (the 610
 actionable-transition law: a committed failure wakes the owner while
 independent siblings still run) and opens the record marked notified; a
 delivery miss REOPENS it, and the next drain point (scheduler pass,
-terminal flush, runner boot — the same boundary law as the trailing
-re-checks) re-notifies it once, naming the root AND the members folded so far
+terminal flush — including the last-boundary drain every failed-close verdict
+runs before returning: aborted, blocked-by-failed, dead end, effect receipt,
+graph stuck — and any other runner exit that shares that code path; runner
+boot) re-notifies it once, naming the root AND the members folded so far
 (`cascade_root`, `cascade_members`, `cascade_member_ids` pointer fields).
 Folded members never fire their own notice: one audit row names the root.
 Fold order: a causal `after`-ancestor with a committed failed record wins over
@@ -76,18 +79,89 @@ the same-error-class window (CASCADE_COALESCE_S = 120 s, the measured fan:
 9 notices over 74 s). Redrives of an already-accounted commit are silent.
 
 `NoticeDropRow` / drop store — `notice_drop.json`:
-`{"rows": [{"event": ..., "class": ..., "at": ..., "tid": ...}, ...]}` (last
-200). One row per delivery miss. `class` is the typed wake-row `error_class`
-closed set: `missing_endpoint | http_status | redirect | timeout | transport |
-native_retry | native_<outcome> | notify_prep` (`_wake_deliver` classes every
-miss; `_notice_class_of_error` derives the class for any pre-typing row).
-Every miss ALSO writes an `events.jsonl` row named `notice.drop` (subject
-under `notice_event` — never `event=`, which `log()` would spread over the
-row's own event name into a lifecycle duplicate) and a field-loud
-stdout line `WORKFLOW_NOTICE_DROP <run> <event> <class>`, and the finalize
-line carries the LAST recorded class next to the verdict:
-`WORKFLOW_DONE <run> notice_drop=<class>` (E11: a run that could not tell its
-owner never looks silently done from outside).
+`{"rows": [{"event": ..., "class": ..., "at": ..., "tid": ..., "outcome": ...,
+"retry_handle": ...?}, ...]}` (last 200). One row per delivery miss. `class`
+is the typed wake-row `error_class` closed set: `missing_endpoint | http_status
+| redirect | timeout | transport | native_retry | native_<outcome> |
+notify_prep` (`_wake_deliver` classes every miss; `_notice_class_of_error`
+derives the class for any pre-typing row).
+Est-sy342.22 names a miss by the retry obligation actually held over it, not
+by the transport verdict (`retryable` is not `scheduled`): a `delivered:false`
+miss whose instance a re-drive machinery holds — a remaining terminal exit
+ladder rung, an open cascade record, or a trailing re-check armed on the
+coalescer marker FOR THIS EXACT WAKE KEY (est-sy342.45: the marker is one slot
+per event carrying the latest suppressed key, so a re-check armed by a sibling
+wave under another key re-drives THAT instance and promises nothing to this
+miss; finalize's own last-boundary drains excepted) — names
+itself `notice.deferred` and carries the `retry_handle` (the instance id the
+wake row rides, same value as the Idempotency-Key); the marker row's
+`outcome` is `deferred` until the instance resolves — `delivered` when a
+re-drive lands, `dropped` when the last attempt dies, and never later than
+the runner itself: a deferral is armed by a FUTURE pass, so a runner return
+that schedules no further pass settles every open deferral at that same
+last-boundary drain (a `_recheck_or` reload re-pass keeps it armed instead). Any other undelivered
+miss (nowhere-ever at the row, or a try-later with no re-drive armed — e.g.
+the once-per-wave straggler send) is `notice.drop` with `outcome:"dropped"`,
+exactly the loss reporting v2.3.1 gave. A reported drop is a report AT WRITE
+TIME, not a seal (est-sy342.48): a boundary drain marks its miss `dropped` on a
+`delivered:false` wake row, which the dedupe law leaves re-drivable, so a
+cross-restart re-drive can land on that same id — and when it does, every row
+under the id resolves to `delivered`. A delivery already ON DISK outranks the
+report the same way: the ledger read that feeds the settled-id dedupe settles
+marker rows against the EXPLICIT `delivered:true` rows it already carries (a
+pre-upgrade runner, or a runner killed between the append and the settle, left
+the settle leg unrung), so a replay of a delivered instance costs zero POSTs
+and no verdict line carries a stale `notice_drop=` for an instance the tally
+counts delivered. A `delivered:null` (nowhere-ever) row flips nothing: its
+drop is the dead-ladder loss. `events.jsonl` keeps the append-time
+`notice.drop` as history. EVERY terminal exit — not only the ladder
+that ran out — settles the ids it carried: each gains a wake-ledger settle row
+(`delivered:null`, `error_class:"retry_exhausted"`, the id the last send carried —
+handed across
+the delivery-RESULT boundary: only an attempt whose send call returned a
+disposition rides, and a raise in preparation or inside the adapter settles
+nothing; never scanned back
+out of the ledger or recomputed: a dead
+append erases the attempted row and a scan would settle some older open row,
+while a recompute would stamp a generation an amend minted mid-send, so the
+amended generation still gets its own wake). One row per carried id, and the
+instance the exit itself settled is exempted BY IDENTITY (`carried["tid"]`), never
+by position: a mid-ladder amend whose `events.jsonl` read fails open recomputes the
+id BACKWARD, so the delivered generation need not ride last, and a slice would
+tombstone an accepted delivery — the read model reporting a wake that landed as a
+miss — while the superseded id stayed deferred. A `skipped` exit (the `[SILENT]`
+marker, a wake tier, the funnel) returned before that boundary: it attempted
+nothing, so it exempts nothing and every id the ladder carried closes. The settle
+is also the marker's
+last boundary for every deferral that ladder carried: any row still `deferred`
+under an id the send handed across the delivery-RESULT boundary — an earlier
+tid a mid-ladder amend recomputed included — flips to `dropped`
+with it (`_notice_abandon`); a deferral another arm holds (a cascade record, a
+trailing re-check) rides an id the ladder never carried, and the
+last-boundary drain owns its final re-drive. An id-less later miss can
+never name it to flip, and a deferral may not outlive the runner. That flip
+names itself like any other loss (`notice.drop` event, field-loud
+`WORKFLOW_NOTICE_DROP` stdout line, the flipped row's own fields; the naming
+is isolated per row and per channel — a faulted report line forfeits only its
+own line, never a later row's event). Every miss writes an
+`events.jsonl` row (`notice.deferred`/
+`notice.drop`; subject under `notice_event` — never `event=`, which `log()`
+would spread over the row's own event name into a lifecycle duplicate) and a
+field-loud stdout line `WORKFLOW_NOTICE_DROP`/`WORKFLOW_NOTICE_DEFERRED <run>
+<event> <class>`, and the runner's TERMINAL lifecycle line — finalize's, and
+every failed-close verdict that shares its last-boundary drain — carries the
+wake tally and the LAST UNRESOLVED loss class next to the verdict, computed
+AFTER that drain (open and resolved deferrals are skipped — a wake that
+deferred then landed is not a miss):
+`WORKFLOW_DONE <run> wake: 1/2 delivered notice_drop=<class>` and
+`WORKFLOW_FAILED <run> (root) wake: 0/2 delivered notice_drop=<class>`
+(E11: a run that could not tell its owner never looks silently done, or
+silently blocked, from outside). STOP PRECEDENCE (r807c): when the recheck
+before that drain consumed an accepted stop, `WORKFLOW_STOPPED` has already
+printed, the run did not end failed, and the failed-close line is not
+printed — the drain still settles every open deferral, but the last
+lifecycle line on stdout stays `WORKFLOW_STOPPED` (a stale failure line
+after the true verdict contradicts `runner_exit.json`).
 
 `NoticeRouteStamp` — `notice_route.json`:
 `{"reachable": <bool>, "error_class": <str|null>, "at": "<iso>"}` — written ONCE
@@ -128,9 +202,10 @@ precedent extended by the E13 owner ruling):
 * `gate_hold_dwell_s` — age since the hold marker's `since`
   (`gates/<id>.held.json`), else since the previous hold notice;
 * `gate_question` / `gate_options` / `gate_context` — the rendered question,
-  read AT THE NOTIFY POINT from the run's COMMITTED `graph.json` (never a
-  call-site string), clamped at GATE_HOLD_TEXT_CLAMP=2000 chars — the full
-  text always stays in `status`/`events.jsonl`.
+  options and context, read AT THE NOTIFY POINT from the run's COMMITTED
+  `graph.json` (never a call-site string); the two text fields are clamped at
+  GATE_HOLD_TEXT_CLAMP=2000 chars, the options list rides as authored — the
+  full text always stays in `status`/`events.jsonl`.
 
 The ledger row itself carries `gate` and `gate_fields` (the digests) so the
 diff verdict is durable and the re-fire adjudication never re-reads the wire.

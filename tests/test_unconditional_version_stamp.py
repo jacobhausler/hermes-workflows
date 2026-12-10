@@ -32,7 +32,13 @@ if os.environ.get("WF_TEST_BUILD") and not (BUILD / "fake").exists():
 ROOT = BUILD.parent
 sys.path.insert(0, str(ROOT))
 HOME = BUILD / "home_uvs"
-env = dict(os.environ, HERMES_HOME=str(HOME), FAKE_LOG=str(BUILD / "fake_uvs.log"))
+# est-iftr3 (#763 ask a): declare this fixture's runs ephemeral test children.
+# WF_TEST_SCRATCH=1 in the launch env makes the door COMMIT `ephemeral_test` to
+# run.json and the runner's wake seam suppress the whole owner-wake class with
+# reason `test_scratch` (est-xfcps) — hermetic fixture runs must never page live
+# seats, independent of the ambient WF_OWNER_SESSION fence.
+env = dict(os.environ, HERMES_HOME=str(HOME), FAKE_LOG=str(BUILD / "fake_uvs.log"),
+           WF_TEST_SCRATCH="1")
 FAKE = str(BUILD / "fake")
 
 fails = 0
@@ -45,6 +51,14 @@ shutil.rmtree(HOME, ignore_errors=True)
 HOME.mkdir(parents=True)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
 os.environ["HERMES_WF_HERMES_BIN"] = FAKE
+# est-orcj9.591 fixture hygiene (same leak and same cure as
+# test_plugin_asks_166_version_handshake.py): pin a blank owner so the armed
+# run's run.done never reaches a live chat.
+os.environ["WF_OWNER_SESSION"] = ""
+# est-iftr3: the door reads the scratch marker from ITS process env at launch
+# (act_run commits ephemeral_test) — the same opt-in the env dict carries to
+# the runner subprocess.
+os.environ["WF_TEST_SCRATCH"] = "1"
 
 spec = importlib.util.spec_from_file_location("uvs_door", ROOT / "__init__.py")
 door = importlib.util.module_from_spec(spec)

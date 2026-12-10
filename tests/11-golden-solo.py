@@ -128,10 +128,26 @@ def normalize(value, paths):
         if isinstance(value.get('graph_revision'), str):
             _rev = re.sub(r'(^\d+:)[0-9a-f]{16}$', r'\1<REV>', value['graph_revision'])
             value = dict(value, graph_revision=_rev)
+        if "all_results" in value and "items" in value:
+            # est-sy342.42 sanctioned delta: the fan aggregate no longer ships the
+            # `items` second copy — the stored copy is the certified all_results
+            # row; `items` is derived at read time by resolve_ref (only fan
+            # aggregates carry the all_results+items pair, so the drop is scoped
+            # to them). The frozen v1.0.15 baseline predates the dedup; the
+            # derivation and both read paths are proven by
+            # tests/test_fan_items_derived_42.py, not by the golden.
+            value = {k: v for k, v in value.items() if k != "items"}
         # P02 adds read-only telemetry; persisted files remain in the golden.
         # Behavior/unknown/accounting contracts live in test_execution_clocks_p02.
         if 'runner_live' in value and isinstance(value.get('nodes'), dict):
-            value = {k: v for k, v in value.items() if k != 'accounting'}
+            # est-sy342.20: the compact door slice folds the clock fields EVERY
+            # clocked node shares into ONE run-level 'clocks_template' (node-level
+            # 'clocks' are dropped two lines below either way). Sanctioned delta
+            # exactly like 'accounting': the frozen v1.0.15 baseline predates the
+            # fold, and the fold's shape, its losslessness and its no-fold cases are
+            # proven by tests/test_status_clock_fold_sy34220.py, not by the golden.
+            value = {k: v for k, v in value.items()
+                     if k not in ('accounting', 'clocks_template')}
             value['nodes'] = {nid: {k: v for k, v in row.items()
                                     if k not in ('clocks', 'item_counts')}
                               for nid, row in value['nodes'].items()}
@@ -164,6 +180,18 @@ def normalize(value, paths):
                                         # the UNMARKED-launch absence law (a plain run keeps the golden
                                         # key set) and the stamped-launch law are proven by
                                         # tests/test_wake_test_scratch_xfcps.py T7, not by the golden.
+                 'depth',               # est-sy342.110 (#447) sanctioned delta: the nesting level
+                                        # every run.json/status row now carries (run.json ALWAYS,
+                                        # status when stamped). The frozen v1.0.15 baseline predates
+                                        # the knob; presence, stamping law and the refusal class are
+                                        # proven by tests/test_nested_depth_knob_sy342110.py, not by
+                                        # the golden.
+                 'parent_run_id',       # est-sy342.110: the parent stamp beside it — honest absence
+                                        # for a top-level run, same sanctioned-delta law as 'depth'.
+                 'knobs',               # est-sy342.110: the status/doctor knob report; the suite pins
+                                        # WORKFLOW_MAX_DEPTH, so a baseline launched without the knob
+                                        # could never carry it — value is a harness choice, presence
+                                        # is a contract (test_nested_depth_knob_sy342110).
                  'session_id','ui_session_id'}}   # harness session stamp = owner provenance, volatile
     if isinstance(value, list):
         return [normalize(v, paths) for v in value]
@@ -226,6 +254,14 @@ def capture(root, after_save=None):
         # machine, carries the key; the key stays under comparison (not excluded).
         (td/'safe').mkdir()
         env['HERMES_WRITE_SAFE_ROOT'] = str(td/'safe')
+        # est-40zxg.22: the frozen v1.0.15 stream is a spacing-free stream. Default-on
+        # pool-wide spawn spacing emits door.spacing rows whose spacing_ms changes every
+        # run — an event row is not in normalize()'s volatile-key set, and refreezing a
+        # nondeterministic ms is out of the question — so the golden seat pins the knob
+        # to 0 and reproduces the v1.0.15 blind-pass seat verbatim. The spacing law,
+        # including the event's presence and shape, is pinned by
+        # tests/test_spawn_spacing_40zxg22.py, not by the golden.
+        env['WORKFLOW_SPAWN_SPACING_S'] = '0'
         for key in ('WF_RUNS_ROOT','FAKE_MODE','FAKE_API_CALLS','FAKE_LOG','FAKE_PROMPT_LOG','FAKE_ARGV_LOG'):
             env.pop(key,None)
         # est-2ek.1.862: the golden seat is the FROZEN v1.0.15 seat — no owner
@@ -321,7 +357,8 @@ def capture(root, after_save=None):
                     'spawn_argv_env_keys':spawns,
                     'verdict':verdict,
                     'run_json_keys':[k for k in sorted(files['run.json'])
-                                     if k != 'plugin_version'],     # est-ciin: same sanctioned delta —
+                                     if k not in ('plugin_version', 'depth',
+                                                  'parent_run_id')],  # est-ciin: same sanctioned delta —
                                                                      # the frozen baseline predates the
                                                                      # unconditional stamp; presence is
                                                                      # proven by the coarse test

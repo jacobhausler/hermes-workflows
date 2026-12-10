@@ -34,10 +34,13 @@ from collections import namedtuple
 from pathlib import Path
 
 def jload(p, default=None, *, object_pairs_hook=None):
+    # est-7hp3f: explicit UTF-8 — a locale (C) decode would raise
+    # UnicodeDecodeError on any non-ASCII row the UTF-8 writers emitted
+    # (ensure_ascii=False), turning a readable ledger into a silent default.
     try:
         if object_pairs_hook is None:
-            return json.loads(Path(p).read_text())
-        return json.loads(Path(p).read_text(),
+            return json.loads(Path(p).read_text(encoding="utf-8"))
+        return json.loads(Path(p).read_text(encoding="utf-8"),
                           object_pairs_hook=object_pairs_hook)
     except Exception:
         return default
@@ -78,6 +81,57 @@ def iter_event_rows(run_dir):
                 continue
             if isinstance(row, dict):
                 yield row
+
+_EVENTS_TAIL_WINDOW = 64 * 1024
+
+def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):
+    """The ONE tail-parseable-JSONL reader for <run>/events.jsonl (the read-side
+    mirror of append_event_lines, the single writer): the last `limit` event
+    dicts, in file order. Reads a bounded byte window from the end (64 KB,
+    doubling only while `max_bytes` allows and until `limit` whole lines are
+    visible, capped by the file size) — never the whole file on big runs.
+    The read bound is EXPLICIT against concurrent appends (#791 round-3): the
+    size is sampled ONCE at entry and every read takes at most `window` bytes
+    at offset `max(0, size - window)` — never a read-to-EOF, whose length an
+    appender racing in after the sample could inflate beyond the caller's
+    budget. What "the tail" resolves to is therefore the sampled snapshot:
+    rows appended after the sample are outside this call (and inside the
+    next), never mid-read surprises. Sub-window caveat: when the sampled size
+    is at most `window` the offset is 0, so a complete row appended after the
+    sample can still land in this call.
+    `max_bytes` is the CALLER's I/O budget (x222 review): the default one
+    64 KiB window is the session-close hook's original fixed read; pass
+    max_bytes=None for the file-size-bound doubling (the dashboard's budget —
+    a caller budget, not a user-facing knob). A truncated or garbled line is
+    skipped (only a torn write or a concurrent append can produce one).
+    Missing/unreadable file -> []. Decoded with errors="replace": one bad byte
+    degrades the tail, never kills a caller. Shared by the dashboard events
+    surface and orphan_watch's held-gate scan."""
+    p = Path(run_dir) / "events.jsonl"
+    try:
+        size = p.stat().st_size
+        window = _EVENTS_TAIL_WINDOW
+        while True:
+            with open(p, "rb") as f:
+                f.seek(max(0, size - window))
+                data = f.read(window)
+            if size <= window or data.count(b"\n") > limit:
+                break
+            if max_bytes is not None and window >= max_bytes:
+                break
+            window *= 2
+    except OSError:
+        return []
+    lines = data.decode("utf-8", "replace").splitlines()
+    out = []
+    for line in lines[-limit:]:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict):
+            out.append(ev)
+    return out
 
 # est-3acn: `budget` (the RunBudget token cap) is budget policy, not committed
 # work: raising a cap must NEVER un-freeze committed nodes (that would re-drive
@@ -181,13 +235,20 @@ def _after_closure(node, byid_of):
         stack.extend(byid_of[a].get("after") or [])
     return seen
 
+def _fp_visible(node):
+    """The def bytes the fingerprint law sees (rule 2): budget, concurrency and
+    route-policy keys are policy, not work. def_hash strips exactly these —
+    amend_preview's effective changed_fields name exactly these as invisible —
+    ONE statement of the set (collapse-to-one)."""
+    return {k: v for k, v in node.items()
+            if k not in _BUDGET_KEYS and k not in _CONCURRENCY_KEYS and k not in _POLICY_KEYS}
+
 def def_hash(node, rule=FP_RULE_VERSION):
     # Apply the policy-key law above, including budgets baked at amend.
     if rule not in FP_RULES:
         raise ValueError(f"unknown fingerprint rule: {rule!r}")
     if rule == FP_RULE_VERSION:
-        node = {k: v for k, v in node.items()
-                if k not in _BUDGET_KEYS and k not in _CONCURRENCY_KEYS and k not in _POLICY_KEYS}
+        node = _fp_visible(node)
     elif "resume_hint" in node:
         # #130 did not exist in legacy records; exclude only this new prompt key.
         # Historical budget, concurrency and route-policy semantics stay intact.
@@ -245,6 +306,58 @@ def _efp(byid, node, _seen, rule, memo):
             parts.append(v)
             tainted = tainted or t
     return hashlib.sha256(_EFP_SEP.join(parts).encode()).hexdigest()[:16], tainted
+
+
+class MemoById(dict):
+    """A byid table that carries its OWN efp memo for its whole life.
+
+    The efp sharing law (efp docstring): memo values are pure functions of one
+    frozen graph, so a table holding one graph may share one memo across all
+    reads of it. The runner's graph table (wf.Run.reload) is built from ONE
+    graph.json load and its node definitions are never mutated in place — it
+    is exactly that table, and this class is the memo's home: `fp_memo`. The
+    memo is born with the table and dies with the table: an amend or reload
+    builds a NEW table and therefore a NEW memo, so no read can ever pair a
+    memo with a different table than the one that filled it, and an in-flight
+    reader holding an older table keeps the older (table, memo) pair, still
+    consistent for it. The memo is shared across the runner's threads by
+    design — entries are pure values of one immutable table, and a duplicate
+    computation writes the same bytes. Readers fetch it with table_memo();
+    the guarded entry point own_table_memo() additionally verifies the def
+    identity before handing the memo out (the stale-pair law — see there). A
+    plain-dict table — the read model's, the door's, a fresh graph.json
+    re-read — carries none and walks the classic way.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fp_memo = {}
+
+
+def table_memo(byid):
+    """The efp memo this byid table carries, or None (see MemoById)."""
+    return getattr(byid, "fp_memo", None)
+
+
+def own_table_memo(byid, node):
+    """The table's efp memo ONLY when `node` IS the table's own def object for
+    its id — else None, and the call walks unmemoized (exactly the base
+    behaviour for that call).
+
+    The memo is keyed (id, rule) and its values are pure for the table's OWN
+    defs, so reading or filling it is sound only when the def handed in IS the
+    def the table holds. The runner can hand it a foreign one: _drive captures
+    the def at launch and reads rs.byid when the queued thread runs, so a hot
+    reload in between gives the thread the NEW table with the OLD def.
+    Unguarded, skey_for would store the old generation's efp under that id in
+    the new table's memo, every later read of the current def would answer the
+    stale value, and the staleness door would refuse forever (2026-12-08 break
+    attempt: concurrency-1 livelock, 1603 false refusals in 50 s, run never
+    done). ONE helper, so no site can forget the identity check.
+    """
+    if byid.get(node.get("id")) is node:
+        return table_memo(byid)
+    return None
 
 
 def graph_fingerprint(graph, *, rule=FP_RULE_VERSION):
@@ -683,67 +796,6 @@ def launch_runs_root():
     return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes")) / "workflows"
 
 
-def _notification_rows(path):
-    try:
-        with path.open(encoding="utf-8", errors="replace") as file:
-            for line in file:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue  # concurrent append or torn record is not ownership proof
-                if isinstance(row, dict):
-                    yield row
-    except OSError:
-        return
-
-
-def _notification_epoch(stamp):
-    try:
-        when = datetime.fromisoformat(stamp)
-        return when.timestamp() if when.tzinfo is not None else None
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def stopped_process_notification(*, session_title):
-    """Drop producer wakes to a worker dispatched before its workflow's stop.
-
-    Titles are editable: the run's own spawn ledger must corroborate the full
-    worker key. Stop history survives runner replacement; a fresh dispatch after
-    an explicit resume gets a new key. Human input does not pass this hook.
-    """
-    match = re.fullmatch(r"(wf:([A-Za-z0-9_-][A-Za-z0-9_.-]*):[^:]+(?::\d+)?:[0-9a-f]{8}\.[0-9a-f]{6})#a\d+",
-                         session_title)
-    if not match:
-        return None
-    skey, run_id = match.groups()
-    roots = (runs_root(), launch_runs_root(), hermes_root() / "workflows")
-    for root in dict.fromkeys(roots):
-        run = root / run_id
-        dispatch = next((row for row in _notification_rows(run / "spawn-ledger.jsonl")
-                         if row.get("purpose") == "workflow-runner" and row.get("role") == "child"
-                         and row.get("skey") == skey), None)
-        if dispatch is None:
-            continue
-        if (run / "stop.request").exists():
-            return {"action": "drop"}
-        launched = _notification_epoch(dispatch.get("ts"))
-        launched_ns = dispatch.get("started_ns")
-        for row in _notification_rows(run / "events.jsonl"):
-            if row.get("event") != "run.stopped":
-                continue
-            stopped_ns = row.get("stopped_ns")
-            if type(launched_ns) is int and type(stopped_ns) is int:
-                if stopped_ns >= launched_ns:
-                    return {"action": "drop"}
-                continue
-            stopped = _notification_epoch(row.get("ts"))
-            if stopped is not None and (launched is None or stopped >= launched):
-                return {"action": "drop"}
-        return None
-    return None
-
-
 def find_run(rid):
     """Locate a run dir by id: resolved runs_root() first; the launch root
     second (on a shared host it carries the default seat's CURRENT runs and the
@@ -758,14 +810,39 @@ def find_run(rid):
     [resolved, legacy] -> iter_run_dirs' name-ASC -> first dir yielding a view);
     two dirs with the same NAME cannot coexist within one root (directory-entry
     uniqueness), so the pick key cannot tie and no traversal luck reaches it."""
+    return find_run_state(rid)[0]
+
+
+def find_run_state(rid):
+    """find_run plus the run_state the pick law already derived for the winner:
+    (dir, state-or-None), the state None exactly when no dir yields a view.
+    A read verb that answers with a state takes it from the SAME derivation
+    instead of deriving the run a second time — bd_2026-11-25-cj2's one-revision
+    law wants ONE revision per response, and a re-derivation microseconds after
+    the view check can only drift from it (or pay for it twice).
+
+    Single-root shape (legacy == root): directory-entry uniqueness makes
+    (root / rid) the enumeration's ONLY same-name candidate, so the direct
+    probe answers the same total order — same winner in every intact, torn,
+    dot-name and absent-id case — without scanning the runs root (the estate
+    root carries thousands of dirs; the scan was linear per read verb).
+
+    Two-root shape: the documented enumeration runs UNCHANGED (the resolved-first
+    twin law above and the realpath dedupe, est-2ek.1.762 / est-7ps8, live
+    there); only the winner's derived state rides back."""
     root = runs_root()
     legacy = launch_runs_root()
-    for cand in iter_run_dirs([root, legacy] if legacy != root else [root]):
-        if cand.name == rid and run_state(cand):
-            return cand
-    if legacy != root and (legacy / rid).is_dir() and not (root / rid).exists():
-        return legacy / rid
-    return root / rid
+    if legacy == root:
+        direct = root / rid
+        return direct, (run_state(direct) if direct.is_dir() else None)
+    for cand in iter_run_dirs([root, legacy]):
+        if cand.name == rid:
+            st = run_state(cand)
+            if st:
+                return cand, st
+    if (legacy / rid).is_dir() and not (root / rid).exists():
+        return legacy / rid, None
+    return root / rid, None
 
 
 def iter_run_dirs(roots, reverse=False):
@@ -1055,11 +1132,33 @@ def requires_errors(nodes, parents=None):
 
 ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
+
+def _reject_unknown(container, allowed, field_fmt, msg_fmt, skip=()):
+    """The ONE unknown-key rejection loop of the closed grammar (exec-W3 x259
+    merge): yields (field, msg) for every key of CONTAINER outside ALLOWED,
+    byte-identical to the seven hand-spelled loops it replaced. FIELD_FMT names
+    the key as `{k}` via literal replacement (an id carrying braces stays
+    inert); MSG_FMT goes through str.format, so `{k}` / `{k!r}` name the key and
+    the allowed set renders as `{allowed}` (Python list repr) or
+    `{allowed_json}` (json.dumps repr). SKIP names keys a dedicated block below
+    reports itself (no double-report): subtracted before the sort, which yields
+    exactly what the old in-loop continue did."""
+    allowed = set(allowed)
+    for k in sorted(set(container) - allowed - set(skip)):
+        yield (field_fmt.replace("{k}", k),
+               msg_fmt.format(k=k, allowed=sorted(allowed),
+                              allowed_json=json.dumps(sorted(allowed))))
+
+
 # Closed grammar (Q2): an unknown key is a REJECTED key, never a silently ignored one.
+# W3 merge (x258): the names every node kind re-declared live ONCE here; each closed
+# set below is this shared core UNION a per-type delta. The four derived values are
+# identical to the hand-listed literals they replace.
+_NODE_SHARED_KEYS = {"id", "type", "after"}
 # `tier` is in the agent set because _resolve_models stamps it at run/amend (test_tiers
 # locks it) and the runner re-validates saved graphs — the door must never reject a
 # graph it baked itself. `reasoning` is validated per node (Q5).
-AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "provider",
+AGENT_KEYS = _NODE_SHARED_KEYS | {"goal", "context", "schema", "model", "provider",
               "max_turns", "timeout", "inputs", "fanout", "reasoning",
               # HW-CEIL (fix/node-call-ceilings): per-node call/token ceilings,
               # validated like the other numeric budget knobs (non-negative int).
@@ -1157,7 +1256,14 @@ AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "prov
               # stragglers observation, this gate's own hold); run-terminal wakes
               # never consult it. Enforced in wf._wake_suppression; the law lives in
               # references/grammar.md.
-              "wake_tier"}
+              "wake_tier",
+              # est-orcj9.18.1 (adopted law, enforcement half): the skip ledger's
+              # two author keys. A false `when` pruned on an ancestor of a DONE
+              # node owes a justification at finalize: `alternate_validation` names
+              # the node whose in-run green commit covers the skipped arm, `skip_ok`
+              # is the explicit opt-out. Enforced in wfcommon.skip_ledger at
+              # wf.py run.finalize; shape-checked with `when` below.
+              "alternate_validation", "skip_ok"}
 RETRY_BOUNDS = {"transient": 8, "bounded": 8}   # hw-23c: author ceiling per half
 RETRY_DEFAULTS = {"transient": 2, "bounded": 1}  # today's hardcoded law
 
@@ -1195,7 +1301,7 @@ HARVEST_POLICIES = ("strict", "validate")   # est-ggqs: agent `harvest_policy` v
 #            author then owns polling) is recorded, not woken.
 # No tier governs run.done / run.failed / run.partial — see wf._TIERED_WAKE_EVENTS.
 WAKE_TIERS = ("full", "quiet", "silent")
-GATE_KEYS = {"id", "type", "after", "question", "options", "context", "when", "wait", "on_skip",
+GATE_KEYS = _NODE_SHARED_KEYS | {"question", "options", "context", "when", "wait", "on_skip",
              "default_option", "hold_timeout",
              # est-bwv0h: door-time parameter seam — presence gate + conditional patch
              "where", "by",
@@ -1208,8 +1314,10 @@ GATE_KEYS = {"id", "type", "after", "question", "options", "context", "when", "w
              # WF-GRAFT-1: a gate's own tier governs whether ITS hold wakes the owner
              # (`silent` = the author owns polling it; `quiet` deliberately does NOT
              # silence a hold — a held gate asks for an action, not an observation).
-             "wake_tier"}
-ECHO_KEYS = {"id", "type", "after", "output",
+             "wake_tier",
+             # est-orcj9.18.1: the skip ledger's author keys (see AGENT_KEYS).
+             "alternate_validation", "skip_ok"}
+ECHO_KEYS = _NODE_SHARED_KEYS | {"output",
              # est-bwv0h: door-time parameter seam (see GATE_KEYS).
              "where", "by",
              # est-2ek.1.603: an echo commits at the wave boundary WITHOUT a spawn, so
@@ -1276,7 +1384,7 @@ _SHA_OK = re.compile(r"\A[0-9a-fA-F]{64}\Z")
 # pattern's only consumer (the wf.py bind est-libks pinned beside the
 # commit-edge gate died with the gate).
 _RE_BC_ITEM_TOKEN = re.compile(r"\{[A-Za-z0-9_]+\}")
-JOIN_KEYS = {"id", "type", "after", "keys", "wait"}
+JOIN_KEYS = _NODE_SHARED_KEYS | {"keys", "wait"}
 # ONE table for node kinds: closed key-set + the schedule hook. `spawns` is True
 # (agent: spawn a child when ready), False (gate: hold at the wave boundary), None
 # (echo: commit `output` verbatim at the boundary, zero tokens). Scheduling and
@@ -1422,7 +1530,7 @@ def grammar_errors(graph):
                         + f" (absent = {GRAMMAR_DEFAULT!r})"}]
     return []
 FANOUT_KEYS = {"items", "items_from", "goal", "schema", "quorum", "quorum_drain_s", "ledger",
-               "precheck_argv", "quorum_mode"}
+               "quorum_mode"}
 # ---------- est-fanout-cell (sys-96dcod): the [fan + consolidate] cell ----------
 # Owner directive (2026-10-10): a standard unit pairing WITH the fan so operators
 # get wave-consolidation — finished members flow into consolidation while the
@@ -1534,9 +1642,6 @@ def straggler_verdict(now_ts, finish_ts, launch_ts, durations_s, open_idx, *,
 
 DEFAULTS_KEYS = {"schema", "timeout", "max_turns", "reasoning", "provider", "model", "context",
                  "require_route",   # #25: bool — fail-closed pinned routes (see AGENT_KEYS)
-                 # est-2ek.1.164: the transport fallback rungs fill from graph
-                 # defaults like any defaults key (per-node key wins).
-                 "fallback_models",
                  # FB-E1 (est-orcj9.60): the after-partial consumption policy gains a
                  # graph-level default — `defaults.after_partial: true` opts EVERY
                  # agent/gate node into consuming a partial ancestor's harvest, so a
@@ -1567,8 +1672,9 @@ def _defaults_errors(d):
         errs.append({"node": None, "field": field, "msg": msg})
     if not isinstance(d, dict):
         return [{"node": None, "field": "defaults", "msg": "defaults must be an object"}]
-    for k in sorted(set(d) - DEFAULTS_KEYS):
-        E(f"defaults.{k}", "unknown key; allowed: " + json.dumps(sorted(DEFAULTS_KEYS)))
+    for field, msg in _reject_unknown(d, DEFAULTS_KEYS, "defaults.{k}",
+                                      "unknown key; allowed: {allowed_json}"):
+        E(field, msg)
     for k, hi in (("timeout", 86400), ("max_turns", 200)):
         v = d.get(k)
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
@@ -1735,7 +1841,7 @@ def budget_shape_errors(b, where):
 
 # ---------- #475: hold-vs-wall invariant — a hold longer than every lane is a trap ----------
 # pstack-autopilot-stack receipt (2026-10-19): an owners lane with timeout 10800
-# serially shepherded sub-WOF runs whose human gates could hold 86400 — mid-collection
+# serially shepherded sub-WOF runs whose operator gates could hold 86400 — mid-collection
 # lane death, discovered only at the wall. The collision is graph-statically decidable:
 # a `hold_timeout` is the ceiling of a gate's hold window, and every lane in the graph
 # has a statically resolvable wall (node timeout > shape preset > graph defaults >
@@ -2161,6 +2267,24 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
         if not isinstance(i, str):
             return errs  # non-string ids cannot key the ancestry maps safely
     idset = set(ids)
+    # est-sy342.40 (PR #835 close): ID-SHADOWING rule. A fan's item N is recorded at
+    # `nodes/<fan id>.<N>.json`, and node ids legally carry dots and digits, so a node
+    # literally named `X.N` has an aggregate record whose name is also item N of node
+    # X — two facts, one path, and the filename carries no word about which one it
+    # is. Arbitrating that per-READ against the graph traded one silent relaunch or
+    # receipt deletion for a reader consulting a node set no record references (the
+    # exact-head holds on this PR), so the collision dies at the door instead: the
+    # layout cannot be authored, and the item-ledger enumeration stays the shape
+    # scan (`fan_item_record_id`) it was. Zero of the 139 shelf/example graphs and
+    # 280 run graphs scanned on this estate carry such a pair.
+    for _sid in ids:
+        if isinstance(_sid, str):
+            _m = re.fullmatch(r"(.+)\.([0-9]+)", _sid)
+            if _m and _m.group(1) in idset:
+                E(_sid, "id", f"node id {_sid!r} collides with node {_m.group(1)!r}: "
+                              f"fan item {_m.group(2)} of {_m.group(1)!r} is named "
+                              f"{_sid!r} — the two would share one record path "
+                              f"nodes/{_sid}.json")
     parents = {n["id"]: [a for a in n.get("after", []) if a in idset] for n in nodes}
     byid_of = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}   # jam-h23: on_fail target lookup
     for n in nodes:
@@ -2177,16 +2301,19 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             # ids) still surface below in one pass; only the per-type key grammar
             # (undefined without a type) is skipped via _type_keys below.
         if _type_keys is not None:
-            for k in sorted(set(n) - _type_keys):
-                # dedicated errors below own these keys (clearer messages, no double-report)
-                if t == "agent" and k == "wait":
-                    continue
-                if t == "gate" and k == "inputs":
-                    continue
-                if k in ("after_partial", "order_only"):
-                    continue  # the dedicated blocks below name the key (echo-meaningless / type)
-                E(nid, k, "unknown key; allowed: " + json.dumps(sorted(_type_keys)),
-                  example=_door_example("unknown_node_key"))
+            # dedicated errors below own these keys (clearer messages, no
+            # double-report); after_partial/order_only: the dedicated blocks
+            # below name the key (echo-meaningless / type). The skip set is the
+            # old in-loop continue, hoisted.
+            _owned = {"after_partial", "order_only"}
+            if t == "agent":
+                _owned.add("wait")
+            elif t == "gate":
+                _owned.add("inputs")
+            for field, msg in _reject_unknown(n, _type_keys, "{k}",
+                                              "unknown key; allowed: {allowed_json}",
+                                              skip=_owned):
+                E(nid, field, msg, example=_door_example("unknown_node_key"))
         for a in n.get("after", []):
             if a not in idset:
                 # w1-19: the door's example-and-did-you-mean policy applies to
@@ -2465,11 +2592,11 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     E(nid, "default_option", "default_option must be a non-empty string")
                 elif not isinstance(opts, list) or dopt not in opts:
                     E(nid, "default_option", f"default_option {dopt!r} must be one of the gate's options")
-            # WP-20: the human/wait interlock is one law over two keys (the
+            # WP-20: the operator/wait interlock is one law over two keys (the
             # messages differ only in the field name).
             for fld in ("default_option", "question"):
                 if n.get(fld) is not None and n.get("wait") is not None:
-                    E(nid, fld, f"{fld} applies to human gates, not machine wait-gates")
+                    E(nid, fld, f"{fld} applies to operator gates, not machine wait-gates")
             hto = n.get("hold_timeout")
             if hto is not None and (not isinstance(hto, (int, float)) or isinstance(hto, bool) or hto <= 0):
                 E(nid, "hold_timeout", "hold_timeout must be a positive number of seconds")
@@ -2511,10 +2638,9 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     E(nid, "fanout", "fanout must be an object",
                       example=_door_example("fanout_shape"))
                 else:
-                    for k in sorted(set(fo) - FANOUT_KEYS):
-                        E(nid, f"fanout.{k}", "unknown key; allowed: "
-                                              + json.dumps(sorted(FANOUT_KEYS)),
-                          example=_door_example("fanout_shape"))
+                    for field, msg in _reject_unknown(fo, FANOUT_KEYS, "fanout.{k}",
+                                                      "unknown key; allowed: {allowed_json}"):
+                        E(nid, field, msg, example=_door_example("fanout_shape"))
                     if fo.get("items") is None and not fo.get("items_from"):
                         E(nid, "fanout", "fanout needs items or items_from",
                           example=_door_example("fanout_shape"))
@@ -2636,9 +2762,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     E(nid, "consolidate", "consolidate must be an object "
                                           "(keys: " + json.dumps(sorted(CONSOLIDATE_KEYS)) + ")")
                 else:
-                    for k in sorted(set(con) - CONSOLIDATE_KEYS):
-                        E(nid, f"consolidate.{k}", "unknown key; allowed: "
-                                                  + json.dumps(sorted(CONSOLIDATE_KEYS)))
+                    for field, msg in _reject_unknown(con, CONSOLIDATE_KEYS,
+                                                      "consolidate.{k}",
+                                                      "unknown key; allowed: {allowed_json}"):
+                        E(nid, field, msg)
                     _f = con.get("from")
                     if not isinstance(_f, str) or not _f.strip():
                         E(nid, "consolidate.from", "consolidate.from must name the "
@@ -2696,6 +2823,28 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "on_skip", f"on_skip {osk!r} invalid; allowed: ['pass', 'prune']")
             elif n.get("when") is None:
                 E(nid, "on_skip", "on_skip needs a `when` (nothing else can skip the node)")
+        # est-orcj9.18.1: skip-ledger author keys (gate|agent — the closed key sets
+        # above reject them elsewhere). Both ride a `when`: only a false predicate
+        # can produce the pruned arm they justify. An alternate that names nothing
+        # (or the node itself) can never have run green — refused at the door, not
+        # discovered at finalize.
+        _av = n.get("alternate_validation")
+        if _av is not None and n.get("type") in ("gate", "agent"):
+            if n.get("when") is None:
+                E(nid, "alternate_validation",
+                  "alternate_validation needs a `when` (only a false predicate can skip)")
+            elif not isinstance(_av, str) or _av not in idset:
+                E(nid, "alternate_validation",
+                  f"alternate_validation {_av!r} must name an existing node")
+            elif _av == nid:
+                E(nid, "alternate_validation",
+                  f"alternate_validation {_av!r} cannot name the node itself")
+        if "skip_ok" in n and n.get("type") in ("gate", "agent"):
+            if not isinstance(n["skip_ok"], bool):
+                E(nid, "skip_ok", "skip_ok must be a boolean "
+                                  "(true = explicit opt-out from the skip ledger)")
+            elif n.get("when") is None:
+                E(nid, "skip_ok", "skip_ok needs a `when` (only a false predicate can skip)")
         ofk = n.get("on_fail")   # jam-h23: agent-only (closed key set rejected others);
         if ofk is not None:      # non-'skip' value must name an existing, non-ancestor AGENT
             anc = _ancestor_closure(nid, n.get("after", []), parents, idset)
@@ -2764,6 +2913,23 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                             if head not in anc:
                                 E(nid, "when", f"when ref {tok!r} head {head!r} is not an existing "
                                                f"node in its `after` ancestry (when must descend from it)")
+                        elif tok == META_REF_HEAD or tok.startswith(META_REF_HEAD + "."):
+                            # #459 G6: on the `when` surface a meta-headed token IS
+                            # the record atom (output refs carry the `out.` prefix
+                            # here), so the node segment must name an ancestor and
+                            # the key segment must sit in the closed served set.
+                            segs = tok.split(".")
+                            if len(segs) < 3:
+                                E(nid, "when", f"when meta ref {tok!r} needs the shape "
+                                               f"meta.<node>.<key> (served keys: "
+                                               f"{', '.join(sorted(META_RECORD_KEYS))})")
+                            elif segs[1] not in anc:
+                                E(nid, "when", f"when ref {tok!r} head {segs[1]!r} is not an existing "
+                                               f"node in its `after` ancestry (when must descend from it)")
+                            elif segs[2] not in META_RECORD_KEYS:
+                                E(nid, "when", f"when meta ref {tok!r} key {segs[2]!r} is not a served "
+                                               f"record key (closed set: {', '.join(sorted(META_RECORD_KEYS))}; "
+                                               f"output bytes live at out.<id>.<path>)")
         ins = n.get("inputs")
         if ins is not None:
             if t == "gate":
@@ -2772,7 +2938,24 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "inputs", "inputs must be a list of non-empty ref strings")
             else:
                 for ref in ins:
-                    head = ref.split(".")[0]
+                    m = parse_meta_ref(ref, idset)     # #459 G6 record atom
+                    if m is not None:
+                        if m[0] not in anc:
+                            E(nid, "inputs", f"inputs ref {ref!r} names node {m[0]!r}, which is not an "
+                                             f"existing node in its `after` ancestry (inputs must descend "
+                                             f"from it)")
+                        elif m[1].split(".")[0] not in META_RECORD_KEYS:
+                            E(nid, "inputs", f"inputs meta ref {ref!r} key {m[1].split('.')[0]!r} is not "
+                                             f"a served record key (closed set: "
+                                             f"{', '.join(sorted(META_RECORD_KEYS))}; output bytes live "
+                                             f"at <id>.<path>)")
+                        continue
+                    segs = ref.split(".")
+                    if len(segs) == 2 and segs[0] == META_REF_HEAD and segs[1] in idset:
+                        E(nid, "inputs", f"inputs meta ref {ref!r} needs a record key: the shape is "
+                                         f"meta.<node>.<key>")
+                        continue
+                    head = segs[0]
                     if head not in anc:
                         E(nid, "inputs", f"inputs ref {ref!r} head {head!r} is not an existing "
                                          f"node in its `after` ancestry (inputs must descend from it)")
@@ -3010,43 +3193,6 @@ def admission_ledger_errors(graph, run_dir=None):
 # composes with, and the stdlib-only core stays independent of the door (the door
 # delegates here; this module never imports the door).
 
-STRUCTURAL_GRAPH_KEYS = {"name", "nodes", "description", "defaults", "model_policy",
-                         "provenance", "grammar", "include",
-                         # est-bwv0h: `params` — the typed launch contract (declaration
-                         # in the row; the graph IS its manifest). Supersedes the #126
-                         # run_context contract for graphs that carry it; co-declaration
-                         # is refused (one contract per graph).
-                         "params",
-                         "concurrency", "item_concurrency",  # #100: optional run-level limits
-                         # #24/#580 B2: the run-level retry ladder knob joins the
-                         # table as a FIRST-CLASS key (was door-only via an
-                         # extra_keys hack — the shelf, measured with the shared
-                         # validate_graph_full, refused what direct submission
-                         # accepted). Shape law stays door-side (_knob_errors).
-                         "retry",
-                         # est-3acn: RunBudget — an optional run-wide token cap
-                         # ({"tokens": N}); enforced pre-dispatch, graceful
-                         # budget_exhausted partial. USD is deliberately NOT a
-                         # key: token-only per the repo cost-trust law
-                         # (issue #124 scope decision 2026-10-14).
-                         "budget",
-                         # est-2ek.1.166: the version handshake — an author may
-                         # declare the minimum plugin version the graph needs;
-                         # a stale runner refuses LOUDLY at arm time, naming both.
-                         "requires_plugin",
-                         # est-2ek.1.158: the node whose output IS the run verdict.
-                         "result", "on_exit",
-                         # WF-GRAFT-1 (est-1f7cn): the graph-wide wake-noise DEFAULT
-                         # ("full" | "quiet" | "silent"); a node's own `wake_tier`
-                         # overrides it. Validated by value below; honored by
-                         # wf._wake_suppression at the notify seam.
-                         "wake_tier",
-                         # #126 (est-syim): machine-readable {run.KEY} binding contract —
-                         # {required?: [ids], defaults?: {id: non-empty str}}; shape
-                         # validated here (run_context_contract_errors), enforced at run
-                         # launch BEFORE any run write (typed missing-key refusal).
-                         "run_context"}
-
 # ---------- #509: door UX on unknown-key refusals (grammar-layer registry) ----------
 # A bare `unknown graph key; allowed: [...]` made a key that EXISTS in a known
 # grammar layer (a newer plugin, a different layer) read the same as pure junk:
@@ -3059,38 +3205,79 @@ STRUCTURAL_GRAPH_KEYS = {"name", "nodes", "description", "defaults", "model_poli
 #       the audit), the note says so explicitly;
 #   (c) a near-miss key gets the difflib-mearest accepted suggestion.
 # RELEASE LAW (AGENTS 4d): a new top-level graph key adds a row HERE with the
-# release that first accepts it; the test gate refuses a STRUCTURAL_GRAPH_KEYS
-# member with no row. Values are the first TAG at which acceptance is PROVEN
-# (tag-probe of this set / its predecessors) — never earlier, so the floor a
-# stale door prints is upgrade-sufficient, not a promise the named release
-# might still refuse. Re-derive: probe STRUCTURAL_GRAPH_KEYS membership at
+# release that first accepts it; THIS table is the single structural
+# enumeration — STRUCTURAL_GRAPH_KEYS is derived from its keys below, so a
+# member with no row cannot exist. Values are the first TAG at which acceptance
+# is PROVEN (tag-probe of this key set / its predecessors) — never earlier, so
+# the floor a stale door prints is upgrade-sufficient, not a promise the named
+# release might still refuse. Re-derive: probe the accepted top-level key set at
 # every `git tag` (tests/test_door_ux_509.py cites the recipe).
 GRAPH_KEY_MIN_VERSION = {
     "name": "0.9.0", "nodes": "0.9.0", "description": "0.9.0",
     "defaults": "1.0.1",
     "grammar": "1.1.1",
+    # #100: optional run-level limits (positive integers, validated in
+    # structural_graph_errors).
     "concurrency": "1.1.4", "item_concurrency": "1.1.4",
-    # #24 knob family's retry row: floor is the NEXT feature release (never
+    # #24/#580 B2: the run-level retry ladder knob is a FIRST-CLASS key (was
+    # door-only via an extra_keys hack — the shelf, measured with the shared
+    # validate_graph_full, refused what direct submission accepted). Shape law
+    # stays door-side (_knob_errors). Floor is the NEXT feature release (never
     # earlier than proven — a 1.4.3 door genuinely refuses top-level retry).
     "retry": "1.4.4",
     "include": "1.3.0", "model_policy": "1.3.0", "provenance": "1.3.0",
+    # est-2ek.1.166: the version handshake — an author may declare the minimum
+    # plugin version the graph needs; a stale runner refuses LOUDLY at arm
+    # time, naming both.
     "requires_plugin": "1.3.1",
+    # est-2ek.1.158: the node whose output IS the run verdict.
     "result": "1.3.2",
+    # #129: the agent reserved for terminal cleanup (workflow_nodes excludes it
+    # from the ordinary DAG).
     "on_exit": "1.3.7",
+    # est-3acn: RunBudget — an optional run-wide token cap ({"tokens": N});
+    # enforced pre-dispatch, graceful budget_exhausted partial. USD is
+    # deliberately NOT a key: token-only per the repo cost-trust law
+    # (issue #124 scope decision 2026-10-14).
     "budget": "1.3.9",
+    # est-bwv0h: `params` — the typed launch contract (declaration in the row;
+    # the graph IS its manifest). Supersedes the #126 run_context contract for
+    # graphs that carry it; co-declaration is refused (one contract per graph).
+    # #126 (est-syim): `run_context` — machine-readable {run.KEY} binding
+    # contract ({required?: [ids], defaults?: {id: non-empty str}}); shape
+    # validated in structural_graph_errors (run_context_contract_errors),
+    # enforced at run launch BEFORE any run write (typed missing-key refusal).
     "params": "1.4.0", "run_context": "1.4.0",
-    # WF-GRAFT-1: wake-noise tiers. Floor is the next feature release (never earlier
-    # than proven — a 1.3.x door genuinely refuses this key, so the hint a stale door
-    # prints stays upgrade-sufficient).
+    # WF-GRAFT-1 (est-1f7cn): the graph-wide wake-noise DEFAULT
+    # ("full" | "quiet" | "silent"); a node's own `wake_tier` overrides it.
+    # Validated by value in structural_graph_errors; honored by
+    # wf._wake_suppression at the notify seam. Floor is the next feature
+    # release (never earlier than proven — a 1.3.x door genuinely refuses this
+    # key, so the hint a stale door prints stays upgrade-sufficient).
     "wake_tier": "1.4.0",
+    # est-orcj9.18.1: the skip-ledger author keys. They live ON NODES (gate|agent,
+    # beside `when`/`on_skip` — enforced in the door's node validation); the row
+    # exists because the single-table law derives the accepted top-level set FROM
+    # this registry, so a row books the grammar's floor honestly (a 2.6.x door
+    # genuinely refuses both keys at every level — "never earlier than proven"
+    # floors them at the next feature) and costs top-level acceptance, which
+    # stays inert: a top-level `skip_ok`/`alternate_validation` is read by
+    # nobody. Enforcement: wfcommon.skip_ledger at wf.py run.finalize;
+    # references/grammar.md §The when-predicate carries the contract.
+    "alternate_validation": "2.7.0", "skip_ok": "2.7.0",
 }
+
+# THE single structural enumeration (one table, no drift possible): the closed
+# top-level graph-key set IS the registry's key set. The door's accepted set is
+# this ∪ its own extra_keys (structural_graph_errors).
+STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 
 # The truth of THIS module — what this process loaded. plugin_version() above
 # reads plugin.yaml FROM DISK: file truth. On the reload boundary the two split
 # (newer files, older process) and the door must not silently pass file-truth
 # off as its own. Re-pinned at release in the SAME commit as plugin.yaml
 # (AGENTS 4d; a test gate compares them at HEAD).
-CODE_VERSION = "2.3.1"
+CODE_VERSION = "2.7.0"
 
 def _padded_eq_len(a, b):
     if a is None or b is None:
@@ -3098,21 +3285,53 @@ def _padded_eq_len(a, b):
     n = max(len(a), len(b))
     return a + (0,) * (n - len(a)), b + (0,) * (n - len(b))
 
-def door_reload_note():
+_FILE_VERSION_OMITTED = object()
+
+def door_reload_note(file_version=_FILE_VERSION_OMITTED, file_is_serving_install=True,
+                     file_dir=None):
     """#509(b): the reload-boundary signature. plugin.yaml (file truth) vs
-    CODE_VERSION (process truth) — equal or unreadable = no note. Divergent =
+    CODE_VERSION (process truth) — equal or unknown = no note. Divergent =
     the exact shape that turns 'the docs promise this key' into a bare
-    allowed-list: name it so a cold reader reloads instead of archaeologizing."""
-    file_v = plugin_version()
+    allowed-list: name it so a cold reader reloads instead of archaeologizing.
+    est-sy342.43: a caller that already chose which manifest to report
+    (doctor_version's plugin_dir) passes file_version so the note describes
+    THAT file — one reply never mixes two manifests. Omission and unknown are
+    DIFFERENT states: the sentinel default (no argument) reads this install's
+    manifest and keeps the #509 serving-install meaning (the unknown-key
+    banner, whose unconditional sentence is unchanged byte-for-byte); an
+    explicit None means the reported version is UNKNOWN and the note stays
+    silent — it must not borrow the serving install's version into another
+    manifest's answer. A caller that inspected a manifest OUTSIDE this install
+    passes file_is_serving_install=False plus file_dir: the split is still a
+    real boundary (the note names both versions AND the inspected directory),
+    but the restart advice is conditional on THAT directory serving the plugin
+    — no reload can fix a mismatch against a directory that does not serve the
+    plugin. Ordering is best-effort and lives HERE, in the diagnostic:
+    version_tuple keeps main's behavior for every input (None for an
+    unparseable version, RAISES on a digit-run past the integer-string
+    conversion cap, as it always did), and both cases fold the same way — the
+    two versions differ and cannot be compared, so the note says "divergent"
+    and claims no direction. A diagnostic degrades; it never raises and erases
+    the reply it annotates."""
+    file_v = plugin_version() if file_version is _FILE_VERSION_OMITTED else file_version
     if not file_v or not CODE_VERSION or file_v == CODE_VERSION:
         return ""
-    fa, fb = _padded_eq_len(version_tuple(file_v), version_tuple(CODE_VERSION))
+    try:
+        fa, fb = _padded_eq_len(version_tuple(file_v), version_tuple(CODE_VERSION))
+    except ValueError:
+        fa, fb = None, None
     rel = ("newer" if (fa and fb and fa > fb) else
            "older" if (fa and fb and fa < fb) else "divergent")
+    if file_is_serving_install:
+        advice = "restart/reload the process that serves the plugin"
+    else:
+        where = (file_dir + " ") if file_dir else "that directory "
+        advice = (f"{where}is not the directory this door was loaded from — the "
+                  "restart applies only if that directory is the install that "
+                  "serves the plugin")
     return (f"RELOAD BOUNDARY: the plugin file on disk is {file_v} but this "
-            f"process runs {CODE_VERSION} (file is {rel}) — restart/reload the "
-            "process that serves the plugin; keys from the file's version are "
-            "not live in this door")
+            f"process runs {CODE_VERSION} (file is {rel}) — {advice}; keys from "
+            "the file's version are not live in this door")
 
 def unknown_graph_key_msg(key, allowed):
     """The full refusal text for ONE unknown top-level graph key (#509). The
@@ -3384,6 +3603,7 @@ def _run_contract_refer_keys(graph):
 
 PARAM_KEYS = {"kind", "desc", "domain", "default"}
 _WHERE_KEYS = {"param", "in"}
+RUN_CONTEXT_KEYS = {"required", "defaults"}  # closed key set for the run_context contract block
 
 def params_errors(graph):
     """est-bwv0h: defects for the optional top-level `params` CONTRACT block — the typed
@@ -3425,8 +3645,9 @@ def params_errors(graph):
         if not isinstance(d, dict):
             E(f, "declaration must be an object (kind/desc/domain/default)")
             continue
-        for k in sorted(set(d) - PARAM_KEYS):
-            E(f"{f}.{k}", f"unknown key; allowed: {sorted(PARAM_KEYS)}")
+        for field, msg in _reject_unknown(d, PARAM_KEYS, f + ".{k}",
+                                          "unknown key; allowed: {allowed}"):
+            E(field, msg)
         kind_ = d.get("kind")
         if kind_ not in ("pin", "tune"):
             E(f + ".kind", 'kind must be "pin" or "tune"')
@@ -3463,8 +3684,10 @@ def params_errors(graph):
                 E(f"nodes.{nid}.where", "where must be an object {param, in}")
                 w = None
             else:
-                for k in sorted(set(w) - _WHERE_KEYS):
-                    E(f"nodes.{nid}.where.{k}", f"unknown key; allowed: {sorted(_WHERE_KEYS)}")
+                for field, msg in _reject_unknown(w, _WHERE_KEYS,
+                                                  f"nodes.{nid}.where.{{k}}",
+                                                  "unknown key; allowed: {allowed}"):
+                    E(field, msg)
                 ps = w.get("param")
                 dp = p.get(ps) if isinstance(ps, str) and ps in declared else None
                 if dp is None:
@@ -3530,8 +3753,9 @@ def run_context_contract_errors(graph):
         E("run_context", "run_context contract must be a non-empty object "
                          "(required and/or defaults)")
         return errs
-    for key in sorted(set(c) - {"required", "defaults"}):
-        E(f"run_context.{key}", 'unknown key; allowed: ["defaults", "required"]')
+    for field, msg in _reject_unknown(c, RUN_CONTEXT_KEYS, "run_context.{k}",
+                                      'unknown key; allowed: {allowed_json}'):
+        E(field, msg)
     if "required" in c:
         req = c["required"]
         if (not isinstance(req, list) or not req
@@ -3750,10 +3974,11 @@ def _run_ref_scan(graph, safe_nodes):
 #   * deterministic namespacing: id -> `<alias>__<inner-id>` (double underscore,
 #     never a dot — ids double as nodes/<id>.json basenames and `out.<id>` syntax),
 #     length-checked against ID_OK's 64-char cap: on overflow REFUSE, never truncate.
-#   * five id-ref surfaces rewritten in lockstep inside the subtree: after, inputs
+#   * six id-ref surfaces rewritten in lockstep inside the subtree: after, inputs
 #     heads, requires keys, fanout.items_from head AND its after entry (the
-#     items_from head must remain a direct after parent, :914-920), and `when`
-#     out.<id>. paths. `when` heads are NOT existence-checked by the validator
+#     items_from head must remain a direct after parent, :914-920), fanout.ledger
+#     source heads (#85, rewritten by _ledger_ref_rewrite in both passes), and
+#     `when` out.<id>. paths. `when` heads are NOT existence-checked by the validator
 #     (:1298-1309 parses structure only), so this pass validates them against the
 #     namespace-local id set itself — a missed rewrite is a silent gate-fire failure.
 #   * seed contract: include `seeds` render {run.KEY} INSIDE the included subtree
@@ -3803,7 +4028,7 @@ def _include_text_fields(node):
     runner commits VERBATIM (wf.py echo pass), so a seed placeholder surviving it
     became a literal `{run.MISSING}` verdict in a done run. The options/argv
     addition closes the F-3 carry-over (PR#84 round-2 P1): `options` surface
-    VERBATIM on the human release card and `until_argv` is exec'd as fixed argv
+    VERBATIM on the operator release card and `until_argv` is exec'd as fixed argv
     (wf.py wait pass) — a surviving `{run.OPTION}` was a literal button label /
     a literal unbound argv element. Only PRESENT string fields are yielded (a
     dict/other output is data, not text). One definition feeds seed-render,
@@ -3948,7 +4173,8 @@ def _ledger_ref_rewrite(row, map_head):
     source HEAD through `map_head` (string rows and {source, artifact?} rows; any
     other shape passes through untouched — row shape is the guard's named defect).
     Used by BOTH include passes so shelf refs and parent refs namespace in
-    lockstep with after/inputs/items_from (the five-surface law, grammar.md)."""
+    lockstep with after/inputs/items_from (the six-surface law, grammar.md
+    §Composite graphs)."""
     def _r(ref):
         head, sep, rest = ref.partition(".")
         return map_head(head) + (sep + rest if sep else "")
@@ -3958,19 +4184,44 @@ def _ledger_ref_rewrite(row, map_head):
         return dict(row, source=_r(row["source"]))
     return row
 
+
+def _fanout_ledger_rewrite(fo, map_head):
+    """Shared include-pass ledger rewrite: when `fo` is a fanout dict carrying a
+    ledger LIST, return a copy with every row rewritten through `map_head`;
+    otherwise return None (nothing to rewrite). ONE shape check for both include
+    passes (shelf/child namespacing and parent refs) so the sixth id-ref surface
+    keeps namespacing in lockstep from a single site."""
+    if isinstance(fo, dict) and isinstance(fo.get("ledger"), list):
+        return dict(fo, ledger=[_ledger_ref_rewrite(r, map_head) for r in fo["ledger"]])
+    return None
+
+
 def _rewrite_child_head(h, ns):
     """Map one ref head inside the included subtree: internal -> namespaced,
     anything else kept (child-standalone validation rejects true danglers first)."""
     return ns.get(h, h)
 
 
+def _meta_ref_rewrite(ref, node_ids, map_head):
+    """#459 G6: a meta atom ref namespaces on its SECOND segment — that segment
+    is the node id (the head word `meta` is reserved), so the ordinary head
+    rewrite must not touch it. Returns the rewritten atom, or None when the ref
+    is not an atom (the caller's ordinary head rewrite then applies verbatim).
+    Shared by BOTH include passes and the runtime classifier (parse_meta_ref) —
+    the id-ref surfaces stay in lockstep from one definition."""
+    m = parse_meta_ref(ref, node_ids)
+    if m is None:
+        return None
+    return META_REF_HEAD + "." + map_head(m[0]) + "." + m[1]
+
+
 def _include_when_rewrite(expr, map_head):
-    """Token-wise rewrite of `out.<head>.<path>` refs in a when expression — via
-    the WHEN_TOKEN tokenizer so quoted string LITERALS that merely contain
-    'out.x.y' text are never rewritten or validated. Returns the ORIGINAL string
-    byte-identical when no head maps — a parent node whose when does not touch an
-    include keeps its def bytes (efp stability). Malformed expr passes through:
-    the validator owns that error."""
+    """Token-wise rewrite of `out.<head>.<path>` and `meta.<node>.<key>` refs in
+    a when expression — via the WHEN_TOKEN tokenizer so quoted string LITERALS
+    that merely contain 'out.x.y' text are never rewritten or validated. Returns
+    the ORIGINAL string byte-identical when no head maps — a parent node whose
+    when does not touch an include keeps its def bytes (efp stability). Malformed
+    expr passes through: the validator owns that error."""
     try:
         toks = _tok_when(expr)
     except ValueError:
@@ -3979,6 +4230,13 @@ def _include_when_rewrite(expr, map_head):
     pieces = []
     for t in toks:
         if t.startswith("out."):
+            segs = t.split(".")
+            nh = map_head(segs[1]) if len(segs) > 1 else segs[-1]
+            if nh != segs[1]:
+                segs[1] = nh
+                changed = True
+            pieces.append(".".join(segs))
+        elif t == META_REF_HEAD or t.startswith(META_REF_HEAD + "."):
             segs = t.split(".")
             nh = map_head(segs[1]) if len(segs) > 1 else segs[-1]
             if nh != segs[1]:
@@ -3995,19 +4253,21 @@ def _include_when_rewrite(expr, map_head):
 
 
 def _include_when_heads(expr):
-    """Heads of genuine out.<id> references (tokenizer-driven; string literals
-    excluded) — the set this pass must existence-check since the validator does
-    not."""
+    """Heads of genuine out.<id> and meta.<id>.<key> references (tokenizer-driven;
+    string literals excluded) — the set this pass must existence-check since the
+    validator does not. For a meta atom the head IS the node segment (second)."""
     try:
         toks = _tok_when(expr)
     except ValueError:
         return []
-    return [t.split(".")[1] for t in toks if t.startswith("out.") and len(t.split(".")) > 1]
+    return [t.split(".")[1] for t in toks
+            if (t.startswith("out.") or t.startswith(META_REF_HEAD + "."))
+            and len(t.split(".")) > 1]
 
 
 def _include_namespace_child(child, alias, library_name):
     """Step 3+4 of the design pass: namespace every id of the (already recursively
-    expanded) child graph and rewrite the FIVE ref surfaces inside it in lockstep.
+    expanded) child graph and rewrite the SIX ref surfaces inside it in lockstep.
     Returns (nodes, nsset). Raises ValueError (named) on dot/overflow, dangling
     items_from lockstep, or a dangling `when` head."""
     cids = [n["id"] for n in child["nodes"]]
@@ -4030,18 +4290,18 @@ def _include_namespace_child(child, alias, library_name):
         if isinstance(n.get("after"), list):
             n["after"] = [_rewrite_child_head(a, ns) for a in n["after"]]
         if isinstance(n.get("inputs"), list):
-            n["inputs"] = [f"{_rewrite_child_head(ref.split('.', 1)[0], ns)}"
-                           f"{('.' + ref.split('.', 1)[1]) if '.' in ref else ''}"
+            n["inputs"] = [(_meta_ref_rewrite(ref, set(ns), lambda h: ns.get(h, h))
+                            or f"{_rewrite_child_head(ref.split('.', 1)[0], ns)}"
+                               f"{('.' + ref.split('.', 1)[1]) if '.' in ref else ''}")
                            for ref in n["inputs"]]
         if isinstance(n.get("requires"), dict):
             n["requires"] = {ns.get(k, k): v for k, v in n["requires"].items()}
         fo = n.get("fanout")
-        if isinstance(fo, dict) and isinstance(fo.get("ledger"), list):
+        _led = _fanout_ledger_rewrite(fo, lambda h: ns.get(h, h))
+        if _led is not None:
             # #85: ledger rows carry '<node_id>.<path>' source refs — the sixth
             # id-ref surface, namespaced in lockstep with after/inputs/requires.
-            n["fanout"] = dict(fo, ledger=[_ledger_ref_rewrite(r, lambda h: ns.get(h, h))
-                                           for r in fo["ledger"]])
-            fo = n["fanout"]
+            n["fanout"] = fo = _led
         if isinstance(fo, dict) and isinstance(fo.get("items_from"), str) \
                 and fo.get("items") is None:
             head, _, rest = fo["items_from"].partition(".")
@@ -4327,20 +4587,21 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
         if isinstance(n.get("after"), list):
             n["after"] = [map_site(nid, "after", a) for a in n["after"]]
         if isinstance(n.get("inputs"), list):
-            n["inputs"] = [f"{map_site(nid, 'inputs', ref.split('.', 1)[0])}"
-                           f"{('.' + ref.split('.', 1)[1]) if '.' in ref else ''}"
+            _cls_ids = parent_ids | full_ns | set(exports_map) | inner_bare
+            n["inputs"] = [(_meta_ref_rewrite(ref, _cls_ids, lambda h: map_site(nid, "inputs", h))
+                            or f"{map_site(nid, 'inputs', ref.split('.', 1)[0])}"
+                               f"{('.' + ref.split('.', 1)[1]) if '.' in ref else ''}")
                            for ref in n["inputs"]]
         if isinstance(n.get("requires"), dict):
             n["requires"] = {map_site(nid, "requires", k): v
                              for k, v in n["requires"].items()}
         fo = n.get("fanout")
         new_item_head = None
-        if isinstance(fo, dict) and isinstance(fo.get("ledger"), list):
+        _led = _fanout_ledger_rewrite(fo, lambda h: map_site(nid, "fanout.ledger", h))
+        if _led is not None:
             # #85: ledger source heads are parent refs at the include boundary —
             # mapped like inputs/requires (the sixth id-ref surface, in lockstep).
-            fo = dict(fo, ledger=[_ledger_ref_rewrite(r, lambda h: map_site(nid, "fanout.ledger", h))
-                                  for r in fo["ledger"]])
-            n["fanout"] = fo
+            fo = n["fanout"] = _led
         if isinstance(fo, dict) and isinstance(fo.get("items_from"), str) \
                 and fo.get("items") is None:
             head, _, rest = fo["items_from"].partition(".")
@@ -4424,7 +4685,7 @@ def expand_includes(graph, library_reader):
 
     Expand a graph's top-level `include` annotation into a plain, include-STRIPPED
     wf/1 graph: every included library graph is recursively expanded inner-first,
-    namespaced (`alias__<inner-id>`), rewritten across the five id-ref surfaces,
+    namespaced (`alias__<inner-id>`), rewritten across the six id-ref surfaces,
     seed-rendered on {run.KEY} INSIDE its subtree only, then spliced; the parent's
     refs to the include must use exported names or literal alias__id (bare inner
     ids are refused). Every guard is a ValueError with a named single-string
@@ -4958,12 +5219,17 @@ def record_efp_valid(rec, byid, node, field="efp", memo=None):
                                       (type(rec["fp_rule_version"]) is int and rec["fp_rule_version"] in FP_RULES)) and fingerprint_valid(
         rec.get(field), lambda rule: efp(byid, node, rule=rule, memo=memo), rec.get("fp_rule_version"))
 
-def runner_exit_read(r, pid_path=None):
+def runner_exit_read(r, pid_path=None, graph=None):
     """Graph-bound runner verdict, or a crash when a previous pid lacks identity.
-    No pid file means a fresh, not-yet-spawned run, not a crash."""
+    No pid file means a fresh, not-yet-spawned run, not a crash. `graph` is the
+    caller's already-read committed revision when the caller holds one (the read
+    model hands in the SAME graph.json parse its state publishes —
+    bd_2026-11-25-cj2: one response, one revision, so the verdict validates
+    against the revision the response ships); graph=None keeps the standalone
+    read byte-identical (exactly one internal graph load)."""
     rec = jload(Path(r) / "runner_exit.json")
     if isinstance(rec, dict) and rec.get("reason"):
-        current_graph = jload(Path(r) / "graph.json")
+        current_graph = jload(Path(r) / "graph.json") if graph is None else graph
         if ("fp_rule_version" in rec and rec["fp_rule_version"] not in FP_RULES) or not fingerprint_valid(rec.get("graph_fingerprint"),
                                  lambda rule: graph_fingerprint(current_graph, rule=rule),
                                  rec.get("fp_rule_version")):
@@ -4988,6 +5254,224 @@ def is_external_kill(reason):
     return (isinstance(reason, str)
             and reason.startswith("terminated: SIGTERM")
             and "(external:" in reason)
+
+# ---------- fan item-leg ledger classification (est-sy342.40) ----------
+# est-1n7gx: every ledger walk names its scan order before the first read —
+# the one total order here is `sorted()` over the record filenames; the door's
+# preserved enumeration and the scheduler's seeding both ride it, so receipt
+# bytes and the resume spawn trace are stable across boots and machines.
+# est-sy342.40: this is that ONE computation — the same call the redrive door
+# answers with and the wave consults at dispatch, so the door's reply and the
+# scheduler's behavior cannot drift out of each other. The reply:
+#   preserved {stem: rec} — committed done/partial/skipped facts under a
+#       CURRENT efp. Only static rosters: an `items_from` list rides an
+#       upstream record's OUTPUT, which can move under a byte-identical efp
+#       (bd_2026-11-13-cj2 leg D — efp hashes the node def, not the produced
+#       items), so a dynamic leg re-launches as one fresh captured pair
+#       (#692-F) and claiming preservation there overstates the evidence.
+#   failed [paths]       — committed `failed` facts (a cancel straggler's
+#       failed+cancelled record is the same kind of fact: replaying it would
+#       erase a decision this ledger already made). Any roster: a failed
+#       record's bytes stand as the verdict whether or not the leg is
+#       re-drivable; the caller archives and unlinks before the re-drive.
+#   started [stems]      — `running` markers under a CURRENT efp (static
+#       rosters): the leg STARTED and its commit never finished. A marker is
+#       the only evidence a wave may be interrupted at, and the only kind
+#       that ENTAILS loss when destroyed — which is why the recovery
+#       exemption keys on it and never on an absence.
+# THE LEDGER NAME LAW (exact-head holds 1 and 2 on #835). A fan's item record
+# is named `<full node id>.<decimal index>.json`, and a node id may legally
+# carry dots and digits (the validator's charset is [A-Za-z0-9_.-] with an
+# alnum start). Two filename-shaped guesses read that name wrong, and both were
+# holds:
+#   `stem.split(".", 1)[1]` called item 0 of the fan `wave.batch` "batch.0",
+#       so dispatch could not use the key, the door advertised an identity no
+#       file has, and the wave relaunched legs it had promised to preserve;
+#   the glob `<id>.[0-9]*.json` called the aggregate record of the independent
+#       node `fan.7report` an item leg of the fan `fan`, so invalidating the
+#       fan silently deleted a node outside the cone and re-spawned it.
+# Every reader of a fan's ledger therefore asks ONE question of a filename —
+# `fan_item_record_id` — and nothing re-derives identity from a shape again.
+def fan_item_record_id(node_id, name):
+    """The ONE fan-item identity law: the decimal item index when filename
+    `name` is node `node_id`'s OWN item record, else None. The id matches as a
+    full literal prefix (so `wave.batch.0.json` is item `0` of `wave.batch`,
+    not `batch.0`) and the remainder must be decimal only (so
+    `fan.7report.json` is the aggregate of the node `fan.7report` and never a
+    leg of `fan`). Node ids carry no glob metacharacters ([A-Za-z0-9_.-] per
+    the validator), which is what lets callers use a cheap literal-prefix glob
+    as a prefilter and confirm here."""
+    m = re.fullmatch(re.escape(str(node_id)) + r"\.([0-9]+)\.json\Z", str(name))
+    return m.group(1) if m else None
+
+def fan_item_record_paths(r, node_id):
+    """[(index, path)] for every item record this fan node owns, in the named
+    scan order (sorted filenames, est-1n7gx). The glob is a prefilter, never
+    the law: a dotted id makes `<id>.[0-9]*` reach an unrelated node's
+    aggregate, so every hit is confirmed by `fan_item_record_id` before it is
+    claimed. A missing or unreadable nodes dir means the ledger is absent, not
+    corrupt, and yields no records."""
+    out = []
+    try:
+        cands = sorted((Path(r) / "nodes").glob(f"{node_id}.*.json"))
+    except OSError:
+        return out
+    for p in cands:
+        _idx = fan_item_record_id(node_id, p.name)
+        if _idx is not None:
+            out.append((_idx, p))
+    return out
+
+def fan_item_replay_scan(r, byid, node, memo=None):
+    n = byid[node["id"]]
+    preserved, failed, started = {}, [], []
+    # est-cj2-dyn-efp (static-scoping precedent): the FAILED delete-set is a
+    # ledger row for ANY fan, but a replay claim exists only where a record
+    # maps 1:1 onto an index of the graph itself — see the docstring. A
+    # dynamic roster therefore contributes only its failed legs; its done and
+    # `running` rows are not claims at all (exact-head hold 2: claiming them
+    # advertised item bytes the wholesale re-launch overwrites).
+    static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
+    for _idx, p in fan_item_record_paths(r, n["id"]):
+        try:
+            irec = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if irec.get("status") == "failed":
+            failed.append(p)            # Path: the caller archives and unlinks
+            continue
+        if not static_roster:
+            continue                    # est-sy342.40 (exact-head hold 2): a
+                                        # dynamic leg is NEVER replayed, so it
+                                        # can be neither a preserved fact nor
+                                        # an exempt marker. The efp check
+                                        # below could not have proven such a
+                                        # row anyway (an items_from roster
+                                        # rides an upstream record's OUTPUT,
+                                        # which can move under a byte-
+                                        # identical efp) — gating only the
+                                        # CHECK let unverified done rows out
+                                        # as `preserved` while dispatch re-
+                                        # launched and re-committed exactly
+                                        # those bytes: the door advertised
+                                        # item bytes it overwrote (main's
+                                        # false claim). Only the delete-set
+                                        # above is shape-free.
+        if not record_efp_valid(irec, byid, n, memo=memo):
+            continue
+        if irec.get("status") in ("done", "partial", "skipped"):
+            preserved[_idx] = irec      # _idx: the identity the walk confirmed,
+        elif irec.get("status") == "running":   # never a filename re-parse
+            started.append(_idx)
+    return preserved, failed, started
+
+# ---------- est-sy342.68: record ownership across amend revisions ----------
+
+def _record_path_claim(stem, name, idset):
+    """The ONE identity that owns record file `nodes/<name>` under the graph whose
+    node table is `idset`, or None when that graph attributes the path to no
+    node. Aggregate wins (a node literally named `X.3` owns `X.3.json`), then fan
+    items under the ledger name law (fan_item_record_id): a fan claims EVERY
+    decimal index of its ledger name — static and dynamic rosters alike (est-
+    sy342.68 re-ruling, verdict comment 7539021716: a roster bound here made a
+    prior revision's `X.<N>.json` dead weight beside a shrunk or short static
+    roster, and every LEDGER CONSUMER then needed its own patch — redrive got
+    one, the rework round's whole-ledger unlink still ate the record; one claim
+    scope covers all consumers together). The ledger name IS the ownership
+    claim, the same law #835 enforces in-revision. A file the graph attributes
+    to neither is dead weight, never a claim."""
+    if stem in idset:
+        return ("agg", stem, None)
+    if "." not in stem:
+        return None
+    parent = stem.rsplit(".", 1)[0]
+    idx = fan_item_record_id(parent, name)
+    if idx is None or parent not in idset:
+        return None
+    fan = idset[parent].get("fanout")
+    if not isinstance(fan, dict):
+        return None
+    return ("item", parent, idx)
+
+def _record_owner_nodes_tbl(nodes):
+    return {n["id"]: n for n in (nodes or [])
+            if isinstance(n, dict) and isinstance(n.get("id"), str)}
+
+def amend_record_ownership_errors(graph, run_dir=None):
+    """est-sy342.68 (cross-revision half of #835): a prior writer's record file
+    must not silently change owner when a revision admits a different identity
+    at the same path. #835 refuses node `X.3` beside fan `X` inside ONE revision;
+    across revisions the pair never coexists — the fan is amended away and its
+    committed `nodes/X.3.json` stands on disk, so a later revision admitting node
+    `X.3` (mirror: admitting the fan whose item lands on a committed aggregate)
+    would read or overwrite a record it did not write. The amend door refuses
+    such a claim with ONE clear error naming the stale record.
+
+    Decidable where it must bite: for every `nodes/*.json` that EXISTS in the run
+    dir, the new graph's claim (_record_path_claim) must match the identity the
+    file's NEWEST committing revision attributes it to — every graph the run ever
+    committed, oldest first (first amends.jsonl row's `old`, then each `new`, via
+    _amend_snapshots), the on-disk head last, so the head alone governs an
+    unamended run and a timeline governs an amended one. File unattributed by
+    any revision (orphan) -> no prior owner, lands; claim == owner (a fan
+    keeping its item ledger, a node re-running under its own def edit) -> lands.
+    run_dir=None (run launch, submit, save — no prior revisions) contributes
+    nothing; a run dir without a committed graph likewise."""
+    if run_dir is None:
+        return []
+    r = Path(run_dir)
+    head = jload(r / "graph.json")
+    if not isinstance(head, dict):
+        return []                                   # no committed graph = no history
+    new_nodes = (graph or {}).get("nodes") if isinstance(graph, dict) else None
+    if not isinstance(new_nodes, list):
+        return []
+    new_tbl = _record_owner_nodes_tbl(new_nodes)
+    if not new_tbl:
+        return []
+    revisions = []                                  # every graph this run committed
+    try:
+        for _at, old_nodes, new_rev_nodes in _amend_snapshots(r):
+            revisions.append(old_nodes)
+            revisions.append(new_rev_nodes)
+    except Exception:
+        pass                                        # torn timeline: the head still governs
+    revisions.append(head.get("nodes"))
+    revision_tbls = [_record_owner_nodes_tbl(n) for n in reversed(revisions)]
+    try:
+        files = sorted((r / "nodes").glob("*.json"))
+    except OSError:
+        return []
+    errs = []
+    for p in files:
+        try:
+            if not p.is_file():
+                continue
+        except OSError:
+            continue
+        name = p.name
+        stem = name[:-len(".json")]
+        claim = _record_path_claim(stem, name, new_tbl)
+        if claim is None:
+            continue                                # the new graph wants nothing here
+        owner = None
+        for tbl in revision_tbls:
+            owner = _record_path_claim(stem, name, tbl)
+            if owner is not None:
+                break                               # newest committing revision wins
+        if owner is None or owner == claim:
+            continue
+        def _who(kind, nid, idx):
+            return (f"the aggregate record of node {nid!r}" if kind == "agg"
+                    else f"fan item {idx} of node {nid!r}")
+        rec_path = f"nodes/{name}"
+        errs.append({"node": claim[1], "field": "id",
+                     "msg": f"amend refused: {rec_path} was committed as "
+                            f"{_who(*owner)}; the new graph claims the same path as "
+                            f"{_who(*claim)} — the new claimant would read or "
+                            f"overwrite a record it did not write. Unlink "
+                            f"{rec_path} or choose a different node id"})
+    return errs
 
 # ---------- node state (the ONE validity rule: stored efp == current efp) ----------
 
@@ -5124,6 +5608,61 @@ def node_rec(r, n, byid, memo=None, legacy_memo=None):
             return st, rec
         return "pending", rec
     return "pending", rec
+
+# ---------- clean-lane verdict (est-2ek.1.660 boot twin of _lane_gate; est-sy342.21 shared) ----------
+
+def lane_wreckage_scan(r, nodes, run_cmd=None, skip_committed=False):
+    """The ONE clean-lane verdict: one typed entry per declared `repo:` lane that a
+    re-drive would run onto while it still carries the dead attempt's uncommitted
+    TRACKED wreckage. The boot assert (wf._boot_lane_assert) and the door
+    (amend/wait/status responses, est-sy342.21) call THIS function, so the answer
+    the owner reads and the refusal the boot makes can never disagree on the same
+    bytes: same `git status --porcelain --untracked-files=no`, same scan-free law
+    (NO `repo:` declaration = NO scan — golden-solo bytes untouched), same
+    fail-open where git itself cannot answer (never raises, never bricks).
+    skip_committed=True adds the will-rerun scope (est-sy342.21 ask #2): a node
+    whose record is a CURRENT (efp-valid) committed verdict — done/partial/
+    skipped/failed — is replay-skipped, its lane is never re-executed, so a
+    FINISHED node's post-commit dirt must not block the run; redrive drops those
+    records and an amend invalidates them via efp, and the next scan names them
+    again. Use node_rec — the ONE validity rule — not a bare record status read.
+    `run_cmd` is subprocess.run-shaped: the runner passes _aux_run so its own
+    probe rides the aux pid registry (#61c law: the orphan pool must never
+    mistake it for an adopted escapee). Entry shape is the boot refusal's:
+    {node, lane, dirty[:20], bank_patch, bank_cmd}."""
+    r = Path(r)
+
+    def _probe(cmd, timeout):
+        if run_cmd is not None:
+            return run_cmd(cmd, timeout=timeout)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+    byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
+    memo = {}
+    offenders = []
+    for n in nodes:
+        if not isinstance(n, dict) or n.get("type") != "agent" or n.get("repo") is None:
+            continue                                  # scan-free: undeclared = never scanned
+        if skip_committed and node_rec(r, n, byid, memo=memo)[0] in \
+                ("done", "partial", "skipped", "failed"):
+            continue                       # replay-skipped: this re-drive never touches it
+        rp = Path(str(n["repo"])).expanduser()
+        if not rp.is_absolute():
+            rp = r / rp
+        try:
+            p = _probe(["git", "-C", str(rp), "status", "--porcelain",
+                        "--untracked-files=no"], 10)
+        except Exception:
+            continue                          # git can't answer: fail open, never brick the run
+        if p.returncode != 0:
+            continue
+        dirty = [l for l in p.stdout.splitlines() if l.strip()]
+        if not dirty:
+            continue
+        offenders.append({"node": n["id"], "lane": str(rp), "dirty": dirty[:20],
+                          "bank_patch": str(r / "wip" / f"{n['id']}.patch"),
+                          "bank_cmd": f"git -C {rp} stash push -m redrive:{r.name}:{n['id']}"})
+    return offenders
 
 # ---------- publisher capability gate (est-2ek.1.603) ----------
 # A node that has publication side effects DECLARES it (`publishes: true`); the
@@ -5309,25 +5848,25 @@ def _tok_when(s):
     return toks
 
 
-def _when_or(toks, pos, outputs):
-    val, pos = _when_and(toks, pos, outputs)
+def _when_or(toks, pos, outputs, records=None, byid=None):
+    val, pos = _when_and(toks, pos, outputs, records, byid)
     while pos < len(toks) and toks[pos] == "or":
-        rhs, pos = _when_and(toks, pos + 1, outputs)
+        rhs, pos = _when_and(toks, pos + 1, outputs, records, byid)
         val = val or rhs
     return val, pos
 
-def _when_and(toks, pos, outputs):
-    val, pos = _when_not(toks, pos, outputs)
+def _when_and(toks, pos, outputs, records=None, byid=None):
+    val, pos = _when_not(toks, pos, outputs, records, byid)
     while pos < len(toks) and toks[pos] == "and":
-        rhs, pos = _when_not(toks, pos + 1, outputs)
+        rhs, pos = _when_not(toks, pos + 1, outputs, records, byid)
         val = val and rhs
     return val, pos
 
-def _when_not(toks, pos, outputs):
+def _when_not(toks, pos, outputs, records=None, byid=None):
     if pos < len(toks) and toks[pos] == "not":
-        val, pos = _when_not(toks, pos + 1, outputs)
+        val, pos = _when_not(toks, pos + 1, outputs, records, byid)
         return (not val), pos
-    return _when_cmp(toks, pos, outputs)
+    return _when_cmp(toks, pos, outputs, records, byid)
 
 class _SV:
     """Syntax-mode value: total-order sentinel so a PARSE-ONLY pass never raises
@@ -5341,12 +5880,12 @@ class _SV:
     def __bool__(self): return True
 _SYNTAX = _SV()
 
-def _when_atom(toks, pos, outputs):
+def _when_atom(toks, pos, outputs, records=None, byid=None):
     if pos >= len(toks):
         raise ValueError("unexpected end of expression")
     t = toks[pos]
     if t == "(":
-        val, pos = _when_or(toks, pos + 1, outputs)
+        val, pos = _when_or(toks, pos + 1, outputs, records, byid)
         if pos >= len(toks) or toks[pos] != ")":
             raise ValueError("missing )")
         return val, pos + 1
@@ -5364,21 +5903,33 @@ def _when_atom(toks, pos, outputs):
         if outputs is _SYNTAX:
             return _SV(), pos + 1
         path = t.split(".")
-        cur = outputs
-        for p in path[1:]:
-            if isinstance(cur, list):
-                try: cur = cur[int(p)]
-                except (ValueError, IndexError): return None, pos + 1
-            elif isinstance(cur, dict): cur = cur.get(p)
-            else: return None, pos + 1
-        return cur, pos + 1
+        if len(path) == 1:
+            return outputs, pos + 1
+        # est-sy342.42 hold 1 (review 7500425847): the `when` reader rides THE
+        # SAME walk as every other reference surface — resolve_ref and its
+        # derived fan `items` view — instead of a hand-rolled raw-key twin.
+        # The twin is what let the aggregate shrink silently SKIP a branch
+        # whose predicate origin/main answered True.
+        return resolve_ref(outputs, ".".join(path[1:]), None, byid=byid), pos + 1
+    if t == META_REF_HEAD or t.startswith(META_REF_HEAD + "."):
+        # #459 G6 record atom: `meta.<node>.<key>` reads the committed RECORD.
+        # Syntax mode never touches data. Without a records= reader (a caller
+        # that predates the atom) and on a truncated shape the atom resolves
+        # to None — the honest absence, the same read a missing field gets;
+        # the door refuses such refs before any runner ever sees one.
+        if outputs is _SYNTAX:
+            return _SV(), pos + 1
+        segs = t.split(".")
+        if records is None or len(segs) < 3:
+            return None, pos + 1
+        return records(segs[1], segs[2:]), pos + 1
     raise ValueError(f"unexpected token {t!r}")
 
-def _when_cmp(toks, pos, outputs):
-    lhs, pos = _when_atom(toks, pos, outputs)
+def _when_cmp(toks, pos, outputs, records=None, byid=None):
+    lhs, pos = _when_atom(toks, pos, outputs, records, byid)
     if pos < len(toks) and toks[pos] in ("==", "!=", ">", ">=", "<", "<="):
         op = toks[pos]; pos += 1
-        rhs, pos = _when_atom(toks, pos, outputs)
+        rhs, pos = _when_atom(toks, pos, outputs, records, byid)
         # TypeError (comparing mismatched types) PROPAGATES — when_true turns it
         # into a HOLD. A gate must never be skipped by a failing assumption.
         # Lazy dispatch: evaluating all operators eagerly would raise on the
@@ -5396,7 +5947,9 @@ def when_expr_ok(expr):
     so a value TypeError can never short-circuit the structural pass and mask a
     trailing token. Malformed syntax is REJECTED at submit and at runner startup;
     value errors against live data surface at fire time as a HOLD (fail-safe)."""
-    GRAMMAR = ("grammar: out.<node>.<dotted.path> compared (== != > >= < <=) with "
+    GRAMMAR = ("grammar: out.<node>.<dotted.path> (or meta.<node>.<record-key>, "
+               "#459 G6 — see the closed served set below the grammar) compared "
+               "(== != > >= < <=) with "
                "literals, joined by and/or/not, parentheses allowed")
     toks = None
     try:
@@ -5415,18 +5968,139 @@ def when_expr_ok(expr):
         return f"when: unexpected token {toks[pos]!r} ({GRAMMAR})"
     return None
 
-def when_true(gate, outputs):
-    """Conditional-gate predicate over a BOUNDED grammar (out paths, literals,
-    comparisons, and/or/not, parens) — never Python eval. A broken 'when' FAILS
-    SAFE to hold (a typo must never silently skip a human gate): both value
-    errors AND unconsumed trailing tokens raise into the hold path."""
+def when_true(gate, outputs, records=None, byid=None):
+    """Conditional-gate predicate over a BOUNDED grammar (out paths, meta record
+    atoms, literals, comparisons, and/or/not, parens) — never Python eval. A
+    broken 'when' FAILS SAFE to hold (a typo must never silently skip an
+    operator gate): both value errors AND unconsumed trailing tokens raise
+    into the hold path. `records` is the #459 G6 reader callable
+    (node_id, key_path) -> value|None — meta_reader_for binds it to a run dir;
+    an absent reader resolves every meta atom to None (the missing-field law),
+    so legacy callers and forged harnesses stay byte-behavioural. `byid` (the
+    graph's id->node map) is est-sy342.42 hold 1: the out-path rides resolve_ref,
+    so a fan's derived `items` view answers a `when` exactly as it answers an
+    input ref — and only for a node the graph declares as a fan-out (hold 2)."""
     w = gate.get("when")
     if not w:
         return True
-    val, pos = _when_or(_tok_when(w), 0, outputs)
+    val, pos = _when_or(_tok_when(w), 0, outputs, records, byid)
     if pos != len(_tok_when(w)):
         raise ValueError("when: trailing tokens")
     return bool(val)
+
+
+# ---------- #459 G6: the meta.<node>.<key> record-ref atom ----------
+# `when`/`inputs` historically resolved only against committed OUTPUT dicts;
+# what the runner stamped ABOUT the attempt — most load-bearingly served_model
+# — sat on the node record with no ref grammar, so a model-family divergence
+# (a lane pinned to one family, served another) could never branch a graph
+# in-run and the trail audit stayed a prose read of run-dir records. This atom
+# reads the committed record, served CLOSED: the keys of META_RECORD_KEYS and
+# dotted continuations inside them, NEVER the output bytes (those stay on the
+# `out.<id>.<path>` surface, which is what feeds efp — no output promotion).
+# ONE parser (parse_meta_ref) and ONE reader (meta_read) serve the door
+# (validate_graph_errors head/key refusals), both include rewrites, the runner
+# input site and when_true — no drift twins.
+META_REF_HEAD = "meta"
+META_RECORD_KEYS = ("attempts", "billed_models", "error_class", "metrics", "ms",
+                    "served_billing_provider", "served_model", "status")
+
+
+def parse_meta_ref(ref, node_ids):
+    """Classify one author ref against the record atom: 'meta.<node-id>.<key[.sub...]>'
+    whose middle segment names a node in node_ids resolves to (node_id, dotted key
+    tail); anything else resolves to None — an ordinary output ref. The head word
+    alone never captures a ref: a graph with a node literally named `meta` keeps
+    `meta.<field>` as output bytes (an atom against THAT node reads
+    meta.meta.<key>). Membership of the middle segment in node_ids is the WHOLE
+    disambiguation law and every caller classifies against the same graph, so the
+    door, the include rewrite and the runtime can never disagree on which surface
+    a ref took. Malformed atoms (missing key part, unserved key) still classify
+    where the middle segment is a real node — the door owns naming the defect."""
+    if not isinstance(ref, str) or not ref.startswith(META_REF_HEAD + "."):
+        return None
+    parts = ref.split(".")
+    if len(parts) < 3 or parts[1] not in node_ids:
+        return None
+    return parts[1], ".".join(parts[2:])
+
+
+def node_declares_fanout(byid, nid):
+    """est-sy342.42 hold 2 (review 7500425847): the ONE fan-provenance question
+    the derived `items` view asks — does the GRAPH declare this node as a
+    fan-out? Never the shape of a payload: a solo agent whose whole answer
+    happens to be an object carrying an `all_results` member is not a fan
+    aggregate, and inventing an `items` view for it fabricates an input that
+    launches a dependent on data no fan ever committed (and the same shape-rule
+    gap silently SKIPS a `when` branch, whose reader sees raw keys and finds no
+    `items` at all on a deduplicated record). A legacy record needs no
+    provenance: its stored `items` key answers before any derivation."""
+    n = (byid or {}).get(nid)
+    return isinstance(n, dict) and bool(n.get("fanout"))
+
+
+def _ref_walk(cur, parts, missing, fan_head=False):
+    """One dotted walk over lists/dicts — the single path law shared by
+    resolve_ref and the record reader: indexable list steps, key'd dict steps,
+    anything else is the passed absence. One materialized key (est-sy342.42):
+    the FIRST segment landing on a FAN head's output dict may answer `items`
+    from the derived harvest view — keyed to `fan_head` (the graph's fan-out
+    declaration, the caller's hands) and never to a payload that merely carries
+    `all_results`. A stored key always wins, so legacy records read their own
+    bytes; the derivation stays a first-segment rule because a nested payload's
+    `items` is user bytes and no reader may reinterpret them."""
+    for i, p in enumerate(parts):
+        if isinstance(cur, list):
+            try: cur = cur[int(p)]
+            except (ValueError, IndexError): return missing
+        elif isinstance(cur, dict):
+            if p in cur:
+                cur = cur[p]
+            elif i == 0 and p == "items" and fan_head:
+                derived = fan_items_view(cur)
+                if derived is None:
+                    return missing
+                cur = derived
+            else: return missing
+        else: return missing
+    return cur
+
+
+def meta_read(r, byid, nid, key_path, missing=None):
+    """The runtime answer to 'what did this node's record stamp': the committed
+    record of `nid` under run dir `r`, read through node_rec's validity law (an
+    efp-stale record is pending, hence absence — a meta ref on an uncommitted
+    ancestor behaves exactly like today's missing-ancestor paths), walked at
+    key_path. The first segment must be a served key — enforced HERE, not only
+    at the door: the door guards authors, this guards whatever a mutated
+    graph.json still carries. A served key the record never stamps is absence;
+    a stamped-null reads null (resolve_ref's null-is-a-value law)."""
+    parts = [str(p) for p in key_path]
+    if not parts or parts[0] not in META_RECORD_KEYS:
+        return missing
+    n = (byid or {}).get(nid)
+    if n is None:
+        return missing
+    st, rec = node_rec(Path(r), n, byid)
+    if st == "pending" or not isinstance(rec, dict) or parts[0] not in rec:
+        return missing
+    return _ref_walk(rec, parts, missing)
+
+
+def meta_ref_value(r, byid, ref, missing=None):
+    """meta_read addressed by the author's ref string ('meta.<id>.<key...>')."""
+    parts = str(ref).split(".")
+    if len(parts) < 3:
+        return missing
+    return meta_read(r, byid, parts[1], parts[2:], missing)
+
+
+def meta_reader_for(r, byid):
+    """The records= callable shape when_true threads to its meta atoms, bound
+    to one run dir + node map."""
+    def read(nid, key_path):
+        return meta_read(r, byid, nid, list(key_path), None)
+    return read
 
 # ---------- WF-GRAFT-4 (est-f1w4u): fail-closed run resolution ----------
 # Two laws the runner and the read model SHARE (the release_law precedent: one
@@ -5444,14 +6118,26 @@ def run_abort_flag(r):
     return ab if isinstance(ab, dict) and ab.get("node") else None
 
 def dead_end_forks(nodes, states, rec_of=None):
-    """Fork ids whose every edge is UNTAKEN: a node settled done/partial with
-    >=2 direct consumers (after-edges) where EVERY consumer sits terminal-skipped
-    on an untaken edge — a false `when`, the all-deps-pruned cascade, a gate
-    skip. The skip-record discriminator: a consumer output {skipped:'on_fail'}
-    means the edge WAS TAKEN (the flow reached the arm, the death was caught,
-    the author tolerated it) and disqualifies the fork; an on_skip:'pass' arm
-    commits `done` and disqualifies it too. A single-consumer conditional tail
-    stays legitimate — never a fork. Returns [] when no router is fully dead."""
+    """WF-GRAFT-4 detection + est-sy342.56 report shape. Detection is unchanged:
+    a node settled done/partial with >=2 direct consumers (after-edges) where
+    EVERY consumer sits terminal-skipped on an untaken edge — a false `when`,
+    the all-deps-pruned cascade, a gate skip. The skip-record discriminator: a
+    consumer output {skipped:'on_fail'} means the edge WAS TAKEN (the flow
+    reached the arm, the death was caught, the author tolerated it) and
+    disqualifies the fork; an on_skip:'pass' arm commits `done` and
+    disqualifies it too. A single-consumer conditional tail stays legitimate —
+    never a fork. The REPORT is the fix: a fork id is a routing survivor, not
+    a cause (the incident row blamed a DONE merge node that the prunes merely
+    listed as an order_only predecessor). Each returned row names a PRUNED
+    node and, under `decided_by`, the node whose committed output decided the
+    prune: a false `when` answers with its own out./meta. operand owners (the
+    heads are parsed from the WHEN_TOKEN lex — a quoted string literal that
+    looks like a ref is a value, never an owner, and a whole-output
+    `out.<id>` comparison names its node); an
+    all-deps-pruned record traces through its skipped deps (a failed dep
+    answers directly); no on-disk decider answers with the node itself. Rows
+    dedupe by pruned node, sorted by pruned id, owners sorted; [] when no
+    router is fully dead."""
     byid = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}
     consumers = {nid: [] for nid in byid}
     for n in nodes:
@@ -5460,7 +6146,42 @@ def dead_end_forks(nodes, states, rec_of=None):
         for a in n.get("after") or []:
             if a in consumers:
                 consumers[a].append(n["id"])
-    forks = []
+    def rec(nid):
+        return (rec_of(nid) if rec_of else None) or {}
+    def decided_by(nid, seen):
+        # The node whose COMMITTED output decided this prune — traced through
+        # the all-deps-pruned cascade, cycle-safe (a revisit stops the walk).
+        if nid in seen or nid not in byid:
+            return set()
+        seen = seen | {nid}
+        n = byid[nid]
+        out = rec(nid).get("output")
+        mark = out.get("skipped") if isinstance(out, dict) else None
+        if mark == "all deps pruned":
+            owners = set()
+            for a in n.get("after") or []:
+                if states.get(a) == "failed":
+                    owners.add(a)
+                elif states.get(a) == "skipped":
+                    owners |= decided_by(a, seen)
+            if owners:
+                return owners
+        expr = n.get("when")
+        if expr is not None:
+            # est-sy342.56 hold 2 (review 7525653016): read PARSED operand
+            # heads, not raw predicate text. A quoted string literal that
+            # merely looks like a ref ('out.done_node.ok') is a VALUE, never
+            # a reference, and must not add its node to decided_by; conversely
+            # a whole-output comparison (`out.judge == None`) references
+            # judge and must not fall back to self-blame. _include_when_heads
+            # is the WHEN_TOKEN tokenizer's head extractor — the same lex the
+            # include pass existence-checks, so the two id-ref surfaces stay
+            # in lockstep.
+            owners = {m for m in _include_when_heads(str(expr)) if m in byid}
+            if owners:
+                return owners
+        return {nid}
+    causes = {}
     for n in nodes:
         nid = n.get("id")
         if not isinstance(nid, str) or states.get(nid) not in ("done", "partial"):
@@ -5473,13 +6194,93 @@ def dead_end_forks(nodes, states, rec_of=None):
             if states.get(c) != "skipped":
                 every_edge_dead = False
                 break
-            out = ((rec_of(c) if rec_of else None) or {}).get("output")
+            out = rec(c).get("output")
             if isinstance(out, dict) and out.get("skipped") == "on_fail":
                 every_edge_dead = False   # edge taken; the death was caught on purpose
                 break
         if every_edge_dead:
-            forks.append(nid)
-    return forks
+            for c in cs:
+                causes.setdefault(c, set()).update(decided_by(c, frozenset()))
+    return [{"pruned": c, "decided_by": sorted(owners)}
+            for c, owners in sorted(causes.items())]
+
+# ---------- est-orcj9.18.1: the run.done skip ledger (adopted law, enforcement half) ----
+# Bounded at every scale (owner law): the event line carries at most
+# SKIP_LEDGER_ROW_CAP rows and SKIP_LEDGER_CONSUMER_CAP consumer ids per row; the
+# true counts ride rows_total / consumers_total. The ledger has NO store of its
+# own — it is RECOMPUTED from the committed node records at every finalize and
+# at every cold read, so it can neither grow nor go stale (self-cleaning).
+SKIP_LEDGER_ROW_CAP = 16
+SKIP_LEDGER_CONSUMER_CAP = 8
+
+
+def skip_ledger(nodes, states, rec_of=None, *, row_cap=SKIP_LEDGER_ROW_CAP,
+                consumer_cap=SKIP_LEDGER_CONSUMER_CAP):
+    """The dead_end_forks precedent (one function, runner AND read model, no drift):
+    a when-pruned node — its OWN false-`when` skip committed on the prune arm (the
+    gate {gate:'skipped'} record or the marker-less agent skip; NEVER an
+    all-deps-pruned cascade, NEVER an on_fail catch, since neither evaluated the
+    predicate) — that is an ANCESTOR of any DONE node over after-edges owes a
+    justification: an `alternate_validation` naming a node that committed `done`
+    in this SAME run, or an explicit `skip_ok: true`. Rows list every such
+    ancestor with its green consumers; `ok` says the debt was paid, `alt_missing`
+    names an alternate that never ran green. Sorting is TOTAL (node ids are
+    unique): rows by pruned id, consumers by id — the collapse-to-one law.
+    Returns {"rows": [...capped...], "rows_total": N}. The RUNNER refuses the
+    done over any not-ok row (wf.py run.finalize, error_class skip_unvalidated);
+    the read model mirrors the refusal over the same bytes."""
+    byid = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}
+    consumers = {nid: [] for nid in byid}
+    for n in nodes:
+        if n.get("id") not in byid:
+            continue
+        for a in n.get("after") or []:
+            if a in consumers:
+                consumers[a].append(n["id"])
+
+    def rec(nid):
+        return (rec_of(nid) if rec_of else None) or {}
+
+    def when_pruned(nid):
+        n = byid[nid]
+        if n.get("when") is None or states.get(nid) != "skipped":
+            return False
+        r = rec(nid)
+        if r.get("status") != "skipped":
+            return False   # derived-pruned-but-uncommitted: no own skip record
+        out = r.get("output")
+        if isinstance(out, dict) and out.get("skipped") in ("all deps pruned", "on_fail"):
+            return False   # cascade / caught death — the predicate never fired
+        return True
+
+    rows = []
+    for nid in sorted(byid):   # node ids unique — TOTAL order
+        if not when_pruned(nid):
+            continue
+        greens, seen, stack = [], {nid}, [nid]
+        while stack:
+            for c in consumers.get(stack.pop()) or []:
+                if c in seen:
+                    continue
+                seen.add(c)
+                stack.append(c)
+                if states.get(c) == "done":
+                    greens.append(c)
+        if not greens:
+            continue   # the arm's whole subtree died — the prune default, no debt
+        greens.sort()   # node ids unique — TOTAL order
+        n = byid[nid]
+        av = n.get("alternate_validation")
+        alt_ran = isinstance(av, str) and av in byid and states.get(av) == "done"
+        so = n.get("skip_ok") is True
+        row = {"pruned": nid, "consumers": greens[:consumer_cap],
+               "consumers_total": len(greens),
+               "validated_by": av if alt_ran else None, "skip_ok": so,
+               "ok": alt_ran or so}
+        if isinstance(av, str) and not alt_ran:
+            row["alt_missing"] = av
+        rows.append(row)
+    return {"rows": rows[:row_cap], "rows_total": len(rows)}
 
 # ---------- the ONE read model ----------
 
@@ -5643,8 +6444,15 @@ def wait_spec_ok(w):
 
 # Lint the publishing shapes, not the separate gate mirror: a pass-skip
 # commits done and publishes the skip record, while prune publishes nothing.
+# owner_routing (est-orcj9.215, advisory aligned at est-sy342.17): every
+# MACHINE answer carries the run's routing record — timer and check parks
+# always, an operator hold via the default_option expiry arm — so the key is
+# common to all three kind faces. The record's own `via` field keeps a real
+# until_argv callback ("callback") distinguishable from the timer/auto-
+# release rides ("timer"/"auto_release") that carry routing as plain
+# run-owner metadata without ever dispatching a probe.
 GATE_OUT_COMMON = frozenset({"answer", "_def", "fp_rule_version", "at",
-                             "_machine", "_ui"})
+                             "_machine", "_ui", "owner_routing"})
 
 
 def gate_skip_output(when, fingerprint):
@@ -5665,7 +6473,7 @@ GATE_OUT_CHECK = GATE_OUT_TIMER | frozenset({"attempt", "last_exit",
 def gate_committed_fields(node):
     """Closed committed-answer field set for a gate node, by kind — the runtime
     kind law mirrored exactly (wf.py park: kind is `check` iff wait.until_argv,
-    else `timer`; no `wait` key = human hold). A human may also pre-empt a
+    else `timer`; no `wait` key = operator hold). The operator may also pre-empt a
     park, hence the shared meta keys across all kinds. Returns None when the
     kind is NOT statically known (a malformed non-dict `wait` — the error
     channel owns that defect; the advisory never guesses).
@@ -5949,7 +6757,7 @@ def dep_satisfied(states, a, allow_partial=False):
 
 
 def gate_question(node, nodes):
-    """FB-E1 (est-orcj9.60): the question text a held human gate SURFACES —
+    """FB-E1 (est-orcj9.60): the question text a held operator gate SURFACES —
     the author's `question` verbatim, or a synthesized default when the gate
     was authored without one, so `gate.held`, the status held face, and the
     owner notice never render a bare null the releaser must decode by opening
@@ -6053,10 +6861,54 @@ def release_law(nodes, states, released=()):
         return [a for a in (n.get("order_only") or ()) if a in dead and order_ok(a)]
     return deps_ok, deps_res, spliced
 
+def _launched_title(rec):
+    """The session title a spawn was ACTUALLY launched with: the value following
+    `--continue` in the record's own `spawn_cmd` (est-sy342.60), the ONE title the
+    live-child half of the verification law searches for.
+
+    The record's `attempt` is the cumulative per-(node,index) spawn counter and
+    NEVER resets; the launched title carries `run_child`'s attempt PARAMETER,
+    which restarts at 0 for every freshly minted skey (a transient/amend re-drive
+    mints a fresh session key and continues the prior work in a NEW session).
+    Re-deriving the title from `attempt` therefore names a title the live process
+    never carried: the skey-in-cmdline PID-reuse guard misses, a genuinely live
+    child reads dead, `status` shows the node pending, the amend preview lists it
+    under `will_reset_running`, and the adoption seam re-launches it instead of
+    adopting (a second writer on the same work). The stored argv is the one
+    source that cannot drift — it is what the runner handed Popen. A record with
+    no usable `spawn_cmd` (older run directories) falls back to the rebuild:
+    `skey` itself when it already carries the `#a` suffix, else
+    `<skey>#a<attempt>` — exactly the pre-829 line, and only reached there.
+    Callers prove `skey` TRUTHY, not its type: a truthy non-string `skey` is a
+    corrupt record with no title to read, answered "" (no title) rather than a
+    TypeError (est-sy342.119 FU-3)."""
+    cmd = rec.get("spawn_cmd")
+    if isinstance(cmd, str):
+        try:
+            cmd = shlex.split(cmd)
+        except ValueError:
+            cmd = []
+    if isinstance(cmd, (list, tuple)):
+        toks = [t for t in cmd if isinstance(t, str)]
+        for i, t in enumerate(toks):
+            if t == "--continue" and i + 1 < len(toks) and toks[i + 1]:
+                return toks[i + 1]
+    skey, attempt = rec.get("skey"), rec.get("attempt")
+    if not isinstance(skey, str):
+        # est-sy342.119 FU-3: a truthy NON-string skey with no usable `spawn_cmd`
+        # (a legacy/foreign raw record) has no launch title to read and none to
+        # rebuild — answer "" (no title). Callers only prove `skey` TRUTHY, and
+        # a falsy title already lands the honest no_title miss; the pre-guard
+        # shape raised TypeError from the `"#a" in skey` test instead.
+        return ""
+    return skey if "#a" in skey or not isinstance(attempt, int) else f"{skey}#a{attempt}"
+
+
 def _verify_spawn_rec(n, byid, rec):
     """ONE verification law for a spawn record (790c6ad): status=running + efp
-    match + pid alive (non-zombie) + the recorded skey title present in the
-    process's argv. Returns the verified identity
+    match + pid alive (non-zombie) + the LAUNCHED title (est-sy342.60: read from
+    the record's own argv, not re-derived from the cumulative `attempt`) present
+    in the process's argv. Returns the verified identity
     {pid, skey, started, attempt, log_path} or None. The skey-in-cmdline check
     is the PID-reuse guard and is NEVER relaxed: unknown identity is not proof
     of an active child. Shared by _active_spawns (display path) and
@@ -6066,7 +6918,7 @@ def _verify_spawn_rec(n, byid, rec):
     doors need only this — bd_2026-11-13-oaro).
     """
     if not isinstance(rec, dict) or rec.get("status") != "running" \
-            or not record_efp_valid(rec, byid, n):
+            or not record_efp_valid(rec, byid, n, memo=own_table_memo(byid, n)):
         return None
     return _spawn_rec_identity(rec)
 
@@ -6074,31 +6926,47 @@ def _verify_spawn_rec(n, byid, rec):
 def _spawn_rec_identity(rec):
     """The live-child half of the ONE spawn-record verification law (see
     _verify_spawn_rec — this is that same code, split, not a second copy):
-    status=running + a live non-zombie pid + the recorded skey title present in
-    the process's argv (the PID-reuse guard, NEVER relaxed here either).
-    Returns the identity dict or None."""
+    status=running + a live non-zombie pid + the LAUNCHED title (est-sy342.60:
+    `_launched_title` reads it out of the record's own argv, never re-derives it
+    from the cumulative `attempt`) present in the process's argv (the PID-reuse
+    guard, NEVER relaxed here either).
+    Returns the identity dict or None. The dict also carries `ppid` (the live
+    process's PARENT pid, est-sy342.38) whenever the platform can read it —
+    the amend preview uses it to attribute a running child to the run's CURRENT
+    runner; an unreadable ppid is absent, never guessed (unknown identity is not
+    proof of an active parent)."""
     if not isinstance(rec, dict) or rec.get("status") != "running":
         return None
     pid, skey = rec.get("pid"), rec.get("skey")
     if not isinstance(pid, int) or pid <= 0 or not isinstance(skey, str) or not skey:
         return None
-    title = skey if "#a" in skey or not isinstance(rec.get("attempt"), int) else f"{skey}#a{rec['attempt']}"
+    title = _launched_title(rec)
+    ppid = None
     try:
         os.kill(pid, 0)
         try:
             stat_text = Path(f"/proc/{pid}/stat").read_text()
-            state = stat_text.rsplit(")", 1)[1].split()[0]
+            fields = stat_text.rsplit(")", 1)[1].split()
+            state = fields[0]
+            # stat field 4 (after the comm-with-parens shift) is the parent pid.
+            ppid = int(fields[1])
             cmd = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").replace("\0", " ")
         except OSError:  # macOS/BSD: verify state and identity without procfs.
             row = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "stat=", "-o", "command="],
                                  capture_output=True, text=True, check=True, timeout=2).stdout
             state, cmd = row.strip().split(None, 1)
+            try:
+                ppid = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)],
+                                          capture_output=True, text=True, check=True,
+                                          timeout=2).stdout.strip())
+            except (OSError, ValueError, subprocess.SubprocessError):
+                ppid = None   # ps without a ppid column: absent, never guessed
         if state.startswith("Z") or title not in cmd.split():
             return None
     except (OSError, IndexError, ValueError, subprocess.SubprocessError):
         return None  # unknown identity is not proof of an active child
     return {**{k: rec[k] for k in ("pid", "started", "attempt", "log_path") if k in rec},
-            "skey": title}
+            "skey": title, **({"ppid": ppid} if isinstance(ppid, int) and ppid > 0 else {})}
 
 
 def spawn_record_live(r, nid):
@@ -6115,10 +6983,14 @@ def spawn_record_live(r, nid):
     _spawn_rec_identity code the adoption law uses. A pre-Popen marker (pid not
     yet stamped) counts as live: the kill is then refused at the child's own
     launch seam, and the kill marker keeps it refused — a killed lane stays
-    killed."""
+    killed. The item half rides the ledger name law (fan_item_record_paths,
+    est-sy342.40): the old `<nid>.[0-9]*.json` glob also matched an independent
+    node's own aggregate (`fan.7report` under the fan `fan`), and a foreign
+    lane's handle is not this lane's to return.
+    """
     out = []
     nd = Path(r) / "nodes"
-    for path in [nd / f"{nid}.json"] + sorted(nd.glob(f"{nid}.[0-9]*.json")):
+    for path in [nd / f"{nid}.json", *[p for _i, p in fan_item_record_paths(r, nid)]]:
         rec = jload(path)
         if not isinstance(rec, dict) or rec.get("status") != "running":
             continue
@@ -6176,7 +7048,7 @@ def _foreign_ns_spawn(r, n, byid, rec, ledger=None):
                 spawned = False
     if not spawned:
         return None
-    title = skey if "#a" in skey or not isinstance(rec.get("attempt"), int) else f"{skey}#a{rec['attempt']}"
+    title = _launched_title(rec)
     return {**{k: rec[k] for k in ("pid", "started", "attempt", "log_path") if k in rec},
             "skey": title, "verified": False,
             "unverified_because": "pid not visible in this pid namespace; runner lock held and "
@@ -6185,10 +7057,12 @@ def _foreign_ns_spawn(r, n, byid, rec, ledger=None):
 def _active_spawns(r, n, byid):
     """All verified uncommitted child identities, never historical DB liveness.
     A live runner's own ledger-proven child in a foreign pid namespace is listed
-    too, marked verified=False (est-2ek.1.818)."""
+    too, marked verified=False (est-2ek.1.818). The item half is the ledger name
+    law (fan_item_record_paths, est-sy342.40) — the same confirmation the index
+    extraction below already applied, now deciding the enumeration too."""
     records = [r / "nodes" / f"{n['id']}.json"]
     if n.get("fanout"):
-        records.extend(sorted((r / "nodes").glob(f"{n['id']}.[0-9]*.json")))
+        records.extend(p for _i, p in fan_item_record_paths(r, n["id"]))
     active = []
     for path in records:
         rec = jload(path)
@@ -6257,6 +7131,7 @@ def _progress_for(r, n):
                 if size > 65536:
                     fh.seek(-65536, os.SEEK_END)
                     fh.readline()  # drop the window's own head: it may itself be torn
+                    # read-to-EOF is right here: rows an appender lands after the size sample are the artifact's own newer tail; this reader enforces no byte budget
                     data = fh.read()
                 else:
                     data = fh.read()
@@ -6308,7 +7183,7 @@ def open_seat_waits(r, events_text=None):
     rows = []
     for fname, src in (("events.jsonl", "ev"), ("spawn-ledger.jsonl", "led")):
         try:
-            text = events_text if src == "ev" and events_text is not None else (Path(r) / fname).read_text()
+            text = events_text if src == "ev" and events_text is not None else (Path(r) / fname).read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             continue
         for line in text.splitlines():
@@ -6384,7 +7259,7 @@ def _node_extends(r, events_text=None):
     import math
     out = {}
     try:
-        text = events_text if events_text is not None else (Path(r) / "events.jsonl").read_text()
+        text = events_text if events_text is not None else (Path(r) / "events.jsonl").read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return out
     for line in text.splitlines():
@@ -6605,7 +7480,7 @@ def wake_tally(r):
     door omits the payload key. Never raises into a read."""
     last = {}
     try:
-        lines = Path(r).joinpath("wake.jsonl").read_text().splitlines()
+        lines = Path(r).joinpath("wake.jsonl").read_text(encoding="utf-8").splitlines()
     except Exception:
         return {}
     for line in lines:
@@ -6672,10 +7547,17 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     live = runner_alive(r, lock_state=_lock_state)
     # The writer commits node records before publishing its exit receipt.
     # Read in reverse order so a new done verdict cannot promote an older
-    # snapshot that missed the last node's output.
-    exit_state = runner_exit_read(r)
+    # snapshot that missed the last node's output. The exit verdict validates
+    # against the SAME graph parse this state publishes (bd_2026-11-25-cj2:
+    # one response, one revision — no second graph.json read here).
+    exit_state = runner_exit_read(r, graph=stored_graph)
+    # The whole file is read ONCE per derivation (the base read twice per
+    # status via the double derivation); a bounded tail was tried and is NOT
+    # taken: a verdict that depends on what writers will never write (a line
+    # over the window, invalid UTF-8 before it) is not worth the saving —
+    # the full strict read answers every byte shape identically to base.
     try:
-        events_text = (r / "events.jsonl").read_text()
+        events_text = (r / "events.jsonl").read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         events_text = ""
     outputs, states, nodes, recs = {}, {}, {}, {}
@@ -6694,6 +7576,12 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                           "disposition": disposition_of("running" if active else st,
                                                         (rec or {}).get("error_class")),
                           "stale_of_amend": bool(rec) and st == "pending" and rec.get("status") in ("done", "partial", "failed", "skipped") or None}
+        _rc = (rec or {}).get("route_challenge")
+        if st in ("done", "partial", "failed") and isinstance(_rc, str) and _rc:
+            # est-sy342.104 F1: the commit-with-note challenge rides the operator's
+            # node row — present only when the record is a current verdict (a stale
+            # record reads pending, never a fact; no key = byte-identical to main).
+            nodes[n["id"]]["route_challenge"] = _rc
         if st in ("done", "partial"):
             receipts = external_effect_receipts(n, rec)
             if receipts:
@@ -6736,12 +7624,24 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
             last = event
     status = "running" if live else "interrupted"
     held = None
+    _dead_end = []
+    _skip_ledger = []
     if (last or {}).get("event") == "run.stopped":
         status = "stopped"
     elif (last or {}).get("event") == "run.partial":
         # est-3acn: a RunBudget-capped run that finalized gracefully (the event
         # is the fact; the runner_exit verdict below outranks it when present).
+        # est-sy342.123 F1: the partial close owes the same skip-ledger view —
+        # PAID rows surface on the read (honest absence keeps keyless bytes
+        # main's); an UNPAID row flips the read done->failed style, the same
+        # direction est-sy342.123 F2 pins for retained runs: the pre-law close
+        # wrote the graceful-partial line before the debt was priced, and the
+        # debt is a fact of the committed records, not of the clock.
         status = "partial"
+        _sl = skip_ledger(graph["nodes"], states, lambda c: recs.get(c) or {})
+        _skip_ledger = _sl["rows"]
+        if any(not q["ok"] for q in _skip_ledger):
+            status = "failed"
     elif run_abort_flag(r):
         # WF-GRAFT-4 (est-f1w4u): a persisted abort flag outranks every branch
         # verdict short of an explicit stop/partial close — aborted > (done).
@@ -6752,8 +7652,20 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
             and not open_rework_faces(r, graph["nodes"]):   # MF3a (#790 review): an open face is unfinished work
         # WF-GRAFT-4: all-settled over a dead-end router is a FAILED close,
         # never a silent idle — the same scan the runner applies pre-finalize.
-        status = "failed" if dead_end_forks(graph["nodes"], states,
-                                            lambda c: recs.get(c) or {}) else "done"
+        # est-sy342.56: the scan returns the pruned nodes plus the committed
+        # outputs that decided each prune; the view publishes them (honest
+        # absence, est-3acn verbatim-key-set law) so the failed-status `next`
+        # rows can name the cause instead of `unknown`.
+        _dead_end = dead_end_forks(graph["nodes"], states,
+                                   lambda c: recs.get(c) or {})
+        # est-orcj9.18.1: the same pre-finalize scan for the skip-ledger debt
+        # (a when-pruned ancestor of a done node owing no alternate_validation
+        # / skip_ok) — one truth between runner and reader over the same bytes.
+        _sl = skip_ledger(graph["nodes"], states, lambda c: recs.get(c) or {})
+        _skip_ledger = _sl["rows"]
+        status = ("failed" if (_dead_end
+                               or any(not r["ok"] for r in _skip_ledger))
+                  else "done")
     else:
         # est-1n7gx (collapse-to-one law): declaration-order contract (see wf.py
         # gate pick) — the read model shows the FIRST ready gate in graph.json node
@@ -6771,7 +7683,12 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
             gate = None
         if gate and gate_answer_valid(r, gate, byid, fp_memo, legacy_memo) is None:
             try:
-                cond = when_true(gate, outputs)
+                # #459 G6: the read model binds the SAME record reader the runner
+                # uses (the shared-law precedent of this module) — a gate with a
+                # meta atom shows what the pass-head will decide, never a
+                # records-less drift twin.
+                cond = when_true(gate, outputs, records=meta_reader_for(r, byid),
+                                 byid=byid)
                 held = {"id": gate["id"],
                         "question": gate_question(gate, graph["nodes"]),
                         "options": gate.get("options"), "context": gate.get("context")}
@@ -6818,11 +7735,23 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         status = "stopped"
     elif verdict == "budget_exhausted":
         # est-3acn: the runner's own capped-out verdict — a graceful partial
-        # regardless of which node died the cap (failed and partial node records
-        # both stand as committed; the run is terminal, not blocked).
-        status = "partial"
+        # regardless of which node died the cap (failed and partial node
+        # records both stand as committed; the run is terminal, not blocked).
+        # est-sy342.123 F1: the grace is owed only over a settled ledger — a
+        # retained pre-law partial whose records show UNPAID skip debt reads
+        # failed (the same flip the run.partial event branch applies).
+        status = "failed" if any(not q["ok"] for q in _skip_ledger) else "partial"
     elif verdict.startswith("blocked by failed"):
         status = "failed"
+    elif verdict.startswith("blocked by skip_unvalidated"):
+        # est-sy342.123 F1: a capped close the debt REFUSED — main() wrote no
+        # run.partial line, so the event branch above never ran. The reader
+        # recomputes the same rows the run.blocked line carries (one truth):
+        # pending never-launched lanes keep the all-settled branch out of
+        # reach, and this arm is the terminal failed reading for that shape.
+        status = "failed"
+        _skip_ledger = skip_ledger(graph["nodes"], states,
+                                   lambda c: recs.get(c) or {})["rows"]
     elif verdict.startswith("terminated:"):
         # terminal-record-or-completed: a kill verdict IS the completion truth —
         # it outranks node-commit done-ness (SIGTERM landing after run.done but
@@ -6918,6 +7847,13 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     _run_meta = jload(r / "run.json", {}) or {}
     out = {"run_id": r.name, "name": graph.get("name"), "status": status, "accounting": accounting,
            "failed_nodes": failed_nodes,
+           # est-sy342.56: the dead-end cause rows ride the failed close —
+           # honest absence: no key unless this run closed dead_end.
+           **({"dead_end": _dead_end} if _dead_end else {}),
+           # est-orcj9.18.1: honest absence again — the skip ledger rides the view
+           # only when a when-pruned node has a green descendant (rows carry the
+           # paid debts too, so a reader sees the justification, not just the gap).
+           **({"skip_ledger": _skip_ledger} if _skip_ledger else {}),
            "held_gate": held, "nodes": nodes, "graph": stored_graph,
            # 91b9a3de companion: publish the ONE liveness read this state was
            # derived from — a second runner_alive() call a few microseconds
@@ -7052,13 +7988,18 @@ def precondition_facts(rec):
         return None
     return "failed (precondition: " + ", ".join(str(m) for m in missing) + ")"
 
-def node_child_home(r, nid, index=None):
+def node_child_home(r, nid, index=None, rec=None):
     """The state.db HOME a node's children ran under (1.1 RATIFY F2/B7): the record's
     `profile_home` when the node was profile-routed (deriving `<profiles_root>/<profile>`
     when only `profile` survived), else None = the caller's hermes_home() — byte-identical
-    for no-team runs. Absent/unreadable record → None (never guess a teammate DB)."""
+    for no-team runs. Absent/unreadable record → None (never guess a teammate DB).
+    `rec` is the caller's already-read record for this node file when the caller holds
+    one (the door's status response reads every record once and hands it down —
+    bd_2026-11-25-cj2: one response, one revision); rec=None keeps the standalone
+    read byte-identical."""
     name = str(nid) + (f".{index}" if index is not None else "")
-    rec = jload(Path(r) / "nodes" / f"{name}.json")
+    if rec is None:
+        rec = jload(Path(r) / "nodes" / f"{name}.json")
     if not isinstance(rec, dict):
         return None
     ph = rec.get("profile_home")
@@ -7069,7 +8010,7 @@ def node_child_home(r, nid, index=None):
         return profile_home(prof)
     return None
 
-def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
+def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None, records=None):
     """fb 904f5101496be8c1: the run-wide fold the STATUS/WAIT views use — per node
     record through its OWN child DB home (node_child_home), NOT a single query against
     the caller's state.db. A profile-routed node's sessions rows live in the TARGET
@@ -7088,7 +8029,16 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
     era's chat (the mixed p-chip-opening-q failure) nor half-demote the era the
     response ships; the next read converges, fail-closed. `graph=None` (door
     status, direct callers) keeps the standalone read byte-identical: exactly one
-    internal graph load."""
+    internal graph load.
+
+    bd_2026-11-25-cj2 (graph-work), records leg: `records` is the caller's ONE
+    read per node file for this response — a {record stem: parsed record-or-None}
+    map (the door's status loop and the claims pass ride the same map, so no
+    record is read twice and the fold cannot drift from the loop's view
+    mid-call). A stem the map holds rides verbatim (a None value = the record
+    could not be read, the jload's own failure answer); a stem outside the map
+    falls back to the standalone read. records=None keeps the three standalone
+    passes byte-identical."""
     r = Path(r)
     nodes = r / "nodes"
     out = {}
@@ -7101,7 +8051,8 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
     for name in names:
         stem = name[:-5]
         nid, _, index = stem.partition(".")
-        home = node_child_home(r, nid, index or None)
+        home = node_child_home(r, nid, index or None,
+                               rec=records.get(stem) if records is not None else None)
         if home is None:
             continue                      # solo path: folded once, below, from default home
         mkey = str(home)
@@ -7153,9 +8104,17 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
                         _atm[_sid] = _att
                 _ids.sort(key=lambda _s: _at.get(_s) or (0, 0.0, 0))
     # Any node record without a profile home (and the whole-run case where NONE exist)
-    # folds from the caller's home — but at most once.
-    unowned = [p.name[:-5] for p in (nodes.glob("*.json") if nodes.is_dir() else [])
-               if (lambda s: node_child_home(r, s.partition(".")[0], s.partition(".")[2] or None))(p.name[:-5]) is None]
+    # folds from the caller's home — but at most once. With a caller-held record
+    # map the same pass rides the ONE glob the fold already took (no second
+    # directory walk, no re-read); without it the standalone shape stands.
+    if records is not None:
+        unowned = [name[:-5] for name in names
+                   if node_child_home(r, name[:-5].partition(".")[0],
+                                     name[:-5].partition(".")[2] or None,
+                                     rec=records.get(name[:-5])) is None]
+    else:
+        unowned = [p.name[:-5] for p in (nodes.glob("*.json") if nodes.is_dir() else [])
+                   if (lambda s: node_child_home(r, s.partition(".")[0], s.partition(".")[2] or None))(p.name[:-5]) is None]
     if unowned or not seen_skeys:
         for k, v in child_metrics(Path(r).name).items():
             out.setdefault(k, v)
@@ -7215,7 +8174,8 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
 
     claims = {}
     for name in names:
-        rec = jload(nodes / name)
+        stem = name[:-5]
+        rec = records[stem] if records is not None and stem in records else jload(nodes / name)
         if not isinstance(rec, dict):
             continue
         att = rec.get("attempt")
@@ -7472,7 +8432,29 @@ def _exact_title_lookup(r, nid, index, title):
     return (_id if isinstance(_id, str) and _id else None), bool(_exp)
 
 
-def resolve_ref(outputs, ref, missing=None):
+def fan_items_view(output):
+    """est-sy342.42 (fan double-ship): the ONE derivation of a fan-out
+    aggregate's `items` harvest view. The single stored copy of each item's
+    answer is its certified `all_results` row; `items` was a verbatim second
+    copy of exactly the done/partial outputs, in dispatch order. A legacy
+    record that still stores `items` answers from its stored bytes
+    (byte-identical reads, no re-write of history); a deduplicated record
+    derives the same list from its rows. Non-aggregate dicts return None —
+    this is a fan-out view, not a general default.
+    """
+    if not isinstance(output, dict):
+        return None
+    stored = output.get("items")
+    if isinstance(stored, list):
+        return stored
+    rows = output.get("all_results")
+    if isinstance(rows, list):
+        return [row.get("output") for row in rows
+                if isinstance(row, dict) and row.get("status") in ("done", "partial")]
+    return None
+
+
+def resolve_ref(outputs, ref, missing=None, byid=None):
     """'plan.items.0.name' -> outputs['plan'] walked by dotted path.
     `missing` is returned when the path does not exist; a path that exists with a
     legitimately null value returns None — callers that must tell the two apart pass
@@ -7485,20 +8467,28 @@ def resolve_ref(outputs, ref, missing=None):
     `wf.resolve_ref` (wf.py) so every historical call site rides the
     identical function. (The read model no longer walks a dynamic head here:
     the roster join was replaced by the dispatch-time input capture — see
-    fanout_inputs_path.)"""
+    fanout_inputs_path.)  #459 G6: the walk body IS _ref_walk now — the same
+    path law the meta record reader rides, so the two ref surfaces cannot
+    drift on how a dotted path indexes.
+
+    est-sy342.42 (fan double-ship): one key is materialized, never read from
+    disk — a walk that asks a fan aggregate for `items` gets the derived
+    harvest view (fan_items_view). Every consumer of `<fan>.items` and
+    `fanout.items_from: "<fan>.items"` rides this same arm; a stored key
+    (legacy records) still wins, so committed history is byte-identical.
+    `byid` (the graph's id->node map) is what the arm is keyed to
+    (hold 2, review 7500425847): fan-ness comes from the node DEFINITION, never
+    from the shape of a payload that happens to carry `all_results` — a solo
+    agent may answer exactly that object, and an invented `items` view there
+    would launch a dependent on an input no fan ever committed. Callers that
+    resolve against a bare map with no graph (harnesses, the door's include
+    rewrites) simply do not get the derivation: an absent view is the honest
+    answer there, and the runner always passes the map it has."""
     parts = str(ref).split(".")
     if parts[0] not in outputs:
         return missing
-    cur = outputs[parts[0]]
-    for p in parts[1:]:
-        if isinstance(cur, list):
-            try: cur = cur[int(p)]
-            except (ValueError, IndexError): return missing
-        elif isinstance(cur, dict):
-            if p not in cur: return missing
-            cur = cur[p]
-        else: return missing
-    return cur
+    return _ref_walk(outputs[parts[0]], parts[1:], missing,
+                     fan_head=node_declares_fanout(byid, parts[0]))
 
 
 FANOUT_INPUTS_VERSION = 1
@@ -7796,7 +8786,8 @@ def _aggregate_item_fact(r, nid, index, graph=None, byid=None, fp_memo=None, leg
     return parent + ".json", row
 
 
-def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legacy_memo=None):
+def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legacy_memo=None,
+               inbox_msgs=None):
     """Record facts for one node (fan-out item via `index`), plus its steer truth.
     A current done aggregate supersedes leftover running item spawn facts.
     None when the node has no record at all (never fabricate a record).
@@ -7815,7 +8806,10 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
     the ONE byid table and the ONE fingerprint memo pair its read already
     holds (`byid`, `fp_memo`, `legacy_memo`) — the facts join is a pure reuse
     of the same revision's walk (efp's documented sharing law), not another
-    per-node map or an unmemoized ancestor re-walk."""
+    per-node map or an unmemoized ancestor re-walk. `inbox_msgs` is the same
+    reuse for the steer fact: the caller's ONE read AND parse of inbox.jsonl
+    per response (`_INBOX_ABSENT` = that probe found no inbox); None keeps
+    the standalone per-call read byte-identical."""
     name = str(nid) + (f".{index}" if index is not None else "")
     rec = jload(Path(r) / "nodes" / f"{name}.json")
     if not isinstance(rec, dict):
@@ -7852,7 +8846,7 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["output"] = "unknown"
     if superseded:
         facts["superseded_by_aggregate"] = source
-    facts["steer"] = _steer_state(Path(r), name)
+    facts["steer"] = _steer_state(Path(r), name, inbox_msgs=inbox_msgs)
     if rec.get("profile"):
         facts["profile"] = rec["profile"]
         facts["profile_home"] = rec.get("profile_home") or "unknown"
@@ -7875,7 +8869,16 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["stale_because"] = sb
     return facts
 
-def _steer_state(r, name):
+# The absent-inbox answer, already answered: the caller's ONE probe found
+# inbox.jsonl unreadable, so every node's steer state is None — the
+# standalone read's own law (an unreadable inbox answers None, bake files
+# included) — without a per-node re-probe of the same absent file. Identity-
+# compared, the _UNSET pattern; distinct from None ("not provided, read it
+# yourself"), which would re-probe per node and cost N+1 failed opens for an
+# absent inbox instead of the ONE probe.
+_INBOX_ABSENT = object()
+
+def _steer_state(r, name, inbox_msgs=None):
     """B1 + #17 evidence read model for one node/item record, keyed by the
     COMPOSED item name (`node` or `node.<index>` — exactly what `_node_file`
     names the per-spawn bake files): queued = lines addressed to the node in
@@ -7884,17 +8887,30 @@ def _steer_state(r, name):
     fan-out lane's own bake files visible); consumed = how far the spawn's
     cursor advanced (inbox pulls; also echoed as `delivered` for existing
     readers). All derived from files only — no model self-report is
-    trusted."""
-    try:
-        raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-    except OSError:
+    trusted. `inbox_msgs` is the caller's ONE read AND ONE parse of
+    inbox.jsonl for the response (the door's status loop hands the same
+    parsed lines to every node — the file is read once and each line is
+    parsed once, not per node); `_INBOX_ABSENT` is that law already answered
+    by the caller's probe (None, no re-read); None keeps the standalone
+    per-call read byte-identical — including the absent-inbox law (an
+    unreadable inbox answers None, bake files included)."""
+    if inbox_msgs is _INBOX_ABSENT:
         return None
-    addressed = 0
-    for l in raw:
+    if inbox_msgs is None:
         try:
-            m = json.loads(l)
-        except Exception:
-            continue
+            raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        except OSError:
+            return None
+        msgs = []
+        for l in raw:
+            try:
+                msgs.append(json.loads(l))
+            except Exception:
+                continue
+    else:
+        msgs = inbox_msgs
+    addressed = 0
+    for m in msgs:
         if m.get("node") == name and m.get("text") is not None and m.get("cmd") != "kill":
             addressed += 1
     baked = delivered = 0
@@ -7935,6 +8951,60 @@ def run_summary(runs, executed=None, live=None):
     if live is not None:
         counts["live"] = live
     return {"total": len(runs), "counts": counts}
+
+
+def census_scan(root, make_row, executed_fn=None):
+    """The ONE census-scan skeleton (exec x221): the ritual the door's
+    act_list and the dashboard's _scan_runs each hand-carried — roots-merge
+    (F1 #14: primary root first, the legacy launch root appended when
+    distinct, so launch-root runs stay listed), the ONE enumeration
+    iter_run_dirs(reverse=True) (est-2ek.1.762: unique by realpath across
+    every scanned root, never raw per-root iterdir), ONE batch
+    runner_lock_states probe for the whole census (#44: one probe child +
+    one ledger read, never one probe per row), first-seen dedupe on the row
+    key, and run_summary over the COMPLETE census (callers slice pages).
+
+    make_row(r, lock_state) -> (key, row) | None is the caller's projection
+    (the door's run_state row, the dashboard's _view); it runs once per
+    scanned dir. A row lands only when truthy and its key is unseen —
+    est-1n7gx (collapse-to-one): the order is TOTAL, not traversal luck
+    (iter_run_dirs name-DESCs within each root, names unique per root so the
+    pick key cannot tie; roots ride argument order, resolved first), so the
+    first-seen pick always keeps the resolved-root row; a torn dir never
+    reaches `seen` (no row, no counter), so a valid twin behind it still
+    lands. Rows must carry "status" and "runner_live" (run_summary's joins;
+    liveness is summed as a count over LANDED rows).
+
+    executed_fn (dashboard; est-7ps8 note 2): when supplied, the count of
+    landed dirs it answers true for is supplied to run_summary as `executed`
+    — a torn dir that never lands must not inflate the counter (executed >
+    total was the probe), and the measured zero (including) rides as a
+    supplied count. An omitted executed_fn keeps the count unmeasured: the
+    `executed` key stays absent (run_summary's supplied-versus-unmeasured
+    contract, v1.0.15 key set untouched).
+
+    Returns (roots, runs, summary): `roots` is the merged scan list,
+    resolved-first — callers render roots-on-empty (act_list's public
+    `roots`, est-2ek.1.280) or carry it as the scan record's private key
+    (_scan_runs' `_roots`, rendered by _list_runs)."""
+    roots = [root]
+    legacy = launch_runs_root()
+    if legacy != roots[0]:
+        roots.append(legacy)
+    scanned = iter_run_dirs(roots, reverse=True)
+    lock_states = runner_lock_states(scanned)
+    runs, seen = [], set()
+    executed = None if executed_fn is None else 0
+    for r in scanned:
+        made = make_row(r, lock_states.get(r))
+        if made and made[0] not in seen:
+            seen.add(made[0])
+            if executed_fn is not None and executed_fn(r):
+                executed += 1
+            runs.append(made[1])
+    return roots, runs, run_summary(runs, executed=executed,
+                                    live=sum(1 for row in runs
+                                             if row["runner_live"]))
 
 # ---------- amend preview (the replay-skip law the runner applies, computed ahead) ----------
 
@@ -8012,27 +9082,53 @@ def _author_view(n, defaults):
 
 
 def amend_preview(r, new_nodes, new_defaults=None):
-    """{added, removed, changed, will_rerun, unchanged, will_reset_running,
-    invalidate_committed} for a proposed graph against the run dir's committed
+    """{added, removed, changed, changed_fields, will_rerun, unchanged, will_reset_running,
+    will_keep_running, runner_live?, invalidate_committed} for a proposed graph
+    against the run dir's committed
     graph and node records. `new_nodes` are the BAKED replacement defs and
     `new_defaults` the replacement graph's defaults block (both from the door's
     resolved graph; defaults may be omitted = none — the author-view compare then
     runs unstripped). Added
     nodes are work; changed committed records plus their downstream nodes also rerun.
     Unchanged done records replay-skip. Other never-committed nodes stay out unless
-    they descend from added/changed work. Read-only.
+    they descend from added/changed work. Read-only (the runner liveness probe is a
+    non-blocking flock read; no files are written).
 
-    `will_reset_running` (#366): every node whose on-disk record is a LIVE SPAWN
-    record (status="running") at amend time. `node_rec` reads that record as pending
-    (running is never a commit), so the restart/reload this amend triggers RESETS the
-    node whatever its def says — and outside the fan-out branch the live child is
-    never adopted, so its in-flight work dies and re-runs from zero. Such a node used
-    to appear NOWHERE in this response (def-identical, so not `changed`; never
-    committed, so not `unchanged`; not downstream, so not in `will_rerun`), which let
-    the door answer `changed:[effect_receipts] will_rerun:[effect_receipts,
-    verify_lanes]` for an amend that also destroyed two running nodes' children. The
-    key names the disruption whether or not the def moved; the def-drift class stays
-    in `changed` exactly as #18 shipped it."""
+    `will_reset_running` (#366, certained by est-sy342.38): every node whose
+    on-disk record is a LIVE SPAWN record (status="running") that this applied
+    amend really RESETS. `node_rec` reads that record as pending (running is
+    never a commit), so a re-drive RESETS the node whatever its def says — and
+    outside the fan-out branch the live child is never adopted, so its in-flight
+    work dies and re-runs from zero. Such a node used to appear NOWHERE in this
+    response (def-identical, so not `changed`; never committed, so not
+    `unchanged`; not downstream, so not in `will_rerun`), which let the door
+    answer `changed:[effect_receipts] will_rerun:[effect_receipts,
+    verify_lanes]` for an amend that also destroyed two running nodes' children.
+    The key names the disruption whether or not the def moved; the def-drift
+    class stays in `changed` exactly as #18 shipped it.
+
+    #366 named every live record unconditionally; #809's followup (this key's
+    response-semantics change) splits the class by what the RUNNING ENGINE
+    actually does, so a pure append neither over-alarms nor under-promises:
+      * RESET is real (stays in `will_reset_running`) when the def moved (the
+        record is efp-invalid under the new graph — its result re-runs from
+        zero), when the recorded child is not verifiably live (dead spawn
+        record — the re-drive re-runs it), when the runner is NOT live (a pure
+        append only lands via a fresh-runner recovery, which re-drives each
+        node at its first pass and reaps prior-generation survivors where still
+        alive), or when the live child is parented OUTSIDE the current runner
+        (a cross-generation orphan the next pass reaps at the respawn seam).
+      * The lane is KEPT (moves to the new `will_keep_running`) only when the
+        runner is live AND the child is verifiably live (the ONE spawn-record
+        verification law) AND parented to that very runner (recorded `ppid` ==
+        wf.pid) AND its def is unchanged. The continuous scheduler's live-lane
+        exclusion (`_live_ids`, "lane already live: never re-launch") keeps
+        those lanes across the hot reload; their commits land normally.
+    `runner_live` (the observed liveness, per the ONE liveness law) rides the
+    response ONLY when running records were observed, so the two lists and the
+    certainty they carry are self-describing. On platforms without a readable
+    parent the child is NOT promised kept: unknown attribution counts as reset
+    (keep every real reset visible)."""
     old_graph = jload(r / "graph.json", {}) or {}
     old_nodes = old_graph.get("nodes", [])
     old_defaults = old_graph.get("defaults") or {}
@@ -8045,7 +9141,12 @@ def amend_preview(r, new_nodes, new_defaults=None):
                if isinstance(n, dict) and isinstance(n.get("id"), str)
                and n["id"] not in new_ids]
     kids = _downstream(byid)
-    status, committed_mismatch, def_drift, live_reset = {}, set(), set(), set()
+    status, committed_mismatch, def_drift, live_reset, live_keep = {}, set(), set(), set(), set()
+    # est-sy342.38: ONE liveness observation per preview (same call the door's
+    # status read uses), taken lazily only if a live record shows up below.
+    _live_seen = []          # running records observed; truthy => probe once
+    _runner_live = None      # tri-state: None = never probed
+    _runner_rpid = None
     receipt = {}
     for n in new_nodes:
         st, rec = node_rec(r, n, byid)
@@ -8059,7 +9160,21 @@ def amend_preview(r, new_nodes, new_defaults=None):
             # the reset class is named below regardless of def drift; the def compare
             # is only about #18 (a model/provider-only edit must not preview as no-work).
             if isinstance(rec, dict) and rec.get("status") == "running":
-                live_reset.add(n["id"])   # #366: a live child this amend resets, def or no def
+                _live_seen.append(n["id"])
+                if _runner_live is None:
+                    _runner_live = runner_alive(r)
+                    _runner_rpid = runner_pid(r) if _runner_live else None
+                # #366 + est-sy342.38: KEEP only the intersection of four proofs
+                # — runner live, child verifiably live under the ONE law (which
+                # includes efp-validity: a moved def never keeps), child parented
+                # to that very runner (ppid readable and equal). Anything else
+                # is a reset this apply really makes.
+                ident = (_verify_spawn_rec(n, byid, rec)
+                         if _runner_live and _runner_rpid else None)
+                if ident and ident.get("ppid") == _runner_rpid:
+                    live_keep.add(n["id"])
+                else:
+                    live_reset.add(n["id"])   # #366: a live child this amend resets, def or no def
             old = next((o for o in old_nodes if isinstance(o, dict) and o.get("id") == n["id"]), None)
             if isinstance(old, dict) and def_hash(old) != def_hash(n):
                 def_drift.add(n["id"])
@@ -8076,6 +9191,7 @@ def amend_preview(r, new_nodes, new_defaults=None):
     unchanged = [n["id"] for n in new_nodes
                  if status[n["id"]] in ("done", "skipped", "partial") and n["id"] not in will]
     will_reset_running = [n["id"] for n in new_nodes if n["id"] in live_reset]
+    will_keep_running = [n["id"] for n in new_nodes if n["id"] in live_keep]
     # est-orcj9.141 (reworked per the #786 review): the receipts this amend would
     # DESTROY, classified by WHOSE intent they express. A def edit the amendment
     # itself makes IS the expressed intent — the documented amended-roster flow
@@ -8119,9 +9235,70 @@ def amend_preview(r, new_nodes, new_defaults=None):
         and not ("efp" in receipt[n["id"]] and n["id"] in _old_byid
                  and not record_efp_valid(receipt[n["id"]], _old_byid,
                                           _old_byid[n["id"]], memo={}))]
+    # est-sy342.51: WHAT moved, without quoting it. Every changed node names its
+    # changed FIELDs with value sizes (chars of the JSON serialization; null =
+    # the field is absent on that side) instead of the reply shipping the diff
+    # text — the field that made a 3-node append print ~60 KB was baked
+    # defaults.context, repeated per added node. The rows are EFFECTIVE-first
+    # (_fp_visible — exactly what def_hash moves on, the re-run cause, the bytes
+    # the runner loads): where the fingerprint moves a field, the row names the
+    # EFFECTIVE sizes. The AUTHOR projection (_author_view, the same law as the
+    # ack blast above) only ADDS fields the fingerprint cannot see — review
+    # round 2 killed the other precedence, which named the field from the
+    # author side and skipped the effective row: a local tail edit alongside a
+    # simultaneous defaults re-bake reported the tail (10->17 chars) while the
+    # runner-visible bytes moved 69->100, understating the change the row
+    # existed to explain. A defaults.context-only edit still gets its row (the
+    # author compare names nothing, the effective compare explains it), and any
+    # row stays sizes-only — never the text. A node whose def is byte-identical
+    # between heads (pure committed-mismatch) still reads `fields: []`. Total
+    # order: rows follow `changed` (sorted), fields sorted by name.
+    changed_fields = []
+    _absent = object()
+    def _size_row(_k, _a, _b):
+        return {"field": _k,
+                "old_chars": (len(json.dumps(_a, ensure_ascii=False))
+                              if _a is not _absent else None),
+                "new_chars": (len(json.dumps(_b, ensure_ascii=False))
+                              if _b is not _absent else None)}
+    def _canon(_v):
+        # est-sy342.51 (review round 3): the compact compare uses the SAME
+        # canonical JSON the fingerprint hashes (def_hash dumps sort_keys,
+        # ensure_ascii). Native Python equality collapses 1 and True (and the
+        # int/float families), so a structurally nested `value: 1 -> true`
+        # moved the head and entered graph_diff while changed_fields said []
+        # — a rerun explained by no field. Compare canonically; report sizes
+        # only (len of the JSON dump is key-order independent).
+        return json.dumps(_v, sort_keys=True, ensure_ascii=False)
+    def _diff(_src, _dst, _skip=None):
+        out = []
+        for _k in sorted(set(_src) | set(_dst)):
+            if _skip is not None and _k in _skip:
+                continue
+            _a, _b = _src.get(_k, _absent), _dst.get(_k, _absent)
+            if _a is not _absent and _b is not _absent and _canon(_a) == _canon(_b):
+                continue
+            out.append(_size_row(_k, _a, _b))
+        return out
+    for _nid in changed:
+        _ov = (_author_view(_old_byid[_nid], old_defaults) if _nid in _old_byid
+               else {})
+        _nv = _author_view(byid[_nid], new_defaults)
+        _oe = (_fp_visible(_old_byid[_nid]) if _nid in _old_byid else {})
+        _ne = _fp_visible(byid[_nid])
+        _flds = _diff(_oe, _ne)
+        _flds += _diff(_ov, _nv, _skip={f["field"] for f in _flds})
+        _flds.sort(key=lambda f: f["field"])
+        changed_fields.append({"node": _nid, "fields": _flds})
     return {"added": added, "removed": removed, "changed": changed,
+            "changed_fields": changed_fields,
             "will_rerun": will_rerun, "unchanged": unchanged,
             "will_reset_running": will_reset_running,
+            "will_keep_running": will_keep_running,
+            # est-sy342.38: the certainty split is self-describing — the two
+            # lists mean reset-vs-kept ONLY relative to the runner state
+            # observed at admission. Rides when any live record was seen.
+            **({"runner_live": bool(_runner_live)} if _live_seen else {}),
             "invalidate_committed": invalidate_committed}
 
 # ---------- seat-level model floor (stdlib-only when core isn't importable) ----------
@@ -8290,6 +9467,75 @@ def seat_max_seats(dotenv_reader=None, with_source=False):
     if raw is None:
         return _ret(SEATS_DEFAULT, "default")
     return _ret(_seat_cap_valid(raw, "config workflows.max_seats"), "config")
+
+
+# ---------------------------------------------------------------------------
+# est-sy342.110 (issue #447): nested-workflow depth. A workflow's nodes may
+# launch their own workflows; the owner ruling (2026-12-09) bounds that nesting
+# with ONE operator knob, default 3 ("node calls node calls node").
+#
+# Depth semantics (enforced by the DOOR — the door is the only run launcher;
+# the runner only exports the stamp): a run launched by a session that is not a
+# workflow child is depth 1; a run launched by a node of a depth-N run is depth
+# N+1. With the default 3, depth 1 -> 2 -> 3 is allowed and a node of a depth-3
+# run asking for a 4th level is refused with the typed error below.
+#
+# Parse is the WORKFLOW_OUTPUT_CLIP family (wf._int_knob): read fresh at every
+# use, integer >= 1, and an invalid value falls back to the shipped default
+# with a WORKFLOW_KNOB_WARN line on stderr — honest degradation, never a silent
+# adoption. Unlike the seat caps (SeatCapError refuses the launch), a typo at
+# the DEPTH cap must degrade nesting honestly, not refuse every workflow launch
+# on the seat; the fallback additionally surfaces in the door's knob report
+# (doctor_version / status `knobs`), because the stderr line lands in a gateway
+# log the operator is not reading at the moment the launch answers.
+WORKFLOW_MAX_DEPTH_ENV = "WORKFLOW_MAX_DEPTH"
+WORKFLOW_MAX_DEPTH_DEFAULT = 3
+
+
+def workflow_max_depth(environ=None):
+    """The effective nesting-depth cap plus the invalid raw value (None when the
+    read is clean). (cap, invalid_raw): cap is always an int >= 1; an unparsable
+    or sub-1 WORKFLOW_MAX_DEPTH returns WORKFLOW_MAX_DEPTH_DEFAULT with the raw
+    string so report surfaces can name what was ignored. Emits the family's
+    stderr WARN on every invalid read, like _int_knob."""
+    env = os.environ if environ is None else environ
+    raw = (env.get(WORKFLOW_MAX_DEPTH_ENV) or "").strip()
+    if not raw:
+        return WORKFLOW_MAX_DEPTH_DEFAULT, None
+    try:
+        v = int(raw)
+    except ValueError:
+        v = 0
+    if v < 1:
+        print(f"WORKFLOW_KNOB_WARN {WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive "
+              f"integer; using {WORKFLOW_MAX_DEPTH_DEFAULT}", file=sys.stderr, flush=True)
+        return WORKFLOW_MAX_DEPTH_DEFAULT, raw
+    return v, None
+
+
+# The ONE typed refusal for a launch past the cap: it names the knob, the
+# caller's current depth and the cap (the row's acceptance #4), and it is
+# returned BEFORE any run dir, lane entry, or runner exists.
+WORKFLOW_DEPTH_REFUSAL = "workflow_depth_exceeded"
+
+
+def depth_refusal(caller_depth, cap, invalid_raw=None, parent_run_id=None):
+    """The launch-path refusal payload. `caller_depth` is the depth of the run
+    whose node asked (0 for a caller that is no workflow child — refused only
+    when the cap itself is malformed-below-its-own-default, which it cannot be);
+    the refused launch would have been depth caller_depth+1."""
+    msg = (f"workflow nesting cap: this launch would start depth {caller_depth + 1} "
+           f"from a depth-{caller_depth} workflow; {WORKFLOW_MAX_DEPTH_ENV}={cap}")
+    if invalid_raw is not None:
+        msg += (f" ({WORKFLOW_MAX_DEPTH_ENV}={invalid_raw!r} is not a positive integer; "
+                f"the default {cap} stands)")
+    msg += f"; raise {WORKFLOW_MAX_DEPTH_ENV} to allow deeper nesting"
+    out = {"error": msg, "error_type": WORKFLOW_DEPTH_REFUSAL,
+           "knob": WORKFLOW_MAX_DEPTH_ENV, "depth": caller_depth + 1,
+           "current_depth": caller_depth, "max_depth": cap}
+    if parent_run_id:
+        out["parent_run_id"] = parent_run_id
+    return out
 
 
 def seat_forbidden_models():
@@ -8557,9 +9803,12 @@ def _sessions_ro_conn(db):
     return c, cols, exp_sel
 
 
-def child_metrics(run_id, home=None):
+def child_metrics(run_id, home=None, skey=None):
     """{skey: {tokens_in, tokens_out, cache_read, reasoning, api_calls, tool_calls, cost,
-    model, last_activity, last_desc, attempts, ended}} for every child of the run, or {}."""
+    model, last_activity, last_desc, attempts, ended}} for every child of the run, or {}.
+    `skey` narrows the scan to ONE child (settle-metrics lane): the fold then holds only
+    rows that can land under that skey, so `.get(skey)` is identical to the run-wide
+    fold's entry while the query SEEKs idx_sessions_title_unique, not the whole table."""
     import sqlite3
     home = Path(home) if home else hermes_home()
     db = home / "state.db"
@@ -8576,6 +9825,26 @@ def child_metrics(run_id, home=None):
     # downstream). The honest-absence contract stands — a DB that never yields
     # still folds to {} — but only after a BOUNDED wait, never on first lock.
     rows = None
+    # settle-metrics lane: a settle reads ONE child's usage by its skey. A case-SENSITIVE
+    # title range [skey, skey#b) returns exactly the rows that fold under skey — the fold
+    # splits the title on "#a", and "#a" < "#b" puts EVERY attempt suffix inside the range
+    # and every other key outside it — and lets SQLite SEEK idx_sessions_title_unique
+    # instead of scanning the whole shared sessions table (linear in EVERY run's rows).
+    # Provably identical to the LIKE fold's .get(skey): a case-variant or wildcard title
+    # folds under a DIFFERENT key that .get(skey) never reads, so narrowing the scan
+    # cannot change the entry. The run-wide fold (skey None) keeps the case-insensitive
+    # LIKE — its consumers (_budget_refusal, run_child_metrics) iterate EVERY key, so the
+    # run-prefix scan must stay whole (a binary range there would drop case-variant keys).
+    if skey:
+        # Range seeks idx_sessions_title_unique down to THIS skey's rows; the
+        # run-prefix LIKE is a guard so the narrow path can never fold a row that
+        # the run-wide fold would have excluded -- child_metrics(run, home,
+        # skey=S).get(S) then equals the run-wide fold's .get(S) even for an S
+        # from another run (base returns {} there; the guard returns {} too).
+        _where = "where title >= ? and title < ? and title like ?"
+        _params = (skey, skey + "#b", f"wf:{run_id}:%")
+    else:
+        _where, _params = "where title like ?", (f"wf:{run_id}:%",)
     for _attempt in range(3):
         try:
             c, cols, exp_sel = _sessions_ro_conn(db)
@@ -8602,9 +9871,9 @@ def child_metrics(run_id, home=None):
                     f"select {id_sel}title, model, {bp_sel}input_tokens, output_tokens, cache_read_tokens, reasoning_tokens, "
                     "api_call_count, tool_call_count, estimated_cost_usd, last_activity_at, "
                     "last_activity_description, ended_at, started_at, "
-                    f"{exp_sel}rowid from sessions where title like ? "
+                    f"{exp_sel}rowid from sessions {_where} "
                     "order by started_at, rowid",
-                    (f"wf:{run_id}:%",)).fetchall()
+                    _params).fetchall()
             finally:
                 c.close()
             break
@@ -8749,6 +10018,13 @@ def run_explain(out):
         parts.append(p)
     if parked:
         parts.append(f"{parked} parked")
+    # est-sy342.21: a dead interrupted run whose re-drive will refuse at the clean-lane
+    # assert is explained BY the blocker, not by a bare status — the payload key is
+    # set by the door from the boot's own scan (lane_wreckage), derive-only.
+    lw = out.get("lane_wreckage") or []
+    if lw:
+        parts.append(f"re-drive blocked: lane_wreckage in {len(lw)} lane(s) — "
+                     "bank the WIP (lane_wreckage[].bank_cmd), then wait")
     if not parts:
         return f"{status}: no running work"
     return f"{status}: " + ", ".join(parts)
@@ -9141,7 +10417,12 @@ DOOR_EWMA_HALFLIFE_S = 300.0     # accepted-rate EWMA, half-life 5 min
 DOOR_THIN_MIN = 3                # thin data can never arm a red (park)
 DOOR_FUTURE_SKEW_S = 300.0       # ts beyond now+skew = clock rollback: ignored
 DOOR_LINE_CAP_B = 256            # one write() below PIPE_BUF: kernel-atomic
-DOOR_OUTCOMES = frozenset({"accepted", "convoy", "other"})
+# est-sy342.34: `create_failed` — the titled-create death (session_create_failed
+# class) — arms the storm signal like convoy. The #787 terminal contract read
+# every create death `other` by the wall-clock rule, so the door stayed green
+# while the live gateway failed creates in bursts (field incident 2026-12-06
+# 14:06Z-14:14Z: 13 failed creates across three runs, door green throughout).
+DOOR_OUTCOMES = frozenset({"accepted", "convoy", "create_failed", "other"})
 
 
 def door_ledger_path():
@@ -9168,9 +10449,30 @@ def door_estimate(lines, now):
                      weight 0.5**(a/H), and under a Poisson arrival the kernel
                      integrates to H/ln2, so rate = ln2/H * 60 * sum(w).
       convoy_recent  convoy outcomes with age <= DOOR_STORM_WINDOW_S.
+      storm_newest_ts / storm_newest_count  est-sy342.59: the NEWEST in-window
+                     storm-arm outcome's ts (convoy or create_failed — exactly
+                     the rows that arm red) and how many in-window rows carry
+                     that exact stamp, both None when the window holds none.
+                     The gate point compares this PAIR against its own
+                     pre-park read to tell a red that is only the old
+                     outcomes AGING (probe through) from one a NEW storm
+                     outcome landed under (refuse): the native door_stamp
+                     writer int()s its ts, so a whole-second stamp must never
+                     be cut against a fractional clock instant, and a landing
+                     inside the park's first fractional second still moves
+                     the pair (same stamp, more rows). Aging only ever LOWERS
+                     the pair — equal-ts rows leave the window together.
+                     Honest absence, never a fabricated zero (4c.8).
     Future-stamped lines (ts > now + DOOR_FUTURE_SKEW_S — a clock rollback) are
     IGNORED, not trusted. Lines older than DOOR_AGE_CAP_S are outside the EWMA
     window the ledger itself can hold, and are skipped.
+    est-sy342.34: create_failed outcomes arm the storm signal alongside convoy
+    (one fresh create death => amber, a bounded pause; three or more => red, a
+    park). A burst of failed titled creates IS the convoy shape the storm
+    window exists for; under the #787 contract these deaths read `other` and
+    the door stayed green through a field create storm. Returned dict gains
+    create_recent (the in-window create_failed count); convoy_recent keeps its
+    old meaning (pure convoy count) so existing readers never see a moved key.
     Scale law (owner directive: bounded at 1/10/100/1k/10k+ items): the read is
     one pass over <= 128 KB regardless of spawn rate; the age cap (1200 s) is
     the operative bound at every realistic rate — 40 creates/min peaks at ~800
@@ -9198,15 +10500,33 @@ def door_estimate(lines, now):
         evs.append((float(ts), out))
     storm = sum(1 for ts, out in evs
                 if out == "convoy" and now - ts <= DOOR_STORM_WINDOW_S)
+    crea = sum(1 for ts, out in evs
+               if out == "create_failed" and now - ts <= DOOR_STORM_WINDOW_S)
+    # est-sy342.59: two derived numbers over the SAME rows that arm red
+    # (convoy + create_failed in the storm window): the newest of their
+    # stamps and how many rows carry it. Counted aggregates cannot say
+    # whether a re-read after a park is the same aging storm or one a fresh
+    # outcome landed under; the pair can, and it is exact for whole-second
+    # stamps — the decision compares the ledger with itself, never a stamp
+    # with a clock.
+    armed_ts = [ts for ts, out in evs
+                if out in ("convoy", "create_failed")
+                and now - ts <= DOOR_STORM_WINDOW_S]
+    _newest = max(armed_ts) if armed_ts else None
     w = 0.0
     for ts, out in evs:
         if out == "accepted":
             w += 0.5 ** ((now - ts) / DOOR_EWMA_HALFLIFE_S)
     ewma = (math.log(2.0) / DOOR_EWMA_HALFLIFE_S) * 60.0 * w
-    signal = ("red" if storm >= 3 and len(evs) >= DOOR_THIN_MIN
-              else "amber" if storm >= 1 else "green")
+    armed = storm + crea
+    signal = ("red" if armed >= 3 and len(evs) >= DOOR_THIN_MIN
+              else "amber" if armed >= 1 else "green")
     return {"signal": signal, "ewma_per_min": ewma,
-            "convoy_recent": storm, "lines_in_window": len(evs)}
+            "convoy_recent": storm, "create_recent": crea,
+            "storm_newest_ts": _newest,
+            "storm_newest_count": (sum(1 for ts in armed_ts if ts == _newest)
+                                   if armed_ts else None),
+            "lines_in_window": len(evs)}
 
 
 def door_tail(path, cap=DOOR_SIZE_CAP):
@@ -9249,13 +10569,17 @@ def door_degraded(path):
 def door_view(path=None, now=None):
     """The canonical read surface — one canonical answer to "is the door
     open?": {signal, ewma_per_min, convoy_recent, ledger_path} (plus
-    lines_in_window). Unreadable ledger or a degraded writer for this process
-    => signal "unknown" with un-derivable numbers as None — honest absence,
-    never a fabricated value (4c.8)."""
+    lines_in_window and est-sy342.59's storm_newest_ts/storm_newest_count —
+    the newest in-window storm-arm outcome's ts and how many rows carry it,
+    None when none or unknown). Unreadable ledger or a degraded writer for
+    this process => signal "unknown" with un-derivable numbers as None —
+    honest absence, never a fabricated value (4c.8)."""
     import time as _t
     p = Path(path) if path is not None else door_ledger_path()
     now = _t.time() if now is None else float(now)
     out = {"signal": "unknown", "ewma_per_min": None, "convoy_recent": None,
+           "create_recent": None, "storm_newest_ts": None,
+           "storm_newest_count": None,
            "ledger_path": str(p)}
     if str(p) in _DOOR_DEGRADED:
         return out
@@ -9267,6 +10591,9 @@ def door_view(path=None, now=None):
     out.update({"signal": est["signal"],
                 "ewma_per_min": round(est["ewma_per_min"], 4),
                 "convoy_recent": est["convoy_recent"],
+                "create_recent": est["create_recent"],
+                "storm_newest_ts": est["storm_newest_ts"],
+                "storm_newest_count": est["storm_newest_count"],
                 "lines_in_window": est["lines_in_window"]})
     return out
 

@@ -164,8 +164,8 @@ run, prompts, out = run_graph("20990101-100007-fo",
         {"id": "join", "type": "agent", "after": ["fan"], "goal": "JOIN"}]})
 join_pr = [p for p in prompts if p.startswith("JOIN")][0]
 sec = join_pr.split("## Inputs")[1].split("Finish your answer")[0]
-check("#10 fan-out parent injects merged item outputs the same way inputs: does",
-      "\nfan\n```json\n" in sec and '"items"' in sec, sec[:300])
+check("#10 fan-out parent injects the certified rows once (est-sy342.42 dedup: no items copy in the injected record)",
+      "\nfan\n```json\n" in sec and '"all_results"' in sec and '"items"' not in sec, sec[:300])
 check("#10 fan-out parent injected exactly once", sec.count("```json") == 1, sec[:200])
 
 # ============ #10e: two parents -> both injected, once each ============

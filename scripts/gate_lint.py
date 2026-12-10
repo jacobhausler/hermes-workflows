@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Gate-lint (#477): every gate option string must appear verbatim in its gate's doc text.
 
-Symptom (issue #477): a human gate's question advertised "answer fix-round then
+Symptom (issue #477): an operator gate's question advertised "answer fix-round then
 relaunch" while the option string was "fix-round: relaunch this WOF with findings"
 — a releaser typing the short token shown in the question matched NO option and
 the hold never released. Two independent fix crews codified "the question must
 quote its option strings verbatim" into goal prose; this lint makes that a
 machine-checked law instead of folklore.
 
-Contract: for every human gate node that ships with an ``options`` list, EACH
+Contract: for every operator gate node that ships with an ``options`` list, EACH
 option string must appear verbatim (exact substring, case-sensitive — the
-executor matches the human's typed answer against the option string exactly, so
+executor matches the operator's typed answer against the option string exactly, so
 any softer match here would bless drift that bites at release time) somewhere in
 that gate's own doc text: its ``question`` plus ``context``. The gate's doc text
 IS the release instructions; drift between it and ``options`` is the bug.
@@ -20,12 +20,14 @@ Scope — everything a releaser can actually read as an example or doc:
   * fenced ``` blocks in AGENTS.md, README.md, SKILL.md, CONTRIBUTING.md,
     INSTALL.md, SECURITY.md, docs/**/*.md, references/**/*.md
     (each top-level JSON object in each block is linted if it is a gate node).
-Machine/when gates (no ``options``) are pure routing — nothing for a human to
+Machine/when gates (no ``options``) are pure routing — nothing for the operator to
 answer — and are skipped. receipts/ is a historical evidence ledger, not shipped
 doc truth, and is deliberately out of scope.
 
 Exit 1 lists every offender as file:line:<node-id>: option '<s>' not verbatim.
-Import API: collect(root) -> Scan(gates, options_checked, violations). Stdlib only.
+Import API: collect(root) -> Scan(gates, options_checked, violations);
+sorted_violations(scan) is THE ordering every caller lists offenders in.
+Stdlib only.
 """
 from __future__ import annotations
 
@@ -44,11 +46,10 @@ _FENCE = re.compile(r"^```[ \t]*[A-Za-z0-9_-]*[ \t]*\n(.*?)^```[ \t]*$",
 
 
 class Violation:
-    __slots__ = ("rel", "line", "node", "option", "kind")
+    __slots__ = ("rel", "line", "node", "option")
 
-    def __init__(self, rel, line, node, option, kind):
-        self.rel, self.line, self.node, self.option, self.kind = \
-            rel, line, node, option, kind
+    def __init__(self, rel, line, node, option):
+        self.rel, self.line, self.node, self.option = rel, line, node, option
 
     def __str__(self):
         return (f"{self.rel}:{self.line}:{self.node}: option {self.option!r} "
@@ -60,6 +61,16 @@ class Scan:
         self.gates = gates
         self.options_checked = options_checked
         self.violations = violations
+
+
+def sorted_violations(scan):
+    """THE offender order, exported so every caller (main here, the refuse path
+    in make_public.py) lists the same sequence from one sort site: total order
+    (rel, line, node) because a file's offenders must stay together and read
+    top-to-bottom; same file:line (JSON) or same snippet (md) keeps discovery
+    order — the sort is stable, so ties ride the walk, never an option-string
+    reshuffle. Each caller keeps its own header, stream and indent."""
+    return sorted(scan.violations, key=lambda v: (v.rel, v.line, v.node))
 
 
 def iter_gate_nodes(obj):
@@ -74,8 +85,8 @@ def iter_gate_nodes(obj):
             yield from iter_gate_nodes(v)
 
 
-def human_options(node):
-    """The options list of a human gate: list[str], or None (machine/routing)."""
+def operator_options(node):
+    """The options list of an operator gate: list[str], or None (machine/routing)."""
     opts = node.get("options")
     if isinstance(opts, list) and opts and all(isinstance(o, str) for o in opts):
         return opts
@@ -88,7 +99,7 @@ def doc_text(node):
 
 def check_node(node):
     """Violating option strings of one gate node (empty list when clean)."""
-    opts = human_options(node)
+    opts = operator_options(node)
     if opts is None:
         return []
     text = doc_text(node)
@@ -135,13 +146,13 @@ def lint_json_text(rel, raw):
         return out, 0, 0
     gates = opts_checked = 0
     for node in iter_gate_nodes(data):
-        opts = human_options(node)
+        opts = operator_options(node)
         if opts is None:
             continue
         gates += 1
         opts_checked += len(opts)
         for o in check_node(node):
-            out.append(Violation(rel, 1, node.get("id", "?"), o, "json"))
+            out.append(Violation(rel, 1, node.get("id", "?"), o))
     return out, gates, opts_checked
 
 
@@ -157,14 +168,14 @@ def lint_md_text(rel, raw):
             except (json.JSONDecodeError, UnicodeDecodeError):
                 continue
             for g in iter_gate_nodes(node):
-                opts = human_options(g)
+                opts = operator_options(g)
                 if opts is None:
                     continue
                 gates += 1
                 opts_checked += len(opts)
                 line = _line_of(raw, block_at + block.find(slice_))
                 for o in check_node(g):
-                    out.append(Violation(rel, line, g.get("id", "?"), o, "md"))
+                    out.append(Violation(rel, line, g.get("id", "?"), o))
     return out, gates, opts_checked
 
 
@@ -206,9 +217,9 @@ def collect(root: "str | Path" = "."):
 def main(argv):
     root = argv[1] if len(argv) > 1 else "."
     scan = collect(root)
-    for v in sorted(scan.violations, key=lambda v: (v.rel, v.line, v.node)):
+    for v in sorted_violations(scan):
         print(v)
-    print(f"GATE-LINT: {scan.gates} human gates / {scan.options_checked} "
+    print(f"GATE-LINT: {scan.gates} operator gates / {scan.options_checked} "
           f"option strings checked — {len(scan.violations)} drift(s)")
     return 1 if scan.violations else 0
 

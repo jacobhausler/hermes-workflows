@@ -65,6 +65,7 @@ def check(name, ok, detail=""):
 
 # ---- isolated harness (empty HERMES_HOME + mktemp WF_RUNS_ROOT; hostile WF_*
 # and FAKE_* stripped so an inherited env can never steer the engine) ----
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"  # est-40zxg.22: this file pins item-commit law; the pool-wide spacing legs live in tests/test_spawn_spacing_40zxg22.py
 _scratch = Path(tempfile.mkdtemp(prefix="wf765-"))
 BASE_ENV = {k: v for k, v in os.environ.items()
             if not k.startswith("WF_") and not k.startswith("FAKE_")

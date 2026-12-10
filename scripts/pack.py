@@ -248,6 +248,11 @@ INCLUDE_FILES = (
     "orphan_watch.py",  # PR-4: imported by __init__.py at bind time — a packaged plugin without it dies at import
     "wfstart.py",  # bd_2026-11-13-9i1 (start verb): imported by __init__.py at bind time — same law, same fate if omitted
     "wake_native.py",
+    # est-i9bn0 H (notice batch): __init__.py spec-loads it at bind time (the
+    # digest/busy-marker handlers) and wf.py._notice_spool spec-loads it at the
+    # wake seam — both guarded, so a ZIP without it is a SILENT no-op machine;
+    # the RUNTIME-PACK probe below saw the edges. Stdlib-only.
+    "notice_spool.py",
     # #566 debt (est-hf4wq): wf.py imports this at runtime (_park_watch_mod —
     # guarded import, degrades to None by design when absent) — absent from the
     # ZIP, the parked-hold watchdog #566 just shipped is a SILENT NO-OP on every
@@ -367,6 +372,11 @@ INCLUDE_FILES = (
     # root. ZIP membership is pinned by tests/test_packaging.py.
     "tests/conftest.py",
     "tests/fake_runner.py",  # shared fake-runner helper for door-scan fixtures — same unshipped-helper shape as wf_test_markers above
+    # est-qz107: the storm-door harness the three create-storm cases import
+    # (check/mk/wf_run/ledger probes + the law map). tests/test_*.py glob cannot
+    # match it, so an unlisted lib ships a ZIP whose create-storm family dies at
+    # import — the est-4vnq finding-4 / est-jue3 shape a third time.
+    "tests/fan_door_lib.py",
     "tests/fixtures/mac-source.txt",
     "tests/fixtures/seat_acquire_driver.py",   # est-g2xx: seat-semaphore driver
     # est-2ek.1.762: the spawn-isolation law's shared helpers — SHIPPED because
@@ -396,6 +406,12 @@ EXECUTABLE_FILES = {"scripts/pack.py", "tests/fake", "tests/fake-b1",
                     "wf.py"}
 # Checkout-only tests stay in repository CI, not the release's test glob.
 SOURCE_ONLY_TESTS = {
+    # est-mwm7b.5: drives the source-only timing generator over a loopback
+    # fake forge; the script does not exist at an unpacked root.
+    "tests/test_timing_observe_forge_mwm7b5.py": "executes source-only scripts/timing_observe.py",
+    # est-mwm7b: checks the source-only .forgejo/ CI tree and executes
+    # source-only scripts/make_public.py; neither exists at an unpacked root.
+    "tests/test_forgejo_ci_mwm7b.py": "checks source-only .forgejo/ and imports scripts/make_public.py",
     "tests/test_diagram_law.py": "needs diagrams/README.md and the source-only renderer",
     "tests/test_example_census_fanout.py": "imports source-only scripts/make_public.py",
     # #704: the example-shape pin spec-loads the source-only publish auditor to reuse
@@ -479,9 +495,6 @@ SOURCE_ONLY_TESTS = {
 SOURCE_ONLY_SCRIPTS = {
     "scripts/make_public.py": "the publish auditor itself (names the forbidden vocabulary by role)",
     "scripts/lane_recover.py": "estate lane recovery tooling (source-only tests execute it)",
-    # est-a5obt (PR #414): estate wave-generator speaking bd-store vocabulary
-    # and takeover law at an estate-private store — same class as make_public.py.
-    "scripts/horde_gen.py": "estate horde generator (bd-store takeover tooling; not release surface)",
     # est-d2eyc (PR #467, SH-07): estate shelf census over the shelf/ library,
     # run-dir roots, and seat profiles — estate governance tooling, not release surface.
     "scripts/shelf-census.py": "estate shelf census (launch attribution/deadweight/consumer scan; not release surface)",
@@ -504,6 +517,10 @@ SOURCE_ONLY_SCRIPTS = {
     # make_public.py imports it at the refuse seam, so it travels with make_public.
     "scripts/gate_lint.py": "publish-door gate lint (#477); refuse seam of source-only make_public.py, not release surface",
     "scripts/admission_ledger.py": "estate consent/dissent ledger normalizer for receipts/workflow-mechanic/ (issue #104 item-3; not release surface)",
+    # est-orcj9.18.1 (PR #927): read-only blast-radius census for the run.done
+    # skip ledger — audits the shelf library, run-dir roots, and repo examples
+    # (estate vocabulary); the receipt carries its output, not the package.
+    "scripts/skip_ledger_census.py": "skip-ledger blast-radius census (shelf/run-dir/examples audit for the run.done ledger; not release surface)",
 }
 
 

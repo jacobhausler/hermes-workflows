@@ -3,7 +3,7 @@
     {
       "dot": "cyan",
       "items": [
-        "The minimal human-in-the-loop shape: an agent drafts, a person decides, grammar enforces that the arms are mutually exclusive",
+        "The minimal operator-in-the-loop shape: an agent drafts, the operator decides, grammar enforces that the arms are mutually exclusive",
         "Complementary when-predicates + prune make the dead arm vanish instead of hanging the run",
         "Fastest contract lap for testing gate answer plumbing end to end"
       ],
@@ -67,7 +67,7 @@
   "meta": {
     "output": "examples/diagrams/approve-publish.html",
     "quality_profile": "standard",
-    "subtitle": "draft -> human approval -> complementary prune gates -> exactly one publish|rewrite arm",
+    "subtitle": "draft -> operator approval -> complementary prune gates -> exactly one publish|rewrite arm",
     "title": "approve-publish"
   },
   "nodes": [
@@ -86,7 +86,7 @@
       "label": "Approve",
       "lane": "gates",
       "sublabel": "publish the artifact",
-      "tag": "human hold",
+      "tag": "operator hold",
       "type": "security",
       "width": 104
     },

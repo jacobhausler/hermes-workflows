@@ -316,7 +316,33 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # est-40zxg.3 (#792): the seat-cap band widening (operator
                        # pool over 64) is new operator surface — feature floor.
                        # Retires itself when the next cut folds the fragment.
-                       "792": "minor"}
+                       "792": "minor",
+                       # est-xgop6 (#831): meta.<node>.<key> record atom is new
+                       # authoring surface in when/inputs — new atom => feature
+                       # floor. Retires itself when the next cut folds the fragment.
+                       "831": "minor",
+                       # est-av3oj (#889): W3-S1 door unit — the submit door gains a new
+                       # refusal class (`provider_unrouted at submit`) and both
+                       # route-unavailable refusals gain provenance fields. New door
+                       # behaviour, no authoring-grammar change => feature floor, per the
+                       # plan's "ships in the next 2.x minor" row. Retires itself when the
+                       # next cut folds the fragment.
+                       "889": "minor",
+                       # est-b9s2o (#912): the dispatch door verb is new authoring
+                       # and operator surface — new action + param keys => feature
+                       # floor. Retires itself when the next cut folds the fragment.
+                       "912": "minor",
+                       # est-sy342.110 (#447): WORKFLOW_MAX_DEPTH is a new knob with a
+                       # new refusal class, new run.json keys (depth/parent_run_id) and
+                       # a new reported block (doctor/status `knobs`) => feature floor.
+                       # Retires itself when the next cut folds the fragment.
+                       "est-sy342-110-nested-depth-knob": "minor",
+                       # est-orcj9.18.1 (#927): the run.done skip ledger adds two
+                       # author keys (`alternate_validation`, `skip_ok`) to the
+                       # gate|agent closed sets + GRAPH_KEY_MIN_VERSION rows at
+                       # 2.7.0 — new graph keys => feature floor per AGENTS 4d.
+                       # Retires itself when the next cut folds the fragment.
+                       "927": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()

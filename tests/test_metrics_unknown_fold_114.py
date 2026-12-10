@@ -98,6 +98,7 @@ class MetricsUnknownFold114(unittest.TestCase):
             run_child_metrics=lambda r, graph=None, **_: dict(cm),
             current_attempt=WFC.current_attempt,        # the REAL heartbeat fn
             skey_node_prefixes=WFC.skey_node_prefixes,  # the REAL shared prefix reader
+            tail_events=WFC.tail_events,                  # x222: the ONE tail reader (forge the real fn)
             # w2N-08 (d5a4f71): _view stamps the row's 'terminal' through the
             # ONE shared verdict — the stub rides the REAL predicate, never a
             # re-declared word set (dashboard/plugin_api.py:124).
@@ -121,8 +122,12 @@ class MetricsUnknownFold114(unittest.TestCase):
             hermes_home=lambda: tmp / "home",
             profiles_root=lambda home: Path(home) / "profiles",
             node_child_home=lambda r, nid, index=None: None)
+        # The wsr one-read fix hands the fold seam the published graph + the
+        # response's record map — the forge accepts (and ignores) them, the
+        # same pattern as the dashboard forge above.
         with patch.object(door, "_resolve_read_run", lambda rid: (tmp, dict(st), None)), \
-             patch.object(door._common, "run_child_metrics", lambda r: dict(cm)), \
+             patch.object(door._common, "run_child_metrics",
+                          lambda r, graph=None, records=None, **_: dict(cm)), \
              patch.object(api, "_workflow_common", lambda: fake_common), \
              patch.object(api, "profiles_by_session", lambda: {}):
             return door.act_status({"run_id": RUN, "detail": "full"}), api._view(tmp, full=True)

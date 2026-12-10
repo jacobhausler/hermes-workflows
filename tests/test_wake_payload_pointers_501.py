@@ -17,12 +17,21 @@ identity law allows the transition):
     failed_node_logs=[<json list>] — the efp-valid committed records' log_path
     fields, sorted and de-duplicated;
   * run.done wake text carries run_dir and never failed_node_logs;
+  * est-iftr3 (issue #763 ask b): node.action_required wake text carries
+    run_dir like its run-terminal twins (transition/cascade pointers ride
+    unchanged; failed_node_logs never does — it is a run.failed field);
   * a failed record with no recorded log_path (pre-spawn refusal shape) => the
     field is omitted, run_dir still rides (absent is honest);
   * a STALE failed record (efp mismatch — not a fact) => omitted, wake still
     recorded: the identity law is untouched;
   * no graph at all (keyed crash shape) => omitted, wake still recorded;
-  * gate.held / run.partial text stays byte-identical to the pre-#501 render;
+  * gate.held body stays template-verbatim (the E13 payload rides before it);
+    run.partial was byte-identical to the pre-#501 render until the
+    agent-bytes lane (C) gave the terminal closes a runner-computed inert
+    `digest` pointer — and run_dir to run.partial (its body points at the
+    budget ledger under the run dir); the body after the separator stays
+    template-verbatim for run.partial exactly as E13 sanctioned for
+    gate.held (sanctioned delta, named in the commit);
   * the template body after the separator stays verbatim for every event;
   * the bearer redactor (F4) runs over the new fields like every persisted
     field — a credential shape inside a path never reaches the ledger raw.
@@ -72,9 +81,9 @@ def hermetic_env():
         _saved_env.setdefault(k, os.environ.pop(k, None))
     os.environ["WF_WAKE_SINK_PORT"] = "1"        # connection-refused: recorded, undelivered
 
-def wake(r, event, key=None, graph=None):
+def wake(r, event, key=None, graph=None, node=None):
     """One notify attempt; returns the wake.jsonl rows for the run."""
-    wf.notify(r, event, key=key, graph=graph)
+    wf.notify(r, event, key=key, graph=graph, node=node)
     p = r / "wake.jsonl"
     try:
         return [json.loads(l) for l in p.read_text().splitlines() if l.strip()]
@@ -122,6 +131,24 @@ def field(text, name):
     dec = json.JSONDecoder()
     val, _end = dec.raw_decode(rest)
     return val
+
+
+def pointer_keys(text):
+    """The ordered key names of the protocol segment, parsed EXACTLY: each
+    value is one JSON token, walked with raw_decode, so a value can never
+    masquerade as a key. The agent-bytes lane (C) review: the run.partial pin
+    must keep failing on an UNEXPECTED extra pointer — an exact key list, not
+    a presence check."""
+    proto = text.split(" \u2014 ", 1)[0]
+    dec = json.JSONDecoder()
+    keys = []
+    i = proto.index("] ") + 2                    # after "[runner-authored/v1] "
+    while i < len(proto):
+        eq = proto.index("=", i)
+        keys.append(proto[i:eq])
+        _val, end = dec.raw_decode(proto[eq + 1:])
+        i = eq + 1 + end + 1                     # value + the one separating space
+    return keys
 
 
 try:
@@ -202,10 +229,14 @@ try:
     check("run.done body verbatim",
           t.split(" \u2014 ", 1)[1] == wf._WAKE_TEMPLATES["run.done"], t[:200])
 
-    # ---- 7. run.partial stays byte-identical to the pre-#501 render;
-    #         gate.held gained the est-mnd E13 payload: the body after the
-    #         separator stays template-verbatim and the pointer segment
-    #         names the gate + a diff-first verdict ----
+    # ---- 7. run.partial: the agent-bytes lane (C) sanctioned delta — the
+    #         terminal close gained the inert runner-computed `digest` pointer
+    #         and run_dir (its body points at the budget ledger under the run
+    #         dir); the body after the separator stays template-verbatim, the
+    #         same accommodation E13 made for gate.held below. gate.held
+    #         itself is unchanged: the body after the separator stays
+    #         template-verbatim and the pointer segment names the gate + a
+    #         diff-first verdict ----
     legacy = (lambda run_id, event: "[runner-authored/v1] run_id="
               + json.dumps(str(run_id)) + " event=" + json.dumps(event)
               + " \u2014 " + wf._WAKE_TEMPLATES[event])
@@ -216,13 +247,36 @@ try:
         t = wake(r, ev, key="held-def-x", graph=g)[0]["text"]
         _pre, _sep, _post = t.partition(" \u2014 ")
         if ev == "run.partial":
-            check(f"{ev} byte-identical (no pointer fields)",
-                  t == legacy(r.name, ev), t[:200])
+            check("run.partial body stays template-verbatim (lane C pointers ride before it)",
+                  _post == wf._WAKE_TEMPLATES[ev], t[:200])
+            check("run.partial carries run_dir + the digest pointer",
+                  field(t, "run_dir") == str(r)
+                  and (field(t, "digest") or {}).get("counts", {}).get("failed") == 1,
+                  t[:240])
+            # the review's restored protection: EXACTLY these keys — an
+            # unexpected extra pointer on run.partial fails the pin
+            check("run.partial carries exactly the allowed pointer keys (no extras)",
+                  pointer_keys(t) == ["run_id", "event", "digest", "run_dir"],
+                  str(pointer_keys(t)))
         else:
             check("gate.held body stays template-verbatim (E13 pointers ride before it)",
                   _post == wf._WAKE_TEMPLATES[ev], t[:200])
             check("gate.held carries the gate id and a diff-first verdict pointer",
                   'gate_id="held-def-x"' in _pre and "gate_hold_diff" in _pre, _pre[:200])
+
+    # ---- 7b. est-iftr3 (issue #763 ask b): node.action_required carries
+    #          run_dir like its run-terminal twins — the woken seat answers
+    #          "foreign-run vs reaped-run" in one read. RED on 4c902508:
+    #          notify's run_dir event tuple excluded the event. ----
+    r, g = mk_run("p7b", [NODE], {
+        "boom": {"status": "failed", "error": "x", "error_class": "transport",
+                 "log_path": "/irrelevant/b.log"}})
+    t = wake(r, "node.action_required", key="hold-iftr3", node="boom", graph=g)[0]["text"]
+    check("node.action_required carries run_dir exact", field(t, "run_dir") == str(r), t[:240])
+    check("node.action_required never carries failed_node_logs",
+          field(t, "failed_node_logs") is None, t[:240])
+    check("node.action_required body stays template-verbatim (pointers ride before it)",
+          t.split(" \u2014 ", 1)[1] == wf._WAKE_TEMPLATES["node.action_required"], t[:240])
 
     # ---- 8. backward-compat render: the 2-arg call keeps its exact old shape
     #         (callers/tests that know no pointers are untouched) ----

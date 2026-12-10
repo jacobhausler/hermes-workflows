@@ -161,7 +161,8 @@ class PB87(unittest.TestCase):
         out = self.wf("pb87-c4", {"FAKE_MODE": "die_after_json"})
         rec = self.rec(r, "fan")
         self.assertEqual(rec["status"], "done", str(rec)[:300])
-        self.assertEqual(len(rec["output"]["items"]), 2)       # harvest merged in
+        # est-sy342.42: `items` is the read-time view, not a stored key.
+        self.assertEqual(len(wfcommon.fan_items_view(rec["output"])), 2)  # harvest merged in
         self.assertEqual(rec["output"]["failed_items"], 0)     # partial counts toward done
         self.assertTrue(out.startswith("WORKFLOW_DONE"), out)
 

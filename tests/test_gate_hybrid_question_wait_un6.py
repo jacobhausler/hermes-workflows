@@ -57,7 +57,7 @@ check(V([{"id": "g", "type": "gate", "options": ["a", "b"],
 sib = [{"id": "g", "type": "gate", "options": ["a", "b"], "default_option": "a",
         "wait": {"wait_s": 60}}]
 check(V(sib) == [{"node": "g", "field": "default_option",
-                  "msg": "default_option applies to human gates, not machine wait-gates"}],
+                  "msg": "default_option applies to operator gates, not machine wait-gates"}],
       "sibling default_option+wait rule byte-unchanged")
 
 # malformed wait on a hybrid: hybrid error lands, wait errors are independent

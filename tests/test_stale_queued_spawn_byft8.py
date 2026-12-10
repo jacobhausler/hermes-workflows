@@ -143,12 +143,33 @@ def amend_graph(r, nodes):
     os.replace(tmp, r / "graph.json")
     (r / "restart.request").write_text("1")
 
+def hold_all_seats(cap=4, timeout=20.0):
+    """Deterministic-queue precondition for the E1/E3 setups: wait until ALL
+    `cap` global seat tickets are held — the exact state _seat_acquire counts
+    (live >= cap shuts the door for the victim's FIRST admission attempt, and
+    that attempt is what logs seat.wait). The old 'first ledger child row'
+    gate proved only ONE seat occupied: under load the victim could arrive
+    before the blocker took seats 2-4 (admitted at once, never queued) or
+    after the last blocker child died (window closed) — either way the amend
+    had nothing queued to refuse and the leg's setup silently missed.
+    Returns False on timeout."""
+    t_end = time.time() + timeout
+    while time.time() < t_end:
+        if len(list(SEATS.glob("*.json"))) >= cap:
+            return True
+        time.sleep(0.02)
+    return False
+
 # ---------------- E1: the incident — amend lands while the spawn queues on a seat ----------------
 # The blocker run (separate run dir, SAME global seats dir) holds ALL FOUR pool
 # seats (env cap 4 — the validator's floor; the per-run meta ceiling is deleted,
 # SLIM-30 WP-23) with live children; the main run's node then queues
 # deterministically.
-BLOCKER_GOAL = "GO byft8-blocker SLEEP 5"
+# SLEEP 15 (was 5): the window's END is the blocker children's own sleep —
+# sized far beyond the victim's load-dependent startup-to-seat-acquire path,
+# so the victim provably asks WHILE the door is shut. The children still die
+# only of their own sleep — no kill in the path.
+BLOCKER_GOAL = "GO byft8-blocker SLEEP 15"
 OLD = "GO byft8-victim-OLD"
 NEW = "GO byft8-victim-NEW"
 rB = mk("byft8-blocker", [{"id": f"h{i}" if i else "h", "type": "agent", "goal": BLOCKER_GOAL}
@@ -160,14 +181,10 @@ def blocker():
     out_box["b"] = runx("byft8-blocker", "blocker", timeout=90)
 t = threading.Thread(target=blocker, daemon=True)
 t.start()
-# deterministic queue: wait until the blocker child is LIVE (ledger child row), not a
-# fixed sleep — the seat is provably occupied before the victim even asks.
-t_end = time.time() + 20
-while time.time() < t_end:
-    led = rB / "spawn-ledger.jsonl"
-    if led.exists() and '"role": "child"' in led.read_text():
-        break
-    time.sleep(0.05)
+# deterministic queue: wait until ALL FOUR seats are held by live blocker
+# children — not a fixed sleep, and not merely the first child: the door is
+# provably shut before the victim even asks.
+assert hold_all_seats(), "E1 setup: blocker never held all four seats"
 out_main = {}
 def victim():
     out_main["v"] = runx("byft8-victim", "victim", timeout=120)
@@ -242,17 +259,14 @@ check("E2: control — queued spawn launched once, done, NO stale_graph death",
 check("E2: control tickets do not leak", seats_left() == [], str(seats_left()))
 
 # ---------------- E3: DELETE mid-queue — refused, never launched, run ends over the new graph ----------------
-rB3 = mk("byft8-del-blocker", [{"id": f"h{i}" if i else "h", "type": "agent", "goal": "GO byft8-del-block SLEEP 4"}
+# Same deterministic-queue precondition as E1: all four seats held, and a
+# window (SLEEP 15) far beyond the victim's startup path.
+rB3 = mk("byft8-del-blocker", [{"id": f"h{i}" if i else "h", "type": "agent", "goal": "GO byft8-del-block SLEEP 15"}
          for i in range(4)], node_timeout=60)
 rD = mk("byft8-del", [{"id": "d", "type": "agent", "goal": "GO byft8-del-OLD", "timeout": 30}])
 td1 = threading.Thread(target=lambda: runx("byft8-del-blocker", "delb", timeout=90), daemon=True)
 td1.start()
-t_end = time.time() + 20
-while time.time() < t_end:
-    led = rB3 / "spawn-ledger.jsonl"
-    if led.exists() and '"role": "child"' in led.read_text():
-        break
-    time.sleep(0.05)
+assert hold_all_seats(), "E3 setup: blocker never held all four seats"
 out_d = {}
 tv3 = threading.Thread(target=lambda: out_d.update(v=runx("byft8-del", "del", timeout=120)), daemon=True)
 tv3.start()

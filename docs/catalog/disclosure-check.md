@@ -2,9 +2,10 @@
 
 Verification of the catalog submission disclosure for `hermes-workflows`
 (fix for NousResearch/hermes-agent#122099). Every clause below is checked
-against the source at this commit; `file:line` cites are exact at audit time
-and RE-PINNED at every release cut (AGENTS.md 4d) — between cuts, trust the
-clause, not the line number.
+against the source at this commit; `file:line` cites are exact at audit
+time; the last full re-pin was the v2.1.1 cut — between re-pins trust the
+clause, not the line number (AGENTS.md 4d requires re-pinning at every
+release cut; v2.2.0-v2.7.0 skipped it).
 
 **Verdict: verified — with one correction.** An earlier draft disclosure said
 the plugin makes "no network calls of its own". Unqualified, that is
@@ -28,8 +29,10 @@ No other clause needed correction.
   returns (`_spawn_runner`, `_DAEMON_INTERMEDIATE`). The admitted runner stamps
   its own `wf.pid` at flock admission (`wf.py ready_stamp`) and announces it on
   the door's ready pipe; the door never writes `wf.pid` (it may return the
-  observed pid). No plugin-disable kill hook exists (`register()` registers only
-  skill/tool/command; `plugin.yaml` provides only `workflow`).
+  observed pid). No plugin-disable kill hook exists: `register()` registers
+  the skill, the tool, the `/wf` command and ADVISORY hooks — none of them a
+  plugin-disable kill hook; `plugin.yaml` `provides_tools` lists only
+  `workflow`.
 - Claim boundary (verified limitation): double-fork + `setsid` changes parenting
   and session, NOT cgroup membership. A cleanup that kills by process-tree
   membership (the process_registry completion sweep; a service's process-tree
@@ -63,8 +66,10 @@ No other clause needed correction.
   HERMES_WF_STEER_* IPC, HERMES_WF_RUN_ID)` at `wf.py:875-882`; optional
   `HERMES_WRITE_SAFE_ROOT` extension at `wf.py:886-889`; spawn with
   `env=env, cwd=<child work dir>, start_new_session=True` at `wf.py:904-908`.
-- The launcher comes ONLY from operator plugin settings or
-  `HERMES_WF_HERMES_BIN` (`__init__.py:117-137`); the tool schema has no
+- The launcher comes ONLY from operator-controlled sources — owner setting
+  `hermes_bin`, env `HERMES_WF_HERMES_BIN`, PATH resolution and
+  install-location candidates (`wfcommon.py:601-613`) — never from tool
+  arguments: the tool schema has no
   `hermes_bin` and `handle()` rejects the argument fail-closed
   (`__init__.py:1214-1217`), covered by `tests/test_launcher_config.py`.
 
@@ -84,25 +89,34 @@ No other clause needed correction.
 
 > "Run state is stored under `$HERMES_HOME/workflows/`."
 
-- Verified: `runs_root()` = `$HERMES_HOME/workflows` (`__init__.py:626-628`),
-  same resolution in the runner (`wf.py:27-29`) and the dashboard read model
-  (`dashboard/plugin_api.py:37-39`).
+- Verified: `runs_root()` resolves owner `settings.runs_root` > `WF_RUNS_ROOT`
+  > `$HERMES_HOME/workflows` (`wfcommon.py:891-902`; the same resolver serves
+  the runner and the dashboard read model, `dashboard/plugin_api.py:37-40`);
+  the clause names the default location.
 
 ## 5. Network, cron, credentials — the corrected clause
 
 > "The plugin arms exactly one self-terminating core cron watchdog
 > (`hermes-workflows-tick`, `no_agent` — armed idempotently by every accepted
-> launch, deleted by the tick itself once no run stays active) and does not
-> directly open network sockets or read a credential store; however,
+> launch, deleted by the tick itself once no run stays active) and opens no
+> sockets or credential store reads of its own beyond a wake POST to core's
+> configured api_server (loopback by default); however,
 > run/amend may issue one provider liveness request per distinct explicitly
 > routed model through Hermes' core auxiliary client, child agents may make
 > provider/tool calls with inherited environment, Desktop uses the Hermes
 > plugin REST API, and gate commands inherit the runner environment."
 
-- No direct network: zero `urllib`/`socket`/`requests` imports and zero
-  `fetch(`/`urlopen` in shipped code (`__init__.py`, `wf.py`, `wfcommon.py`,
-  `desktop/plugin.js`, `dashboard/plugin_api.py`; `urlopen` appears only in
-  `tests/`). Verified by grep at audit time.
+- No provider sockets of its own: the only DIRECT outbound request is the
+  wake POST to core's own api_server at its configured host — loopback is
+  the default, not a destination restriction: `wf.py:1710-1711` reads the
+  `api_server.host` setting / `API_SERVER_HOST` env and only normalizes
+  wildcard binds (`urllib.request` imports `wf.py:29-30`, no-redirect
+  opener `wf.py:1724-1744`, POST `wf.py:2116-2141`). It fires when native
+  wake admission is unavailable and for owner platforms that never enter
+  native admission (`wf.py:2068-2070`); provider traffic rides the
+  core auxiliary client (next bullet). Zero `fetch(` in
+  `desktop/plugin.js`/`dashboard/plugin_api.py`, zero `requests` imports —
+  verified by grep at audit time.
 - Auxiliary liveness ping: soft-imported `agent.auxiliary_client.call_llm`
   (`__init__.py:446-450`) with `max_tokens=1` per distinct explicit
   (provider, model) route (`__init__.py:492-505`), invoked from the shared

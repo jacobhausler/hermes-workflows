@@ -37,6 +37,9 @@ if os.environ.get("FAKE_ARGV_LOG"):          # spawn-contract tests: full argv, 
 if os.environ.get("FAKE_PID_LOG"):            # spawn-record tests: child pid, one per spawn
     with open(os.environ["FAKE_PID_LOG"], "a") as f:
         f.write(str(os.getpid()) + "\n")
+if os.environ.get("FAKE_NESTING_LOG"):        # est-sy342.110 (#447): the runner-stamped nesting
+    with open(os.environ["FAKE_NESTING_LOG"], "a") as f:   # pins, one line per spawn
+        f.write(f"{os.environ.get('WF_RUN_DEPTH', '')} {os.environ.get('WF_RUN_ID', '')}\n")
 if os.environ.get("FAKE_PROMPT_LOG"):         # prompt-content tests: FULL prompt per child,
     with open(os.environ["FAKE_PROMPT_LOG"], "a") as f:   # delimited (first line + full text)
         f.write("\n=====PROMPT=====\n" + q + "\n")
@@ -122,6 +125,23 @@ if os.environ.get("FAKE_GC"):
     if _gcp:
         with open(_gcp, "a") as _f:
             _f.write(str(_gc.pid) + "\n")
+# est-sy342.19: FAKE_HELPER_SLEEP=<seconds> + a HELPER-NETTING marker in the
+# prompt: the child CLI's own exit-helper shape — spawn one same-session helper
+# that outlives this child by the named seconds and exits ON ITS OWN (never
+# signaled), then take the default tool-free answer path (fenced json, exit 0).
+# With a short helper (drains inside the #61 hold window) a clean answer must
+# commit DONE; the #61 law keeps its teeth for trees that are live past the
+# window (FAKE_GC). Helper pid -> $FAKE_HELPER_PIDS (same wait family).
+# Inert without the env AND the prompt marker.
+if os.environ.get("FAKE_HELPER_SLEEP") and "HELPER-NETTING" in q:
+    import subprocess as _sph
+    _hlp = _sph.Popen([sys.executable, "-c",
+                      "import time; time.sleep(" + repr(float(os.environ["FAKE_HELPER_SLEEP"])) + ")"])
+    _hpp = os.environ.get("FAKE_HELPER_PIDS")
+    if _hpp:
+        with open(_hpp, "a") as _f:
+            _f.write(str(_hlp.pid) + "\n")
+    time.sleep(0.6)   # stay alive so the runner samples the helper as attached
 # est-2lcp8: FAKE_DETACH_WRITER=<path> + a DETACH-WRITER marker in the prompt:
 # background a DETACHED writer (start_new_session=True — its own session and
 # group, so killpg on the child's group cannot reach it: the #541 shape) that
@@ -267,6 +287,13 @@ if _FAKE_MODE == "effect_once":
     print("```json\n" + json.dumps({"result": "ok", "goal": q.splitlines()[0]}) + "\n```", flush=True)
     sys.exit(0)
 if _FAKE_MODE == "transport":      # stable marker oneline the runner can pin (oneshot escalation shape)
+    # est-sy342.122: FAKE_TRANSPORT_HOLD=<sec> keeps the child alive BEFORE the
+    # death line so a pin can land a SIGKILL between a ladder rung's respawn
+    # and the runner's next save (the lost-increment seam). Default 0 leaves
+    # every existing pin byte-identical.
+    _tth = float(os.environ.get("FAKE_TRANSPORT_HOLD") or 0)
+    if _tth:
+        time.sleep(_tth)
     print("Warning: Unknown toolsets: bogus")
     print("hermes -z: agent failed: openai.APIConnectionError. Connection error.")
     sys.exit(2)
@@ -685,6 +712,17 @@ if "DEADSEAT" in q:
         print(open(_dsp).read(), flush=True)
     sys.exit(int(os.environ.get("FAKE_RC", "1")))
 if _FAKE_MODE == "create_fail":
+    # est-sy342.40 (FAKE_CREATE_FAIL_IF): marker-gated create deaths — a comma-
+    # separated token list; a spawn whose prompt carries NONE of the tokens
+    # takes the success path. Redrive tests need per-item discrimination the
+    # counter (goal-line/shared keys) cannot express: which leg dies on a
+    # (re-)launch is keyed on its rendered goal text. Inert without the env:
+    # counter behavior unchanged.
+    _cf_gate = os.environ.get("FAKE_CREATE_FAIL_IF")
+    if _cf_gate is not None and not any(t in q for t in _cf_gate.split(",") if t):
+        print("```json\n" + json.dumps({"result": "created-on-redrive",
+                                        "goal": q.splitlines()[0][:80]}) + "\n```", flush=True)
+        sys.exit(0)
     # est-sy342.2 / est-orcj9.110 (field shape, run 20261205-115318 width 20):
     # the titled-session create times out at the gateway — the CLI prints its
     # refusal verbatim and exits rc=1 with an EMPTY session behind it. First K
@@ -737,9 +775,11 @@ if _FAKE_MODE == "create_fail":
         if os.environ.get("FAKE_CREATE_API") == "1":
             _fake_state_row(2)   # positive ledger evidence: billed work on a create death
         if os.environ.get("FAKE_CREATE_ROW") == "1":
-            _fake_state_row(0)   # create COMMITTED, zero billing -> terminal:
-                                 # a lookup miss cannot prove absence of commit
-                                 # (#787 round 2: the re-drive minted second titles)
+            _fake_state_row(0)   # create COMMITTED, zero billing: positive
+                                 # zero-evidence — est-sy342.34 re-drives this
+                                 # shape on the ladder (under #787 it stayed
+                                 # terminal: a lookup miss could not tell it
+                                 # from an uncommitted create)
         if os.environ.get("FAKE_CREATE_FENCED") == "1":
             print("```json\n" + json.dumps({"result": "answer-on-dead-create"}) + "\n```",
                   flush=True)
@@ -952,7 +992,29 @@ if _FAKE_MODE in ("session_pulse", "session_frozen"):   # est-2ek.1.595: the one
     sys.exit(0)
 if _FAKE_MODE == "early":          # writes stdout, then keeps cooking (mid-run log growth)
     print("partial progress line, flushed early", flush=True)
-    _t.sleep(float(os.environ.get("FAKE_EARLY_SLEEP", "3")))
+    _es = float(os.environ.get("FAKE_EARLY_SLEEP", "3"))
+    # est-sy342.75 (both opt-ins default off — existing users keep the bytes):
+    # a goal-only amend needs a child that separates the stale spawn from the
+    # re-drive. WRITE_EVERY keeps the log hot to the wall, so the stale child
+    # demonstrably dies at the wall by the def-moved rule and not by silence;
+    # ANSWER_IF matches the amended goal text and answers at once, inside the
+    # UNCHANGED timeout — which is what makes the E1 no-extension verdict
+    # attributable to the goal alone.
+    _ai = os.environ.get("FAKE_EARLY_ANSWER_IF")
+    _we = float(os.environ.get("FAKE_EARLY_WRITE_EVERY", "0") or 0)
+    if _ai and _ai in q:
+        pass                                        # the NEW-def child: answer now
+    elif _we > 0:
+        _e = time.time() + _es
+        while True:
+            _sl = _e - time.time()
+            if _sl <= 0:
+                break
+            _t.sleep(min(_we, _sl))
+            if time.time() < _e:
+                print("partial progress line, still writing", flush=True)
+    else:
+        _t.sleep(_es)
 if _FAKE_MODE == "bad_schema":     # valid json fence that fails the node's schema
     print("```json\n" + json.dumps({"wrong": True}) + "\n```")
     sys.exit(0)

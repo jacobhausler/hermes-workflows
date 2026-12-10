@@ -103,14 +103,53 @@ class CardBackend(unittest.TestCase):
             def get_config(self, _, default): return default
         ctx = Context()
         wf.register(ctx)
-        self.assertEqual(set(ctx.hooks), {
-                                          "pre_process_notification",
-                                          "on_session_end",
-                                          "on_session_finalize", "agent_loop_stopped",
-                                          "on_session_delete"})
+        # est-sy342.103 item 7: the expected set is DERIVED from _hook_surface()
+        # names (count-from-config, the law test_sprint101_D-surface already
+        # follows) — a literal here re-breaks the suite on every next hook add,
+        # the d3065159 class. The retired hooks stay asserted BY NAME: a returned
+        # hook keeps the derived equality green (both sides move together), so
+        # only these legs catch a resurrection (est-i9bn0 H8).
+        self.assertEqual(set(ctx.hooks), {h for h, _f in wf._hook_surface()})
         self.assertNotIn("transform_llm_output", ctx.hooks)
-        self.assertIs(ctx.hooks["pre_process_notification"],
-                      wf._stopped_process_notification)
+        # est-i9bn0 H8: the never-fired producer-admission hook is gone — core
+        # (64e6a5a7) has no call site and no in-flight core PR adds one.
+        self.assertNotIn("pre_process_notification", ctx.hooks)
+        self.assertIs(ctx.hooks["transform_tool_result"],
+                      wf._notice_tool_result)
+
+    def test_register_expected_set_follows_a_growing_surface(self):
+        """est-sy342.103 item 7, the teeth: add a hook to the surface and the
+        pinned expectation follows without any literal being edited. The old
+        inline-commented literal (main at 4c902508) reddened under this same
+        mutation — the red proof in the PR receipt."""
+        base = wf._hook_surface()
+        probe = ("probe_hook_sy342103", lambda **_: None)
+        old_literal = {"pre_tool_call", "transform_tool_result", "pre_llm_call",
+                       "post_llm_call", "post_compaction", "on_session_end",
+                       "on_session_finalize", "agent_loop_stopped",
+                       "on_session_delete"}
+
+        class Context:
+            def __init__(self):
+                self.hooks = {}   # instance attr: the base Context shares a class dict
+            def register_hook(self, name, fn): self.hooks[name] = fn
+            def register_tool(self, **_): pass
+            def register_command(self, *_, **__): pass
+            def register_skill(self, name, path, **_): pass
+            def get_config(self, _, default): return default
+        with patch.object(wf, "_hook_surface", lambda: base + (probe,)):
+            ctx = Context()
+            wf.register(ctx)
+        self.assertIn("probe_hook_sy342103", ctx.hooks)
+        # The retired inline literal goes STALE under this mutation — the exact
+        # hosted-CI red it caused (d3065159), and why the pin is derived now.
+        self.assertNotEqual(set(ctx.hooks), old_literal)
+        # The derived law holds: registered == derived, literal-free.
+        self.assertEqual(set(ctx.hooks),
+                         {h for h, _f in base} | {"probe_hook_sy342103"})
+        # The retired legs keep their teeth under the grown surface.
+        self.assertNotIn("transform_llm_output", ctx.hooks)
+        self.assertNotIn("pre_process_notification", ctx.hooks)
 
 
 if __name__ == "__main__":

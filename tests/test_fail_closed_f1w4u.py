@@ -5,8 +5,11 @@ Two failure classes the runner must never swallow into a silent idle:
 
   1. DEAD END — a settled fork (done/partial with >=2 direct consumers) whose
      EVERY direct consumer is terminal-skipped on an UNTAKEN edge (when-false,
-     prune cascade, gate skip) forces run-failed naming the fork
+     prune cascade, gate skip) forces run-failed
      (run.blocked error_class=dead_end + WORKFLOW_FAILED), NEVER finalize done.
+     est-sy342.56 reshaped the report: the close names the pruned nodes and,
+     for each, the node whose committed output decided the prune (the
+     when-operand owner), never a fork id that merely ordered the prunes.
      Discriminator: a consumer whose record says {skipped:"on_fail"} means the
      edge WAS taken (flow reached it, the death was caught, the author
      tolerated it) — that arm never counts toward a dead end. A single
@@ -110,11 +113,25 @@ r = fresh("de-fork", [
 ])
 out = run_runner(r)
 check("dead end: run FAILS, never a silent idle", out.startswith("WORKFLOW_FAILED de-fork"), out[:120])
-check("dead end: the failure names the fork", "prod" in out, out[:160])
+# est-sy342.88: the .56-shape pin read as a producer-name substring, which a
+# close could satisfy while naming the wrong arms or a wrong owner. Pin the
+# exact arm_a/arm_b (pruned, decided_by) pairing on both faces, as the .56
+# row-level test already does for the incident shape.
+_de_line = next((l for l in out.splitlines() if l.startswith("WORKFLOW_FAILED")), "")
+# est-sy342.100 item 2: the token-substring form stayed green on a line that
+# named all three tokens but paired them wrongly — `arm_a decided by prod_arm_b`
+# (a renamed owner, an arms-joined tail) carries every token and says nothing.
+# The shipped rendering is f"{pruned} decided by " + ",".join(decided_by) joined
+# on "; ", so pin the pair as the runner spells it.
+check("dead end: the failure line pairs each pruned arm with its deciding owner",
+      "arm_a decided by prod; arm_b decided by prod" in _de_line, _de_line)
 evs = events(r)
 blocked = [e for e in evs if e.get("event") == "run.blocked" and e.get("error_class") == "dead_end"]
-check("dead end: run.blocked error_class=dead_end names the fork",
-      bool(blocked) and "prod" in json.dumps(blocked[0]), json.dumps(blocked[:1])[:300])
+check("dead end: run.blocked dead_end rows pin the exact (pruned, decided_by) pairing",
+      bool(blocked) and blocked[0].get("dead_end") == [
+          {"pruned": "arm_a", "decided_by": ["prod"]},
+          {"pruned": "arm_b", "decided_by": ["prod"]}],
+      json.dumps(blocked[:1])[:300])
 check("dead end: the run NEVER finalizes done", not (r / "summary.md").exists()
       and not any(e.get("event") == "run.done" for e in evs))
 check("dead end: the read model reads failed", status(r) == "failed", status(r))

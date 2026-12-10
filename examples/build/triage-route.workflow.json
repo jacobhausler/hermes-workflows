@@ -1,7 +1,7 @@
 {
   "grammar": "wf/1",
   "name": "triage-route",
-  "description": "Triage a work queue with one classifier node and the complementary `when` pair carried by the arm heads themselves: the human escalation gate, the batch fan-out head and the empty notice each hang on the classifier with their own negated predicate + on_skip:prune, so exactly one arm lives and every dead arm's descendants cascade-skip and never spawn. run_context seeds (ALL required): 'work_queue' = where the open items live (a file path, a command, or a URL your tools can read); 'action_target' = where routine actions are APPLIED (the ledger/ticket/file/CLI the rule's actions mutate — often the same place as work_queue, say so explicitly); 'decision_rule' = the owner's standing rule the classifier applies verbatim; 'owner_notify' = how a human is reached (a command, channel name, or file to write). PRUNE LAW (safety-bearing, earned in a two-estate clean-run): cascade skip needs ALL `after` deps skipped — under the retired gate-as-branch form that made a shared classifier dep resurrect the dead arm, which is why arms used to hang only on their route gates. The arm heads no longer rely on the cascade: each head hangs on classify and carries its own `when`, so a false predicate commits the head itself terminal-skipped and only what hangs behind it cascade-prunes. The fan-out's items_from head must still sit in its own `after`, so batch-prep (arm-scoped, pulls classify via `inputs:`) forwards the routine set — never point the fan-out's `after` at the classifier itself. ROUTE SEMANTICS: the complementary predicates select ONE arm per run — when urgent wins, routine items are NOT executed this lap (they stay in your queue; the report lists them for the owner to re-route next lap). RELEASE LAW: 'act' must name what is authorized; a bare 'act' executes nothing (proven: handle-urgent refuses and surfaces it). ADAPTER CONTRACT for work_queue: the intake node must be able to enumerate open items from it with whatever read-only tools the receiver has; nothing here mutates your tracker — every write/escalate step is a node you can point at your real system. Seeds are plain text: a seed value containing { or } breaks fan-out re-rendering and the launch refuses.",
+  "description": "Triage a work queue with one classifier node and the complementary `when` pair carried by the arm heads themselves: the operator escalation gate, the batch fan-out head and the empty notice each hang on the classifier with their own negated predicate + on_skip:prune, so exactly one arm lives and every dead arm's descendants cascade-skip and never spawn. run_context seeds (ALL required): 'work_queue' = where the open items live (a file path, a command, or a URL your tools can read); 'action_target' = where routine actions are APPLIED (the ledger/ticket/file/CLI the rule's actions mutate — often the same place as work_queue, say so explicitly); 'decision_rule' = the owner's standing rule the classifier applies verbatim; 'owner_notify' = how the owner is reached (a command, channel name, or file to write). PRUNE LAW (safety-bearing, earned in a two-estate clean-run): cascade skip needs ALL `after` deps skipped — under the retired gate-as-branch form that made a shared classifier dep resurrect the dead arm, which is why arms used to hang only on their route gates. The arm heads no longer rely on the cascade: each head hangs on classify and carries its own `when`, so a false predicate commits the head itself terminal-skipped and only what hangs behind it cascade-prunes. The fan-out's items_from head must still sit in its own `after`, so batch-prep (arm-scoped, pulls classify via `inputs:`) forwards the routine set — never point the fan-out's `after` at the classifier itself. ROUTE SEMANTICS: the complementary predicates select ONE arm per run — when urgent wins, routine items are NOT executed this lap (they stay in your queue; the report lists them for the owner to re-route next lap). RELEASE LAW: 'act' must name what is authorized; a bare 'act' executes nothing (proven: handle-urgent refuses and surfaces it). ADAPTER CONTRACT for work_queue: the intake node must be able to enumerate open items from it with whatever read-only tools the receiver has; nothing here mutates your tracker — every write/escalate step is a node you can point at your real system. Seeds are plain text: a seed value containing { or } breaks fan-out re-rendering and the launch refuses. SKIP LEDGER (est-orcj9.18.1): the three arm heads partition the classifier's outcome, so no single arm can name one witness — each declares `skip_ok: true`: `escalate` — nothing urgent this lap, the live arm ran and the report lists the queue for re-route; `batch-prep` — the arm that ran IS the routing decision, the report covers the skipped batch; `empty-notice` — the queue was neither urgent nor empty, the live arm and the report cover the lap.",
   "provenance": {
     "owner": "author-estate (peer-estate maintained)",
     "source": "hermes-workflows/examples/build/triage-route.workflow.json"
@@ -59,7 +59,7 @@
       ],
       "max_turns": 8,
       "shape": "recon",
-      "goal": "Classify every item from the intake payload (in ## Inputs) using the owner's standing rule, applied verbatim:\nRULE: {run.decision_rule}\nBuckets (an item goes in exactly one):\n- routine: the rule says how to handle it AND no human judgment is needed\n- urgent: the rule or its evidence says it must not wait for the batch\n- ambiguous: the rule does not clearly cover it\nReply with ONLY fenced json {\"has_urgent\": true|false, \"routine\": [{\"id\": \"<id>\", \"action\": \"<what the rule says to do>\"}], \"urgent\": [{\"id\": \"<id>\", \"evidence\": \"<why it must not wait>\"}], \"ambiguous\": [{\"id\": \"<id>\", \"why\": \"<the gap in the rule>\"}], \"rule_citations\": \"<one line: which part of the rule drove each bucket>\"}\nhas_urgent MUST be true iff the urgent array is non-empty — the branch gates read that boolean (the gate grammar cannot see array length).\nAlso set \"routine_empty\": true iff the ROUTINE bucket is empty after routing every item (an empty queue is a legal classification outcome — never invent an item to fill it).",
+      "goal": "Classify every item from the intake payload (in ## Inputs) using the owner's standing rule, applied verbatim:\nRULE: {run.decision_rule}\nBuckets (an item goes in exactly one):\n- routine: the rule says how to handle it AND no operator judgment is needed\n- urgent: the rule or its evidence says it must not wait for the batch\n- ambiguous: the rule does not clearly cover it\nReply with ONLY fenced json {\"has_urgent\": true|false, \"routine\": [{\"id\": \"<id>\", \"action\": \"<what the rule says to do>\"}], \"urgent\": [{\"id\": \"<id>\", \"evidence\": \"<why it must not wait>\"}], \"ambiguous\": [{\"id\": \"<id>\", \"why\": \"<the gap in the rule>\"}], \"rule_citations\": \"<one line: which part of the rule drove each bucket>\"}\nhas_urgent MUST be true iff the urgent array is non-empty — the branch gates read that boolean (the gate grammar cannot see array length).\nAlso set \"routine_empty\": true iff the ROUTINE bucket is empty after routing every item (an empty queue is a legal classification outcome — never invent an item to fill it).",
       "schema": {
         "type": "object",
         "properties": {
@@ -133,7 +133,8 @@
         ]
       },
       "when": "out.classify.has_urgent == False and out.classify.routine_empty == False",
-      "on_skip": "prune"
+      "on_skip": "prune",
+      "skip_ok": true
     },
     {
       "id": "escalate",
@@ -141,15 +142,16 @@
       "after": [
         "classify"
       ],
-      "question": "Urgent items need a human now — release which option?",
+      "question": "Urgent items need the operator now — release which option?",
       "options": [
         "act",
         "hold",
         "dismiss"
       ],
-      "context": "Urgent set and evidence are in the classify output above (## Inputs). Owner-escalation channel: {run.owner_notify}. Escalation means surfacing the item to a human, not silently acting on it. Release law: 'act' must state WHAT is authorized (e.g. 'act: refund pw-101 up to $50') — a bare 'act' with no authorization is treated as not-approved by the executor. 'hold' parks the urgent set for the owner unactioned; 'dismiss' closes the escalation — neither touches the items.",
+      "context": "Urgent set and evidence are in the classify output above (## Inputs). Owner-escalation channel: {run.owner_notify}. Escalation means surfacing the item to the operator, not silently acting on it. Release law: 'act' must state WHAT is authorized (e.g. 'act: refund pw-101 up to $50') — a bare 'act' with no authorization is treated as not-approved by the executor. 'hold' parks the urgent set for the owner unactioned; 'dismiss' closes the escalation — neither touches the items.",
       "when": "out.classify.has_urgent == True",
-      "on_skip": "prune"
+      "on_skip": "prune",
+      "skip_ok": true
     },
     {
       "id": "handle-urgent",
@@ -159,7 +161,7 @@
       ],
       "max_turns": 8,
       "shape": "build",
-      "goal": "The human answered the escalation gate with an option and reason (see ## Inputs from 'escalate'). If the released option is NOT 'act', do nothing to the items: reply {\"acted\": [], \"skipped\": \"not approved: <option>\"} and stop.\nIf it IS 'act': execute exactly and only what the human's release reason AUTHORIZED (named in the release text) for the urgent items (in the classify payload above / gate context). If the release says bare 'act' with no concrete authorization, execute nothing: reply {\"acted\": [], \"skipped\": \"'act' carried no authorization — owner must name what to do\"} and surface it. Record per item what was done and the evidence.\nReply with ONLY fenced json {\"acted\": [{\"id\": \"<id>\", \"action\": \"<what was done>\", \"evidence\": \"<command/output>\"}], \"skipped\": \"<reason or empty>\"}",
+      "goal": "The operator answered the escalation gate with an option and reason (see ## Inputs from 'escalate'). If the released option is NOT 'act', do nothing to the items: reply {\"acted\": [], \"skipped\": \"not approved: <option>\"} and stop.\nIf it IS 'act': execute exactly and only what the operator's release reason AUTHORIZED (named in the release text) for the urgent items (in the classify payload above / gate context). If the release says bare 'act' with no concrete authorization, execute nothing: reply {\"acted\": [], \"skipped\": \"'act' carried no authorization — owner must name what to do\"} and surface it. Record per item what was done and the evidence.\nReply with ONLY fenced json {\"acted\": [{\"id\": \"<id>\", \"action\": \"<what was done>\", \"evidence\": \"<command/output>\"}], \"skipped\": \"<reason or empty>\"}",
       "schema": {
         "type": "object",
         "properties": {
@@ -209,7 +211,8 @@
           "queue_empty",
           "note"
         ]
-      }
+      },
+      "skip_ok": true
     },
     {
       "id": "batch-run",

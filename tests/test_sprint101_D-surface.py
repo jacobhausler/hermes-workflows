@@ -109,7 +109,7 @@ try:
     # gated by the config allow-list; the count comes FROM CONFIG, never a
     # hardcoded number. WP-R16 retired the card ledger's three literal sites
     # with the shipper: the WHOLE surface (PR-4's default-on orphan-held observers,
-    # orphan_watch.HOOKS, and the stopped-process notification) rides the ONE
+    # orphan_watch.HOOKS, and the est-i9bn0 notice-batch surface) rides the ONE
     # variable-named loop; the only quoted ctx.register_hook names left in this
     # body are sanctioned config-gated additions (P3).
     import re as _re
@@ -168,12 +168,13 @@ try:
         check("allow-list of a non-surface name registers zero hooks (intersect, no widening)",
               _c3.hooks == [] and door._hook_allowlist() == [])
         door._common.set_owner_setting_reader(
-            lambda k: ["post_tool_call", "pre_process_notification", "on_session_end", "no_such_hook"]
+            lambda k: ["post_tool_call", "transform_tool_result", "on_session_end", "no_such_hook"]
             if k == "enabled_hooks" else _prev_reader(k))
         _c4 = _StubCtx(); door.register(_c4)
         check("allow-list subset registers exactly the intersection (surface names only: "
-              "post_tool_call left the surface with WP-R16, the PR-3 pair with WP-01)",
-              sorted(_c4.hooks) == ["on_session_end", "pre_process_notification"])
+              "post_tool_call left the surface with WP-R16, the PR-3 pair with WP-01, "
+              "pre_process_notification with est-i9bn0 H8)",
+              sorted(_c4.hooks) == ["on_session_end", "transform_tool_result"])
         door._common.set_owner_setting_reader(
             lambda k: "not-a-list" if k == "enabled_hooks" else _prev_reader(k))
         check("malformed allow-list fails CLOSED (zero hooks)", door._hook_allowlist() == [])

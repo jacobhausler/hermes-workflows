@@ -1,7 +1,7 @@
 {
   "grammar": "wf/1",
   "name": "release-lifecycle",
-  "description": "Gate-aware release lifecycle: preflight drift check -> version/changelog prep -> INDEPENDENT machine re-verification -> complementary prune gates halt on drift (never a silent retry) -> human publish gate -> publish -> ZERO-TOKEN machine gate that parks until the external pipeline reports green -> per-channel publication fan-out (barrier: every channel answered or NAMED missing) -> closeout tally. TEACHES FIVE SURFACES: (1) FAIL-CLOSED DRIFT: version/manifest consistency is re-checked by a DIFFERENT node than the one that made the change - the verifier re-runs the project's own machine gate and never trusts the preparer's self-report; a failed verdict prunes the publish arm via a complementary when-pair with on_skip prune, so the release HALTS with the drift list instead of re-bumping (a re-bump over already-rewritten files is a silent no-op that prints green). (2) HANDOFF MACHINE GATE: the await-ci gate's until_argv is a FIXED probe argv (no shell interpolation of seeds) whose actual check command arrives by a handoff file the publish node writes - argv stays constant, the command travels as data; the gate costs zero tokens while parked and the run releases only when the check exits 0. A broken handoff exits 2, which keeps polling - a missing handoff is never green and never fatal until the timeout. (3) HUMAN GATE BEFORE ANYTHING LEAVES THE MACHINE: publish|hold, and the publish node executes ONLY what the release names. (4) PUBLISH ORDERING LAW baked into the prep goal: tag/push only AFTER the consistency gate is green - tagging a drifted tree is the classic half-release that can no longer be rewritten. (5) BARRIER FAN-OUT over channels read from a file ({run.channel_list}: one 'name<TAB>check command' per line) - no quorum: a publication the release CLAIMS on a channel must be ANSWERED on that channel or named missing; the closeout copies the machine verdict per channel, never prose. run_context seeds (ALL required, plain strings): 'project_dir' = absolute path of the release lane (a git checkout); 'version' = target version string (e.g. 2.1.0); 'bump_command' = the repo's ONE sanctioned command that rewrites every version reference (run from project_dir; hand-editing per file is how the set drifts); 'check_command' = the repo's machine consistency gate (exit 0 = in sync, nonzero = drift, run from project_dir); 'publish_command' = the command that tags/pushes/publishes (run ONLY behind the approval gate); 'ci_check_command' = a command that exits 0 exactly when the external pipeline for this version is green (nonzero/other = still running or failed); 'channel_list' = path to a file of 'name<TAB>check command' lines, each check exiting 0 iff the artifact is live on that channel; 'handoff_dir' = a directory the await-ci probe reads 'ci_check.txt' from (the publish node writes it; the probe argv is fixed - this is the handoff pattern, see tests/test_example_release_lifecycle.py). Replace the generic release discipline with your repo's real gates via the seeds; the SHAPE (verify-by-another-node, halt-not-retry, human gate, handoff wait, per-channel barrier) is the reusable part.",
+  "description": "Gate-aware release lifecycle: preflight drift check -> version/changelog prep -> INDEPENDENT machine re-verification -> complementary prune gates halt on drift (never a silent retry) -> operator publish gate -> publish -> ZERO-TOKEN machine gate that parks until the external pipeline reports green -> per-channel publication fan-out (barrier: every channel answered or NAMED missing) -> closeout tally. TEACHES FIVE SURFACES: (1) FAIL-CLOSED DRIFT: version/manifest consistency is re-checked by a DIFFERENT node than the one that made the change - the verifier re-runs the project's own machine gate and never trusts the preparer's self-report; a failed verdict prunes the publish arm via a complementary when-pair with on_skip prune, so the release HALTS with the drift list instead of re-bumping (a re-bump over already-rewritten files is a silent no-op that prints green). (2) HANDOFF MACHINE GATE: the await-ci gate's until_argv is a FIXED probe argv (no shell interpolation of seeds) whose actual check command arrives by a handoff file the publish node writes - argv stays constant, the command travels as data; the gate costs zero tokens while parked and the run releases only when the check exits 0. A broken handoff exits 2, which keeps polling - a missing handoff is never green and never fatal until the timeout. (3) OPERATOR GATE BEFORE ANYTHING LEAVES THE MACHINE: publish|hold, and the publish node executes ONLY what the release names. (4) PUBLISH ORDERING LAW baked into the prep goal: tag/push only AFTER the consistency gate is green - tagging a drifted tree is the classic half-release that can no longer be rewritten. (5) BARRIER FAN-OUT over channels read from a file ({run.channel_list}: one 'name<TAB>check command' per line) - no quorum: a publication the release CLAIMS on a channel must be ANSWERED on that channel or named missing; the closeout copies the machine verdict per channel, never prose. run_context seeds (ALL required, plain strings): 'project_dir' = absolute path of the release lane (a git checkout); 'version' = target version string (e.g. 2.1.0); 'bump_command' = the repo's ONE sanctioned command that rewrites every version reference (run from project_dir; hand-editing per file is how the set drifts); 'check_command' = the repo's machine consistency gate (exit 0 = in sync, nonzero = drift, run from project_dir); 'publish_command' = the command that tags/pushes/publishes (run ONLY behind the approval gate); 'ci_check_command' = a command that exits 0 exactly when the external pipeline for this version is green (nonzero/other = still running or failed); 'channel_list' = path to a file of 'name<TAB>check command' lines, each check exiting 0 iff the artifact is live on that channel; 'handoff_dir' = a directory the await-ci probe reads 'ci_check.txt' from (the publish node writes it; the probe argv is fixed - this is the handoff pattern, see tests/test_example_release_lifecycle.py). Replace the generic release discipline with your repo's real gates via the seeds; the SHAPE (verify-by-another-node, halt-not-retry, operator gate, handoff wait, per-channel barrier) is the reusable part. SKIP LEDGER (est-orcj9.18.1): `route-go`/`route-halt` and `route-consistent`/`route-drift` are complementary `when` pairs — each arm names the other as its `alternate_validation`, so a pruned arm is covered in-run by the complement that ran green.",
   "provenance": {
     "owner": "author",
     "source": "hermes-workflows/examples/release-lifecycle.workflow.json"
@@ -16,7 +16,7 @@
       "type": "agent",
       "max_turns": 8,
       "shape": "recon",
-      "goal": "Preflight the release lane BEFORE any change: {run.project_dir}\nTarget version: {run.version}\nRun from that directory:\n1. git status --short and git rev-parse --abbrev-ref HEAD - the lane must be clean and on the branch you are releasing from; a dirty tree or detached branch is a HALT condition (proceed=false), never stashed away silently.\n2. Consistency now: {run.check_command} - record the exact output. If it fails, note WHICH files drift and compare the versions present against BOTH the last tag (git describe --tags --abbrev=0) and the target: a tree where some files already read {run.version} and others do not is a HALF-DONE RELEASE - proceed=false with half_done=true so a human repairs it; re-running the bump over it can be a no-op.\n3. Changelog sanity: is there an entry for {run.version} (or an Unreleased section), and are there commits since the last tag the changelog does not mention?\nReply with ONLY fenced json {\"clean_tree\": true|false, \"branch\": \"<name>\", \"check_output\": \"<verbatim tail>\", \"half_done\": true|false, \"drift_files\": [\"<path or note>\"], \"changelog_ready\": true|false, \"proceed\": true|false, \"why\": \"<one paragraph citing the commands>\"}\nproceed MUST be false if the tree is dirty, the check fails for any reason other than 'the target version simply is not bumped yet' (that alone is normal pre-prep state), or a half-done release is detected.",
+      "goal": "Preflight the release lane BEFORE any change: {run.project_dir}\nTarget version: {run.version}\nRun from that directory:\n1. git status --short and git rev-parse --abbrev-ref HEAD - the lane must be clean and on the branch you are releasing from; a dirty tree or detached branch is a HALT condition (proceed=false), never stashed away silently.\n2. Consistency now: {run.check_command} - record the exact output. If it fails, note WHICH files drift and compare the versions present against BOTH the last tag (git describe --tags --abbrev=0) and the target: a tree where some files already read {run.version} and others do not is a HALF-DONE RELEASE - proceed=false with half_done=true so the operator repairs it; re-running the bump over it can be a no-op.\n3. Changelog sanity: is there an entry for {run.version} (or an Unreleased section), and are there commits since the last tag the changelog does not mention?\nReply with ONLY fenced json {\"clean_tree\": true|false, \"branch\": \"<name>\", \"check_output\": \"<verbatim tail>\", \"half_done\": true|false, \"drift_files\": [\"<path or note>\"], \"changelog_ready\": true|false, \"proceed\": true|false, \"why\": \"<one paragraph citing the commands>\"}\nproceed MUST be false if the tree is dirty, the check fails for any reason other than 'the target version simply is not bumped yet' (that alone is normal pre-prep state), or a half-done release is detected.",
       "schema": {
         "type": "object",
         "properties": {
@@ -66,7 +66,8 @@
       "on_skip": "prune",
       "wait": {
         "wait_s": 0.01
-      }
+      },
+      "alternate_validation": "route-halt"
     },
     {
       "id": "route-halt",
@@ -78,7 +79,8 @@
       "on_skip": "prune",
       "wait": {
         "wait_s": 0.01
-      }
+      },
+      "alternate_validation": "route-go"
     },
     {
       "id": "halt-notice",
@@ -179,7 +181,8 @@
       "on_skip": "prune",
       "wait": {
         "wait_s": 0.01
-      }
+      },
+      "alternate_validation": "route-drift"
     },
     {
       "id": "route-drift",
@@ -191,7 +194,8 @@
       "on_skip": "prune",
       "wait": {
         "wait_s": 0.01
-      }
+      },
+      "alternate_validation": "route-consistent"
     },
     {
       "id": "drift-halt",
@@ -201,7 +205,7 @@
       ],
       "output": {
         "released": false,
-        "note": "the independent verifier returned drift or broken - the HALT arm. Nothing was tagged or pushed. Fixing drift is a human repair decision, never an automatic re-bump: the bump command derives the OLD version from files that already read the target, so re-running it over drifted state rewrites target->target and prints green while fixing nothing. Read the verifier's check_output, correct the named file directly, re-run the consistency gate, then re-launch."
+        "note": "the independent verifier returned drift or broken - the HALT arm. Nothing was tagged or pushed. Fixing drift is an operator repair decision, never an automatic re-bump: the bump command derives the OLD version from files that already read the target, so re-running it over drifted state rewrites target->target and prints green while fixing nothing. Read the verifier's check_output, correct the named file directly, re-run the consistency gate, then re-launch."
       }
     },
     {
@@ -225,7 +229,7 @@
       "after": [
         "approve"
       ],
-      "goal": "The human answered the approval gate (see ## Inputs). If the released option is NOT 'publish', execute nothing: reply {\"published\": false, \"skipped\": \"not approved: <option>\"} and stop.\nIf it IS 'publish', in the lane {run.project_dir}:\n1. Re-verify at the moment of action: run {run.check_command} once more - the tree must still be green at push time, not just when the verifier looked.\n2. Run the project's publish command exactly as given: {run.publish_command} - tag only after this point, never before the gate.\n3. Arm the completion watcher (the handoff pattern): mkdir -p {run.handoff_dir}, write EXACTLY the text {run.ci_check_command} to {run.handoff_dir}/ci_check.txt, then write the directory path itself to the fixed pointer file under the run dir at $HERMES_WF_RUN_DIR/release-lifecycle-handoff/current (mkdir -p its parent first - the runner bakes that env var into every agent; the handoff lives and dies with THIS run, never a fixed shared /tmp path). The machine gate's probe argv is FIXED - it reads the pointer, then the command file, and runs it. The check command travels as DATA through these files, never as a substituted process argument: that is what keeps a seed from becoming shell.\n4. Record the published ref (git tag -l tail, the push output tail).\nReply with ONLY fenced json {\"published\": true|false, \"ref\": \"<tag or commit>\", \"evidence\": \"<push output tail>\", \"handoff_written\": true|false, \"skipped\": \"<reason or empty>\"}\nhandoff_written=true ONLY after you have verified ci_check.txt and the pointer file both read back with the intended content (cat them).",
+      "goal": "The operator answered the approval gate (see ## Inputs). If the released option is NOT 'publish', execute nothing: reply {\"published\": false, \"skipped\": \"not approved: <option>\"} and stop.\nIf it IS 'publish', in the lane {run.project_dir}:\n1. Re-verify at the moment of action: run {run.check_command} once more - the tree must still be green at push time, not just when the verifier looked.\n2. Run the project's publish command exactly as given: {run.publish_command} - tag only after this point, never before the gate.\n3. Arm the completion watcher (the handoff pattern): mkdir -p {run.handoff_dir}, write EXACTLY the text {run.ci_check_command} to {run.handoff_dir}/ci_check.txt, then write the directory path itself to the fixed pointer file under the run dir at $HERMES_WF_RUN_DIR/release-lifecycle-handoff/current (mkdir -p its parent first - the runner bakes that env var into every agent; the handoff lives and dies with THIS run, never a fixed shared /tmp path). The machine gate's probe argv is FIXED - it reads the pointer, then the command file, and runs it. The check command travels as DATA through these files, never as a substituted process argument: that is what keeps a seed from becoming shell.\n4. Record the published ref (git tag -l tail, the push output tail).\nReply with ONLY fenced json {\"published\": true|false, \"ref\": \"<tag or commit>\", \"evidence\": \"<push output tail>\", \"handoff_written\": true|false, \"skipped\": \"<reason or empty>\"}\nhandoff_written=true ONLY after you have verified ci_check.txt and the pointer file both read back with the intended content (cat them).",
       "schema": {
         "type": "object",
         "properties": {

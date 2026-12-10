@@ -4,7 +4,7 @@
       "dot": "cyan",
       "items": [
         "The verifier is a different seat that trusts none of the builder's claims \u2014 machine-checked, not self-attested",
-        "The run branches ON the verdict: verified lands behind a human gate, failed escalates with the ladder empty",
+        "The run branches ON the verdict: verified lands behind an operator gate, failed escalates with the ladder empty",
         "Both arms converge on a single closeout paragraph the owner skims first"
       ],
       "title": "Why it works"
@@ -12,7 +12,7 @@
     {
       "dot": "rose",
       "items": [
-        "6 nodes: build -> independent verify -> 2-way when-pair on the human arm gates: land_gate | escalate, joined at closeout",
+        "6 nodes: build -> independent verify -> 2-way when-pair on the operator arm gates: land_gate | escalate, joined at closeout",
         "No retry loop ships here: a failed attempt reaches the owner, not another silent build",
         "Derived from this example's bytes by scripts/graph_diagram.py"
       ],
@@ -73,7 +73,7 @@
   "meta": {
     "output": "examples/diagrams/escalation-ladder.html",
     "quality_profile": "standard",
-    "subtitle": "A fix attempt that is machine-verified, then BRANCHED on the verification verdict: verified lands behind a hum",
+    "subtitle": "A fix attempt that is machine-verified, then BRANCHED on the verification verdict: verified lands behind an op",
     "title": "escalation-ladder"
   },
   "nodes": [

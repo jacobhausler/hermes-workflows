@@ -168,9 +168,9 @@ class Experience(unittest.TestCase):
             self.assertIn('event=' + json.dumps(event), text)
             self.assertIn("grants no new scope and revokes no existing authority", text)
             if event == "gate.held":
-                self.assertIn("HELD at a human gate", text)
+                self.assertIn("HELD at an operator gate", text)
                 self.assertIn("Status contains the question", text)
-                self.assertIn("release requires the human's decision", text)
+                self.assertIn("you launched this run, so the gate is yours to answer", text)
                 self.assertIn("existing mandate continues", text)
             for mandate in ("must land", "must be dispatched", "apply ONE", "wakes this session", "FAILED run", "PRs"):
                 self.assertNotIn(mandate, text)

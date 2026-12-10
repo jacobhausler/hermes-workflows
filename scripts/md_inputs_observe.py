@@ -20,10 +20,6 @@ import re
 from pathlib import Path
 
 TOKEN_RE = re.compile(r'[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\.md')
-# literals that are outputs/tests fixtures written at runtime — even if a
-# same-named file exists in the tree these are NOT inputs; keep this list empty
-# unless a demonstrated false-positive appears.
-EXCLUDE = set()
 
 
 def main():
@@ -37,8 +33,6 @@ def main():
     for src in sorted((root / 'tests').glob('test_*.py')) + \
             sorted((root / 'tests').glob('test_*.mjs')):
         for tok in TOKEN_RE.findall(src.read_text(errors='replace')):
-            if tok in EXCLUDE:
-                continue
             for cand in (root / tok, root / 'tests' / tok):
                 if cand.is_file():
                     found.add(str(cand.relative_to(root)))

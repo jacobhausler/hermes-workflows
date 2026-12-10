@@ -58,10 +58,10 @@ out = call(action="run", graph=author(), dry_run=True)
 check("run dry_run returns ok+dry_run (the amend shape, not an ignored flag)",
       out.get("ok") is True and out.get("dry_run") is True, json.dumps(out)[:300])
 check("run dry_run returns NO run_id (nothing launched)", "run_id" not in out, json.dumps(out)[:300])
-rr = out.get("routes") or {}
+rr = out.get("routes") or []
 check("run dry_run reports resolved models/routes for every node",
-      set(out.get("models") or {}) and set(rr) == {"recon", "check", "impl"},
-      json.dumps({"models": out.get("models"), "routes": sorted(rr)})[:300])
+      set(out.get("models") or {}) and {nid for row in rr for nid in row["nodes"]} == {"recon", "check", "impl"},
+      json.dumps({"models": out.get("models"), "routes": sorted(row["nodes"][0] for row in rr)})[:300])
 check("run dry_run touches NOTHING: no run dir created", run_dirs() == home_before, str(run_dirs()))
 
 # --- 2. invalid graph is refused on the dry path, with nothing written -----------

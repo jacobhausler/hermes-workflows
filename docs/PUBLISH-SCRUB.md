@@ -27,7 +27,7 @@ with the `scripts/.scrub-guards` allow-list.
 | file:line | why |
 |---|---|
 | tests/test_skill_docs.py:16 | `assert "haus " not in skill.lower()` — the ban itself; its own text necessarily contains the banned token. |
-| tests/test_packaging.py:84→85 | old blacklist assertion naming the excluded owner-local example. Rewritten to a neutral whitelist (no member under `examples/` outside the public trio) — equivalent-or-stronger guarantee with zero estate strings. |
+| tests/test_packaging.py:84→85 | old blacklist assertion naming the excluded owner-local example. Rewritten to a neutral required-membership assertion (every listed `examples/` member is a public-neutral path; zero estate strings in the assertion). |
 
 ## FALSE-POSITIVE — `haus` inside `exhaust*` (kept)
 
@@ -52,9 +52,11 @@ all 14 lines. Allow-listed via the `exhaust` guard pattern.
 
 ## Publish-tree exclusions (scripts/make_public.py)
 
-Current set (verified against `EXCLUDE_DIRS`/`EXCLUDE_PATTERNS` in
+Current set (verified against `EXCLUDE_PATTERNS` in
 `scripts/make_public.py`, not the 2026-09-24 pass-time state):
-`docs/PUBLISH-SCRUB.md`, `.git/`, `__pycache__`, `tests/home*`, `*.log`.
+`docs/PUBLISH-SCRUB.md`, `.forgejo/`, `.git/`, `__pycache__`, `tests/home*`, `*.log`.
+`.forgejo/` is the estate forge's own CI lane (runner label, registry host,
+image pins; est-mwm7b), never part of the published plugin.
 `.github/`, `.gitignore` and `examples/**` now SHIP (the pass-time
 `examples/**` exclusion was later lifted), plus `scripts/.scrub-guards`
 self-exemption from the refusal audit (the allow-list necessarily quotes

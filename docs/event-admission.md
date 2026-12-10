@@ -37,7 +37,7 @@ pile on a fixed tick, so dropped events self-heal.
 The fanout filter on the publish side and the re-check on the dispatch side
 must import ONE predicate module; two hand-written copies drift and replays
 turn into dead-on-arrival wakes — cost paid, no effect. The predicate should
-also encode hands-off law in one place: an assignee set or human owner means
+also encode hands-off law in one place: an assignee set or a named owner means
 claimed; a creator-stamped `owner` field is provenance, not a claim.
 
 ## Three answers, three codes
@@ -58,9 +58,12 @@ moved to the consumer's ledger.
 
 ## Day-one pitfalls: burst-shed
 
-Burst-shed loss: catch-up drains batch events since the cursor and the
-wake-window coalescer keeps the FIRST payload per window and ack-drops the rest
-— silently, no marker on the subject. On a busy bus you must verify
+Burst-shed loss: catch-up drains batch events since the cursor and a
+wake-window coalescer on the route keeps the FIRST payload per window and
+ack-drops the rest — silently, no marker on the subject (the plugin's own
+est-zmizd coalescer is ported against exactly this shape: it never drops, it
+arms a trailing re-check on the latest key — wf.py, and the marker law in
+docs/notice-ledger.md). On a busy bus you must verify
 per-subject that the consumer acted (space test triggers wider than the
 coalescer window); a missing verdict is a lost event until proven otherwise,
 and the dead-man tick is the recovery path — this is why the dead-man leg is

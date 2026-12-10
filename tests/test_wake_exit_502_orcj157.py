@@ -20,8 +20,11 @@ every POST with 502 (est-orcj9.157):
      (negative control: a dir without the marker still classifies `running`).
   L3 WAKE TRUTH — the failed notice stays an undelivered row: every attempt
      re-POSTs the SAME Idempotency-Key (Idempotency-Key law) and every
-     wake.jsonl row for run.done carries delivered:false with the typed
-     http_status class. A persistent 502 must never reclassify the notice as
+     wake.jsonl attempt row for run.done carries delivered:false with the
+     typed http_status class; when the ladder runs out the instance ends on
+     the est-sy342.22 settle row (delivered:null, error_class
+     retry_exhausted) so one file shows the final observed outcome. A
+     persistent 502 must never reclassify the notice as
      delivered, and the terminal exit marker must not be treated as delivery.
      BOTH terminal verdicts ride the ladder: run.failed closes must re-drive
      to AT LEAST 2 attempts under the armed delays (zap review B2 on #749 —
@@ -187,11 +190,16 @@ try:
           len(done_posts) >= 3 and len({s["idem"] for s in done_posts}) == 1, str(posts))
     w = wakes(r)
     done_rows = [x for x in w if x.get("event") == "run.done"]
-    check("L3 run.done ledger rows exist and NONE is stamped delivered",
-          done_rows and all(x.get("delivered") is False for x in done_rows), str(w))
-    check("L3 the miss is typed, not blanked: every failed row carries the 502 class",
+    check("L3 run.done ledger rows exist and NONE is stamped delivered "
+          "(try-later False plus the est-sy342.22 settle row only)",
+          done_rows and all(x.get("delivered") is not True for x in done_rows)
+          and any(x.get("delivered") is False for x in done_rows)
+          and done_rows[-1].get("error_class") == "retry_exhausted", str(w))
+    check("L3 the miss is typed, not blanked: every attempt row carries the 502 "
+          "class and the settle row names retry_exhausted",
           all(x.get("error_class") == "http_status" and "502" in str(x.get("error", ""))
-              for x in done_rows), str(w))
+              for x in done_rows if x.get("delivered") is False)
+          and done_rows[-1].get("error_class") == "retry_exhausted", str(w))
 
     # L2: census classification — marker present, terminal, the supervisor would skip the run.
     ex = supervisor_classify(r)
@@ -226,8 +234,10 @@ try:
           ex2 != "running" and ex2 != "?", f"exit={ex2!r}")
     w2 = [x for x in wakes(r2) if x.get("event") == "run.failed"
           and x.get("id")]
-    check("L3d the failed notice on a failed run stays undelivered (no success laundering)",
-          w2 and all(x.get("delivered") is False for x in w2), str(w2))
+    check("L3d the failed notice on a failed run stays undelivered (no success "
+          "laundering; only the settle row may read nowhere-now)",
+          w2 and all(x.get("delivered") is not True for x in w2)
+          and any(x.get("delivered") is False for x in w2), str(w2))
     # B2 (zap review on #749): the exit grace must cover run.failed too. Under
     # the armed ladder ("1,2") ONE instance is driven to 3 attempts; the pin
     # floor is >= 2 — a failed-close that still one-shots notify() lands
@@ -278,10 +288,13 @@ try:
           len(crash_ids) == 1 and len({s["idem"] for s in crash_posts}) == 1
           and crash_posts[0]["idem"] in crash_ids,
           f"ids={crash_ids} posts={crash_posts}")
-    check("L4 all three crash ledger rows stay undelivered with the typed 502 class",
-          len(w3) == 3 and all(x.get("delivered") is False
+    check("L4 crash ledger: 3 attempt rows undelivered with the typed 502 class, "
+          "then the settle row closes the instance (est-sy342.22)",
+          len(w3) == 4 and all(x.get("delivered") is False
                                and x.get("error_class") == "http_status"
-                               and "502" in str(x.get("error", "")) for x in w3),
+                               and "502" in str(x.get("error", "")) for x in w3[:3])
+          and w3[-1].get("delivered") is None
+          and w3[-1].get("error_class") == "retry_exhausted",
           str(w3))
 
     # ---------- L5 inner scheduler crash: ONE ladder per crash generation ----------
@@ -330,10 +343,13 @@ try:
           len(crash_ids5) == 1 and len({s["idem"] for s in crash_posts5}) == 1
           and crash_posts5[0]["idem"] in crash_ids5,
           f"ids={crash_ids5} posts={crash_posts5}")
-    check("L5 ONE ledger row set: exactly 3 rows, every one undelivered with the typed 502 class",
-          len(w5) == 3 and all(x.get("delivered") is False
+    check("L5 ONE ledger row set: 3 attempt rows undelivered with the typed 502 "
+          "class, then ONE settle row (est-sy342.22)",
+          len(w5) == 4 and all(x.get("delivered") is False
                                and x.get("error_class") == "http_status"
-                               and "502" in str(x.get("error", "")) for x in w5),
+                               and "502" in str(x.get("error", "")) for x in w5[:3])
+          and w5[-1].get("delivered") is None
+          and w5[-1].get("error_class") == "retry_exhausted",
           str(w5))
     check("L5 the fault preceded dispatch: no node records",
           not list((r5 / "nodes").glob("*.json")))

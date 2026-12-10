@@ -19,8 +19,9 @@ however bounded — delays the next fresh tree watch inside a descendant-attach
 window and can answer false-clean `done` beside a live reparented survivor
 (3/3 at the bounded-wait head; main and the reviewer's no-wait ablation
 returned the correct partial verdict). Refining the wait was refused — the
-fold itself moved out. Demand decays: a completed cue stops stamping, the key
-ages out of the fold window, and the poller stops reading it — bounded and
+fold itself moved out. Demand decays: a completed cue stops stamping and
+the next fold cycle evicts the key (fetcher and published snapshot) — the
+poller stops reading and retaining it, bounded and
 self-cleaning at every scale. The /proc tree-watch leg rode this same cache
 in the first candidate and was REMOVED in review #777 round 2: a spawn's
 descendants can attach at ANY later tick, and a watch that consumes a
@@ -37,18 +38,26 @@ This test pins, deterministically:
      riding the object-identical value; a 26-reader burst registers demand
      and fetches nothing on the reader path; a still-demanded key re-folds one
      step per cycle; an un-stamped key past the demand window is NOT folded
-     (self-cleaning); per-key isolation. And the REAL seam
+     and is EVICTED (self-cleaning); per-key isolation. And the REAL seam
      _budget_cue_inject: the first polls of two capped spawns open ZERO state.db
      connections and share ONE child_metrics fold once the cycle ran, yet EACH
      earns its own cue (read-model truth identical — the fold serves every
      skey exactly as before).
   B  End-to-end at width 8 through the real runner — this leg drives the REAL
-     daemon poller (no fake clock): inside an aligned all-cooking window the
+     daemon poller (no fake clock): the fake log shows all EIGHT fan launches
+     before anything else (est-sy342.24: the leg may not pass on a runner that
+     never spawned its fan); inside an aligned all-cooking window the
      runner opens state.db <= 2x per second (pre-fix: ~8/s,
      width-proportional; h2: 24,451 -> 10,039 read syscalls/s once the fold
-     stops multiplying), the fan still settles done, and /proc table probes
-     are REPORTED, not bounded — the ride-less watch walks once per spawn per
-     tick on purpose; leg D pins that floor.
+     stops multiplying), printed with its measured value and margin; the fan
+     still settles done, and /proc table probes are REPORTED, not bounded —
+     the ride-less watch walks once per spawn per tick on purpose; leg D pins
+     that floor. (est-sy342.95: the hosted 3.0-4.0/s reds that flaked this
+     leg — five on unrelated heads, two on main, green on rerun — were the
+     probe's own buffered flush DUPLICATING ROWS when a slow host widened
+     its write-then-clear window, not extra connects; the flush is now
+     atomic, so the rate bet rides the real count again.
+     PROBE_FLUSH_DELAY / PROBE_ATOMIC=0 re-run both shapes on demand.)
   C  SQLite-contention regression at the REAL seam (review #777 round 4): a
      REAL exclusive rollback-journal writer holds the fixture state.db while
      monitor-path cue polls open ZERO connections (the must_fix: the poll
@@ -74,6 +83,32 @@ This test pins, deterministically:
      the monitor inside the cue poll past the attach window and answers
      done — the reviewer's cadence repro: 3/3 false-clean at c1270037 and
      its merge tree, 3/3 correct at main and under the no-wait ablation.)
+  F  The /proc READ VOLUME bound (the open walk half of this bead): one
+     width-W batch = one watch tick across all W live spawns; a counting
+     fake /proc makes the host's live-pid count P a knob and every read is
+     tallied by kind. The per-spawn whole-table snapshot (RED here: two
+     root listdirs plus one stat row per host pid, EVERY tick, EVERY spawn
+     — ~32k reads at width 8 / P=4000) must be bounded by the spawns' own
+     subtrees, not by the host table: width×12+60 at P=4000, the same
+     bound at width 20, and a P=8000 batch within 4×+100 of a P=200 one.
+     Reads/s = batch × 4 at PROCREE_POLL_S = 0.25.
+  G  Verdict invariance at the switched source: the leg-D late-attach
+     scenario (child forks a grandchild, the pair reparent, the
+     intermediary exits) served by the fake /proc THROUGH THE TARGETED
+     children files — same partial / left_live_descendants verdict, the
+     children files provably read, and a failure-parity battery (unreadable
+     children file, zombie child, row vanished mid-pass, vanished leader,
+     EIO stat row) whose answers equal the snapshot walk's over the same
+     world — #61b B2 fail-closed survives the source switch.
+  H  The capability-off fallback keeps origin/main's read shape (review #882
+     HOLD): on a kernel without CONFIG_PROC_CHILDREN every watch rides the
+     whole-table snapshot, which enumerates the /proc root EXACTLY twice per
+     watch (its own #61b B2 state probe plus its listing). The root guard
+     ahead of the capability probe made that three — 20 fallback watches:
+     40 root listdirs on main, 60 at the held head, every verdict identical.
+     Pin: the root enumeration count, zero targeted-file reads on this path,
+     unchanged fallback verdicts, and the fail-closed None when the root
+     itself is unreadable.
 """
 import json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time
 from datetime import datetime, timezone
@@ -101,7 +136,7 @@ try:
     # The real daemon thread is pinned end-to-end by leg B — here the fold
     # cycles are driven by hand so every claim is deterministic.
     wf._cue_poller_start = lambda: None       # no real thread in fake worlds
-    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear(); wf._CUE_FOLDING.clear()
+    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear()
     calls = []
     def _counting_fetch():
         calls.append(time.monotonic())
@@ -131,8 +166,12 @@ try:
           len(calls) == 2, f"calls={len(calls)}")
     wf._cue_fold_due(now_p=time.monotonic() + 2 * wf.BUDGET_CUE_POLL_S + 0.5)
     check("A5 demand decays: an un-stamped key past the window is NOT folded "
-          "(self-cleaning — completed cues stop paying for reads)",
-          len(calls) == 2, f"calls={len(calls)}")
+          "and is EVICTED — fetcher and snapshot gone, so the idle poller "
+          "stops scanning expired demand (self-cleaning — completed cues "
+          "stop paying for reads)",
+          len(calls) == 2 and ("pst", "k1") not in wf._CUE_FETCHERS
+          and ("pst", "k1") not in wf._CUE_PUBLISHED,
+          f"calls={len(calls)} fetchers={list(wf._CUE_FETCHERS)}")
 
     _home = []
     wf._cue_metrics(("pst", "other"), lambda: _home.append(1))
@@ -177,6 +216,11 @@ try:
           {c.get("node") for c in cue_rows if c.get("budget_cue")} == {"na", "nb"},
           json.dumps(cue_rows)[:200])
 
+    # (A10 retired, review #777 round: the sole production evictor is this
+    # same sequential poller thread — mid-fold demand death cannot happen in
+    # production, so the demand-gated publish never fires and its synthetic
+    # pop-the-private-map case tested no real caller. A5 pins the eviction.)
+
     # ---------- B: end-to-end width-8 leg through the real runner ----------
     home = tmp / "home"
     home.mkdir()
@@ -193,18 +237,39 @@ try:
                     nowt - i, pad, nowt, nowt - i, 0) for i in range(12000)])
     c.commit(); c.close()
 
-    # probe: count state.db connects + /proc table probes inside the runner only
+    # probe: count state.db connects + /proc table probes inside the runner only.
+    # est-sy342.95 (review HOLD 7552877831): the flush must write each event
+    # EXACTLY ONCE — snapshot+remove the buffer under a lock, write outside it.
+    # The pre-fix flush wrote the whole buffer and cleared only after; open and
+    # write release the GIL, so on a slow host every concurrent flusher (8
+    # monitor threads + the poller) rewrote the same events — the hosted
+    # 3.0-4.0/s reds were DUPLICATED ROWS (opens 1.0/2.0/3.0/4.0 per s tracked
+    # probes 29/57/81/114 per s: the same integer k on both kinds).
+    # Proof seams, inert by default: PROBE_FLUSH_DELAY=SECONDS sleeps inside
+    # the flush (between the write and the buffer removal in the old shape);
+    # PROBE_ATOMIC=0 selects that pre-fix write-then-clear shape.
     probe = tmp / "probe"
     probe.mkdir()
     (probe / "sitecustomize.py").write_text(
-        "import sqlite3, os, time, json, atexit\n"
-        "_F=os.environ.get('POLL_EVENT_FILE'); _B=[]\n"
-        "def _fl():\n"
+        "import sqlite3, os, time, json, atexit, threading\n"
+        "_F=os.environ.get('POLL_EVENT_FILE'); _B=[]; _LK=threading.Lock()\n"
+        "_D=float(os.environ.get('PROBE_FLUSH_DELAY') or 0)\n"
+        "def _fl0():\n"
         "    try:\n"
         "        with open(_F,'a') as f:\n"
         "            [f.write(json.dumps(e)+chr(10)) for e in _B]\n"
+        "        if _D: time.sleep(_D)\n"
         "        _B.clear()\n"
         "    except OSError: pass\n"
+        "def _fl():\n"
+        "    with _LK:\n"
+        "        b=_B[:]; del _B[:len(b)]\n"
+        "    try:\n"
+        "        with open(_F,'a') as f:\n"
+        "            [f.write(json.dumps(e)+chr(10)) for e in b]\n"
+        "        if _D: time.sleep(_D)\n"
+        "    except OSError: pass\n"
+        "if os.environ.get('PROBE_ATOMIC','1')=='0': _fl=_fl0\n"
         "_c=sqlite3.connect\n"
         "def _conn(*a,**k):\n"
         "    t=str(a[0]) if a else str(k.get('database',''))\n"
@@ -252,7 +317,14 @@ try:
         except OSError:
             pass
         time.sleep(0.05)
-    check("B0 all 8 children spawned", p.poll() is None)
+    # est-sy342.24 (review #799 followup): assert the OBSERVED launches, not
+    # runner liveness — each fan item's first prompt line (the goal, which the
+    # prompt seam always keeps at line 1) lands in the fake log per spawn, so
+    # a runner that never spawned its fan fails here instead of idling the
+    # 60s window and passing on a still-alive process.
+    launches = {ln.split(" ", 1)[0] for ln in flog.read_text().splitlines() if ln.strip()}
+    check("B0 all 8 children spawned", p.poll() is None and set(items) <= launches,
+          f"alive={p.poll() is None} launches={sorted(launches)}")
     time.sleep(1.0)                          # settle; every lane still cooking (QSLEEP 8)
 
     def _io(pid):
@@ -271,10 +343,27 @@ try:
     win = [json.loads(x) for x in ev.read_text().splitlines() if x.strip()] \
         if ev.exists() else []
     win = [e for e in win if t_a <= e["t"] <= t_b and e["pid"] == p.pid]
-    opens_s = sum(1 for e in win if e["kind"] == "sqlite") / dt
+    n_opens = sum(1 for e in win if e["kind"] == "sqlite")
+    opens_s = n_opens / dt
     walks_s = sum(1 for e in win if e["kind"] == "procwalk") / dt
     print(f"  measured: syscr/s={syscr_s:.0f} state.db_opens/s={opens_s:.1f} "
           f"proc_table_probes/s={walks_s:.1f} (window {dt:.1f}s, width {n_items})")
+    # est-sy342.95 (review HOLD 7552877831): main's <= 2/s rate bet, restored
+    # exactly. The hosted 3.0-4.0/s reds were never extra connects — the
+    # probe's non-atomic flush rewrote the whole buffer k times whenever a
+    # slow host widened the write-then-clear window, so opens AND /proc
+    # probes scaled by the SAME integer (hosted artifacts: opens
+    # 1.0/2.0/3.0/4.0 per s tracked probes 29/57/81/114 per s). The atomic
+    # flush removes that multiplier; a slow host can no longer move this leg.
+    # The bound-15 "fold law ceiling" the first pass shipped with defended a
+    # retry-ladder failure this leg never sees (the fan children run QSLEEP 8
+    # and never write state.db, so child_metrics' ladder cannot fire here) —
+    # dropped, knob and all. PROBE_FLUSH_DELAY/PROBE_ATOMIC=0 re-run the
+    # duplicating shape on demand: old flush RED below the restored bound,
+    # fixed flush GREEN strictly above the failing delay.
+    _b1_bound = 2.0 * dt                      # <= 2/s == 8 connects in a 4 s window
+    print(f"  B1: connects={n_opens} over {dt:.2f}s = {opens_s:.1f}/s; bound=2.0/s "
+          f"({_b1_bound:.0f} connects in window); margin={_b1_bound - n_opens:.1f} connects")
     check("B1 state.db opens stay <= 2/s at width 8 (pre-fix: ~8/s, width-proportional)",
           opens_s <= 2.0, f"{opens_s:.1f}/s")
     check("B2 read syscalls stay flat vs width: <= 15000/s (pre-fix width 8: 24451/s, "
@@ -299,7 +388,7 @@ try:
     # the fold's own bound, never multiplied by readers) and ENDS
     # honest-absence, never a hang; when the lock releases the next cycle
     # publishes the fold and every capped spawn earns its cue.
-    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear(); wf._CUE_FOLDING.clear()
+    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear()
     c_home = tmp / "c-home"
     (c_home / "run").mkdir(parents=True)
     writer = sqlite3.connect(c_home / "state.db")
@@ -373,6 +462,11 @@ try:
     # with the linked survivor reaped — a shared-snapshot candidate consumed
     # an older table here and answered done while the survivor stayed live.
     leader, helper, survivor = 50001, 50002, 50003
+    # Once the targeted-read head exists, pin these fake-table legs to the
+    # snapshot path explicitly: the fake pids have no real /proc row, and
+    # the legs pin the watch law against the fresh snapshot walk on every
+    # kernel, whatever CONFIG_PROC_CHILDREN says.
+    d_extra = {"_PROC_TARGETED_OK": False} if hasattr(wf, "_PROC_TARGETED_OK") else {}
     answer = '```json\n{"result":"ok"}\n```\n'
     dnode = {"id": "fan", "type": "agent", "goal": "ok", "timeout": 60}
     dschema = {"type": "object", "properties": {"result": {"type": "string"}},
@@ -453,7 +547,7 @@ try:
         with patch.multiple(wf, time=clock, subprocess=fake_subprocess,
                             _proc_snapshot=snapshot,
                             _proc_alive=lambda pid: pid in table,
-                            _tree_quiesce=quiesce):
+                            _tree_quiesce=quiesce, **d_extra):
             with patch.object(wf.os, "kill", lambda *a, **k: (_ for _ in ()).throw(
                     AssertionError("no real process signals allowed"))), \
                  patch.object(wf.os, "killpg", lambda *a, **k: (_ for _ in ()).throw(
@@ -483,7 +577,7 @@ try:
     # window inside the hold; the monitored run_child loop must keep its
     # fresh-watch cadence untouched. (The bounded-wait head parks the monitor
     # in its cue poll and answers done — the reviewer's exact repro.)
-    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear(); wf._CUE_FOLDING.clear()
+    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear()
     e_dir = tmp / "e-run"
     (e_dir / "nodes").mkdir(parents=True)
     e_leader, e_helper, e_survivor = 60001, 60002, 60003
@@ -583,7 +677,7 @@ try:
         with patch.multiple(wf, time=eclock, subprocess=e_sub,
                             _proc_snapshot=e_snapshot,
                             _proc_alive=lambda pid: pid in e_table,
-                            _tree_quiesce=e_quiesce):
+                            _tree_quiesce=e_quiesce, **d_extra):
             with patch.object(wf.os, "kill", lambda *a, **k: (_ for _ in ()).throw(
                     AssertionError("no real process signals allowed"))), \
                  patch.object(wf.os, "killpg", lambda *a, **k: (_ for _ in ()).throw(
@@ -624,6 +718,320 @@ try:
           "is the whole fix)",
           sib_out is False and fold_calls == ["sib-fold"],
           f"fold_calls={fold_calls} sib_out={sib_out}")
+
+    # ---------- F/G: est-40zxg.17 — targeted subtree reads vs the snapshot storm
+    # The open width-scaling half: every live spawn re-walked /proc each
+    # PROCREE_POLL_S, and _proc_children_of implemented one walk as a WHOLE
+    # TABLE snapshot — two root listdirs plus a stat row per live host pid.
+    # The fix swaps the read source (bottom-up over
+    # /proc/<pid>/task/<tid>/children) and must preserve every verdict the
+    # snapshot walk gave. The counting fake /proc below makes the host's pid
+    # count a knob and every read a number; one width-W batch == one watch
+    # tick across all W live spawns, so reads/s == batch x 4 at
+    # PROCREE_POLL_S = 0.25.
+    _REAL_LISTDIR = os.listdir
+    _REAL_PATH = Path
+
+    class _FakeFile:
+        def __init__(self, world, s):
+            self._w, self._s = world, s
+        def read_text(self, *a, **k):
+            return self._w.read(self._s)
+        def read_bytes(self, *a, **k):
+            return self._w.read(self._s).encode()
+        def __str__(self):
+            return self._s
+        def __fspath__(self):
+            return self._s
+
+    class FakeProc:
+        """Serves exactly the reads the process-tree helpers make:
+        listdir('/proc'), listdir('/proc/<pid>/task'),
+        Path('/proc/<pid>/stat').read_text and
+        Path('/proc/<pid>/task/<tid>/children').read_text — every read
+        tallied by kind. '/proc/self/task/1/children' always answers, so the
+        support probe behaves the same whatever the host kernel is
+        configured to do."""
+        def __init__(self, host_pids=0):
+            self.rows = {1: ["S", 0, 1]}          # pid -> [state, ppid, pgid] | OSError
+            self.tids = {1: ["1"]}
+            self.kids = {(1, "1"): []}            # (pid, tid) -> list[int] | OSError
+            self.n = {"root": 0, "task": 0, "row": 0, "child": 0}
+            for i in range(host_pids):
+                p = 100 + i
+                self.rows[p] = ["S", 1, p]
+                self.tids[p] = ["1"]
+                self.kids[(p, "1")] = []
+        def add(self, pid, state, ppid, pgid, tids=("1",)):
+            self.rows[pid] = [state, ppid, pgid]
+            self.tids[pid] = list(tids)
+            for t in tids:
+                self.kids[(pid, t)] = []
+        def link(self, pid, tid, kids):
+            self.kids[(pid, tid)] = list(kids)
+        def io_error(self, pid, tid="1"):
+            self.kids[(pid, tid)] = OSError("EIO test fault: children file unreadable")
+        def row_error(self, pid):
+            self.rows[pid] = OSError("EIO test fault: stat row unreadable")
+        def total(self):
+            return sum(self.n.values())
+        def listdir(self, path):
+            s = str(path)
+            if s == "/proc":
+                self.n["root"] += 1
+                return [str(p) for p in self.rows] + ["self", "stat", "uptime"]
+            if s == "/proc/self/task":
+                self.n["task"] += 1
+                return ["1"]
+            if s.startswith("/proc/") and s.endswith("/task") and s.count("/") == 3:
+                pid = int(s[len("/proc/"):-len("/task")])
+                self.n["task"] += 1
+                if pid not in self.tids:
+                    raise FileNotFoundError(s)
+                return list(self.tids[pid])
+            return _REAL_LISTDIR(s)
+        def read(self, s):
+            if s == "/proc/self/task/1/children":
+                self.n["child"] += 1
+                return ""
+            if s.startswith("/proc/") and s.endswith("/stat"):
+                pid = int(s[len("/proc/"):-len("/stat")])
+                self.n["row"] += 1
+                if pid not in self.rows:
+                    raise FileNotFoundError(s)
+                r = self.rows[pid]
+                if isinstance(r, OSError):
+                    raise r
+                st, ppid, pgid = r
+                # comm carries a space: the callers must split on the LAST ')'
+                return (f"{pid} (wf item {pid}) {st} {ppid} {pgid} "
+                        + " ".join(["0"] * 30))
+            if s.startswith("/proc/") and s.endswith("/children"):
+                pre, tid = s[:-len("/children")].rsplit("/task/", 1)
+                pid = int(pre[len("/proc/"):])
+                self.n["child"] += 1
+                if pid not in self.tids or tid not in self.tids[pid]:
+                    raise FileNotFoundError(s)
+                v = self.kids.get((pid, tid), [])
+                if isinstance(v, OSError):
+                    raise v
+                return " ".join(str(k) for k in v) + ("\n" if v else "")
+            raise KeyError(f"FakeProc: un-served /proc read {s}")
+        def path_cls(self):
+            w = self
+            class _WPath:                     # class, not function: wf's two
+                def __new__(cls, *a, **k):    # isinstance(x, Path) seat checks
+                    s = str(a[0]) if a else "."   # must keep working (False =
+                    if s.startswith("/proc"): # seat ops no-op — same outcome
+                        return _FakeFile(w, s)
+                    return _REAL_PATH(*a)
+            return _WPath
+        def patched(self):
+            import contextlib
+            st = contextlib.ExitStack()
+            st.enter_context(patch.object(wf.os, "listdir", self.listdir))
+            st.enter_context(patch.object(wf, "Path", self.path_cls()))
+            return st
+
+    def _g3(case_world, expect, label):
+        w = case_world()
+        with w.patched():
+            got = wf._proc_children_of(w.pid_of)
+        check(label, got == expect, f"got={got!r} expect={expect!r}")
+
+    def _f_batch(width, host_pids):
+        w = FakeProc(host_pids)
+        expect = []
+        for i in range(width):
+            l = 90000 + 30 * i
+            c, g = l + 1, l + 2
+            w.add(l, "S", 1, l)
+            w.add(c, "S", l, l)
+            w.add(g, "S", c, l)
+            w.link(l, "1", [c])
+            w.link(c, "1", [g])
+            expect.append((l, [c, g]))
+        answers = []
+        with w.patched():
+            for l, exp in expect:
+                answers.append((exp, wf._proc_children_of(l)))
+        return w.total(), all(a == sorted(e) for e, a in answers)
+
+    r8, ok8 = _f_batch(8, 4000)
+    r20, ok20 = _f_batch(20, 4000)
+    r8_small, _ = _f_batch(8, 200)
+    r8_huge, _ = _f_batch(8, 8000)
+    print(f"  info: F batch reads: W8P4000={r8} W20P4000={r20} "
+          f"W8P200={r8_small} W8P8000={r8_huge}")
+    check("F1 at width 8 the tick batch is bounded by the spawns' subtrees, NOT by the host table "
+          "(whole-table reads every tick: ~width*(P+4); bound width*12+60; RED at the snapshot head)",
+          r8 <= 8 * 12 + 60 and ok8, f"reads={r8} verdicts_ok={ok8}")
+    check("F2 the same bound holds at width 20 — the cost scales with spawn count x own subtree, "
+          "not with live pids on the host (RED at the snapshot head)",
+          r20 <= 20 * 12 + 60 and ok20, f"reads={r20} verdicts_ok={ok20}")
+    check("F3 host-size independence: the width-8 batch at P=8000 stays within 4x+100 of the "
+          "P=200 one (snapshot reads are proportional to P — RED at the snapshot head)",
+          r8_huge <= 4 * r8_small + 100, f"P8000={r8_huge} P200={r8_small}")
+
+    # G: the leg-D late-attach scenario, served BY THE TARGETED SOURCE.
+    g_leader, g_helper, g_surv = 70001, 70002, 70003
+    gw = FakeProc(0)
+    gw.add(g_leader, "S", 1, g_leader)
+    g_reaped = []
+    def g_live(pid):
+        r = gw.rows.get(pid)
+        return bool(r) and not isinstance(r, OSError) and r[0] != "Z"
+    def g_quiesce(known, pid, *args):
+        assert pid == g_leader and g_surv in known, \
+            f"quiesce lost the linked descendant: known={sorted(known)} pid={pid}"
+        g_reaped.append(g_surv)
+        gw.rows.pop(g_surv)
+        return "dead", []
+    g_tick = [0.0]
+    g_epoch = time.time()
+    def g_advance(seconds):
+        assert seconds == 0.1, seconds
+        g_tick[0] = round(g_tick[0] + seconds, 2)
+        assert g_tick[0] <= 0.5, f"poll did not terminate at tick {g_tick[0]}"
+        if g_tick[0] == 0.3:
+            gw.add(g_helper, "S", g_leader, g_leader)       # the chain FORKS IN
+            gw.add(g_surv, "S", g_helper, g_surv)
+            gw.link(g_leader, "1", [g_helper])
+            gw.link(g_helper, "1", [g_surv])
+        if g_tick[0] == 0.4:
+            gw.rows[g_leader][0] = gw.rows[g_helper][0] = "Z"   # the pair EXITS…
+            gw.link(g_leader, "1", [])
+            gw.link(g_helper, "1", [])                          # …and REPARENTS
+            gw.rows[g_surv][1] = 1
+        if g_tick[0] == 0.5:
+            raise AssertionError(f"no verdict after the detach: reaped={g_reaped}")
+    class GFakeChild:
+        pid = g_leader
+        def poll(self):
+            return None if g_live(g_leader) else 0
+        def kill(self, *a):
+            raise AssertionError("no real process signals allowed")
+    def g_popen(argv, *, stdout, **kw):
+        assert "chat" in argv and kw["start_new_session"] is True, argv
+        stdout.write(answer)
+        stdout.flush()
+        return GFakeChild()
+    g_dir = tmp / "g-run"
+    (g_dir / "nodes").mkdir(parents=True)
+    gnode = dict(dnode, id="fan-g")
+    gmeta = {"_run": g_dir, "_spawn_n": {}, "_procs": {},
+             "_procs_lock": threading.Lock(), "_stop": threading.Event(),
+             "hermes_bin": str(BUILD / "fake"), "node_timeout": 60}
+    gclock = SimpleNamespace(**vars(time))
+    gclock.time = lambda: g_epoch + g_tick[0]
+    gclock.monotonic = lambda: 10.0 + g_tick[0]
+    gclock.sleep = g_advance
+    gsub = SimpleNamespace(**vars(subprocess))
+    gsub.Popen = g_popen
+    gw.n = {k: 0 for k in gw.n}
+    os.environ["WORKFLOW_MAX_SEATS"] = "0"
+    os.environ["WORKFLOW_DOOR"] = "off"
+    with gw.patched(), \
+         patch.multiple(wf, time=gclock, subprocess=gsub,
+                        _proc_alive=g_live, _tree_quiesce=g_quiesce), \
+         patch.object(wf.os, "kill", lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("no real process signals allowed"))), \
+         patch.object(wf.os, "killpg", lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("no real process signals allowed"))):
+        grep = wf.run_child(gmeta, gnode, {"fan-g": gnode}, "ok", "",
+                            dschema, skey="wf:g-run:fan-g:0", index=0)
+    check("G1 late-attached chain, served through the children files: the verdict is leg D's — "
+          "partial/left_live_descendants, survivor reaped, never a clean done",
+          (grep["status"], grep.get("error_class"), g_reaped, g_live(g_surv)) ==
+          ("partial", "left_live_descendants", [g_surv], False),
+          json.dumps({k: grep.get(k) for k in ("status", "error_class")})
+          + f" reaped={g_reaped} survivor_live={g_live(g_surv)}")
+    check("G2 the watch read the spawn's own children files — the targeted source served it "
+          "(whole-table reads zero of them: RED at the snapshot head)",
+          gw.n["child"] >= 2, f"child_reads={gw.n['child']}")
+
+    # G3: failure parity — answers at the switched source equal the snapshot
+    # walk over the same world (honest absence, zombie = dead, unreadable =
+    # fail-closed #61b B2), so reaping/kill-tree/left_live_descendants see
+    # the identical verdict space.
+    def _g3_world():
+        w = FakeProc(3)                       # a small host floor to snapshot over
+        w.add(71001, "S", 1, 71001)
+        w.add(71002, "S", 71001, 71001)
+        w.add(71003, "S", 71002, 71002)
+        w.link(71001, "1", [71002])
+        w.link(71002, "1", [71003])
+        w.pid_of = 71001
+        return w
+    _g3(_g3_world, [71002, 71003], "G3a healthy world: subtree answer exact")
+    def _cw_io(w):
+        def f():
+            x = w()
+            x.io_error(71001)
+            return x
+        return f
+    _g3(_cw_io(_g3_world), [71002, 71003],
+        "G3b unreadable children file: the snapshot answer rides along, never a fake empty")
+    def _cw_zombie():
+        x = _g3_world()
+        x.rows[71002] = ["Z", 71001, 71001]
+        return x
+    _g3(_cw_zombie, [],
+        "G3c zombie child: dead like the snapshot walk says (excluded, subtree unreachable)")
+    def _cw_vanish():
+        x = _g3_world()
+        del x.rows[71003]
+        return x
+    _g3(_cw_vanish, [71002],
+        "G3d a row vanished mid-pass is honest absence, exactly the snapshot walk's answer")
+    def _cw_leader_gone():
+        x = _g3_world()
+        del x.rows[71001]
+        return x
+    _g3(_cw_leader_gone, [71002, 71003],
+        "G3e vanished leader: the table answer (children still ppid-hanging) unchanged")
+    def _cw_row_eio():
+        x = _g3_world()
+        x.row_error(71002)
+        return x
+    _g3(_cw_row_eio, None,
+        "G3f EIO stat row: UNREADABLE stays None (fail-closed #61b B2), never 'no children'")
+
+    # ---------- H: capability-off fallback keeps main's 2-listing shape ----------
+    # (review #882 HOLD) A kernel without CONFIG_PROC_CHILDREN settles the
+    # one-shot probe False and EVERY watch rides the whole-table snapshot:
+    # origin/main's shape, which enumerates the /proc root exactly TWICE per
+    # watch (the snapshot's own #61b B2 state probe, then its listing). The
+    # root guard ahead of the capability probe made that THREE — over 20
+    # watches on one live tree: 40 root listdirs at main, 60 at the held
+    # head, every verdict identical. This pins the read COUNT (a 50% storm
+    # on the fallback hot path is arithmetic, not timing), the absence of
+    # targeted-file reads on this path, and the fallback verdicts.
+    hw = FakeProc(50)
+    hw_leaders = [95000 + 3 * i for i in range(20)]
+    for l in hw_leaders:
+        hw.add(l, "S", 1, l)
+    with hw.patched(), patch.object(wf, "_PROC_TARGETED_OK", False):
+        hw_answers = [wf._proc_children_of(l) for l in hw_leaders]
+    check("H1 capability-off: 20 watches enumerate the /proc root EXACTLY 40 times "
+          "and touch no task/children files — origin/main's fallback shape (RED at "
+          "the held head: a third root listdir per watch — 60)",
+          hw.n["root"] == 40 and hw.n["task"] == 0 and hw.n["child"] == 0,
+          f"root={hw.n['root']} task={hw.n['task']} child={hw.n['child']}")
+    check("H2 capability-off: fallback verdicts unchanged — every watch answers [] "
+          "for a childless leader (the guard move must not shift semantics)",
+          all(a == [] for a in hw_answers), f"answers={hw_answers[:3]}…")
+    def _root_eio(p):
+        if str(p) == "/proc":
+            raise OSError(5, "EIO test fault: /proc root unreadable")
+        return _REAL_LISTDIR(p)
+    with patch.object(wf.os, "listdir", _root_eio), \
+         patch.object(wf, "_PROC_TARGETED_OK", False):
+        h3 = wf._proc_children_of(95000)
+    check("H3 capability-off with an unreadable root: the answer stays None "
+          "(#61b B2 fail-closed) — carried by the snapshot's own probe, not by "
+          "a guard in front of the capability probe",
+          h3 is None, f"got={h3!r}")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

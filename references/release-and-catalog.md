@@ -18,3 +18,16 @@ Cross-estate joint eng protocol v1 is the SSOT mirrored publicly at [issue #174]
 - **Freeze leg (owed, tracked upstream of this file):** the cut refuses to tag
   while an adjudication ledger is open; `changelog_assemble` checks it wrote the
   versioned heading (v2.0.2 shipped folded content under `## Unreleased`).
+- **Fold merges ride the shipped gate.** Every merge the cut issues — the
+  release PR and every train PR folded into the cut — goes through
+  `python3 scripts/release_merge_gate.py --repo <owner>/<repo> --pr <n>
+  --head <exact-reviewed-sha>`, never a hand-written merge PUT and never
+  `gh pr merge`: the gate reads the issue thread and refuses (exit 1, zero
+  writes) unless the NEWEST `repo-admin reviewed=` marker carries
+  `verdict=merge` from a non-author reviewer at the exact head being merged.
+  Its PUT sends `merge_method: squash` with no `delete_branch`, so source
+  branches survive the cut — the no-delete convention becomes the API
+  default once the gate is the only door. Bought 2026-12-08 on the v2.5.0
+  train: the fold merged `#855` and `#856` ten seconds apart with zero
+  comments on both and `--delete-branch` on both — the est-clrlx gate
+  covered the release-PR leg, and the fold legs went free-hand.

@@ -1,6 +1,6 @@
 """Orphan-held awareness (docs/orphan-held.md).
 
-A run parked at a human gate whose OWNER session is dead waits silently forever.
+A run parked at an operator gate whose OWNER session is dead waits silently forever.
 Core fires `on_session_end` / `on_session_finalize` / `agent_loop_stopped` /
 `on_session_delete` at the moments "this session will never answer again"; these
 observers turn that into a
@@ -88,24 +88,9 @@ def index_path():
 # ---------- event tail ----------
 
 def _tail_events(run, n=TAIL_LINES):
-    """Last n parseable event dicts of <run>/events.jsonl (a truncated/garbled line is skipped)."""
-    p = Path(run) / "events.jsonl"
-    try:
-        size = p.stat().st_size
-        with open(p, "rb") as f:
-            f.seek(max(0, size - 64 * 1024))
-            data = f.read()
-    except OSError:
-        return []
-    out = []
-    for line in data.decode("utf-8", "replace").splitlines()[-n:]:
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(ev, dict):
-            out.append(ev)
-    return out
+    """Last n parseable event dicts of <run>/events.jsonl via the ONE wfcommon
+    reader (x222; a truncated/garbled line is skipped)."""
+    return _COMMON.tail_events(run, n)
 
 
 def held_gate(run):

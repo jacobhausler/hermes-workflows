@@ -4,6 +4,8 @@
 Copies every tracked file (via `git -C <repo> ls-files`) EXCEPT:
   - docs/PUBLISH-SCRUB.md            (the audit itself quotes private strings)
   - .git/  __pycache__  tests/home*  *.log
+  - .forgejo/                        (the estate forge's own CI lane: runner
+                                      label, registry host, image pins; est-mwm7b)
 (.github/, .gitignore, examples/ and scripts/.scrub-guards ship: CI runs this
 same audit in the public repo and needs the allow-list.)
 Then audits the staged copy with the scrub pattern; any hit not allow-listed
@@ -12,9 +14,11 @@ file:line of every offender. Stdlib only.
 
 Audit surface (sys-1w0hoy ask 3): EVERY text file that ships, not a suffix
 whitelist — estate tokens hide in seat/label wording inside .yml graphs, .txt
-lists, and extensionless fixtures exactly as well as in .py. A file is text
+lists, and extensionless fixtures exactly as well as in .py, and (est-sy342.65)
+in the .sh scripts under ci/ and ue/ that this exporter copies. A file is text
 when its first 8 KiB carry no NUL byte (binary blobs are copied, never
-grepped; a NUL is also how an adversarial file would hide a grep miss).
+grepped; a NUL is also how an adversarial file would hide a grep miss) — except
+that a suffix in AUDIT_SUFFIXES is audited whatever its bytes say.
 """
 from __future__ import annotations
 
@@ -26,12 +30,23 @@ import subprocess
 import sys
 from pathlib import Path
 
-GIT = "/usr/bin/git"
 PATTERN = re.compile(r"192\.168|\bhaus\b|callindor|gaidin|rhuidean|jacob|\bnous\b", re.I)
 SCRUB_LIST_FILE = "scripts/scrub-list.txt"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_lint  # noqa: E402  (#477 — same directory, ships together)
+
+
+def _config_entries(text: str):
+    """Shared line reader for the two scrub config files (scripts/scrub-list.txt
+    and scripts/.scrub-guards): yields (raw, stripped) for content lines,
+    skipping blanks and '#' comments. One strip/skip loop instead of two copies,
+    so a config-format change lands in exactly one place."""
+    for raw in text.splitlines():
+        entry = raw.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        yield raw, entry
 
 
 def load_scrub_list(repo: Path) -> re.Pattern:
@@ -44,10 +59,7 @@ def load_scrub_list(repo: Path) -> re.Pattern:
     pats = [PATTERN.pattern]
     f = repo / SCRUB_LIST_FILE
     if f.exists():
-        for raw in f.read_text(encoding="utf-8").splitlines():
-            entry = raw.strip()
-            if not entry or entry.startswith("#"):
-                continue
+        for raw, entry in _config_entries(f.read_text(encoding="utf-8")):
             try:
                 re.compile(entry, re.I)
             except re.error as e:
@@ -58,47 +70,51 @@ def load_scrub_list(repo: Path) -> re.Pattern:
     return re.compile("|".join(f"(?:{p})" for p in pats), re.I)
 
 
-EXCLUDE_DIRS = {".git", "__pycache__"}
+# One mechanism decides exclusions. The NAME / NAME/* / */NAME / */NAME/* arms
+# cover every component position the old EXCLUDE_DIRS component check caught for
+# ".git" and "__pycache__", so the pattern set is exactly its semantics.
 EXCLUDE_PATTERNS = ["docs/PUBLISH-SCRUB.md",
-                    "*/__pycache__/*", "__pycache__/*",
-                    "tests/home*", "*.log", "*/.git", "*/.git/*"]
-# (sys-1w0hoy ask 3: the audit is content-decided for extensionless files;
-# a KNOWN text suffix is always audited regardless — see wf166 A1 below.)
-# Committee wf166 + wf166c A1 (P1, twice reopened): the known-text suffix set
-# must cover every text shape the repo actually ships. A NUL-prepend must not
-# buy immunity for a known suffix, and a shipped text extension missing from
-# this set is a whole-file blind spot — .yml (the shipped .github/workflows/
-# ci.yml) and .txt (mac-source.txt) both exported forbidden lines with "0 scrub
-# hits" under the old set. New text file types join here, never the skip path.
+                    ".forgejo", ".forgejo/*",
+                    "__pycache__", "__pycache__/*", "*/__pycache__", "*/__pycache__/*",
+                    "tests/home*", "*.log",
+                    ".git", ".git/*", "*/.git", "*/.git/*"]
+# Committee wf166 + wf166c A1 (P1, twice reopened): the ALWAYS-AUDITED set.
+# A file carrying one of these suffixes is scrubbed whatever its first bytes
+# say, so a NUL-prepend buys it no immunity: .yml (the shipped
+# .github/workflows/ci.yml) and .txt (mac-source.txt) both exported forbidden
+# lines with "0 scrub hits" under the old set. est-sy342.65 removed the other
+# face of the set — it is no longer the ADMIT gate, since every copied text
+# file is audited and the is_text_file sniff alone exempts a binary. A new
+# text shape is therefore covered without joining this set; it joins only to
+# lose the sniff's NUL loophole.
 AUDIT_SUFFIXES = {".py", ".js", ".mjs", ".md", ".json", ".yaml", ".yml", ".txt", ".sig"}
 
 
 def excluded(rel: str) -> bool:
-    parts = Path(rel).parts
-    if any(p in EXCLUDE_DIRS for p in parts):
-        return True
     return any(fnmatch.fnmatch(rel, pat) for pat in EXCLUDE_PATTERNS)
 
 
-def is_text_file(path: Path) -> bool:
-    """Text = no NUL byte in the first 8 KiB (git's own binary sniff). Replaces
-    the old AUDIT_SUFFIXES whitelist, which let estate tokens ride along in
-    .yml/.txt/extensionless files — seat/label wording inside shipped graphs
-    was exactly the blind spot (sys-1w0hoy ask 3)."""
-    try:
-        with path.open("rb") as fh:
-            return b"\0" not in fh.read(8192)
-    except OSError:
-        return False
+def is_text_file(raw: bytes) -> bool:
+    """Text = no NUL byte in the first 8 KiB (git's own binary sniff).
+
+    The copy-audit loop calls this for every copied file whose suffix is
+    OUTSIDE AUDIT_SUFFIXES, against the bytes the loop already read — one
+    read per file, no re-open (est-sy342.76): such a file is audited as text
+    unless the sniff says binary (est-sy342.65 — the loop used to skip by
+    suffix, so shipped .sh/.css/.html/.jsonl and any other unlisted text
+    shape left the tree unaudited while docs/PUBLISH-SCRUB.md promised every
+    text file is audited). A suffix INSIDE AUDIT_SUFFIXES never consults
+    this: it is audited whatever its first bytes say (committee wf166 A1).
+    Unreadable is not text: the publish loop drops such a file before the
+    audit, exactly as a binary is audit-skipped (pinned by
+    tests/test_packaging.py)."""
+    return b"\0" not in raw[:8192]
 
 
 def load_guards(repo: Path) -> tuple[set[str], set[str], list[re.Pattern]]:
     files, lines, regexes = set(), set(), []
     text = (repo / "scripts" / ".scrub-guards").read_text(encoding="utf-8")
-    for raw in text.splitlines():
-        entry = raw.strip()
-        if not entry or entry.startswith("#"):
-            continue
+    for _, entry in _config_entries(text):
         if entry.startswith("regex:"):
             regexes.append(re.compile(entry[len("regex:"):], re.I))
         elif ":" in entry:
@@ -121,9 +137,24 @@ def main() -> int:
         print(f"refusing: target exists and is not empty: {target}", file=sys.stderr)
         return 1
 
-    listed = subprocess.run([GIT, "-C", str(repo), "ls-files"],
+    listed = subprocess.run(["git", "-C", str(repo), "ls-files"],
                             capture_output=True, text=True, check=True).stdout.splitlines()
-    copied = [rel for rel in listed if not excluded(rel)]
+    # Unreadable is not text: a listed file whose bytes cannot be read is
+    # dropped here — before the audit AND before the copy — exactly as a
+    # binary is audit-skipped (est-sy342.76: the docstring claimed it, but
+    # the old loop called read_bytes before the sniff, so an unreadable file
+    # died with a traceback instead). The bytes read once here drive the
+    # sniff and the audit; the copy below still copies from disk (copy2
+    # metadata law unchanged).
+    copied: list[tuple[str, bytes]] = []
+    for rel in listed:
+        if excluded(rel):
+            continue
+        try:
+            raw = (repo / rel).read_bytes()
+        except OSError:
+            continue
+        copied.append((rel, raw))
 
     # Audit BEFORE copying: a non-guard hit in any copied file is fatal.
     # The audit pattern is the built-in PATTERN MERGED with the committed
@@ -131,26 +162,17 @@ def main() -> int:
     audit = load_scrub_list(repo)
     guard_files, guard_lines, guard_regexes = load_guards(repo)
     offences: list[str] = []
-    for rel in copied:
-        # The suffix allowlist must never create a blind spot: a shipped
-        # extensionless text file (tests/fake-b1 — observed carrying forbidden
-        # vocabulary while the audit reported 0 hits) is exactly what the audit
-        # exists to catch. Text-ness is decided by content (null-byte sniff,
-        # the git heuristic), not by file name.
-        p = repo / rel
-        raw = p.read_bytes()
-        if p.suffix:
-            if p.suffix not in AUDIT_SUFFIXES:
-                continue
-            # Committee wf166 A1 (P1): a known-text suffix must NEVER earn
-            # immunity from the null-byte sniff. Prepending one NUL to
-            # README.md used to flip the whole file to the binary skip —
-            # forbidden lines after the NUL exported green (0 hits) while the
-            # exported bytes still decoded and rendered. Known suffixes are
-            # ALWAYS audited (errors=replace makes the NUL inert); the sniff
-            # skips only the newly-admitted extensionless candidates.
-        elif b"\0" in raw[:8192]:
-            continue                                   # extensionless binary: nothing to scrub
+    for rel, raw in copied:
+        if Path(rel).suffix not in AUDIT_SUFFIXES and not is_text_file(raw):
+            continue          # unlisted shape and the NUL sniff says binary
+        # Committee wf166 A1 (P1): a known-text suffix must NEVER earn
+        # immunity from the null-byte sniff. Prepending one NUL to
+        # README.md used to flip the whole file to the binary skip —
+        # forbidden lines after the NUL exported green (0 hits) while the
+        # exported bytes still decoded and rendered. Known suffixes are
+        # ALWAYS audited (errors=replace makes the NUL inert); since
+        # est-sy342.65 the sniff gates only the UNLISTED shapes, so it is the
+        # one binary exemption and no suffix can hide a text file.
         text = raw.decode("utf-8", errors="replace")
         for i, line in enumerate(text.splitlines(), 1):
             if audit.search(line):
@@ -172,12 +194,12 @@ def main() -> int:
         print("GATE LINT FAILED — option strings not verbatim in gate doc text "
               "(see scripts/gate_lint.py; fix the doc text, never the lint):",
               file=sys.stderr)
-        for v in sorted(scan.violations, key=lambda v: (v.rel, v.line, v.node)):
+        for v in gate_lint.sorted_violations(scan):
             print(f"  {v}", file=sys.stderr)
         return 1
 
     target.mkdir(parents=True, exist_ok=True)
-    for rel in copied:
+    for rel, _raw in copied:
         dst = target / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo / rel, dst)

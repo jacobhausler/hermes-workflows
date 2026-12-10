@@ -37,6 +37,7 @@ RUNS = HOME / "workflows"
 SEATS = HOME / "seats"
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(RUNS)
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"  # est-40zxg.22: this file pins straggler/seat law; the pool-wide spacing legs live in tests/test_spawn_spacing_40zxg22.py
 
 ok = True
 def check(label, cond, detail=""):

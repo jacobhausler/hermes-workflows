@@ -39,7 +39,13 @@ owns; no shared board, no live gateway, no listeners):
   G. one probe per runner: two labelled spawns share the cached measurement
      (the probe log is live across BOTH spawns — a broken cache would show);
   H. probe death: labelled spawn refused typed error_class=spawn, argv log
-     empty (the child never launched — no guessing).
+     empty (the child never launched — no guessing);
+  I. cached UNKNOWN: the refusal verdict itself caches — two labelled spawns
+     against a dead probe share ONE `chat --help` invocation (unset vs
+     cached-unknown is key membership, est-sy342.12: a None cache re-probed
+     on every refusal, so the bounded probe became a per-call 30 s tax);
+  J. cached FALSE: an incapable measurement caches the same way — two
+     labelled spawns, one probe, both argv omit the pair.
 """
 import importlib.util
 import json
@@ -278,6 +284,43 @@ check(argv_lines(cap) == [], "H: the child never launched (argv log empty)",
       argv_lines(cap))
 check(probe_lines(pl) == ["probe"],
       "H: exactly one probe attempt, then refusal (no retry storm)",
+      probe_lines(pl))
+env_reset()
+
+# I — cached UNKNOWN (est-sy342.12): the refusal verdict must cache like any
+# other. A dead probe on TWO labelled spawns: both fail closed on exactly ONE
+# `chat --help` invocation. The pre-fix read (meta.get(...) is None = never
+# probed) treated cached-unknown as unset and re-ran the bounded probe per
+# call — the second spawn logs a second probe line and this leg goes RED.
+run, cap, meta, pl = setup()
+advertise()
+os.environ["LC_DT_PROBE_FAIL"] = "1"
+r1 = drive(LABELED, cap, meta, attempt=0)
+r2 = drive(LABELED, cap, meta, attempt=1)
+check(r1.get("status") == "failed" and r1.get("error_class") == "spawn"
+      and r2.get("status") == "failed" and r2.get("error_class") == "spawn",
+      "I: both labelled spawns fail closed under the cached UNKNOWN verdict",
+      (r1.get("status"), r1.get("error_class"), r2.get("status"), r2.get("error_class")))
+check(argv_lines(cap) == [], "I: no child ever launched", argv_lines(cap))
+check(probe_lines(pl) == ["probe"],
+      "I: UNKNOWN caches — exactly one probe across BOTH refusals",
+      probe_lines(pl))
+env_reset()
+
+# J — cached FALSE: the measured not-capable verdict caches too (same key-
+# membership law). No LC_DT_CAP: help prints without the flag = a real negative.
+run, cap, meta, pl = setup()
+r1 = drive(LABELED, cap, meta, attempt=0)
+r2 = drive(LABELED, cap, meta, attempt=1)
+check(r1.get("status") == "done" and r2.get("status") == "done", "J: both spawns done",
+      (r1.get("status"), r2.get("status")))
+lines = argv_lines(cap)
+check(len(lines) == 2 and norm(lines[0]) == base("wf:r1:n1#a0")
+      and norm(lines[1]) == base("wf:r1:n1#a1"),
+      "J: both attempts omit the pair (byte-identical pre-label argv)",
+      [norm(l) for l in lines])
+check(probe_lines(pl) == ["probe"],
+      "J: NOT-CAPABLE caches — exactly one probe across both spawns",
       probe_lines(pl))
 env_reset()
 

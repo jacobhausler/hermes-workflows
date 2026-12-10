@@ -1,6 +1,6 @@
 """park_watch.py - the parked-work watchdog (WF-GRAFT-9; peer row atbrace:hw-36y).
 
-Work parked on an external event (a machine-gate probe, a human-gate hold) is a
+Work parked on an external event (a machine-gate probe, an operator-gate hold) is a
 legitimate wait, but an un-woken, un-answered park must not hang forever: the
 peer audit caught their adopt lanes exactly there (a blocked card the dispatcher
 cannot progress, polled in silence), and ours has the same shape at holds with
