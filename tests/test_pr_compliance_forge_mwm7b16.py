@@ -8,7 +8,8 @@ leg. The fake serves the ONE route the gate reads — GET
 /api/v1/repos/{o}/{r}/pulls/{n}/files, paged with page/limit (the shape read off
 the live server: page 1 and page 2 answer disjoint slices, and a modified file
 is spelled `changed` for text and `unchanged` at 0/0 for a binary (gitdiff
-never counts lines into a binary patch) — plus a contents route for the
+never counts lines into a binary patch; every fake PNG row therefore carries
+0/0, exactly as the live binary rows do) — plus a contents route for the
 inherited-PNG leg, and it
 404s everything else, so a gate that poked an invented route fails closed here
 instead of passing.
@@ -108,7 +109,7 @@ EXEMPT = ("pr-diagram: exempt — the gate moves to the forge. GitHub Actions is
           "on the mirror, so the check would otherwise run nowhere.")
 PROBLEM = "## Problem\n\nThe gate no longer runs.\n"
 PNG = "docs/pr-diagrams/pr-compliance.png"
-ROW_PNG_ADDED = {"filename": PNG, "status": "added"}
+ROW_PNG_ADDED = {"filename": PNG, "status": "added", "additions": 0, "deletions": 0}
 # A modified PNG on this forge: the binary patch carries 0/0, so ToChangedFile
 # answers `unchanged`, not `changed` (verdict 8 H1). Live binary rows are 0/0
 # too — forge PR #2: `examples/diagrams/operator-atom.png added 0/0`.
