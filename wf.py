@@ -5471,8 +5471,15 @@ def commit_item_record(run, node, byid, index, result):
                                                                  # descendant proof rides the
                                                                  # canonical item record
               "final", "banked", "telemetry",
-              "metrics"):   # ui2-round4: the durable metrics receipt rides the
-                            # commit like the other per-item facts
+              "metrics",   # ui2-round4: the durable metrics receipt rides the
+                           # commit like the other per-item facts
+              # est-sy342.158 (FU-2): `idig` is the fixed-width dispatch
+              # digest — a BOUNDED pointer, not the frozen-record payload the
+              # bd_2026-11-25-cj2 law refuses: the item itself still never
+              # enters the record, only its 64-hex digest, so an oversized
+              # leg keeps a resolvable identity for the resume's replay claim
+              # without rewriting history to feed a label.
+              "idig"):
         v = result.get(k)
         if v is not None:
             rec[k] = v
@@ -16708,6 +16715,18 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             row["item"] = val
                         else:
                             row.pop("item")
+                    if dynamic_fanout and "item" in row:
+                        # est-sy342.158 (#969 FU-2): stamp the SHA-256 of the
+                        # canonical dispatch bytes onto the record being
+                        # committed. Fixed width at any size: the bounded
+                        # capture (16 KB slot / 64 KB doc) can drop this leg's
+                        # slot, and the committed row still points at its own
+                        # dispatched value for a later resume's replay claim
+                        # (wfcommon._dynamic_leg_is_bound digest path). An
+                        # adopted row without a proven capture pops its item
+                        # above and stays unstamped — the adopted-merge law
+                        # (never stamp a newly enumerated value) is untouched.
+                        r["idig"] = wfcommon.item_dispatch_digest(row["item"])
                     results[i] = row
                     if r["status"] == "done":
                         done_count[0] += 1
