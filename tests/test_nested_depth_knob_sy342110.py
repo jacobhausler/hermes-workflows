@@ -7,11 +7,15 @@ acceptance criteria, focused and hermetic (scratch HERMES_HOME, scratch runs
 root, no network, one real runner boot):
 
   S1 the parse family: unset -> 3, clean ints pass, every invalid shape falls
-     back to the default WITH a stderr WARN line and the raw named back;
+     back to the default WITH a stderr WARN line and the raw named back; the
+     WARN prints ONCE per process (est-sy342.118 item 3 / FU3) while every
+     read still returns (default, raw);
   S2 the ladder: a depth-0 caller launches at 1, a depth-2 caller at 3, a
      depth-3 caller is refused, and the refusal (real AND dry-run previews
      alike) is one typed error naming knob, depth and cap that created nothing
-     — no run dir, no lane entry, no runner;
+     — no run dir, no lane entry, no runner. A depth-ONLY pin (no WF_RUN_ID)
+     is IGNORED (est-sy342.118 item 3 / FU5): a number that cannot name its
+     run proves no child and buys top-level depth, not nesting credit;
   S3 the record beats the pin: a parent whose run.json says depth 2 launches a
      depth-3 run whatever its env depth pin claims, and the child's run.json
      carries depth + parent_run_id (a top-level run carries neither echo);
@@ -26,14 +30,33 @@ root, no network, one real runner boot):
      stderr line);
   S8 the runner boot exports its stamped level (and its run id) to its own
      process env and every child spawn env — proved by a REAL `wf.py run` of a
-     hand-stamped depth-2 run whose single shell node dumps its environment.
+     hand-stamped depth-2 run whose single shell node dumps its environment;
+     S8b adds the est-sy342.118 item 1 boot law: the runner DROPS an inherited
+     HERMES_SESSION_ID at boot, so a machine gate's until_argv probe launches
+     without an id that would outrank the run's own depth pins in the door.
+  S9 the served shell (HOLD B1): HERMES_SESSION_ID alone bounds the 4th level;
+  S10 the record-gone branch fails CLOSED (HOLD B2);
+  S11 knobs ride status ONLY when the value is INVALID (HOLD B3).
+  S12 (est-sy342.118 item 1): the door's runner-env builder sheds
+     HERMES_SESSION_ID — the runner is not an agent; a helper or gate script
+     inheriting the id would join a non-wf session, read NOT a child, and slip
+     a past-cap level in (the reviewer's forced repro class).
+
+Hygiene (est-sy342.118 item 4): checks accumulate instead of aborting at the
+first red — every launched run gets its teardown — and the teardown itself
+runs at exit (registered under an atexit handler, the finally for module-level
+test files, the precedent test_plugin_asks_166_version_handshake.py runs with
+arm()/_leave()): a red S9 can no longer leave a live runner under
+tests/homeSY342110 racing the next run's rmtree.
 
 Run: python3 tests/test_nested_depth_knob_sy342110.py
 """
+import atexit
 import importlib.util
 import json
 import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -53,8 +76,14 @@ os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"
 # A lane shell may itself be gateway-served (it then carries HERMES_SESSION_ID, and the
 # depth gate's session join would read the ESTATE db instead of this scratch one). The
 # suite strips HERMES_SESSION_* for every case (scripts/suite.py `_NO_SESSION_IDENTITY`);
-# a solo run of this file must see the same law.
+# a solo run of this file must see the same law. est-sy342.118 item 2 extends the hermetic
+# scrub to the nesting pins: a workflow CHILD's shell can carry WF_RUN_ID/WF_RUN_DEPTH (and
+# the runner's HERMES_WF_RUN_DIR), and a launch from this file is a FRESH top-level family —
+# it must not inherit an ancestor's level.
 os.environ.pop("HERMES_SESSION_ID", None)
+os.environ.pop("WF_RUN_ID", None)
+os.environ.pop("WF_RUN_DEPTH", None)
+os.environ.pop("HERMES_WF_RUN_DIR", None)
 os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "fake")   # door-resolved hermes bin
 os.environ["WF_SEATS_DIR"] = str(SEATS)
 sys.path.insert(0, str(BUILD))
@@ -68,13 +97,17 @@ import wf_test_isolation  # noqa: E402
 wf_test_isolation.install(door)   # est-71 shelf isolation: pin settings.runs_root
 
 ok = 0
+failures = []
 
 
 def check(cond, msg):
     global ok
-    assert cond, msg
-    ok += 1
-    print("PASS", msg)
+    if cond:
+        ok += 1
+        print("PASS", msg)
+    else:
+        failures.append(msg)
+        print("FAIL " + msg)
 
 
 def one_graph(name):
@@ -108,10 +141,59 @@ def kill_run(rid):
         pass
 
 
+def _sweep_runs():
+    """Teardown: SIGTERM any runner still stamped under either scratch root,
+    wait briefly for the exits, and only then remove the scratch home."""
+    for root in (RUNS, HOME / "s8-runs"):
+        if not root.exists():
+            continue
+        for d in root.iterdir():
+            pid_f = d / "wf.pid"
+            if not pid_f.is_file():
+                continue
+            try:
+                os.kill(int(pid_f.read_text().strip()), signal.SIGTERM)
+            except (OSError, ValueError):
+                pass
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        live = False
+        for root in (RUNS, HOME / "s8-runs"):
+            if not root.exists():
+                continue
+            for d in root.iterdir():
+                pid_f = d / "wf.pid"
+                if not pid_f.is_file():
+                    continue
+                try:
+                    os.kill(int(pid_f.read_text().strip()), 0)
+                    live = True
+                except (OSError, ValueError):
+                    pass
+        if not live:
+            break
+        time.sleep(0.1)
+    shutil.rmtree(HOME, ignore_errors=True)
+
+
+def _rmtree_scratch_home():
+    # A previous red run's dying runner can still be holding the last
+    # directories open (the observed OSError: Directory not empty race).
+    for _ in range(25):
+        try:
+            shutil.rmtree(HOME)
+            return
+        except OSError:
+            time.sleep(0.2)
+    raise
+
+
 if HOME.exists():
-    shutil.rmtree(HOME)
+    _rmtree_scratch_home()
 HOME.mkdir(parents=True)
 SEATS.mkdir(parents=True)
+atexit.register(_sweep_runs)     # est-sy342.118 item 4: teardown ALWAYS runs —
+                                 # the finally of a module-level test file
 
 # ---------- S1: the parse family ----------
 env(WORKFLOW_MAX_DEPTH=None)
@@ -120,6 +202,7 @@ check(wfcommon.workflow_max_depth() == (3, None),
 env(WORKFLOW_MAX_DEPTH=5)
 check(wfcommon.workflow_max_depth() == (5, None), "S1 knob=5 parses clean")
 for bad in ("0", "-2", "seven", "3.5"):   # an all-whitespace value is UNSET (the first check)
+    wfcommon._DEPTH_WARN_SHOWN = False    # re-arm: each invalid shape gets its own first WARN
     env(WORKFLOW_MAX_DEPTH=None)
     env(WORKFLOW_MAX_DEPTH=bad)
     e = StringIO()
@@ -128,22 +211,47 @@ for bad in ("0", "-2", "seven", "3.5"):   # an all-whitespace value is UNSET (th
     check(cap == 3 and invalid == bad.strip() and
           "WORKFLOW_KNOB_WARN" in e.getvalue() and bad.strip() in e.getvalue(),
           f"S1 invalid {bad!r} falls back to 3 and WARNS, naming the raw value")
+wfcommon._DEPTH_WARN_SHOWN = False
+env(WORKFLOW_MAX_DEPTH="wide")
+e = StringIO()
+with redirect_stderr(e):
+    _r1 = wfcommon.workflow_max_depth()
+    _r2 = wfcommon.workflow_max_depth()
+check(_r1 == _r2 == (3, "wide") and e.getvalue().count("WORKFLOW_KNOB_WARN") == 1,
+      f"S1 the WARN line prints ONCE per process while every read still returns "
+      f"(3, raw) [est-sy342.118 item 3 / FU3] (stderr={e.getvalue()!r})")
+wfcommon._DEPTH_WARN_SHOWN = False
+env(WORKFLOW_MAX_DEPTH=None)
 
 # ---------- S2: the ladder, and a refusal that created nothing ----------
 env(WORKFLOW_MAX_DEPTH=3, WF_RUN_DEPTH=None, WF_RUN_ID=None, HERMES_WF_RUN_DIR=None)
 out, errtxt = capture_launch({"graph": one_graph("l0"), "dry_run": True})
 check(out.get("ok") and out.get("dry_run") and "depth" not in out,
       "S2 top-level dry_run previews at depth 1 — no depth keys on a level-1 answer")
+
+
+def seal(name, depth):
+    """A hand-sealed parent RECORD under the scratch runs root — the level an
+    env pin-pair must resolve through (the pair arm reads the record, not the
+    pin), without paying a real launch per level."""
+    d = RUNS / name
+    d.mkdir(parents=True)
+    (d / "run.json").write_text(json.dumps({"name": name, "depth": depth}))
+    return name
+
+
+rec1 = seal("20990101-000001-rec1", 1)
+rec2 = seal("20990101-000002-rec2", 2)
+rec3 = seal("20990101-000003-rec3", 3)
+env(WF_RUN_ID=rec1, WF_RUN_DEPTH=1)
 out, _ = capture_launch({"graph": one_graph("l2"), "dry_run": True})
-env(WF_RUN_DEPTH=1)
-out, _ = capture_launch({"graph": one_graph("l2"), "dry_run": True})
-check(out.get("ok") and out.get("depth") == 2 and out.get("parent_run_id") is None,
+check(out.get("ok") and out.get("depth") == 2 and out.get("parent_run_id") == rec1,
       "S2 a depth-1 caller's dry_run preview shows the depth it would start at")
-env(WF_RUN_DEPTH=2)
+env(WF_RUN_ID=rec2, WF_RUN_DEPTH=2)
 out, _ = capture_launch({"graph": one_graph("l3"), "dry_run": True})
 check(out.get("ok") and out.get("depth") == 3,
       "S2 the third level still launches (default cap 3 = node calls node calls node)")
-env(WF_RUN_DEPTH=3)
+env(WF_RUN_ID=rec3, WF_RUN_DEPTH=2)          # the PIN LIES low; the record says depth 3
 refused_dry, _ = capture_launch({"graph": one_graph("l4"), "dry_run": True})
 n_before = sorted(p.name for p in RUNS.iterdir()) if RUNS.exists() else []
 refused, _ = capture_launch({"graph": one_graph("l4")})
@@ -162,10 +270,16 @@ out, _ = capture_launch({"graph": one_graph("l4b")})
 check(out.get("run_id"), "S2 raising the knob to 4 admits the fourth level")
 check(not out.get("dry_run"), "S2 the admitting call was real")
 run_json = json.loads((RUNS / out["run_id"] / "run.json").read_text())
-check(run_json.get("depth") == 4 and "parent_run_id" not in run_json,
-      "S2 a depth-only pin stamps depth 4 with no parent (honest absence)")
-check(out.get("depth") == 4 and out.get("parent_run_id") is None,
-      "S2 the nested launch answer echoes the level it started at")
+check(run_json.get("depth") == 4 and run_json.get("parent_run_id") == rec3,
+      "S2 a pair-pinned depth-3 parent stamps depth 4 and the named parent")
+check(out.get("depth") == 4 and out.get("parent_run_id") == rec3,
+      "S2 the nested launch answer echoes the level it started at and its parent")
+kill_run(out.get("run_id"))
+env(WF_RUN_ID=None, WF_RUN_DEPTH=3)          # a depth pin with NO id to resolve
+out, _ = capture_launch({"graph": one_graph("l4c")})
+check(out.get("run_id") and "depth" not in out,
+      "S2 a depth-ONLY pin is IGNORED — the caller proves no child and launches "
+      "top-level (est-sy342.118 item 3 / FU5; before the ruling this bought depth 4)")
 kill_run(out.get("run_id"))
 env(WORKFLOW_MAX_DEPTH=None, WF_RUN_DEPTH=None)
 out, _ = capture_launch({"graph": one_graph("top")})
@@ -227,8 +341,17 @@ env(WORKFLOW_MAX_DEPTH=3)
 # ---------- S5: the session join ----------
 env(WORKFLOW_MAX_DEPTH=3, WF_RUN_DEPTH=9, WF_RUN_ID=None, HERMES_WF_RUN_DIR=None)
 out, _ = capture_launch({"graph": one_graph("s5x"), "_session_id": "sess-plain"})
-check(out.get("error_type") == "workflow_depth_exceeded",
-      "S5 with no session row an ambient depth pin still decides (fall-through law)")
+check(out.get("run_id") and "depth" not in out,
+      "S5 with no session row a depth-ONLY pin proves nothing and is IGNORED — "
+      "the caller reads top-level (est-sy342.118 item 3 / FU5)")
+kill_run(out.get("run_id"))
+env(WF_RUN_ID=rec1, WF_RUN_DEPTH=9)
+out, _ = capture_launch({"graph": one_graph("s5x2"), "_session_id": "sess-plain"})
+check(out.get("run_id") and out.get("depth") == 2
+      and out.get("parent_run_id") == rec1,
+      "S5 with no session row a PAIR pin still decides (fall-through law): the record's "
+      f"depth-1 parent launches at depth 2 (got {json.dumps(out)[:160]})")
+kill_run(out.get("run_id"))
 db = HOME / "state.db"
 c = sqlite3.connect(db)
 c.execute("create table sessions (id TEXT PRIMARY KEY, title TEXT, origin TEXT,"
@@ -250,7 +373,7 @@ check(out.get("run_id") and out.get("depth") == 2
       and out.get("parent_run_id") == top_rid,
       "S5 a wf: session title joins the parent run's RECORD over the env pin (depth 9 lost)")
 kill_run(out.get("run_id"))
-env(WF_RUN_DEPTH=None)
+env(WF_RUN_DEPTH=None, WF_RUN_ID=None)
 out, _ = capture_launch({"graph": one_graph("s5c"), "_session_id": "sess-child"})
 check(out.get("run_id") and out.get("parent_run_id") == top_rid,
       "S5 the child join needs no pins at all — the session row alone is enough")
@@ -292,16 +415,19 @@ check(out_h.get("error_type") == "workflow_depth_exceeded"
       "S5 handle(args, session_id=…) — the real registry kwarg — refuses the 4th level")
 
 # ---------- S6: dispatch refuses a past-cap batch WHOLE ----------
-env(WORKFLOW_MAX_DEPTH=3, WF_RUN_DEPTH=3)
+# The batch caller is pinned by the TRAVEL-ABLE PAIR resolving through the
+# depth-3 record (a depth pin alone proves nothing — S2/S5 FU5).
+env(WORKFLOW_MAX_DEPTH=3, WF_RUN_DEPTH=3, WF_RUN_ID=deep.name)
 n_before = sorted(p.name for p in RUNS.iterdir())
 out = door.act_dispatch({"graph": one_graph("batch"), "items": ["one", "two"]})
 n_after = sorted(p.name for p in RUNS.iterdir())
 check(out.get("error_type") == "workflow_depth_exceeded" and "rows" not in out,
       "S6 the batch is refused as one typed error — no rows, no gate probe, no park")
 check(n_before == n_after, "S6 the refusal created no run dirs")
-env(WORKFLOW_MAX_DEPTH=None, WF_RUN_DEPTH=None)
+env(WORKFLOW_MAX_DEPTH=None, WF_RUN_DEPTH=None, WF_RUN_ID=None)
 
 # ---------- S7: the invalid knob reports on every knobs surface ----------
+wfcommon._DEPTH_WARN_SHOWN = False           # re-arm for this surface's first WARN
 env(WORKFLOW_MAX_DEPTH="wide")
 out, errtxt = capture_launch({"graph": one_graph("knob")})
 check(out.get("run_id"), "S7 an invalid knob degrades, it never refuses the launch")
@@ -336,12 +462,12 @@ s8_home.mkdir()
 (s8_runs := HOME / "s8-runs").mkdir()
 
 
-def s8_boot(name, meta_extra, dump):
+def s8_boot(name, meta_extra, dump, nodes=None):
     run = s8_runs / name
     (run / "nodes").mkdir(parents=True)
     (run / "gates").mkdir()
     (run / "graph.json").write_text(json.dumps(
-        {"name": name, "nodes": [{"id": "a", "type": "agent", "goal": "x"}]}))
+        {"name": name, "nodes": nodes or [{"id": "a", "type": "agent", "goal": "x"}]}))
     (run / "run.json").write_text(json.dumps({
         "name": name, "hermes_bin": str(HERE / "fake"), "concurrency": 1,
         "node_timeout": 30, "started": "2099-01-01T00:00:00+00:00", **meta_extra}))
@@ -370,6 +496,61 @@ lines2 = s8_boot("20990101-000002-legacy", {}, s8_home / "dump2.txt")
 check(lines2 and lines2[0].split() == ["1", "20990101-000002-legacy"],
       f"S8 a pre-knob run.json (no depth key) exports level 1, not zero, not absent "
       f"(child saw: {lines2!r})")
+
+# ---------- S8b: the runner boot DROPS the inherited session id (item 1) ----------
+# The reviewer's class: a machine gate's until_argv probe is launched from the
+# runner env ({**os.environ, HERMES_WF_RUN_DIR…}); if an inherited
+# HERMES_SESSION_ID rode along, the probe's `wf.py dispatch` joined THAT
+# session (often a non-wf one), read NOT a child, and slipped a past-cap level
+# in — the door ranks a proven session row above the pins. The cure is runner-
+# side (the runner is not an agent; agent children rebind their own id as
+# today): boot strips the name, so the probe is measured by the pins alone.
+# The planted id mimics the residue a served shell or an ancestor runner leaves:
+# a NON-wf session row (proven not-a-child) — the ranking makes it outrank the
+# depth-2 pins the probe WOULD otherwise carry.
+env(HERMES_SESSION_ID="sess-ghost-nonwf")
+_DUMP_SH = ("import os,sys; open(sys.argv[1],'w').write(chr(10).join("
+            "k + '=' + os.environ.get(k, '<ABSENT>') for k in "
+            "('HERMES_SESSION_ID', 'WF_RUN_DEPTH', 'WF_RUN_ID', 'HERMES_WF_RUN_DIR')))")
+_probe_dump = s8_home / "probe-env.txt"
+lines3 = s8_boot("20990101-000006-probe", {"depth": 2}, s8_home / "dump3.txt",
+                 nodes=[{"id": "g", "type": "gate",
+                         "wait": {"until_argv": [sys.executable, "-c", _DUMP_SH,
+                                                 str(_probe_dump)],
+                                  "every_s": 0.2, "timeout_s": 60}}])
+env(HERMES_SESSION_ID=None)
+_penv3 = dict((kv.split("=", 1) + [""])[:2] for kv in
+              _probe_dump.read_text().splitlines() if "=" in kv) if _probe_dump.exists() else {}
+check(_penv3.get("HERMES_SESSION_ID") == "<ABSENT>",
+      "S8b the runner boot dropped the inherited HERMES_SESSION_ID and the machine "
+      "gate's until_argv probe launched WITHOUT it (est-sy342.118 item 1; "
+      f"probe env saw: {_penv3.get('HERMES_SESSION_ID')!r})")
+check(_penv3.get("WF_RUN_DEPTH") == "2"
+      and _penv3.get("WF_RUN_ID") == "20990101-000006-probe"
+      and _penv3.get("HERMES_WF_RUN_DIR", "").endswith("20990101-000006-probe"),
+      f"S8b the probe still carries the run's OWN depth pins and run dir (measured law; "
+      f"probe env saw: {_penv3!r})")
+
+# The probe-shaped CLI: pins WITHOUT any session id — the level the probe's own
+# `wf.py dispatch` is measured at — is refused the 4th level (the law S5 owed,
+# re-paid through the real CLI verb the probe would use).
+_spec8b = HOME / "s8b-dispatch.json"
+_spec8b.write_text(json.dumps({"graph": one_graph("s8b"), "items": ["one", "two"],
+                               "wait_s": -1}))
+_cli8b = {k: v for k, v in os.environ.items()
+          if not k.startswith(("HERMES_WF_", "WF_RUN_", "HERMES_SESSION_"))}
+_cli8b.update(WORKFLOW_MAX_DEPTH="3", WF_RUN_DEPTH="3", WF_RUN_ID=deep.name)
+_p8b = subprocess.run([sys.executable, str(BUILD / "wf.py"), "dispatch", str(_spec8b)],
+                      env=_cli8b, capture_output=True, text=True, timeout=120,
+                      cwd=str(BUILD))
+try:
+    _o8b = json.loads(_p8b.stdout.strip().splitlines()[-1])
+except Exception:
+    _o8b = {"raw": _p8b.stdout[-300:], "stderr": _p8b.stderr[-300:]}
+check(_p8b.returncode == 1 and _o8b.get("error_type") == "workflow_depth_exceeded"
+      and _o8b.get("current_depth") == 3 and _o8b.get("max_depth") == 3,
+      "S8b a `wf.py dispatch` carrying ONLY the runner's pins (no session id) is refused "
+      f"the 4th level (rc={_p8b.returncode} out={json.dumps(_o8b)[:200]})")
 
 # ---------- S9: THE SERVED SHELL — the caller names itself by session alone ----------
 # HOLD 7555933012 B1, ported from the reviewer's t8 legs (bank/depthknob-t8-88abd4f0 is
@@ -495,4 +676,33 @@ check(st.get("knobs") == {"WORKFLOW_MAX_DEPTH":
       f"silent (got {st.get('knobs')!r})")
 env(WORKFLOW_MAX_DEPTH=None)
 
-print(f"\nALL {ok} CHECKS PASSED")
+# ---------- S12: the door's runner-env builder sheds the session id (item 1) ----------
+# The reviewer's forced repro class (MERGE 7561287866 item 1): pins
+# WF_RUN_ID/WF_RUN_DEPTH=3 PLUS HERMES_SESSION_ID of a NON-wf session — the
+# session join ranks first (a proven row outranks the pins; that law is
+# UNCHANGED, S5 proves it), so a helper or gate script carrying an inherited
+# id read NOT a child and bought the 4th level. The door's ranking is the
+# right one; the runner-side cure (S8b) makes sure a runner and its non-agent
+# children never CARRY that inherited id. This leg tests the seam directly.
+_b12 = getattr(door, "_runner_spawn_env", None)
+check(_b12 is not None,
+      "S12 the door exposes its runner-env builder at a testable seam "
+      "(_runner_spawn_env, extracted from _spawn_runner)")
+if _b12 is not None:
+    env(HERMES_SESSION_ID="sess-lane-ambient")
+    _e12 = _b12(RUNS / "20990101-000008-builder")
+    check("HERMES_SESSION_ID" not in _e12,
+          "S12 the runner's spawn env carries NO HERMES_SESSION_ID — the runner is "
+          "not an agent (est-sy342.118 item 1)")
+    check(_e12.get("HERMES_HOME") == str(HOME)
+          and _e12.get("PATH") == os.environ.get("PATH"),
+          "S12 the drop removes ONE name only: the profile stamp and the rest of "
+          "the environment ride unchanged")
+    check(os.environ.get("HERMES_SESSION_ID") == "sess-lane-ambient",
+          "S12 the builder never mutates the DOOR's own env (the session join "
+          "still reads it there — the S9 served route is intact)")
+    env(HERMES_SESSION_ID=None)
+
+print(f"\n{'ALL ' + str(ok) + ' CHECKS PASSED' if not failures else str(len(failures)) + ' FAILURE(S)'}")
+if failures:
+    sys.exit(1)

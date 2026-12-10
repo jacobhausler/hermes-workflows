@@ -9460,13 +9460,23 @@ def seat_max_seats(dotenv_reader=None, with_source=False):
 WORKFLOW_MAX_DEPTH_ENV = "WORKFLOW_MAX_DEPTH"
 WORKFLOW_MAX_DEPTH_DEFAULT = 3
 
+# est-sy342.118 item 3 (FU3): the invalid-knob WARN prints ONCE per process.
+# The reader is fresh-per-call by law and every status/doctor read re-enters
+# it, so a WARN per read is log spam, not new truth — while the RETURNED
+# (default, raw) pair still rides every read, so no report surface goes quiet.
+# Module-level so a focused test can re-arm the line.
+_DEPTH_WARN_SHOWN = False
+
 
 def workflow_max_depth(environ=None):
     """The effective nesting-depth cap plus the invalid raw value (None when the
     read is clean). (cap, invalid_raw): cap is always an int >= 1; an unparsable
     or sub-1 WORKFLOW_MAX_DEPTH returns WORKFLOW_MAX_DEPTH_DEFAULT with the raw
     string so report surfaces can name what was ignored. Emits the family's
-    stderr WARN on every invalid read, like _int_knob."""
+    stderr WARN the FIRST time an invalid read happens in this process
+    (est-sy342.118 item 3: the knobs block re-reads on every status call —
+    a WARN per read was spam; the per-read truth is the `ignored` datum)."""
+    global _DEPTH_WARN_SHOWN
     env = os.environ if environ is None else environ
     raw = (env.get(WORKFLOW_MAX_DEPTH_ENV) or "").strip()
     if not raw:
@@ -9476,8 +9486,10 @@ def workflow_max_depth(environ=None):
     except ValueError:
         v = 0
     if v < 1:
-        print(f"WORKFLOW_KNOB_WARN {WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive "
-              f"integer; using {WORKFLOW_MAX_DEPTH_DEFAULT}", file=sys.stderr, flush=True)
+        if not _DEPTH_WARN_SHOWN:
+            _DEPTH_WARN_SHOWN = True
+            print(f"WORKFLOW_KNOB_WARN {WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive "
+                  f"integer; using {WORKFLOW_MAX_DEPTH_DEFAULT}", file=sys.stderr, flush=True)
         return WORKFLOW_MAX_DEPTH_DEFAULT, raw
     return v, None
 

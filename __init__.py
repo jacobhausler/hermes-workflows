@@ -757,6 +757,25 @@ def _ready_pid(rd):
             return int(tok) if tok.isdigit() else None
 
 
+def _runner_spawn_env(r):
+    """est-sy342.118 item 1 (operator ruling: the runner-side cure), extracted
+    from _spawn_runner so the law is testable at its seam. The runner is NOT an
+    agent. A gateway-served door process carries core's LAST-BOUND
+    HERMES_SESSION_ID in os.environ (gateway/session_context.py), and the depth
+    gate's trust order ranks a PROVEN session row above the runner's own
+    WF_RUN_* pins — so a non-agent child that inherited the id (a machine
+    gate's until_argv probe, an on_exit or helper command) would join an
+    unrelated session, prove itself NOT a child, and slip a past-cap level in.
+    Hand the runner its env WITHOUT that name: the agent children rebind their
+    own id as today, and every non-agent child that copies this env launches
+    without it. A run under the resolved root also gets the profile stamp
+    (est-8r2kd.3); a legacy-location run keeps the inherited HERMES_HOME."""
+    env = {k: v for k, v in os.environ.items() if k != "HERMES_SESSION_ID"}
+    if r.parent == _common.runs_root():
+        env["HERMES_HOME"] = str(_common.hermes_home())
+    return env
+
+
 def _spawn_runner(r):
     """Spawn the run's runner process — DAEMONIZED out of the caller's tree (#8).
 
@@ -797,16 +816,15 @@ def _spawn_runner(r):
     under the RESOLVED runs root gets that home stamped explicitly (core's own #18594
     guidance for subprocess spawners), so its seat config and child env follow the
     OWNER's profile, not the launch root os.environ carries on a multiplex host.
-    A legacy-location run (pre-fix, under the launch root) keeps the inherited env
-    verbatim — runner_alive compares it against the run's parent.
+    A legacy-location run (pre-fix, under the launch root) keeps the inherited
+    env verbatim apart from the session-id drop below — runner_alive compares
+    it against the run's parent.
     """
     log = open(r / "runner.log", "a")
-    env = ({**os.environ, "HERMES_HOME": str(_common.hermes_home())}
-           if r.parent == _common.runs_root() else None)
-    # Stamp os.environ for inheritance, and the explicit env when present.
+    env = _runner_spawn_env(r)
+    # Stamp os.environ for inheritance, and the explicit env.
     # Finally-pop prevents the door from stamping a later direct CLI boot.
-    if env is not None:
-        env[_SPAWNED_BY_ENV] = r.name
+    env[_SPAWNED_BY_ENV] = r.name
     os.environ[_SPAWNED_BY_ENV] = r.name
     try:
         argv = [sys.executable, str(HERE / "wf.py"), "run", r.name]
@@ -4045,9 +4063,11 @@ def act_start(args):
 #          dispatch …)` child can ONLY be pinned by non-HERMES names; the pair
 #          is written for `terminal.client_env_passthrough` to carry. A depth
 #          pin with its id pin resolves through the record (record over pin);
-#          a depth pin alone trusts the pin (covers a child whose parent run
-#          dir is already reaped); a malformed pin proves nothing, is ignored,
-#          and cannot inflate the caller to a child.
+#          a depth pin ALONE is IGNORED (est-sy342.118 item 3 / FU5 operator
+#          ruling: a number that cannot name its run proves no child — a
+#          partial passthrough that lists WF_RUN_DEPTH without WF_RUN_ID buys
+#          top-level depth, not nesting credit); a malformed pin proves nothing,
+#          is ignored, and cannot inflate the caller to a child.
 #   3. Otherwise the caller is no child: the new run is depth 1, no parent
 #      (acceptance #3).
 
@@ -4182,8 +4202,11 @@ def _depth_gate(args):
             if rec is None:
                 return _depth_record_gone(pin_id, cap), None, None, invalid_raw, cap
             caller_depth, parent = _depth_of_rec(rec), pin_id
-        elif pin_depth >= 1:
-            caller_depth, parent = pin_depth, None   # depth-only pin (record reaped)
+        # elif pin_depth >= 1:  a depth-ONLY pin (no id, no run-dir record) is
+        # IGNORED — est-sy342.118 item 3 / FU5 operator ruling: the number
+        # alone cannot name the run it describes, so it proves no child and
+        # buys no nesting credit (it used to be trusted as-is, which let a
+        # stale depth in any ancestor shell inflate the caller).
     new_depth = caller_depth + 1
     if new_depth > cap:
         return (_common.depth_refusal(caller_depth, cap, invalid_raw, parent),
@@ -7664,9 +7687,10 @@ def _knobs_report(always=False):
     WORKFLOW_MAX_DEPTH, the source that decided it, and the ignored raw value
     when the fallback stands (an invalid value that 'silently reads 3' is the
     exact failure acceptance #1 bans). Fresh per the family law; the invalid
-    shape re-reads through the same wfcommon line, printing the family WARN
-    again — a WARN per read is the family's own price, paid only on surfaces
-    that report knobs. doctor/version ships this always. `status` ships it
+    shape re-reads through the same wfcommon line; the WARN itself prints once per
+    process (est-sy342.118 item 3 / FU3 — every status read re-enters the
+    reader, and the per-read truth is the `ignored` datum, not a repeated
+    stderr line). doctor/version ships this always. `status` ships it
     ONLY when the value is INVALID — the one case where silence would be the
     lie — so a LEGAL override never moves the status wire: test_wait_payload_76
     leg (g) pins the small terminal answer byte-for-byte against origin/main and
