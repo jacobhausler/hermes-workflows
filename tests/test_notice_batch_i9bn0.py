@@ -845,5 +845,43 @@ try:
 finally:
     door._common.set_owner_setting_reader(_prev_d_i)
 
+# ---- 13. est-sy342.117 (#930 follow-ups): platform precedence, re-offer -----
+# ----      settle, scanned-root writes, live drain-join arithmetic -----------
+
+# 13a. #893 FU8 — turn_end PLATFORM precedence. The post_llm_call wire carries
+# the HOOK's agent.platform; the spool entry carries the platform the RUNNER
+# stamped from run.json. The shipped intent (notice_spool.turn_end's docstring):
+# a non-empty hook platform WINS; an empty one ("None as ''" on the wire) must
+# not outvote the runner's stamp. Where the two differ the fold legitimately
+# takes a different transport rung than the runner would — this leg pins which
+# rung, so a silent precedence flip in either direction goes RED here.
+_RP_JSON = json.dumps({"owner": {"session_id": OWNER, "platform": "local"}})
+rP8 = RUNS / "i9bn0-fu8-platform"
+(rP8 / "nodes").mkdir(parents=True)
+(rP8 / "gates").mkdir()
+(rP8 / "graph.json").write_text(json.dumps({"name": rP8.name, "nodes": []}))
+(rP8 / "run.json").write_text(_RP_JSON)      # the RUNNER stamped local
+(rP8 / "wake_protocol").write_text("runner-authored/v1")
+door._notice_turn_start(session_id=OWNER)
+check("13a setup: local-stamped notice spools under a busy owner",
+      notify_quiet(rP8, "run.failed", key="fu8") == "spooled" and len(entries()) == 1)
+_p0 = len(spool_wake.calls)
+door._notice_turn_end(session_id=OWNER, platform="cli")   # the HOOK's platform
+check("13a FU8: a non-empty hook platform OUTVOTES the runner's stamp — the fold ran "
+      "the 'cli' rung (no native POST spent; the legacy lane has no endpoint here, so "
+      "the entry came back pending UNSETTLED, which is exactly the different rung the "
+      "runner would not have taken)",
+      len(spool_wake.calls) == _p0 and len(entries()) == 1
+      and not any(x.get("delivered") is True for x in wake_rows(rP8)),
+      f"posts={len(spool_wake.calls) - _p0} pending={len(entries())}")
+door._notice_turn_end(session_id=OWNER, platform="")      # wire sends None as ""
+check("13a FU8: an EMPTY hook platform falls back to the runner's stamp — the fold "
+      "took the native lane (one stub POST, one spool:fold settle row)",
+      len(spool_wake.calls) == _p0 + 1
+      and sum(1 for x in wake_rows(rP8)
+              if x.get("delivered") is True and x.get("spool") == "fold") == 1
+      and entries() == [],
+      f"posts={len(spool_wake.calls) - _p0} rows={json.dumps(wake_rows(rP8))[-200:]}")
+
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
