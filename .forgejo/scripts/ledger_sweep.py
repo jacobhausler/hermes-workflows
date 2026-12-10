@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print the ledger-ledger versions the forge still holds for NAME, oldest page first.
+"""Print the ledger versions the forge still holds for NAME, oldest page first.
 
 est-mwm7b.1 F3: the forge's package-version list is paged, and one page is the
 forge's page size, not the size of the store — so fetch pages until one comes

@@ -895,5 +895,8 @@ check("…and a checkout missing a workflow file reddens instead of skipping (FU
 check("…and that red rides the checkout key: the same tree with the key flipped to `if False:` skips green",
       _t_mut[0] == 0 and _t_mut[1].startswith("SKIP"), f"rc={_t_mut[0]} out={_t_mut[1][:80]!r}")
 
+# est-mwm7b.13 FU-6: the sweep's docstring line 1 read "ledger-ledger versions".
+check("the sweep docstring names the ledger once", "ledger-ledger" not in (ledger_sweep.__doc__ or ""))
+
 print(f"FAILS: {', '.join(fails) if fails else 'none'}")
 sys.exit(1 if fails else 0)
