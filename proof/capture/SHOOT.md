@@ -34,8 +34,8 @@ band) and 1600 (full grammar), heights 900/1000.
 | gate-answered | held gate answered 'approve' — receipt-in-place + ledger line |
 | incident | failed node + blocked downstream, dead-dashed edges |
 | budge | partial run closed at the budget cap ('Closed at cap' badge — neutral, not bench copy) |
-| empty | empty census: pane 'No runs' + page 'Nothing to watch' |
-| skeleton | cold mount: census answers '?', 5×71px skeleton rows ('unavailable, not zero') |
+| empty | empty census: ONE centred landing cluster 'No runs yet.' + roots + 44px Refresh; the docked rail keeps one 44px line |
+| skeleton | cold mount: landing header 'Loading workflows…' + 'census unavailable, not zero' line + ONE set of five empty plates (64px landing / 48px narrow); the docked rail keeps 'counting…' |
 | directive | `::workflow` directive card in transcript chrome |
 
 ## How to shoot
@@ -71,9 +71,10 @@ failed; every shot is also listed in `<out>/manifest.json` with its url + note.
   and boot.mjs both filter it by law (boot.mjs's loud-failure listener runs second and
   once undid the filter — a red plate on 05/07 that belongs to no scene), everything
   else gets painted.
-- Skeleton rows are SUPPRESSED CONTRAST by design (`--wf-btn-fill` blocks +
-  `--wf-recessed` bars on the recessed panel): a vision pass can read the state as
-  'blank'. The DOM is the receipt — `height:71px` × 10 rows + 'unavailable, not zero'.
+- Skeleton plates are SUPPRESSED CONTRAST by design (`--wf-btn-fill` under
+  `--wf-btn-fill-border`, empty interiors, no motion): a vision pass can read them as
+  'blank'. The DOM is the receipt — `.wf-fleet-skeleton` × 5 (one set per screen: a
+  docked rail beside the landing defers to it) + 'census unavailable, not zero'.
 - Regenerating payloads (`make-mock.py`) rewrites `mock/payloads.mjs` timestamps;
   commit it in the same change if you regenerate.
 

@@ -46,8 +46,8 @@ STATES = [
     ("gate-answered", "held gate answered 'approve' — receipt-in-place + ledger line"),
     ("incident", "failed node + blocked downstream, dead-dashed edges"),
     ("budge", "partial run closed at the budget cap (INERT badge)"),
-    ("empty", "empty census: pane 'No runs' + page 'Nothing to watch'"),
-    ("skeleton", "cold mount: census answers '?', 5x71 skeleton rows"),
+    ("empty", "empty census: one centred landing cluster 'No runs yet.' + 44px Refresh; rail keeps one line"),
+    ("skeleton", "cold mount: pending header stack + ONE set of five empty plates; rail keeps 'counting…'"),
     ("directive", "::workflow directive card in transcript chrome"),
     ("fanstrip", "frame 10: wide fan as one mini card, 6x4 five-tone arm grid, cancelled arm picked"),
 ]

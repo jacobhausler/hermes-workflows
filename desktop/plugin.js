@@ -3806,6 +3806,32 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // Row titles read the registered primary ink (#e6edf5 / light #1f2328), not
   // whatever the host body inherits (25 D3 measured the host #e8eaed).
   `.wf-fleet-title { color: var(--ui-text-primary); }\n` +
+  // ---- r4:landing (RC-22 / REVISIONS item 25): empty + loading anatomy -------
+  // Five raised plates with EMPTY interiors and no motion (spec 15: 'no
+  // shimmer, no false progress'); the button fill under its own border is the
+  // one-step raise over the canvas. The record's loading branch reuses the
+  // plates, so a set outside the pane list carries its own inset.
+  `.wf-fleet-skeletons { display: flex; flex-direction: column; gap: 8px; padding: 12px; }\n` +
+  `.wf-fleet-list .wf-fleet-skeletons { padding: 0 0 8px; }\n` +
+  `.wf-fleet-skeleton { flex: 0 0 auto; box-sizing: border-box; border-radius: var(--wf-radius-control); background: var(--wf-btn-fill); border: 1px solid var(--wf-btn-fill-border); }\n` +
+  // The pending stack's second line sits in the census line's slot.
+  `.wf-landing-pending { padding: 12px 0 16px; font-size: var(--wf-body-text); line-height: 1.45; color: var(--ui-text-secondary); }\n` +
+  `[data-wf-width="narrow"] .wf-landing-pending { padding: 4px 0 12px; }\n` +
+  // The answered-empty cluster: centred on the content column, upper third,
+  // heading 18/600 (item 25), subline 13 secondary, roots 11 tertiary, one
+  // 44px recessed action (14-empty's CTA geometry).
+  `.wf-landing-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 148px 16px 24px; }\n` +
+  `[data-wf-width="narrow"] .wf-landing-empty { padding-top: 56px; }\n` +
+  `.wf-landing-empty-title { margin-bottom: 8px; font-size: 18px; font-weight: 600; line-height: 1.3; color: var(--ui-text-primary); }\n` +
+  `.wf-landing-empty-sub { font-size: var(--wf-body-text); line-height: 1.45; color: var(--ui-text-secondary); }\n` +
+  `.wf-landing-empty-roots { font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); overflow-wrap: anywhere; }\n` +
+  `.wf-landing-cta { margin-top: 8px; box-sizing: border-box; height: var(--wf-touch); min-height: var(--wf-touch); padding: 0 16px;\n` +
+  `  border-radius: var(--wf-radius-control); background: var(--wf-recessed); border: 1px solid var(--wf-hairline);\n` +
+  `  color: var(--ui-text-primary); font: inherit; font-size: var(--wf-body-text); font-weight: 500; cursor: pointer; }\n` +
+  `.wf-landing-cta:hover { background: var(--wf-tertiary-fill); }\n` +
+  `.wf-landing-cta:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: 2px; }\n` +
+  // A rail beside the landing says the empty census in ONE 44px line.
+  `[data-wf-width="narrow"] .wf-fleet-count.wf-fleet-count-empty { min-height: var(--wf-touch); font-size: var(--wf-body-text); color: var(--ui-text-secondary); }\n` +
   `.wf-node-strip-row { display: flex; align-items: center; gap: 8px; min-width: 0; }` +
   `.wf-node-goal { font-size: var(--wf-body-text); color: var(--ui-text-secondary); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }` +
   // ---- item 6 (RC-14's remainder): ONE 44px record header row ---------------
@@ -6288,7 +6314,11 @@ export function WorkflowsPage() {
       'min-w-0 flex-1 overflow-y-auto',
       !requested
         ? list.isPending
-          ? jsx(SkeletonRows, {}, 'list-skeleton')
+          // r4:landing (RC-22): the cold mount IS the landing — the ONE pane
+          // component paints the pending header stack and the one skeleton
+          // set in the canvas (a bare page-level skeleton here was the second
+          // set, and it had no header).
+          ? jsx(WorkflowsPane, { landing: true }, 'landing')
           // RC-11: data WINS over error — a cached census renders the landing
           // (its pane carries the read-failure line over the last-good rows);
           // only a census that never loaded hands the canvas to the line.
@@ -6299,13 +6329,16 @@ export function WorkflowsPage() {
               // Cause 1: the landing owns the canvas — rendered by the ONE
               // pane component (rail and landing can never fork; wide layout
               // comes from the container, not a second copy of the grammar).
-              ? jsx(WorkflowsPane, {}, 'landing')
+              ? jsx(WorkflowsPane, { landing: true }, 'landing')
               : (list.data?.total ?? list.data?.counts?.total) > 0
                 ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
                     box('wf-micro text-(--ui-text-tertiary)', 'Workflow runs were counted, but their rows have not come through.'),
                     jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, title: 'Read again · no work is retried', children: 'Retry read' })
                   ] }, 'list-counted')
-                : jsx(EmptyState, { title: 'Nothing to watch', description: 'No workflow runs reported yet.' })
+                // r4:landing: the answered-empty census is the landing too —
+                // one centred cluster under the landing header, not a bare
+                // top-left EmptyState beside the rail's own copy.
+                : jsx(WorkflowsPane, { landing: true }, 'landing')
         : d ? jsx(RecordSurface, { detail: d }, 'record')
           : detail.error
             ? jsx('div', { className: 'wf-readfail-page', children: readFailBanner({ subject: `Run ${requested}`, error: detail.error,
@@ -6359,24 +6392,48 @@ export function PaneTabTitle() {
 const RETRY_PILL = { cursor: 'pointer', height: 'var(--wf-touch)', minHeight: 'var(--wf-touch)',
   padding: '0 16px', borderRadius: 'var(--wf-radius-control)', font: 'inherit', fontSize: 'var(--wf-body-text)', fontWeight: 500, alignSelf: 'flex-start',
   background: 'transparent', border: '1px solid var(--wf-hairline-strong)', color: 'var(--wf-ink)' }
-/** The loading stand-in rides the ROW PITCH it replaces (item 1: 64px on the
- *  landing), not the old 71px plate — a skeleton taller than the row it stands
- *  for tells the eye the fleet will grow when it lands. */
+/** The loading stand-in rides the ROW HEIGHT of the container it replaces
+ *  (REVISIONS item 25: 48 narrow / 64 landing), five static plates. r4:landing
+ *  (RC-22): the interiors are EMPTY — spec 15 §3 'no bars, no dots, no
+ *  glyphs'; the ghost bars previewed a two-line row the narrow tier does not
+ *  even paint. The plate is raised one step over the canvas (the button fill
+ *  under its own border), and the 'unavailable, not zero' caption moved up
+ *  into the pending header stack, where the census would have stood. */
 function SkeletonRows({ rows = 5, h = 64 }) {
-  return jsxs('div', { className: 'wf-fleet-list', style: { display: 'flex', flexDirection: 'column' }, children: [
-    ...Array.from({ length: rows }, (_, i) => jsxs('div', {
-      className: 'wf-fleet-skeleton',
-      style: { height: h, borderRadius: 'var(--wf-radius-control)', background: 'var(--wf-btn-fill)',
-        border: '1px solid var(--wf-hairline)', padding: '10px 12px',
-        display: 'flex', flexDirection: 'column', gap: 6 },
-      children: [
-        jsx('div', { style: { height: 15, width: '55%', borderRadius: 'var(--wf-radius-pill)', background: 'var(--wf-recessed)' } }),
-        jsx('div', { style: { height: 13, width: '32%', borderRadius: 'var(--wf-radius-pill)', background: 'var(--wf-recessed)' } })
-      ]
-    }, `skeleton-${i}`)),
-    jsx('div', { className: 'wf-micro text-(--ui-text-tertiary)', children: 'unavailable, not zero' })
-  ] })
+  return jsx('div', {
+    className: 'wf-fleet-skeletons', 'aria-hidden': true,
+    children: Array.from({ length: rows }, (_, i) => jsx('div', {
+      className: 'wf-fleet-skeleton', style: { height: h }
+    }, `skeleton-${i}`))
+  })
 }
+// r4:landing (RC-22, REVISIONS item 25): ONE empty/loading anatomy per screen.
+// The landing announces itself; a docked rail sharing the screen with it
+// defers the state message to the landing and keeps one line of its own. Set
+// in an effect, read with useValue — never .get() (the SDK atom law, :2835).
+const $landingUp = atom(false)
+/** The landing's pending header stack: the census line's slot says what the
+ *  wait is, and that the missing census is not a zero. */
+const landingPending = () => jsx('div', {
+  className: 'wf-landing-pending', children: 'Reading runs · census unavailable, not zero'
+}, 'landing-pending')
+/** The landing's answered-empty cluster: centred in the content column, upper
+ *  third, one 44px action. 'Refresh' re-walks the census now; the idle poll
+ *  would otherwise take up to 30 s to notice a launch. */
+const landingEmpty = (roots, onRefresh) => jsxs('div', {
+  className: 'wf-landing-empty', children: [
+    jsx('div', { className: 'wf-landing-empty-title', children: 'No runs yet.' }, 'title'),
+    jsx('div', { className: 'wf-landing-empty-sub', children: 'Runs appear here when an agent launches a workflow.' }, 'sub'),
+    Array.isArray(roots) && roots.length
+      ? jsx('div', { className: 'wf-landing-empty-roots', children: `roots: ${roots.join(', ')}` }, 'roots')
+      : null,
+    jsx('button', {
+      type: 'button', className: 'wf-landing-cta', onClick: onRefresh,
+      title: 'Read the run census again now (it re-checks on its own every 30 s)',
+      children: 'Refresh'
+    }, 'refresh')
+  ]
+}, 'landing-empty')
 /** RC11: the per-status corner glyph — the state word always rides beside it;
  *  nothing renders as glyph-only. Parity laps (01/22): the budget-cap law is
  *  '! Budget exhausted' neutral (partial loses the ◐ half-disk) and the
@@ -6587,7 +6644,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
   }, run.id)
 }
 
-export function WorkflowsPane() {
+export function WorkflowsPane({ landing = false } = {}) {
   const { data, error, isFetching, dataUpdatedAt } = useQuery(listQuery())
   const qc = useQueryClient()
   const [filter, setFilter] = useState('All')
@@ -6601,6 +6658,16 @@ export function WorkflowsPane() {
   // before the first measurement.
   const rootRef = useRef(null)
   const tier = useWidthTier(rootRef)
+  // r4:landing: the landing claims the screen's state message; a docked rail
+  // beside it reads the claim and keeps to its one line (one anatomy each).
+  const landingUp = useValue($landingUp)
+  useEffect(() => {
+    if (!landing) return undefined
+    $landingUp.set(true)
+    return () => $landingUp.set(false)
+  }, [landing])
+  const deferToLanding = !landing && landingUp === true
+  const censusPending = !data && !error
   // Same law as the directive card (test_directive_card_error): data WINS over
   // error. A failed refetch keeps the last good index on screen and says so —
   // the stale chip is a clickable RETRY, and invalidating the runs key re-runs
@@ -6844,11 +6911,23 @@ export function WorkflowsPane() {
     children: `${data ? `${shown.length} runs` : 'runs unknown'} · counts exact · magnitudes 2 s.f. · missing —${coverage || ''}`
   }, 'fleet-matching')
   // REVISIONS item 2's rail anatomy: no chips, no search, no bands — one
-  // 32px count line, and the list. It says 'runs unknown' with no payload,
-  // the same cold-mount law the wide sentence rides.
-  const countLine = box('wf-fleet-count', data
-    ? `${fleet.held.length} held · ${fleet.running.length} running · ${fleet.interrupted.length} interrupted · ${fleet.finished.length} done`
-    : 'runs unknown')
+  // 32px count line, and the list. r4:landing (item 25): with no payload it
+  // says 'counting…' (pending is not zero, and it is not 'unknown' either —
+  // the answer is on its way); an answered-empty census beside the landing
+  // is ONE 44px 'No runs yet' line — the landing carries the cluster, and on
+  // the landing itself the cluster is the whole message (no line at all).
+  const censusEmpty = !!data && !runs.length && !(typeof total === 'number' && total > 0)
+  const countLine = censusEmpty && landing
+    ? null
+    : censusEmpty && deferToLanding
+      ? jsx('div', {
+          className: 'wf-fleet-count wf-fleet-count-empty',
+          title: Array.isArray(data.roots) && data.roots.length ? `roots: ${data.roots.join(', ')}` : undefined,
+          children: 'No runs yet'
+        }, 'count-empty')
+      : box('wf-fleet-count', data
+        ? `${fleet.held.length} held · ${fleet.running.length} running · ${fleet.interrupted.length} interrupted · ${fleet.finished.length} done`
+        : (error ? 'runs unknown' : 'counting…'))
   const content = anyRows
     ? sections
       .filter(([name]) => filter === 'All' || filter === name)
@@ -6869,19 +6948,33 @@ export function WorkflowsPane() {
               children: 'Retry read'
             }, 'census-pending')
           ]
-        : [
-            jsx(EmptyState, { title: 'No runs', description: 'Ask the agent to start a workflow.' }, 'empty'),
-            Array.isArray(data.roots) && data.roots.length
-              ? jsx('span', { className: 'wf-fleet-roots', children: `roots: ${data.roots.join(', ')}` })
-              : null
-          ])
+        // r4:landing: the landing owns the answered-empty message (one
+        // centred cluster); a rail beside it already said it in its line.
+        : censusEmpty && landing
+          ? [landingEmpty(data.roots, retry)]
+          : censusEmpty && deferToLanding
+            ? []
+            : [
+                jsx(EmptyState, { title: 'No runs', description: 'Ask the agent to start a workflow.' }, 'empty'),
+                Array.isArray(data.roots) && data.roots.length
+                  ? jsx('span', { className: 'wf-fleet-roots', children: `roots: ${data.roots.join(', ')}` })
+                  : null
+              ])
       : error
         // content spreads into the pane body — every branch of this ternary
         // is an ARRAY (a single element throws 'content is not iterable').
         // RC-11: nothing was ever loaded — the same neutral line, no rows
         // beneath it, and never the 'No runs' costume.
         ? [readFailBanner({ subject: 'Workflows', error, busy: !!isFetching, onRetry: retry }, 'census-error')]
-        : [jsx(SkeletonRows, {}, 'loading')]
+        // r4:landing (item 25): ONE skeleton set per screen, at the
+        // container's row height. The landing carries the pending stack + the
+        // five plates; a rail beside it keeps only its 'counting…' line.
+        : deferToLanding
+          ? []
+          : [
+              landing ? landingPending() : null,
+              jsx(SkeletonRows, { h: tier === 'narrow' ? 48 : 64 }, 'loading')
+            ]
   return jsxs('div', {
     ref: rootRef,
     className: 'wf-rc11-root flex h-full min-h-0 flex-col',
@@ -6904,7 +6997,7 @@ export function WorkflowsPane() {
         // full-width header rule. No description sentence, no run id: chrome
         // states what the surface IS, never what is selected.
         children: jsxs('div', { className: 'wf-fleet-title-row', children: [
-          jsx('span', { className: 'wf-fleet-title-text', children: 'Workflows' }, 'title'),
+          jsx('span', { className: 'wf-fleet-title-text', children: censusPending ? 'Loading workflows…' : 'Workflows' }, 'title'),
           jsx('span', { className: 'wf-fleet-mode-pair', children: fleetModePair(data, error, isFetching, filter) }, 'mode')
         ] }, 'title-row')
       }, 'fleet-header'),
@@ -6920,7 +7013,10 @@ export function WorkflowsPane() {
         children: jsxs('div', {
           ref: listRef, onKeyDown: listKeys,
           className: 'flex flex-col wf-fleet-list',
-          children: [filterBand, matchingLine, ...content]
+          // r4:landing (item 25, spec 14/15 'absent on this frame'): no chip
+          // census while the first read is pending or the census answered
+          // empty — a row of zeros (or '?') is census chrome with no census.
+          children: [...(censusPending || censusEmpty ? [] : [filterBand, matchingLine]), ...content]
         })
       }),
       // RC11 overlay pack (03/06): the arrival toast is nonmodal (no scrim);

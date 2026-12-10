@@ -126,10 +126,15 @@ door.props.onClick({ stopPropagation: () => {} })
 assert.deepEqual(sdkMod.NAVIGATIONS, [], 'the row door opens OVER THE LANDING — no record navigation (item 3)')
 assert.match(t, /Held · 1/, 'RC11 (01/23 band law): the held decision renders under the sentence-case group band (pills 1:1 with sections)')
 
-// -- 3. cold mount: unknown data answers 'runs unknown', zero fabricated ------
+// -- 3. cold mount: unknown data answers 'counting…', zero fabricated --------
+// r4:landing (REVISIONS item 25): the pending count line says 'counting…'
+// (the old 'runs unknown' read like a failed read); the law is unchanged —
+// no payload, no number.
 globalThis.__stubRuns = undefined
 const cold = textsOf(mod.WorkflowsPane())
-assert.match(cold, /runs unknown/, 'no payload — the census says unknown, never 0-in-costume')
+assert.match(cold, /counting…/, 'no payload — the census says it is counting, never 0-in-costume')
+assert.doesNotMatch(cold, /\b0 (held|running|interrupted|done)\b|\b(All|Held|Running|Finished) (0|\?)(?!\d)/,
+  'a pending census paints no zero and no chip row')
 
 rmSync(tmp, { recursive: true, force: true })
 console.log('ship20 fleet-census render pins: OK (title, chip census, row answer door, cold-mount honesty)')
