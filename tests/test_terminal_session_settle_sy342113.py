@@ -1554,7 +1554,13 @@ def leg_xiv():
 def leg_xv():
     import re
     src = (ROOT / "tests" / "test_terminal_session_settle_sy342113.py").read_text(encoding="utf-8")
-    frag = (ROOT / "changelog.d" / "951.md").read_text(encoding="utf-8")
+    # The fragment has two shipped homes over its life: `changelog.d/951.md`
+    # until the release fold consumes it, then the folded `CHANGELOG.md` entry.
+    # Pinning the fragment path alone would make the NEXT release PR red on an
+    # introduced failure, so read whichever home exists.
+    fp = ROOT / "changelog.d" / "951.md"
+    frag = (fp.read_text(encoding="utf-8") if fp.exists()
+            else (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
     # The CLAIM is the text, not its layout: flatten the wrapping, then close
     # the Python literal boundaries an adjacent-string claim is split by. And
     # the scanned text EXCLUDES this leg — a negative text pin that names its
@@ -1578,11 +1584,26 @@ def leg_xv():
           "(or lands after Popen) the child sees" not in flat
           and "That is the settle's OUTCOME at the seam, not its order against Popen" in flat,
           f"tail={flat[flat.index('(xiv) FU3'):][:420]!r}")
-    check("(xv) FU-1(b): the release fragment reads the ORDER at the `Popen` seam and states plainly that the child's marker cannot order the settle against the spawn — no shipped text still credits the ordering to 'independently by the child observing it'",
+    check("(xv) FU-1(b): the #951 release note — the in-tree fragment today, the folded CHANGELOG entry after a release — reads the ORDER at the `Popen` seam and states plainly that the child's marker cannot order the settle against the spawn; no shipped text still credits the ordering to 'independently by the child observing it'",
           "independently by the child" not in ffrag
           and "the ORDER is read at the `Popen` seam itself" in ffrag
           and "cannot order the settle against the spawn" in ffrag,
           f"tail={ffrag[-300:]!r}")
+    # The pin must also survive the fold: render the fragment exactly the way
+    # the release assembler will, and read the same two claims out of the entry
+    # it produces (once the fragment is gone the folded CHANGELOG is the source,
+    # which is what `frag` already read).
+    import importlib.util as _il
+    _sp = _il.spec_from_file_location("clga_for_fold", ROOT / "scripts" / "changelog_assemble.py")
+    _cl = _il.module_from_spec(_sp)
+    _sp.loader.exec_module(_cl)
+    folded = _cl.entry(fp.read_text(encoding="utf-8")) if fp.exists() else frag
+    ffold = " ".join(folded.split())
+    check("(xv) FU-1(b)-fold: the claim survives the release fold — the entry the assembler renders from the fragment carries the same two sentences and still not the false one",
+          "independently by the child" not in ffold
+          and "the ORDER is read at the `Popen` seam itself" in ffold
+          and "cannot order the settle against the spawn" in ffold,
+          f"rendered={ffold[-320:]!r}")
     check("(xv) FU-1: leg (xii)'s inline claim leans on the shape it captured (a read failure is no absence), not on the uncaptured family name",
           "DBMOVED family" not in flat
           and "no absence, so no fall-through" in flat,
