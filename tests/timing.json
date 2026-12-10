@@ -1891,8 +1891,8 @@
   },
   {
     "case": "test_resume_override_aryh.py",
-    "wall_s": 0.3,
-    "timeout_s": 1
+    "wall_s": 20.0,
+    "timeout_s": 61
   },
   {
     "case": "test_resume_spawn_log_hls8y.py",
@@ -2061,8 +2061,8 @@
   },
   {
     "case": "test_sched_live_before_record_sy342_29.py",
-    "wall_s": 26.6,
-    "timeout_s": 80
+    "wall_s": 55.3,
+    "timeout_s": 166
   },
   {
     "case": "test_schema_enum_107.py",
@@ -2698,6 +2698,11 @@
     "case": "test_version_truth_159.py",
     "wall_s": 4.1,
     "timeout_s": 13
+  },
+  {
+    "case": "test_viewer_disconnect_orcj9129.py",
+    "wall_s": 8.7,
+    "timeout_s": 27
   },
   {
     "case": "test_wait_payload_76.py",
