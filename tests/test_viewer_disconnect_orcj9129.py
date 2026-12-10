@@ -1474,5 +1474,115 @@ check("item 5 (regression pin): a schema-declined capture with the real print an
       str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
       + f" frames={len(_fr)} term={_term}")
 
+# ---- est-sy342.148 items 4 and 5: the N4 cross-check on the ADOPT face ------
+# The reviewer's mutant MN4 deletes the `_death_print != eclass` cross-check
+# (est-sy342.135's equality guard) and the focused file stayed green: every
+# existing N4 leg drives `_classify_rc_output` directly and never reaches
+# `_adopt_child`, so the guard could die unnoticed. Item 4 supplies the missing
+# adopt-face leg; item 5 closes the divergence the same capture exposes.
+#
+# The capture is the reviewer's probe n4b: a VALID fenced answer, core's real
+# disconnect print, and a LATER machine marker (`Provider said: HTTP 503`)
+# beneath it. N4 ranks by POSITION, so the classifier answers the marker's
+# class — `transport` — while the print's own class is `viewer_disconnect`.
+# That leaves three possible adopt-face verdicts: `done` (the guard nulls the
+# print and the clean verdict survives — origin/main), the print's OWN class
+# (what mutant MN4 commits, against the later-fact law), or the CLASSIFIER's
+# class (what run_child's rc!=0 face commits, because it can see rc). Item 4
+# pins the first two apart; item 5 rules the third.
+MARKER_503 = "Provider said: HTTP 503 upstream unavailable"
+N4B_CAPTURE = FENCE_OK + DISC_ERR + "\n" + MARKER_503 + "\n"
+N4A_CAPTURE = "Working.\n" + DISC_ERR + "\n" + MARKER_503 + "\n"
+
+
+def _drive_run_child_shape(tag, capture, schema):
+    """Return (rec, frames, sidx, target_terminal) for the rc-OBSERVABLE twin of
+    an adopt-face capture: the same bytes, but the child exits 1 so run_child
+    sees rc. The stub dies on the FIRST spawn (no tool progress => the transient
+    ladder never re-drives, pinned by the spawn count the leg asserts), and the
+    gateway row is seeded LIVE so a missing dial is an observation, not a seed."""
+    with TemporaryDirectory(prefix="vd148n4-") as tdz:
+        hz = Path(tdz)
+        dbz = hz / "state.db"
+        cz = sqlite3.connect(dbz)
+        cz.execute(SCHEMA)
+        cz.commit()
+        cz.close()
+        sidx = "local-" + tag.encode().hex()[:40]
+        seed(dbz, sidx, f"wf:n4z{tag}:work#a1", ended=None)             # LIVE turn
+        seed(dbz, "local-n4z-decoy", f"wf:n4z{tag}:work#a0", ended=None)
+        gwz = FakeGateway(hz / "gw.sock", dbz, settle_after_dial=True)
+        stubz = hz / "hermes_n4.py"
+        stubz.write_text("#!/usr/bin/env python3\nimport os, sys\n"
+                         "open(os.environ['VD148_LEDGER'], 'a').write('spawn\\n')\n"
+                         "sys.stdout.write(" + json.dumps(
+                             capture.replace("@SID@", sidx)) + ")\n"
+                         "sys.exit(1)\n")
+        stubz.chmod(0o755)
+        ledz = hz / "spawns.ledger"
+        ledz.write_text("")
+        os.environ["VD148_LEDGER"] = str(ledz)
+        runz = hz / "runs" / f"n4z{tag}"
+        (runz / "nodes").mkdir(parents=True)
+        (runz / "gates").mkdir()
+        nodez = {"id": "work", "type": "agent", "goal": "answer then die"}
+        if schema:
+            nodez["schema"] = schema
+        (runz / "graph.json").write_text(
+            json.dumps({"name": f"n4z{tag}", "nodes": [nodez]}))
+        metaz = {"_run": runz, "hermes_bin": str(stubz), "_spawn_n": {},
+                 "_procs_lock": threading.Lock(), "_procs": {},
+                 "_stop": threading.Event(), "node_timeout": 15}
+        with _env({"HERMES_HOME": str(hz), "HERMES_WF_GATEWAY_SOCK": str(hz / "gw.sock")}), \
+                patch.object(wf, "_native_wake", return_value=None), \
+                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+            recz = wf.run_child(metaz, nodez, {"work": nodez}, "answer then die", "",
+                                nodez["schema"], attempt=1, skey=f"wf:n4z{tag}:work")
+        for _ in range(50):             # the FakeGateway records after its ack
+            if gwz.frames:
+                break
+            time.sleep(0.02)
+        frames = list(gwz.frames)
+        gwz.stop()
+        czb = sqlite3.connect(dbz)
+        ends = dict(czb.execute("select id, ended_at from sessions").fetchall())
+        czb.close()
+        spawns = len([l for l in ledz.read_text().splitlines() if l.strip()])
+        return (recz, frames, sidx, ends.get(sidx) is not None, spawns)
+
+
+# Item 4 — the guard has an effect on this face. The print's OWN class may not
+# reach the record over a later machine marker, and it may not dial a turn the
+# marker says the child already reported. (est-sy342.148 item 5 then rules the
+# remaining choice, and the leg below tightens to the classifier's class.)
+# REVERSAL (MN4, at origin/main and at this head): deleting the cross-check
+# makes the record `partial viewer_disconnect` with ONE session.interrupt frame
+# and `settled_after_dial` — this leg alone reddens (72/1), because the class,
+# the settlement phase and the frame count are all asserted here.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("n4bguard", N4B_CAPTURE, REQ)
+check("item 4 (N4, adopt face): a real disconnect print UNDER a later machine marker "
+      "may not commit the print's own class and may not dial — no viewer_disconnect, "
+      "no gateway_settlement, 0 frames, the LIVE row untouched (RED under mutant MN4, "
+      "which deletes the `_death_print != eclass` cross-check: partial "
+      "viewer_disconnect + ONE session.interrupt + settled_after_dial)",
+      _rec.get("error_class") != "viewer_disconnect"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape("n4bmarker", N4B_CAPTURE, REQ)
+check("item 4 twin (rc observable): the SAME capture run by run_child spawns ONCE and "
+      "commits the marker's class `transport` with no settlement fact and no dial — "
+      "the reference verdict the adopt face is measured against (green at origin/main; "
+      "the spawn count pins that no transient re-drive hides behind it)",
+      _spawnsz == 1 and _recz.get("status") == "partial"
+      and _recz.get("error_class") == "transport"
+      and (_recz.get("output") or {}).get("verdict") == "ok"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
