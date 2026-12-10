@@ -273,8 +273,8 @@ finally:
 # over-refusal; U11 pins the text at the cap-1 boundary, where a refusal IS the
 # right verdict and only the count may change.
 BANNER10 = ("hermes -z: agent failed: Anthropic credentials are rate-limited for "
-            "claude-fable-5-1; other Claude models remain available (see "
-            "`hermes auth list`).")
+            "gpt-mock-9; other models remain available (see "
+            "`hermes auth list`).")  # mock model name: the public scrub, as in the probe
 
 def park_shape(tag, cap, seq):
     """Run the probe's P1 shape through the REAL ladder: `seq` is the
