@@ -85,7 +85,10 @@ while the owner was mid-turn is re-checked AT THE FOLD against the run's own
 record — released -> delivered marked superseded with the release time,
 closed -> marked run_terminal with the close time, live/unprovable -> worded
 live unchanged (fail open). RED on origin/main: the fold words history as a
-live hold.
+live hold. The M2 leg additionally pins that a `held at <gate>` runner_exit
+is a LIVE park and must NOT fold-mark (est-sy342.11 item 1 / B1, HOLD
+7577320839; red at ba6e2e80). Leg 16 pins the same re-check at the RE-OFFER
+seam (mutation MR: delete the `_fold_stale_mark` call in `_digest_offers`).
 
 Run: python3 tests/test_notice_batch_i9bn0.py
 """
@@ -1245,6 +1248,46 @@ _d15b = door._notice_tool_result(result="F2", session_id=OWNER, conversation_id=
 check("15: a gate.held whose hold is STILL live at the fold keeps its live wording unchanged (RED under an always-mark reversal: a fabricated supersession on a live hold; an unreadable store passes the same way)",
       isinstance(_d15b, str) and rLv15.name in _d15b
       and "gate_hold_stale" not in _d15b, str(_d15b)[:240])
+door._notice_turn_end(session_id=OWNER, platform="local")
+
+# ---- 16. est-sy342.11 item 1 (B2, HOLD 7577320839) — the RE-OFFER seam ----
+# Leg 15 pins the claim seam (mutation MC turns those assertions red); the
+# re-offer seam was unpinned: MR (delete the `_fold_stale_mark(e)` call in
+# `_digest_offers`) left the whole file green. This drives the swallowed
+# shape: a competitor-first boundary offers a LIVE gate.held and swallows the
+# digest, the gate releases mid-turn, and the NEXT boundary re-offers — the
+# re-offer must carry superseded_at_<release at>. RED under MR: the re-offer
+# words the released hold live.
+REL16 = "2026-12-09T21:02:44+00:00"
+r16 = mk_gate_run("i9bn0-reoffer-stale")
+door._notice_turn_start(session_id=OWNER)                 # busy again
+check("16 setup: a live gate.held spools",
+      notify_quiet(r16, "gate.held", key="remit:h1", node="remit") == "spooled")
+_COMP13["say"] = True
+_seed13(_competitor_13, door._notice_tool_result)         # competitor FIRST
+_o16a = _boundary13("R1")
+check("16: boundary-1 offers the live hold and the competitor swallows it (nothing settles)",
+      isinstance(_o16a, str) and "[competitor" in _o16a and not _shown13(r16, _o16a)
+      and not any(x.get("delivered") is True for x in wake_rows(r16)),
+      json.dumps(wake_rows(r16))[-160:])
+(r16 / "gates" / "remit.json").write_text(json.dumps(
+    {"answer": "ship", "_def": EFP15, "fp_rule_version": wf.FP_RULE_VERSION,
+     "at": REL16}))                                        # released mid-turn
+_COMP13["say"] = False
+_o16b = _boundary13("R2")
+check("16: the release lands BETWEEN the seams — the re-offer at boundary-2 carries "
+      "superseded_at_<release at> in the placed digest and in the settle row, and "
+      "settles exactly once (RED under MR: the re-check is gone at the re-offer "
+      "seam and the re-offer words the released hold live)",
+      _shown13(r16, _o16b)
+      and f"gate_hold_stale=superseded_at_{REL16}" in _o16b
+      and sum(1 for x in wake_rows(r16) if x.get("delivered") is True) == 1
+      and any(x.get("delivered") is True
+              and f"gate_hold_stale=superseded_at_{REL16}" in str(x.get("text"))
+              for x in wake_rows(r16)),
+      str(_o16b)[:240])
+_COMP13["say"] = True
+_seed13()
 door._notice_turn_end(session_id=OWNER, platform="local")
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
