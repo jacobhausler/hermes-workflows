@@ -56,12 +56,23 @@ answer — the walk stops; MB4 reddens exactly it); leg (i)'s queue claim moves 
 a PRE-BOOT read (the boot's own replay also drains — a post-boot read is
 vacuous under MA); the settle row grows per-home `phases` (review 6 — the first
 home's absence stays on the record after a fall-through); (xi) pins the
-_settle_superseded_spawns docstring law; (xii) captures the REAL
-SQLITE_READONLY_DBMOVED shape hermetically and pins its classification (review
+_settle_superseded_spawns docstring law; (xii) captures the REAL read-failure
+shape hermetically — 776 = SQLITE_READONLY_ROLLBACK, the code the field actually
+shows, not the DBMOVED name #941 cited — and pins its classification (review
 7); (xiii) bounds the socket-fallback wait with ONE shared deadline per settle
 pass (FU1 — origin/main pays the window per row); (xiv) pins the run_child call
 site BEHAVIOURALLY, ordering included (FU3 — the source-text pin alone cannot
 see a call that does not happen or lands after Popen).
+
+est-sy342.138 (this file's follow-up lap on the #951 MERGE verdict): the marker
+leg's claim is narrowed to what it can observe (xv) — the child's read proves the
+settle RAN and ended the prior row before the child looked, never the order
+against `Popen` (only the seam spy orders that); the shared window moves to an
+anchor set at the FIRST dial, so a row's own pre-dial work cannot eat the first
+row's window (xvi); the row's own window is the CAP on every shared-deadline
+face, absolute or lazily anchored (xvii); and the terminal gate takes its own
+held-flock answer instead of spawning a lock-probe child, with the decision
+identical on the held, released and renamed-lock faces (xviii).
 
 Run: python3 tests/test_terminal_session_settle_sy342113.py
 """
@@ -1333,8 +1344,8 @@ def leg_xii():
               err is not None and wf._store_unopenable(err) is False,
               f"err={err!r}")
         # And the walk itself over the captured store: an ANSWER (read_failed)
-        # stops the walk; the runner home's row stays untouched — the DBMOVED
-        # family is no absence, so no fall-through.
+        # stops the walk; the runner home's row stays untouched — a read failure
+        # is no absence, so no fall-through.
         home, run = Path(td) / "home-run", Path(td) / "RUNL12"
         home.mkdir(); run.mkdir()
         seed_terminal(run)
@@ -1506,11 +1517,15 @@ def leg_xiv():
               "marker still reads '1'",
               bool(popen_entry) and all(e is not None for e in popen_entry),
               f"popen_entry={popen_entry}")
-        check("(xiv) FU3: the superseded settle runs at the run_child spawn seam BEFORE "
-              "Popen — the child itself observed the prior attempt's row already ended "
-              "(marker '1'); on a settle that does not run (or lands after Popen) the "
-              "child sees '0' and this leg reddens while every direct-call leg stays "
-              "green (reversal M7)", marker == "1", f"marker={marker!r}")
+        check("(xiv) FU3 + est-sy342.138 FU-1: the superseded settle RAN and ended the "
+              "prior attempt's row BEFORE THE CHILD READ IT — the stub's own marker is "
+              "'1'. That is the settle's OUTCOME at the seam, not its order against "
+              "Popen (the marker is written seconds later, in the child's first "
+              "seconds: AFTERPOPEN moved the call after Popen/register and this check "
+              "stayed green 5/5); the ORDER is the seam spy's claim above. On a settle "
+              "that does not run at all the child sees '0' and this leg reddens while "
+              "every direct-call leg stays green (reversal M7DEL)",
+              marker == "1", f"marker={marker!r}")
         se = [e for e in settle_events(run) if str(e.get("why", "")).startswith("superseded")]
         check("(xiv) FU3: the pass records its session.settle event at the seam with the "
               "settled row, and only the PRIOR attempt was dialled (the current #a1 row "
@@ -1522,6 +1537,56 @@ def leg_xiv():
               and gw.live_queue("s1") == [{"admission_id": "a-next", "status": "queued"}],
               f"se={se} s1={gw.sessions['s1']['pending']}")
         gw.stop_socket()
+
+
+# ============================================================================
+# (xv) est-sy342.138 FU-1 — the ordering-claim WORDING, pinned mechanically.
+# The child marker cannot order the settle against `Popen`: the #951 hold
+# measured AFTERPOPEN (the call moved to just after Popen/register inside
+# `_procs_lock`) and the marker stayed '1' on 5/5 runs, because the marker is
+# written in the child's first seconds — always after the fork. Three shipped
+# texts claimed more than that (the MERGE verdict's list): the (xiv) marker
+# check, the release fragment, and this file's own header for leg (xii), which
+# named the captured read failure by the DBMOVED name the capture disproved. A
+# wording site has no behaviour to run, so it gets a text pin over the shipped
+# sources: RED on origin/main, where the false claims sit.
+# ============================================================================
+def leg_xv():
+    import re
+    src = (ROOT / "tests" / "test_terminal_session_settle_sy342113.py").read_text(encoding="utf-8")
+    frag = (ROOT / "changelog.d" / "951.md").read_text(encoding="utf-8")
+    # The CLAIM is the text, not its layout: flatten the wrapping, then close
+    # the Python literal boundaries an adjacent-string claim is split by. And
+    # the scanned text EXCLUDES this leg — a negative text pin that names its
+    # own needle is a pin that can never move. The cut runs to the next
+    # top-level statement, so it holds whatever order the legs land in (a
+    # stage that has not added leg (xvi) yet must not break the pin).
+    a = src.index("\ndef leg_xv(")
+    nl = src.index("\n", a + 1)                        # past the def line
+    m = re.search(r"^\S", src[nl + 1:], re.M)
+    b = nl + 1 + (m.start() if m else len(src) - nl - 1)
+    cut = src[:a] + src[b:]
+    flat = " ".join((re.sub(r'"\s*"', "", " ".join(cut.split()))
+                    .replace('"', "").replace("#", "")).split())
+    ffrag = " ".join(frag.split())
+    hdr = flat[:flat.index("def check(")]
+    check("(xv) FU-1(c): the header names leg (xii)'s capture for the shape it recorded — the real read-failure code 776 = SQLITE_READONLY_ROLLBACK — and not the DBMOVED name #941 cited",
+          "captures the REAL SQLITE_READONLY_DBMOVED shape" not in hdr
+          and "776 = SQLITE_READONLY_ROLLBACK, the code the field actually shows" in hdr,
+          f"hdr_tail={hdr[-300:]!r}")
+    check("(xv) FU-1(a): the (xiv) marker check no longer claims that a settle which 'lands after Popen' would redden it; the marker records the settle's OUTCOME at the seam (it ran, and the prior row was ended before the child read it) and the seam spy owns the ORDER",
+          "(or lands after Popen) the child sees" not in flat
+          and "That is the settle's OUTCOME at the seam, not its order against Popen" in flat,
+          f"tail={flat[flat.index('(xiv) FU3'):][:420]!r}")
+    check("(xv) FU-1(b): the release fragment reads the ORDER at the `Popen` seam and states plainly that the child's marker cannot order the settle against the spawn — no shipped text still credits the ordering to 'independently by the child observing it'",
+          "independently by the child" not in ffrag
+          and "the ORDER is read at the `Popen` seam itself" in ffrag
+          and "cannot order the settle against the spawn" in ffrag,
+          f"tail={ffrag[-300:]!r}")
+    check("(xv) FU-1: leg (xii)'s inline claim leans on the shape it captured (a read failure is no absence), not on the uncaptured family name",
+          "DBMOVED family" not in flat
+          and "no absence, so no fall-through" in flat,
+          f"ctx={[l for l in src.splitlines() if 'no absence' in l]}")
 
 
 # ============================================================================
@@ -1548,7 +1613,7 @@ def leg_wiring():
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
                 leg_viii, leg_ix, leg_x, leg_xi, leg_xii, leg_xiii,
-                leg_xiv, leg_wiring):
+                leg_xiv, leg_xv, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
