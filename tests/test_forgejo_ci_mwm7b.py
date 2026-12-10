@@ -340,10 +340,13 @@ check("gates sweeps with the forge-only helper and lets it page the list",
 # secrets: FJ_PACKAGES_TOKEN is user hwci-publish, write:package and nothing
 # else. A site-admin token here is readable by every test the suite runs, and
 # so is any GitHub token: the PR-tag audit reads the forge's own PRs with the
-# job token instead.
+# job token instead. est-mwm7b.3 F4: both spellings count, and every file in
+# the directory — the `uses:` rule above already globs, and a secrets rule that
+# read two named files missed a third one naming a site-admin token.
 ALLOWED_SECRETS = {"FJ_PACKAGES_TOKEN"}
-for path, text in ((CI, ci), (IMG, img)):
-    named = set(re.findall(r"secrets\.([A-Za-z0-9_]+)", text))
+SECRET_NAME = re.compile(r"secrets\s*(?:\.\s*|\[\s*['\"])([A-Za-z0-9_]+)")
+for path in sorted(WF_DIR.glob("*.yml")):
+    named = set(SECRET_NAME.findall(path.read_text(encoding="utf-8")))
     check(f"{path.name}: only narrow secrets ({sorted(ALLOWED_SECRETS)})", named <= ALLOWED_SECRETS,
           f"names {sorted(named - ALLOWED_SECRETS)}")
 check("the PR-tag audit reads this forge's PRs with the job token, not a GitHub token",
