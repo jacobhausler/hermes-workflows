@@ -9583,9 +9583,37 @@ def _end_run_turns(meta, why="term"):
         # included), before the first child signal. The lock probe run_state
         # needs for `live` rides either way; the gate's decision is identical
         # under both flags (pinned by leg (x)).
+        # est-sy342.138 FU-4 (perf, est-sy342.125 item 5): the lock PROBE is
+        # the one part of that ride this process can answer without asking.
+        # `_LOCK_FD` is the flock this runner took at admission, and
+        # `_release_terminal_lock` closes it and clears the global on every
+        # release, so while it is open THIS process holds the flock. The claim
+        # is INODE-pinned with the same dev/ino comparison `acquire_lock` uses
+        # against a heal-replaced path (#44's stranded-corpse law): a holder of
+        # a stranded corpse says nothing about the lock at this run's path, so
+        # it falls through to the real probe. When it does apply, a probe child
+        # can only ever read EWOULDBLOCK on that inode — the busy-family word
+        # `_classify_lock_word` itself returns for a denied probe (`ledger_pids`
+        # decorates only the published detail, which this gate discards with the
+        # rest of the read) — so the state goes in and the exit path spawns no
+        # probe child (measured on this seat: one probe is ~49 ms of interpreter
+        # start, and it sat on every terminal exit that owed a settle). The
+        # precompute never claims `free` without looking: `live` feeds the
+        # `crashed:` -> failed flip (wfcommon.run_state), so an unheld, released
+        # or renamed lock still gets the real probe.
+        _ls = None
+        if _LOCK_FD is not None:
+            try:
+                _path_ino, _ours = (os.stat(str(Path(run) / "runner.lock")),
+                                    os.fstat(_LOCK_FD))
+                if ((_path_ino.st_dev, _path_ino.st_ino)
+                        == (_ours.st_dev, _ours.st_ino)):
+                    _ls = ("busy", {"probe": "self-held"})
+            except OSError:
+                _ls = None
         _terminal = wfcommon.run_is_terminal(
-            (wfcommon.run_state(Path(run), telemetry=False) or {})
-            .get("status"))
+            (wfcommon.run_state(Path(run), telemetry=False,
+                                lock_state=_ls) or {}).get("status"))
     except Exception:
         _terminal = False
     if _terminal:

@@ -1755,6 +1755,128 @@ def leg_xvii():
 
 
 # ============================================================================
+# (xviii) est-sy342.138 FU-4 (est-sy342.125 item 5, the perf leg) — the B2
+# terminal gate asks run_state for the run's own state, and the only liveness
+# input to that read is the runner-lock probe: a `sys.executable -c` child
+# (measured on this seat: ~49 ms of interpreter start, plus a /proc/locks read)
+# spawned on EVERY terminal exit that owed a settle. When the caller IS the
+# holder there is nothing to ask: the kernel refuses the probe's flock on the
+# same inode, and `busy` is the only answer it can print. The gate now hands
+# that answer in — guarded by the same dev/ino check `acquire_lock` uses, so a
+# holder of a heal-stranded corpse says nothing. `live` feeds the `crashed:` ->
+# failed flip, so the leg pins the decision on both faces: the precompute must
+# never launder a live runner into a dead one, and must never claim certainty
+# about a lock it does not hold.
+# ============================================================================
+def leg_xviii():
+    global GW
+    import fcntl as _fc
+    wc = wf.wfcommon
+    real_ls = wc.runner_lock_state
+    with TemporaryDirectory(prefix="sy342-138-xviii-") as td:
+        home = Path(td) / "home"
+        home.mkdir()
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.start_socket()
+
+        def drive(run, title, sid, held, reason="blocked by failed: nid"):
+            """One `_end_run_turns` over a terminal close, with `held` being the
+            real thing: this process flocks the run's own runner.lock. Inside
+            the same context, two reads of the SAME bytes — the probe's and the
+            precompute's — are what the leg compares decisions on."""
+            (run / "nodes").mkdir(parents=True, exist_ok=True)
+            seed_terminal(run, reason=reason)
+            gw.seed(sid, title, running=False,
+                    pending=[{"admission_id": f"a-{sid}", "status": "queued"}])
+            lock = run / "runner.lock"
+            fd = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+            if held:
+                _fc.flock(fd, _fc.LOCK_EX)      # HELD, as the runner holds it at
+            box = {"calls": []}                 # admission; else the lock is free
+
+            def spy_ls(r):
+                box["calls"].append(Path(str(r)))
+                return real_ls(r)
+            try:
+                with _env({"HERMES_HOME": str(home),
+                           "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                        wake_env(gw, home, wake=None), \
+                        patch.object(wc, "runner_lock_state", spy_ls), \
+                        patch.object(wf, "_LOCK_FD", fd if held else None):
+                    wf._end_run_turns(meta_for(run), why="fu4")
+                    box["gate_calls"] = len(box["calls"])
+                    box["probe_status"] = (wc.run_state(Path(run), telemetry=False)
+                                           or {}).get("status")
+                    box["pre_status"] = (wc.run_state(
+                        Path(run), telemetry=False,
+                        lock_state=("busy", {"probe": "self-held"}))
+                        or {}).get("status")
+            finally:
+                _fc.flock(fd, _fc.LOCK_UN)
+                os.close(fd)
+            box["events"] = settle_events(run)
+            box["queue"] = gw.live_queue(sid)
+            box["row_ended"] = gw.sessions[sid]["ended_at"] is not None
+            return box
+
+        run_a = Path(td) / "RUNFU4A"
+        title_a = f"wf:{run_a.name}:nid:K1#a0"
+        bx_a = drive(run_a, title_a, "k1", held=True)
+        check("(xviii) FU-4 RED on origin/main: the terminal gate spawned a lock-probe child to learn that the flock this process is itself holding is held — the self-held answer needs no probe",
+              bx_a["gate_calls"] == 0, f"probe_calls={bx_a['calls']}")
+        check("(xviii) FU-4: the decision the probe would have given is the decision the gate took — the terminal close was derived, the row settled through the one path, its queue drained",
+              bx_a["probe_status"] == bx_a["pre_status"] == "failed"
+              and len(bx_a["events"]) == 1
+              and bx_a["events"][0]["rows"] == [
+                  srow(title_a, True, "settled_after_dial", ["settled_after_dial"])]
+              and bx_a["queue"] == [],
+              f"bx={bx_a}")
+        run_b = Path(td) / "RUNFU4B"
+        bx_b = drive(run_b, f"wf:{run_b.name}:nid:K2#a0", "k2", held=False)
+        check("(xviii) FU-4: when this process does NOT hold the lock the gate asks — the probe lands on this run's lock path (gate_calls 1), and the settlement rides that face too (reversal ALWAYS-BUSY skips the probe on a lock it never held)",
+              bx_b["gate_calls"] == 1
+              and bx_b["calls"][0] == run_b
+              and len(bx_b["events"]) == 1 and bx_b["queue"] == [],
+              f"bx={bx_b}")
+        # The `live`-fed shape the bead named: a `crashed:` close flips to failed
+        # (terminal) ONLY while the runner is not live. Held → running → the gate
+        # stands off; free → flipped → the settle runs. The precompute may not
+        # move that line in either direction.
+        run_c = Path(td) / "RUNFU4C"
+        bx_c = drive(run_c, f"wf:{run_c.name}:nid:K3#a0", "k3", held=True,
+                     reason="crashed: signal 11")
+        check("(xviii) FU-4: a `crashed:` close with THIS runner holding the lock reads live, so the gate does NOT settle (B2: a live run's turns stand) and the precomputed read agrees with the probed one",
+              bx_c["events"] == [] and bx_c["row_ended"] is False
+              and bx_c["probe_status"] == bx_c["pre_status"] == "running"
+              and bx_c["gate_calls"] == 0,
+              f"bx={bx_c}")
+        run_d = Path(td) / "RUNFU4D"
+        bx_d = drive(run_d, f"wf:{run_d.name}:nid:K4#a0", "k4", held=False,
+                     reason="crashed: signal 11")
+        check("(xviii) FU-4: the same `crashed:` close with the lock FREE reads the flip (interrupted -> failed, terminal) and DOES settle — and on THAT face the precomputed 'busy' would have lied (it reads running, non-terminal), which is exactly why the answer is only handed in when the fd proves this process holds the lock",
+              bx_d["probe_status"] == "failed" and bx_d["pre_status"] == "running"
+              and len(bx_d["events"]) == 1 and bx_d["queue"] == []
+              and bx_d["gate_calls"] == 1,
+              f"bx={bx_d}")
+        # The invariant the whole precompute stands on, in the shipped source:
+        # no path leaves `_LOCK_FD` pointing at a flock it has released.
+        wsrc = (ROOT / "wf.py").read_text(encoding="utf-8")
+        orphans = []
+        i = -1
+        while True:
+            i = wsrc.find("fcntl.flock(_LOCK_FD, fcntl.LOCK_UN)", i + 1)
+            if i < 0:
+                break
+            if "_LOCK_FD = None" not in wsrc[i:i + 200]:
+                orphans.append(wsrc[max(0, i - 120):i].count("\n"))
+        check("(xviii) FU-4: every unlock of `_LOCK_FD` in wf.py clears the global within its own block, so `_LOCK_FD is not None` means HELD — the fact the gate now acts on",
+              wsrc.count("fcntl.flock(_LOCK_FD, fcntl.LOCK_UN)") >= 1
+              and orphans == [],
+              f"unlocks={wsrc.count('fcntl.flock(_LOCK_FD, fcntl.LOCK_UN)')} orphan_lines={orphans}")
+        gw.stop_socket()
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -1778,7 +1900,7 @@ def leg_wiring():
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
                 leg_viii, leg_ix, leg_x, leg_xi, leg_xii, leg_xiii,
-                leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_wiring):
+                leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_xviii, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
