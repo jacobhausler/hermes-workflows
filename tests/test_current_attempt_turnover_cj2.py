@@ -15,7 +15,9 @@ redrive certify BOTH generations against the published revision.
    item's conversation.
 2. Same-fingerprint redrive (`redrive/mixed-next-outcome`): the failed item's
    retry lands mid-view; the response's row outcome is the new `done` while the
-   link opened the FAILED attempt's chat.
+   link opened the FAILED attempt's chat. (est-sy342.137 re-rule: under the
+   dispatch-input bind the redrive re-drives ONLY the failed lane — the done
+   sibling is a claim, never relaunches, and its row rides its ORIGINAL chat.)
 
 The law pinned here (the second half of the read boundary the era law opened):
 layout, outcome and the recorded-chat claim of a projected fan-out item ride
@@ -313,7 +315,8 @@ try:
     panel('T5-aba-fresh-settled-sibling-opens-exact', fresh, 'review', 1,
           expect_open(sid('final', 1)))
 
-    # -- scenario 2: same-fingerprint redrive — the outcome AND the chat move ------
+    # -- scenario 2: same-fingerprint redrive — the FAILED lane's outcome AND chat
+    #    move; the done sibling is a claim and keeps its original generation
     r2 = fixture('dyn-turnover-redrive', agent_prep=False)
     failed, fail_rec = drive(r2, 'fail', expected='failed')
     check(painted_items(failed) == ['Amber', 'Quartz']
@@ -353,11 +356,15 @@ try:
     check(item(settled)['session_current'] == sid('retry', 0)
           and sid('fail', 0) in item(settled)['session_ids'],
           'the settled redrive converges to the same binding')
+    check(item(settled, 1)['session_current'] == sid('fail', 1)
+          and sid('retry', 1) not in item(settled, 1)['session_ids'],
+          'the bound done sibling was never relaunched: its row rides its ORIGINAL chat '
+          'and the retry generation never opens for it (est-sy342.137 bind)')
     panel('T8-redrive-settled-opens-exact', settled, 'review', 0,
           expect_open(sid('retry', 0)), pick='first', paints='Amber',
           chiplabels=['Amber', 'Quartz'])
     panel('T9-redrive-settled-sibling-opens-own', settled, 'review', 1,
-          expect_open(sid('retry', 1)))
+          expect_open(sid('fail', 1)))
 
     # -- the rendered/click path on the ACTUAL NodePanel -------------------------
     work = Path(tmp) / 'probe'
