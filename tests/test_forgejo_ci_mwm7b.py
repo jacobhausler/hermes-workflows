@@ -163,6 +163,10 @@ def mutate(text, kind):
         return text.replace(TAR_LINE, TAR_LINE + '\n          cp "$D.tgz" "$HOME/ci-ledgers/"', 1)
     if kind == "literal-host-path":
         return text.replace(TAR_LINE, TAR_LINE + '\n          cp "$D.tgz" /srv/ci-ledgers/', 1)
+    if kind == "demand-no-preflight-result":
+        return text.replace("if: always() && needs.preflight.result == 'success'"
+                            " && needs.preflight.outputs.skip_lanes != 'true'",
+                            "if: always() && needs.preflight.outputs.skip_lanes != 'true'", 1)
     raise AssertionError(f"unknown mutation {kind!r}")
 
 
@@ -317,11 +321,20 @@ check("gates needs every leg and demands preflight and plugin-contract",
       and 'needs.preflight.result }}" = "success"' in ci)
 DEMAND = "Demand the plugin-contract leg"
 # est-mwm7b.8 skips the demand on a lanes-skipped pass (no plugin-contract result
-# exists then); #973's claim still holds on every pass that ran the fan-out: the
-# demand runs even when a lane is red, so the fan-in names the leg that failed.
-check("gates demands the plugin-contract leg even when a lane is red (lanes-ran passes)",
-      re.search(r"^ {8}if: always\(\) && needs\.preflight\.outputs\.skip_lanes != 'true'$",
-                one_step(ci, DEMAND), re.M) is not None)
+# exists then). A FAILED preflight has no result either — gated only on the output,
+# the step still fired and the fan-in printed the misleading 'plugin-contract leg
+# did not pass (result=skipped)' beside the real story (est-mwm7b.17 item 2), so
+# the if must also key on needs.preflight.result == 'success'. #973's claim still
+# holds on every pass that ran the fan-out: the demand fires even when a lane is
+# red, so the fan-in names the leg that failed.
+DEMAND_IF = re.compile(r"^ {8}if: always\(\) && needs\.preflight\.result == 'success'"
+                       r" && needs\.preflight\.outputs\.skip_lanes != 'true'$", re.M)
+_DEMAND_MUTANT = one_step(mutate(ci, "demand-no-preflight-result"), DEMAND)
+check("gates demands the plugin-contract leg on every fan-out pass, red lanes or not — "
+      "and only when preflight itself succeeded (mwm7b.17 item 2)",
+      DEMAND_IF.search(one_step(ci, DEMAND)) is not None
+      and "needs.preflight.outputs.skip_lanes" in _DEMAND_MUTANT
+      and DEMAND_IF.search(_DEMAND_MUTANT) is None)
 check("gates runs even when a lane is red", "if: always()" in job_keys(ci, "gates"))
 DROP = "Drop this run's ledgers (green only)"
 check("a green run drops its own ledgers",

@@ -259,10 +259,14 @@ jobs:
           python3 scripts/suite.py . ci-out --merge $dirs
 
       - name: Demand the plugin-contract leg
-        # A lanes-skipped pass has no plugin-contract result to demand; on every
-        # other pass the demand runs even when a lane is red (always()), so the
-        # fan-in names a failed plugin-contract leg instead of skipping it.
-        if: always() && needs.preflight.outputs.skip_lanes != 'true'
+        # A lanes-skipped pass has no plugin-contract result to demand, and a
+        # FAILED preflight has none either — there the Demand-the-preflight-leg
+        # step above owns the story, and this step must not add the misleading
+        # second line 'plugin-contract leg did not pass (result=skipped)'
+        # (est-mwm7b.17 item 2). On every pass that ran the fan-out the demand
+        # fires even when a lane is red (always()), so the fan-in names the
+        # failed leg by name.
+        if: always() && needs.preflight.result == 'success' && needs.preflight.outputs.skip_lanes != 'true'
         run: |
           test "${{ needs.plugin-contract.result }}" = "success" || {
             echo "plugin-contract leg did not pass (result=${{ needs.plugin-contract.result }})";
