@@ -5180,12 +5180,13 @@ function RecordSurface({ detail }) {
         // same census twice side by side (item 2's 'two identical censuses');
         // the three regions at ≥1500 are host rail | graph | drawer.
         jsxs('div', { className: 'wf-rec-canvas', children: [
-          canvas,
-          // Below the wide tier there is no drawer column, so the panel
-          // continues the canvas column (the stacked anatomy the narrow frames
-          // measure). Exactly one panel and exactly one summary exist at every
-          // tier — the first probe caught both painted twice.
-          wide || overlay ? null : jsx(Drawer, { detail: detail })
+          // Below the wide tier there is no drawer column, so the panel rides
+          // the canvas column — r4:record: ABOVE the graph, so a picked node's
+          // facts land inside the fold instead of under the last band (O-2's
+          // 'selected-node panel inside the fold' at every tier). Exactly one
+          // panel and exactly one summary exist at every tier.
+          wide || overlay ? null : jsx(Drawer, { detail: detail }),
+          canvas
         ] }, 'rec-canvas'),
         // At the three-region tier the right column is never empty: a selected
         // node reads its facts, and with nothing selected the run summary is
