@@ -173,6 +173,7 @@ FETCH = "Fetch every shard ledger"
 MERGE = "Merge shard ledgers (full-contract fan-in)"
 LOOP = "seq 0 $((SHARDS - 1))"
 DIRS_LINE = '            dirs="$dirs ci-out-shard-$i"'
+PIN_CMP = 'test -n "$PIN" && test "$IMG" = "$PIN"'
 check("gates fetches every lane's ledger", LOOP in run_text(one_step(ci, FETCH)))
 check("gates merges every lane (the merge loop, not just the fetch loop)",
       LOOP in run_text(one_step(ci, MERGE)) and "--merge $dirs" in run_text(one_step(ci, MERGE)))
@@ -220,6 +221,10 @@ def mutate(text, kind):
     if kind == "merge-test-filter":
         return text.replace(DIRS_LINE,
                             '            test "$i" = 15 || ' + DIRS_LINE.strip() + '  # filtered', 1)
+    if kind == "pin-true":
+        return text.replace(PIN_CMP, PIN_CMP + " || true", 1)
+    if kind == "pin-colon":
+        return text.replace(PIN_CMP, 'test -n "$PIN" && { ' + PIN_CMP.split("&& ")[1] + " || : }", 1)
     raise AssertionError(f"unknown mutation {kind!r}")
 
 
@@ -254,11 +259,39 @@ for leg in ("Validate plugin against pinned hermes",
 
 pin_expr = r"sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml"
 PIN_STEP = "Image pin equals the CI pin"
-pin_steps = step_bodies(ci, PIN_STEP)
-check("every job that runs tests asserts the image's baked pin, and compares it",
-      len(pin_steps) == 2
-      and all(pin_expr in b and "/etc/hwci-hermes-pin" in b
-              and re.search(r'test [^\n]*=\s*"\$PIN"', b) for b in pin_steps))
+# A comparison whose failure is swallowed is not a check: the review's other
+# spelling of the same hole was `test "$IMG" = "$PIN" || true` sitting green at
+# head, because the pin rule looked only for the comparison (est-mwm7b.13 FU-2).
+LAUNDER = re.compile(r"\|\|\s*(?:true|:)(?![\w-])")
+
+
+def pin_step_offences(text):
+    """why the baked-pin leg would not stop a stale image, as a list (empty = the
+    step is honest): fewer than one pin step per job that runs tests, a step that
+    reads one side, a step that reads both and compares neither, or a comparison
+    followed by `|| true` / `|| :`."""
+    bad = []
+    bodies = step_bodies(text, PIN_STEP)
+    if len(bodies) != 2:
+        bad.append(f"{len(bodies)} pin steps, want one per job that runs tests")
+    for i, b in enumerate(bodies):
+        if pin_expr not in b:
+            bad.append(f"pin step {i} does not read ci.yml's HERMES_PIN")
+        if "/etc/hwci-hermes-pin" not in b:
+            bad.append(f"pin step {i} does not read the image's baked pin")
+        if re.search(r'test [^\n]*=\s*"\$PIN"', b) is None:
+            bad.append(f"pin step {i} reads both and compares neither")
+        m = LAUNDER.search(b)
+        if m:
+            bad.append(f"pin step {i} launders the comparison with `{m.group(0)}`")
+    return bad
+
+
+check("every job that runs tests asserts the image's baked pin, compares it, and keeps the answer",
+      not pin_step_offences(ci), "; ".join(pin_step_offences(ci)))
+check("…and the pin has teeth: `|| true` and `|| :` on the comparison each redden it (FU-2)",
+      all(any("launders" in o for o in pin_step_offences(mutate(ci, kind)))
+          for kind in ("pin-true", "pin-colon")))
 check("image build reads the same pin", pin_expr in img)
 m = re.search(r"^  HERMES_PIN: ([0-9a-f]{40})", gh, re.M)
 check("the GitHub ci.yml still writes HERMES_PIN where the expression reads it", m is not None)
