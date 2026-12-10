@@ -3268,7 +3268,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // line). The ⋯ panel floats — it is the only part of the header allowed to
   // grow, and it grows over the canvas, never inside the row.
   `.wf-rec-head { display: flex; align-items: center; gap: 8px; height: 44px; max-height: 48px; padding: 0 16px; min-width: 0; flex-wrap: nowrap; border-bottom: 1px solid var(--wf-rule); }` +
-  `.wf-rec-head > button { flex: 0 0 auto; background: none; border: none; padding: 0; color: var(--ui-text-secondary); font-size: var(--wf-body-text); cursor: pointer; white-space: nowrap; }` +
+  // Item 6: the status word is the row's FIRST coloured text, so the row's
+  // affordances (Back, ⋯) ride tertiary ink — chrome, not content.
+  `.wf-rec-head > button { flex: 0 0 auto; background: none; border: none; padding: 0; color: var(--ui-text-tertiary); font-size: var(--wf-body-text); cursor: pointer; white-space: nowrap; }` +
   `.wf-rec-status { flex: 0 0 auto; font-size: var(--wf-body-text); font-weight: 600; white-space: nowrap; }` +
   `.wf-rec-name { flex: 1 1 auto; min-width: 0; font-size: var(--wf-card-title); font-weight: 600; color: var(--ui-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }` +
   `.wf-rec-tmpl { flex: 0 0 auto; min-width: 0; max-width: 18ch; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }` +
@@ -3328,7 +3330,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // ---- item 15 (RC-25): the tab strip is a view switch, not a telemetry readout
   `.wf-view-tabs { display: flex; align-items: center; gap: 16px; height: 34px; padding: 0 16px; border-bottom: 1px solid var(--wf-rule); }` +
   `.wf-view-tab { background: none; border: none; border-bottom: 1px solid transparent; padding: 6px 0; color: var(--ui-text-tertiary); font-size: var(--wf-body-text); cursor: pointer; }` +
-  `.wf-view-tab[aria-selected="true"] { color: var(--ui-text-primary); font-weight: 600; border-bottom-color: var(--wf-accent); }` +
+  `.wf-view-tab[aria-selected="true"], .wf-view-tab.is-active { color: var(--ui-text-primary); font-weight: 600; border-bottom-color: var(--wf-accent); }` +
   `.wf-view-tab:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; border-radius: var(--wf-radius-control); }` +
   `.wf-instrument { display: none; padding: 4px 16px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }` +
   `.wf-rc11-root[data-wf-debug="1"] .wf-instrument { display: block; }` +
@@ -4928,7 +4930,8 @@ const WF_VIEWS = ['Graph', 'Timeline', 'Conversation']
 function ViewTabs({ view, onView }) {
   return jsx('div', { className: 'wf-view-tabs', role: 'tablist', 'aria-label': 'Record view', children: jsxs(Fragment, {
     children: WF_VIEWS.map(t => jsx('button', {
-      type: 'button', role: 'tab', 'aria-selected': view === t,
+      type: 'button', role: 'tab', 'aria-selected': view === t ? 'true' : 'false',
+      'data-active': view === t ? 'true' : 'false',
       className: 'wf-view-tab' + (view === t ? ' is-active' : ''),
       onClick: () => onView(t), children: t
     }, t))
@@ -4999,16 +5002,18 @@ function RecordSurface({ detail }) {
         wide ? jsxs('div', { className: 'wf-rec-rail', 'data-wf-width': 'narrow', children: [jsx(WorkflowsPane, {}, 'rec-rail')] }, 'rec-rail') : null,
         jsxs('div', { className: 'wf-rec-canvas', children: [
           canvas,
-          // The node panel rides the canvas column whenever there is no drawer
-          // column to hold it (item 7's wide tier overlays it; the stacked
-          // tiers simply continue the column).
+          // Below the three-region tier there is no drawer column, so the panel
+          // continues the canvas column (the stacked anatomy the narrow frames
+          // measure). Exactly one panel and exactly one summary exist at every
+          // tier — the first probe caught both painted twice.
           wide ? null : jsx(Drawer, { detail: detail })
         ] }, 'rec-canvas'),
-        jsxs('div', { className: 'wf-rec-drawer', children: [
-          // The right region is never empty: a selected node reads its facts,
-          // and with nothing selected the run summary is the drawer's content.
-          pickedNode ? jsx(Drawer, { detail }) : jsx(RunSummary, { detail }, 'drawer-summary')
-        ] }, 'rec-drawer')
+        // At the three-region tier the right column is never empty: a selected
+        // node reads its facts, and with nothing selected the run summary is
+        // its content (item 7's accept: 'node facts or the run summary').
+        wide ? jsxs('div', { className: 'wf-rec-drawer', children: [
+          pickedNode ? jsx(Drawer, { detail: detail }) : jsx(RunSummary, { detail: detail }, 'drawer-summary')
+        ] }, 'rec-drawer') : null
       ]
     })
   ] })
