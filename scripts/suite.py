@@ -552,6 +552,20 @@ for argv in cases:
             result = subprocess.run(argv, cwd=root, env={**_base_env, 'HERMES_HOME': str(root / 'tests' / '.suite-home'),
                                                          'WF_RUNS_ROOT': str(_suite_runs_root),
                                                          'WORKFLOW_SPAWN_SPACING_S': '0',
+                                                         # est-sy342.127 (H1, operator ruling 2026-12-10):
+                                                         # the suite owns the child-execution default the
+                                                         # tests see, exactly like the spacing knob above.
+                                                         # A custom-stub `hermes_bin` counts ANY invocation
+                                                         # as a child, so the `chat --help` capability
+                                                         # probe is a phantom spawn in ~10 stub ledgers —
+                                                         # under load WHICH file surfaces is a lottery, so
+                                                         # the suite turns the feature off for every case.
+                                                         # A test that wants the shipped default pops it in
+                                                         # its own env (tests/test_child_managed_sy342_127.py
+                                                         # does); every file that counts stub invocations
+                                                         # ALSO pins it locally, so a solo run stays
+                                                         # deterministic without the harness.
+                                                         'WORKFLOW_CHILD_MANAGED': '0',
                                                          # est-sy342.110: the suite owns the cap the
                                                          # tests see — 64 is effectively unbounded for
                                                          # every fixture (max fixture nesting is 3), and
