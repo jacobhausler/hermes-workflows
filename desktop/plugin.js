@@ -3382,6 +3382,10 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-view-tab:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; border-radius: var(--wf-radius-control); }` +
   `.wf-instrument { display: none; padding: 4px 16px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }` +
   `.wf-rc11-root[data-wf-debug="1"] .wf-instrument { display: block; }` +
+  // r4:motion (frame 21): the budget line paints ABOVE the canvas card layer
+  // (z-index 1) on an opaque canvas plate — a positioned card's overflow (the
+  // ship receipt) slid over the line's tail and cut 'reduced false (syst…'.
+  `.wf-rc11-root[data-wf-debug="1"] .wf-instrument { position: relative; z-index: 3; background: var(--wf-canvas); }` +
   // ---- item 7: xwide is three regions; the drawer never starves -------------
   `.wf-rec-body { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }` +
   // The rail column exists only when there are three columns to speak of;
