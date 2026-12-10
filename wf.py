@@ -8006,12 +8006,21 @@ def _spawn_space_gate(abort, rem):
     return int((time.monotonic() - t0) * 1000), False
 
 
-def _door_gate_wait(run, node, index, spawn_no, wall, abort):
+def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
     """The ONE gate point, before Popen and before the seat acquire (a door
     wait must never hold a global agent seat hostage). Returns a typed refusal
     dict, or None to let the spawn through. Never raises: a broker that
     cannot read is a broker that stays out of the way (fail-open), and an
     un-derivable signal reads `unknown` = green's behavior, verbatim today.
+    est-sy342.109 item 3 (operator ruling): `reserve=False` is the NO-RESERVE
+    ARM — every door law still applies (hold, red/amber parks, probe spacing,
+    typed refusals) except the titled-create reservation, for a caller that
+    answers an admission and spawns NOTHING. It exists for the dispatch gate
+    (`wf.py dispatch-gate`), whose parked admission used to book a pool slot
+    and pay up to the interval for a spawn that happens later, in the dispatched
+    runner, as a SECOND booking — the pool was charged twice per dispatched
+    item and the gate's own wait was the price. The runner's real child keeps
+    the one real reservation.
     est-sy342.34: the run's create-failure hold rides the same seam — a fresh
     create death in this run pauses every NEW spawn of this run for the backoff
     window (never a refusal; the wait is capped below the node wall so pacing
@@ -8048,6 +8057,12 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
         the paid wait answers exactly like the other door parks. A typed
         refusal below never books the pool a slot: the gate pays only for
         spawns that pass."""
+        if not reserve:
+            # est-sy342.109 item 3: the no-reserve arm — no booking, and no
+            # `door.spacing` row either (the row is the receipt OF the wait the
+            # pool charged; a gate that charges nothing must not print one, or
+            # the knob's data trail lies about who paid).
+            return None
         _spacing_ms, _sp_cancel = _spawn_space_gate(
             abort, max(0.25, _rem0 - (time.time() - _w0)))
         if _spacing_ms > 0:
@@ -19480,9 +19495,17 @@ if __name__ == "__main__":
                 pass                  # no slot, unreadable slot: first probe ever
             _dg_deadline = time.monotonic() + _dg_wait
             _dg_w0 = time.monotonic()
+            # est-sy342.109 item 3 (operator ruling): the NO-RESERVE ARM. This
+            # child answers an admission and spawns nothing, so it books no
+            # titled-create slot; the dispatched runner's real child makes the
+            # one real reservation. Before this, a parked admission paid up to
+            # the whole spacing interval for a spawn that happens later in the
+            # runner as a SECOND booking — the pool was charged twice per
+            # dispatched item. Every other door law still applies verbatim.
             _dg_gate = _door_gate_wait(_GateDir(_dg_dir, _dg_name or "dispatch"),
                                        {"id": "dispatch"}, None, 0, _dg_wait,
-                                       lambda: time.monotonic() >= _dg_deadline)
+                                       lambda: time.monotonic() >= _dg_deadline,
+                                       reserve=False)
             _dg_park["waited_s"] = round(time.monotonic() - _dg_w0, 2)
             if isinstance(_dg_gate, dict):
                 _dg_park["detail"] = _dg_gate.get("error")
