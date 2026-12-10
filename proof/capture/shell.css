@@ -147,7 +147,7 @@ html, body {
 .wf-sdk-dot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; background: var(--ui-text-tertiary); }
 .wf-sdk-pill {
   display: inline-flex; align-items: center; height: 16px; padding: 0 6px;
-  border-radius: 9999px; font-size: 10px; letter-spacing: 0.06em;
+  border-radius: 9999px; font-size: 11px; letter-spacing: 0.06em;
   border: 1px solid var(--ui-stroke-secondary); color: var(--ui-text-tertiary);
 }
 .wf-sdk-section-label {

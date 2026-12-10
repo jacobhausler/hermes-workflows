@@ -33,7 +33,7 @@ band) and 1600 (full grammar), heights 900/1000.
 | panel | NodePanel drawer over the record (lanes selected) |
 | gate-answered | held gate answered 'approve' — receipt-in-place + ledger line |
 | incident | failed node + blocked downstream, dead-dashed edges |
-| budge | partial run closed at the budget cap (INERT badge) |
+| budge | partial run closed at the budget cap ('Closed at cap' badge — neutral, not bench copy) |
 | empty | empty census: pane 'No runs' + page 'Nothing to watch' |
 | skeleton | cold mount: census answers '?', 5×71px skeleton rows ('unavailable, not zero') |
 | directive | `::workflow` directive card in transcript chrome |
@@ -108,7 +108,8 @@ symptom, fixture-side twin of the href poison; see stubs/react.mjs RAW_TEXT);
 carry `updated` values OLDER than the generated demo-hold — otherwise the
 modal opens on the wrong gate.
 
-Sheets that are not one UI state (21-motion-budget, fleet-filmstrip) render their labelled CLOSEST STATIC STATE (manifest `closest: true`); anything the fixture cannot stage gets `shot: null` + the reason — never a cropped or reused stand-in.
+Sheets that are not one UI state (fleet-filmstrip) render their labelled CLOSEST STATIC STATE (manifest `closest: true`); anything the fixture
+cannot stage gets `shot: null` + the reason — never a cropped or reused stand-in. 21-motion-budget left that list in round 2 (CG-11).
 
 ## Identity lap (RC11 p1, 2026-12-10) — no frame is another frame's pixels
 
@@ -131,7 +132,11 @@ for every frame now carries `browser_product`, and a `motion_probe`
   emulation, with DOM proof recorded: `motion_probe.reduced=true` and every
   admitted class computing to `animation-name: none` — the calm render, pixels
   of its own (no other frame photographs that record).
-- **21-motion-budget is `unsupported`, with the reason in the manifest.** A budget is observable over time, not in a still; and the closest static render would be the prior lap's lookalike (a byte copy of 01). The sheet needs the live app.
+- **21-motion-budget is a real frame (CG-11).** It was `unsupported` while RC-19's mangled sheet swallowed every `@keyframes` after the first, so
+  the probe could report nothing but `none`. The shorthand now parses, and the manifest's `motion_probe` carries TWO readings per frame:
+  `anims` (what the admitted class computes live), `declared` (what the plugin's own sheet states for that class), and `keyframes` (every
+  `@keyframes` name the parser kept). A rule the parser rejected and an effect the user suppressed are different facts, and the census now
+  says which one it holding. What one still cannot show is the budget NUMBER moving over time — that receipt is round 5's timed two-frame pair.
 - **04-gate-answering is the pending tier, not a copy of 03 (CG-5 closed, round 1).** The p1 identity pass proved the collapse: `?hang=1` keeps the POST in flight forever, but `stubs/sdk.mjs`'s `useMutation` returned a hardcoded `isPending: false`, so plugin.js's `disabled: mut.isPending` and its 'Saving answer…' line could never fire at the bench. The stub now holds a per-callsite pending cell (the micro-React `useState`) and flips it around the mutation, so the flag is per surface — the clicked door goes pending, the rows behind it do not — matching the real hook. Measured at this head: `04` differs from `03` inside the modal (the pending line paints below the option grid); the non-hanging answer states (`05`/`06`/`07`) settle back to `false` before the screenshot, so their pixels are unaffected.
 - Measured at this head: the ONE hoisted animation sheet (golden bytes) emits
   its admitted CSS as one line with literal `\n` escapes, so CSS parses them as

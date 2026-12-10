@@ -80,8 +80,8 @@ export const FRAMES = [
     notes: 'CLOSEST STATIC STATE: the bench gallery is a multi-specimen sheet; rendered as the 12-node sweep whose nodes span the registered tone table on the live canvas' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', closest: true,
     notes: 'CLOSEST STATIC STATE: the ladder is a three-tier specimen; rendered as the NodePanel drawer (Complete tier) over the record' },
-  { frame: '21-motion-budget.png', state: 'fleet', ...D, theme: 'dark',
-    unsupported: 'motion instrument, not one UI state: the budget is only observable over time, and at this head the hoisted admitted animation classes resolve to animation-name none under BOTH no-preference and reduce (measured per frame via the motion_probe this driver records) — a still cannot express it and the closest static render is a pixel-copy of 01 (the prior lap\'s lookalike). Needs the live app (SHOOT.md, Not proven by this fixture).' },
+  { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', ...D, theme: 'dark',
+    notes: 'the motion instrument as a real frame (CG-11): the footer row carries the budget and the reduction state, and this shot\'s census row carries the probe\'s two readings — what the admitted classes compute live, what the sheet DECLARES, and every @keyframes name the parser kept. The budget number is observable over time, which one still cannot show: this frame proves the instrument renders and the animation resolves; round 5\'s timed two-frame pair proves the cadence.' },
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, ...D, theme: 'dark', motion: 'reduce',
     notes: 'genuine reduced-motion rendering of the RUNNING scene (demo-steer record) under prefers-reduced-motion: reduce emulation: matchMedia true, admitted classes resolve to none — the calm render, pixels of its own; motion_probe carries the proof' },
   { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark',
@@ -205,10 +205,28 @@ const PROBE = `(() => {
     const els = document.querySelectorAll('.' + c)
     if (els.length) anims[c] = getComputedStyle(els[0]).animationName
   }
+  // CG-11 (RC-19): 'none' is ambiguous — reduce suppresses an effect, and a
+  // shorthand the parser rejected never existed at all. Read the sheet the same
+  // pass the browser compiled: what each admitted class DECLARES, and which
+  // @keyframes names survived parsing. 'declared with no parsed keyframe' is
+  // the mangled-shorthand signature; 'computed none, keyframe present' is
+  // simply a reduced render.
+  const declared = {}, keyframes = []
+  for (const sh of document.styleSheets) {
+    let rules = null
+    try { rules = sh.cssRules } catch { continue }
+    for (const rule of rules || []) {
+      if (rule.type === CSSRule.KEYFRAMES_RULE) { keyframes.push(rule.name); continue }
+      if (!rule.selectorText || !rule.style) continue
+      const nm = rule.style.getPropertyValue('animation-name')
+      if (!nm) continue
+      for (const c of admitted) if (rule.selectorText.indexOf('.' + c) >= 0) declared[c] = nm
+    }
+  }
   return JSON.stringify({ pluginRootFound: !!root,
     wf_canvas: pick('--wf-canvas'), wf_recessed: pick('--wf-recessed'), wf_hairline: pick('--wf-hairline'),
     reduced: !!(globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches),
-    anims,
+    anims, declared, keyframes,
     styleSheetCount: sheets.length, sheets, pluginSheets, toasts,
     selection: { chips, accentBorders }, fleet })
 })()`
@@ -293,7 +311,7 @@ for (const f of FRAMES) {
     browser_product: ver.product,
     notes: err ? `FAILED: ${err}` : f.notes,
     frame_probe: probe && { toasts: probe.toasts, pluginSheetRules: probe.pluginSheets.map(s => s.rules) },
-    motion_probe: probe && { reduced: probe.reduced, anims: probe.anims }
+    motion_probe: probe && { reduced: probe.reduced, anims: probe.anims, declared: probe.declared, keyframes: probe.keyframes }
   })
   console.log((err ? 'FAIL ' : 'ok   ') + f.frame + (err ? `  ${err}` : ''))
 }
