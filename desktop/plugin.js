@@ -59,7 +59,20 @@ export const $selNode = atom(null)
 const box = (className, ...kids) =>
   kids.length === 1 ? jsx('div', { className, children: kids[0] }) : jsxs('div', { className, children: kids })
 
-const label = text => jsx('div', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: text })
+// The header's mode pair (REVISIONS item 2): the two facts an operator needs
+// to read the list correctly — how fresh it is, and what it is filtered to.
+// Every word is a state this pane genuinely has; 'READ ONLY / PROPOSAL' deck
+// chrome stays in the deck (02:89), and the run id never rides the chrome.
+const fleetModePair = (data, error, isFetching, filter) => {
+  const fresh = error
+    ? (data ? 'cached' : 'offline')
+    : data == null ? 'counting' : (isFetching ? 'refreshing' : 'live')
+  const scope = String(filter || 'All').toLowerCase() === 'all'
+    ? 'all runs' : `filtered ${String(filter).toLowerCase()}`
+  return `${fresh} · ${scope}`
+}
+
+const label = text => jsx('div', { className: 'wf-micro-label', children: text })
 
 function parseTime(v) {
   if (v == null) return 0
@@ -381,12 +394,33 @@ const capLabel = s => { const w = statusLabel(s); return w.charAt(0).toUpperCase
 // Cached directive 04: a refetch failure over last-good data never infers
 // present liveness — the word names the disconnect and keeps the last-known
 // status verbatim.
-const staleLabel = lastKnown => `Disconnected · last known ${capLabel(lastKnown)}`
-// The run-scoped public state word: activity-qualified running, the table's
-// Finished, every other raw status its exact word.
+// REVISIONS item 19: the transport failure is not the engine's stale verdict,
+// and the bare 'stale:' word conflated them. The label names the disconnect,
+// keeps the last-known status verbatim, and uses the same class word a stale
+// ending carries on a run row.
+const staleLabel = lastKnown => `Runner stale · last known ${capLabel(lastKnown)}`
+// REVISIONS item 19 (RC-06): a terminal run's word is the CLASS of its ending,
+// never the bare glyph and never the raw enum — '! Budget exhausted', '! Runner
+// stale', '! Failed — {error_class}', 'Cancelled', 'Stopped'. The class wins
+// over the raw status because the status alone hides why the run ended.
+const VERDICT_CLASS = {
+  partial: 'Budget exhausted', stale: 'Runner stale', cancelled: 'Cancelled',
+  stopped: 'Stopped', interrupted: 'Interrupted', failed: 'Failed'
+}
+const verdictWord = run => {
+  const cls = VERDICT_CLASS[run?.status]
+  if (!cls) return null
+  if (cls === 'Failed') {
+    const klass = run?.error_class || run?.runner_exit?.reason
+    if (klass && klass !== UNKNOWN) return `Failed — ${klass}`
+  }
+  return cls
+}
+// The run-scoped public state word: activity-qualified running, the class of a
+// terminal ending, the table's Finished, every other raw status its exact word.
 const runStatusLabel = (run, stale = false) => stale ? staleLabel(run?.status)
   : run?.status === 'running' ? activityLabel(idleS(run?.metrics))
-  : statusLabel(run?.status)
+  : verdictWord(run) || statusLabel(run?.status)
 const countCell = (n, fallback) => Number.isSafeInteger(n) && n >= 0 ? String(n) : fallback
 const exactCount = n => countCell(n, '—')
 function tokenMag(n) {
@@ -453,7 +487,12 @@ export const WF_STATE_TOKENS = Object.freeze({
   '--wf-neutral': '#83878b',
   // Item 21/S5 radius law: ONE control-corner constant (measured ≈6), for
   // chips, fields, the open square and the retry pill; surfaces keep 8.
-  '--wf-radius-control': '6px',
+  // Item 18: ONE radius system, three tiers. The control tier is the 6px the
+  // frames measure on an open square (delta 25-2/26-2), the card tier is the
+  // 10px panel/modal corner, the chip tier is the pill. Previously only the
+  // control tier existed, so --wf-radius-card resolved against nothing and the
+  // chip radii were nine separate literals.
+  '--wf-radius-control': '6px', '--wf-radius-card': '10px', '--wf-radius-pill': '9999px',
   '--wf-card-lift': '#0e0f12',
   '--wf-verdict-lift': '#181b25',
   '--wf-verdict-lift-border': '#242b3c',
@@ -472,9 +511,14 @@ export const WF_STATE_TOKENS = Object.freeze({
   '--wf-scrim': 'rgba(13,16,20,.75)',
   '--wf-number-type': '11px/1.35',
   '--wf-micro-label': '11px',
+  '--wf-page-title': '22px',
+  '--wf-body-text': '13px',
+  '--wf-card-title': '15px',
   '--wf-micro-track': '0.08em',
   '--wf-handle-style': 'normal',
-  '--wf-gate-question-size': '1rem',
+  // Item 24's four-size law: the door question is the card tier, not a fifth
+  // size — it chains to the registered token so the modal and the row agree.
+  '--wf-gate-question-size': 'var(--wf-card-title)',
   '--wf-route-tint-count': '6',
   '--wf-touch': '44px',
   // Parity lap (RC11 deltas, frames 01/16/19/22/23): the generation's accent
@@ -492,6 +536,9 @@ export const WF_STATE_TOKENS = Object.freeze({
   '--wf-status-held': '#ebbd76',
   '--wf-status-failed': '#d7677a',
   '--wf-status-neutral': '#83878b',
+  // RC-27 (item 24): the numeral system is a token, so a span that carries a
+  // count takes the token instead of the longhand.
+  '--wf-numerals': 'tabular-nums',
   // Re-roll cause 3: same-group row dividers target #252f46 (frames 23/24/25) —
   // the row rule reads the registered strong hairline, one tier, not a literal.
   '--wf-row-rule': 'var(--wf-hairline-strong)',
@@ -532,9 +579,14 @@ export const WF_STATE_TOKENS_LIGHT = Object.freeze({
   '--wf-status-failed': '#b12c35',
   '--wf-status-finished': '#276c50',
   '--wf-status-neutral': '#6e7781',
+  '--wf-numerals': 'tabular-nums',
   '--wf-row-rule': '#e5eaf7',
   '--wf-band-rule': '#c8d1ed',
-  '--wf-chip-border': '#d7ddef'
+  '--wf-chip-border': '#d7ddef',
+  // The size and radius tiers do not flip between contexts, but the light map
+  // carries an entry for every token so the identity guard can demand parity.
+  '--wf-page-title': '22px', '--wf-body-text': '13px', '--wf-card-title': '15px',
+  '--wf-radius-control': '6px', '--wf-radius-card': '10px', '--wf-radius-pill': '9999px'
 })
 // JS-side mirrors of the registered rows — one source, so a deck reading the
 // CSS var and the renderer can never disagree.
@@ -723,7 +775,7 @@ function ItemDetail({ row, compact, runId, nodeId }) {
   const pre = (name, text, tone) => text
     ? box('', label(name), jsx('pre', {
         style: { maxHeight: compact ? 160 : '35vh', color: tone || 'var(--ui-text-secondary)' },
-        className: 'overflow-auto whitespace-pre-wrap break-words rounded border border-(--ui-stroke-secondary) p-2 text-[0.6875rem]',
+        className: 'overflow-auto whitespace-pre-wrap break-words rounded border border-(--ui-stroke-secondary) p-2 wf-micro',
         children: text
       }))
     : null
@@ -732,21 +784,21 @@ function ItemDetail({ row, compact, runId, nodeId }) {
   const lastDesc = row.status === 'running' ? m?.last_desc : null
   return box(
     'flex flex-col gap-2',
-    box('flex items-center gap-2 text-xs',
+    box('flex items-center gap-2 wf-micro',
       jsx(Dot, { status: row.status, act: m ? { ...activityOf(m), id: `item:${runId || 'x'}:${nodeId || 'x'}:${row.index}` } : null }),
       jsx('span', { className: 'font-medium', children: `item ${row.index}` }),
       jsx('span', { className: 'text-(--ui-text-tertiary)', children: row.label }),
       jsx(Badge, { variant: 'outline', children: row.status }),
       row.ms ? jsx('span', { className: 'text-(--ui-text-tertiary)', children: fmtDur(row.ms) }) : null,
       m ? jsx(Vitals, { m, live: row.status === 'running', cost: true, mid: `${runId || 'x'}:${nodeId || 'x'}.${row.index}` }) : null),
-    lastDesc ? box('text-[0.6875rem] text-(--ui-text-tertiary)', `last: ${lastDesc}`) : null,
+    lastDesc ? box('wf-micro text-(--ui-text-tertiary)', `last: ${lastDesc}`) : null,
     pre('goal', row.goal),
     // A cancelled child is not a failure — its reason line rides the
     // neutral secondary colour, never the failed red.
     pre('error', row.error, row.status === 'cancelled' ? undefined : EDGE_TONE.failed),
     pre('output', fmtOutput(row.output)),
-    row.status === 'running' ? box('text-xs text-(--ui-text-tertiary)', 'child running…') : null,
-    row.status === 'pending' ? box('text-xs text-(--ui-text-tertiary)', 'not started.') : null
+    row.status === 'running' ? box('wf-micro text-(--ui-text-tertiary)', 'child running…') : null,
+    row.status === 'pending' ? box('wf-micro text-(--ui-text-tertiary)', 'not started.') : null
   )
 }
 
@@ -773,7 +825,7 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
           // RC11 chip family (10-fanstrip): r~6 rects on the pressed-fill
           // tier — the r999 stadium and the superseded --ui-bg-secondary
           // active fill are deleted (active state is the measured #171c24).
-          border: `1px solid ${on ? 'var(--wf-accent)' : tone}`, borderRadius: 6,
+          border: `1px solid ${on ? 'var(--wf-accent)' : tone}`, borderRadius: 'var(--wf-radius-control)',
           background: on ? 'var(--wf-elevated)' : 'transparent',
           color: r.status === 'pending' || r.status === 'skipped' || r.status === 'stopped' || r.status === 'cancelled' ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)',
           textDecoration: r.status === 'skipped' ? 'line-through' : 'none'
@@ -965,7 +1017,7 @@ export function Dot({ status, act }) {
 
 function DirectiveCard({ id }) {
   if (!ID_OK.test(id)) {
-    return jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: 'workflow' })
+    return jsx('span', { className: 'wf-micro text-(--ui-text-tertiary)', children: 'workflow' })
   }
   // Re-roll cause 14: the token sheet mounts on the transcript surface too —
   // the in-chat card rendered with the whole --wf-* ramp inert because the
@@ -1085,7 +1137,7 @@ function DirectiveBody({ id }) {
   useTick(!!data && data.status === 'running')
   const frame = {
     display: 'inline-flex', flexDirection: 'column', gap: 6, maxWidth: '100%',
-    border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8, padding: '8px 10px',
+    border: '1px solid var(--ui-stroke-secondary)', borderRadius: 'var(--wf-radius-control)', padding: '8px 10px',
     background: 'var(--ui-bg-secondary, transparent)', verticalAlign: 'top'
   }
   // data WINS over error. A refetch failure with a cached success keeps
@@ -1101,7 +1153,7 @@ function DirectiveBody({ id }) {
         children: `${isFetching ? 'workflow…' : `workflow (${id})`}`
       })
     }
-    return jsx('span', { style: frame, className: 'text-xs text-(--ui-text-tertiary)', children: 'workflow…' })
+    return jsx('span', { style: frame, className: 'wf-micro text-(--ui-text-tertiary)', children: 'workflow…' })
   }
   const openRun = e => { if (e) e.stopPropagation(); $selRun.set(data.id); host.navigate('/workflows') }
   // Cached directive 04: data still wins over a refetch failure, but the pill
@@ -1121,17 +1173,17 @@ function DirectiveBody({ id }) {
       style: { ...frame, flexDirection: 'row', alignItems: 'center', gap: 6 },
       children: [
         jsx(Dot, { status: data.status, act }),
-        jsx('span', { className: 'text-xs text-(--ui-text-secondary)', children: pill.collapsedLine }),
+        jsx('span', { className: 'wf-micro text-(--ui-text-secondary)', children: pill.collapsedLine }),
         jsx('button', {
           type: 'button', 'aria-expanded': false, 'aria-controls': bodyId,
           // Hover is where the demoted template rides on the compact pill.
           title: pill.template ? `template ${pill.template} — Expand` : 'Expand',
           'aria-label': 'Expand workflow card',
           style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0 },
-          className: 'text-xs text-(--ui-text-tertiary)',
+          className: 'wf-micro text-(--ui-text-tertiary)',
           onClick: () => setOpen(true), children: FOLD_GLYPH.closed
         }),
-        jsx('button', { type: 'button', title: 'Open in Workflows', className: 'text-xs text-(--ui-text-tertiary)',
+        jsx('button', { type: 'button', title: 'Open in Workflows', className: 'wf-micro text-(--ui-text-tertiary)',
           style: { cursor: 'pointer' }, onClick: openRun, children: '↗' })
       ]
     })
@@ -1152,7 +1204,7 @@ function DirectiveBody({ id }) {
         style: { display: 'flex', flexDirection: 'column', gap: 2, maxWidth: '100%' },
         children: [
           jsxs('span', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 8px' },
-            className: 'text-xs text-(--ui-text-secondary)',
+            className: 'wf-micro text-(--ui-text-secondary)',
             children: [jsx(Dot, { status: data.status, act }), ...headerRows[0].map((text, i) => jsx('span', {
               className: i === 0 ? 'font-medium' : 'text-(--ui-text-tertiary)', children: text
             }, i)),
@@ -1163,7 +1215,7 @@ function DirectiveBody({ id }) {
               style: { background: 'none', border: 'none', marginLeft: 'auto', cursor: 'pointer', opacity: 0.8 }, onClick: () => setOpen(false), children: FOLD_GLYPH.open }),
             jsx('button', { type: 'button', title: 'Open in Workflows', 'aria-label': 'Open in Workflows',
               style: { background: 'none', border: 'none', cursor: 'pointer', opacity: 0.8 }, onClick: openRun, children: '↗' })] }),
-          headerRows[1].length ? jsx('span', { style: { display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 11, fontVariantNumeric: 'tabular-nums' },
+          headerRows[1].length ? jsx('span', { style: { display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 'var(--wf-micro-label)', fontVariantNumeric: 'tabular-nums' },
             className: 'text-(--ui-text-tertiary)',
             children: headerRows[1].map((text, i) => jsx('span', { children: text }, i)) }) : null
         ]
@@ -1197,7 +1249,7 @@ function FanStrip({ runId, def, rows, picked }) {
     style: { display: 'flex', flexDirection: 'column', gap: 6, cursor: 'default', borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 6, width: '100%', minWidth: 0 },
     children: [
       jsxs('span', {
-        className: 'flex items-center gap-2 text-[0.6875rem] text-(--ui-text-tertiary)',
+        className: 'flex items-center gap-2 wf-micro text-(--ui-text-tertiary)',
         children: [
           jsx('span', { className: 'font-medium text-(--ui-text-secondary)', children: def.id }),
           jsx('span', { children: 'fanout aggregate' }),
@@ -1209,7 +1261,7 @@ function FanStrip({ runId, def, rows, picked }) {
         ]
       }),
       known ? jsxs('span', {
-        className: 'flex items-center gap-2 text-[0.6875rem]',
+        className: 'flex items-center gap-2 wf-micro',
         style: { color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
         children: [
           // Threshold tick law (DESIGN): discrete fill at results/total, a
@@ -1217,9 +1269,9 @@ function FanStrip({ runId, def, rows, picked }) {
           // values exist between polls — the fill IS the integer count.
           jsx('span', {
             'aria-hidden': true,
-            style: { position: 'relative', display: 'inline-block', width: 120, height: 4, background: 'var(--ui-stroke-secondary)', borderRadius: 2 },
+            style: { position: 'relative', display: 'inline-block', width: 120, height: 4, background: 'var(--ui-stroke-secondary)', borderRadius: 'var(--wf-radius-pill)' },
             children: jsxs(Fragment, { children: [
-              jsx('span', { style: { position: 'absolute', left: 0, top: 0, bottom: 0, width: `${(100 * t.results) / t.total}%`, background: 'var(--ui-accent)', borderRadius: 2 } }, 'fill'),
+              jsx('span', { style: { position: 'absolute', left: 0, top: 0, bottom: 0, width: `${(100 * t.results) / t.total}%`, background: 'var(--ui-accent)', borderRadius: 'var(--wf-radius-pill)' } }, 'fill'),
               jsx('span', {
                 title: `threshold ${t.threshold}/${t.total}`,
                 style: { position: 'absolute', left: `${(100 * t.threshold) / t.total}%`, top: -1, bottom: -1, width: 2, background: 'currentColor' }
@@ -1298,8 +1350,8 @@ export function MiniGraph({ detail }) {
       } : undefined,
       style: {
         position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 5,
-        height: MINI.pillH, padding: '0 8px', fontSize: 11, lineHeight: 1, whiteSpace: 'nowrap',
-        border: '1px solid', borderColor: isOpen ? (NODE_TONE.running || NODE_TONE.pending).color : tone, borderRadius: 8,
+        height: MINI.pillH, padding: '0 8px', fontSize: 'var(--wf-micro-label)', lineHeight: 1, whiteSpace: 'nowrap',
+        border: '1px solid', borderColor: isOpen ? (NODE_TONE.running || NODE_TONE.pending).color : tone, borderRadius: 'var(--wf-radius-control)',
         // RC11: solid pills — pending is a calm full-ink state, not a 0.7
         // ghost (the ⋯ glyph and word carry it); only skipped stays dimmed.
         background: st === 'pending' || st === 'skipped' ? 'transparent' : 'var(--ui-bg-secondary, transparent)',
@@ -1312,10 +1364,10 @@ export function MiniGraph({ detail }) {
         jsx(Dot, { status: st, act: nmetrics ? { ...activityOf(nmetrics), id: `mini:${detail.id}:${def.id}` } : null }),
         jsx('span', { children: def.id }),
         st === 'running' && apiCalls != null
-          ? jsx('span', { title: 'api calls', style: { fontSize: 11, color: EDGE_TONE.running }, children: `${apiCalls}⚡` })
+          ? jsx('span', { title: 'api calls', style: { fontSize: 'var(--wf-micro-label)', color: EDGE_TONE.running }, children: `${apiCalls}⚡` })
           : null,
-        def.tier ? jsx('span', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)' }, children: def.tier }) : null,
-        fo ? jsx('span', { style: { fontSize: 11 }, children: `${isOpen ? '▾' : '×'}${items ?? '?'}` }) : null
+        def.tier ? jsx('span', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' }, children: def.tier }) : null,
+        fo ? jsx('span', { style: { fontSize: 'var(--wf-micro-label)' }, children: `${isOpen ? '▾' : '×'}${items ?? '?'}` }) : null
       ]
     })
     if (!fo) return label
@@ -1617,7 +1669,7 @@ const pillProgress = r =>
  *  beside it; the ring is decoration over the exact x/y text, never instead. */
 function ProgressRing({ done, total, size = 14, color }) {
   if (!(Number.isSafeInteger(total) && total > 0 && Number.isSafeInteger(done) && done >= 0))
-    return box('text-[0.6875rem] text-(--ui-text-tertiary)', 'unavailable')
+    return box('wf-micro text-(--ui-text-tertiary)', 'unavailable')
   const r = (size - 2) / 2
   const C = 2 * Math.PI * r
   const frac = Math.min(1, done / total)
@@ -1699,7 +1751,7 @@ export function Pill({ run, sid, open, onToggle }) {
       : `${displayTitle(run)} — node strip above the rail`,
     style: {
       display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 280,
-      fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 8,
+      fontSize: 'var(--wf-micro-label)', padding: '2px 8px', borderRadius: 'var(--wf-radius-control)',
       // RC11: an OPEN pill is a pressed surface, not an inset shadow ring.
       // Parity (14-empty: "rail rides the host sidebar surface instead of the
       // recess token"): the closed rail interior is the measured recess #020408.
@@ -1722,7 +1774,7 @@ export function Pill({ run, sid, open, onToggle }) {
             jsx('span', { style: { opacity: 0.75 }, children: statusLabel(run.status) })
           ] }),
           jsx('span', {
-            style: { display: 'inline-flex', gap: 6, fontSize: 11, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-tertiary)' },
+            style: { display: 'inline-flex', gap: 6, fontSize: 'var(--wf-micro-label)', lineHeight: 1.2, fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-tertiary)' },
             children: pillCensusBits(run).map((text, i) => jsx('span', { children: text }, i))
           })
         ]
@@ -1735,7 +1787,7 @@ export function Pill({ run, sid, open, onToggle }) {
         'aria-controls': `wf-rail-panel-${sid}-${run.id}`,
         'aria-label': open ? 'Collapse the node strip' : 'Expand the node strip',
         title: 'Toggle the mini node strip',
-        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' },
+        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' },
         onClick: e => { e?.stopPropagation?.(); onToggle?.() },
         children: FOLD_GLYPH[open ? 'open' : 'closed']
       }, 'disclose'),
@@ -1765,7 +1817,7 @@ export function PillRail({ runs, sid, railOpen, onPill, expanded, onToggleExpand
       expanded
         ? jsx('button', {
             type: 'button', 'aria-expanded': true,
-            style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' },
+            style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' },
             onClick: () => onToggleExpanded?.(),
             children: `${FOLD_GLYPH.open} fewer`
           }, 'overflow')
@@ -1773,7 +1825,7 @@ export function PillRail({ runs, sid, railOpen, onPill, expanded, onToggleExpand
           ? jsx('button', {
               type: 'button', 'aria-expanded': false,
               title: 'Open the full index in place',
-              style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: '0.6875rem' },
+              style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: 'var(--wf-micro-label)' },
               onClick: () => onToggleExpanded?.(),
               // RC11 (F3): the census never hides — the count rides the
               // 'more' word; the affordance is a chip, not a hidden list.
@@ -1795,7 +1847,7 @@ function RailPanel({ runId, sid }) {
     style: {
       maxWidth: '100%', maxHeight: 160, overflowY: 'auto',
       // RC11: expansion panels are recessed wells under one hairline.
-      border: '1px solid var(--wf-hairline)', borderRadius: 8,
+      border: '1px solid var(--wf-hairline)', borderRadius: 'var(--wf-radius-control)',
       background: 'var(--wf-recessed)',
       padding: '4px 6px'
     },
@@ -1898,7 +1950,7 @@ export function RunTrayRow({ runs, count, expanded, onExpand, panelId }) {
     },
     style: {
       display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer',
-      fontSize: '0.6875rem', lineHeight: '1.2', padding: '3px 8px', borderRadius: 8,
+      fontSize: 'var(--wf-micro-label)', lineHeight: '1.2', padding: '3px 8px', borderRadius: 'var(--wf-radius-control)',
       minHeight: 'var(--wf-touch)',
       // RC11 (F3): the collapsed row is the 44px touch band; the hairline
       // rides the token (still 1px solid, still a CSS var — theme-safe).
@@ -1944,8 +1996,8 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
   // component element 'rrc-<id>').
   return jsxs('div', {
     style: {
-      display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.6875rem',
-      padding: '3px 8px', cursor: 'pointer', borderRadius: 6,
+      display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--wf-micro-label)',
+      padding: '3px 8px', cursor: 'pointer', borderRadius: 'var(--wf-radius-pill)',
       minHeight: 'var(--wf-touch)',
       // RC11: expanded rows join the 44px touch band; the tone border stays.
       border: `1px solid ${tone.borderColor}`
@@ -1970,7 +2022,7 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
           ] }),
           jsxs('span', {
             // Line 2: the census baseline (10-11px secondary, tabular).
-            style: { display: 'inline-flex', gap: 6, fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+            style: { display: 'inline-flex', gap: 6, fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
             children: [
               jsx('span', { children: pillProgress(r) }, 'xy'),
               current ? jsx('span', { children: `→ ${current}` }, 'current') : null,
@@ -1992,13 +2044,13 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
         type: 'button', 'aria-expanded': !!open,
         'aria-label': `${open ? 'Collapse' : 'Expand'} the node strip for ${displayTitle(r)}`,
         'aria-controls': `wf-tray-panel-${r.id}`,
-        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: '0.6875rem' },
+        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: 'var(--wf-micro-label)' },
         onClick: e => { e?.stopPropagation?.(); onToggleRow?.(r.id) },
         children: FOLD_GLYPH[open ? 'open' : 'closed']
       }, 'fold'),
       jsx('button', {
         type: 'button', title: 'Open in the Workflows pane',
-        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: '0.6875rem' },
+        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: 'var(--wf-micro-label)' },
         onClick: e => { e?.stopPropagation?.(); onOpenPane?.(r.id) },
         children: 'open ↗'
       }, 'open')
@@ -2017,7 +2069,7 @@ function TrayPanel({ runId }) {
     style: {
       maxWidth: '100%', maxHeight: 160, overflowY: 'auto',
       // RC11: expansion panels are recessed wells under one hairline.
-      border: '1px solid var(--wf-hairline)', borderRadius: 8,
+      border: '1px solid var(--wf-hairline)', borderRadius: 'var(--wf-radius-control)',
       background: 'var(--wf-recessed)',
       padding: '4px 6px'
     },
@@ -2065,7 +2117,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
   ]
   const bucket = (title, list) => [
     title ? jsx('span', {
-      style: { fontSize: 11, letterSpacing: 'var(--wf-micro-track)', color: 'var(--ui-text-tertiary)', padding: '2px 8px 0' },
+      style: { fontSize: 'var(--wf-micro-label)', letterSpacing: 'var(--wf-micro-track)', color: 'var(--ui-text-tertiary)', padding: '2px 8px 0' },
       children: `${title} · ${list.length}`
     }, `bucket-${title}`) : null,
     ...list.flatMap(rowNode)
@@ -2094,7 +2146,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
                       jsx('button', {
                         type: 'button', 'aria-expanded': !!fold.open, 'aria-controls': foldId,
                         className: folding ? 'wf-collection-fold' : undefined,
-                        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '2px 8px', fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)', textAlign: 'left' },
+                        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '2px 8px', fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', textAlign: 'left' },
                         onClick: () => $trayFold.set(!trayOpen?.foldOpen),
                         children: fold.label
                       }, 'fold-toggle'),
@@ -2352,11 +2404,11 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
   // (the toast's action row, the receipt's jump control) — one system, two
   // tiers, no per-site geometry forks.
   const control44 = {
-    cursor: 'pointer', height: 'var(--wf-touch)', borderRadius: 8, padding: '0 12px',
-    fontSize: 13, fontFamily: 'inherit', color: 'var(--ui-text-primary, #dbe0e5)', width: '100%',
+    cursor: 'pointer', height: 'var(--wf-touch)', borderRadius: 'var(--wf-radius-control)', padding: '0 12px',
+    fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', color: 'var(--ui-text-primary, #dbe0e5)', width: '100%',
     textAlign: modal ? 'center' : 'left'
   }
-  const btnPrimary = { ...control44, background: 'color-mix(in srgb, #fff 5%, transparent)',
+  const btnPrimary = { ...control44, background: 'color-mix(in srgb, var(--wf-ink) 6%, transparent)',
     border: '1px solid color-mix(in srgb, var(--wf-accent) 16%, transparent)' }
   const btnGhost = { ...control44, background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)' }
   // In the modal the dialog chrome already carries the question heading and
@@ -2369,7 +2421,7 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
       className: 'leading-snug text-(--ui-text-secondary)',
       style: { fontSize: 'var(--wf-gate-question-size)', maxWidth: '46ch' }, children: gate.question }) : null,
     // The ledger line names the hold in ledger grammar (never a toast).
-    box('text-[0.6875rem] text-(--ui-text-tertiary)',
+    box('wf-micro text-(--ui-text-tertiary)',
       `${HELD_GLYPH} Held · requester: ${gateRequester(gate, owner)} · ${runId} / ${gate.id}`)
   ]
   if (saved !== undefined) {
@@ -2384,7 +2436,7 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
         ref: receiptRef, tabIndex: -1, 'data-gate-receipt': gate.id || '',
         className: 'wf-fleet-receipt wf-fleet-ask',
         children: [
-          box('wf-fleet-pill text-[0.8125rem] text-(--ui-success, var(--ui-text-secondary))',
+          box('wf-fleet-pill wf-body text-(--ui-success, var(--ui-text-secondary))',
             `✓ Answered · ${saved} · ` +
             (savedSrc && savedSrc.at ? ago(savedSrc.at) : 'time not recorded')),
           jsx('button', {
@@ -2400,19 +2452,19 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
       // RC11 (surface: gate): the receipt keeps a receipt border — a 40%
       // gold-tint against the canvas, corner-rounded, never a status red.
       style: { gap: 4, padding: '6px 8px 8px', outline: 'none',
-        borderLeft: '1px solid color-mix(in srgb, #ebbd76 40%, var(--ui-bg-primary, #0d1014))',
+        borderLeft: '1px solid color-mix(in srgb, var(--wf-status-held) 40%, var(--wf-canvas))',
         borderTopLeftRadius: 8, borderBottomLeftRadius: 8 },
       children: [
         ...head,
-        box('text-[0.6875rem] text-(--ui-success, var(--ui-text-secondary))', 'Answer saved · nothing will be sent on this path.'),
-        box('text-[0.6875rem] font-mono text-(--ui-text-secondary)', String(saved)),
+        box('wf-micro text-(--ui-success, var(--ui-text-secondary))', 'Answer saved · nothing will be sent on this path.'),
+        box('wf-micro font-mono text-(--ui-text-secondary)', String(saved)),
         // who/WHAT/WHEN: the recorded answer time is rendered (review-2 Q1) —
         // the durable server `at` once the read model carries it, and an
         // honest unknown when a record has no timestamp, never a silent drop.
-        box('text-[0.6875rem] tabular-nums text-(--ui-text-tertiary)',
+        box('wf-micro tabular-nums text-(--ui-text-tertiary)',
           `Answered · ${savedSrc && savedSrc.at ? String(savedSrc.at) : 'time not recorded'}`),
-        dwell ? box('text-[0.6875rem] tabular-nums text-(--ui-text-tertiary)', `held ${dwell}`) : null,
-        box('text-[0.6875rem] text-(--ui-text-tertiary)',
+        dwell ? box('wf-micro tabular-nums text-(--ui-text-tertiary)', `held ${dwell}`) : null,
+        box('wf-micro text-(--ui-text-tertiary)',
           'Nothing restarted. The UI answer path records only — verified against the tested isolated runner; a live scheduler may consume the answer when it next checks.'),
         jsx('button', {
           type: 'button', onClick: gateViewAction(runId, gate.id).onClick,
@@ -2465,11 +2517,11 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
             : { display: 'flex', flexDirection: 'column', gap: 4 },
         children: opts
       }, 'gate-opts'),
-      mut.isPending ? box('text-[0.6875rem] text-(--ui-text-tertiary)', 'Saving answer…') : null,
-      failed ? box('text-[0.6875rem] text-(--ui-danger, var(--ui-text-secondary))', `Gate answer failed · ${failed}`) : null,
+      mut.isPending ? box('wf-micro text-(--ui-text-tertiary)', 'Saving answer…') : null,
+      failed ? box('wf-micro text-(--ui-danger, var(--ui-text-secondary))', `Gate answer failed · ${failed}`) : null,
       // Fail-closed on an options-less hold: the reason shows, no buttons are
       // invented, and the hold never renders as a silent nothing.
-      opts.length ? null : box('text-[0.6875rem] text-(--ui-text-tertiary)', 'No answer options recorded.')
+      opts.length ? null : box('wf-micro text-(--ui-text-tertiary)', 'No answer options recorded.')
     ]
   })
 }
@@ -2491,14 +2543,14 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
  *  literal, one border recipe. */
 function HeldToast({ run, onDismiss, onView }) {
   const gate = run.held_gate || {}
-  const btn = { cursor: 'pointer', height: 'var(--wf-touch)', borderRadius: 8, padding: '0 12px',
-    fontSize: 13, fontFamily: 'inherit', color: 'var(--ui-text-primary, #dbe0e5)',
+  const btn = { cursor: 'pointer', height: 'var(--wf-touch)', borderRadius: 'var(--wf-radius-control)', padding: '0 12px',
+    fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', color: 'var(--ui-text-primary, #dbe0e5)',
     background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)' }
   return jsxs('div', {
     role: 'status', 'data-wf-toast': 'held',
     style: {
       position: 'fixed', right: 28, bottom: 28, zIndex: 55, width: 440, maxWidth: 'calc(100vw - 56px)',
-      boxSizing: 'border-box', minHeight: 165, borderRadius: 10, padding: 19,
+      boxSizing: 'border-box', minHeight: 165, borderRadius: 'var(--wf-radius-card)', padding: 19,
       background: 'var(--wf-recessed)',
       // Re-roll cause 15: the attention border rides --ui-warning at the
       // measured strength (45% over recessed ≈ #6b573a; the frames measure
@@ -2510,11 +2562,11 @@ function HeldToast({ run, onDismiss, onView }) {
       // MF-A: the heading attributes the SEED requester; the ◇ stays
       // copy-neutral inside the bordered surface (the border carries the
       // status, the copy carries the meaning).
-      jsx('div', { style: { fontSize: 13, fontWeight: 600, color: 'var(--ui-text-primary, #dbe0e5)' },
+      jsx('div', { style: { fontSize: 'var(--wf-body-text)', fontWeight: 600, color: 'var(--ui-text-primary, #dbe0e5)' },
         children: `${HELD_GLYPH} Held · ${gateRequester(gate, run.owner)}` }, 'tt-head'),
-      jsx('div', { style: { fontSize: 13, fontWeight: 600, color: 'var(--ui-text-primary, #dbe0e5)',
+      jsx('div', { style: { fontSize: 'var(--wf-body-text)', fontWeight: 600, color: 'var(--ui-text-primary, #dbe0e5)',
         whiteSpace: 'normal' }, children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'tt-question'),
-      jsx('div', { style: { fontSize: 11, color: 'var(--ui-text-secondary)', fontVariantNumeric: 'tabular-nums' },
+      jsx('div', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-secondary)', fontVariantNumeric: 'tabular-nums' },
         children: `Live hold · ${run.id} / ${gate.id || 'gate'} · durable copy lives in the fleet ledger — Dismiss suppresses, never erases` }, 'tt-note'),
       jsxs('div', { style: { display: 'flex', gap: 8, marginTop: 'auto' }, children: [
         jsx('button', { type: 'button', style: btn, onClick: onView, children: 'View exact gate' }, 'tt-view'),
@@ -2542,7 +2594,7 @@ function GateModal({ run, onClose }) {
       alignItems: 'center', justifyContent: 'center', background: 'var(--wf-scrim)' },
     children: jsxs('div', {
       style: { width: 640, maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box',
-        background: 'var(--wf-recessed)', borderRadius: 10, padding: 25,
+        background: 'var(--wf-recessed)', borderRadius: 'var(--wf-radius-card)', padding: 25,
         // Re-roll cause 15: same border law as the toast (one recipe, --ui-warning
         // routed, measured strength).
         border: '1px solid color-mix(in srgb, var(--ui-warning, var(--wf-status-held)) 75%, var(--wf-recessed))',
@@ -2550,21 +2602,21 @@ function GateModal({ run, onClose }) {
       children: [
         jsxs('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }, children: [
           jsx('span', {
-            style: { fontSize: 10, fontWeight: 600, letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase',
-              color: 'var(--ui-text-secondary)', padding: '4px 8px', borderRadius: 6,
+            style: { fontSize: 'var(--wf-micro-label)', fontWeight: 600, letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase',
+              color: 'var(--ui-text-secondary)', padding: '4px 8px', borderRadius: 'var(--wf-radius-pill)',
               background: 'color-mix(in srgb, var(--wf-accent) 4%, transparent)',
               border: '1px solid color-mix(in srgb, var(--wf-accent) 20%, transparent)' },
             children: `${HELD_GLYPH} gate held` }, 'gm-badge'),
           jsx('button', {
             type: 'button', 'aria-label': 'Close', onClick: onClose,
-            style: { width: 40, height: 40, flexShrink: 0, borderRadius: 8, cursor: 'pointer',
-              background: 'color-mix(in srgb, #fff 5%, transparent)',
-              border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-tertiary)', fontSize: 16 },
+            style: { width: 'var(--wf-touch)', height: 'var(--wf-touch)', flexShrink: 0, borderRadius: 'var(--wf-radius-control)', cursor: 'pointer',
+              background: 'color-mix(in srgb, var(--wf-ink) 6%, transparent)',
+              border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-tertiary)', fontSize: 'var(--wf-card-title)' },
             children: '×' }, 'gm-close')
         ] }),
-        jsx('div', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+        jsx('div', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'var(--wf-numerals)' },
           children: `run ${run.id} · gate ${gate.id || 'unknown'} · requester ${gateRequester(gate, run.owner)}` }, 'gm-line'),
-        jsx('div', { style: { fontSize: 22, fontWeight: 700, lineHeight: 1.25, color: 'var(--ui-text-primary, #dbe0e5)' },
+        jsx('div', { style: { fontSize: 'var(--wf-page-title)', fontWeight: 700, lineHeight: 1.25, color: 'var(--ui-text-primary, #dbe0e5)' },
           children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'gm-question'),
         jsx(GateActions, {
           runId: run.id, owner: run.owner, answered: run.answered_gates || null, events: null, modal: true,
@@ -2620,7 +2672,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
         // the ⋯ glyph and the word carry the absence. Running moves through
         // the ADMITTED glyph pulse only: no glow, no hover lift.
         width: CARD_W,
-        borderRadius: 8,
+        borderRadius: 'var(--wf-radius-card)',
         background: selected ? 'var(--wf-selected)'
           : status === 'done' || status === 'failed' || status === 'partial'
             ? 'var(--wf-verdict-lift)'
@@ -2664,13 +2716,19 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                   style: { color: tone.color, fontWeight: 600, flexShrink: 0 },
                   children: CARD_GLYPH[String(status || 'pending').toLowerCase()] || '⋯'
                 }),
-                box('min-w-0 flex-1 truncate text-xs font-medium', def.id)
+                box('min-w-0 flex-1 truncate wf-micro font-medium', def.id)
               ),
-              box(
-                'mt-1 flex items-center gap-1.5 text-[0.6875rem] text-(--ui-text-tertiary)',
+                box(
+                'mt-1 flex items-center gap-1.5 wf-micro text-(--ui-text-tertiary)',
                 // The word alone: the leading cluster already carries the mark
                 // (S2), and a second ◇ on the same card is the same fact twice.
-                jsx('span', { children: statusLabel(status) }),
+                // Item 19: after that glyph the word is lowercase and tinted per
+                // the tone table, so the state reads by colour the way the glyph
+                // does (failed/held/done/running all carry registered inks).
+                // Inlined on statusLabel rather than through a helper: the
+                // UI-imports guard evaluates this component against a slice of
+                // the file, and a top-level helper sits outside that slice.
+                jsx('span', { style: { color: tone.color }, children: String(statusLabel(status)).toLowerCase() }),
                 fc ? jsx('span', { children: fanSummary(fc) }) : null,
                 // The card's elapsed is the NODE clock
                 // (record ms — the child wall this node billed), a different
@@ -2842,16 +2900,33 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // fact span reads #a4b1c4 (light #536174) — not the host's near-white
   // secondary. The mapping is one-way (utility → token): the surface tokens
   // are literals, so no cycle resolves to guaranteed-invalid.
+  // The STROKE utilities join the same one-way map: the tone table's pending
+  // wire and every `border-(--ui-stroke-secondary)` surface (record strip,
+  // node-card pre blocks) read the registered hairline, so a themed host
+  // cannot paint a fourth line colour and the light context can never keep a
+  // dark hairline (delta 02-3).
   `.wf-rc11-root { --ui-text-primary: var(--wf-ink); --ui-text-secondary: var(--wf-muted);
   --ui-text-tertiary: var(--wf-neutral); --ui-bg-primary: var(--wf-canvas);
   --ui-bg-secondary: var(--wf-recessed); --ui-warning: var(--wf-status-held);
-  --ui-danger: var(--wf-status-failed); }\n` +
+  --ui-danger: var(--wf-status-failed); --ui-stroke: var(--wf-hairline);
+  --ui-stroke-secondary: var(--wf-hairline);
+  // RC-27 (REVISIONS item 24): the numeral system hangs at the ROOT, not at each
+  // span — a count and its label live in different elements, and per-element
+  // tabular-nums left them jittering against each other on every tick.
+  font-variant-numeric: var(--wf-numerals); }\n` +
   // REVISIONS item 10 (RC-03/RC-26): the LIGHT CONTEXT is one sheet block —
   // the same token keys re-pointed at the 02 light generation. The fixture
   // and the host both theme through [data-theme]; the self-variant covers a
   // root that carries the attribute itself.
-  `[data-theme="light"] .wf-rc11-root, .wf-rc11-root[data-theme="light"] {\n` +
+  `[data-theme="light"] .wf-rc11-root, .wf-rc11-root[data-theme="light"], .wf-rc11-root.wf-light {\n` +
   `${Object.keys(WF_STATE_TOKENS_LIGHT).map(k => `  ${k}: ${WF_STATE_TOKENS_LIGHT[k]};`).join('\n')}\n}` +
+  // The OS context, for a host that sets neither an attribute nor a class. Media
+  // is the weakest of the three: an explicit [data-theme="dark"] later in the
+  // sheet still outranks it, and the root's own attribute blocks the rule —
+  // which is exactly the point (RC-03: 'dark-only plugin' was the delta).
+  `@media (prefers-color-scheme: light) {\n` +
+  `.wf-rc11-root:not([data-theme]) {\n` +
+  `${Object.keys(WF_STATE_TOKENS_LIGHT).map(k => `  ${k}: ${WF_STATE_TOKENS_LIGHT[k]};`).join('\n')}\n}\n}` +
   // RC11 parity (delta theme: 'raw host --ui-accent ungrounded'): the
   // generation's accent is mapped at theme-var level INSIDE the plugin root
   // only — host chrome outside keeps its own accent, every plugin surface
@@ -2898,9 +2973,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-pill { white-space: nowrap; flex-shrink: 0; }\n` +
   // S1: one this-chat mark, two containers — the chip on a landing row, plain
   // text on a rail row, both at 11px tertiary and never wrapping.
-  `.wf-fleet-chat { flex: 0 0 auto; white-space: nowrap; font-size: 11px; color: var(--ui-text-tertiary);\n` +
+  `.wf-fleet-chat { flex: 0 0 auto; white-space: nowrap; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary);\n` +
   `  border: 1px solid var(--wf-chip-border); border-radius: 9999px; padding: 1px 7px; }\n` +
-  `.wf-fleet-chat-rail { display: none; flex: 0 0 auto; white-space: nowrap; font-size: 11px;\n` +
+  `.wf-fleet-chat-rail { display: none; flex: 0 0 auto; white-space: nowrap; font-size: var(--wf-micro-label);\n` +
   `  color: var(--ui-text-tertiary); }\n` +
   `[data-wf-width="narrow"] .wf-fleet-chat { display: none; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-chat-rail { display: inline; }\n` +
@@ -2912,14 +2987,14 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // absent number is a number-tier fact, never fine print.
   // The metric value tier is 13/700 tabular (02: 'values 13px/700,
   // font-variant-numeric: tabular-nums'); 14px was a fifth size.
-  `.wf-fleet-ledger-value { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ui-text-primary, #dbe0e5); }\n` +
+  `.wf-fleet-ledger-value { font-size: var(--wf-body-text); font-weight: 700; font-variant-numeric: var(--wf-numerals); color: var(--ui-text-primary, #dbe0e5); }\n` +
   `.wf-fleet-arrow { width: var(--wf-touch); height: var(--wf-touch); display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--wf-hairline); border-radius: var(--wf-radius-control); color: var(--ui-text-primary); }\n` +
   // S5: hover is a lift, focus is a ring INSIDE the row bounds. The ring rides
   // the control the keyboard reached (item 3's Tab capture shows it on the
   // first option), and the row keeps one while any descendant holds focus.
   `.wf-fleet-row:hover { background: var(--wf-tertiary-fill); }\n` +
   `.wf-fleet-row:focus-within { outline: 2px solid var(--wf-accent); outline-offset: -2px; }\n` +
-  `.wf-rc11-root :is(button,[role="button"]):focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; border-radius: 8px; }\n` +
+  `.wf-rc11-root :is(button,[role="button"]):focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; border-radius: var(--wf-radius-control); }\n` +
   // Item 3's held anatomy grows a third line (the option row), so the item-1
   // 96px ceiling applies to rows WITHOUT an answer surface; the answering row
   // gets its own bound and the rail tier (where the surface is hidden) stays
@@ -2935,6 +3010,12 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-head { display: flex; flex-direction: column; padding: 0 12px; min-height: 34px;
   border-bottom: 1px solid var(--wf-hairline-strong); }\n` +
   `[data-wf-width="wide"] .wf-fleet-head, [data-wf-width="xwide"] .wf-fleet-head { padding: 0 24px; }\n` +
+  `.wf-micro { font-size: var(--wf-micro-label); }\n` +
+  `.wf-micro-label { font-size: var(--wf-micro-label); font-weight: 600; letter-spacing: var(--wf-micro-track); text-transform: uppercase; color: var(--ui-text-secondary); }\n` +
+  `.wf-body { font-size: var(--wf-body-text); }\n` +
+  `.wf-title-row { font-size: var(--wf-card-title); font-weight: 600; }\n` +
+  `.wf-num { font-variant-numeric: var(--wf-numerals); }\n` +
+  `.wf-fleet-title-text { font-size: var(--wf-page-title); font-weight: 700; color: var(--ui-text-primary); }\n` +
   `.wf-fleet-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }\n` +
   `.wf-fleet-mode-pair { flex: 0 0 auto; font-size: var(--wf-micro-label); font-weight: 500;\n` +
   `  letter-spacing: var(--wf-micro-track); text-transform: uppercase; color: var(--ui-text-secondary); white-space: nowrap; }\n` +
@@ -2953,7 +3034,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-pills button { flex: 0 0 auto; white-space: nowrap; }\n` +
   `.wf-fleet-band { display: flex; align-items: center; height: 40px; padding: 0 12px;\n` +
   `  background: var(--wf-recessed); border-top: 1px solid var(--wf-band-rule);\n` +
-  `  font-size: 13px; font-weight: 600; color: var(--ui-text-secondary); }\n` +
+  `  font-size: var(--wf-body-text); font-weight: 600; color: var(--ui-text-secondary); }\n` +
   // S3/item 2: the field shares the chip row and grows. The brackets live in
   // the sheet because the compact tier must shrink the floor (a 200px minimum
   // in a 460px container pushes the control off the visible row).
@@ -2966,9 +3047,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // rail at a 1440 viewport is narrow and a 640 tablet landing is not.
   `[data-wf-width="wide"] .wf-fleet-ledger, [data-wf-width="xwide"] .wf-fleet-ledger { grid-template-columns: repeat(4, 96px); }\n` +
   `[data-wf-width="compact"] .wf-fleet-ledger, [data-wf-width="compact"] .wf-fleet-arrow { display: none; }\n` +
-  `[data-wf-width="compact"] .wf-fleet-vline { display: flex; gap: 6px; font-size: var(--wf-micro-label); line-height: 1.35; color: var(--ui-text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-vline { display: flex; gap: 6px; font-size: var(--wf-micro-label); line-height: 1.35; color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); white-space: nowrap; overflow: hidden; }\n` +
   `[data-wf-width="compact"] .wf-fleet-vline > span > span + span::before { content: ' · '; }\n` +
-  `[data-wf-width="compact"] .wf-fleet-go { display: inline; color: var(--ui-text-tertiary); font-size: 13px; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-go { display: inline; color: var(--ui-text-tertiary); font-size: var(--wf-body-text); }\n` +
   // Item 13's inline ledger line and item 3's answer surface compete for the
   // same third line: on a row that CARRIES the answer, the question and the
   // control are the row's data, and the vitals line is what gives way.
@@ -2998,7 +3079,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `[data-wf-width="narrow"] .wf-fleet-ask { display: none; }\n` +
   // Item 2: at the rail the WHOLE row is the button; the answer surface is the
   // record the click opens (item 3's inline tier needs width to stay legible).
-  `[data-wf-width="narrow"] .wf-fleet-fact { font-size: 13px; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-fact { font-size: var(--wf-body-text); }\n` +
   // RC-28: the clipped list edge must READ as continuation. A row half-cut at
   // the pane bottom looked like the end of the fleet; the narrow band scrolls
   // its own list with a bottom fade and contained overscroll.
@@ -3010,7 +3091,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `[data-wf-width="narrow"] .wf-fleet-match, [data-wf-width="compact"] .wf-fleet-match { display: none; }\n` +
   // Item 2's rail anatomy: one 32px count line in place of the chip row.
   `.wf-fleet-count { display: none; }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-count { display: flex; align-items: center; min-height: 32px; padding: 0 12px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: tabular-nums; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-count { display: flex; align-items: center; min-height: 32px; padding: 0 12px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }\n` +
   `[data-wf-width="narrow"] .wf-fleet-pills, [data-wf-width="narrow"] .wf-fleet-search { display: none; }\n` +
   `[data-wf-width="compact"] .wf-fleet-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }\n` +
   // Item 2 (wide): the content column is 1400px max, left-anchored — a 1440
@@ -3039,7 +3120,7 @@ const WF_KEYFRAME_CSS = `@keyframes wf-pulse {
 .wf-pulse-quiet { animation: wf-pulse var(--dur-pulse-quiet) var(--ease-step) infinite; }
 @keyframes wf-attention {
   0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }
-  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) var(--wf-gate-nag-luminance), var(--ui-sidebar-surface-background, var(--card))); }
+  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) var(--wf-gate-nag-luminance), var(--wf-canvas)); }
 }
 .wf-attention { animation: wf-attention var(--dur-attention) var(--ease-breathe) infinite; }
 @keyframes wf-route-in {
@@ -3574,8 +3655,8 @@ export function FanStack({ children, count, terminal, expanded, onToggleExpand, 
         onClick: e => { e.stopPropagation(); onToggleExpand() },
         className: 'absolute cursor-pointer rounded-full border text-(--ui-text-secondary)',
         style: {
-          zIndex: 2, top: -9, right: -6, padding: '0 6px', fontSize: 11, lineHeight: '16px',
-          background: 'var(--ui-sidebar-surface-background, var(--card))',
+          zIndex: 2, top: -9, right: -6, padding: '0 6px', fontSize: 'var(--wf-micro-label)', lineHeight: '16px',
+          background: 'var(--wf-canvas)',
           borderColor: expanded ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)',
           color: 'var(--ui-text-secondary)'
         },
@@ -3583,7 +3664,7 @@ export function FanStack({ children, count, terminal, expanded, onToggleExpand, 
       }) : jsx('span', {
         className: 'absolute rounded-full border border-(--ui-stroke-secondary) text-(--ui-text-secondary)',
         title: 'Terminal fan-out items — finished, not necessarily successful',
-        style: { zIndex: 2, top: -9, right: -6, padding: '0 6px', fontSize: 11, lineHeight: '16px', background: 'var(--ui-sidebar-surface-background, var(--card))' },
+        style: { zIndex: 2, top: -9, right: -6, padding: '0 6px', fontSize: 'var(--wf-micro-label)', lineHeight: '16px', background: 'var(--wf-canvas)' },
         children: terminal != null ? `${terminal}/${count}` : `×${count}`
       })
     ]
@@ -3609,16 +3690,16 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
       'shrink-0 rounded-md border bg-transparent text-left hover:text-foreground',
       picked === row.index ? 'border-(--ui-accent)' : 'border-(--ui-stroke-secondary)'
     ),
-    style: { width: 168, background: 'var(--ui-sidebar-surface-background, var(--card))', opacity: row.status === 'pending' ? 0.6 : 1 },
+    style: { width: 168, background: 'var(--wf-canvas)', opacity: row.status === 'pending' ? 0.6 : 1 },
     children: [
       box(
         'flex items-center gap-1.5',
         jsx(Dot, { status: row.status, act: row.metrics ? { ...activityOf(row.metrics), id: `item:${runId}:${def.id}:${row.index}` } : null }),
-        jsx('span', { className: 'min-w-0 flex-1 truncate text-xs font-medium', children: `#${row.index} ${row.label}` }),
-        jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)', children: statusLabel(row.status) })
+        jsx('span', { className: 'min-w-0 flex-1 truncate wf-micro font-medium', children: `#${row.index} ${row.label}` }),
+        jsx('span', { className: 'shrink-0 wf-micro text-(--ui-text-tertiary)', children: statusLabel(row.status) })
       ),
       box(
-        'mt-1 flex items-center gap-1.5 text-[0.6875rem] text-(--ui-text-tertiary)',
+        'mt-1 flex items-center gap-1.5 wf-micro text-(--ui-text-tertiary)',
         ms ? jsx('span', { children: ms }) : null,
         row.metrics ? jsx(Vitals, { m: row.metrics, live: row.status === 'running', size: 'xs', mid: `${runId}:${def.id}.${row.index}` }) : null
       )
@@ -3653,9 +3734,8 @@ export function GraphView({ detail }) {
     // RC11 (surface: empty): the honest empty block — title, reason, and the
     // third line that refuses to imply data the record does not carry.
     return box('flex flex-col items-start gap-1 py-6',
-      box('text-sm font-semibold', 'No graph yet'),
-      box('text-xs text-(--ui-text-tertiary)', 'The run has not published a graph.'),
-      box('text-[0.6875rem] text-(--ui-text-tertiary)', 'No synthetic graph data implied.'))
+      box('wf-body font-semibold', 'No graph yet'),
+      box('wf-micro text-(--ui-text-tertiary)', 'The run has not published a graph.'))
   }
   const cols = columnGroups(nodes, depthMap(nodes))
   // #48: items_from data-flow edges (producer card -> fan-out consumer card).
@@ -3778,7 +3858,7 @@ export function GraphView({ detail }) {
             'aria-pressed': level === t,
             onClick: () => onKeyDown({ key: { Overview: '0', Frame: '1', Pill: '2' }[t], target: { closest: () => null, isContentEditable: false } }),
             style: {
-              cursor: 'pointer', height: 28, padding: '0 10px', fontSize: 11, borderRadius: 6,
+              cursor: 'pointer', height: 28, padding: '0 10px', fontSize: 'var(--wf-micro-label)', borderRadius: 'var(--wf-radius-control)',
               border: `1px solid ${level === t ? 'var(--wf-rule)' : 'var(--wf-hairline)'}`,
               background: level === t ? 'var(--wf-tertiary-fill)' : 'transparent',
               color: 'var(--ui-text-secondary)'
@@ -3789,11 +3869,11 @@ export function GraphView({ detail }) {
           jsx('button', {
             type: 'button', title: 'Toggle reduced motion for this plugin',
             onClick: () => { motionBridge.setManual?.(!(motionBridge.alloc?.()?.stats?.().reduced ?? false)); setInstrumentTick(v => v + 1) },
-            style: { cursor: 'pointer', height: 28, padding: '0 12px', fontSize: 11, borderRadius: 8,
+            style: { cursor: 'pointer', height: 'var(--wf-touch)', padding: '0 12px', fontSize: 'var(--wf-micro-label)', borderRadius: 'var(--wf-radius-control)',
               border: '1px solid var(--wf-hairline)', background: 'transparent', color: 'var(--ui-text-tertiary)' },
             children: `reduced · ${(motionBridge.alloc?.()?.stats?.() ?? {}).reduced ? 'manual' : 'auto'}`
           }, 'reduced'),
-          jsx('span', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+          jsx('span', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'var(--wf-numerals)' },
             children: `${level} · ${Math.round(cam.scale * 100)}% · ${(() => { const s = motionBridge.alloc?.()?.stats?.(); return s ? `${s.active} active / ${s.cap} cap` : 'idle' })()}` }, 'instrument')
         ]
       })
@@ -3858,7 +3938,7 @@ function Timeline({ detail }) {
     'flex w-60 shrink-0 flex-col gap-1.5 overflow-y-auto border-l border-(--ui-stroke-secondary) px-3 py-2',
     // The axis total is the RUN wall measured on the
     // event spine — named so it can't be confused with the header's clock.
-    box('mb-1 flex items-center justify-between text-[0.6875rem] text-(--ui-text-tertiary)',
+    box('mb-1 flex items-center justify-between wf-micro text-(--ui-text-tertiary)',
       jsx('span', { children: 'timeline' }), jsx('span', { title: 'run wall span (first → last event)', children: fmtDur(total) })),
     ...rows.map(sp => {
       const end = sp.end || (live ? Date.now() : last)
@@ -3870,7 +3950,7 @@ function Timeline({ detail }) {
       return jsxs('button', {
         type: 'button',
         onClick: () => { $selNode.set(active ? null : { runId: detail.id, nodeId: sp.id }); $fanItem.set(null); $fanExpanded.set(null) },
-        className: cn('flex w-full flex-col gap-0.5 rounded border bg-transparent px-1.5 py-1 text-left text-[0.6875rem] hover:bg-(--chrome-action-hover)',
+        className: cn('flex w-full flex-col gap-0.5 rounded border bg-transparent px-1.5 py-1 text-left wf-micro hover:bg-(--chrome-action-hover)',
           active ? 'border-(--ui-stroke-secondary)' : 'border-transparent'),
         children: [
           box('flex items-center justify-between gap-2',
@@ -4026,8 +4106,8 @@ export function SessionLink({ storedId, linkText = 'open recorded chat', note = 
     try { navigator.clipboard?.writeText(id).then(() => setCopied(true)).catch(() => {}) } catch { /* selection stays readable */ }
   }
   const idRow = box('flex flex-wrap items-center gap-1',
-    jsx('span', { className: 'select-text text-[0.6875rem] text-(--ui-text-tertiary)', title: id, children: id }),
-    jsx('button', { type: 'button', className: 'text-[0.6875rem] text-(--ui-text-tertiary)',
+    jsx('span', { className: 'select-text wf-micro text-(--ui-text-tertiary)', title: id, children: id }),
+    jsx('button', { type: 'button', className: 'wf-micro text-(--ui-text-tertiary)',
       style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0 },
       onClick: copy, children: copied ? 'copied' : 'copy' }))
   const known = id != null && typeof host?.openSession === 'function' && !refused
@@ -4043,7 +4123,7 @@ export function SessionLink({ storedId, linkText = 'open recorded chat', note = 
           },
           children: linkText })
       : null,
-    known ? null : box('text-[0.6875rem] text-(--ui-text-tertiary)', `Session unavailable · ${reason}`),
+    known ? null : box('wf-micro text-(--ui-text-tertiary)', `Session unavailable · ${reason}`),
     id != null ? idRow : null)
 }
 // -- 2.1 wave 4: the navigation layer (N01 trail/back, N03 handle/camera) ----
@@ -4175,7 +4255,7 @@ function TrailBar({ detail }) {
       ]
     }),
     jsxs('div', {
-      style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '4px 16px', fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' },
+      style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '4px 16px', fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' },
     children: [
       jsx('button', { type: 'button', 'aria-label': 'Back', style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit' }, onClick: back, children: '← Back' }),
       sid
@@ -4211,7 +4291,7 @@ function TrailBar({ detail }) {
       ] }),
       jsx('button', {
         type: 'button', title: handle,
-        style: { cursor: 'pointer', background: 'none', border: '1px solid var(--ui-stroke-secondary)', borderRadius: 6, padding: '1px 7px', color: 'inherit' },
+        style: { cursor: 'pointer', background: 'none', border: '1px solid var(--ui-stroke-secondary)', borderRadius: 'var(--wf-radius-pill)', padding: '1px 7px', color: 'inherit' },
         onClick: () => copyNavHandle(setCopied, handle),
         children: copied ? 'Handle copied · IDs only, no execution' : 'Copy handle'
       })
@@ -4242,8 +4322,10 @@ export function ThinkingDisclosure({ rows, attribution, cap = 180, labelText = '
         style: { cursor: 'pointer', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
         children: [
           `${HELD_GLYPH} ${labelText} · `,
-          list.length ? `${chars} chars` : '— chars',
-          list.length ? ' · recent recorded summaries' : ' (no captured Thinking rows)'
+          // Item 17: the fold's count is of STEPS, the unit the fold contains;
+          // a byte size is storage talk that says nothing about the record.
+          list.length ? `${list.length} step${list.length === 1 ? '' : 's'}` : 'no steps',
+          list.length ? ` · ${chars} chars recorded` : ''
         ]
       }),
       list.length
@@ -4253,7 +4335,7 @@ export function ThinkingDisclosure({ rows, attribution, cap = 180, labelText = '
               ...list.map((r, i) => jsxs('div', {
                 style: { fontStyle: 'italic', color: 'var(--ui-text-tertiary)', whiteSpace: 'pre-wrap' },
                 children: [
-                  jsx('div', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: r.messageId != null ? `state.db · message ${r.messageId}` : (attribution || 'attribution not recorded') }),
+                  jsx('div', { className: 'wf-micro text-(--ui-text-tertiary)', children: r.messageId != null ? `state.db · message ${r.messageId}` : (attribution || 'attribution not recorded') }),
                   jsx('div', { children: r.text })
                 ]
               }, i)),
@@ -4292,7 +4374,7 @@ export function DivePanel({ detail, def, name, storedId, thinking, note = 'no re
         jsxs('div', {
           style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
           children: [
-            jsx('span', { style: { fontSize: 11, letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }, children: picked != null ? `FANOUT · SINGLE CHILD ${def.id}.${picked.index}` : 'NODE SESSION' }),
+            jsx('span', { style: { fontSize: 'var(--wf-micro-label)', letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }, children: picked != null ? `FANOUT · SINGLE CHILD ${def.id}.${picked.index}` : 'NODE SESSION' }),
             jsx('span', { style: { fontWeight: 600 }, children: `${name} → conversation` }),
             onClose ? jsx('button', {
               type: 'button', style: { marginLeft: 'auto', cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit' },
@@ -4300,12 +4382,12 @@ export function DivePanel({ detail, def, name, storedId, thinking, note = 'no re
             }) : null
           ]
         }),
-        jsx('div', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)' }, children: id || reason }),
+        jsx('div', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' }, children: id || reason }),
         known
           ? jsxs('div', { style: { display: 'flex', gap: 6 }, children: [
               jsx('button', {
                 ref, type: 'button', title: id, 'aria-label': `Open recorded conversation · ${id}`,
-                style: { cursor: 'pointer', border: '1px solid var(--ui-stroke-secondary)', borderRadius: 6, background: 'none', padding: '2px 8px', color: 'inherit' },
+                style: { cursor: 'pointer', border: '1px solid var(--ui-stroke-secondary)', borderRadius: 'var(--wf-radius-pill)', background: 'none', padding: '2px 8px', color: 'inherit' },
                 onClick: async () => {
                   markNavFocus(focusKey)
                   const r = await openRecordedSession(host, id)
@@ -4320,19 +4402,19 @@ export function DivePanel({ detail, def, name, storedId, thinking, note = 'no re
                 children: copied ? 'Handle copied · IDs only, no execution' : 'copy ID'
               })
             ] })
-          : jsx('div', { style: { fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' }, children: `Session unavailable · ${reason}` }),
+          : jsx('div', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' }, children: `Session unavailable · ${reason}` }),
         jsx(ThinkingDisclosure, { rows: thinking }),
         jsxs('details', { style: { borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 3 }, children: [
           jsx('summary', { style: { cursor: 'pointer', color: 'var(--ui-text-tertiary)' }, children: 'Child log evidence · original source excerpts' }),
           logQ.isPending
-            ? jsx('div', { style: { fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' }, children: 'loading…' })
+            ? jsx('div', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' }, children: 'loading…' })
             : tailLines.length
               ? jsx('pre', {
-                  style: { maxHeight: 180, overflowY: 'auto', color: 'var(--ui-text-secondary)', fontSize: '0.6875rem' },
+                  style: { maxHeight: 180, overflowY: 'auto', color: 'var(--ui-text-secondary)', fontSize: 'var(--wf-micro-label)' },
                   className: 'overflow-auto whitespace-pre-wrap break-words rounded border border-(--ui-stroke-secondary) p-2',
                   children: tailLines.join('\n')
                 })
-              : jsx('div', { style: { fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' }, children: 'No captured messages for this stored ID. No session was created.' })
+              : jsx('div', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' }, children: 'No captured messages for this stored ID. No session was created.' })
         ] })
       ]
     })
@@ -4454,12 +4536,12 @@ function NodePanel({ detail }) {
     picked != null && picked.index != null ? { index: picked.index } : null)
   if (!def) return null
   const fc = rows && rows.length ? fanCounts(rows) : null
-  const preCls = 'overflow-auto whitespace-pre-wrap break-words rounded border border-(--ui-stroke-secondary) p-2 text-[0.6875rem]'
+  const preCls = 'overflow-auto whitespace-pre-wrap break-words rounded border border-(--ui-stroke-secondary) p-2 wf-micro'
   const sect = (name, child) => child ? box('flex flex-col gap-1 min-w-0', label(name), child) : null
   const pre = (name, text, tone) => text
     ? sect(name, jsx('pre', {
         style: { color: tone || FACT_TONE, maxHeight: '20vh' },
-        className: 'overflow-auto whitespace-pre-wrap break-words rounded border border-(--ui-stroke-secondary) p-2 text-[0.6875rem]',
+        className: 'overflow-auto whitespace-pre-wrap break-words rounded border border-(--ui-stroke-secondary) p-2 wf-micro',
         children: text }))
     : null
   // FACTS (left column): a sentinel-valued or absent fact HIDES its section
@@ -4468,8 +4550,8 @@ function NodePanel({ detail }) {
   const chip = (text, onClick, on) => jsx('button', {
     type: 'button', onClick,
     style: {
-      display: 'inline-flex', alignItems: 'center', height: 18, padding: '0 7px', fontSize: 11,
-      lineHeight: 1, whiteSpace: 'nowrap', cursor: 'pointer', borderRadius: 6,
+      display: 'inline-flex', alignItems: 'center', height: 18, padding: '0 7px', fontSize: 'var(--wf-micro-label)',
+      lineHeight: 1, whiteSpace: 'nowrap', cursor: 'pointer', borderRadius: 'var(--wf-radius-control)',
       border: `1px solid ${on ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)'}`,
       background: 'transparent', color: 'var(--ui-text-secondary)'
     },
@@ -4515,29 +4597,29 @@ function NodePanel({ detail }) {
     'flex min-w-0 flex-col gap-3',
     factKnown(def.question) || factKnown(def.goal)
       ? sect(def.type === 'gate' ? 'question' : 'goal',
-          box('text-xs whitespace-pre-wrap text-(--ui-text-secondary)',
+          box('wf-micro whitespace-pre-wrap text-(--ui-text-secondary)',
               unk(picked && picked.goal ? picked.goal : def.type === 'gate' ? def.question : def.goal)))
       : null,
-    def.context ? sect('context', box('text-xs whitespace-pre-wrap text-(--ui-text-secondary)', def.context)) : null,
+    def.context ? sect('context', box('wf-micro whitespace-pre-wrap text-(--ui-text-secondary)', def.context)) : null,
     sect('inputs', inputChips),
     def.schema?.required?.length
       ? sect('schema required', box('flex flex-wrap gap-1', ...def.schema.required.map(k => chip(String(k), undefined, false))))
       : null,
     budgetBits.length
-      ? sect('budgets', box('flex flex-wrap gap-x-3 gap-y-1 text-[0.6875rem] text-(--ui-text-tertiary)',
+      ? sect('budgets', box('flex flex-wrap gap-x-3 gap-y-1 wf-micro text-(--ui-text-tertiary)',
           ...budgetBits.map(([k, v]) => jsx('span', { children: `${k}: ${unk(v)}` }))))
       : null,
     Array.isArray(shown.blocked_by) && shown.blocked_by.length
-      ? sect('blocked_by', box('text-xs whitespace-pre-wrap text-(--ui-text-secondary)', shown.blocked_by.join(', ')))
+      ? sect('blocked_by', box('wf-micro whitespace-pre-wrap text-(--ui-text-secondary)', shown.blocked_by.join(', ')))
       : null,
-    shown.parked ? sect('parked', box('text-xs text-(--ui-text-secondary)', factText(shown.parked))) : null,
+    shown.parked ? sect('parked', box('wf-micro text-(--ui-text-secondary)', factText(shown.parked))) : null,
     pre('error', ownError != null && ownError !== UNKNOWN ? ownError : null, cancelledClass ? undefined : EDGE_TONE.failed),
     // 2.0 (bd_2026-11-13-jtf, coverage row 129): the attempt count is a fact
     // like any other — a zero-spawn death reads `attempts 0` (the real zero
     // the record carries), never hidden and never a painted placeholder. An
     // absent count stays hidden (WF-03), so this is not an every-row zero.
     factKnown(facts?.attempts ?? shown.attempts)
-      ? sect('attempts', box('text-xs text-(--ui-text-secondary)', String(facts?.attempts ?? shown.attempts)))
+      ? sect('attempts', box('wf-micro text-(--ui-text-secondary)', String(facts?.attempts ?? shown.attempts)))
       : null,
     // est-zmpx8 (the #584 residual): the refusal stamp — the machine-readable class
     // of a REFUSAL (wf.py `_window_spent_record` → wfcommon.FACT_KEYS `refusal`) —
@@ -4549,17 +4631,17 @@ function NodePanel({ detail }) {
     // section under a stamped parent (explicit absence is never borrowed);
     // unpicked, facts IS shown, so the aggregate stamp still renders.
     factKnown(facts?.refusal)
-      ? sect('refusal', box('text-xs whitespace-pre-wrap text-(--ui-text-secondary)',
+      ? sect('refusal', box('wf-micro whitespace-pre-wrap text-(--ui-text-secondary)',
           unk(facts.refusal)))
       : null,
     Array.isArray(facts?.attempts_log) && facts.attempts_log.length
-      ? sect('attempts_log', box('text-xs whitespace-pre-wrap text-(--ui-text-secondary)',
+      ? sect('attempts_log', box('wf-micro whitespace-pre-wrap text-(--ui-text-secondary)',
           facts.attempts_log.map(a => `#${a.attempt} ${unk(a.error_class)}`).join(' · ')))
       : null,
-    factKnown(facts?.efp) ? sect('efp', box('text-xs text-(--ui-text-secondary)',
+    factKnown(facts?.efp) ? sect('efp', box('wf-micro text-(--ui-text-secondary)',
       `${facts.efp}${shown.stale_of_amend ? ' · stale of amend' : ''}`)) : null,
-    steerTrip ? sect('steer', box('text-xs text-(--ui-text-secondary)', steerTrip)) : null,
-    factKnown(facts?.skey) ? sect('skey', box('text-xs select-text text-(--ui-text-tertiary)', facts.skey)) : null,
+    steerTrip ? sect('steer', box('wf-micro text-(--ui-text-secondary)', steerTrip)) : null,
+    factKnown(facts?.skey) ? sect('skey', box('wf-micro select-text text-(--ui-text-tertiary)', facts.skey)) : null,
     // 2.1 (N02, D19): the 'recorded chat' link section is SUPERSEDED by the
     // dive — agent lanes only (an echo/gate node never had a child chat —
     // the row would LIE there). The ID comes only from the backend's
@@ -4588,9 +4670,9 @@ function NodePanel({ detail }) {
   )
   // TABS (right column): no remembered state across node switches (keyed below).
   const logHead = activeTab === 'Log'
-    ? box('text-[0.6875rem] text-(--ui-text-tertiary)', `attempt ${attemptNo(facts)} · ${logBase(facts?.log_path)}`)
+    ? box('wf-micro text-(--ui-text-tertiary)', `attempt ${attemptNo(facts)} · ${logBase(facts?.log_path)}`)
     : activeTab === 'Prompt'
-      ? box('text-[0.6875rem] text-(--ui-text-tertiary)', logBase(facts?.prompt_path)) : null
+      ? box('wf-micro text-(--ui-text-tertiary)', logBase(facts?.prompt_path)) : null
   const tabBody = () => {
     if (activeTab === 'Output') {
       // Record-owned output (2.0, bd_2026-11-13-jtf): a picked item shows the
@@ -4601,7 +4683,7 @@ function NodePanel({ detail }) {
         ? box('flex flex-col gap-1',
             effStatus === 'partial' ? jsx(Badge, { variant: 'outline', children: 'partial — harvested output' }) : null,
             pre('output', out))
-        : box('text-xs text-(--ui-text-tertiary)', 'No output yet.')
+        : box('wf-micro text-(--ui-text-tertiary)', 'No output yet.')
     }
     if (activeTab === 'Final') {
       // Words AND tone ride the same selected record: effStatus is the picked
@@ -4613,18 +4695,18 @@ function NodePanel({ detail }) {
       // but loses the red — the row/facts already read cancelled-neutral; the
       // final pre follows the same tone law as the error pre above.
       return f ? pre('final', f, effStatus === 'failed' && !cancelledClass ? EDGE_TONE.failed : FACT_TONE)
-        : box('text-xs text-(--ui-text-tertiary)', 'final: unknown')
+        : box('wf-micro text-(--ui-text-tertiary)', 'final: unknown')
     }
     if (activeTab === 'Prompt') {
-      if (!facts?.prompt_path) return box('text-xs text-(--ui-text-tertiary)', 'prompt: unknown (not persisted)')
+      if (!facts?.prompt_path) return box('wf-micro text-(--ui-text-tertiary)', 'prompt: unknown (not persisted)')
       return logQ.data?.content
         ? jsx('pre', { className: preCls, style: { maxHeight: '60vh' }, children: logQ.data.content })
-        : box('text-xs text-(--ui-text-tertiary)', logQ.isPending ? 'loading…' : 'prompt: unknown (not persisted)')
+        : box('wf-micro text-(--ui-text-tertiary)', logQ.isPending ? 'loading…' : 'prompt: unknown (not persisted)')
     }
     // Log
     return logQ.data?.content
       ? jsx('pre', { className: preCls, style: { maxHeight: '60vh' }, children: logQ.data.content })
-      : box('text-xs text-(--ui-text-tertiary)', facts?.log_path ? (logQ.isPending ? 'loading…' : 'log: unknown') : 'log: unknown')
+      : box('wf-micro text-(--ui-text-tertiary)', facts?.log_path ? (logQ.isPending ? 'loading…' : 'log: unknown') : 'log: unknown')
   }
   const right = box(
     'flex min-w-0 flex-col gap-2',
@@ -4632,8 +4714,8 @@ function NodePanel({ detail }) {
       ...['Log', 'Output', 'Prompt', 'Final'].map(t => jsx('button', {
         type: 'button', onClick: () => setTab([`${name}:${effStatus}`, t]),
         style: {
-          display: 'inline-flex', height: 28, padding: '0 10px', fontSize: 11, cursor: 'pointer',
-          borderRadius: 6, border: `1px solid ${activeTab === t ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)'}`,
+          display: 'inline-flex', height: 28, padding: '0 10px', fontSize: 'var(--wf-micro-label)', cursor: 'pointer',
+          borderRadius: 'var(--wf-radius-pill)', border: `1px solid ${activeTab === t ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)'}`,
           background: 'transparent', color: 'var(--ui-text-secondary)'
         },
         children: t }, t))),
@@ -4645,20 +4727,20 @@ function NodePanel({ detail }) {
     box(
       'flex items-center gap-2',
       jsx(Dot, { status: hdrStatus, act: shown.metrics ? { ...activityOf(shown.metrics), id: `panel:${detail.id}:${def.id}` } : null }),
-      box('min-w-0 flex-1 truncate text-sm font-medium', name),
+      box('min-w-0 flex-1 truncate wf-body font-medium', name),
       jsx(Badge, { variant: 'outline', children: statusLabel(hdrStatus) }),
       // F2 desktop (RATIFY): delegation badge — ONLY when the def carries
       // `profile`; a no-team def yields null and the panel is byte-identical.
-      def.profile ? jsx('span', { title: `as @${def.profile}`, className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: `as @${def.profile}` }) : null,
+      def.profile ? jsx('span', { title: `as @${def.profile}`, className: 'wf-micro text-(--ui-text-tertiary)', children: `as @${def.profile}` }) : null,
       // The header never prints a raw sentinel — an unknown error_class
       // hides its chip; the model·provider·reasoning line renders only the
       // parts the record actually carries.
       factKnown(facts?.error_class)
-        ? jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: unk(facts.error_class) })
+        ? jsx('span', { className: 'wf-micro text-(--ui-text-tertiary)', children: unk(facts.error_class) })
         : null,
-      (facts?.attempts ?? 0) > 1 ? jsx('span', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: `↻${facts.attempts}` }) : null,
+      (facts?.attempts ?? 0) > 1 ? jsx('span', { className: 'wf-micro text-(--ui-text-tertiary)', children: `↻${facts.attempts}` }) : null,
       factKnown(def.model) || factKnown(def.provider) || factKnown(def.reasoning)
-        ? box('min-w-0 truncate text-[0.6875rem] text-(--ui-text-tertiary)',
+        ? box('min-w-0 truncate wf-micro text-(--ui-text-tertiary)',
             [def.model, def.provider, def.reasoning].filter(factKnown).join(' · '))
         : null,
       // 2.0 (bd_2026-11-13-jtf, coverage row 126): the vitals line renders the
@@ -4703,8 +4785,8 @@ export function WorkflowsPage() {
           ? jsx(SkeletonRows, {}, 'list-skeleton')
           : list.error
             ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
-                box('text-sm font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Workflows unavailable'),
-                box('text-xs text-(--ui-text-tertiary)', String(list.error?.message || list.error)),
+                box('wf-body font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Workflows unavailable'),
+                box('wf-micro text-(--ui-text-tertiary)', String(list.error?.message || list.error)),
                 jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, children: 'Retry' })
               ] }, 'list-error')
             : runs.length
@@ -4714,7 +4796,7 @@ export function WorkflowsPage() {
               ? jsx(WorkflowsPane, {}, 'landing')
               : (list.data?.total ?? list.data?.counts?.total) > 0
                 ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
-                    box('text-xs text-(--ui-text-tertiary)', 'Workflow runs were counted, but their rows have not come through.'),
+                    box('wf-micro text-(--ui-text-tertiary)', 'Workflow runs were counted, but their rows have not come through.'),
                     jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, children: 'Retry' })
                   ] }, 'list-counted')
                 : jsx(EmptyState, { title: 'Nothing to watch', description: 'No workflow runs reported yet.' })
@@ -4741,14 +4823,14 @@ export function WorkflowsPage() {
                   jsx(Dot, { status: d.status }),
                   // The record page heads with the instance label; the
                   // demoted template rides a muted kind badge beside it.
-                  box('text-sm font-medium', displayTitle(d)),
-                  templateTag(d) ? jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', title: 'template', children: `template ${templateTag(d)}` }) : null,
-                  box('text-xs text-(--ui-text-tertiary)', runStatusLabel(d)),
+                  box('wf-body font-medium', displayTitle(d)),
+                  templateTag(d) ? jsx('span', { className: 'wf-micro text-(--ui-text-tertiary)', title: 'template', children: `template ${templateTag(d)}` }) : null,
+                  box('wf-micro text-(--ui-text-tertiary)', runStatusLabel(d)),
                   // Agent-first (2026-10-03): the record page names the launching
                   // agent next to the state — the same fact the pane row shows,
                   // honest 'unknown' included (one law,
                   // both surfaces; never a fabricated name).
-                  jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', title: 'launched by this agent', children: `@${originLabel(d.owner, d.owner_profile)}` }),
+                  jsx('span', { className: 'wf-micro text-(--ui-text-tertiary)', title: 'launched by this agent', children: `@${originLabel(d.owner, d.owner_profile)}` }),
                   // The launch receipt's inverse — an explicit
                   // link to the RECORDED owner session (owner.ui_session_id, or
                   // owner.session_id only when it is stored-shaped; never the
@@ -4763,9 +4845,9 @@ export function WorkflowsPage() {
                   // The record header shows the RUN
                   // wall — the word keeps it distinct from the node cards'
                   // node clocks and the timeline's child spans.
-                  hdr.elapsed ? jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: `run ${hdr.elapsedLabel}` }) : null,
+                  hdr.elapsed ? jsx('span', { className: 'wf-micro text-(--ui-text-tertiary)', children: `run ${hdr.elapsedLabel}` }) : null,
                   d.metrics ? jsx(Vitals, { m: d.metrics, live: false, size: 'xs', cost: true }) : null,
-                  d.status === 'running' ? jsx('span', { className: 'text-(--ui-text-tertiary)', style: { fontSize: 11 },
+                  d.status === 'running' ? jsx('span', { className: 'text-(--ui-text-tertiary)', style: { fontSize: 'var(--wf-micro-label)' },
                     title: d.metrics?.last_desc || 'No local activity description recorded',
                     children: `LIVE ${Number.isSafeInteger(d.metrics?.live) ? exactCount(d.metrics.live) : '—'} · ${idleCell(idleS(d.metrics))}` }) : null,
                   d.held_gate ? jsx(Badge, { variant: 'outline', children: `${HELD_GLYPH} gate held` }) : null,
@@ -4773,10 +4855,10 @@ export function WorkflowsPage() {
                   // stadium badge says so in the receipt border, no retry lie.
                   d.status === 'partial'
                     ? jsx('span', { title: 'no retry available on this path — the record closed at its cap',
-                        style: { fontSize: 11, letterSpacing: 'var(--wf-micro-track)', borderRadius: 6,
-                          border: '1px solid color-mix(in srgb, #ebbd76 40%, var(--ui-bg-primary, #0d1014))',
+                        style: { fontSize: 'var(--wf-micro-label)', letterSpacing: 'var(--wf-micro-track)', borderRadius: 'var(--wf-radius-pill)',
+                          border: '1px solid color-mix(in srgb, var(--wf-status-held) 40%, var(--wf-canvas))',
                           padding: '0 8px', color: 'var(--ui-text-tertiary)', background: 'var(--wf-recessed)' },
-                        children: 'INERT · budget' })
+                        children: 'Closed at cap' })
                     : null,
                 ),
                 // N01: ancestor crumbs above the canvas — session › run ›
@@ -4790,8 +4872,8 @@ export function WorkflowsPage() {
           }())
           : detail.error
             ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
-                box('text-sm font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Backend unreachable'),
-                box('text-xs text-(--ui-text-tertiary)', String(detail.error?.message || detail.error)),
+                box('wf-body font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Backend unreachable'),
+                box('wf-micro text-(--ui-text-tertiary)', String(detail.error?.message || detail.error)),
                 jsx('button', { type: 'button', onClick: () => detail.refetch?.(), style: RETRY_PILL, children: 'Retry' })
               ] }, 'detail-error')
             : jsx(SkeletonRows, {}, 'detail-skeleton')
@@ -4843,24 +4925,24 @@ export function PaneTabTitle() {
  *  five 71px two-baseline rows at the row rhythm, static, never a spinner,
  *  never an empty; the note line names the basis. */
 const RETRY_PILL = { cursor: 'pointer', height: 'var(--wf-touch)', minHeight: 'var(--wf-touch)',
-  padding: '0 16px', borderRadius: 8, font: 'inherit', fontSize: 11, alignSelf: 'flex-start',
+  padding: '0 16px', borderRadius: 'var(--wf-radius-control)', font: 'inherit', fontSize: 'var(--wf-micro-label)', alignSelf: 'flex-start',
   background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-secondary)' }
 /** The loading stand-in rides the ROW PITCH it replaces (item 1: 64px on the
  *  landing), not the old 71px plate — a skeleton taller than the row it stands
  *  for tells the eye the fleet will grow when it lands. */
 function SkeletonRows({ rows = 5, h = 64 }) {
-  return jsxs('div', { className: 'wf-fleet-list', style: { display: 'flex', flexDirection: 'column', gap: 0, padding: '10px 8px' }, children: [
+  return jsxs('div', { className: 'wf-fleet-list', style: { display: 'flex', flexDirection: 'column' }, children: [
     ...Array.from({ length: rows }, (_, i) => jsxs('div', {
       className: 'wf-fleet-skeleton',
-      style: { height: h, borderRadius: 8, background: 'var(--wf-btn-fill)',
+      style: { height: h, borderRadius: 'var(--wf-radius-control)', background: 'var(--wf-btn-fill)',
         border: '1px solid var(--wf-hairline)', padding: '10px 12px',
         display: 'flex', flexDirection: 'column', gap: 6 },
       children: [
-        jsx('div', { style: { height: 15, width: '55%', borderRadius: 4, background: 'var(--wf-recessed)' } }),
-        jsx('div', { style: { height: 13, width: '32%', borderRadius: 4, background: 'var(--wf-recessed)' } })
+        jsx('div', { style: { height: 15, width: '55%', borderRadius: 'var(--wf-radius-pill)', background: 'var(--wf-recessed)' } }),
+        jsx('div', { style: { height: 13, width: '32%', borderRadius: 'var(--wf-radius-pill)', background: 'var(--wf-recessed)' } })
       ]
     }, `skeleton-${i}`)),
-    jsx('div', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: 'unavailable, not zero' })
+    jsx('div', { className: 'wf-micro text-(--ui-text-tertiary)', children: 'unavailable, not zero' })
   ] })
 }
 /** RC11: the per-status corner glyph — the state word always rides beside it;
@@ -4903,7 +4985,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
     const idle = run.metrics ? idleS(run.metrics) : null
     fact = [`${pillProgress(run)} ended nodes`, runClock(run).label && `run ${runClock(run).label}`, idleCell(idle)].filter(Boolean).join(' · ')
   } else fact = ago(run.updated) || ''
-  const word = statusLabel(run.status)
+  const word = verdictWord(run) || statusLabel(run.status)
   // The frame paints the row status word sentence-cased ('◇ Held — awaiting
   // Mira'); the ledger law stays verbatim under the cosmetic lift.
   const shownWord = word ? word.charAt(0).toUpperCase() + word.slice(1) : word
@@ -4947,7 +5029,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
         onClick: e => { e?.stopPropagation?.(); (onAsk || open)(run) },
         className: 'wf-fleet-ask',
         style: { cursor: 'pointer', height: 'var(--wf-touch)', minWidth: 'var(--wf-touch)', padding: '0 12px',
-          borderRadius: 8, fontSize: 13, fontFamily: 'inherit', textAlign: 'center',
+          borderRadius: 'var(--wf-radius-control)', fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', textAlign: 'center',
           background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
           color: 'var(--ui-text-primary, #dbe0e5)' },
         children: 'Answer…'
@@ -4966,14 +5048,14 @@ export function PaneRow({ run, thisChat, onAsk }) {
         jsxs('span', {
           className: 'wf-fleet-line1 min-w-0',
           children: [
-            jsx('span', { className: 'wf-fleet-title', style: { fontSize: 'var(--wf-row-title, 15px)', fontWeight: 600 }, children: displayTitle(run) }),
+            jsx('span', { className: 'wf-fleet-title', style: { fontSize: 'var(--wf-card-title)', fontWeight: 600 }, children: displayTitle(run) }),
             // The template COLUMN (the fleet view has the width for it).
             // Unlabeled runs resolve to name, so the column prints only when it
             // is a genuinely SECOND fact (templateTag nulls the duplicate).
             t ? jsx('span', { className: 'shrink-0 wf-fleet-pill text-(--ui-text-tertiary)',
               // 11px explicit: the bracket rem tier reads 10px under the capture
               // fixture's 14px root (CG-12's caveat) and the chip is a body fact.
-              style: { fontSize: 11 }, title: 'template', children: t }) : null,
+              style: { fontSize: 'var(--wf-micro-label)' }, title: 'template', children: t }) : null,
             // Item 3's held anatomy names the requester on line 1; the CAPS
             // provenance tier below keeps the non-held rows (item 17's copy
             // sweep owns the last word on that string).
@@ -4982,7 +5064,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
             // survives: every row names who launched it, honest 'unknown'
             // included, never a fabricated name.
             jsx('span', { className: 'shrink-0 wf-fleet-pill text-(--ui-text-tertiary)',
-              style: { fontSize: 11 }, title: `launched by @${run.origin || 'unknown'}`,
+              style: { fontSize: 'var(--wf-micro-label)' }, title: `launched by @${run.origin || 'unknown'}`,
               children: `@${run.origin || 'unknown'}` }),
             // S1: the this-chat mark never breaks across two lines (item 1) and
             // never sits below the 11px floor — the host pill renders at 10px in
@@ -4999,12 +5081,12 @@ export function PaneRow({ run, thisChat, onAsk }) {
         held
           ? jsxs('span', {
               className: 'wf-fleet-fact',
-              style: { fontSize: 'var(--wf-row-title, 15px)', fontWeight: 600, lineHeight: 1.3,
+              style: { fontSize: 'var(--wf-card-title)', fontWeight: 600, lineHeight: 1.3,
                 color: 'var(--ui-text-primary, #dbe0e5)', minWidth: 0 },
               children: [
                 jsx('span', {
                   className: 'wf-fleet-prefix',
-                  style: { fontSize: 13, fontWeight: 600, color: tone.color },
+                  style: { fontSize: 'var(--wf-body-text)', fontWeight: 600, color: tone.color },
                   children: `${statusGlyph(run.status)} ${shownWord}${dwell ? ` · ${dwell}` : ''}`
                 }, 'prefix'),
                 showFact ? jsx('span', { className: 'wf-fleet-run', children: fact }, 'question') : null
@@ -5014,7 +5096,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
               // 13px fact baseline is the two-baseline body law (P26) — an inline
               // style, not a novel bracket class on a purged host build.
               className: 'wf-fleet-fact',
-              style: { whiteSpace: 'normal', fontSize: '0.8125rem', lineHeight: 1.35 },
+              style: { whiteSpace: 'normal', fontSize: 'var(--wf-body-text)', lineHeight: 1.35 },
               children: [
                 jsx('span', { className: 'wf-fleet-prefix', style: { color: tone.color, fontWeight: 600 }, children: `${statusGlyph(run.status)} ${shownWord}` }),
                 showFact ? jsx('span', { className: 'wf-fleet-run', style: { color: 'var(--ui-text-secondary)' }, children: fact }) : null
@@ -5028,7 +5110,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
     // the numbers (a trailing chevron stands for the square). The
     // .wf-fleet-grid/.wf-fleet-ledger classes ride the ONE emitted sheet.
     meta: jsxs('span', { className: 'wf-fleet-grid', children: [
-      jsxs('span', { className: 'wf-fleet-ledger', style: { fontVariantNumeric: 'tabular-nums', textAlign: 'right' }, children: [
+      jsxs('span', { className: 'wf-fleet-ledger', style: { fontVariantNumeric: 'var(--wf-numerals)', textAlign: 'right' }, children: [
         // Row 1: the CAPS micro-labels; row 2: the values. Grid auto-flow
         // places the label run first, the value run second — four columns,
         // labels over values, the frame's exact stack. A missing value keeps
@@ -5048,7 +5130,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
 }
 
 export function WorkflowsPane() {
-  const { data, error } = useQuery(listQuery())
+  const { data, error, isFetching } = useQuery(listQuery())
   const qc = useQueryClient()
   const [filter, setFilter] = useState('All')
   // REVISIONS item 2 (RC-02): the rail and the landing are ONE component in
@@ -5083,8 +5165,12 @@ export function WorkflowsPane() {
     ? jsx('button', {
         type: 'button', title: 'Retry', onClick: retry,
         // RC11 (surface: stale): a 44px pill affordance, not fine print.
+        // RC-06 (item 19): the label is the ACTION; the data mode it acts
+        // on is the header pair's job ('cached'), so no em-dash prefix and
+        // no doubled state word here.
         style: { ...RETRY_PILL },
-        children: '— stale · retry'
+        title: 'Rows shown are from the last successful read',
+        children: 'Retry'
       }, 'census-stale')
     : null
   // Same key pairing as SessionStrip: owner.session_id pairs with the runtime id,
@@ -5195,8 +5281,8 @@ export function WorkflowsPane() {
       title: n === '0' ? `No ${name.toLowerCase()} runs in this census — the filter is still live` : `Show ${name.toLowerCase()} runs`,
       style: {
         cursor: 'pointer', display: 'inline-flex', alignItems: 'baseline', gap: 6,
-        height: 'var(--wf-touch)', padding: '0 12px', borderRadius: 8,
-        fontSize: 13, fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums', fontWeight: 600,
+        height: 'var(--wf-touch)', padding: '0 12px', borderRadius: 'var(--wf-radius-control)',
+        fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums', fontWeight: 600,
         border: `1px solid ${active ? 'var(--wf-selected-border)' : 'var(--wf-chip-border)'}`,
         background: active ? 'var(--wf-selected)' : 'transparent',
         color: 'var(--ui-text-secondary)', opacity: n === '0' ? 0.55 : 1
@@ -5214,8 +5300,8 @@ export function WorkflowsPane() {
     'aria-label': 'Search runs',
     onChange: e => setQuery(String(e?.target?.value ?? '')),
     style: {
-      boxSizing: 'border-box', height: 'var(--wf-touch)', padding: '0 12px', fontSize: 13,
-      borderRadius: 8, background: 'var(--wf-recessed)', border: '1px solid var(--wf-chip-border)',
+      boxSizing: 'border-box', height: 'var(--wf-touch)', padding: '0 12px', fontSize: 'var(--wf-body-text)',
+      borderRadius: 'var(--wf-radius-control)', background: 'var(--wf-recessed)', border: '1px solid var(--wf-chip-border)',
       color: 'var(--ui-text-secondary)', outline: 'none'
     }
   }, 'fleet-search')
@@ -5329,8 +5415,8 @@ export function WorkflowsPane() {
         // content spreads into the pane body — every branch of this ternary
         // is an ARRAY (a single element throws 'content is not iterable').
         ? [jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 8px' }, children: [
-            box('text-sm font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Workflows unavailable'),
-            box('text-[0.6875rem] text-(--ui-text-tertiary)', String(error?.message || error)),
+            box('wf-body font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Workflows unavailable'),
+            box('wf-micro text-(--ui-text-tertiary)', String(error?.message || error)),
             jsx('button', { type: 'button', title: 'Retry', onClick: retry, style: RETRY_PILL, children: 'Retry' })
           ] }, 'census-error')]
         : [jsx(SkeletonRows, {}, 'loading')]
@@ -5351,10 +5437,14 @@ export function WorkflowsPane() {
       // filter row (below) entirely.
       jsx('div', {
         className: 'wf-fleet-head',
-        children: jsx('span', {
-          style: { fontSize: 22, fontWeight: 700, color: 'var(--ui-text-primary, #dbe0e5)' },
-          children: 'Workflows'
-        }, 'title')
+        // RC-14 (REVISIONS item 2, delta 15-1): exactly ONE header row — the
+        // title and the mode pair share the baseline, on the pane's single
+        // full-width header rule. No description sentence, no run id: chrome
+        // states what the surface IS, never what is selected.
+        children: jsxs('div', { className: 'wf-fleet-title-row', children: [
+          jsx('span', { className: 'wf-fleet-title-text', children: 'Workflows' }, 'title'),
+          jsx('span', { className: 'wf-fleet-mode-pair', children: fleetModePair(data, error, isFetching, filter) }, 'mode')
+        ] }, 'title-row')
       }, 'fleet-header'),
       // REVISIONS item 9: the hygiene strip is gone; its run-derived census
       // rides the filter chips (and the rail's count line), so no second
@@ -5367,7 +5457,7 @@ export function WorkflowsPane() {
         // fade (RC-28) — a clipped row must read as continuation.
         children: jsxs('div', {
           ref: listRef, onKeyDown: listKeys,
-          className: 'flex flex-col gap-0.5 px-1 pb-2 wf-fleet-list',
+          className: 'flex flex-col wf-fleet-list',
           children: [filterBand, matchingLine, ...content]
         })
       }),
