@@ -58,6 +58,27 @@ post-grant re-spawn) is recorded in this docstring and in PR #940's body; the
 per-lap logs behind it were not preserved in the review kit, so the number is
 cited, not re-derivable from evidence on disk.
 
+est-sy342.143 (PR #957's MERGE review FU-A): the park hand-back re-base only
+runs when the park RETURNS. A runner SIGKILLed while its parked respawn's child
+is alive left the billable spawn stranded as proven-but-unbooked
+({attempts:1, base:0} beside logs a0..a2 — review probe P1e), and the next
+boot's heal refused `lifetime_cap_spent` for a grant the transient ladder
+never spent. `_ratelimit_park` now re-bases the window with `imminent=1`
+BEFORE each of its own respawns opens its log. The #963 re-review narrowed that
+pre-stamp onto the under-grant side: the raise is computed against the HEALED
+grant count (H1 — `_drive_retry_ladders`' first rung IS the park, so an
+un-healed count re-bases the resumed boot's own billable spawn and buys it a
+second rung), and it rides `park_pending` so it binds only once the spawn it
+pre-billed has a log (H2 — a kill between the stamp and the log open must not
+leave a raise for a spawn that never happened; U14g pins main's count). The
+U14 family kills a driven ladder at the crash instant (the respawn callback
+raises; the hand-back never runs) and hands the disk state to the boot-side
+consumers; U14g/U14h pin the cure is not wider
+than the bug (a stamp alone must not heal, refuse, or resurrect); I1 resumes a
+real killed park on its remaining rung and I2 revives one through the engine's
+own watchdog (the redrive door type-refuses an interrupted run; the tick
+zeroes the ledger at the generation boundary and respawns).
+
 Plain script, no pytest: exits non-zero on the first red.
 """
 import importlib.util
@@ -335,6 +356,284 @@ try:
           json.dumps({k: rec11.get(k) for k in ("refusal", "attempts", "error")}))
 finally:
     wf.random = _orig_rand10
+
+# ---------- est-sy342.143 FU-A (PR #957's MERGE review): the same over-refusal
+# arrives through a KILL, not a verdict. The re-base above runs only when
+# `_ratelimit_park` RETURNS; a runner SIGKILLed while its parked respawn runs
+# leaves the P1 disk state behind (review probe P1e): {attempts:1, base:0}
+# beside logs a0..a2. The next boot's `_window_proven_respawns` heals that to
+# 2 and refuses `lifetime_cap_spent` at the default cap 2 — billing the ladder
+# for a spawn it never granted, with a refusal text that over-states the
+# grants. Cure: `_ratelimit_park` re-bases with `imminent=1` BEFORE each of its
+# own respawns opens its log — the same value the hand-back would write once
+# the spawn lands on disk, so a kill-instant snapshot can never strand a
+# billable spawn again. The U14 family drives the REAL ladder and the REAL
+# park and kills the drive at the crash instant (the respawn callback raises
+# after writing its log; the hand-back never runs), then hands the disk state
+# to the boot-side consumers. U14g/U14h pin the cure is not wider than the
+# bug (a stamp alone must not heal, refuse, or resurrect); I1/I2 repeat the
+# crash face against a real `wf.py run` child.
+class _ParkCrash(Exception):
+    pass
+
+def _alog(tagdir, idx, n):
+    return tagdir / "logs" / (f"a.{idx}.a{n}.log" if idx is not None else f"a.a{n}.log")
+
+def park_crash_shape(tag, cap, seq, crash_at, idx=None, log_at_crash=True):
+    """The probe's P1 shape through the real ladder, died mid-park: `seq` is
+    the (error_class, spawn number) of every respawn the fake makes, and the
+    drive raises at the `crash_at`-th respawn — the SIGKILL instant: the log
+    is on disk (unless log_at_crash is False: killed between the stamp and
+    the Popen) and no hand-back ever ran. The window file left behind is
+    exactly what the next boot reads."""
+    r = fresh_run(tag)
+    (r / "logs").mkdir()
+    _alog(r, idx, 0).write_text("boot 1's transport death\n")
+    meta = unit_meta(r, ratelimit_interval=0.05, ratelimit_jitter=0.0,
+                     retry_backoff=[0.01, 0.01])
+    node = {"id": "a", "type": "agent", "timeout": 600,
+            "retry": {"transient": cap, "bounded": 1}}
+    made = []
+    def respawn(**kw):
+        cls, n = seq[min(len(made), len(seq) - 1)]
+        if len(made) + 1 == crash_at:
+            if log_at_crash:
+                _alog(r, idx, n).write_text("x")
+            raise _ParkCrash(n)
+        made.append(n)
+        _alog(r, idx, n).write_text("x")
+        if cls == "done":
+            return {"status": "done", "output": {"ok": 1}, "spawn": n, "ms": 5}
+        return {"status": "failed", "error": "boom", "error_class": cls,
+                "raw": BANNER10 if cls == "ratelimit" else "conn", "ms": 5,
+                "spawn": n, "skey": f"a#a{n}", "profile_home": None}
+    _oc, _or = wf._attempt_api_calls, wf.random
+    wf._attempt_api_calls = lambda *a, **k: 0     # zero-call evidence: replay safe
+    wf.random = random.Random(0.5)
+    try:
+        try:
+            wf._transient_retry(meta, {"status": "failed", "error": "boom",
+                                       "error_class": "transport", "ms": 5, "spawn": 0,
+                                       "skey": "a#a0", "profile_home": None},
+                                respawn, "node",
+                                {"node": "a"} if idx is None else {"node": "a", "index": idx},
+                                node=node)
+        except _ParkCrash:
+            pass
+    finally:
+        wf._attempt_api_calls, wf.random = _oc, _or
+    return r, node
+
+def next_boot(d, node, idx=None):
+    """The probe's next-boot drive: the REAL gate, then — when it grants — the
+    boot's first spawn dies transport and the real ladder runs. Returns the
+    refusal (or None), the spawns the boot made, its final verdict, and the
+    window file it left."""
+    sp = wf._honor_retry_window(unit_meta(d), "a", idx, node=node)
+    out = {"gate": sp}
+    if sp is not None or not isinstance(sp, (dict, type(None))):
+        return out
+    hi = wf._spawn_floor_from_logs(d, {"id": "a"}, idx)
+    n0 = hi + 1
+    _alog(d, idx, n0).write_text("boot 2's first spawn dies transport\n")
+    made = [n0]
+    def respawn2(**kw):
+        n = made[-1] + 1
+        _alog(d, idx, n).write_text("x")
+        made.append(n)
+        return {"status": "failed", "error": "boom", "error_class": "transport",
+                "raw": "conn", "ms": 5, "spawn": n, "skey": f"a#a{n}",
+                "profile_home": None}
+    _oc, _or = wf._attempt_api_calls, wf.random
+    wf._attempt_api_calls = lambda *a, **k: 0
+    wf.random = random.Random(0.5)
+    try:
+        rec = wf._transient_retry(unit_meta(d, retry_backoff=[0.01, 0.01]),
+                                  {"status": "failed", "error": "boom",
+                                   "error_class": "transport", "ms": 5,
+                                   "spawn": n0, "skey": f"a#a{n0}",
+                                   "profile_home": None},
+                                  respawn2, "node",
+                                  {"node": "a"} if idx is None else {"node": "a", "index": idx},
+                                  node=node)
+    finally:
+        wf._attempt_api_calls, wf.random = _oc, _or
+    out["boot_spawns"] = made
+    out["final"] = {k: rec.get(k) for k in ("error_class", "attempts", "refusal")}
+    out["window_after"] = json.loads((d / "retry-window.json").read_text()) \
+        .get("a" if idx is None else f"a#{idx}")
+    return out
+
+_orig_rand14 = wf.random
+try:
+    # U14/U14b/U14c — the review's P1e face at the default cap 2: crash in the
+    # park's FIRST respawn (a2 on disk, no hand-back).
+    r14, node14 = park_crash_shape("u14-killpark", 2,
+                                   [("ratelimit", 1), ("transport", 2)], 2)
+    _w14 = json.loads((r14 / "retry-window.json").read_text())["a"]
+    check("U14 the kill-instant disk state is the CURED shape: the park stamped its "
+          "high-water BEFORE a2 opened its log, so the entry reads {attempts:1, "
+          "base:1} — main leaves the raw {attempts:1, base:0} the next boot heals "
+          "to 2 and refuses",
+          _w14.get("attempts") == 1 and _w14.get("base") == 1, json.dumps(_w14))
+    _out14 = next_boot(r14, node14)
+    check("U14b the boot-side gate passes on the killed-park state: no "
+          "`lifetime_cap_spent` refusal bought by a spawn the KILL prevented the "
+          "hand-back from re-basing out (main refuses)",
+          _out14.get("gate") is None, json.dumps(_out14.get("gate")))
+    check("U14c the wait-resume then lands the cap exactly: the boot's first spawn "
+          "dies transport, the floor heals the window to the two grants the "
+          "generation has now seen (the first-spawn corpse counts as a filled "
+          "grant, the under-grant bias), and the boot makes ONE spawn — the bound "
+          "is spent with no park respawn ever billed, on the EXECUTED-ladder "
+          "verdict with no refusal stamp (the boot spawned and let the ladder "
+          "speak; a `lifetime_cap_spent` refusal would be the bug)",
+          _out14.get("boot_spawns") == [3]
+          and _out14.get("final", {}).get("error_class") == "transport_exhausted"
+          and _out14.get("final", {}).get("refusal") is None
+          and (_out14.get("window_after") or {}).get("attempts") == 2
+          and (_out14.get("window_after") or {}).get("base") == 1,
+          json.dumps(_out14))
+
+    # U14d — cap 1: the kill face must still REFUSE (the one grant is spent,
+    # U11's ruling), and only the grant COUNT may change.
+    r14d, node14d = park_crash_shape("u14d-cap1", 1,
+                                     [("ratelimit", 1), ("transport", 2)], 2)
+    _gate14d = wf._honor_retry_window(unit_meta(r14d), "a", None, node=node14d)
+    _rec14d = wf._window_spent_record(node14d, _gate14d or {})
+    check("U14d at cap 1 the killed-park boot still refuses `lifetime_cap_spent`, "
+          "and the refusal names the grants actually made (1) — main's un-stamped "
+          "entry over-states it as the park's respawn (2)",
+          isinstance(_gate14d, dict)
+          and _rec14d.get("refusal") == "lifetime_cap_spent"
+          and "1 persisted re-spawn grant(s)" in _rec14d.get("error", "")
+          and "2 persisted" not in _rec14d.get("error", ""),
+          json.dumps({k: _rec14d.get(k) for k in ("refusal", "attempts", "error")}))
+
+    # U14e — the same kill inside a FAN-OUT ITEM's park (window key a#2, item
+    # spawn logs a.2.aN): the restart-mid-wave face — a sibling-driven item
+    # killed mid-park must not lose the item's remaining rung either.
+    r14e, node14e = park_crash_shape("u14e-fan", 2,
+                                     [("ratelimit", 1), ("transport", 2)], 2, idx=2)
+    _w14e = json.loads((r14e / "retry-window.json").read_text())["a#2"]
+    _out14e = next_boot(r14e, node14e, idx=2)
+    check("U14e a fan-out item killed mid-park: the a#2 entry is stamped (base 1) "
+          "and the boot grants its remaining rung (main heals to 2 and refuses "
+          "the item's cap)",
+          _w14e.get("attempts") == 1 and _w14e.get("base") == 1
+          and _out14e.get("gate") is None and _out14e.get("boot_spawns") == [3],
+          json.dumps({"entry": _w14e, "boot": _out14e}))
+
+    # U14f — TWO parked respawns, killed in the second: every park spawn is
+    # stamped out as it opens, so the entry sits at high-water-minus-grants
+    # (base 2) and the boot still owes one rung. Main bills both park spawns
+    # and refuses with '3 persisted' at cap 2.
+    r14f, node14f = park_crash_shape("u14f-twopark", 2,
+                                     [("ratelimit", 1), ("ratelimit", 2),
+                                      ("transport", 3)], 3)
+    _w14f = json.loads((r14f / "retry-window.json").read_text())["a"]
+    _gate14f = wf._honor_retry_window(unit_meta(r14f), "a", None, node=node14f)
+    check("U14f killed in the SECOND parked respawn: the entry rides base 2 "
+          "(high-water 3 minus the one grant), the file is not healed, and the "
+          "gate does not refuse (main: base 0, heals to 3, refuses)",
+          _w14f.get("attempts") == 1 and _w14f.get("base") == 2
+          and _gate14f is None, json.dumps({"entry": _w14f, "gate": _gate14f}))
+
+    # U14g — the cure is not wider than the bug: killed AFTER the stamp but
+    # BEFORE the log opened (no spawned child on disk) must leave the boot
+    # exactly where an un-parked window leaves it. The raised base is
+    # PROVISIONAL — the entry names the spawn it pre-billed, and because a
+    # resumed boot numbers its own first spawn EXACTLY where the killed respawn
+    # left off, the gate must revert the raise durably rather than let that
+    # later corpse earn it. Reverted, the floor books the boot's first spawn as
+    # the grant the stamp was for (main's count), so the boot runs ZERO rungs:
+    # honouring the raise instead spends a second rung, and the over-grant is
+    # the direction est-sy342.122 rules out (#963 re-review H2).
+    r14g, node14g = park_crash_shape("u14g-nospawn", 2,
+                                     [("ratelimit", 1), ("transport", 2)], 2,
+                                     log_at_crash=False)
+    _w14g = json.loads((r14g / "retry-window.json").read_text())["a"]
+    _out14g = next_boot(r14g, node14g)
+    check("U14g a kill between the stamp and the spawn's log open leaves NOTHING "
+          "billable: the stamped raise carries `park_pending` naming the spawn it "
+          "pre-billed (2), the boot-side gate reverts it (no heal, no refusal on "
+          "the reverted base) and WIPES the marker — one entry never carries two "
+          "pending raises — and the boot makes ONE spawn — its own first spawn "
+          "fills the grant, the rung the honoured raise would spend is already spent",
+          _w14g.get("attempts") == 1 and _w14g.get("base") == 1
+          and isinstance(_w14g.get("park_pending"), dict)
+          and _w14g["park_pending"].get("spawn") == 2
+          and _out14g.get("gate") is None and _out14g.get("boot_spawns") == [2]
+          and (_out14g.get("window_after") or {}).get("attempts") == 2
+          and (_out14g.get("window_after") or {}).get("base") == 0
+          and "park_pending" not in (_out14g.get("window_after") or {}),
+          json.dumps({"entry": _w14g, "boot": _out14g}))
+
+    # U14h — and a park that RECOVERS after being pre-stamped must still CLEAR
+    # the window: the settle verdict outranks every re-base (the hand-back
+    # re-base already had this law; the pre-respawn stamp must not resurrect).
+    r14h, node14h = park_crash_shape("u14h-recover", 2,
+                                     [("ratelimit", 1), ("done", 2)], 0)
+    check("U14h a parked respawn that ANSWERS still clears the window: the "
+          "pre-respawn stamp is gone with the entry, not written back "
+          "(`retry-window.json` absent)",
+          not (r14h / "retry-window.json").exists(),
+          (r14h / "retry-window.json").read_text()
+          if (r14h / "retry-window.json").exists() else "")
+
+    # U14i — the PRE-LADDER face (#963 re-review H1): the chain's FIRST rung IS
+    # `_ratelimit_park` (wf.py `_drive_retry_ladders`), so a resumed boot whose
+    # own first spawn dies on the banner stamps the base before
+    # `_transient_retry`'s entry heal has booked the spawn the previous boot
+    # lost at the SIGKILL seam. Stamping `hi + 1 - attempts` there re-bases that
+    # billable spawn into park currency and the SAME boot grants one extra
+    # transient rung — past the cap+1 bound main honors (cap 2: main a0..a3,
+    # head a0..a4). The disk state at boot 2's entry is the est-sy342.122
+    # lost-increment shape verbatim: logs a0, a1 beside {attempts:1, base:0}
+    # (rung 1's respawn died before its save could book it).
+    r14i = fresh_run("u14i-preladder")
+    (r14i / "logs").mkdir()
+    _alog(r14i, None, 0).write_text("boot 1's transport death\n")
+    _alog(r14i, None, 1).write_text("boot 1's rung-1 respawn: the save was lost\n")
+    (r14i / "retry-window.json").write_text(json.dumps({"a": {
+        "deadline": time.time() - 5.0, "attempts": 1, "base": 0,
+        "log": [{"attempt": 0, "error_class": "transport", "at": "t"}]}}))
+    node14i = {"id": "a", "type": "agent", "timeout": 600,
+               "retry": {"transient": 2, "bounded": 1}}
+    _made14i = []
+    def spawn14i(**kw):
+        _n14i = wf._spawn_floor_from_logs(r14i, {"id": "a"}, None) + 1
+        _made14i.append(_n14i)
+        _alog(r14i, None, _n14i).write_text("x")
+        _c14i = "ratelimit" if len(_made14i) == 1 else "transport"
+        return {"status": "failed", "error": "boom", "error_class": _c14i,
+                "raw": BANNER10 if _c14i == "ratelimit" else "conn", "ms": 5,
+                "spawn": _n14i, "skey": f"a#a{_n14i}", "profile_home": None}
+    _oc, _or = wf._attempt_api_calls, wf.random
+    wf._attempt_api_calls = lambda *a, **k: 0
+    wf.random = random.Random(0.5)
+    try:
+        _rec14i = wf._drive_retry_ladders(
+            unit_meta(r14i, ratelimit_interval=0.05, ratelimit_jitter=0.0,
+                      retry_backoff=[0.01, 0.01]),
+            spawn14i, "node", {"node": "a"}, node14i)
+    finally:
+        wf._attempt_api_calls, wf.random = _oc, _or
+    _w14i = json.loads((r14i / "retry-window.json").read_text())["a"]
+    check("U14i the pre-ladder park stamps against the HEALED grant count: boot 2's "
+          "first spawn (a2 — the corpse the floor law books as the filled grant) "
+          "stays billed, so the entry lands at base 1 (not hi+1-attempts 2), the "
+          "drive adds ONE spawn (a3, the park's own respawn) and the ladder runs no "
+          "second rung (head stamps base 2, un-books a2 and grants a4)",
+          _w14i.get("attempts") == 2 and _w14i.get("base") == 1
+          and _made14i == [2, 3] and not _alog(r14i, None, 4).exists()
+          and _rec14i.get("error_class") == "transport_exhausted"
+          and _rec14i.get("refusal") is None,
+          json.dumps({"entry": _w14i, "made": _made14i,
+                      "final": {k: _rec14i.get(k) for k in
+                                ("error_class", "attempts", "refusal")}}))
+finally:
+    wf.random = _orig_rand14
 
 # ---------- est-sy342.128 FU-3 (PR #940's MERGE review): a LEGACY entry — one
 # written before the `base` key existed, by a runner that has since been
@@ -742,6 +1041,123 @@ check("C2 the node stopped at cap+1 = 4 spawns: an anchor a later boot re-stamps
 final5 = json.loads((r5 / "retry-window.json").read_text())["a"]
 check("C2b the window closed at the cap with the anchor still the first boot's 0",
       final5.get("attempts") == 3 and final5.get("base") == 0, json.dumps(final5))
+
+# ---------- est-sy342.143 FU-A (PR #957's MERGE review): the killed-mid-park
+# face at the runner level. Boot 1 parks and is SIGKILLed while the park's OWN
+# respawn is alive (the child holds SLEEP 5, so the kill window is the child's
+# whole life, not a race); the parked respawn's answer therefore never reaches
+# the hand-back re-base. The disk state left behind is the review's P1e shape
+# ({attempts:1, base:0} beside logs a0..a2 on main; {attempts:1, base:1} with
+# the cure, which stamps the park high-water BEFORE each respawn opens its
+# log). I1 resumes and I2 redrives over it — the crash -> wait-resume and
+# crash -> redrive interleavings of the park path. The goal's LINE 1 is the
+# resume preamble's fixed line 1 so the fake's prompt-keyed mode counter sees
+# every spawn (first, ladder respawn, parked respawn, next boot) under ONE
+# key: transport -> banner -> park -> answer, in order.
+_GOAL143 = "## Resume from a dead attempt (machine preamble) SLEEP 5"
+_shutil_rmtree = shutil.rmtree
+def killpark_run(tag):
+    r_ = mk(tag, [{"id": "a", "type": "agent", "goal": _GOAL143,
+                  "retry": {"transient": 2}}],
+            retry_backoff=[0.3, 0.3], ratelimit_interval=0.35, ratelimit_jitter=0.0)
+    _shutil_rmtree(HOME / f"att-{tag}", ignore_errors=True)
+    return r_, dict(runner_env(), FAKE_MODE="ratelimit_after_transport",
+                    FAKE_RL_FAILS="1", FAKE_ATTEMPT_DIR=str(HOME / f"att-{tag}"))
+
+r6, env6 = killpark_run("est9c-killpark")
+p6 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "est9c-killpark"],
+                      env=env6, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+parked6 = False
+t_end6 = time.time() + 90
+while time.time() < t_end6:
+    if (r6 / "logs" / "a.a2.log").exists():     # the PARK's respawn: log opened, child alive
+        os.kill(p6.pid, signal.SIGKILL)
+        p6.wait()
+        parked6 = True
+        break
+    time.sleep(0.02)
+check("K0 the kill landed mid-park (the park's own respawn a2 was in flight at SIGKILL)",
+      parked6, [x.name for x in spawn_logs(r6)])
+time.sleep(6.5)                                # the orphan dies OUTLIVED: no adoption
+subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", "est9c-killpark"],
+               env=env6, capture_output=True, text=True, timeout=180)
+rec6 = json.loads((r6 / "nodes" / "a.json").read_text())
+logs6 = [x.name for x in spawn_logs(r6)]
+check("I1 the boot after a killed park RESUMES on its remaining rung instead of "
+      "refusing: the parked respawn was never billed, so the node is re-driven to "
+      "an answer (spawn a3) and settles done — main heals the un-stamped {1, 0} "
+      "entry to 2 and commits `lifetime_cap_spent` without EVER spawning a3",
+      rec6.get("status") == "done" and logs6 == ["a.a0.log", "a.a1.log",
+                                                 "a.a2.log", "a.a3.log"],
+      json.dumps({"status": rec6.get("status"),
+                  "error_class": rec6.get("error_class"), "logs": logs6}))
+check("I1b the settled answer cleared the window (no healed entry left behind)",
+      not (r6 / "retry-window.json").exists(),
+      (r6 / "retry-window.json").read_text() if (r6 / "retry-window.json").exists() else "")
+
+# I2 — the same kill through the engine's OWN revival: the `redrive` verb is
+# the FAILED-run door and must type-refuse an interrupted one (the death scene
+# stands — my stamped entry must not tempt it into a resurrection), and the
+# watchdog tick is the crash->redrive face: it zeroes the grant ledger at the
+# generation boundary (P40 — the stamped base and the pacer deadline survive
+# byte-exact) and respawns a fresh runner. The revived boot must reach its
+# answer with NO `lifetime_cap_spent` anywhere: on main the crash state heals
+# to a spent cap the moment ANY un-zeroed debt reads it, and a stamp that
+# over-bills would refuse the fresh generation's first spawn.
+r7, env7 = killpark_run("est9c-killpark-rd")
+p7 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "est9c-killpark-rd"],
+                      env=env7, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+parked7 = False
+t_end7 = time.time() + 90
+while time.time() < t_end7:
+    if (r7 / "logs" / "a.a2.log").exists():
+        os.kill(p7.pid, signal.SIGKILL)
+        p7.wait()
+        parked7 = True
+        break
+    time.sleep(0.02)
+check("K0b the kill landed mid-park on the revival shape too", parked7,
+      [x.name for x in spawn_logs(r7)])
+time.sleep(6.5)                                 # the orphan dies OUTLIVED: no adoption
+_rd7 = subprocess.run([sys.executable, str(BUILD / "wf.py"), "redrive", "est9c-killpark-rd",
+                       "--mode=same-fingerprint-resume"],
+                      env=env7, capture_output=True, text=True, timeout=60)
+check("K1 the redrive door type-REFUSES the interrupted run (failed-run verb; the "
+      "death scene stands — revival rides the watchdog, not a smuggled redrive)",
+      _rd7.returncode == 1 and "interrupted" in (_rd7.stdout + _rd7.stderr),
+      (_rd7.stdout + _rd7.stderr)[:200])
+# The tick bakes its own cron shim and refuses an UNROOTED entrypoint (the same
+# fence test_grant_ledger_generation_3qo rides); a hermetic worktree declares
+# itself a stable root for the tick only.
+_env7t = dict(env7, WF_ARGV_STABLE_ROOTS=str(BUILD))
+_wd7 = subprocess.run([sys.executable, str(BUILD / "wf.py"), "tick"],
+                      env=_env7t, capture_output=True, text=True, timeout=120)
+_reset7 = [x for x in ((r7 / "events.jsonl").read_text().splitlines()
+                       if (r7 / "events.jsonl").exists() else [])
+           if "grant_ledger_reset" in x]
+_end7 = time.time() + 120
+rec7 = {}
+while time.time() < _end7:
+    rec7 = json.loads((r7 / "nodes" / "a.json").read_text()) \
+        if (r7 / "nodes" / "a.json").exists() else {}
+    if rec7.get("status") in ("done", "failed", "partial", "skipped") \
+            and (r7 / "logs" / "a.a3.log").exists():
+        break
+    time.sleep(0.1)
+check("I2 the watchdog revival of a killed park ran its fresh generation: the P40 "
+      "boundary zeroed the ONE booked grant, the respawn made its spawn (a3), and "
+      "the run settled with NO `lifetime_cap_spent` anywhere (a stamped base that "
+      "over-billed would refuse the fresh generation at its first spawn). The tick "
+      "may exit 1 AFTER its revival work on the cron-shim bake — this harness is a "
+      "linked git worktree, which the bake fence calls volatile by construction; "
+      "the revival events and the settled record are the claim, and they stand.",
+      (len(_reset7) >= 1 and (_wd7.returncode == 0 or "refusing to bake" in _wd7.stderr)
+       and (r7 / "logs" / "a.a3.log").exists()
+       and rec7.get("status") == "done"
+       and "lifetime_cap_spent" not in json.dumps(rec7)),
+      json.dumps({"tick_rc": _wd7.returncode, "resets": _reset7[-1:],
+                  "rec": {k: rec7.get(k) for k in ("status", "error_class", "refusal")},
+                  "tick_out": (_wd7.stdout + _wd7.stderr)[-300:]}))
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
