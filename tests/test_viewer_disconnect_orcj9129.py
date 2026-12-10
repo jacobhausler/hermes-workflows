@@ -1537,7 +1537,7 @@ def _drive_run_child_shape(tag, capture, schema):
                 patch.object(wf, "_native_wake", return_value=None), \
                 patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
             recz = wf.run_child(metaz, nodez, {"work": nodez}, "answer then die", "",
-                                nodez["schema"], attempt=1, skey=f"wf:n4z{tag}:work")
+                                nodez.get("schema"), attempt=1, skey=f"wf:n4z{tag}:work")
         for _ in range(50):             # the FakeGateway records after its ack
             if gwz.frames:
                 break
@@ -1551,21 +1551,26 @@ def _drive_run_child_shape(tag, capture, schema):
         return (recz, frames, sidx, ends.get(sidx) is not None, spawns)
 
 
-# Item 4 — the guard has an effect on this face. The print's OWN class may not
+# Item 4 — the guard has an effect on this face: the print's OWN class may not
 # reach the record over a later machine marker, and it may not dial a turn the
-# marker says the child already reported. (est-sy342.148 item 5 then rules the
-# remaining choice, and the leg below tightens to the classifier's class.)
-# REVERSAL (MN4, at origin/main and at this head): deleting the cross-check
-# makes the record `partial viewer_disconnect` with ONE session.interrupt frame
-# and `settled_after_dial` — this leg alone reddens (72/1), because the class,
-# the settlement phase and the frame count are all asserted here.
+# marker says the child already reported. Item 5 rules the remaining choice:
+# the adopt face may not answer `done` either, because a real `Error: ` print
+# is death evidence whatever rc says and run_child's rc!=0 face types the same
+# capture `transport` — so the leg asserts the CLASSIFIER's class, and the two
+# faces meet. Both reversals redden this one leg: at origin/main it is `done`
+# (the cross-check nulled the print), under MN4 it is `viewer_disconnect` +
+# ONE dial + settled_after_dial (the print's own class won the contest that N4
+# had already judged).
 _rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("n4bguard", N4B_CAPTURE, REQ)
-check("item 4 (N4, adopt face): a real disconnect print UNDER a later machine marker "
-      "may not commit the print's own class and may not dial — no viewer_disconnect, "
-      "no gateway_settlement, 0 frames, the LIVE row untouched (RED under mutant MN4, "
-      "which deletes the `_death_print != eclass` cross-check: partial "
-      "viewer_disconnect + ONE session.interrupt + settled_after_dial)",
-      _rec.get("error_class") != "viewer_disconnect"
+check("items 4+5 (N4 + the face divergence, adopt face): a real disconnect print UNDER "
+      "a later machine marker is demoted to the CLASSIFIER's class — partial, the "
+      "harvested fence rides, error_class transport, no gateway_settlement, 0 frames, "
+      "the LIVE row untouched (RED at origin/main: done with no class at all; RED "
+      "under mutant MN4: partial viewer_disconnect + ONE session.interrupt + "
+      "settled_after_dial)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and _rec.get("error_class") == "transport"
       and "gateway_settlement" not in _rec and not _fr
       and _term is False and _dterm is False,
       str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
@@ -1583,6 +1588,36 @@ check("item 4 twin (rc observable): the SAME capture run by run_child spawns ONC
       and _termz is False,
       str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
       + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
+# Item 5, schemaless twin (reviewer probe n4a): the same capture with no node
+# schema, so nothing is harvestable — the generic adopted-death return, where
+# run_child commits `failed transport` and origin/main's adopt face committed
+# `done`. REVERSAL: the MAINBYTES mutant (main's `_death_print != eclass` ->
+# None restored on the head tree) reddens this leg alone.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("n4aguard", N4A_CAPTURE, None)
+check("item 5 (schemaless twin, adopt face): the same print-plus-marker capture with no "
+      "harvestable answer commits failed transport with the settlement duty unowed — "
+      "no gateway_settlement, 0 frames, the LIVE row untouched (RED at origin/main: "
+      "done; RED under MAINBYTES)",
+      _rec.get("status") == "failed" and _rec.get("error_class") == "transport"
+      and str(_rec.get("error", "")).startswith("adopted child died (rc unobservable")
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+_recz2, _frz2, _sidz2, _termz2, _spawnsz2 = _drive_run_child_shape(
+    "n4amarker", N4A_CAPTURE, None)
+check("item 5 twin (rc observable, schemaless): the same capture exits 1 as failed "
+      "transport, ONE spawn, no settlement fact and no dial — so the two faces now "
+      "read the same death the same way (green at origin/main: this face always "
+      "typed it right; the leg is the other half of the pair)",
+      _spawnsz2 == 1 and _recz2.get("status") == "failed"
+      and _recz2.get("error_class") == "transport"
+      and "gateway_settlement" not in _recz2 and not _frz2
+      and _termz2 is False,
+      str({k: _recz2.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz2} frames={len(_frz2)} term={_termz2}")
 
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)

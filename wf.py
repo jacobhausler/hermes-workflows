@@ -12510,13 +12510,28 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     # item 4 widens the gate to every class the trailing block types, holding
     # the class itself: `_death_print` is the one test every adopt face uses
     # to decide the class and the leg — non-NULL only when the capture really
-    # prints the death the classifier named, and it is that class. Settlement
-    # stays viewer_disconnect's alone: NOT_SENT proves nothing was sent and the
-    # refusal creates no in-flight turn, so neither owes a dial (the rc!=0
-    # face's law, adopted-face twin).
+    # prints a death, and the class it carries is the CLASSIFIER's answer.
+    # Settlement stays viewer_disconnect's alone: NOT_SENT proves nothing was
+    # sent and the refusal creates no in-flight turn, so neither owes a dial
+    # (the rc!=0 face's law, adopted-face twin).
     _death_print = _f2_real_error_print(out)
-    if _death_print != eclass:
-        _death_print = None
+    if _death_print is not None and _death_print != eclass:
+        # est-sy342.148 item 5 (the #964 review's FU-5): the print's own class
+        # lost the position contest — a machine marker BELOW it is the later
+        # fact (N4), and that is exactly what `_classify_rc_output` just
+        # answered. Matching the classifier's verdict to the print instead of
+        # nulling the print laundered the death: the guard's `done` on this face
+        # is the divergence run_child does not have, because run_child can SEE
+        # rc and commits the marker's class (its rc!=0 harvest arm types
+        # `error_class: eclass`, unstamped). A real `Error: ` print is death
+        # evidence whatever rc says, so the demotion keeps the classifier's
+        # class — `transport` for the reviewer's probe n4a/n4b captures on both
+        # faces — and the stamp rule is untouched (viewer_disconnect's alone, so
+        # a marker-classed death owes no dial on either face). The quote law is
+        # intact: `_f2_real_error_print` still returns None unless the typed
+        # line IS the print, so an earlier quote never buys a class (item 1) and
+        # never dials a completed turn (the s9exact/s10inside legs).
+        _death_print = eclass
     if _death_print and errs is not None and not errs:
         errs = None
     if errs is not None and not errs:
