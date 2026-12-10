@@ -97,6 +97,16 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+# est-sy342.146 FU-γ: pin the managed-child env for THIS process, at module
+# top, before any leg can read it. A seat that exports WORKFLOW_CHILD_MANAGED=1
+# (this lane's host does; scripts/suite.py sets 0 for its children, a bare
+# shell inherits whatever the gateway exported) makes the REAL _cli_help_probe
+# fire leg (xiv)'s spied Popen before run_child's spawn does: popen_entry
+# becomes [None, ts] — the pre-spawn placeholder the hook never saw — and the
+# leg reddens at ANY load. The leg's own _env manages only the HERMES_*/
+# WORKFLOW_* runtime keys, so it never covered this. The pin makes the file
+# seat-independent; the (wiring) FU-γ check below refuses its removal.
+os.environ["WORKFLOW_CHILD_MANAGED"] = "0"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, "/opt/hermes")
 import wf  # noqa: E402
@@ -2053,6 +2063,12 @@ def leg_wiring():
     g = src.index("_settle_session_titles(", e)
     check("(wiring) the terminal settle runs inside _end_run_turns, after the exit dial",
           e < f < g < e + src[e:].index("def _settle_session_titles"))
+    # est-sy342.146 FU-γ: the seat-independence pin itself, text-pinned.
+    self_src = Path(__file__).read_text(encoding="utf-8")
+    _anchor = 'os.environ["WORKFLOW_CHILD_MANAGED"] = "0"'
+    check("(wiring) est-sy342.146 FU-γ: the file pins WORKFLOW_CHILD_MANAGED=0 at module top, before any leg runs — a seat exporting 1 must not be able to redden leg (xiv) (removing the module-top assignment, or sinking it below a leg definition, reddens THIS check)",
+          _anchor in self_src
+          and self_src.index(_anchor) < self_src.index("def leg_i("))
 
 
 if __name__ == "__main__":
