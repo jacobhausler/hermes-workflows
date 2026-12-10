@@ -1361,6 +1361,34 @@ check("item 4: a schema'd adopted capture printing the core's resume-policy refu
       str({k: _rec.get(k) for k in ("status", "error_class")})
       + f" gs={'gateway_settlement' in _rec} frames={len(_fr)}")
 
+# item 4 workdir face (HOLD 7579496057 B1): the same NOT_SENT print with the
+# schema'd node's answer riding the child work dir instead of a stdout fence —
+# the `if hv_wd is not None:` return is a separate hunk from the fence return
+# s14notfence pins, and it owes the same law: the death's OWN class survives
+# the harvest, and NOT_SENT still owes no settlement (the stamp stays
+# viewer_disconnect's alone — this leg pins that no-stamp rule at this return
+# too; s14notfence pins it only at the fence return). RED at origin/main:
+# partial `unknown` — main's `_disc_print` typed only the disconnect, so the
+# workdir return laundered the sibling word. RED under M4w: gating this one
+# return back to viewer_disconnect reddens ONLY this leg (71/1) — s3wprose and
+# s5wd keep viewer_disconnect at this return, and s14notfence/s2fence ride the
+# other, unmuted return.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s17notwd", "Working.\n" + NOTS_ERR + "\n\nsession_id: @SID@\n", REQ,
+    answer_json='{"verdict": "ok", "files": []}')
+check("item 4 (workdir twin): a schema-declined NOT_SENT capture with a valid workdir "
+      "answer.json rides partial not_sent from harvest.source=workdir (RED at "
+      "origin/main: partial unknown; RED under an M4w gating of the hv_wd return to "
+      "viewer_disconnect alone), with no settlement fact, no frame, and the LIVE row "
+      "untouched",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and (_rec.get("harvest") or {}).get("source") == "workdir"
+      and _rec.get("error_class") == "not_sent"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "harvest")})[:300])
+
 # ---- est-sy342.135 item 1 (the #950 review's FU-A residual, probe s9): the ----
 # gate must be EXACT, not trailing-block-wide. The core prints its death as
 # `Error: ` + message on ONE line (gateway_chat.py failed()), so the typed line
