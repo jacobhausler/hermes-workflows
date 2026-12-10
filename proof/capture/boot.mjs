@@ -305,6 +305,11 @@ STEPS.push(() => { repairClasses(app); window.__fxReady = state })
 
 // ---- loud failures ------------------------------------------------------------
 addEventListener('error', e => {
+  // Same law as index.html: the ResizeObserver notice is browser-level noise
+  // the measure→setState chain also raises in the real app — filtered, never
+  // painted as a red plate (this listener runs second and used to undo the
+  // index.html filter).
+  if (/ResizeObserver loop/.test(String(e.message || ''))) return
   const d = document.createElement('div')
   d.className = 'wf-fixture-toast err'
   d.textContent = 'fixture error: ' + (e.message || e.error)

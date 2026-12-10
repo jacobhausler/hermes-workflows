@@ -80,8 +80,8 @@ export const FRAMES = [
     notes: 'CLOSEST STATIC STATE: the bench gallery is a multi-specimen sheet; rendered as the 12-node sweep whose nodes span the registered tone table on the live canvas' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', closest: true,
     notes: 'CLOSEST STATIC STATE: the ladder is a three-tier specimen; rendered as the NodePanel drawer (Complete tier) over the record' },
-  { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', ...D, theme: 'dark',
-    notes: 'the motion instrument as a real frame (CG-11): the footer row carries the budget and the reduction state, and this shot\'s census row carries the probe\'s two readings — what the admitted classes compute live, what the sheet DECLARES, and every @keyframes name the parser kept. The budget number is observable over time, which one still cannot show: this frame proves the instrument renders and the animation resolves; round 5\'s timed two-frame pair proves the cadence.' },
+  { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, ...D, theme: 'dark',
+    notes: 'the motion instrument as a real frame (CG-11): the HELD record — the held card pulls its border on the admitted wf-attention cycle (motion_probe.anims names the class; declared/keyframes carry what the sheet states under the reduce guard), and the canvas instrument row states the budget in UI voice (N active / cap, reduced auto). The landing render collapsed to a byte-copy of 01 (same scene, no admitted animator on it); this scene is the one the plugin actually animates. What this frame still cannot show is the budget NUMBER moving over time — that receipt is round 5\u2019s timed two-frame pair.' },
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, ...D, theme: 'dark', motion: 'reduce',
     notes: 'genuine reduced-motion rendering of the RUNNING scene (demo-steer record) under prefers-reduced-motion: reduce emulation: matchMedia true, admitted classes resolve to none — the calm render, pixels of its own; motion_probe carries the proof' },
   { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark',
@@ -210,18 +210,24 @@ const PROBE = `(() => {
   // pass the browser compiled: what each admitted class DECLARES, and which
   // @keyframes names survived parsing. 'declared with no parsed keyframe' is
   // the mangled-shorthand signature; 'computed none, keyframe present' is
-  // simply a reduced render.
+  // simply a reduced render. Since RC-19 the admitted CSS lives INSIDE the
+  // reduced-motion guard, so the walk descends grouped rules — a flat scan
+  // reads the guard as an empty sheet and reports dropped rules that exist.
   const declared = {}, keyframes = []
-  for (const sh of document.styleSheets) {
-    let rules = null
-    try { rules = sh.cssRules } catch { continue }
+  const walkRules = rules => {
     for (const rule of rules || []) {
       if (rule.type === CSSRule.KEYFRAMES_RULE) { keyframes.push(rule.name); continue }
+      if (rule.cssRules) { walkRules(rule.cssRules); continue }
       if (!rule.selectorText || !rule.style) continue
       const nm = rule.style.getPropertyValue('animation-name')
       if (!nm) continue
       for (const c of admitted) if (rule.selectorText.indexOf('.' + c) >= 0) declared[c] = nm
     }
+  }
+  for (const sh of document.styleSheets) {
+    let rules = null
+    try { rules = sh.cssRules } catch { continue }
+    walkRules(rules)
   }
   return JSON.stringify({ pluginRootFound: !!root,
     wf_canvas: pick('--wf-canvas'), wf_recessed: pick('--wf-recessed'), wf_hairline: pick('--wf-hairline'),

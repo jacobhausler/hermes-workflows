@@ -68,7 +68,9 @@ failed; every shot is also listed in `<out>/manifest.json` with its url + note.
   is the one place to follow it.
 - ResizeObserver "loop completed with undelivered notifications" is a browser-level
   async notice that the measure→setState chain also raises in the real app; index.html
-  filters it by law, everything else gets painted.
+  and boot.mjs both filter it by law (boot.mjs's loud-failure listener runs second and
+  once undid the filter — a red plate on 05/07 that belongs to no scene), everything
+  else gets painted.
 - Skeleton rows are SUPPRESSED CONTRAST by design (`--wf-btn-fill` blocks +
   `--wf-recessed` bars on the recessed panel): a vision pass can read the state as
   'blank'. The DOM is the receipt — `height:71px` × 10 rows + 'unavailable, not zero'.
@@ -136,15 +138,22 @@ for every frame now carries `browser_product`, and a `motion_probe`
   the probe could report nothing but `none`. The shorthand now parses, and the manifest's `motion_probe` carries TWO readings per frame:
   `anims` (what the admitted class computes live), `declared` (what the plugin's own sheet states for that class), and `keyframes` (every
   `@keyframes` name the parser kept). A rule the parser rejected and an effect the user suppressed are different facts, and the census now
-  says which one it holding. What one still cannot show is the budget NUMBER moving over time — that receipt is round 5's timed two-frame pair.
+  says which one it holding. Since RC-19 the admitted CSS sits inside `@media (prefers-reduced-motion: no-preference)`, so the probe's CSSOM
+  walk descends grouped rules — a flat scan reads the guard as an empty sheet and reports dropped rules that exist. Round 2 measured: staged
+  on the fleet LANDING, 21 was again a byte-copy of 01 (the landing carries no admitted animator), so the frame stages the HELD record — the
+  held card's live `wf-attention` pull plus the canvas instrument row stating the budget. What one still cannot show is the budget NUMBER
+  moving over time — that receipt is round 5's timed two-frame pair.
 - **04-gate-answering is the pending tier, not a copy of 03 (CG-5 closed, round 1).** The p1 identity pass proved the collapse: `?hang=1` keeps the POST in flight forever, but `stubs/sdk.mjs`'s `useMutation` returned a hardcoded `isPending: false`, so plugin.js's `disabled: mut.isPending` and its 'Saving answer…' line could never fire at the bench. The stub now holds a per-callsite pending cell (the micro-React `useState`) and flips it around the mutation, so the flag is per surface — the clicked door goes pending, the rows behind it do not — matching the real hook. Measured at this head: `04` differs from `03` inside the modal (the pending line paints below the option grid); the non-hanging answer states (`05`/`06`/`07`) settle back to `false` before the screenshot, so their pixels are unaffected.
-- Measured at this head: the ONE hoisted animation sheet (golden bytes) emits
-  its admitted CSS as one line with literal `\n` escapes, so CSS parses them as
-  the ident 'n' — every admitted selector becomes `n.wf-*` (matches nothing)
-  and every `@keyframes` after the first is swallowed. Result: `animation-name:
-  none` computed under BOTH preferences; no PNG at this head can show motion
-  anywhere. That is a UI-layer finding for the rollup, not a fixture bug; the
-  fixture renders plugin.js byte-identical and faithfully shows the still-state.
+- Measured at the p1 head (superseded by RC-19 at this head): the ONE hoisted
+  animation sheet (golden bytes) emitted its admitted CSS as one line with
+  literal `\n` escapes, so CSS parsed them as the ident 'n' — every admitted
+  selector became `n.wf-*` (matching nothing) and every `@keyframes` after the
+  first was swallowed, and `animation-name: none` computed under BOTH
+  preferences; no PNG at that head could show motion anywhere. That was a
+  UI-layer finding, not a fixture bug. RC-19 fixed the shorthand and
+  regenerated the golden: at this head the guard parses and live scenes
+  animate; the fixture renders plugin.js byte-identical and still faithfully
+  shows the still-state wherever no animator is admitted.
 
 Provenance pinned by the driver itself (not reconstructed after): manifest
 `head`, `capture_tree` (the `proof/capture` git tree at that head),
