@@ -127,6 +127,31 @@ def flat(text):
     return re.sub(r"\s+", " ", re.sub(r"(?m)^\s*#\s?", "", text))
 
 
+# Anchors the mutants below paste against, and the mutants themselves: a copy of
+# the live file with one review-named defect in it, so each widened rule carries a
+# leg proving it reddens on the spelling the review said slipped past.
+DIRS_LINE = '            dirs="$dirs ci-out-shard-$i"'
+PIN_CMP = 'test -n "$PIN" && test "$IMG" = "$PIN"'
+TAR_LINE = '          tar czf "$D.tgz" "$D"'
+
+
+def mutate(text, kind):
+    if kind == "merge-continue":
+        return text.replace(DIRS_LINE, '            [ "$i" = 15 ] && continue\n' + DIRS_LINE, 1)
+    if kind == "merge-test-filter":
+        return text.replace(DIRS_LINE,
+                            '            test "$i" = 15 || ' + DIRS_LINE.strip() + '  # filtered', 1)
+    if kind == "pin-true":
+        return text.replace(PIN_CMP, PIN_CMP + " || true", 1)
+    if kind == "pin-colon":
+        return text.replace(PIN_CMP, 'test -n "$PIN" && { ' + PIN_CMP.split("&& ")[1] + " || : }", 1)
+    if kind == "var-root-host-path":
+        return text.replace(TAR_LINE, TAR_LINE + '\n          cp "$D.tgz" "$HOME/ci-ledgers/"', 1)
+    if kind == "literal-host-path":
+        return text.replace(TAR_LINE, TAR_LINE + '\n          cp "$D.tgz" /srv/ci-ledgers/', 1)
+    raise AssertionError(f"unknown mutation {kind!r}")
+
+
 # Host mode: the estate ops dispatcher runs each job as one Nomad alloc of
 # the digest-pinned hw-ci image, so no job here names a container; the baked
 # pin assertion below is what ties the run to the right image.
@@ -135,26 +160,74 @@ check("no host bind for ledgers (jobs can land on different hosts)", "/runs" not
 
 ABS_PATH = re.compile(r"(?<![\w:/])/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+")
 ALLOWED_ABS = {"/dev/null"}
+# A path that starts by expanding a variable is a host path too: the review's
+# other spelling of the F2(a) hole was `cp "$D.tgz" "$HOME/ci-ledgers/"`, which a
+# literal-absolute scan cannot see (est-mwm7b.13 FU-3). The roots below are the
+# only names the scan admits on sight — the forge's own base and the org/repo
+# slug, i.e. registry URL components, never a directory on the runner.
+VAR_ROOT_PATH = re.compile(
+    r"(?<=[\"'=( ])\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?:[^}]*)\}|([A-Za-z_][A-Za-z0-9_]*))/[^\s\"']*")
+URL_ROOTS = {"GITHUB_SERVER_URL", "GITHUB_REPOSITORY"}
+EXPR_FOLD = re.compile(r"\$\{\{.*?\}\}")
+ASSIGN = re.compile(r"(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)=(\"[^\"]*\"|'[^']*'|`\$\([^`]*\)`|[^\s]*)")
+
+
+def _path_roots(shell):
+    """the variable names a step may root a path on: the URL roots above, plus any
+    name the step assigns itself from one of them, from `mktemp` (a per-run temp
+    dir, not shared state), or from a value with no `/` in it (a hostname or a bare
+    name, so the expansion is relative, not an absolute host directory)."""
+    allowed = set(URL_ROOTS)
+    grew = True
+    while grew:
+        grew = False
+        for m in ASSIGN.finditer(shell):
+            name, value = m.group(1), m.group(2)
+            if name in allowed:
+                continue
+            if ("mktemp" in value or "/" not in value.strip("\"'")
+                    or any(("$" + a) in value or ("${" + a) in value for a in allowed)):
+                allowed.add(name)
+                grew = True
+    return allowed
 
 
 def written_paths(text):
-    """Every absolute path a step's shell names, with `${{ … }}` expressions and
-    `$(…)` substitutions folded out (they are expansions, not paths this file
-    chooses). est-mwm7b.1 F2(a): a lane's ledger reaches the merge job through
-    the forge registry, so the only absolute path a step may name is /dev/null.
-    Banning the literal `/runs` alone let a move to `/srv/ci-ledgers` pass — this
-    reddens on whatever the host directory is called next."""
+    """Every path a step's shell roots at the host: literal absolute paths, and
+    paths hung off a variable the step did not derive from a URL, a temp dir or a
+    bare name. `${{ … }}` expressions are folded out (they are expansions, not
+    paths this file chooses); `$(…)` is folded out of the literal scan only, so a
+    variable root inside a quoted word still shows.
+    est-mwm7b.1 F2(a): a lane's ledger reaches the merge job through the forge
+    registry, so the only absolute path a step may name is /dev/null. Banning the
+    literal `/runs` alone let a move to `/srv/ci-ledgers` pass — this reddens on
+    whatever the host directory is called next, and through a variable root too."""
     found = set()
     for _name, body in steps(text):
-        shell = re.sub(r"\$\([^)]*\)", "CMD", re.sub(r"\$\{[^}]*\}", "", run_text(body)))
-        found |= {m.group(0) for m in ABS_PATH.finditer(shell)}
+        shell = run_text(body)
+        folded = re.sub(r"\$\([^)]*\)", "CMD", re.sub(r"\$\{[^}]*\}", "", shell))
+        found |= {m.group(0) for m in ABS_PATH.finditer(folded)}
+        expressions = EXPR_FOLD.sub("EXPR", shell)
+        roots = _path_roots(expressions)
+        for m in VAR_ROOT_PATH.finditer(expressions):
+            if (m.group(1) or m.group(2)) not in roots:
+                found.add(m.group(0))
     return found
 
 
+def host_path_offences(text):
+    """the paths a step names that the contract does not allow."""
+    return written_paths(text) - ALLOWED_ABS
+
+
 for path, text in ((CI, ci), (IMG, img)):
-    extra = written_paths(text) - ALLOWED_ABS
+    extra = host_path_offences(text)
     check(f"{path.name}: ledgers travel through the registry, never a host path",
           not extra, f"host paths {sorted(extra)}")
+check("…and the host-path scan is not literal-only: a variable-rooted host dir and a "
+      "literal one each redden it (FU-3)",
+      any(o.startswith("$HOME/ci-ledgers/") for o in host_path_offences(mutate(ci, "var-root-host-path")))
+      and bool(host_path_offences(mutate(ci, "literal-host-path"))))
 
 shards = int(re.search(r'^\s+SHARDS: "(\d+)"$', ci, re.M).group(1))
 matrix = re.search(r"shard: \[([0-9, ]+)\]", ci).group(1)
@@ -172,8 +245,6 @@ check("a lane publishes even when its suite died",
 FETCH = "Fetch every shard ledger"
 MERGE = "Merge shard ledgers (full-contract fan-in)"
 LOOP = "seq 0 $((SHARDS - 1))"
-DIRS_LINE = '            dirs="$dirs ci-out-shard-$i"'
-PIN_CMP = 'test -n "$PIN" && test "$IMG" = "$PIN"'
 check("gates fetches every lane's ledger", LOOP in run_text(one_step(ci, FETCH)))
 check("gates merges every lane (the merge loop, not just the fetch loop)",
       LOOP in run_text(one_step(ci, MERGE)) and "--merge $dirs" in run_text(one_step(ci, MERGE)))
@@ -211,21 +282,6 @@ def merge_loop_offences(text):
     if DIRS_LINE.strip() not in body:
         bad.append(f"dirs is not built from every $i (want the verbatim `{DIRS_LINE.strip()}`)")
     return bad
-
-
-def mutate(text, kind):
-    """a copy of the workflow with one review-named defect pasted in, so a leg can
-    show its own teeth: the mutant must redden the rule that claims to catch it."""
-    if kind == "merge-continue":
-        return text.replace(DIRS_LINE, '            [ "$i" = 15 ] && continue\n' + DIRS_LINE, 1)
-    if kind == "merge-test-filter":
-        return text.replace(DIRS_LINE,
-                            '            test "$i" = 15 || ' + DIRS_LINE.strip() + '  # filtered', 1)
-    if kind == "pin-true":
-        return text.replace(PIN_CMP, PIN_CMP + " || true", 1)
-    if kind == "pin-colon":
-        return text.replace(PIN_CMP, 'test -n "$PIN" && { ' + PIN_CMP.split("&& ")[1] + " || : }", 1)
-    raise AssertionError(f"unknown mutation {kind!r}")
 
 
 check("the merge loop is a straight line over every lane: no skip, no filter, dirs from every $i",
