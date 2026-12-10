@@ -3294,7 +3294,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // hairline, a NEUTRAL '!' in the muted ink (never rose, never amber), the
   // headline at the body tier 600. Red belongs to the node that died, not to
   // the sentence that explains it.
-  `.wf-incident { display: flex; align-items: center; gap: 8px; min-height: 44px; max-height: 56px; padding: 0 12px; background: var(--wf-recessed); border: 1px solid var(--wf-hairline-strong); border-radius: 8px; min-width: 0; }` +
+  // r4:record: the banner sits on the record's 16px content inset (the header
+  // text's left edge), not edge-to-edge against the rail divider.
+  `.wf-incident { display: flex; align-items: center; gap: 8px; min-height: 44px; max-height: 56px; margin: 8px 16px; padding: 0 12px; background: var(--wf-recessed); border: 1px solid var(--wf-hairline-strong); border-radius: 8px; min-width: 0; }` +
   `.wf-incident-mark { flex: 0 0 auto; width: 14px; text-align: center; color: var(--wf-muted); font-weight: 700; }` +
   `.wf-incident-text { flex: 1 1 auto; min-width: 0; font-size: var(--wf-body-text); font-weight: 600; color: var(--wf-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` +
   `.wf-incident-act { flex: 0 0 auto; background: none; border: 1px solid var(--wf-hairline-strong); border-radius: var(--wf-radius-control); color: var(--ui-text-tertiary); font-size: var(--wf-micro-label); padding: 4px 8px; cursor: pointer; white-space: nowrap; }` +
@@ -3323,10 +3325,16 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // The shipped block was one wrapping column of prose with no header and no
   // rule between rows: the ledger is a LEDGER, so it gets the sheet's grid, a
   // header row, and a hairline per row.
-  `.wf-steer { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr); border-top: 1px solid var(--wf-hairline); }` +
-  `.wf-steer > * { padding: 6px 8px; border-bottom: 1px solid var(--wf-hairline); font-size: var(--wf-body-text); min-width: 0; overflow-wrap: anywhere; }` +
-  `.wf-steer.is-head > * { font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-weight: 600; letter-spacing: var(--wf-micro-track); text-transform: uppercase; white-space: nowrap; }` +
+  // r4:record (11 deltas 5-9): ONE rule per row (the row's own border-top plus
+  // the cell border-bottom painted a 1px PAIR 3px apart), the ONE divider
+  // token, primary ink on every cell, the deck's ~48px row pitch, and the
+  // evidence column takes the width (1 : 1 : 3) — it is the sentence.
+  `.wf-steer { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,3fr); }` +
+  `.wf-steer > * { padding: 14px 12px; border-bottom: 1px solid var(--wf-rule); font-size: var(--wf-body-text); color: var(--ui-text-primary); min-width: 0; overflow-wrap: anywhere; }` +
+  `.wf-steer > :first-child { font-weight: 600; }` +
+  `.wf-steer.is-head > * { padding-top: 8px; padding-bottom: 8px; font-weight: 600; white-space: nowrap; }` +
   `.wf-steer-num { font-variant-numeric: var(--wf-numerals); }` +
+  `.wf-steer-note { padding-top: 8px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); }` +
   // ---- item 15 (RC-25): the tab strip is a view switch, not a telemetry readout
   `.wf-view-tabs { display: flex; align-items: center; gap: 16px; height: 34px; padding: 0 16px; border-bottom: 1px solid var(--wf-rule); }` +
   `.wf-view-tab { background: none; border: none; border-bottom: 1px solid transparent; padding: 6px 0; color: var(--ui-text-tertiary); font-size: var(--wf-body-text); cursor: pointer; }` +
@@ -3335,19 +3343,40 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-instrument { display: none; padding: 4px 16px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }` +
   `.wf-rc11-root[data-wf-debug="1"] .wf-instrument { display: block; }` +
   // ---- item 7: xwide is three regions; the drawer never starves -------------
-  `.wf-rec-body { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }` +
-  // The rail column exists only when there are three columns to speak of;
-  // below that width the list is the landing's job, not a fourth scroll.
-  `.wf-rec-body > .wf-rec-rail { display: none; }` +
+  `.wf-rec-body { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; position: relative; }` +
   // Item 15: the instrument line is debug chrome. One flag lights it —
   // localStorage['wf.debug'] === '1' or ?wfdebug=1, published as an attribute
   // at the root so the sheet, not a per-node conditional, owns the rule.
   `.wf-rc11-root:not([data-wf-debug="1"]) .wf-instrument { display: none; }` +
-  `.wf-rec-body[data-wf-width="xwide"], .wf-rec-body[data-wf-width="xxwide"] { display: grid; grid-template-columns: 320px minmax(0,1fr) 420px; gap: 0; align-items: start; }` +
-  `.wf-rec-body[data-wf-width="xxwide"] { grid-template-columns: 320px minmax(0,1fr) 520px; }` +
-  `.wf-rec-body[data-wf-width="xwide"] > .wf-rec-canvas, .wf-rec-body[data-wf-width="xxwide"] > .wf-rec-canvas { min-width: 0; height: 100%; overflow-y: auto; }` +
-  `.wf-rec-body[data-wf-width="xwide"] > .wf-rec-drawer, .wf-rec-body[data-wf-width="xxwide"] > .wf-rec-drawer { height: 100%; overflow-y: auto; border-left: 1px solid var(--wf-rule); }` +
-  `.wf-rec-body[data-wf-width="xwide"] > .wf-rec-rail, .wf-rec-body[data-wf-width="xxwide"] > .wf-rec-rail { height: 100%; overflow-y: auto; border-right: 1px solid var(--wf-rule); }` +
+  // r4:record — the fleet rail is the HOST's docked pane (left of this
+  // surface), so the record's own grid is graph | drawer and every child is
+  // placed EXPLICITLY: round 3's auto-placement slotted the canvas into a
+  // 320px track the moment the in-record rail went display:none, and the 12-
+  // node graph fell to a one-column list at 2560.
+  `.wf-rec-body[data-wf-drawer="column"] { display: grid; grid-template-columns: minmax(0,1fr) 420px; gap: 0; align-items: start; }` +
+  `.wf-rec-body[data-wf-drawer="column"][data-wf-width="xxwide"] { grid-template-columns: minmax(0,1fr) 520px; }` +
+  `.wf-rec-body[data-wf-drawer="column"] > .wf-rec-canvas { grid-column: 1; grid-row: 1; min-width: 0; }` +
+  // The drawer column sticks to the top of the scroll box and scrolls on its
+  // own, so a long node panel never drags the graph out of the fold with it.
+  `.wf-rec-body[data-wf-drawer="column"] > .wf-rec-drawer, .wf-rec-body[data-wf-drawer="overlay"] > .wf-rec-drawer { grid-column: 2; grid-row: 1; position: sticky; top: 0; align-self: start; min-width: 0; max-height: calc(100vh - 96px); overflow-y: auto; border-left: 1px solid var(--wf-rule); }` +
+  // Wide tier (900-1499) with a node picked: the drawer is 420px — the
+  // Complete tier's own floor — laid OVER the canvas's right edge. The canvas
+  // spans both tracks, so the graph keeps its packing; the drawer carries the
+  // canvas ground and a hairline, never a scrim.
+  `.wf-rec-body[data-wf-drawer="overlay"] { display: grid; grid-template-columns: minmax(0,1fr) 420px; gap: 0; align-items: start; }` +
+  `.wf-rec-body[data-wf-drawer="overlay"] > .wf-rec-canvas { grid-column: 1 / -1; grid-row: 1; min-width: 0; }` +
+  `.wf-rec-body[data-wf-drawer="overlay"] > .wf-rec-drawer { z-index: 4; max-height: calc(100vh - 136px); background: var(--wf-canvas); }` +
+  // ---- r4:record: drawer summary, empty graph --------------------------------
+  `.wf-rec-summary.is-drawer { flex-direction: column; align-items: stretch; height: auto; gap: 14px; padding: 16px; border-bottom: none; }` +
+  `.wf-rec-summary.is-drawer .wf-rec-cell, .wf-rec-summary.is-drawer .wf-rec-cell.is-now { flex: 0 0 auto; gap: 3px; }` +
+  `.wf-rec-summary.is-drawer .wf-rec-cell-value { white-space: normal; }` +
+  `.wf-rec-summary.is-drawer .wf-rec-bar { height: 6px; }` +
+  `.wf-rec-summary.is-drawer .wf-rec-bar > span { height: 6px; }` +
+  `.wf-rec-census { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--wf-body-text); font-weight: 600; font-variant-numeric: var(--wf-numerals); }` +
+  `.wf-rec-hint { font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); padding-top: 10px; border-top: 1px solid var(--wf-rule); }` +
+  `.wf-graph-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 72px 24px 48px; }` +
+  `.wf-graph-empty-title { font-size: var(--wf-card-title); font-weight: 600; color: var(--ui-text-primary); }` +
+  `.wf-graph-empty-why { font-size: var(--wf-body-text); color: var(--ui-text-primary); }` +
   // S3: the search field's clear affordance is the native search indicator,
   // re-drawn as a 12px × in the tertiary tint (the host reset hides it).
   `.wf-fleet-search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; cursor: pointer;\n` +
@@ -3744,7 +3773,41 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
     if (cur) cur.data = cur.data || true
     else byKey.set(k, { from: e.from, to: e.to, data: true })
   }
-  const edges = [...byKey.values()]
+  const edges0 = [...byKey.values()]
+  // r4:record (item 5(2)): N≥3 wires from ONE fan's arms into ONE consumer are
+  // a single fact — 'the fan feeds X' — so they draw as ONE wire leaving the
+  // arms' bounding box, labelled ×N. Six arms into two consumers painted
+  // twelve routed wires (frame 20's cage), each hunting its own clear band.
+  // The bundle's tone is the arms' aggregate: any failed → failed, any
+  // running → running, all settled → done, else pending.
+  const fanParent = new Map(nodes.filter(n => n._fanChild).map(n => [n.id, n._fanChild.parent]))
+  const rx = { ...rects }
+  const bundleGroups = new Map()
+  for (const e of edges0) {
+    const par = fanParent.get(e.from)
+    if (!par || fanParent.get(e.to) === par) continue
+    const k = `${par}>${e.to}`
+    if (!bundleGroups.has(k)) bundleGroups.set(k, [])
+    bundleGroups.get(k).push(e)
+  }
+  const bundledAway = new Set()
+  const bundles = []
+  for (const [, list] of bundleGroups) {
+    if (list.length < 3) continue
+    const par = fanParent.get(list[0].from)
+    const rs = list.map(e => rects[e.from])
+    const bx = Math.min(...rs.map(r => r.x)), by = Math.min(...rs.map(r => r.y))
+    const bw = Math.max(...rs.map(r => r.x + r.w)) - bx, bh = Math.max(...rs.map(r => r.y + r.h)) - by
+    const id = `${par}\u2217`
+    rx[id] = { x: bx, y: by, w: bw, h: bh }
+    const sts = list.map(e => String(states[e.from]?.status || 'pending'))
+    const up = sts.includes('failed') ? 'failed' : sts.includes('running') ? 'running'
+      : sts.every(x => x === 'done' || x === 'skipped' || x === 'partial') ? 'done'
+      : sts.includes('held') ? 'held' : 'pending'
+    bundles.push({ from: id, to: list[0].to, data: list.some(e => e.data), n: list.length, up, members: list.map(e => e.from), parent: par })
+    list.forEach(e => bundledAway.add(e))
+  }
+  const edges = edges0.filter(e => !bundledAway.has(e)).concat(bundles)
   // canRun-style readiness derived the way the read model spells it — every
   // `after` dep must be satisfied (done/skipped/partial) for a pending node
   // to run; anything else is its blocked_by list.
@@ -3763,8 +3826,8 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
       groups.get(e[key]).push(e)
     }
     for (const [, list] of groups) {
-      const r = rects[list[0][key]]
-      list.sort((a, b) => (rects[a[far]].y + rects[a[far]].h / 2) - (rects[b[far]].y + rects[b[far]].h / 2))
+      const r = rx[list[0][key]]
+      list.sort((a, b) => (rx[a[far]].y + rx[a[far]].h / 2) - (rx[b[far]].y + rx[b[far]].h / 2))
       list.forEach((e, i) => {
         if (!port.has(e)) port.set(e, {})
         setPort(port.get(e), r, r.y + (r.h * (i + 1)) / (list.length + 1))
@@ -3776,7 +3839,7 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
   const paths = []
   edges.forEach((e, i) => {
     const { x1, y1, x2, y2 } = port.get(e)
-    const up = states[e.from]?.status || 'pending'
+    const up = e.up || states[e.from]?.status || 'pending'
     const down = nodeState(nodes.find(n => n.id === e.to), states, gate)
     const tone = edgeTone(up, down)
     // #48: the flow/shimmer/dead-dash decision is the ONE exported policy
@@ -3785,7 +3848,7 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
     // failed sibling doomed reads dead on EVERY feeding edge, not just the
     // one leaving the failure.
     const policy = edgeFlowPolicy(up, down, e.data, canRunNow(nodes.find(n => n.id === e.to)), !!admitted?.has(`edge:${e.from}>${e.to}`))
-    const d = routeEdge(x1, y1, x2, y2, rects, [e.from, e.to])
+    const d = routeEdge(x1, y1, x2, y2, rects, [e.from, e.to, ...(e.members || [])])
     // One deterministic tint per route, cycling by
     // dependency order. The identity stroke rides the SAME routed d as a
     // static 0.8px dashed overlay; matching open-ring echoes mark both ports;
@@ -3799,8 +3862,10 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
       jsxs('g', {
         children: [
           jsx('title', {
-            children: `${e.from} → ${e.to} · ${up} → ${down}${e.data ? ' · data flow' : ''}${policy.dead ? ' · unavailable' : ''}`
+            children: `${e.n ? `${e.n} arms of ${e.parent}` : e.from} → ${e.to} · ${up} → ${down}${e.data ? ' · data flow' : ''}${policy.dead ? ' · unavailable' : ''}`
           }, 't'),
+          // The bundle's port label: the arm count, tabular, at the exit.
+          ...(e.n ? [jsx('text', { x: x1 + 6, y: y1 - 6, fontSize: 11, fill: 'var(--ui-text-tertiary)', style: { fontVariantNumeric: 'tabular-nums' }, children: `\u00d7${e.n}` }, 'n')] : []),
           jsx('path', {
             d,
             // 2.1 (D14/G8-077): the march is a CSS animation on the admitted
@@ -3925,12 +3990,24 @@ export function FanStack({ children, count, terminal, expanded, onToggleExpand, 
 /** Compact per-item card revealed when a stacked fan-out card is expanded on the
  *  page canvas. Reads the same fanItems rows the stacked badge counts — index,
  *  status, duration, vitals. Clicking it selects the item (same pick as the chips). */
+// r4:record (CG-8, 12 delta 7): the arms a budget refusal never dispatched,
+// per run, as the read model names them ('crawl:p3'). RecordSurface writes the
+// run's set on render; ItemCard reads it, so a never-launched arm says so
+// instead of reading like a launched arm still waiting on an answer.
+const NEVER_LAUNCHED = new Map()
+
 function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
 
   // The tone table's colour column, resolved locally (S2 one-glyph law).
+  // r4:record: the WORD tier reads NODE_TONE (the registered status inks) —
+  // EDGE_TONE is the wire floor, and a done word at the wire floor measured
+  // 1.44:1 (REVISIONS O-2 a).
   const itemSt = String(row.status || 'pending').toLowerCase()
+  const neverSet = typeof NEVER_LAUNCHED !== 'undefined' ? NEVER_LAUNCHED.get(runId) : null
+  const never = (itemSt === 'pending' || itemSt === 'waiting') && !!neverSet
+    && (neverSet.has(`${def.id}:${row.label}`) || neverSet.has(`${def.id}:${row.index}`))
   const itemTone = itemSt === 'cancelled' || itemSt === 'skipped' || itemSt === 'stopped' || itemSt === 'waiting'
-    ? EDGE_TONE.skipped : EDGE_TONE[itemSt] || EDGE_TONE.pending
+    ? NODE_TONE.skipped.color : (NODE_TONE[itemSt] || NODE_TONE.pending).color
   const itemGlyph = { running: '\u203a', held: '\u25c7', failed: '!', done: '\u2713', partial: '!', stopped: '\u25a1',
     skipped: '\u25a1', cancelled: '\u25a1', pending: '\u22ef', waiting: '\u22ef' }[itemSt] || '\u22ef'
   return jsxs('button', {
@@ -3944,10 +4021,9 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
       // The report panel needs the node selected to show the picked item's detail.
       if (!on && !nodeSelected) $selNode.set({ runId, nodeId: def.id })
     },
-    className: cn(
-      'shrink-0 rounded-md border text-left hover:text-foreground',
-      picked === row.index ? 'border-(--ui-accent)' : 'border-(--ui-stroke-secondary)'
-    ),
+    // r4:record (RC-04): a picked arm wears the NEUTRAL ring (inline, below),
+    // never the accent — the accent is a status colour, not a selection one.
+    className: cn('shrink-0 rounded-md border text-left hover:text-foreground', 'border-(--ui-stroke-secondary)'),
     // The item card is a card: it reads the flat plate tier like every other
     // card face (item 4), and a pending arm says so with its word and glyph —
     // not by fading the whole card to 0.6, which dimmed its TEXT under the
@@ -3957,8 +4033,9 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
     // The reset is INLINE — appearance:none plus a background the sheet owns —
     // so the plate cannot come back by way of a missing utility class.
     style: {
-      width: 182, background: 'var(--wf-card-lift)', opacity: 1,
-      appearance: 'none', WebkitAppearance: 'none', color: 'inherit', font: 'inherit'
+      width: 182, background: picked === row.index ? 'var(--wf-btn-fill, var(--wf-card-lift))' : 'var(--wf-card-lift)', opacity: 1,
+      appearance: 'none', WebkitAppearance: 'none', color: 'inherit', font: 'inherit',
+      ...(picked === row.index ? { borderColor: 'var(--wf-neutral)', boxShadow: '0 0 0 1px var(--wf-neutral)' } : null)
     },
     children: [
       box(
@@ -3975,11 +4052,16 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
           children: itemGlyph
         }),
         jsx('span', { className: 'min-w-0 flex-1 truncate wf-micro font-medium', children: `#${row.index} ${row.label}` }),
-        jsx('span', { className: 'shrink-0 wf-micro', style: { color: itemTone }, children: statusLabel(row.status) })
+        // Item 19: after a glyph the status word is lowercase, the card's own
+        // casing; a never-launched arm says exactly that, in the neutral ink.
+        jsx('span', { className: 'shrink-0 wf-micro', style: { color: never ? 'var(--ui-text-tertiary)' : itemTone },
+          children: never ? 'never launched' : String(statusLabel(row.status)).toLowerCase() })
       ),
       box(
         'mt-1 flex items-center gap-1.5 wf-micro text-(--ui-text-tertiary)',
-        ms ? jsx('span', { children: ms }) : null,
+        // A pending arm has not run, so it has no duration to show: the clock
+        // a row inherits from its node is not the arm's own time.
+        ms && itemSt !== 'pending' && itemSt !== 'waiting' ? jsx('span', { children: ms }) : null,
         row.metrics ? jsx(Vitals, { m: row.metrics, live: row.status === 'running', size: 'xs', mid: `${runId}:${def.id}.${row.index}` }) : null
       )
     ]
@@ -4628,13 +4710,18 @@ function RecordHeader({ detail }) {
       // vitals when the record publishes them, and the running record's LIVE
       // span, whose honest dash the metrics-missing law pins
       // ('LIVE — · IDLE —' — the word moved into the row, the law did not).
-      detail.metrics ? jsx(Vitals, { key: 'vitals', m: detail.metrics, live: false, size: 'xs', cost: true }) : null,
+      // r4:record: the header ledger speaks WORDS ('7.4M in · 121 calls'), the
+      // node cards' dialect — ⚡/🔧 rendered as tofu in a font without colour
+      // emoji and item 4 retires the glyph ledger from the record entirely.
+      detail.metrics ? jsx(Vitals, { key: 'vitals', m: detail.metrics, live: false, size: 'xs', cost: true, words: true }) : null,
       String(detail.status) === 'running' ? jsx('span', {
         key: 'live', className: 'wf-rec-num',
         title: detail.metrics?.last_desc || 'No local activity description recorded',
         children: `LIVE ${Number.isSafeInteger(detail.metrics?.live) ? exactCount(detail.metrics.live) : '—'} · ${idleCell(idleS(detail.metrics))}`
       }) : null,
-      detail.held_gate ? jsx('span', { key: 'gate', className: 'wf-rec-num', title: 'a gate is held on this run', children: `${HELD_GLYPH} gate held` }) : null,
+      // r4:record: on a held run the status word already says held, so the
+      // tail cell only speaks when it adds a fact — and in the held tone.
+      detail.held_gate && String(detail.status) !== 'held' ? jsx('span', { key: 'gate', className: 'wf-rec-num', style: { color: (NODE_TONE.held || NODE_TONE.pending).color }, title: 'a gate is held on this run', children: `${HELD_GLYPH} gate held` }) : null,
       jsxs('details', {
         key: 'menu', className: 'wf-rec-menu', open: menuOpen,
         onToggle: e => setMenuOpen(e.currentTarget.open),
@@ -4892,7 +4979,7 @@ function IncidentBanner({ detail }) {
  *  law) and the key/value wall (RC-24); the node cards and the drawer keep
  *  every fact it summarises. Absent values print the word '—' rather than a
  *  zero — a run with no published cost is not a free run. */
-function RunSummary({ detail }) {
+function RunSummary({ detail, variant = 'strip' }) {
   useTick(String(detail.status || '') === 'running')
   const nodes = detail.nodes || {}
   const defs = detail.graph?.nodes || []
@@ -4912,26 +4999,56 @@ function RunSummary({ detail }) {
   const live = defs.find(d0 => String(nodes[d0.id]?.status || '') === 'running')
   const bad = defs.find(d0 => String(nodes[d0.id]?.status || '') === 'failed')
   const held = detail.held_gate || null
+  // r4:record (12 delta 1): a run the budget closed is not 'Done' — the End
+  // cell names the cap, and the arms the ledger says never launched, so the
+  // glance row agrees with the banner above it.
+  const budget = detail.budget || null
+  const capped = String(detail.error || '') === 'budget_exhausted'
+    || String(detail.runner_exit?.reason || '') === 'budget_exhausted'
+    || !!(budget && Array.isArray(budget.exhausted_nodes) && budget.exhausted_nodes.length)
+  const never = budget && Array.isArray(budget.never_launched) ? budget.never_launched.length : 0
+  const when = ago(detail.updated)
+  const whenText = !when ? 'when the record closed' : when === 'now' ? 'just now' : `${when} ago`
   const now = held ? `gate ${held.id} — awaiting answer`
     : String(detail.status) === 'running' && live ? `Now: ${live.id} — ${activityLabel(idleS(m))}`
     : String(detail.status) === 'running' ? 'Now: between nodes'
     : bad ? `Failed: ${bad.id} — ${detail.error_class || detail.runner_exit?.reason || 'class unrecorded'}`
-    : terminal ? `Done · finished ${ago(detail.updated) || 'when the record closed'}`
+    : capped ? `Closed at the budget cap${never ? ` · ${never} never launched` : ''}`
+    : terminal ? `Done · finished ${whenText}`
     : String(detail.status) === 'interrupted' ? 'Interrupted — no runner attached' : `${statusLabel(detail.status)} — nothing running`
   const bar = total > 0 ? jsx('div', { className: 'wf-rec-bar', 'aria-hidden': true,
     children: (defs.length ? defs : Array.from({ length: total }, (_, i) => ({ id: String(i) }))).map(d0 => {
       const st0 = String(nodes[d0.id]?.status || 'pending')
       return jsx('span', { style: { background: (NODE_TONE[st0] || NODE_TONE.pending).fill || (NODE_TONE[st0] || NODE_TONE.pending).color } }, d0.id)
     }) }) : null
-  return jsxs('div', { className: 'wf-rec-summary', role: 'group', 'aria-label': 'Run summary', children: [
+  // r4:record (item 7/8): in the ≥1500 drawer the summary is a column, not a
+  // strip, and it adds the one thing a strip has no room for — the node census
+  // in the tone table's words — plus the pointer to what a click opens.
+  const drawer = variant === 'drawer'
+  const census = drawer ? (() => {
+    const counts = new Map()
+    for (const d0 of defs) {
+      const st0 = String(nodes[d0.id]?.status || 'pending')
+      counts.set(st0, (counts.get(st0) || 0) + 1)
+    }
+    return jsxs('div', { className: 'wf-rec-cell', children: [
+      jsx('span', { className: 'wf-rec-cell-label', children: 'Nodes' }),
+      jsx('div', { className: 'wf-rec-census', children: [...counts].map(([st0, n]) => jsx('span', {
+        style: { color: (NODE_TONE[st0] || NODE_TONE.pending).color }, children: `${n} ${String(statusLabel(st0)).toLowerCase()}`
+      }, st0)) })
+    ] }, 'census')
+  })() : null
+  return jsxs('div', { className: 'wf-rec-summary' + (drawer ? ' is-drawer' : ''), role: 'group', 'aria-label': 'Run summary', children: [
     cell('Progress', `${done} / ${total || '—'} nodes`, bar),
     cell('Elapsed', clk.label ? `${clk.label}${terminal && clk.label ? ' wall' : ''}` : '—'),
     cell('Cost', m && m.cost != null ? (m.cost > 0 ? usd(m.cost) : hasRecordedActivity(m) ? 'included' : '—') : '—'),
     jsxs('div', { className: 'wf-rec-cell is-now', children: [
       jsx('span', { className: 'wf-rec-cell-label', children: String(detail.status) === 'running' ? 'Now' : bad ? 'Failed' : 'End' }),
       jsx('span', { className: 'wf-rec-cell-value', title: now, children: now })
-    ] }, 'now')
-  ] }, 'rec-summary')
+    ] }, 'now'),
+    census,
+    drawer && defs.length ? jsx('span', { className: 'wf-rec-hint', children: 'Select a node to read its facts, log and output.' }, 'hint') : null
+  ] }, drawer ? 'drawer-summary' : 'rec-summary')
 }
 
 // ---- item 15 (RC-25): the record's ONE tab strip is a view switch ----------
@@ -4981,20 +5098,37 @@ function ConversationPane({ detail }) {
  *  three-region grid needs — the tier comes from the surface's own element, so
  *  a 320px rail inside a 2560 window still reads the rail anatomy. */
 function RecordSurface({ detail }) {
-  const hdr = runHeaderModel(detail)
   const sel = useValue($selNode)
   const pickedNode = sel && sel.runId === detail.id ? sel.nodeId : null
   const [view, setView] = useState('Graph')
   const rootRef = useRef(null)
   const tier = useWidthTier(rootRef)
   const wide = tier === 'xwide' || tier === 'xxwide'
+  // r4:record (item 7, REVISIONS O-2 on frame 20): at the wide tier a picked
+  // node opens as a right drawer OVER the canvas — the graph keeps its packing
+  // (no re-flow on a click) and the panel lands inside the fold instead of
+  // under the last band, where round 3 parked it below the viewport.
+  const overlay = tier === 'wide' && !!pickedNode
   useEffect(() => { setView('Graph') }, [detail.id])
+  // r4:record (RC-22 on frame 26): a run with no published graph says so as a
+  // centred statement on the canvas axis — title tier over a primary-ink
+  // reason — not as a corner label flush against the pane edge.
+  const noGraph = !(detail.graph?.nodes || []).length
+  if (typeof NEVER_LAUNCHED !== 'undefined') {
+    const nl = Array.isArray(detail.budget?.never_launched) ? detail.budget.never_launched.map(String) : []
+    if (nl.length) NEVER_LAUNCHED.set(detail.id, new Set(nl)); else NEVER_LAUNCHED.delete(detail.id)
+  }
   const canvas = view === 'Timeline' ? jsx(Timeline, { detail }, 'v-timeline')
     : view === 'Conversation' ? jsx(ConversationPane, { detail }, 'v-conversation')
+    : noGraph ? jsxs('div', { className: 'wf-graph-empty', role: 'status', children: [
+        jsx('span', { className: 'wf-graph-empty-title', children: 'No graph yet.' }),
+        jsx('span', { className: 'wf-graph-empty-why', children: 'The run has not published a graph.' })
+      ] }, 'v-empty')
     : jsx(GraphView, { detail }, detail.id)
   return jsxs(Fragment, { children: [
-    // A run's colour is a hairline, never a gradient plate (RC-14).
-    jsx('span', { 'aria-hidden': true, style: { display: 'block', height: 1, background: hdr.accent } }, 'run-accent'),
+    // r4:record: the 1px run-accent strip that rode above the header is
+    // deleted — the status word is the row's colour (item 6), and the strip
+    // read as a second, unexplained top rule on every record frame (16/20/26).
     jsx(RecordHeader, { detail }, 'rec-head'),
     // Item 12: a run that died at its cap or lost its runner says so in ONE
     // neutral line before the graph asks for attention.
@@ -5005,24 +5139,30 @@ function RecordSurface({ detail }) {
       ref: rootRef,
       className: 'wf-rec-body',
       'data-wf-width': tier,
+      'data-wf-drawer': wide ? 'column' : overlay ? 'overlay' : 'stack',
       children: [
-        // The rail region exists only where there is width for three; below
-        // that the list is the landing's job, not a fourth scroll.
-        wide ? jsxs('div', { className: 'wf-rec-rail', 'data-wf-width': 'narrow', children: [jsx(WorkflowsPane, {}, 'rec-rail')] }, 'rec-rail') : null,
+        // r4:record: no in-record fleet rail. The host docks the fleet pane at
+        // the window's left edge, so a second WorkflowsPane here painted the
+        // same census twice side by side (item 2's 'two identical censuses');
+        // the three regions at ≥1500 are host rail | graph | drawer.
         jsxs('div', { className: 'wf-rec-canvas', children: [
           canvas,
-          // Below the three-region tier there is no drawer column, so the panel
+          // Below the wide tier there is no drawer column, so the panel
           // continues the canvas column (the stacked anatomy the narrow frames
           // measure). Exactly one panel and exactly one summary exist at every
           // tier — the first probe caught both painted twice.
-          wide ? null : jsx(Drawer, { detail: detail })
+          wide || overlay ? null : jsx(Drawer, { detail: detail })
         ] }, 'rec-canvas'),
         // At the three-region tier the right column is never empty: a selected
         // node reads its facts, and with nothing selected the run summary is
         // its content (item 7's accept: 'node facts or the run summary').
         wide ? jsxs('div', { className: 'wf-rec-drawer', children: [
-          pickedNode ? jsx(Drawer, { detail: detail }) : jsx(RunSummary, { detail: detail }, 'drawer-summary')
-        ] }, 'rec-drawer') : null
+          pickedNode ? jsx(Drawer, { detail: detail }) : jsx(RunSummary, { detail: detail, variant: 'drawer' }, 'drawer-summary')
+        ] }, 'rec-drawer')
+          : overlay ? jsxs('div', { className: 'wf-rec-drawer is-overlay', role: 'complementary', 'aria-label': 'Node detail', children: [
+            jsx(Drawer, { detail: detail })
+          ] }, 'rec-drawer')
+          : null
       ]
     })
   ] })
@@ -5217,15 +5357,27 @@ function NodePanel({ detail }) {
   const steerRow = (stage, n, ev, head = false) => jsxs('div', { className: 'wf-steer' + (head ? ' is-head' : ''), children: [
     steerCell(stage), steerCell(n, 'wf-steer-num'), steerCell(ev)
   ] })
+  // r4:record (11 delta 1-2): the user words follow the stage, one per row —
+  // queued keeps its own word, 'prepared' is the BAKED fact (rendered into a
+  // prompt), consumed is consumed — and every clause stays honest about what
+  // the count does NOT prove: queued is not received, a bake does not prove
+  // consumption, and a consumption does not prove the intended result. A zero
+  // is a recorded zero, said as one, never 'the run acted on it'.
+  const steerN = k => facts.steer[k]
+  const steerHas = k => Number.isSafeInteger(steerN(k)) && steerN(k) > 0
+  const steerZero = k => steerN(k) === 0
   const steerTrip = facts?.steer
-    ? box('flex flex-col gap-0.5',
+    ? box('flex flex-col',
         steerRow('Stage', 'Exact count · ID', 'Evidence and consequence', true),
-        steerRow('prepared', String(unk(facts.steer.queued)), 'recorded, not yet rendered'),
-        steerRow('baked', String(unk(facts.steer.baked)), 'rendered into a prompt'),
-        steerRow('consumed', String(unk(facts.steer.consumed)), 'the run acted on it'),
+        steerRow('queued', String(unk(steerN('queued'))),
+          steerHas('queued') ? 'queued — not received or acted on yet' : steerZero('queued') ? 'nothing queued' : 'queue count not recorded'),
+        steerRow('prepared', String(unk(steerN('baked'))),
+          steerHas('baked') ? 'baked into a child prompt — consumption unknown' : steerZero('baked') ? 'nothing baked into a prompt yet' : 'bake count not recorded'),
+        steerRow('consumed', String(unk(steerN('consumed'))),
+          steerHas('consumed') ? 'consumed by a child turn — intended result not established' : steerZero('consumed') ? 'not consumed yet — no turn has read it' : 'consumption not recorded'),
         // Honest absence for the header's second half, stated ONCE for the
         // whole ledger rather than as three dashes in three cells.
-        box('wf-micro text-(--ui-text-tertiary)', 'no steer receipt IDs in this build — counts only'))
+        box('wf-steer-note', 'no steer receipt IDs in this build — counts only'))
     : null
   // TABS (right column): no remembered state across node switches (keyed below).
   const logHead = activeTab === 'Log'
@@ -5391,7 +5543,7 @@ function NodePanel({ detail }) {
         : null,
       factKnown(facts?.efp) ? sect('efp', box('wf-micro text-(--ui-text-secondary)',
         `${facts.efp}${shown.stale_of_amend ? ' · stale of amend' : ''}`)) : null,
-      steerTrip ? sect('steer', box('wf-micro text-(--ui-text-secondary)', steerTrip)) : null,
+      steerTrip ? sect('steer', box('min-w-0', steerTrip)) : null,
       factKnown(facts?.skey) ? sect('skey', box('wf-micro select-text text-(--ui-text-tertiary)', facts.skey)) : null,
       // 2.1 (N02, D19): the 'recorded chat' link section is SUPERSEDED by the
       // dive — agent lanes only (an echo/gate node never had a child chat —

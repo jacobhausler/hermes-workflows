@@ -176,7 +176,9 @@ export const DETAILS_EXTRA = {
   },
   'demo-sparse12': {
     id: 'demo-sparse12', name: 'demo-sparse12', status: 'held', terminal: false, runner_live: true,
-    started: null, owner: { session_id: 'chat:demo-sparse12-owner' }, nodes_done: 6, nodes_skipped: 2,
+    // r4:record: the detail carries the SAME start the list row does (the
+    // record's clock read '—' beside a tray pill that knew 'run 1h 30m').
+    started: T - 5400, owner: { session_id: 'chat:demo-sparse12-owner' }, nodes_done: 6, nodes_skipped: 2,
     nodes_total: 12, updated: T + 4, description: 'Twelve-node tone sweep — held at the merge gate',
     owner_profile: 'birgit',
     held_gate: { id: 'merge', question: 'Merge the sweep after review?', options: ['approve', 'hold'], context: 'Sparse-tier remedy specimen: all twelve nodes earn Complete tier.' },
@@ -213,7 +215,7 @@ export const DETAILS_EXTRA = {
   },
   'demo-steer': {
     id: 'demo-steer', name: 'demo-steer', status: 'running', terminal: false, runner_live: true,
-    started: null, owner: { session_id: 'chat:demo-steer-owner' }, nodes_done: 1, nodes_skipped: 0,
+    started: T - 1800, owner: { session_id: 'chat:demo-steer-owner' }, nodes_done: 1, nodes_skipped: 0,
     nodes_total: 2, updated: T + 3, description: 'Composer steer ledger — tune pass running',
     owner_profile: 'nynaeve',
     graph: { name: 'demo-steer', description: 'Composer steer ledger — tune pass running',
@@ -232,7 +234,7 @@ export const DETAILS_EXTRA = {
   },
   'demo-stale': {
     id: 'demo-stale', name: 'demo-stale', status: 'interrupted', terminal: false, runner_live: false,
-    started: null, owner: { session_id: 'chat:demo-stale-owner' }, nodes_done: 2, nodes_skipped: 0,
+    started: T - 7200, owner: { session_id: 'chat:demo-stale-owner' }, nodes_done: 2, nodes_skipped: 0,
     nodes_total: 4, updated: T + 2, description: 'Runner died mid-run — two nodes ended, two never launched',
     owner_profile: 'lan',
     graph: { name: 'demo-stale', description: 'Runner died mid-run — two nodes ended, two never launched',

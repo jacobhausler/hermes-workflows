@@ -172,8 +172,16 @@ assert.notEqual(pathsOf(deadGroup)[0].props.markerEnd, pathsOf(groupsOf(page.svg
   const cRects = rectsFor(proj.nodes)
   const svg = Edges({ nodes: proj.nodes, rects: cRects, states: proj.states })
   const groups = groupsOf(svg)
-  assert.equal(groups.length, 14, 'every projected dependency renders as its own route group')
-  assert.equal(groups.reduce((n, g) => n + echoesOf(g).length, 0), 28, 'twenty-eight endpoint echoes — two per route')
+  // RC11 round 4 (REVISIONS item 5(2)): N≥3 wires from one fan's arms into one
+  // consumer draw as ONE bundled route labelled ×N — the six critics.i →
+  // adjudicate dependencies are one route, so 1 + 6 + 1 + 1 = 9 routes and
+  // 18 endpoint echoes (the projection above still carries all 14 deps).
+  assert.equal(groups.length, 9, 'six arms into one consumer bundle into ONE route group')
+  assert.equal(groups.reduce((n, g) => n + echoesOf(g).length, 0), 18, 'eighteen endpoint echoes — two per route')
+  const bundle = groups.filter(g => /->adjudicate$/.test(g.key))
+  assert.equal(bundle.length, 1, 'exactly one wire reaches adjudicate from the fan')
+  const label = bundle[0].props.children.filter(c => c && c.type === 'text').map(c => c.props.children)
+  assert.deepEqual(label, ['\u00d76'], 'the bundled wire carries its arm count as a port label')
   // MEASURED strict crossings at THIS geometry (sampled polylines; proper
   // crossings only; shared-endpoint pairs excluded — endpoint touches and
   // collinear overlaps do not count, and a crossing is not a junction).
@@ -196,7 +204,7 @@ assert.notEqual(pathsOf(deadGroup)[0].props.markerEnd, pathsOf(groupsOf(page.svg
       for (let n = 0; n + 1 < B.pts.length; n++)
         if (seg(A.pts[m], A.pts[m + 1], B.pts[n], B.pts[n + 1])) { crossings++; break outer }
   }
-  console.log(`council projection: 14 routes, 28 echoes, ${crossings} strict crossings MEASURED at this test geometry (a count of the CURRENT geometry only — the bench reports 20 at 1600x1300 and 22 at 1600x1000, neither is transplanted here)`)
+  console.log(`council projection: 9 routes (one bundle of 6), 18 echoes, ${crossings} strict crossings MEASURED at this test geometry (a count of the CURRENT geometry only — the bench reports 20 at 1600x1300 and 22 at 1600x1000, neither is transplanted here)`)
   // The unit-level claim is DETERMINISM at this geometry (the same graph
   // rendered twice measures the same number) — crossing behaviour at real
   // geometries is proven by the actual-app capture in the bead receipt.
