@@ -406,6 +406,44 @@ def cli_token_from_env():
             and all(r.get_header("Authorization") == "token ENVTOK" for r in seen))
 
 
+def non_list_page():
+    """a forge that answers 200 with a non-list body — an error route's
+    {"message": …} — ends the sweep on that page with one stderr line, instead of
+    being paged to the bound and reported with the long-store warning as if the
+    store were merely big (est-mwm7b.13 MERGE-3)."""
+    calls, err = [], io.StringIO()
+
+    def fetch(page):
+        calls.append(page)
+        return {"message": "Not Found"}
+
+    with contextlib.redirect_stderr(err):
+        got = ledger_sweep.stale_versions(fetch, "hw-ci-ledgers", _now)
+    return got == [] and calls == [1] and "non-list" in err.getvalue()
+
+
+def name_is_encoded():
+    """the name the sweep filters on is percent-encoded into `q`, so a space or a
+    slash in a name (were one ever to come from config) cannot reshape the query
+    (est-mwm7b.13 MERGE-3)."""
+    import urllib.request as ur
+    seen = []
+
+    def spy(req, *args, **kw):
+        seen.append(req)
+        return _Resp(b"[]")
+
+    real = ur.urlopen
+    try:
+        ur.urlopen = spy
+        rows = ledger_sweep._fetch_page("http://forge.invalid/api/v1/packages/org",
+                                        "a b/c", 1, "TOK")
+    finally:
+        ur.urlopen = real
+    return (rows == [] and len(seen) == 1 and "q=a%20b%2Fc" in seen[0].full_url
+            and " " not in seen[0].full_url)
+
+
 SWEEP_LEGS = [
     ("the sweep pages until an empty page, and reports a version once",
      lambda: (lambda sink: ledger_sweep.stale_versions(fake_store({1: _rows, 2: _page2}, sink),
@@ -422,6 +460,8 @@ SWEEP_LEGS = [
      page_request),
     ("the sweep's CLI pages the ListPackages route end to end and prints one stale version per line", cli_sweep),
     ("the sweep's CLI reads its forge token from the step env and refuses it on argv", cli_token_from_env),
+    ("a non-list page stops the sweep on that page, visibly, without paging to the bound", non_list_page),
+    ("the sweep percent-encodes the package name it filters on", name_is_encoded),
 ]
 if hasattr(ledger_sweep, "stale_versions") and hasattr(ledger_sweep, "main"):
     for _name, _leg in SWEEP_LEGS:

@@ -25,6 +25,7 @@ import os
 import sys
 import urllib.request
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 MAX_AGE_S = 86400
 PAGE_LIMIT = 50
@@ -69,7 +70,11 @@ def _fetch_page(api, name, page, token=None, limit=PAGE_LIMIT):
     exact-name rows. A page that cannot be read prints one stderr line naming
     the URL and re-raises: a dead route is visible in the job log, and the
     sweep still fails open."""
-    url = f"{api.rstrip('/')}?type=generic&q={name}&page={page}&limit={limit}"
+    # q is percent-encoded: harmless for the constant name today, and the seam
+    # where a name from config could otherwise reshape the query
+    # (est-mwm7b.13 MERGE-3).
+    url = (f"{api.rstrip('/')}?type=generic&q={quote(name, safe='')}"
+           f"&page={page}&limit={limit}")
     req = urllib.request.Request(url)
     if token:
         req.add_header("Authorization", f"token {token}")
@@ -83,10 +88,10 @@ def _fetch_page(api, name, page, token=None, limit=PAGE_LIMIT):
 
 def stale_versions(fetcher, name, now=None, max_pages=MAX_PAGES):
     """Versions to drop, paging `fetcher(page) -> rows` until a page comes back
-    empty. Deduplicated by version string, so a forge that ignores the `page`
-    parameter terminates on the repeated page instead of looping forever;
-    `max_pages` is the outer bound, and reaching it warns instead of silently
-    under-reporting."""
+    empty or is not a list at all. Deduplicated by version string, so a forge that
+    ignores the `page` parameter terminates on the repeated page instead of looping
+    forever; `max_pages` is the outer bound, and reaching it warns instead of
+    silently under-reporting."""
     now = datetime.now(timezone.utc) if now is None else now
     seen, out = set(), []
     for page in range(1, max_pages + 1):
@@ -94,6 +99,14 @@ def stale_versions(fetcher, name, now=None, max_pages=MAX_PAGES):
             rows = fetcher(page)
         except (OSError, ValueError):
             break
+        if not isinstance(rows, list):
+            # A page that is not a list is not the list: an error route answering
+            # 200 with {"message": …} would otherwise be paged to the bound and
+            # reported with the long-store warning, as if the store were merely
+            # big. Stop on the spot, visibly (est-mwm7b.13 MERGE-3).
+            print(f"ledger_sweep: page {page} answered a non-list body "
+                  f"({type(rows).__name__}); the sweep stops here", file=sys.stderr)
+            return out
         if not rows:
             return out
         for ver in stale(rows, name, now):
