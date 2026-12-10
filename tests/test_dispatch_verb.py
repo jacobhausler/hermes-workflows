@@ -110,7 +110,16 @@ class _Env(unittest.TestCase):
         self.seats.mkdir()
         env = {"WF_RUNS_ROOT": str(self.runs),
                "HERMES_HOME": str(self.root / "home"),
-               "WF_SEATS_DIR": str(self.seats)}
+               "WF_SEATS_DIR": str(self.seats),
+               # est-sy342.109 items 1+2: this file pins dispatch-verb law; the
+               # pool-wide spacing legs live in tests/test_spawn_spacing_40zxg22.py.
+               # The pin belongs HERE, not in scripts/suite.py's base env: Test8
+               # compares the two runs' event-name surfaces, and an ambient
+               # WORKFLOW_SPAWN_SPACING_S makes `door.spacing` appear in only one
+               # of them (red with the knob at 2: 'Items in the second set but not
+               # the first: door.spacing'). A case must not inherit its shape from
+               # the env it happens to run in.
+               "WORKFLOW_SPAWN_SPACING_S": "0"}
         env = {k: v for k, v in env.items() if v is not None}
         patcher = patch.dict(os.environ, env, clear=False)
         patcher.start()
@@ -646,12 +655,14 @@ class Test10DirectDispatchGateLeg(_Env):
     (Test6) measure their margins across TWO process launches, so their
     verdicts ride launch latency; this arm pre-books <seats>/.dispatch-probe
     30 s in the future and asserts the outcome inside ONE child, where the
-    margin depends only on the gate's own arithmetic."""
+    margin depends only on the gate's own arithmetic.
+    est-sy342.109 item 3 adds the no-reserve arm (test_c): the gate spawns
+    nothing, so it books no titled-create slot."""
 
-    def _spawn_arm(self, spacing_env):
+    def _spawn_arm(self, spacing_env, extra_env=None, wait_s=0.6):
         park_dir = self.root / "park"
-        park_dir.mkdir()
-        spec = {"wait_s": 0.6, "park_dir": str(park_dir),
+        park_dir.mkdir(exist_ok=True)
+        spec = {"wait_s": wait_s, "park_dir": str(park_dir),
                 "park_name": "dispatch:f1"}
         env = {**os.environ,
                "WF_RUNS_ROOT": str(self.runs),
@@ -659,6 +670,7 @@ class Test10DirectDispatchGateLeg(_Env):
                "HERMES_HOME": str(self.root / "home"),
                "WORKFLOW_DOOR_PROBE_SPACING_S": spacing_env}
         env.pop("WORKFLOW_DOOR", None)
+        env.update(extra_env or {})
         cp = subprocess.run([sys.executable, str(ROOT / "wf.py"),
                              "dispatch-gate", json.dumps(spec)],
                             capture_output=True, text=True, timeout=60,
@@ -695,6 +707,39 @@ class Test10DirectDispatchGateLeg(_Env):
         out = self._spawn_arm("")
         self.assertEqual(out["park"]["outcome"], "refused")
         self.assertIn("probe spacing", out["park"]["detail"])
+
+    def test_c_gate_arm_takes_no_spacing_reservation(self):
+        # est-sy342.109 item 3 (OPERATOR RULING: the dispatch gate takes no
+        # spacing reservation). Three back-to-back PARKED admissions against a
+        # fresh seats dir and a green door, with the spawn-spacing knob FORCED
+        # to 2.0 — a natural run proves nothing either way, and the door's own
+        # probe-spacing is pinned out of the picture by the 0.05 override this
+        # class already uses. Red at origin/main 83860f62: the first call books
+        # `now + 2.0` and passes (waited_s 0.0), then calls two and three each
+        # PAY the interval (measured waited_s 2.0 / 2.0 here) and leave two
+        # `door.spacing` rows in the park dir — the gate spawned nothing, yet
+        # the pool was charged a titled-create slot for it and the caller paid
+        # a wait for that slot, ON TOP of the real reservation the dispatched
+        # runner's child books when it actually spawns. Green at this head: the
+        # no-reserve arm books nothing, so the seats dir stays EMPTY, the park
+        # ledger holds no spacing receipt, and waited_s is 0.0 on every call. Reversal: `reserve=False` -> `reserve=True` at the arm
+        # (one word) reddens all three assertions below (receipt row ITEM 2).
+        for i in range(3):
+            out = self._spawn_arm("0.05", {"WORKFLOW_SPAWN_SPACING_S": "2.0"},
+                                  wait_s=8.0)
+            self.assertEqual(out["park"]["outcome"], "cleared", f"call {i}")
+            self.assertEqual(out["park"]["waited_s"], 0.0,
+                             f"call {i} paid {out['park']['waited_s']} s of "
+                             f"spacing for a spawn that never happened")
+        led = self.root / "park" / "events.jsonl"
+        rows = [json.loads(l) for l in led.read_text().splitlines()
+                if '"door.spacing"' in l] if led.exists() else []
+        self.assertEqual(rows, [])
+        self.assertEqual(sorted(p.name for p in self.seats.iterdir()), [])
+        # The gate touched NO seats-dir surface at all: no `spawn-stamp.txt`
+        # (that is the pool's reservation file, and on origin/main this exact
+        # leg leaves one behind), and not even the probe carry — the probe slot
+        # books only on the red-door probe path, which a green door never takes.
 
 
 class Test11ProbeSeam(_Env):
