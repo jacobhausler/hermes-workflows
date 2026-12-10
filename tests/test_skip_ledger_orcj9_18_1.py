@@ -399,7 +399,16 @@ _f3 = _fx("census-fs-loop-inside.json", [
 _f4 = _fx("census-fs-noloop.json", [
     {k: (v if k != "rework" else None) for k, v in n.items() if k != "rework"}
     for n in _FS_BASE])
-rc, rows = census_rows("--graph", _f1, _f2, _f3, _f4)
+# est-sy342.131 FU-1: the loop ABOVE the guard. C2 re-drives A — an ANCESTOR of
+# the guard, not the guard itself — so the re-pass re-evaluates T while C2's
+# prior-round `done` stands and the debt still materialises. The face the #947
+# re-review's mutant M2 (`rework.to == n["id"]`) survives: both legs above loop
+# to the guard itself, so only this one separates "loops to the guard" from
+# "loops anywhere at/above it".
+_f5 = _fx("census-fs-above.json", [
+    {**n, "rework": {**n["rework"], "to": "A"}} if n["id"] == "C2" else n
+    for n in _FS_BASE])
+rc, rows = census_rows("--graph", _f1, _f2, _f3, _f4, _f5)
 _by = {(r["path"].rsplit("/", 1)[-1]): r for r in rows if r.get("class") == "AT_RISK"}
 check("census rework leg: FS (C1 loops to A above, C2 loops to the guard) reports T AT_RISK",
       rc == 0 and _by.get("census-fs.json", {}).get("node") == "T"
@@ -414,6 +423,13 @@ check("census rework leg: a loop landing INSIDE the arm (to M, below the guard) 
 check("census rework leg: the same guard with NO rework loop is NOT reported "
       "(the prune default kept: a fully-dying arm still closes done)",
       "census-fs-noloop.json" not in _by, str(rows))
+check("census rework leg: a loop ABOVE the guard (FS variant, C2.rework.to = A) "
+      "reports T AT_RISK with the looping reviewer (est-sy342.131 FU-1 — the face "
+      "mutant M2 survives: narrowing the census to `rework.to == n[\"id\"]` reds HERE "
+      "and only HERE among the rework legs)",
+      _by.get("census-fs-above.json", {}).get("node") == "T"
+      and _by["census-fs-above.json"]["consumers"] == ["C2"]
+      and _by["census-fs-above.json"]["rework"] == ["C2"], str(rows))
 
 # ---------- 12. a shipped example's happy path reaches WORKFLOW_DONE (H2) ----------
 # Drives examples/release/submit-pr.workflow.json through the REAL runner on the
@@ -594,6 +610,74 @@ check("F1 read: the pending-lane refused close reads failed WITH the rows via th
       and st["status"] == "failed" and bool(st.get("skip_ledger"))
       and [x.get("pruned") for x in st["skip_ledger"]] == ["go"],
       f"{st.get('status')} {str(st.get('skip_ledger'))[:160]}")
+
+# ---------- 17. est-sy342.131 FU-2/FU-3: each ledger arm stands alone ----------
+# The #947 re-review's mutant M5 (delete the flip inside the `run.partial` EVENT
+# branch) survived this file: every capped leg carries a `budget_exhausted`
+# runner_exit verdict, whose own arm flips — and (FU-3) that arm READ a ledger
+# the event branch had computed, so its truth was inherited from the last event
+# being run.partial. One leg per arm, each with the other arm unreachable.
+def _retain(r, trailing=None, keep_exit=True, reason="budget_exhausted"):
+    """Rewrite a debt-refused capped close into retained bytes: drop the
+    run.blocked line, write the bare `run.partial` line the pre-law runner
+    committed, optionally TRAIL that close with a later event (the runner logs
+    `run.resumed` when a closed run is re-driven), and keep / rewrite / delete
+    runner_exit.json."""
+    _p = r / "events.jsonl"
+    _lines = [l for l in _p.read_text().splitlines() if '"run.blocked"' not in l]
+    _lines.append(json.dumps({"event": "run.partial", "ts": "2026-12-10T00:00:01+00:00"}))
+    if trailing:
+        _lines.append(json.dumps({"event": trailing, "ts": "2026-12-10T00:00:02+00:00"}))
+    _p.write_text("\n".join(_lines) + "\n")
+    _xp = r / "runner_exit.json"
+    if keep_exit:
+        _x = json.loads(_xp.read_text())
+        _x["reason"] = reason
+        _xp.write_text(json.dumps(_x))
+    else:
+        _xp.unlink()
+    return r
+
+
+# FU-2: no exit verdict at all, so the EVENT branch is the only code left that
+# can turn this cold read into `failed`. The pending `post`/`late` lanes keep the
+# all-settled branch (which recomputes the ledger itself) out of reach.
+r = _retain(_cap14("nopid", False, downstream=True)[0], keep_exit=False)
+st = status(r)
+check("FU-2 read: with NO runner_exit.json the run.partial event branch is the only flip — failed WITH the rows, never partial",
+      not (r / "runner_exit.json").exists()
+      and events(r)[-1].get("event") == "run.partial"
+      and st["status"] == "failed"
+      and [x.get("pruned") for x in st.get("skip_ledger") or []] == ["go"],
+      f"{st.get('status')} {str(st.get('skip_ledger'))[:160]}")
+
+# FU-3: the verdict arm must COMPUTE what it reads. The pre-fix arm reused
+# `_skip_ledger`, which only the event branch above fills, so as soon as any
+# event trails the close line (the runner logs `run.resumed` when a closed run
+# is re-driven) the arm flipped over an empty ledger and the unpaid debt read
+# as a graceful `partial` with no rows at all. Same pending lanes keep the
+# all-settled branch out of reach, so nothing else can supply the rows.
+r = _retain(_cap14("trailing", False, downstream=True)[0], trailing="run.resumed")
+st = status(r)
+check("FU-3 read: a budget_exhausted verdict whose run.partial is TRAILED by another event still reads failed WITH the rows (RED at origin/main: the inherited ledger is empty, so the arm answers partial)",
+      events(r)[-1].get("event") == "run.resumed"
+      and exit_reason(r) == "budget_exhausted"
+      and st["status"] == "failed"
+      and [x.get("pruned") for x in st.get("skip_ledger") or []] == ["go"],
+      f"{st.get('status')} {str(st.get('skip_ledger'))[:160]}")
+
+# ---------- 18. est-sy342.131 FU-6: EOF hygiene for the ledger family ----------
+# All three skip-ledger test files shipped from #947 with no trailing newline
+# (the re-review's FU-6, "the ledger file still has no trailing newline"). A
+# missing final newline is cheap to lose again and costs the next editor a
+# spurious `\ No newline at end of file` marker on its diff, so pin the bytes:
+# one leg per file, and stripping any of them reds HERE.
+for _eof in (Path(__file__).resolve(),
+             HERE / "test_skip_ledger_examples_light_sy342_123.py",
+             HERE / "test_skip_ledger_examples_heavy_sy342_123.py"):
+    _tail = _eof.read_bytes()[-24:]
+    check(f"FU-6 EOF: {_eof.name} ends with a trailing newline", _tail.endswith(b"\n"),
+          _tail.hex())
 
 
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")

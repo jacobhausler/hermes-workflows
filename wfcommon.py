@@ -7740,6 +7740,14 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         # est-sy342.123 F1: the grace is owed only over a settled ledger — a
         # retained pre-law partial whose records show UNPAID skip debt reads
         # failed (the same flip the run.partial event branch applies).
+        # est-sy342.131 FU-3: COMPUTE the ledger here, the way the
+        # skip_unvalidated arm below does. `_skip_ledger` is filled by the event
+        # branch ONLY when run.partial is the LAST event, so an arm reading the
+        # inherited list lost the flip (and the rows) the moment any event
+        # trailed the close line — a capped run with unpaid skip debt read as a
+        # graceful partial with no ledger on the view at all.
+        _skip_ledger = skip_ledger(graph["nodes"], states,
+                                   lambda c: recs.get(c) or {})["rows"]
         status = "failed" if any(not q["ok"] for q in _skip_ledger) else "partial"
     elif verdict.startswith("blocked by failed"):
         status = "failed"
