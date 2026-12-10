@@ -22,9 +22,13 @@ Numbered checks map to the reconcile findings (est-4vnq):
          keep the live read, an unresolvable tag still fails closed naming the
          tag, and --retire shrinks the snapshot as docs drop tags.
          G1/G2/G3/G7/G7b/G8/G8b are red on the pre-fix script (it ignored the
-         snapshot file and --retire); G4/G5/G6/G9 are control legs pinning
+         snapshot file and --retire); G4/G5/G6 are control legs pinning
          that the live read, the shipped-row inverse law, and the committed
-         snapshot's own hygiene survive the mechanism.
+         snapshot's own hygiene survive the mechanism. G9's unpacked-root face
+         was a vacuous `check(..., True)` until est-mwm7b.11 FU-4 — it now
+         exercises the live-fallback behavior the branch labels, and H5 (same
+         item) is red on the pre-fix --retire, which kept the non-numeric key
+         that poisons the whole snapshot.
 
 The script resolves ROOT from its own file location, so every scenario copies
 the minimum file set into a scratch dir and mutates THAT — the tree is never
@@ -501,7 +505,51 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
                           for v in raw["tags"].values()),
                   raw)
         else:
-            check("G9 GitHub-era snapshot absent at an unpacked root (source-only by design)", True)
+            # FU-4 (est-mwm7b.11): this face used to be `check(..., True)` — a leg
+            # that passes whatever the code does — and it is the face EVERY
+            # unpacked root takes: a release ZIP has no .git, and neither does a
+            # `git archive` tree even where the source-only files are present. So
+            # the branch now pins the promise its own label makes: with no
+            # snapshot the audit answers live and fails closed naming the missing
+            # provenance, never crashes, and never claims a snapshot it did not
+            # read. Reverse it (treat an absent snapshot as malformed, or let the
+            # absent path raise) and both legs redden.
+            tree = make_tree(tdp / "g9", lambda s: add_doc_only_tag(s, 901))
+            g_states.pop(901, None)   # the tree carries exactly one tag: #901
+            r = run_audit(tree, genv, gargv)
+            check("G9 unpacked root: no snapshot -> the live 404 fails closed naming the remedy, no crash",
+                  r.returncode == 2 and "pr_tag_inventory.json" in r.stdout
+                  and "Traceback" not in r.stderr,
+                  f"exit={r.returncode} out={r.stdout[:300]!r} err={r.stderr[:200]!r}")
+            g_states[901] = "OPEN"
+            r = run_audit(tree, genv, gargv)
+            check("G9 unpacked root: a forge-era tag answers live with no snapshot consulted",
+                  r.returncode == 0 and "OK" in r.stdout and "snapshot" not in r.stdout,
+                  f"exit={r.returncode} out={r.stdout!r}")
+
+        # ---- H5 (est-mwm7b.11 FU-4): a non-numeric key is not a tag —
+        # inventory_data reads the WHOLE snapshot as malformed on one, which
+        # blocks every tag. --retire kept such a key, so the one command that
+        # could repair the state never could. The leg forces the poisoned state,
+        # retires, and proves the snapshot answers again.
+        tree = make_tree(tdp / "h5", lambda s: add_doc_only_tag(s, 901))
+        inv = write_inventory(tree, {"901": {"state": "OPEN", "checked": "2026-12-09"},
+                                     "901b": {"state": "OPEN", "checked": "2026-12-09"}})
+        g_states.pop(901, None)
+        r = run_audit(tree, genv, gargv)
+        check("H5 pre-state: one non-numeric key makes the whole snapshot malformed (exit 2)",
+              r.returncode == 2 and "malformed" in r.stdout,
+              f"exit={r.returncode} out={r.stdout[:300]!r}")
+        r = run_audit(tree, NO_GH, ["--repo", REPO, "--retire"])
+        repaired = json.loads(inv.read_text(encoding="utf-8"))
+        check("H5 (FU-4) --retire drops the non-numeric key it can never age, naming the repair",
+              r.returncode == 0 and list(repaired["tags"]) == ["901"]
+              and "repaired" in r.stdout and "901b" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r} tags={list(repaired.get('tags', {}))}")
+        r = run_audit(tree, genv, gargv)
+        check("H5 (FU-4) the repaired snapshot answers the tag again (exit 0, resolved from the entry)",
+              r.returncode == 0 and "snapshot" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r} err={r.stderr[:200]!r}")
     finally:
         srv_g.shutdown()
         srv_g.server_close()

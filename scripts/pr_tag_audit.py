@@ -49,8 +49,10 @@ keeps the live read above. A malformed snapshot makes every tag unverifiable
 goes stale silently when the PR later closes, so the aging commit that rewrites
 the doc line deletes the entry — or run --retire below. --retire is the
 one-command shrink: it drops every entry whose tag no longer appears in the
-scanned docs and rewrites the file (REFUSED, exit 2, on a malformed snapshot —
-it never clobbers data it could not parse). Number collisions (one integer, a
+scanned docs, drops a non-numeric key (such a key poisons the whole snapshot, so
+keeping it made --retire unable to repair the state — est-mwm7b.11 FU-4), and
+rewrites the file (REFUSED, exit 2, on a malformed snapshot — it never clobbers
+data it could not parse). Number collisions (one integer, a
 PR on each forge) resolve GitHub-era while the entry lives — such a doc line is
 ambiguous anyway; retire the stale entry or reword the doc to name the forge
 PR. The snapshot is source-only (deliberately not in pack.py's include list):
@@ -216,7 +218,10 @@ def do_retire(hits: list) -> int:
     appears in the scanned docs, and rewrite the file. Offline, idempotent,
     self-cleaning — the snapshot shrinks on its own as tags age out, so the
     GitHub-era surface can never accrete. A malformed snapshot is REFUSED
-    (exit 2), never clobbered; unparseable keys are kept rather than dropped."""
+    (exit 2), never clobbered. A non-numeric key is REPAIRED, not kept
+    (est-mwm7b.11 FU-4): inventory_data reads the whole snapshot as malformed on
+    such a key, so keeping it meant --retire could never repair the state it
+    names — every tag stayed unverifiable."""
     if not INVENTORY.is_file():
         print(f"pr_tag_audit --retire: no {INVENTORY.relative_to(ROOT)} — nothing to retire")
         return 0
@@ -232,10 +237,13 @@ def do_retire(hits: list) -> int:
               f"schema=1 'tags' object; the file was left untouched")
         return 2
     referenced = {n for _, _, nums in hits for n in nums}
-    keep, dropped = {}, []
+    keep, dropped, repaired = {}, [], []
     for key, entry in raw["tags"].items():
         m = re.fullmatch(r"\d+", str(key))
-        if m and int(m.group(0)) not in referenced:
+        if not m:
+            repaired.append(str(key))  # a defect, not a tag: no numeric tag can
+            continue                    # ever name it, so it can never age out
+        if int(m.group(0)) not in referenced:
             dropped.append(int(m.group(0)))
         else:
             keep[key] = entry
@@ -243,10 +251,13 @@ def do_retire(hits: list) -> int:
     out["schema"] = INVENTORY_SCHEMA
     out["tags"] = keep
     INVENTORY.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
-    dropped.sort()  # TOTAL order: ascending PR number — a deterministic report line
+    dropped.sort()   # TOTAL order: ascending PR number — a deterministic report line
+    repaired.sort()  # TOTAL order: lexicographic by key — same reason
     names = ", ".join(f"#{n}" for n in dropped) if dropped else "none"
+    fixed = ("; repaired non-numeric key(s) " + ", ".join(repr(k) for k in repaired)
+             if repaired else "")
     print(f"pr_tag_audit --retire: dropped {len(dropped)} entry(ies) ({names}); "
-          f"{len(keep)} remain — snapshot at {INVENTORY.relative_to(ROOT)}")
+          f"{len(keep)} remain{fixed} — snapshot at {INVENTORY.relative_to(ROOT)}")
     return 0
 
 
