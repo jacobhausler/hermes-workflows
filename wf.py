@@ -9106,8 +9106,10 @@ def _owner_turn_cancel_s(meta):
 # database` (SQLITE_READONLY_ROLLBACK, errorcode 776): rollback recovery
 # needs to write and a ro connection cannot, so the raise is deterministic
 # and final at the first read (pre-#944 paid the full 12; S12/S12c pin the
-# message and the shape). The raise is universal across sqlite builds —
-# recovery must write, and no ro connection can; a journal whose header was
+# message and the shape). It is the documented SQLite case — the rescode
+# exists precisely for a hot journal that needs rollback while the
+# database reads read-only — so no per-build verification is owed; a
+# journal whose header was
 # never synced is NOT hot — invisible to every reader, it reads normally);
 # every other error — no such table, no such column, unable to open
 # database file (absent-permission or missing), file is not a database —
@@ -9154,8 +9156,8 @@ def _lane_turn_rows(skey, home=None):
         # deterministic raise — including a ro reader's failed hot-journal
         # recovery, `attempt to write a readonly database`
         # (SQLITE_READONLY_ROLLBACK; pre-#944 paid 12 sleeps on it; S12
-        # pins the message, S12c the real fixture — the raise is universal
-        # across sqlite builds: a hot journal forces recovery, which a ro
+        # pins the message, S12c the real fixture — a documented
+        # SQLite case: a hot journal forces recovery, which a ro
         # connection cannot write; a journal whose header was never synced
         # is not hot and reads normally) — stops at the first read. A
         # momentary lock is NOT the absence of the authority:

@@ -64,7 +64,8 @@ base the leg was RED on — never bare "origin/main" for a fix already shipped
      patches. A DELETE-journal db whose writer is SIGKILLed mid-transaction
      leaves a journal carrying the header magic (the writer synced it), and
      the wall-kill read answers `unreadable` with ZERO sleeps — the
-     SQLITE_READONLY_ROLLBACK shape, final at the first read on every build.
+     SQLITE_READONLY_ROLLBACK shape, final at the first read (the
+     documented case, not a per-build coin-flip).
      A journal whose header was never synced is not hot and reads normally.
      Green at origin/main like S12a/S12b (the classifier shipped with
      #944); the M5 shape reversal reddens it. The fixture leg is
@@ -72,13 +73,17 @@ base the leg was RED on — never bare "origin/main" for a fix already shipped
      that size).
   S13 (est-sy342.129 refix B1 item 1): both wf.py hot-journal comment blocks
      and this file's S12 comment carry the measured law and refuse the
-     retired build-dependence and `3.53.x` clauses (a later edit cannot
-     re-publish them with the behaviour tests green). The changelog.d/952.md
-     half is fold-tolerant: a present fragment must be clean, an absent one
-     (released) passes with a note.
+     retired build-dependence, `3.53.x` and build-universality clauses
+     (est-sy342.140 FU-A: "universal across sqlite builds" overclaimed the
+     one build it was measured on; cite the documented rescode instead).
+     The phrase test is comment-wrap tolerant. A later edit cannot
+     re-publish any of them with the behaviour tests green. The
+     changelog.d/952.md half is fold-tolerant: a present fragment must be
+     clean, an absent one (released) passes with a note.
 """
 import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -487,9 +492,9 @@ def row_S12_hot_journal(home):
     make_db(home)
     # (a) classifier half, by MESSAGE: the rollback-journal recovery failure
     # a ro reader raises over a HOT journal (header magic present — the
-    # writer synced it) is DETERMINISTIC, final at the first read, on every
-    # sqlite build — recovery is SQLITE_READONLY_ROLLBACK (errorcode 776),
-    # it must write and a ro connection cannot. A journal whose header was
+    # writer synced it) is DETERMINISTIC, final at the first read — the
+    # documented SQLITE_READONLY_ROLLBACK case (errorcode 776): recovery
+    # must write and a ro connection cannot. A journal whose header was
     # never synced is NOT hot, invisible to every reader, and reads
     # normally: that cold shape (not a build difference) is what the lane's
     # earlier zero-header fixture read clean. The pin stays the synthetic
@@ -531,7 +536,7 @@ def row_S12c_real_hot_journal(home):
     # header — that leaves a HOT journal (magic present). The first read
     # must attempt rollback recovery, a ro connection cannot write, and the
     # read raises `attempt to write a readonly database`
-    # (SQLITE_READONLY_ROLLBACK, errorcode 776) at ANY sqlite version, so
+    # (SQLITE_READONLY_ROLLBACK, errorcode 776) — the documented case, so
     # the ladder pays ZERO sleeps and the fold answers `unreadable`.
     t0 = time.monotonic()
     Path(home).mkdir(parents=True, exist_ok=True)
@@ -587,7 +592,7 @@ time.sleep(60)
     except sqlite3.Error as e:
         code = getattr(e, "sqlite_errorcode", None)
         check("S12c ro read over the hot journal raises SQLITE_READONLY_ROLLBACK "
-              "(errorcode 776) — universal, not build-dependent",
+              "(errorcode 776) — the documented case, not a build coin-flip",
               "attempt to write a readonly database" in str(e).lower()
               and code == 776,
               f"exc={type(e).__name__} errcode={code} msg={e}")
@@ -627,24 +632,37 @@ def row_S13_comment_law(home):
     tsrc = Path(__file__).resolve().read_text()
     s12 = _slice_between(tsrc, "def row_S12_hot_journal",
                          "JOURNAL_MAGIC = ", "S12 comment")
-    banned = ("3.53", "build-dependent", "build dependence")
+    banned = ("3.53", "build-dependent", "build dependence",
+              # est-sy342.140 FU-A: the build-UNIVERSALITY claims go the same
+              # way — measured on one build, but true by the pager design the
+              # SQLITE_READONLY_ROLLBACK rescode records. Cite the documented
+              # case; do not overclaim past the citation.
+              "universal across", "every sqlite build", "any sqlite version",
+              "on every build")
     required = ("SQLITE_READONLY_ROLLBACK", "never synced")
     ok = True
     detail = []
+
+    def fold(region):
+        # comment-wrap-tolerant: a banned phrase split across comment lines
+        # is still the phrase ("on every\n# sqlite build").
+        return re.sub(r"\s+", " ", re.sub(r"#\s*", " ", region)).lower()
+
     for label, region in (("classifier", clf), ("ladder", lad), ("s12-comment", s12)):
-        low = region.lower()
+        low = fold(region)
         hits = [b for b in banned if b in low]
         miss = [r for r in required if r.lower() not in low]
         if hits or miss:
             ok = False
             detail.append(f"{label}: forbidden={hits} missing={miss}")
     check("S13 hot-journal comment law: both wf.py blocks and the S12 "
-          "comment refuse the build-dependence and 3.53.x clauses and state "
-          "SQLITE_READONLY_ROLLBACK + the never-synced cold shape (RED at "
-          "held head 19752539)", ok, "; ".join(detail))
+          "comment refuse the build-dependence, 3.53.x and build-universality "
+          "clauses (est-sy342.140 FU-A) and state SQLITE_READONLY_ROLLBACK + "
+          "the never-synced cold shape (RED at held head 19752539; RED at "
+          "pre-FU-A main on the universality half)", ok, "; ".join(detail))
     frag = ROOT / "changelog.d" / "952.md"
     if frag.exists():
-        flow = frag.read_text().lower()
+        flow = fold(frag.read_text())
         fhits = [b for b in banned if b in flow]
         check("S13 changelog half: the fragment carries the same law (fold-"
               "tolerant: absent after release = pass; RED at held head "
