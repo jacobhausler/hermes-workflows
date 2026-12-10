@@ -1,9 +1,10 @@
-// Fleet-census RENDER pins (2.1 rewrite of the window-census render test).
-// The tab title carries the ONE global run count (unchanged law); the pane
-// row renders Live/Done/Unowned/Asks as run-derived counts with the Asks
-// jump a real button; no window numbers are fabricated on a cold mount; the
-// rider discloses partial coverage (loaded-of-total / page cap) exactly as
-// the fetcher measured it.
+// Fleet-census RENDER pins (2.1 rewrite of the window-census render test;
+// RC11 round 1 re-pinned to REVISIONS item 9 + item 3). The tab title carries
+// the ONE global run count (unchanged law); the census renders as run-derived
+// COUNTS ON THE FILTER CHIPS; the ask door is the held ROW's own control, not
+// a pill that navigates away; no window numbers are fabricated on a cold
+// mount; the rider discloses partial coverage (loaded-of-total / page cap)
+// exactly as the fetcher measured it.
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -58,6 +59,10 @@ const walk = (n, f) => {
   if (n == null || typeof n === 'boolean' || typeof n === 'string') return
   if (Array.isArray(n)) return n.forEach(x => walk(x, f))
   f(n)
+  // RC11 round 1: the row's anatomy lives in the list row's SLOTS, not in a
+  // children array (PanelListRow takes title/meta/lead props) — walk them so
+  // the row's answer door is visible to a render pin.
+  if (n.props && (n.props.title || n.props.meta)) { walk(n.props.title, f); walk(n.props.meta, f) }
   if (typeof n.type === 'function') walk(n.type(n.props || {}), f)
   else walk(n.props?.children, f)
 }
@@ -74,18 +79,28 @@ assert.ok(!JSON.stringify(title).includes('unavailable'), 'the permanent unavail
 const row = (id, status, owner, updated) => ({ id, name: id, status, owner, started: updated, updated })
 globalThis.__stubRuns = [
   row('r1', 'running', { session_id: 'S1' }, '2026-01-01T00:05:00Z'),
-  row('h1', 'held', { session_id: 'S1' }, '2026-01-01T00:04:00Z'),
+  // A hold WITH context: REVISIONS item 3 keeps the answer in the row as one
+  // door control rather than stacking options it cannot weigh inline.
+  { ...row('h1', 'held', { session_id: 'S1' }, '2026-01-01T00:04:00Z'),
+    held_gate: { id: 'review', question: 'Ship the census rework?', options: ['approve', 'defer'],
+      context: 'Two lanes are waiting on this call.' } },
   row('d1', 'done', { session_id: 'S2' }, '2026-01-01T00:03:00Z'),
   row('u1', 'failed', {}, '2026-01-01T00:02:00Z'),
 ]
 const pane = mod.WorkflowsPane()
 const t = textsOf(pane)
-assert.match(t, /Live · 2 \| Done · 1 \| Unowned · 1/, 'the census pill bar answers run-derived counts (RC11 middot law)')
-const asks = buttons(pane).find(b => String(b.props.children).startsWith('Asks'))
-assert.ok(asks, 'Asks is a real affordance (the designed jump), not a sentence')
-assert.equal(String(asks.props.children), 'Asks · 1', 'Asks counts unresolved decisions only')
-asks.props.onClick()
-assert.deepEqual(sdkMod.NAVIGATIONS, ['/workflows'], 'Asks jumps to the record where the decision lives')
+// RC11 round 1 (REVISIONS item 9): the hygiene strip is deleted — the census
+// rides the FILTER CHIPS, one chip per section, the count welded to the label.
+const chipText = buttons(pane).map(b => String(b.props.children)).filter(x => /^(All|Held|Interrupted|Running|Finished) \d+$/.test(x))
+assert.deepEqual(chipText, ['All 4', 'Held 1', 'Interrupted 1', 'Running 1', 'Finished 1'],
+  'the chip row answers the run-derived census in section order (RC11 chip-count law)')
+assert.ok(!/\bUnowned\b|\bLive ·|\bAsks ·/.test(t), 'no second census grammar survives the strip deletion')
+// Item 3: the ask door is the ROW's own answer control, not a pill that
+// navigates away — a gate with context answers through the door.
+const door = buttons(pane).find(b => String(b.props.children) === 'Answer…')
+assert.ok(door, 'the held row carries its answer door (one click, in the row)')
+door.props.onClick({ stopPropagation: () => {} })
+assert.deepEqual(sdkMod.NAVIGATIONS, ['/workflows'], 'the door selects the record it answers')
 assert.match(t, /Held · 1/, 'RC11 (01/23 band law): the held decision renders under the sentence-case group band (pills 1:1 with sections)')
 
 // -- 3. cold mount: unknown data answers 'runs unknown', zero fabricated ------
@@ -94,4 +109,4 @@ const cold = textsOf(mod.WorkflowsPane())
 assert.match(cold, /runs unknown/, 'no payload — the census says unknown, never 0-in-costume')
 
 rmSync(tmp, { recursive: true, force: true })
-console.log('ship20 fleet-census render pins: OK (title, census row, Asks jump, cold-mount honesty)')
+console.log('ship20 fleet-census render pins: OK (title, chip census, row answer door, cold-mount honesty)')

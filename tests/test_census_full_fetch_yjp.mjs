@@ -268,11 +268,13 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
 // really re-walks: the fetcher has no memo, offset 0 is re-requested).
 {
   const tree = mount({ data: { runs: FLEET100, total: 100, loaded: 100, counts: { running: 0 } }, error: new Error('401') })
-  // 2.1 (D16, P25): the run-status sentence is replaced by the fleet census
-  // row — Live/Done/Unowned/Asks, run-derived, decisions first-class.
-  assert.match(texts(tree), /Live · 0/, 'the fleet census renders from the cached payload (RC11 hygiene strip)')
-  assert.match(texts(tree), /Done · 100/)
-  assert.match(texts(tree), /Unowned · 0/)
+  // 2.1 (D16, P25) → RC11 round 1 (REVISIONS item 9): the census row is
+  // deleted and its run-derived counts ride the FILTER CHIPS. The exactness
+  // law is unchanged; only the carrier moved.
+  const chip = [...new Set(texts(tree).split(' | ').filter(x => /^(All|Held|Interrupted|Running|Finished) \d+$/.test(x)))]
+  assert.deepEqual(chip, ['All 100', 'Held 0', 'Interrupted 0', 'Running 0', 'Finished 100'],
+    'the chips answer the census from the cached payload, in section order')
+  assert.doesNotMatch(texts(tree), /Live ·|\bUnowned\b|\bAsks ·/, 'the superseded census grammar is deleted with the strip')
   const stale = buttons(tree).find(b => String(b.props.children).includes('stale'))
   assert.ok(stale, 'a refetch failure shows the stale chip, it does not evict the rows')
   stale.props.onClick({})
@@ -284,8 +286,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
 // loaded rows are DISTINCT facts on one honest line.
 {
   const tree = mount({ data: { runs: FLEET100, total: 237, loaded: 100, counts: { running: 0 } } })
-  assert.match(texts(tree), /Live · 0/)
-  assert.match(texts(tree), /Done · 100/)
+  assert.match(texts(tree), /Finished 100/)
   assert.match(texts(tree), /loaded 100 of 237/,
     'counted total stays 237 while loaded reports 100 (F4 honesty rides the coverage rider)')
 }
@@ -295,7 +296,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   const tree = mount({ data: { runs: FLEET100 } })
   // 2.1: with data in hand the census reads the LOADED rows; an unknown
   // TOTAL stays unavailable — no 'of M' may be fabricated.
-  assert.match(texts(tree), /Done · 100/)
+  assert.match(texts(tree), /Finished 100/)
   assert.doesNotMatch(texts(tree), /loaded \d+ of \d+/, 'unknown totals stay unavailable — never fabricated')
 }
 

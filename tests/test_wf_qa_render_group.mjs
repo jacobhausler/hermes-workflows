@@ -310,15 +310,14 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   }
   const tree = mod.WorkflowsPane()
   const t = texts(tree).join('|')
-  // 2.1 (D16, P25): the census sentence is the FLEET ROW — Live/Done/
-  // Unowned/Asks, run-derived; the whole-census total keeps its honest job in
-  // the coverage rider (shortfall pins: test_census_full_fetch_yjp).
-  const line = t.split('|').find(x => x.startsWith('Live ·'))
-  assert.ok(line, 'the fleet census pill exists')
-  assert.equal(line, 'Live · 1',
-    'P25: the census answers the pill bar from records, never a "?" when the payload speaks')
-  for (const pill of ['Live · 1', 'Done · 0', 'Unowned · 0', 'Asks · 0'])
-    assert.ok(t.includes(`|${pill}|`) || t.startsWith(`${pill}|`), `P25: ${pill} rides the pill bar`)
+  // 2.1 (D16, P25) → RC11 round 1 (REVISIONS item 9): the census counts ride
+  // the FILTER CHIPS — same run-derived exactness law, new carrier. The
+  // whole-census total keeps its honest job in the coverage rider (shortfall
+  // pins: test_census_full_fetch_yjp).
+  const chips = t.split('|').filter(x => /^(All|Held|Interrupted|Running|Finished) \d+$/.test(x))
+  assert.deepEqual(chips, ['All 1', 'Held 0', 'Interrupted 0', 'Running 1', 'Finished 0'],
+    'P25: the census answers the chip row from records, never a "?" when the payload speaks')
+  assert.ok(!t.includes('Live ·'), 'the deleted strip leaves no census grammar behind')
 }
 
 // ============================ WF-09 no COST $0.0000 =============================
