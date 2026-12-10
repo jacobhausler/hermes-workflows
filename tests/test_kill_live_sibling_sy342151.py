@@ -29,7 +29,27 @@ the rollup (no markers, no SIGKILL), and killing the done lane reports the
 RUN's status, not the NODE's. All subprocess legs use the fake hermes; no
 live gateway. The spawn env is filtered (shelf-isolation S6: a new test that
 inherits the caller's env would raise the counted debt).
+
+RUN 4 (est-sy342.160, the #977 follow-ups): three windows a subprocess run
+cannot park a runner in deterministically are pinned as exact run-dir bytes
+instead — the test process holds `runner.lock` over a crafted dir (the ONE
+liveness law: a HELD flock => live), so the door answers over the same bytes
+an exiting runner leaves behind. The legs cover the act_stop carve-out's
+preservation clauses (F1: a present stop.request / abort.json keep answering
+`already: failed`), the node arm's full committed vocabulary (F3: partial and
+skipped answer from the NODE even with the runner live), and the kill/stop
+asymmetry (F4: a kill on the stop-cancelled lane of a run that already logged
+`run.stopped` while its runner exits answers `already: stopped` and writes NO
+marker — a marker there would last the whole run; red at forge/main), plus
+kill's symmetry with act_stop on the pending-stop shape (also red at
+forge/main). On the doomed-by-abort shape kill deliberately OMITS act_stop's
+abort clause: the clause there cost the operator the only verb that ends a
+live lane of a run abort.json cannot end (the fan-out-with-empty-items shape
+dies fanout_empty, flags the run, and strands the sibling to its wall), so the
+leg pins main's accepted+marker answer as the #977 guarantee for
+abort-flagged runs.
 """
+import fcntl
 import importlib.util
 import json, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -108,11 +128,13 @@ check("rollup shape reached: run failed, runner live, both siblings running",
       and (st.get("nodes", {}).get("sib2") or {}).get("status") == "running",
       json.dumps({k: st.get(k) for k in ("status", "runner_live")}))
 
+t_k1 = time.time()
 k1 = door.act_kill({"run_id": "sy342151-rollup", "node": "sib"})
 check("act_kill accepts the live sibling on a failed-rollup run (no `already`)",
       k1.get("ok") is True and "already" not in k1, json.dumps(k1))
 check("act_kill wrote the kill marker", (r1 / "kill" / "sib.json").exists())
 
+t_k2 = time.time()
 k2 = door.act_steer({"run_id": "sy342151-rollup", "node": "sib2", "cmd": "kill"})
 check("steer cmd=kill accepts the live sibling on a failed-rollup run (no `already`)",
       k2.get("ok") is True and "already" not in k2, json.dumps(k2))
@@ -133,11 +155,22 @@ rec_sib2 = json.loads((r1 / "nodes" / "sib2.json").read_text()) if (r1 / "nodes"
 check("killed sibling commits failed / error_class=killed",
       rec_sib.get("status") == "failed" and rec_sib.get("error_class") == "killed",
       json.dumps(rec_sib)[:300])
-check("killed sibling was cut short of its 12 s hold", 0 < (rec_sib.get("ms") or 0) < 9000,
-      f"ms={rec_sib.get('ms')}")
 check("steer-killed sibling commits failed / error_class=killed",
       rec_sib2.get("status") == "failed" and rec_sib2.get("error_class") == "killed",
       json.dumps(rec_sib2)[:300])
+# F2 (est-sy342.160): the bound rides the KILL CONTRACT — time from the kill
+# call to the record commit (measured 0.43 s direct / 2.27 s steer), not from
+# node start. 8 s is ~3.5x the measured worst and stays under the 12 s hold:
+# a no-op kill lands its commit ~10 s after the call and reddens the leg.
+def _commit_latency(r, nid, t_call):
+    f = r / "nodes" / f"{nid}.json"
+    return (f.stat().st_mtime - t_call) if f.exists() else None
+lat_sib = _commit_latency(r1, "sib", t_k1)
+lat_sib2 = _commit_latency(r1, "sib2", t_k2)
+check("SIGKILL bound: act_kill call -> killed-record commit < 8 s (kill contract ~2 s; a no-op kill commits at the lane's 12 s hold)",
+      lat_sib is not None and 0 < lat_sib < 8.0, f"lat={lat_sib}")
+check("SIGKILL bound: steer cmd=kill call -> killed-record commit < 8 s (the steer door keeps the same bound as the direct door)",
+      lat_sib2 is not None and 0 < lat_sib2 < 8.0, f"lat={lat_sib2}")
 check("lane kill did not globally stop the run (no stop.request)",
       not (r1 / "stop.request").exists())
 
@@ -201,6 +234,109 @@ check("whole-run stop on a done run keeps its answer (already: done, no marker)"
 k5 = door.act_kill({"run_id": "sy342151-done", "node": "solo"})
 check("node kill on a done run answers already from the node's committed status",
       k5.get("ok") is True and k5.get("already") == "done", json.dumps(k5))
+
+# ---------------- RUN 4 (est-sy342.160 #977 follow-ups): in-process fixtures --
+# The windows the door answers in — failed+live with a stop.request, doomed-by-
+# abort, committed partial/skipped, run.stopped with the runner still exiting —
+# cannot be parked by a subprocess runner deterministically, so pin the EXACT
+# bytes instead: a crafted run dir plus a real flock on runner.lock held by
+# THIS process — the one liveness law a runner leaves to a sibling container
+# (91b9a3de: a HELD flock => live). No new `wf.py run` launch (shelf-isolation
+# S6: the counted debt can only shrink).
+_FX_NODES = [{"id": "dead", "type": "agent", "goal": "dies first"},
+             {"id": "slow", "type": "agent", "goal": "SLEEP 12 live lane"},
+             {"id": "part", "type": "agent", "goal": "dies after a valid answer"},
+             {"id": "skip", "type": "agent", "goal": "pruned arm"}]
+_fx_fds = []
+def mk_fixture(rid):
+    r = RUNS / rid
+    (r / "nodes").mkdir(parents=True); (r / "gates").mkdir()
+    (r / "graph.json").write_text(json.dumps({"name": rid, "nodes": _FX_NODES}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 4, "node_timeout": 60}))
+    fd = os.open(r / "runner.lock", os.O_RDWR | os.O_CREAT)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    _fx_fds.append(fd)
+    byid = {n["id"]: n for n in _FX_NODES}
+    def rec(nid, payload):
+        (r / "nodes" / f"{nid}.json").write_text(
+            json.dumps(dict(payload, efp=door._common.efp(byid, byid[nid]))))
+    return r, rec
+
+# (a) a stop.request already present on a failed run with a live runner: the
+#     carve-out's preservation clause keeps the existing answer (MS2 pinned).
+rA, recA = mk_fixture("sy342160-stopclauses")
+recA("dead", {"status": "failed", "error": "boom"})
+(rA / "stop.request").write_text("SENTINEL-EXISTING")
+stA = door.act_status({"run_id": "sy342160-stopclauses"}) or {}
+check("F1 fixture shape: failed rollup while the runner is live (held lock)",
+      stA.get("status") == "failed" and stA.get("runner_live"),
+      json.dumps({k: stA.get(k) for k in ("status", "runner_live")}))
+spa = door.act_stop({"run_id": "sy342160-stopclauses"})
+check("F1a: a present stop.request keeps already: failed on a failed run with a live runner",
+      spa.get("ok") is True and spa.get("already") == "failed", json.dumps(spa))
+check("F1a: and no second write happens (the marker keeps its first bytes)",
+      (rA / "stop.request").read_text() == "SENTINEL-EXISTING")
+kA = door.act_kill({"run_id": "sy342160-stopclauses", "node": "slow"})
+check("F4 symmetry: kill matches act_stop clause-for-clause — a pending stop.request answers already: failed, no marker",
+      kA.get("ok") is True and kA.get("already") == "failed" and not (rA / "kill" / "slow.json").exists(),
+      json.dumps(kA))
+
+# (b) the abort flag: the doomed-by-abort run keeps its existing answer at
+#     act_stop's door (MS3). act_kill diverges on purpose — see the leg below.
+rB, recB = mk_fixture("sy342160-abort")
+recB("dead", {"status": "failed", "error": "boom"})
+(rB / "abort.json").write_text(json.dumps({"node": "dead", "source": "on_fail",
+                                           "reason": "doomed", "at": "2026-12-10T00:00:00+00:00"}))
+spb = door.act_stop({"run_id": "sy342160-abort"})
+check("F1b: a present abort.json keeps already: failed (the doomed-by-abort run is no carve-out)",
+      spb.get("ok") is True and spb.get("already") == "failed", json.dumps(spb))
+check("F1b: and no stop.request is written", not (rB / "stop.request").exists())
+kB = door.act_kill({"run_id": "sy342160-abort", "node": "slow"})
+check("#977 guarantee for abort-flagged runs: kill is ACCEPTED for a doomed-by-abort run with a live runner, marker written (the operator's only verb that ends a lane abort.json cannot end)",
+      kB.get("ok") is True and "already" not in kB and (rB / "kill" / "slow.json").exists(),
+      json.dumps(kB))
+
+# The node arm's whole committed vocabulary (#4): done is already pinned by
+# runs 1/3; partial and skipped pin HERE, on a live-runner run, so the answer
+# provably comes from the NODE's record (the rollup reads failed).
+rC, recC = mk_fixture("sy342160-vocab")
+recC("dead", {"status": "failed", "error": "boom"})
+recC("part", {"status": "partial", "output": "half an answer", "error_class": "timeout", "clamped": True})
+recC("skip", {"status": "skipped", "reason": "on_skip: prune"})
+kC1 = door.act_kill({"run_id": "sy342160-vocab", "node": "part"})
+check("F3: kill of a committed PARTIAL lane answers already: partial from the node even with the runner live",
+      kC1.get("ok") is True and kC1.get("already") == "partial" and not (rC / "kill" / "part.json").exists(),
+      json.dumps(kC1))
+kC2 = door.act_kill({"run_id": "sy342160-vocab", "node": "skip"})
+check("F3: kill of a committed SKIPPED lane answers already: skipped from the node even with the runner live",
+      kC2.get("ok") is True and kC2.get("already") == "skipped" and not (rC / "kill" / "skip.json").exists(),
+      json.dumps(kC2))
+
+# (F4) a run that already logged run.stopped while its runner is still exiting
+#     (the lock is held; the stop-cancelled lane reads pending — node_rec
+#     demotes failed+cancelled to pending). The kill must answer the rollup and
+#     write NO marker: a marker there lasts the whole run ("a killed lane stays
+#     killed") and a later wait re-drive would honor it on a closed verdict.
+#     Red at forge/main: the rollup arm defers to the live runner there.
+rD, recD = mk_fixture("sy342160-stopped-exit")
+recD("dead", {"status": "failed", "error": "boom"})
+recD("slow", {"status": "failed", "error_class": "cancelled", "error": "cancelled by stop"})
+(rD / "events.jsonl").write_text(
+    json.dumps({"event": "node.failed", "node": "dead"}) + "\n"
+    + json.dumps({"event": "node.failed", "node": "slow", "error_class": "cancelled"}) + "\n"
+    + json.dumps({"event": "run.stopped", "stopped_ns": time.time_ns()}) + "\n")
+stD = door.act_status({"run_id": "sy342160-stopped-exit"}) or {}
+check("F4 fixture shape: run.stopped last, lock held, the cancelled lane reads pending",
+      stD.get("status") == "stopped" and stD.get("runner_live")
+      and (stD.get("nodes", {}).get("slow") or {}).get("status") == "pending",
+      json.dumps({k: stD.get(k) for k in ("status", "runner_live")}))
+kD = door.act_kill({"run_id": "sy342160-stopped-exit", "node": "slow"})
+check("F4: kill on the stop-cancelled lane while the runner exits answers already: stopped, no marker",
+      kD.get("ok") is True and kD.get("already") == "stopped" and not (rD / "kill" / "slow.json").exists(),
+      json.dumps(kD))
+
+for _fd in _fx_fds:
+    fcntl.flock(_fd, fcntl.LOCK_UN); os.close(_fd)
 
 print(f"\n{'ALL PASS' if fails == 0 else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)

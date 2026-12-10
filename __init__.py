@@ -7015,11 +7015,27 @@ def act_kill(args):
     # to `failed` (terminal) while those lanes are RUNNING — answering
     # already:failed there lied about a running lane and disabled the
     # operator's only sanctioned way to end a hung child for the rest of the
-    # run. The rollup still answers for a runner that is gone.
+    # run. est-sy342.160 F4: the deferral is for the FAILED rollup only, like
+    # act_stop's carve-out shape but NOT clause for clause — kill deliberately
+    # omits act_stop's abort clause. A run that already logged run.stopped
+    # while its runner exits reads every stop-cancelled lane as PENDING
+    # (node_rec demotes failed+cancelled), and a marker written there would
+    # last the whole run — a killed lane stays killed — against a verdict the
+    # rollup has already closed, so the pending-stop shape keeps act_stop's
+    # answer. The abort flag is the opposite case: it dooms the run to
+    # `failed` but never ends a live lane (wf.py never kills a lane for the
+    # flag), and a fan-out whose items_from resolves to [] with no else-arm
+    # dies fanout_empty and writes abort.json while siblings are still
+    # running. Refusing kill there leaves the operator no verb at all — stop
+    # refuses the same run — and the lane runs to its wall (20.6 s vs 1.6 s in
+    # the est-sy342.160 H1 probe). The #977 guarantee applies to abort-flagged
+    # runs too; the rollup still answers for a runner that is gone.
     _node_st = ((st or {}).get("nodes", {}).get(nid) or {}).get("status")
     if _node_st in ("done", "partial", "failed", "skipped"):   # committed lanes never re-spawn, and a kill there is a no-op (#4 vocabulary)
         return {"ok": True, "already": _node_st}
-    if st and _common.run_is_terminal(st["status"]) and not st.get("runner_live"):
+    _live_failure = (st and st["status"] == "failed" and st.get("runner_live")
+                     and not (r / "stop.request").exists())
+    if st and _common.run_is_terminal(st["status"]) and not _live_failure:
         return {"ok": True, "already": st["status"]}
     custody = _stop_custody(r, node=nid)   # est-orcj9.121: capture at the seam, before the marker
     kd = r / "kill"
