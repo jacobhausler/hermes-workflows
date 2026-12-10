@@ -1592,18 +1592,30 @@ def leg_xv():
     # The pin must also survive the fold: render the fragment exactly the way
     # the release assembler will, and read the same two claims out of the entry
     # it produces (once the fragment is gone the folded CHANGELOG is the source,
-    # which is what `frag` already read).
-    import importlib.util as _il
-    _sp = _il.spec_from_file_location("clga_for_fold", ROOT / "scripts" / "changelog_assemble.py")
-    _cl = _il.module_from_spec(_sp)
-    _sp.loader.exec_module(_cl)
-    folded = _cl.entry(fp.read_text(encoding="utf-8")) if fp.exists() else frag
-    ffold = " ".join(folded.split())
-    check("(xv) FU-1(b)-fold: the claim survives the release fold — the entry the assembler renders from the fragment carries the same two sentences and still not the false one",
-          "independently by the child" not in ffold
-          and "the ORDER is read at the `Popen` seam itself" in ffold
-          and "cannot order the settle against the spawn" in ffold,
-          f"rendered={ffold[-320:]!r}")
+    # which is what `frag` already read). The assembler itself is SOURCE-ONLY
+    # (scripts/pack.py SOURCE_ONLY_SCRIPTS) while this test ships, so the fold
+    # face sits behind the checkout guard `script_deps` recognises — the
+    # est-sy342.87 / #884 shape — otherwise an unpacked package dies at the
+    # load and the sweep in tests/test_package_source_only_756.py reddens
+    # (HOLD 7579869083 B1). The face keeps its teeth: CI and every local run
+    # execute this file from a checkout, where the guard is true and the
+    # frag951_main reversal still reddens it.
+    if (ROOT / ".git").exists():
+        import importlib.util as _il
+        _sp = _il.spec_from_file_location("clga_for_fold", ROOT / "scripts" / "changelog_assemble.py")
+        _cl = _il.module_from_spec(_sp)
+        _sp.loader.exec_module(_cl)
+        folded = _cl.entry(fp.read_text(encoding="utf-8")) if fp.exists() else frag
+        ffold = " ".join(folded.split())
+        check("(xv) FU-1(b)-fold: the claim survives the release fold — the entry the assembler renders from the fragment carries the same two sentences and still not the false one",
+              "independently by the child" not in ffold
+              and "the ORDER is read at the `Popen` seam itself" in ffold
+              and "cannot order the settle against the spawn" in ffold,
+              f"rendered={ffold[-320:]!r}")
+    else:
+        print("SKIP (xv) FU-1(b)-fold: no .git — unpacked-ZIP run, the source-only "
+              "assembler is not shipped and the folded CHANGELOG is already read "
+              "by the (xv) FU-1(b) claim above", flush=True)
     check("(xv) FU-1: leg (xii)'s inline claim leans on the shape it captured (a read failure is no absence), not on the uncaptured family name",
           "DBMOVED family" not in flat
           and "no absence, so no fall-through" in flat,
