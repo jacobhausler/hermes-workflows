@@ -1087,6 +1087,86 @@ def leg_x():
 
 
 # ============================================================================
+# (ix) est-sy342.124 FU4 — the CANCEL-RAISES face, the shape mutation M5
+# (delete the per-title belt) survived on #937: no leg ever made
+# `cancel_attempts` raise, because `_gateway_turn_settle` catches that raise
+# internally today and nothing forced a raise past it. Two layers, each
+# pinned so its own removal reddens a check: (A) a raise inside the
+# canonical dial is recorded INSIDE the settle leg (cancel_reason names the
+# type; with no second channel the honest phase is no_channel; the row
+# survives untouched), and (B) a raise that escapes the settle leg AT ALL is
+# taken by the per-title belt in `_settle_session_titles` as
+# `settle_fault:<Type>` — the pass never propagates, the event still rides.
+# ============================================================================
+def leg_ix():
+    global GW
+    class Boom(Exception):
+        pass
+    with TemporaryDirectory(prefix="sy342-113-ix-") as td:
+        home, run = Path(td) / "home", Path(td) / "RUNX"
+        home.mkdir(); run.mkdir()
+        seed_terminal(run)
+        gw = GW = FakeGateway(home)        # the socket is NEVER started
+        t_a = f"wf:{run.name}:nid:R1#a0"
+        gw.seed("s0", t_a, running=True,
+                pending=[{"admission_id": "a-x0", "status": "queued"}])
+
+        def raiser(rows, h):
+            raise Boom("cancel exploded")
+        fake_wake = type("BoomMod", (), {
+            "cancel_attempts": staticmethod(raiser), "SCHEMA": "boom"})()
+        escaped = None
+        rec = None
+        with _env({"HERMES_HOME": str(home)}), wake_env(gw, home, wake=fake_wake):
+            try:
+                rec = wf._gateway_turn_settle(t_a, home)
+            except Exception as exc:                          # noqa: BLE001
+                escaped = exc
+        check("(ix) a cancel that RAISES on the canonical channel never escapes the "
+              "settle leg: no crash, settled false, the exception TYPE recorded as "
+              "cancel_reason, no second channel answered — the honest no_channel, "
+              "the row and its queue untouched",
+              escaped is None and rec is not None and rec["settled"] is False
+              and rec["phase"] == "no_channel"
+              and rec.get("cancel_reason") == "Boom"
+              and gw.sessions["s0"]["ended_at"] is None
+              and gw.live_queue("s0") != [],
+              f"escaped={escaped!r} rec={rec}")
+        with _env({"HERMES_HOME": str(home)}), wake_env(gw, home, wake=fake_wake):
+            rows = wf._settle_session_titles(run, [home], [t_a], why="leg-ix-raise")
+        check("(ix) the raise face through the ONE settle pass: the unsettled row "
+              "rides its session.settle event (a recorded fact, never a lie, "
+              "never a hole in the event)",
+              rows == [{"title": t_a, "settled": False, "phase": "no_channel"}]
+              and len([e for e in settle_events(run)
+                       if e.get("why") == "leg-ix-raise"]) == 1,
+              f"rows={rows}")
+        # B — the belt (M5's victim): a raise that escapes the settle LEG is
+        # taken per title; deleting the belt walks the raise out of a
+        # never-raises path and reddens exactly this check.
+        t_b = f"wf:{run.name}:nid:R1#a1"
+
+        def belt_hole(title, h):
+            raise Boom("leg dead")
+        escaped = None
+        rows2 = None
+        with _env({"HERMES_HOME": str(home)}), wake_env(gw, home, wake=fake_wake), \
+                patch.object(wf, "_gateway_turn_settle", belt_hole):
+            try:
+                rows2 = wf._settle_session_titles(run, [home], [t_b],
+                                                  why="leg-ix-belt")
+            except Exception as exc:                          # noqa: BLE001
+                escaped = exc
+        check("(ix) the per-title belt turns ANY settle-leg raise into a recorded "
+              "settle_fault row — the pass never propagates (M5: delete the belt "
+              "and this check reddens; the raise leaves the pass and the row "
+              "shape moves)",
+              escaped is None and rows2 == [
+                  {"title": t_b, "settled": False, "phase": "settle_fault:Boom"}],
+              f"escaped={escaped!r} rows={rows2}")
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -1109,7 +1189,7 @@ def leg_wiring():
 
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
-                leg_viii, leg_x, leg_wiring):
+                leg_viii, leg_ix, leg_x, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
