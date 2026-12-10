@@ -217,11 +217,12 @@ const PROBE = `(() => {
   const walkRules = rules => {
     for (const rule of rules || []) {
       if (rule.type === CSSRule.KEYFRAMES_RULE) { keyframes.push(rule.name); continue }
-      if (rule.cssRules) { walkRules(rule.cssRules); continue }
-      if (!rule.selectorText || !rule.style) continue
-      const nm = rule.style.getPropertyValue('animation-name')
-      if (!nm) continue
-      for (const c of admitted) if (rule.selectorText.indexOf('.' + c) >= 0) declared[c] = nm
+      // Style rules expose a (usually empty) cssRules list in modern CSSOM —
+      // test the leaf shape FIRST or every declaration is skipped into it.
+      if (rule.selectorText && rule.style) {
+        const nm = rule.style.getPropertyValue('animation-name')
+        if (nm) for (const c of admitted) if (rule.selectorText.indexOf('.' + c) >= 0) declared[c] = nm
+      } else if (rule.cssRules) { walkRules(rule.cssRules) }
     }
   }
   for (const sh of document.styleSheets) {
@@ -299,6 +300,12 @@ for (const f of FRAMES) {
       if (!ready) await new Promise(r => setTimeout(r, 150))
     }
     if (!ready) throw new Error('fixture never reached __fxReady (staging control missing?)')
+    // The record surface mounts asynchronously AFTER the ladder's row-click
+    // (query promise + reconcile hop); probing at the ready instant raced it
+    // and reported an empty DOM (frame 21 read anims={} on a canvas the very
+    // next round-trip photographed full). One settle beat aligns the probe
+    // with what the screenshot will hold.
+    await new Promise(r => setTimeout(r, 300))
     probe = JSON.parse(await evalJson(PROBE))
     const shot = await send('Page.captureScreenshot', { format: 'png' })
     png = path.join(OUT, f.frame)
