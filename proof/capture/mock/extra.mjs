@@ -270,6 +270,31 @@ export const DETAILS_EXTRA = {
     metrics: { tokens_in: 4100000, tokens_out: 210000, api_calls: 63, tool_calls: 31,
       cost: 0, last_activity: T - 45 }
   },
+  // r4:chat (frames 08/09): RC-11's ELIGIBLE tier needs the engine's own
+  // re-drive receipt — a node.retrying event for a node that is live again.
+  // Detail-only (never in LIST_EXTRA), so no fleet frame gains a row.
+  'demo-redrive': {
+    id: 'demo-redrive', name: 'demo-redrive', status: 'running', terminal: false, runner_live: true,
+    started: T - 1500, owner: { session_id: 'chat:demo-redrive-owner' }, nodes_done: 1, nodes_skipped: 0,
+    nodes_total: 3, updated: T, description: 'Harvest re-driven after a provider timeout',
+    owner_profile: 'quill',
+    graph: { name: 'demo-redrive', description: 'Harvest re-driven after a provider timeout',
+      nodes: [
+        { id: 'fetch', type: 'agent', goal: 'Fetch the sources TELEMETRY-EMIT' },
+        { id: 'harvest', type: 'agent', after: ['fetch'], goal: 'Harvest the findings TELEMETRY-EMIT' },
+        { id: 'report', type: 'agent', after: ['harvest'], goal: 'Report TELEMETRY-EMIT' }
+      ] },
+    nodes: {
+      fetch: node('fetch', 'done'),
+      harvest: { type: 'agent', status: 'running', after: ['fetch'], attempts: 2, error_class: null },
+      report: node('report', 'pending', ['harvest'])
+    },
+    events: [{ ts: '2026-12-05T20:00:00+00:00', event: 'run.started' },
+      { ts: '2026-12-05T20:01:10+00:00', event: 'node.started', node: 'harvest' },
+      { ts: '2026-12-05T20:16:10+00:00', event: 'node.retrying', node: 'harvest', error_class: 'timeout', attempt: 2 }],
+    gate: null,
+    metrics: { tokens_in: 410000, tokens_out: 26000, api_calls: 19, tool_calls: 7, cost: 0, last_activity: T - 20, live: 1 }
+  },
   'demo-steer': {
     id: 'demo-steer', name: 'demo-steer', status: 'running', terminal: false, runner_live: true,
     started: T - 1800, owner: { session_id: 'chat:demo-steer-owner' }, nodes_done: 1, nodes_skipped: 0,

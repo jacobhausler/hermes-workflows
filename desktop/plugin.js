@@ -1089,13 +1089,37 @@ export function Dot({ status, act }) {
 // -- 1. transcript directive: ::workflow{id="runid"} ---------------------------
 
 function DirectiveCard({ id }) {
-  if (!ID_OK.test(id)) {
-    return jsx('span', { className: 'wf-micro text-(--ui-text-tertiary)', children: 'workflow' })
-  }
   // Re-roll cause 14: the token sheet mounts on the transcript surface too —
   // the in-chat card rendered with the whole --wf-* ramp inert because the
   // sheet only mounted inside the record branch.
-  return jsxs(Fragment, { children: [jsx(PolishStyles, {}, 'directive-sheet'), jsx(DirectiveBody, { id })] })
+  // r4:chat (RC-18): and the card mounts INSIDE its own .wf-rc11-root, so the
+  // theme-var remap (--ui-accent -> the measured blue, host strokes -> the
+  // registered hairline) reaches the transcript too. Mounted bare, every
+  // route tint resolved the HOST accent (delta 18: orange arrowheads).
+  // RC-11 (O-2, ROUND11 contradictions[0]): ONLY a malformed id is inert — no
+  // fetch, no retry, no open control, and it says so in words. A valid id
+  // whose first read failed is a different state: it keeps a live Retry read.
+  return jsxs('span', {
+    className: 'wf-rc11-root wf-dcard-root',
+    children: [
+      jsx(PolishStyles, {}, 'directive-sheet'),
+      ID_OK.test(id) ? jsx(DirectiveBody, { id }, 'body') : jsx(DirectiveInert, { id }, 'inert')
+    ]
+  })
+}
+
+/** RC-11 (O-2): the malformed directive. The text is shown back verbatim
+ *  (mono, no code plate) and the card carries NO control — inert is action
+ *  ABSENT, never action disabled. */
+function DirectiveInert({ id }) {
+  return jsxs('span', {
+    className: 'wf-dcard wf-dcard-inert', role: 'note',
+    children: [
+      jsx('span', { className: 'wf-dcard-head', children: jsx('span', { className: 'wf-dcard-title', children: 'Malformed directive' }) }, 'h'),
+      jsx('code', { className: 'wf-dcard-code', children: id ? `::workflow{id="${id}"}` : '::workflow{} — no id' }, 'src'),
+      jsx('span', { className: 'wf-dcard-line is-muted', children: 'No fetch, retry or execution action is attached to malformed text.' }, 'law')
+    ]
+  })
 }
 
 // -- instance-label-first display title (owner axiom: "the
@@ -1196,70 +1220,184 @@ export function pillModel(run, stale = false) {
            tone: NODE_TONE[run?.status] || NODE_TONE.pending }
 }
 
+// r4:chat (RC-18): status in COLOUR, as a phrase — the word tier reads the
+// registered status tokens (never the wire tones of NODE_TONE: a settled word
+// painted at hairline tone measured 1.4:1, O-2(a)). Held names who it waits
+// on; a cached read never infers liveness (the stale class, neutral ink).
+const DIRECTIVE_INK = {
+  held: 'var(--wf-status-held)', running: 'var(--wf-status-running)',
+  failed: 'var(--wf-status-failed)', done: 'var(--wf-status-finished)'
+}
+export function directivePhrase(run, stale = false) {
+  if (stale) return { text: runStatusLabel(run, true), ink: 'var(--wf-muted)' }
+  if (run?.status === 'held') {
+    return { text: `Held — awaiting @${originLabel(run.owner, run.owner_profile)}`, ink: DIRECTIVE_INK.held }
+  }
+  return { text: runStatusLabel(run), ink: DIRECTIVE_INK[run?.status] || 'var(--wf-status-neutral)' }
+}
+
+// RC-11 (O-2): the tri-state retry-availability law. The plugin has no retry
+// endpoint, so this never offers work-retry; it states what the RECORD proves:
+//   eligible   — the engine's own re-drive receipt (node.retry / .retrying)
+//                for a node that is live again; acceptance is not a result.
+//   ineligible — the engine settled it: a refused re-drive, or a terminal run
+//                with the node failed (its automatic attempts are spent).
+//   unknown    — anything else, including no record at all: a failure alone
+//                is not permission.
+// null when nothing failed and nothing was re-driven (the card stays quiet).
+const RETRY_EVENTS = new Set(['node.retry', 'node.retrying'])
+export function retryAvailability(run) {
+  if (!run) return { state: 'unknown', label: 'Retry availability unknown', reason: 'a failure alone is not permission' }
+  const nodes = run.nodes || {}
+  const events = Array.isArray(run.events) ? run.events : []
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (!e || !RETRY_EVENTS.has(e.event) || !e.node) continue
+    const st = nodes[e.node]?.status
+    if (st !== 'running' && st !== 'pending') continue
+    const n = Number.isSafeInteger(e.attempt) ? e.attempt : Number.isSafeInteger(nodes[e.node]?.attempts) ? nodes[e.node].attempts : null
+    return { state: 'eligible', label: 'Retry eligible',
+      reason: `the engine re-drove ${e.node}${n ? ` · attempt ${n}` : ''} · acceptance is not a result` }
+  }
+  const failed = Object.keys(nodes).filter(k => nodes[k]?.status === 'failed')
+  if (!failed.length && run.status !== 'failed') return null
+  if (events.some(e => e?.event === 'node.retry_refused') || runIsTerminal(run)) {
+    const n = Math.max(0, ...failed.map(k => Number.isSafeInteger(nodes[k]?.attempts) ? nodes[k].attempts : 0))
+    return { state: 'ineligible', label: 'Retry unavailable',
+      reason: n ? `${n} recorded attempt${n === 1 ? '' : 's'}` : 'the engine settled this run' }
+  }
+  return { state: 'unknown', label: 'Retry availability unknown', reason: 'a failure alone is not permission' }
+}
+
+// The meta line: the same cells on the collapsed and expanded baselines (the
+// pill-identity law), title and status word stripped (the head row carries
+// both). Absence reads once, as words: no metrics row is 'metrics —', zero
+// captured Thinking rows is 'Thinking none captured' (item 17).
+export function directiveMeta(run) {
+  const [first, second] = inlineHeader(run, runClock(run).ms)
+  const cells = [...first.slice(2), ...second]
+  if (!run?.metrics) cells.push('metrics —')
+  if (!(Array.isArray(run?.thinking) && run.thinking.length)) cells.push('Thinking none captured')
+  return cells
+}
+
+/** RC-18's dependency strip: the in-chat mount of the node strip. Depth
+ *  columns read left to right with a plain '→' between them (no wires, no
+ *  markers — edgeAnimations false on this surface); every chip is a sunken
+ *  rounded rect whose border and label share the status ink. A fan chip is
+ *  the one control: it opens the item strip below (same $fanOpen law). */
+function DirectiveStrip({ detail }) {
+  const nodes = detail.graph?.nodes || []
+  const states = detail.nodes || {}
+  const openDef = fanOpenFor(detail, useValue($fanOpen))
+  const chip = def => {
+    const st = nodeState(def, states, detail.gate)
+    const quiet = st === 'pending' || st === 'skipped' || st === 'waiting'
+    const style = { color: quiet ? 'var(--wf-neutral)' : (DIRECTIVE_INK[st] || 'var(--wf-status-neutral)'),
+      textDecoration: st === 'skipped' ? 'line-through' : undefined }
+    const cls = `wf-dcard-node${quiet ? ' is-quiet' : ''}`
+    if (!def.fanout) return jsx('span', { 'data-node': def.id, className: cls, style, title: `${def.id} · ${capLabel(st)}`, children: def.id }, def.id)
+    const n = fanItems(def, states[def.id] || null, detail.events)?.length || null
+    const isOpen = openDef?.id === def.id
+    return jsx('button', {
+      type: 'button', 'data-node': def.id, className: cls, style, 'aria-expanded': isOpen,
+      title: isOpen ? 'Collapse items' : 'Fan out: show items',
+      onClick: e => { e.stopPropagation(); $fanItem.set(null); $fanOpen.set(isOpen ? null : { runId: detail.id, nodeId: def.id }) },
+      children: `${def.id} ×${n ?? '?'}`
+    }, def.id)
+  }
+  const kids = []
+  columnGroups(nodes, depthMap(nodes)).forEach(([d, defs], i) => {
+    if (i) kids.push(jsx('span', { className: 'wf-dcard-arrow', 'aria-hidden': true, children: '→' }, `a${d}`))
+    kids.push(jsx('span', { className: 'wf-dcard-col', children: defs.map(chip) }, `c${d}`))
+  })
+  return jsx('span', { className: 'wf-dcard-strip', role: 'list', 'aria-label': 'dependency strip', children: kids })
+}
+
 function DirectiveBody({ id }) {
   const qc = useQueryClient()
   const { data, error, isFetching } = useQuery(runQuery(id))
   const fanOpen = useValue($fanOpen)
   const fanItem = useValue($fanItem)
   const [open, setOpen] = useState(false)
+  // RC-11 (09): set once the operator presses Retry read — the receipt below
+  // reports THAT read, and it never claims anything about work.
+  const [readAsked, setReadAsked] = useState(false)
   // Stable region id for the disclosure's aria-controls (P03): minted once
   // per card instance, never derived from tracked agent output.
   const uid = useId()
   const bodyId = `wf-directive-body-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`
   // idle seconds on live chips / item vitals move between the 4 s refetches
   useTick(!!data && data.status === 'running')
-  const frame = {
-    display: 'inline-flex', flexDirection: 'column', gap: 6, maxWidth: '100%',
-    border: '1px solid var(--ui-stroke-secondary)', borderRadius: 'var(--wf-radius-control)', padding: '8px 10px',
-    background: 'var(--ui-bg-secondary, transparent)', verticalAlign: 'top'
-  }
   // data WINS over error. A refetch failure with a cached success keeps
-  // showing the last good pill (slightly stale beats dead text); the error
-  // branch only renders when NOTHING was ever fetched, and it is clickable —
-  // retry via invalidate — never inert chrome.
-  const retry = () => qc.invalidateQueries({ queryKey: [...Q, 'run', id] })
+  // showing the last good card (slightly stale beats dead text); the error
+  // card only renders when NOTHING was ever fetched, and its Retry read is a
+  // live control — retry via invalidate — never inert chrome.
+  const retry = () => { setReadAsked(true); qc.invalidateQueries({ queryKey: [...Q, 'run', id] }) }
+  // RC-18: word buttons, never glyph-only affordances. Filled = the open
+  // state's Collapse; outlined = Expand / Open full view / Retry read.
+  const btn = (key, label, onClick, extra = {}) => jsx('button', {
+    type: 'button', className: `wf-dcard-btn${extra.filled ? ' is-filled' : ''}`, onClick,
+    title: extra.title, 'aria-label': extra.aria, 'aria-expanded': extra.expanded, 'aria-controls': extra.controls,
+    disabled: extra.disabled, children: label
+  }, key)
+  const readBtn = btn('read', isFetching ? 'Reading…' : 'Retry read', retry,
+    { disabled: !!isFetching, title: 'Read this run again · no work is retried' })
+  const head = (title, phrase, acts) => jsxs('span', { className: 'wf-dcard-head', children: [
+    jsx('span', { className: 'wf-dcard-title', title, children: title }, 't'),
+    jsx('span', { className: 'wf-dcard-phrase', style: { color: phrase.ink }, children: phrase.text }, 'p'),
+    jsx('span', { className: 'wf-dcard-acts', children: acts }, 'a')
+  ] }, 'head')
+  const line = (key, cells, cls = 'wf-dcard-meta') => cells.length
+    ? jsx('span', { className: cls, children: cells.map((c, i) => jsx('span', { children: c }, i)) }, key)
+    : null
   if (!data) {
     if (error) {
-      return jsx('button', {
-        type: 'button', style: { ...frame, cursor: 'pointer' }, title: 'Retry',
-        onClick: retry,
-        children: `${isFetching ? 'workflow…' : `workflow (${id})`}`
-      })
+      // RC-11 BEFORE (08): a valid id whose first read failed. Neutral ink —
+      // a read failure is not a failure of the run — one live Retry read, and
+      // the tri-state answer the record cannot give yet: unknown.
+      const ra = retryAvailability(null)
+      return jsxs('span', { className: 'wf-dcard', role: 'group', 'aria-label': `workflow ${id}: read failed`, children: [
+        head(id, { text: 'Read failed', ink: 'var(--wf-muted)' }, [readBtn]),
+        line('meta', ['No record loaded', String(error?.message || error)]),
+        line('note', [ra.label, ra.reason], 'wf-dcard-note')
+      ] })
     }
-    return jsx('span', { style: frame, className: 'wf-micro text-(--ui-text-tertiary)', children: 'workflow…' })
+    return jsx('span', { className: 'wf-dcard wf-dcard-loading', children: 'workflow…' })
   }
   const openRun = e => { if (e) e.stopPropagation(); $selRun.set(data.id); host.navigate('/workflows') }
-  // Cached directive 04: data still wins over a refetch failure, but the pill
-  // says Disconnected · last known — last-good is retained, present liveness
-  // is never inferred from it.
-  const pill = pillModel(data, !!error)
-  const act = { ...(!error && data.metrics ? activityOf(data.metrics) : null), id: `directive:${id}` }
-  // Collapsed (the default): one line + ▾ toggles expand in place, ↗ opens
-  // /workflows explicitly. One click cannot both, so the whole-card navigate
-  // onClick is gone — no role=link, the card body is inert chrome.
+  // Cached directive 04: data still wins over a refetch failure, but the
+  // phrase names the stale class with the last-known word — last-good is
+  // retained, present liveness is never inferred from it.
+  const stale = !!error
+  const phrase = directivePhrase(data, stale)
+  const ra = retryAvailability(data)
+  // RC-11 (09) data-wins-over-error as COPY: a cached read says so, a read
+  // the operator asked for says it landed — and neither claims a work retry.
+  const note = stale ? ['Last good read retained', 'the latest read failed', 'no work was retried']
+    : readAsked ? ['Read restored just now', 'no work was retried']
+      : []
+  if (ra) note.push(ra.label, ra.reason)
+  const title = displayTitle(data)
+  const tmpl = templateTag(data)
+  const openBtn = btn('open', 'Open full view ↗', openRun, { title: 'Open in Workflows', aria: 'Open in Workflows' })
   if (!open) {
-    // 2.1 (D2, P03 native-sibling law): NO whole-card role='button' and no
-    // decorative chevron span — the disclosure is a native <button> that
-    // announces aria-expanded/aria-controls, and the full-view control is its
-    // sibling. One click, one effect; the card body is inert chrome.
-    return jsxs('span', {
-      style: { ...frame, flexDirection: 'row', alignItems: 'center', gap: 6 },
-      children: [
-        jsx(Dot, { status: data.status, act }),
-        jsx('span', { className: 'wf-micro text-(--ui-text-secondary)', children: pill.collapsedLine }),
-        jsx('button', {
-          type: 'button', 'aria-expanded': false, 'aria-controls': bodyId,
-          // Hover is where the demoted template rides on the compact pill.
-          title: pill.template ? `template ${pill.template} — Expand` : 'Expand',
-          'aria-label': 'Expand workflow card',
-          style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0 },
-          className: 'wf-micro text-(--ui-text-tertiary)',
-          onClick: () => setOpen(true), children: FOLD_GLYPH.closed
+    // 2.1 (D2, P03 native-sibling law): no whole-card role='button' — the
+    // disclosure is a native <button> announcing aria-expanded/aria-controls,
+    // the full-view control its sibling. One click, one effect. RC-18: the
+    // collapsed baseline is the expanded card's first two lines verbatim.
+    return jsxs('span', { className: 'wf-dcard', children: [
+      head(title, phrase, [
+        btn('expand', 'Expand', () => setOpen(true), {
+          // Hover is where the demoted template rides on the compact card.
+          title: tmpl ? `template ${tmpl} — Expand` : 'Expand',
+          aria: 'Expand workflow card', expanded: false, controls: bodyId
         }),
-        jsx('button', { type: 'button', title: 'Open in Workflows', className: 'wf-micro text-(--ui-text-tertiary)',
-          style: { cursor: 'pointer' }, onClick: openRun, children: '↗' })
-      ]
-    })
+        openBtn, stale ? readBtn : null
+      ]),
+      line('meta', directiveMeta(data)),
+      line('note', note, 'wf-dcard-note')
+    ] })
   }
 
   const nodes = data.graph?.nodes || []
@@ -1268,43 +1406,82 @@ function DirectiveBody({ id }) {
   const openDef = fanOpenFor(data, fanOpen)
   const rows = openDef ? fanItems(openDef, (data.nodes || {})[openDef.id], data.events) : null
   const picked = fanPickedRow(data, openDef, fanItem, rows)
-  const headerRows = inlineHeader(data, runClock(data).ms)
+  const gate = data.status === 'held' ? data.gate : null
+  const holds = gate ? nodes.filter(n => (n.after || []).includes(gate.id)).map(n => n.id) : []
+  const thinking = picked ? picked.metrics?.thinking : data.thinking
   return jsxs('span', {
-    style: { ...frame, display: 'flex', width: '100%', boxSizing: 'border-box' },
-    id: bodyId,
+    className: 'wf-dcard is-open', id: bodyId,
     children: [
-      jsxs('span', {
-        style: { display: 'flex', flexDirection: 'column', gap: 2, maxWidth: '100%' },
-        children: [
-          jsxs('span', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 8px' },
-            className: 'wf-micro text-(--ui-text-secondary)',
-            children: [jsx(Dot, { status: data.status, act }), ...headerRows[0].map((text, i) => jsx('span', {
-              className: i === 0 ? 'font-medium' : 'text-(--ui-text-tertiary)', children: text
-            }, i)),
-            // P04: the disclosure pair speaks its state — native buttons with
-            // aria-expanded + aria-controls, never icon-only affordances.
-            jsx('button', { type: 'button', title: 'Collapse', 'aria-label': 'Collapse',
-              'aria-expanded': true, 'aria-controls': bodyId,
-              style: { background: 'none', border: 'none', marginLeft: 'auto', cursor: 'pointer', opacity: 0.8 }, onClick: () => setOpen(false), children: FOLD_GLYPH.open }),
-            jsx('button', { type: 'button', title: 'Open in Workflows', 'aria-label': 'Open in Workflows',
-              style: { background: 'none', border: 'none', cursor: 'pointer', opacity: 0.8 }, onClick: openRun, children: '↗' })] }),
-          headerRows[1].length ? jsx('span', { style: { display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 'var(--wf-micro-label)', fontVariantNumeric: 'tabular-nums' },
-            className: 'text-(--ui-text-tertiary)',
-            children: headerRows[1].map((text, i) => jsx('span', { children: text }, i)) }) : null
-        ]
-      }),
-      // P04 (FINAL.md:363): the schematic slot is VISIBLY labelled — the graph
-      // card is a node strip, and the caption says so above it.
-      nodes.length ? box('flex flex-col gap-1',
-        label('node strip'),
-        jsx(MiniGraph, { detail: data })) : null,
-      rows ? jsx(FanStrip, { runId: data.id, def: openDef, rows, picked }) : null,
-      // N04 in the expanded card: captured Thinking rows (the read model
-      // ships them as data.thinking; absent evidence reads the honest line,
-      // never synthesized prose) inside the SAME disclosure law as the dive.
-      jsx(ThinkingDisclosure, { rows: picked ? picked.metrics?.thinking : data.thinking, cap: 240 })
+      head(title, phrase, [
+        btn('collapse', 'Collapse', () => setOpen(false),
+          { filled: true, title: 'Collapse', aria: 'Collapse workflow card', expanded: true, controls: bodyId }),
+        openBtn, stale ? readBtn : null
+      ]),
+      line('meta', directiveMeta(data)),
+      line('note', note, 'wf-dcard-note'),
+      nodes.length ? jsx('span', { className: 'wf-dcard-rule', 'aria-hidden': true }, 'rule') : null,
+      nodes.length ? jsx(DirectiveStrip, { detail: data }, 'strip') : null,
+      // P04 (FINAL.md:363): the strip is VISIBLY labelled, and the caption
+      // says what holding means here — viewing changes no run state.
+      nodes.length ? jsx('span', { className: 'wf-dcard-caption', children: `Dependency strip · ${gate
+        ? `${gate.id} holds ${holds.length ? holds.join(', ') : 'the run'}; ` : ''}viewing changes no run state` }, 'cap') : null,
+      gate?.question ? jsx('span', { className: 'wf-dcard-line is-strong', children: gate.question }, 'q') : null,
+      gate && Array.isArray(gate.options) && gate.options.length
+        ? jsx('span', { className: 'wf-dcard-line is-muted', children: `Options ${gate.options.join(' · ')} · answered in Workflows` }, 'opts')
+        : null,
+      rows ? jsx(FanStrip, { runId: data.id, def: openDef, rows, picked }, 'fan') : null,
+      // N04 in the expanded card: captured Thinking rows inside the SAME
+      // disclosure law as the dive — only when rows exist; zero rows read
+      // once, as words, on the meta line.
+      Array.isArray(thinking) && thinking.length ? jsx(ThinkingDisclosure, { rows: thinking, cap: 240 }, 'think') : null
     ]
   })
+}
+
+// -- RC-11 (r4:chat): a read failure is a LINE, never a page -------------------
+// Item 25 on item 12's banner geometry: the neutral '!' line + one 44px
+// 'Retry read' ghost, and whatever was last read stays BENEATH it (the guard
+// order is data-first everywhere). The control is named for what it does: it
+// re-reads; it never retries work, never resumes a run, and the copy says so.
+// `cached` says rows from an earlier read are on screen; `loadedAt` is that
+// read's success stamp when the query layer carries one (absent = unstated,
+// never guessed). The rail tier swaps the sentence for its short form by
+// CLASS (one sheet), keeping the mode pair's words: cached / offline.
+export function readFailLine(subject, message, loadedAt, cached = !!loadedAt) {
+  const age = loadedAt ? ago(loadedAt) : ''
+  const at = !age || age === 'now' ? 'just now' : `${age} ago`
+  const when = loadedAt ? `last loaded ${at}` : cached ? 'showing the last good read' : 'nothing loaded yet'
+  return {
+    long: [`${subject} unreachable`, message ? String(message) : null, when].filter(Boolean).join(' · '),
+    // Two explicit lines (pre-line): the rail's width never picks the break.
+    short: loadedAt ? `Cached rows\n${at}` : cached ? 'Cached rows' : 'Offline'
+  }
+}
+// Hook-free, so it is CALLED (not mounted): the element tree carries the
+// button itself, and every container's pins read it where it renders.
+function readFailBanner({ subject, error, loadedAt, cached, busy, onRetry }, key) {
+  const t = readFailLine(subject, error?.message || (error ? String(error) : ''), loadedAt, !!cached || !!loadedAt)
+  return jsxs('div', { className: 'wf-incident wf-readfail', role: 'status', children: [
+    jsx('span', { className: 'wf-incident-mark', 'aria-hidden': true, children: '!' }, 'm'),
+    jsxs('span', { className: 'wf-incident-text', title: `${t.long} · no work is retried`, children: [
+      jsx('span', { className: 'wf-readfail-long', children: t.long }, 'l'),
+      jsx('span', { className: 'wf-readfail-short', children: t.short }, 's')
+    ] }, 't'),
+    jsx('button', { type: 'button', className: 'wf-incident-act wf-readfail-act', disabled: !!busy, onClick: onRetry,
+      title: 'Read again · no work is retried', children: busy ? 'Reading…' : 'Retry read' }, 'r')
+  ] }, key)
+}
+/** RC-11 AFTER (09): the read the operator asked for landed. One quiet line —
+ *  the cache was the truth all along, nothing was retried — and a word
+ *  Dismiss (no glyph-only affordance). */
+function readRestored({ onDismiss }, key) {
+  return jsxs('div', { className: 'wf-readok', role: 'status', children: [
+    jsxs('span', { className: 'wf-readok-text', children: [
+      jsx('span', { className: 'wf-readfail-long', children: 'Read restored just now · rows are current · no work was retried' }, 'l'),
+      jsx('span', { className: 'wf-readfail-short', children: 'Read restored\nnothing retried' }, 's')
+    ] }, 't'),
+    jsx('button', { type: 'button', className: 'wf-readok-act', onClick: onDismiss, children: 'Dismiss' }, 'd')
+  ] }, key)
 }
 
 /** Inline fan-out expansion under the mini-DAG: item chips, then the picked
@@ -3671,6 +3848,62 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-incident-text { flex: 1 1 auto; min-width: 0; font-size: var(--wf-body-text); font-weight: 600; color: var(--wf-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` +
   `.wf-incident-act { flex: 0 0 auto; background: none; border: 1px solid var(--wf-hairline-strong); border-radius: var(--wf-radius-control); color: var(--ui-text-tertiary); font-size: var(--wf-micro-label); padding: 4px 8px; cursor: pointer; white-space: nowrap; }` +
   `.wf-incident-act:disabled { cursor: not-allowed; opacity: .6; }` +
+  // ---- r4:chat (RC-18 + RC-11): the in-chat card and the read-failure line --
+  // RC-18: the card is FLAT — one strong hairline on the ground it sits on, the
+  // card corner, 18px in — and the chips are the SUNKEN tier (recessed fill),
+  // so elevation reads card -> chip, never the old recess-hole card whose chip
+  // fill collapsed into its own. Word buttons at the 44px touch law: the open
+  // state's Collapse is the one filled control, the rest are outlined.
+  `.wf-dcard-root { display: block; max-width: 100%; }` +
+  `.wf-dcard { display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; width: 100%; max-width: 100%; padding: 18px; border: 1px solid var(--wf-hairline-strong); border-radius: var(--wf-radius-card); background: transparent; color: var(--wf-ink); font-size: var(--wf-body-text); line-height: 1.4; vertical-align: top; text-align: left; }` +
+  `.wf-dcard + .wf-dcard, .wf-dcard-root + .wf-dcard-root { margin-top: 12px; }` +
+  `.wf-dcard-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }` +
+  `.wf-dcard-title { flex: 0 1 auto; min-width: 0; max-width: 100%; font-size: var(--wf-card-title); font-weight: 700; color: var(--wf-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` +
+  `.wf-dcard-phrase { flex: 0 0 auto; font-size: var(--wf-body-text); white-space: nowrap; }` +
+  `.wf-dcard-acts { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 8px; }` +
+  `.wf-dcard-btn { height: var(--wf-touch); min-height: var(--wf-touch); padding: 0 14px; box-sizing: border-box; border-radius: var(--wf-radius-control); font: inherit; font-size: var(--wf-body-text); font-weight: 500; line-height: 1; color: var(--wf-ink); white-space: nowrap; cursor: pointer; background: var(--wf-recessed); border: 1px solid color-mix(in srgb, var(--wf-hairline) 70%, var(--wf-recessed)); }` +
+  `.wf-dcard-btn.is-filled { background: var(--wf-btn-fill); border-color: var(--wf-btn-fill-border); }` +
+  `.wf-dcard-btn:disabled { cursor: default; color: var(--wf-neutral); }` +
+  `.wf-dcard-meta, .wf-dcard-note { display: flex; flex-wrap: wrap; row-gap: 2px; font-size: var(--wf-micro-label); line-height: 1.35; color: var(--wf-muted); font-variant-numeric: var(--wf-numerals); }` +
+  `.wf-dcard-meta > span + span::before, .wf-dcard-note > span + span::before { content: '·'; padding: 0 6px; color: var(--wf-neutral); }` +
+  `.wf-dcard-note { color: var(--wf-ink); }` +
+  `.wf-dcard-rule { display: block; height: 0; border-top: 1px solid var(--wf-hairline-strong); margin: 6px 0 4px; }` +
+  `.wf-dcard-strip { display: flex; flex-wrap: wrap; align-items: center; row-gap: 8px; min-width: 0; }` +
+  `.wf-dcard-col { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }` +
+  `.wf-dcard-arrow { padding: 0 10px; color: var(--wf-muted); font-size: var(--wf-body-text); }` +
+  `.wf-dcard-node { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: var(--wf-touch); min-width: 78px; padding: 0 16px; border: 1px solid currentColor; border-radius: var(--wf-radius-control); background: var(--wf-recessed); font: inherit; font-size: var(--wf-body-text); font-weight: 500; line-height: 1; white-space: nowrap; }` +
+  `.wf-dcard-node.is-quiet { border-color: var(--wf-hairline-strong); }` +
+  `button.wf-dcard-node { cursor: pointer; }` +
+  `button.wf-dcard-node[aria-expanded="true"] { background: var(--wf-selected); }` +
+  `.wf-dcard-caption { font-size: var(--wf-micro-label); color: var(--wf-muted); }` +
+  `.wf-dcard-line { font-size: var(--wf-body-text); color: var(--wf-ink); }` +
+  `.wf-dcard-line.is-strong { font-weight: 600; }` +
+  `.wf-dcard-line.is-muted { color: var(--wf-muted); }` +
+  `.wf-dcard-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--wf-body-text); color: var(--wf-ink); background: none; padding: 0; overflow-wrap: anywhere; }` +
+  `.wf-dcard-loading { color: var(--wf-neutral); }` +
+  // RC-11: the read-failure line rides item 12's banner (neutral '!', recessed
+  // ground, ≤56px) with a 44px Retry read at the body tier, inset to the list's
+  // own content column so it sits over the rows it qualifies.
+  `.wf-readfail { min-height: 56px; padding: 0 6px 0 12px; margin: 8px 12px; }` +
+  `[data-wf-width="wide"] .wf-readfail, [data-wf-width="xwide"] .wf-readfail, [data-wf-width="xxwide"] .wf-readfail { margin: 12px 24px 8px; max-width: 1352px; }` +
+  `.wf-readfail-page { padding: 16px 24px; }` +
+  `.wf-readfail-page .wf-readfail { margin: 0; max-width: 1352px; }` +
+  `.wf-readfail .wf-incident-act { height: var(--wf-touch); min-height: var(--wf-touch); padding: 0 16px; font-size: var(--wf-body-text); font-weight: 500; color: var(--wf-ink); }` +
+  `.wf-readfail .wf-incident-act:disabled { cursor: default; opacity: 1; color: var(--wf-neutral); }` +
+  `.wf-readfail-short { display: none; white-space: pre-line; }` +
+  `[data-wf-width="narrow"] .wf-readfail-long { display: none; }` +
+  `[data-wf-width="narrow"] .wf-readfail-short { display: inline; }` +
+  // The rail is ~235px: the short forms WRAP to a second line (the banner's
+  // 56px cap holds two lines beside the 44px control) instead of eliding the
+  // one fact they exist to state.
+  `[data-wf-width="narrow"] .wf-readfail { gap: 6px; padding: 0 6px 0 10px; }` +
+  `[data-wf-width="narrow"] .wf-readfail .wf-incident-act { padding: 0 12px; }` +
+  `[data-wf-width="narrow"] .wf-readfail .wf-incident-text, [data-wf-width="narrow"] .wf-readok-text { white-space: normal; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }` +
+  `.wf-readok { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 4px 12px; font-size: var(--wf-micro-label); color: var(--wf-muted); }` +
+  `[data-wf-width="wide"] .wf-readok, [data-wf-width="xwide"] .wf-readok, [data-wf-width="xxwide"] .wf-readok { margin: 8px 24px 4px; }` +
+  `.wf-readok-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` +
+  `.wf-readok-act { flex: 0 0 auto; height: 32px; padding: 0 10px; background: none; border: 1px solid var(--wf-hairline-strong); border-radius: var(--wf-radius-control); color: var(--wf-muted); font: inherit; font-size: var(--wf-micro-label); cursor: pointer; }` +
+  // ---- end r4:chat ----------------------------------------------------------
   // ---- item 8 (RC-24): the 4-cell record summary ----------------------------
   `.wf-rec-summary { display: flex; align-items: center; gap: 16px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--wf-rule); min-width: 0; }` +
   `.wf-rec-cell { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; flex: 0 1 auto; }` +
@@ -6056,12 +6289,12 @@ export function WorkflowsPage() {
       !requested
         ? list.isPending
           ? jsx(SkeletonRows, {}, 'list-skeleton')
-          : list.error
-            ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
-                box('wf-body font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Workflows unavailable'),
-                box('wf-micro text-(--ui-text-tertiary)', String(list.error?.message || list.error)),
-                jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, children: 'Retry' })
-              ] }, 'list-error')
+          // RC-11: data WINS over error — a cached census renders the landing
+          // (its pane carries the read-failure line over the last-good rows);
+          // only a census that never loaded hands the canvas to the line.
+          : list.error && !list.data
+            ? jsx('div', { className: 'wf-readfail-page', children: readFailBanner({ subject: 'Workflows', error: list.error,
+                busy: !!list.isFetching, onRetry: () => list.refetch?.() }) }, 'list-error')
             : runs.length
               // Cause 1: the landing owns the canvas — rendered by the ONE
               // pane component (rail and landing can never fork; wide layout
@@ -6070,16 +6303,13 @@ export function WorkflowsPage() {
               : (list.data?.total ?? list.data?.counts?.total) > 0
                 ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
                     box('wf-micro text-(--ui-text-tertiary)', 'Workflow runs were counted, but their rows have not come through.'),
-                    jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, children: 'Retry' })
+                    jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, title: 'Read again · no work is retried', children: 'Retry read' })
                   ] }, 'list-counted')
                 : jsx(EmptyState, { title: 'Nothing to watch', description: 'No workflow runs reported yet.' })
         : d ? jsx(RecordSurface, { detail: d }, 'record')
           : detail.error
-            ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
-                box('wf-body font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Backend unreachable'),
-                box('wf-micro text-(--ui-text-tertiary)', String(detail.error?.message || detail.error)),
-                jsx('button', { type: 'button', onClick: () => detail.refetch?.(), style: RETRY_PILL, children: 'Retry' })
-              ] }, 'detail-error')
+            ? jsx('div', { className: 'wf-readfail-page', children: readFailBanner({ subject: `Run ${requested}`, error: detail.error,
+                busy: !!detail.isFetching, onRetry: () => detail.refetch?.() }) }, 'detail-error')
             : jsx(SkeletonRows, {}, 'detail-skeleton')
     )
     ]
@@ -6127,8 +6357,8 @@ export function PaneTabTitle() {
  *  five 71px two-baseline rows at the row rhythm, static, never a spinner,
  *  never an empty; the note line names the basis. */
 const RETRY_PILL = { cursor: 'pointer', height: 'var(--wf-touch)', minHeight: 'var(--wf-touch)',
-  padding: '0 16px', borderRadius: 'var(--wf-radius-control)', font: 'inherit', fontSize: 'var(--wf-micro-label)', alignSelf: 'flex-start',
-  background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-secondary)' }
+  padding: '0 16px', borderRadius: 'var(--wf-radius-control)', font: 'inherit', fontSize: 'var(--wf-body-text)', fontWeight: 500, alignSelf: 'flex-start',
+  background: 'transparent', border: '1px solid var(--wf-hairline-strong)', color: 'var(--wf-ink)' }
 /** The loading stand-in rides the ROW PITCH it replaces (item 1: 64px on the
  *  landing), not the old 71px plate — a skeleton taller than the row it stands
  *  for tells the eye the fleet will grow when it lands. */
@@ -6358,7 +6588,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
 }
 
 export function WorkflowsPane() {
-  const { data, error, isFetching } = useQuery(listQuery())
+  const { data, error, isFetching, dataUpdatedAt } = useQuery(listQuery())
   const qc = useQueryClient()
   const [filter, setFilter] = useState('All')
   // REVISIONS item 2 (RC-02): the rail and the landing are ONE component in
@@ -6377,22 +6607,19 @@ export function WorkflowsPane() {
   // the whole bounded page-walk from offset 0 (no client-side memo to defeat
   // it). The error branch only owns the screen when NOTHING was ever loaded,
   // and it is a button, never a false 'No runs'.
-  const retry = () => qc.invalidateQueries({ queryKey: [...Q, 'runs'] })
+  // RC-11 (09): 'asked' once the operator presses Retry read, so the read that
+  // lands can say so — the AFTER receipt, never a fabricated success.
+  const [readAsked, setReadAsked] = useState(false)
+  const retry = () => { setReadAsked(true); qc.invalidateQueries({ queryKey: [...Q, 'runs'] }) }
+  // RC-11 (item 25): the stale chip is now the read-failure LINE — neutral
+  // '!', what failed, how old the rows beneath are, one 44px Retry read. It
+  // names the fact the operator needs (the rows are a cached read) and the
+  // control names what it does (it re-reads; no work is retried).
   const staleChip = error && data
-    ? jsx('button', {
-        type: 'button', onClick: retry,
-        // RC11 (surface: stale): a 44px pill affordance, not fine print.
-        // RC-06 (item 19) and the paging guard's pin (test_census_full_fetch_yjp
-        // 7a): the chip NAMES the stale class — 'Retry' alone reads as a bare
-        // verb and the operator cannot tell that the rows on screen are a
-        // cached read. The tooltip carries the consequence; the label carries
-        // the fact. One `title`, because a duplicated object key silently eats
-        // the first one, which is how the retry affordance lost its hint.
-        style: { ...RETRY_PILL },
-        title: 'Rows shown are from the last successful read · click to re-walk the census',
-        children: 'Runner stale · retry'
-      }, 'census-stale')
-    : null
+    ? readFailBanner({ subject: 'Workflows', error, loadedAt: dataUpdatedAt, cached: true, busy: !!isFetching, onRetry: retry }, 'census-stale')
+    : readAsked && data && !isFetching
+      ? readRestored({ onDismiss: () => setReadAsked(false) }, 'census-restored')
+      : null
   // Same key pairing as SessionStrip: owner.session_id pairs with the runtime id,
   // both atoms live under host.state (sdk/index.ts:665-697 — see #23).
   const runtimeSid = useValue(focusAtom(host?.state?.focusedSessionId))
@@ -6635,11 +6862,11 @@ export function WorkflowsPane() {
         ? [
             jsx(EmptyState, { title: 'Runs pending…', description: `${total} counted · ${loaded ?? 0} loaded — the rows have not come through.` }, 'pending'),
             jsx('button', {
-              type: 'button', title: 'Retry', onClick: retry,
+              type: 'button', title: 'Read again · no work is retried', onClick: retry,
               // RC11 (14-empty): the retry rides the 44px touch law — the
               // h32 override was the adjacent touch-law delta.
               style: { ...RETRY_PILL },
-              children: 're-walk census — retry'
+              children: 'Retry read'
             }, 'census-pending')
           ]
         : [
@@ -6651,11 +6878,9 @@ export function WorkflowsPane() {
       : error
         // content spreads into the pane body — every branch of this ternary
         // is an ARRAY (a single element throws 'content is not iterable').
-        ? [jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 8px' }, children: [
-            box('wf-body font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Workflows unavailable'),
-            box('wf-micro text-(--ui-text-tertiary)', String(error?.message || error)),
-            jsx('button', { type: 'button', title: 'Retry', onClick: retry, style: RETRY_PILL, children: 'Retry' })
-          ] }, 'census-error')]
+        // RC-11: nothing was ever loaded — the same neutral line, no rows
+        // beneath it, and never the 'No runs' costume.
+        ? [readFailBanner({ subject: 'Workflows', error, busy: !!isFetching, onRetry: retry }, 'census-error')]
         : [jsx(SkeletonRows, {}, 'loading')]
   return jsxs('div', {
     ref: rootRef,

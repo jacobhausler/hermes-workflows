@@ -41,8 +41,12 @@ assert.deepEqual(header({ id: 'unknown', status: 'running', nodes_done: 0, nodes
 // Count law: API/TOOL ride exactCount — 10001 calls stay 10001, never 10.0k.
 assert.ok(header({ id: 'x', status: 'done', nodes_done: 1, nodes_total: 1,
   metrics: { api_calls: 10001, tool_calls: 154 } }, null)[1].includes('API 10001'))
-assert.match(source, /headerRows\[0\]\.map/)
-assert.match(source, /headerRows\[1\]\.map/)
+// RC11 round 4 (RC-18): the card's head row carries the title and the status
+// PHRASE; the meta line is inlineHeader's remaining cells, the same on the
+// collapsed and the expanded baselines (directiveMeta is the one reader).
+assert.match(source, /const \[first, second\] = inlineHeader\(run, runClock\(run\)\.ms\)/)
+assert.match(source, /const cells = \[\.\.\.first\.slice\(2\), \.\.\.second\]/)
+assert.equal((source.match(/directiveMeta\(data\)/g) || []).length, 2, 'both baselines read the one meta model')
 assert.match(source, /jsx\(MiniGraph, \{ detail: data \}\)/)
 assert.match(source, /jsx\(FanStrip, \{ runId: data.id/)
 console.log('ALL PASS: inline two-row header, lifecycle words, numeric laws, unknown metrics, retained interactions')

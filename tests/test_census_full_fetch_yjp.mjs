@@ -275,8 +275,13 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   assert.deepEqual(chip, ['All 100', 'Held 0', 'Interrupted 0', 'Running 0', 'Finished 100'],
     'the chips answer the census from the cached payload, in section order')
   assert.doesNotMatch(texts(tree), /Live ·|\bUnowned\b|\bAsks ·/, 'the superseded census grammar is deleted with the strip')
-  const stale = buttons(tree).find(b => String(b.props.children).includes('stale'))
-  assert.ok(stale, 'a refetch failure shows the stale chip, it does not evict the rows')
+  // RC11 round 4 (RC-11, REVISIONS item 25): the stale chip became the
+  // read-failure LINE over the rows — it names the fact (the rows beneath are
+  // the last good read) and its control names what it does (a re-read).
+  assert.match(texts(tree), /Workflows unreachable · 401 · showing the last good read/,
+    'the line says the rows beneath are the last good read, never a fabricated age')
+  const stale = buttons(tree).find(b => String(b.props.children) === 'Retry read')
+  assert.ok(stale, 'a refetch failure shows the read-failure line, it does not evict the rows')
   stale.props.onClick({})
   assert.deepEqual(globalThis.__WF_INV__, [{ queryKey: ['hermes-workflows', 'runs'] }],
     'stale-chip click invalidates the LIST key — retry re-walks every page')
@@ -371,7 +376,9 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   assert.match(texts(tree), /loaded 0 of 237/,
     'the census line stays honest about the shortfall')
   assert.match(texts(tree), /237 counted · 0 loaded/, 'the frame carries the counted-vs-loaded facts')
-  const walk = buttons(tree).find(b => String(b.props.children).includes('re-walk'))
+  // RC11 round 4 (RC-11): the re-walk control is named for what it does —
+  // 'Retry read' (the label no longer says 're-walk census — retry').
+  const walk = buttons(tree).find(b => String(b.props.children) === 'Retry read')
   assert.ok(walk, 'the pending frame offers a real re-walk')
   walk.props.onClick({})
   assert.deepEqual(globalThis.__WF_INV__, [{ queryKey: ['hermes-workflows', 'runs'] }],
@@ -502,7 +509,9 @@ function makeCachedServer(rows0, { ttl = 2.0 } = {}) {
   const tree = mount({ data: out })
   assert.ok(!emptyStates(tree).includes('No runs'), 'counted-237/loaded-0 from the REAL walk must not wear the empty costume')
   assert.ok(emptyStates(tree).includes('Runs pending…'), 'the transport result renders the honest pending frame')
-  const walk = buttons(tree).find(b => String(b.props.children).includes('re-walk'))
+  // RC11 round 4 (RC-11): the re-walk control is named for what it does —
+  // 'Retry read' (the label no longer says 're-walk census — retry').
+  const walk = buttons(tree).find(b => String(b.props.children) === 'Retry read')
   assert.ok(walk, 'the pending frame offers a real re-walk')
   walk.props.onClick({})
   assert.deepEqual(globalThis.__WF_INV__, [{ queryKey: ['hermes-workflows', 'runs'] }],
