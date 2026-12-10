@@ -37,11 +37,11 @@ const CH = process.env.CHROME || '/opt/hermes/tools/chromium-1254/chrome-linux64
 // the closest static truth, labelled in notes, never a composite lie.
 const D = { w: 1440, h: 1000 }
 export const FRAMES = [
-  { frame: '01-fleet-dark.png', state: 'fleet', ...D, theme: 'dark',
+  { frame: '01-fleet-dark.png', state: 'fleet', ...D, theme: 'dark', scrollbars: true,
     notes: 'fleet landing, dark: run-derived counts on the filter chips, held/interrupted/finished '
       + 'groups with a failed row, the held row answering inline, composer tray held collapsed '
       + '(CG-1/CG-2/CG-3/CG-4 fixture lap)' },
-  { frame: '02-fleet-light.png', state: 'fleet', ...D, theme: 'light',
+  { frame: '02-fleet-light.png', state: 'fleet', ...D, theme: 'light', scrollbars: true,
     notes: 'same fleet state under the RC11 light host vars (theme=light fixture override)' },
   { frame: '03-gate-held.png', state: 'gate-held', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'the held row Answer\u2026 control opens the gate modal OVER THE LANDING (no record '
@@ -84,16 +84,16 @@ export const FRAMES = [
     notes: 'the motion instrument as a real frame (CG-11): the HELD record — the held card pulls its border on the admitted wf-attention cycle (motion_probe.anims names the class; declared/keyframes carry what the sheet states under the reduce guard), and the canvas instrument row — scrolled into view, the way an operator finds it — states the budget in UI voice (N active / cap, reduced auto). The landing render collapsed to a byte-copy of 01 (same scene, no admitted animator on it); this scene is the one the plugin actually animates. What this frame still cannot show is the budget NUMBER moving over time — that receipt is round 5\u2019s timed two-frame pair.' },
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, ...D, theme: 'dark', motion: 'reduce',
     notes: 'genuine reduced-motion rendering of the RUNNING scene (demo-steer record) under prefers-reduced-motion: reduce emulation: matchMedia true, admitted classes resolve to none — the calm render, pixels of its own; motion_probe carries the proof' },
-  { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark',
+  { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark', scrollbars: true,
     notes: 'no-wrap band at 640: rail tier — 13px two-line rows, no ledger, no provenance, count line instead of chips' },
-  { frame: '24-fleet-720.png', state: 'fleet', w: 720, h: 1024, theme: 'dark',
+  { frame: '24-fleet-720.png', state: 'fleet', w: 720, h: 1024, theme: 'dark', scrollbars: true,
     notes: 'responsive band at 720: compact tier — ledger as one 11px tabular value line, trailing ›, chips on one scroll line' },
-  { frame: '25-fleet-792.png', state: 'fleet', w: 792, h: 1024, theme: 'dark',
+  { frame: '25-fleet-792.png', state: 'fleet', w: 792, h: 1024, theme: 'dark', scrollbars: true,
     notes: 'ding-width band at 792: compact tier at the dock width' },
   { frame: '26-graph-empty.png', state: 'fleet', run: 'demo-nograph', open: true, ...D, theme: 'dark',
     notes: 'record page for a run with no published graph: No graph yet' },
-  { frame: 'fleet-filmstrip.png', state: 'fleet', w: 2400, h: 300, theme: 'dark', closest: true,
-    notes: 'CLOSEST STATIC STATE: the filmstrip is five frames of the running-row pulse; rendered as the fleet band at 2400x300, still' }
+  { frame: 'fleet-filmstrip.png', state: 'fleet', w: 2400, h: 300, theme: 'dark', closest: true, chip: 'Running',
+    notes: 'CLOSEST STATIC STATE: the filmstrip is five frames of the running-row pulse; rendered as the fleet band at 2400x300 with the Running chip pressed (the subject rows of the strip), still' }
 ]
 
 const MIME = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' }
@@ -104,10 +104,15 @@ const srv = http.createServer((req, res) => {
 await new Promise(r => srv.listen(0, '127.0.0.1', r))
 const port = srv.address().port
 
+// r4:tone (measured collision): with a fixed 9333 two lanes shooting at once
+// share ONE Chrome — the second instance cannot bind, its driver drives the
+// first one's tab, and both lanes photograph each other's pixels. CDP_PORT
+// gives each lane its own browser; 9333 stays the default.
+const CDP_PORT = process.env.CDP_PORT || '9333'
 const chrome = spawn(CH, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-  '--hide-scrollbars', '--force-device-scale-factor=1', '--remote-debugging-port=9333', '--window-size=1440,1000', 'about:blank'])
+  '--force-device-scale-factor=1', `--remote-debugging-port=${CDP_PORT}`, '--window-size=1440,1000', 'about:blank'])
 await new Promise(r => setTimeout(r, 1500))
-const targets = await (await fetch('http://127.0.0.1:9333/json')).json()
+const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json()
 const page = targets.find(t => t.type === 'page')
 const ws = new WebSocket(page.webSocketDebuggerUrl)
 await new Promise(r => { ws.onopen = r })
@@ -312,6 +317,12 @@ for (const f of FRAMES) {
     { name: 'prefers-color-scheme', value: f.theme },
     { name: 'prefers-reduced-motion', value: f.motion || 'no-preference' }
   ] })
+  // CG-13 (r4:tone): scrollbars hide PER FRAME. The --hide-scrollbars process
+  // flag cannot be undone by this call (measured: flag + hidden:false paints
+  // nothing), so the flag is gone and every frame states its own choice —
+  // unflagged frames keep today's hidden pixels, `scrollbars` frames show the
+  // plugin's styled thumb.
+  await send('Emulation.setScrollbarsHidden', { hidden: !f.scrollbars })
   await send('Page.navigate', { url })
   let ready = null, probe = null, err = null, png = null, instrumentScrolled = null, shotSha = null
   try {
@@ -338,6 +349,16 @@ for (const f of FRAMES) {
     if (f.instrument) {
       instrumentScrolled = await evalJson(`(() => { const els = [...document.querySelectorAll('span')].filter(e => (e.textContent || '').indexOf('active / ') >= 0); const el = els.find(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 }); if (!el) return null; el.scrollIntoView({ block: 'end' }); const r = el.getBoundingClientRect(); return { y: Math.round(r.y), inView: r.y >= 0 && r.bottom <= window.innerHeight } })()`)
       await new Promise(r => setTimeout(r, 150))
+    }
+    // r4:tone (filmstrip): a frame flagged `chip` presses that landing filter
+    // chip first — the filmstrip's subject is the RUNNING rows, not the held
+    // band that otherwise owns a 300px strip.
+    if (f.chip) {
+      // Every pane carries its own chip row (the rail's is hidden at this
+      // width), so press the chip in EACH — pressing only the first match
+      // filtered the rail and left the landing on All.
+      await evalJson(`(() => { const bs = [...document.querySelectorAll('.wf-fleet-pills button')].filter(e => (e.textContent || '').startsWith(${JSON.stringify(f.chip)} + ' ')); bs.forEach(b => b.click()); return JSON.stringify(bs.length) })()`)
+      await new Promise(r => setTimeout(r, 300))
     }
     probe = JSON.parse(await evalJson(PROBE))
     const shot = await send('Page.captureScreenshot', { format: 'png' })

@@ -216,12 +216,17 @@ assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_
   // extracted from a token table — never invented inline at a call site.
   const edgeToneSrc = decl('EDGE_TONE')
   const stateTokSrc = decl('WF_STATE_TOKENS')
-  const wordFloor = { running: '--wf-status-running', held: '--wf-status-held', failed: '--wf-status-failed' }
+  // r4:tone (O-2): EVERY word tone is a registered --wf-status-* token — done
+  // and pending included. Round 3 let the settled word borrow the wire tier
+  // (EDGE_TONE.done -> the hairline) and 'Finished' measured 1.44:1.
+  const wordFloor = { running: '--wf-status-running', held: '--wf-status-held', failed: '--wf-status-failed',
+    done: '--wf-status-finished', pending: '--wf-status-neutral' }
   for (const s of ['running', 'done', 'held', 'failed', 'pending']) {
     const floor = wordFloor[s]
-    assert.ok(floor ? stateTokSrc.includes(floor) : edgeToneSrc.includes(NODE_TONE[s].color),
-      `NODE_TONE.${s}.color equals its registered tone source (extracted, not invented)`)
+    assert.ok(stateTokSrc.includes(floor) && NODE_TONE[s].color.includes(floor),
+      `NODE_TONE.${s}.color reads its registered status token ${floor} (extracted, not invented)`)
   }
+  assert.ok(!edgeToneSrc.includes(NODE_TONE.done.color), 'the finished WORD is not the finished WIRE')
   // 2b. Dot keeps its ui tone, and it rides the table: running keeps the
   // animate-pulse span (pre-existing behaviour), every other state renders
   // exactly ONE StatusDot whose tone IS the table's ui column.
@@ -245,19 +250,23 @@ assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_
     assert.equal(plain.length, 1, `Dot(${status}) still renders one StatusDot`)
     assert.equal(plain[0].props.tone, ui, `Dot(${status}) StatusDot tone comes from NODE_TONE.${status}.ui`)
   }
-  // 2c. edgeTone speaks the table for the whole matrix
-  const edgeTone = new Function(`const NODE_TONE=this.__t;${decl('edgeTone')};return edgeTone`).bind({ __t: NODE_TONE })()
+  // 2c. edgeTone speaks the table for the whole matrix — live states in their
+  // word tone, the SETTLED and QUEUED wires in the quiet wire tier (r4:tone:
+  // item 5's quiet wire survives the word fix; the wire reads EDGE_TONE).
+  const EDGE_TONE = new Function(`${decl('EDGE_TONE')};return EDGE_TONE`)()
+  const edgeTone = new Function(`const NODE_TONE=this.__t, EDGE_TONE=this.__e;${decl('edgeTone')};return edgeTone`).bind({ __t: NODE_TONE, __e: EDGE_TONE })()
   const matrix = [
-    [['failed', 'pending'], NODE_TONE.failed], [['failed', 'running'], NODE_TONE.failed],
-    [['held', 'pending'], NODE_TONE.held],
-    [['done', 'pending'], NODE_TONE.held], [['done', 'running'], NODE_TONE.done],
-    [['skipped', 'pending'], NODE_TONE.skipped],
-    [['running', 'pending'], NODE_TONE.running],
-    [['pending', 'pending'], NODE_TONE.pending]
+    [['failed', 'pending'], NODE_TONE.failed.color], [['failed', 'running'], NODE_TONE.failed.color],
+    [['held', 'pending'], NODE_TONE.held.color],
+    [['done', 'pending'], NODE_TONE.held.color], [['done', 'running'], EDGE_TONE.done],
+    [['skipped', 'pending'], NODE_TONE.skipped.color],
+    [['running', 'pending'], NODE_TONE.running.color],
+    [['pending', 'pending'], EDGE_TONE.pending]
   ]
-  for (const [[up, down], tone] of matrix) {
-    assert.equal(edgeTone(up, down), tone.color, `edgeTone(${up},${down}) === NODE_TONE.${up}.color`)
+  for (const [[up, down], want] of matrix) {
+    assert.equal(edgeTone(up, down), want, `edgeTone(${up},${down}) reads its tier (${want})`)
   }
+  assert.ok(EDGE_TONE.done.includes('--wf-wire-done'), 'the finished wire stays the quiet wire tier')
   // 2d. timelineTone too
   const timelineTone = new Function(`const NODE_TONE=this.__t, EDGE_TONE=NODE_TONE;${decl('timelineTone')};return timelineTone`).bind({ __t: NODE_TONE })()
   assert.equal(timelineTone({ status: 'pending' }), NODE_TONE.pending.color, 'timelineTone(pending) from the table')
@@ -632,9 +641,12 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   // F3 · dead arrowhead follows NODE_TONE.failed like the failed stroke does.
   // RC ch4: mkEdges also needs the route-identity pair (real cycle from the
   // canary module, so the canary table probe still moves strokes+heads).
-  const mkEdges = table => new Function('jsx', 'jsxs', 'useId', 'NODE_TONE', 'edgeFlowPolicy', 'routeTint', 'ROUTE_TINTS',
+  // r4:tone: the settled/queued wires read the WIRE table (EDGE_TONE), so the
+  // harness hands it a canary wire table too — perturbing it moves those wires.
+  const WIRE = { done: 'var(--canary-wire-done)', pending: 'var(--canary-wire-pending)' }
+  const mkEdges = table => new Function('jsx', 'jsxs', 'useId', 'NODE_TONE', 'EDGE_TONE', 'edgeFlowPolicy', 'routeTint', 'ROUTE_TINTS',
     `${grabFn('routeEdge')}\n${grabFn('edgeTone')}\n${grabFn('nodeState')}\n${grabFn('Edges')}; return Edges`)(
-    jsx, jsxs, () => 'probe-0', table, mod.edgeFlowPolicy, canary.routeTint, canary.ROUTE_TINTS)
+    jsx, jsxs, () => 'probe-0', table, WIRE, mod.edgeFlowPolicy, canary.routeTint, canary.ROUTE_TINTS)
   const deadEdges = mkEdges(C)({
     nodes: [{ id: 'a' }, { id: 'b', after: ['a'] }],
     rects: { a: { x: 0, y: 0, w: 100, h: 40 }, b: { x: 260, y: 0, w: 100, h: 40 } },
@@ -686,7 +698,7 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
     assert.equal(f4paths[0].props.className, 'wf-route-draw',
       'RC11: an admitted data edge draws in ONCE via the registered route class (the march is dead)')
     assert.equal(findBy(f4paths[0], n => n.type === 'animate').length, 0, 'F4: no SMIL child survives anywhere')
-    assert.equal(f4paths[0].props.stroke, CANARY.done.color, 'RC11: the arrival shimmer is gone — a done\u2192running wire reads the done tone from the perturbed table')
+    assert.equal(f4paths[0].props.stroke, WIRE.done, 'RC11 + r4:tone: the arrival shimmer is gone — a done\u2192running wire reads the quiet WIRE tier from the perturbed wire table, never the word tone')
     assert.match(String(f4paths[0].props.markerEnd), /-live\)/, 'shimmer edge keeps the live marker')
     const plain = E({ nodes: f4nodes, rects: f4rects, states: { gen: { status: 'done' }, fan: { status: 'running' } }, dataEdges: [] })
     const plainGroups = plain.props.children.filter(n => n.type === 'g')
