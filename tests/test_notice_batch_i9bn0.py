@@ -56,6 +56,30 @@ est-sy342.96 (the #908 follow-ups) rides after it:
     is seen waiting at the offer lock (was: A waits out its own 5 s timeout), and
     12f polls for the landing instead of sleeping past it.
 
+est-sy342.117 (the #930 follow-ups) rides as legs 13:
+  * 13a — the turn_end PLATFORM precedence pin (#893 FU8): a non-empty hook
+    platform outranks the runner's stamp; an empty wire platform falls back to
+    it. RED under a precedence reversal.
+  * 13b — item 2 (#893 FU3 bullet 2), conditioned by the r943-refix HOLD
+    (comment 7571632201): the digest settles AT ITS RETURN when this plugin is
+    the ONLY transform_tool_result registrant (main's exactly-once), and goes
+    RE-OFFERABLE — stamped `digest_offered`, settled at the next seam — only
+    when core's registrant set shows another registrant at that boundary
+    (core's own `next(r for r in hook_results if isinstance(r, str))` first-
+    string-wins can discard the placement a settle already paid for). The leg
+    forces the competing shape and drives both boundaries through core's own
+    picking, exactly as `_apply_transform_tool_result_hook` does. RED under a
+    settle-at-return-always cure (the swallowed digest dies settled, 13b-1/2)
+    and under a re-offer-always cure (sections 2/3 ONCE legs).
+  * 13c — a notice for a run OUTSIDE the door's scan roots is SPOOLED under a
+    scanned root (offer writes only where the door reads), so the door digests
+    it. RED on origin/main: the entry lands beside the run dir and is invisible.
+  * 12h (rewritten) — the drain-join bound is pinned to the LIVE arithmetic
+    (wake_native.DISCOVER/ADMIT, WAKE_NATIVE_RETRY_DELAYS, the offer-seam fold,
+    and the render margin the comment claims), equality, not a floor.
+  * 14 — the CLAIM_STALE_S crash net stays strictly above one bounded fold's
+    worst-case wall (DISCOVER + ADMIT + FOLD_WAKE_TIMEOUT), read live.
+
 Run: python3 tests/test_notice_batch_i9bn0.py
 """
 import importlib.util
@@ -215,7 +239,10 @@ check("the urgent entry settled in its run dir (delivered:true, spool:digest, id
       json.dumps(wake_rows(r2)))
 check("the r2 settled row carries the SAME tid the spool entry held (H5 dedupe identity)",
       bool(settled2) and settled2[0]["id"] == tid2, json.dumps(settled2))
-check("the digest goes out ONCE (second boundary returns None: byte-identical result)",
+check("the digest goes out ONCE (second boundary returns None: byte-identical result) — "
+      "13b condition: this process's core registry shows NO second transform_tool_result "
+      "registrant, the single-registrant path (RED under a re-offer-always cure: the "
+      "second boundary returns the digest again)",
       door._notice_tool_result(result="R2", session_id=OWNER, conversation_id=OWNER) is None)
 age_entry(entries()[0], 61)
 out3 = door._notice_tool_result(result="R3", session_id=OWNER, conversation_id=OWNER)
@@ -233,7 +260,8 @@ nlines = [ln for ln in out4.splitlines() if ln.startswith("- ")]
 check("digest renders ONE line per run, capped at 10 lines", len(nlines) == 10, str(len(nlines)))
 check("the overflow is counted as '+2 more'", "+2 more" in out4, out4.splitlines()[-1:])
 out5 = door._notice_tool_result(result="R5", session_id=OWNER, conversation_id=OWNER)
-check("the capped overflow is DELIVERED as the count, not lost: every run has its settled row",
+check("the capped overflow is DELIVERED as the count, not lost: every run has its settled row; "
+      "out5 is None (13b condition: single-registrant path — RED under a re-offer-always cure)",
       out5 is None
       and all(any(x.get("delivered") is True and x.get("spool") == "digest"
                   for x in wake_rows(rc)) for rc in caps))
@@ -341,7 +369,7 @@ check("post-rotation notices still spool (the marker followed the session, no wa
 outB = door._notice_tool_result(result="RB", session_id=NEW, conversation_id="root-of-the-lineage")
 check("a rotated owner session matches the OLD spool key through the alias, not string equality",
       isinstance(outB, str) and rB.name in outB and "gate.held" in outB, str(outB)[:220])
-check("both rotated-generation entries settled under their own tids",
+check("both rotated-generation entries settled under their own tids (single-registrant: at their own return)",
       len([x for x in wake_rows(rB) if x.get("delivered") is True]) == 2,
       json.dumps(wake_rows(rB)[-3:]))
 door._notice_turn_end(session_id=NEW, platform="local")
@@ -643,7 +671,7 @@ check("grouped digest line (notices=2 for one run) carries the newest TERMINAL "
       "origin/main: the grouped line drops every per-notice field)",
       isinstance(_outD, str) and "notices=2" in _outD and "latest=" in _outD
       and "dead_end" in _outD, str(_outD)[:300])
-check("both grouped entries settled under their own tids",
+check("both grouped entries settled under their own tids (single-registrant: at their own return)",
       len([x for x in wake_rows(rM3) if x.get("delivered") is True]) == 2,
       json.dumps(wake_rows(rM3))[-260:])
 door._notice_turn_end(session_id=OWNER, platform="local")
@@ -795,19 +823,44 @@ door._notice_turn_end(session_id=OWNER, platform="local")
 # Every ladder attempt goes through offer(), and offer's own owner sweep can pay
 # OFFER_FOLD_DEADLINE_S on BOTH rungs (the native rung, then the legacy rung)
 # before it returns. The bound is attempts x per-attempt ceiling + the in-call
-# delay ladder, so a bound that omits the fold budget joins short of a scan that
-# is legitimately inside a fold, times out fail-open, and forces an inline
-# re-send. Static pin against the spool's own default: the two modules cannot
-# drift silently.
+# delay ladder + the render margin, so a bound that omits any term joins short of
+# a scan that is legitimately inside a fold, times out fail-open, and forces an
+# inline re-send. est-sy342.117 item 5: this leg is a DRIFT PIN, not a restatement
+# — it reads every term LIVE (wake_native.DISCOVER_TIMEOUT_S, ADMIT_DEADLINE_S,
+# wf.WAKE_NATIVE_ATTEMPTS_DEFAULT, wf.WAKE_NATIVE_RETRY_DELAYS, the spool's
+# OFFER_FOLD_DEADLINE_S) and pins EQUALITY with the arithmetic the wf.py comment
+# claims, the 5 s render margin included. Widen any knob (or shrink the bound)
+# and this leg goes RED until the constant and its comment are re-ruled together.
+# No leg drives a real drain join across an in-flight fold (#930 receipt note):
+# that stays a live-probe item; this leg is the static half of that promise.
+_wn_spec = importlib.util.spec_from_file_location("wn_12h", BUILD / "wake_native.py")
+assert _wn_spec is not None and _wn_spec.loader is not None
+wn = importlib.util.module_from_spec(_wn_spec)
+_wn_spec.loader.exec_module(wn)
 _spool_fold = float(getattr(sp, "OFFER_FOLD_DEADLINE_S", 0.0))
-_native_attempt = 2.0 + 60.0                    # wake_native DISCOVER + ADMIT ceiling
-_delay_ladder = 0.5 + 2.0 + 5.0                 # the in-call redrive delays
-_join_need = 3 * (_native_attempt + 2 * _spool_fold) + _delay_ladder
-check("12h: _NOTICE_DRAIN_JOIN_TIMEOUT_S covers 3 attempts x (the native per-call "
-      "ceiling + 2x the offer-seam fold budget) — RED on origin/main: the fold budget "
-      "is absent from the per-attempt ceiling",
-      wf._NOTICE_DRAIN_JOIN_TIMEOUT_S >= _join_need,
-      f"bound={wf._NOTICE_DRAIN_JOIN_TIMEOUT_S}s needs>={_join_need}s fold={_spool_fold}s")
+_attempts = int(wf.WAKE_NATIVE_ATTEMPTS_DEFAULT)
+_per_attempt = wn.DISCOVER_TIMEOUT_S + wn.ADMIT_DEADLINE_S + 2 * _spool_fold
+_delay_ladder = sum(wf.WAKE_NATIVE_RETRY_DELAYS)
+_render_margin = 5.0                    # the margin the wf.py comment claims
+_join_need = _attempts * _per_attempt + _delay_ladder + _render_margin
+check("12h: _NOTICE_DRAIN_JOIN_TIMEOUT_S EQUALS the arithmetic its comment claims — "
+      "attempts x (live DISCOVER + live ADMIT + 2x the live offer-seam fold budget) + "
+      "the full live retry-delay ladder + the 5 s render margin (drift pin: any knob "
+      "moves this leg RED until the bound moves with it; RED on origin/main: the "
+      "render margin was claimed but never added, and every term was a hardcoded "
+      "restatement of the constant it was checking)",
+      abs(wf._NOTICE_DRAIN_JOIN_TIMEOUT_S - _join_need) < 1e-9,
+      f"bound={wf._NOTICE_DRAIN_JOIN_TIMEOUT_S}s arithmetic={_join_need}s "
+      f"(attempts={_attempts} per_attempt={_per_attempt}s ladder={_delay_ladder}s "
+      f"fold={_spool_fold}s margin={_render_margin}s)")
+check("12h: the crash net stays above one bounded fold's worst-case wall — "
+      "CLAIM_STALE_S > DISCOVER + ADMIT + FOLD_WAKE_TIMEOUT_S (a live worker must "
+      "never be requeued out from under its landing; est-sy342.117 item 6 pins the "
+      "margin the sweep_owner docstring claims, read live)",
+      sp.CLAIM_STALE_S > wn.DISCOVER_TIMEOUT_S + wn.ADMIT_DEADLINE_S
+      + sp.FOLD_WAKE_TIMEOUT_S,
+      f"CLAIM_STALE_S={sp.CLAIM_STALE_S} worst_wall="
+      f"{wn.DISCOVER_TIMEOUT_S + wn.ADMIT_DEADLINE_S + sp.FOLD_WAKE_TIMEOUT_S}s")
 
 # 12i. est-sy342.96 item 3 / #893 FU5 — a partial `enabled_hooks` allow-list must
 # not keep the notice STAMPER without a DRAIN. pre_llm_call alone stamps the owner
@@ -844,6 +897,204 @@ try:
           json.dumps(door._hook_allowlist()))
 finally:
     door._common.set_owner_setting_reader(_prev_d_i)
+
+# ---- 13. est-sy342.117 (#930 follow-ups): platform precedence, re-offer -----
+# ----      settle, scanned-root writes, live drain-join arithmetic -----------
+
+# 13a. #893 FU8 — turn_end PLATFORM precedence. The post_llm_call wire carries
+# the HOOK's agent.platform; the spool entry carries the platform the RUNNER
+# stamped from run.json. The shipped intent (notice_spool.turn_end's docstring):
+# a non-empty hook platform WINS; an empty one ("None as ''" on the wire) must
+# not outvote the runner's stamp. Where the two differ the fold legitimately
+# takes a different transport rung than the runner would — this leg pins which
+# rung, so a silent precedence flip in either direction goes RED here.
+_RP_JSON = json.dumps({"owner": {"session_id": OWNER, "platform": "local"}})
+rP8 = RUNS / "i9bn0-fu8-platform"
+(rP8 / "nodes").mkdir(parents=True)
+(rP8 / "gates").mkdir()
+(rP8 / "graph.json").write_text(json.dumps({"name": rP8.name, "nodes": []}))
+(rP8 / "run.json").write_text(_RP_JSON)      # the RUNNER stamped local
+(rP8 / "wake_protocol").write_text("runner-authored/v1")
+door._notice_turn_start(session_id=OWNER)
+check("13a setup: local-stamped notice spools under a busy owner",
+      notify_quiet(rP8, "run.failed", key="fu8") == "spooled" and len(entries()) == 1)
+_p0 = len(spool_wake.calls)
+door._notice_turn_end(session_id=OWNER, platform="cli")   # the HOOK's platform
+check("13a FU8: a non-empty hook platform OUTVOTES the runner's stamp — the fold ran "
+      "the 'cli' rung (no native POST spent; the legacy lane has no endpoint here, so "
+      "the entry came back pending UNSETTLED, which is exactly the different rung the "
+      "runner would not have taken)",
+      len(spool_wake.calls) == _p0 and len(entries()) == 1
+      and not any(x.get("delivered") is True for x in wake_rows(rP8)),
+      f"posts={len(spool_wake.calls) - _p0} pending={len(entries())}")
+door._notice_turn_end(session_id=OWNER, platform="")      # wire sends None as ""
+check("13a FU8: an EMPTY hook platform falls back to the runner's stamp — the fold "
+      "took the native lane (one stub POST, one spool:fold settle row)",
+      len(spool_wake.calls) == _p0 + 1
+      and sum(1 for x in wake_rows(rP8)
+              if x.get("delivered") is True and x.get("spool") == "fold") == 1
+      and entries() == [],
+      f"posts={len(spool_wake.calls) - _p0} rows={json.dumps(wake_rows(rP8))[-200:]}")
+
+# 13b. est-sy342.117 item 2 (#893 FU3 bullet 2) — THE SWALLOWED DIGEST, per the
+# r943-refix HOLD (comment 7571632201, shape b). At a single-registrant boundary
+# the digest settles AT ITS RETURN (sections 2/3 pin main's exactly-once). The
+# RE-OFFERABLE path exists only where the hazard does: core's first-string-wins
+# (tools/calls.py `_apply_transform_tool_result_hook` runs every registrant and
+# places `next(r for r in hook_results if isinstance(r, str))`) lets a registrant
+# ordered AHEAD discard our placement — a settle at the return would then record
+# delivered:true for a digest that never reached the owner. The leg forces that
+# condition (registrant set shows another transform_tool_result registrant),
+# orders the competitor FIRST, and drives BOTH boundaries through core's own
+# picking. Cure: the offered claim stays claimed and settles at the next seam
+# (second boundary / context fold / turn-end fold POST).
+door._notice_turn_start(session_id=OWNER)
+_ns13 = door._notice_spool
+_orig_offers_13 = _ns13._digest_offers
+_orig_comp_13 = _ns13._competitor_present
+# Reader teeth (production seam, unpatched): the settle rule is registrant-set
+# ARITHMETIC read LIVE at the boundary — >=2 callbacks means this placement can
+# be outvoted (re-offerable); 0/1 means settle at return, an empty snapshot
+# (a force-reload midpoint, or a core without the accessor) included: the
+# unreadable case fails toward origin/main's settle-at-return, never the
+# duplicate-prone re-offer. Seed core's live registry directly and read three
+# times — one function, three answers, so nothing is cached at import.
+try:
+    import hermes_cli.plugins as _hp13
+    _mgr13 = _hp13.get_plugin_manager()
+    _prev_hooks_13 = dict(_mgr13._hooks)
+
+    def _noop13(**_kw):
+        return None
+
+    try:
+        _mgr13._hooks["transform_tool_result"] = [_noop13]
+        _one_13 = _ns13._competitor_present()
+        _mgr13._hooks["transform_tool_result"] = [_noop13, _noop13]
+        _two_13 = _ns13._competitor_present()
+        _mgr13._hooks["transform_tool_result"] = []
+        _zero_13 = _ns13._competitor_present()
+    finally:
+        _mgr13._hooks.clear()
+        _mgr13._hooks.update(_prev_hooks_13)
+    check("13b: the registrant-set read is live at the boundary and the rule is len>=2 — "
+          "ONE callback settles at return (single), TWO goes re-offerable, ZERO fails "
+          "toward single (unreadable -> origin/main behaviour); mutating the set between "
+          "reads and watching the answer follow is the never-cached-at-import proof",
+          _one_13 is False and _two_13 is True and _zero_13 is False,
+          f"one={_one_13} two={_two_13} zero={_zero_13}")
+except Exception as _exc13:
+    check("13b: reader leg skipped — no usable hermes_cli.plugins registry in this "
+          "process (" + type(_exc13).__name__ + ": the production guard fails toward "
+          "settle-at-return there anyway)", True)
+_sp13 = {(str(_r), _k): 1 for _r, _k in _ns13._owner_keys(_ns13._roots_for(), OWNER)}
+_ns13._competitor_present = lambda: True
+
+
+def _digest_offers_13(root, key):
+    if _sp13.get((str(root), key)):
+        _sp13[(str(root), key)] = 0
+        return []
+    return _orig_offers_13(root, key)
+
+
+_ns13._digest_offers = _digest_offers_13
+
+
+def _competitor_13(result=None, **_kw):          # registrant ordered FIRST
+    return result + "\n\n[security-guidance: flagged write pattern]"
+
+
+def _core_place_13(*callbacks):                   # core's own picking shape
+    hook_results = [cb(result="S1", session_id=OWNER, conversation_id=OWNER)
+                    for cb in callbacks]
+    return next((r for r in hook_results if isinstance(r, str)), None)
+
+
+def _ours_13(result=None, session_id=None, conversation_id=None, **_kw):
+    return door._notice_tool_result(result=result, session_id=session_id,
+                                    conversation_id=conversation_id)
+
+
+rS8 = mk_run("i9bn0-swallowed", OWNER)[0]
+check("13b setup: notice spools", notify_quiet(rS8, "run.failed", key="sw") == "spooled")
+_placed1 = _core_place_13(_competitor_13, _ours_13)   # competitor ordered FIRST
+check("13b: boundary-1 through core's own picking places the FIRST-ORDERED competitor's "
+      "string — our digest is swallowed — and NOTHING settles (RED under a settle-at-"
+      "return-always cure: a delivered:true row appears while the placed string carries "
+      "no digest line)",
+      _placed1 == _competitor_13(result="S1") and rS8.name not in _placed1
+      and not any(x.get("delivered") is True for x in wake_rows(rS8)),
+      json.dumps(wake_rows(rS8))[-160:])
+_placed2 = _core_place_13(_ours_13)                   # competitor quiet at boundary 2
+check("13b: the next boundary RE-OFFERS the swallowed digest before settling it — placed-2 "
+      "carries the digest and it settles exactly once (RED under a settle-at-return-always "
+      "cure: boundary-2 is byte-identical None, the notice is gone unheard)",
+      isinstance(_placed2, str) and rS8.name in _placed2
+      and len([x for x in wake_rows(rS8) if x.get("delivered") is True
+               and x.get("spool") == "digest"]) == 1,
+      str(_placed2)[:160])
+check("13b: after settling, a further boundary is byte-identical (one settle row, no "
+      "inline duplicate — RED under a re-offer-always cure)",
+      door._notice_tool_result(result="S2", session_id=OWNER, conversation_id=OWNER) is None
+      and sum(1 for x in wake_rows(rS8) if x.get("delivered") is True) == 1)
+# The turn-end leg: a claim a competing boundary left offered must ride the
+# coalesced fold WAKE (a POST placement cannot be outvoted) instead of dying as
+# an offered claim.
+rS9 = mk_run("i9bn0-swallowed2", OWNER)[0]
+check("13b setup: a second notice spools",
+      notify_quiet(rS9, "run.failed", key="sw2") == "spooled")
+for _rk in _sp13:
+    _sp13[_rk] = 1
+_o1b = door._notice_tool_result(result="S3", session_id=OWNER, conversation_id=OWNER)
+check("13b: boundary-3 offers under the competitor and settles nothing (offered claim held)",
+      isinstance(_o1b, str) and rS9.name in _o1b
+      and not any(x.get("delivered") is True for x in wake_rows(rS9)),
+      json.dumps(wake_rows(rS9))[-160:])
+_p0 = len(spool_wake.calls)
+door._notice_turn_end(session_id=OWNER, platform="local")
+check("13b: the turn-end fold WAKE re-presents the swallowed digest (a POST placement "
+      "cannot outvote) and settles it once — RED under a settle-at-return-always cure: "
+      "the entry settled at boundary-3, so the fold is empty and the notice is gone "
+      "unheard",
+      len(spool_wake.calls) == _p0 + 1 and rS9.name in spool_wake.calls[-1]["text"]
+      and sum(1 for x in wake_rows(rS9) if x.get("delivered") is True) == 1
+      and any(x.get("delivered") is True and x.get("spool") == "fold" for x in wake_rows(rS9))
+      and entries() == [] and entries(sub="c") == [],
+      f"posts={len(spool_wake.calls) - _p0} rows={json.dumps(wake_rows(rS9))[-200:]}")
+_ns13._digest_offers = _orig_offers_13
+_ns13._competitor_present = _orig_comp_13
+
+# 13c. est-sy342.117 item 3 (#893 FU2) — SECOND SPOOL ROOT. offer() led with
+# run.parent/.notice-spool; the door's hooks scan only the resolved runs root
+# and the launch root. A run dir OUTSIDE both (relocated/re-driven run, a
+# WF_RUNS_ROOT move after launch) got entries the door never digested. The
+# cure: the spool writes only under a scanned root. This drives the REAL
+# notify seam with an out-of-root run dir.
+ELSE = HOME / "elsewhere"
+rX = ELSE / "i9bn0-outruns"
+(rX / "nodes").mkdir(parents=True)
+(rX / "gates").mkdir()
+(rX / "graph.json").write_text(json.dumps({"name": rX.name, "nodes": []}))
+(rX / "run.json").write_text(json.dumps({"owner": {"session_id": OWNER}}))
+(rX / "wake_protocol").write_text("runner-authored/v1")
+door._notice_turn_start(session_id=OWNER)
+_vX = notify_quiet(rX, "run.failed", key="x3")
+check("13c FU2: an out-of-root notice spools UNDER A SCANNED ROOT — no spool dir is "
+      "created beside the run, the entry lands under the runs root the door reads "
+      "(RED on origin/main: entries/<...>/elsewhere/.notice-spool holds it)",
+      _vX == "spooled" and len(entries()) == 1 and not (ELSE / ".notice-spool").exists(),
+      f"verdict={_vX} spool={len(entries())} beside={list(ELSE.glob('.notice-spool*'))}")
+_outX = door._notice_tool_result(result="X1", session_id=OWNER, conversation_id=OWNER)
+check("13c: the door DIGESTS the out-of-root notice (RED on origin/main: the door "
+      "scans roots only, so it returns None and the notice waits on FU1's strand)",
+      isinstance(_outX, str) and rX.name in _outX, str(_outX)[:160])
+door._notice_tool_result(result="X2", session_id=OWNER, conversation_id=OWNER)   # re-offer settles
+check("13c: the settle row lands in the run's OWN dir wherever it lives, exactly once",
+      sum(1 for x in wake_rows(rX) if x.get("delivered") is True) == 1
+      and (ELSE / ".notice-spool").is_dir() is False,
+      json.dumps(wake_rows(rX))[-160:])
+door._notice_turn_end(session_id=OWNER, platform="local")
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)

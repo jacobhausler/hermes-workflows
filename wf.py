@@ -3072,13 +3072,16 @@ _NOTICE_DRAINS = {}                     # str(run) -> one drain slot per run
 # attempt legitimately costs 82 s and a scan sitting inside a legitimate fold must
 # not be join-timed-out — that timeout fail-opens into an inline re-send of a notice
 # whose fold may still land (est-sy342.96 item 2; the same double item 1 closes).
-# The literals are the shipped defaults rather than an import: the spool loader
+# The render margin (est-sy342.117 item 4): the comment always claimed
+# it; the constant had only the ladder, so a scan that finishes its last attempt
+# on time and then renders/settles was join-timed-out with zero headroom. The
+# literals are the shipped defaults rather than an import: the spool loader
 # (wf._notice_spool) resolves the plugin directory at call time and returns None
 # before that, so a module-level cross-import would put a load-order dependency on
 # the spool's own presence in front of one number. Leg 12h of
 # tests/test_notice_batch_i9bn0.py reads the real knobs and goes RED on any drift; a
 # knob you widen without widening this bound turns that leg RED on purpose.
-_NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * (62.0 + 2 * 10.0) + 7.5
+_NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * (62.0 + 2 * 10.0) + 7.5 + 5.0
 
 
 def _notice_drain_request(run, graph=None, announce=None):

@@ -13,6 +13,14 @@ turn per notice. This module holds the batching half of the fix at ONE seam:
   * the door's `transform_tool_result` appends the digest — at most once per
     window, urgent events (`run.failed`, `node.action_required`, `gate.held`)
     at the next tool boundary, `run.done` and friends aging first (H1/H2).
+    The settle point depends on the `transform_tool_result` registrant set AT
+    that boundary (est-sy342.117 item 2, HOLD 7571632201 shape (b)): a single-
+    registrant install — the default, this plugin the only registrant — keeps
+    main's settle-at-RETURN (returning a string IS placement: core has no
+    other string to adopt). Only where another registrant exists can core's
+    first-string-wins discard this placement, and only there the digest stays
+    claimed and re-offerable until a seam that cannot be outvoted (a second
+    boundary, the context fold, or the turn-end fold's POST) re-presents it.
   * the door's `post_llm_call` clears the marker and folds EVERYTHING still
     spooled for the owner into ONE coalesced wake — never one per run (H4).
   * nothing is lost: every spool entry is claimed by atomic rename and every
@@ -812,6 +820,82 @@ def _settle_all(entries, route):
             continue
 
 
+# est-sy342.117 item 2 (#893 FU3 bullet 2; HOLD 7571632201 shape (b)): core
+# runs EVERY transform_tool_result registrant and adopts the FIRST string it
+# gets back (tools/calls.py `next(r for r in hook_results if isinstance(r,
+# str))`), so a second registrant ordered ahead can discard our placement. A
+# settle before placement would then record delivered:true for a digest the
+# owner never saw. The cure is CONDITIONED on the registrant set at the
+# boundary: a SINGLE-registrant install (the default — this plugin the only
+# registrant, so our returned string IS the placed one) keeps origin/main's
+# settle-at-RETURN and the exactly-once presentation. Only when ANOTHER
+# registrant is present does the digest go RE-OFFERABLE: tool_boundary stamps
+# its claims with `digest_offered` and settles nothing; the NEXT seam decides:
+#   * the next tool boundary re-appends the pending digest to its own string
+#     (a second placement chance; that install shows the digest once more) and
+#     settles it there;
+#   * the next turn_start folds it into the turn's context (settle turn-context);
+#   * the turn_end fold re-claims it into the coalesced WAKE (a POST — placement
+#     cannot be outvoted there; settle fold);
+#   * a claimed-then-crashed offer requeues under CLAIM_STALE_S like any claim.
+# On a competing install, loss now requires the other registrant to win TWO
+# consecutive boundaries; the ledger never claims delivered for a digest that
+# only ever had the one discardable placement. An unreadable registrant set
+# fails toward main's behaviour (settle at return).
+_DIGEST_OFFER_FIELD = "digest_offered"
+
+
+def _competitor_present():
+    """True only when core's LIVE `transform_tool_result` registrant set shows
+    ANOTHER registrant besides this plugin. Read at the boundary — never cached
+    at import: a plugin (un)load changes the set mid-session and both settle
+    rules must follow it. `tool_boundary` runs inside this plugin's own
+    registrant, so the snapshot contains it: ``len >= 2`` is exactly "another
+    registrant is present at this boundary". Unreadable (no hermes_cli in this
+    process, a floor core without the accessor, a force-reload midpoint that
+    shows no registrations) → False: fail toward origin/main's settle-at-return
+    (est-sy342.117 item 2; private core read, allow-listed in
+    tests/test_private_core_imports.py)."""
+    try:
+        from hermes_cli.plugins import iter_hook_callbacks
+        return len(tuple(iter_hook_callbacks("transform_tool_result"))) >= 2
+    except Exception:
+        return False
+
+
+def _digest_offers(root, key):
+    """Claimed entries a prior tool_boundary offered but has not settled."""
+    out = []
+    for name in _list_names(root, key, "c"):
+        e = _entry_load(root, key, name, "c")
+        if isinstance(e, dict) and e.get(_DIGEST_OFFER_FIELD):
+            e["_claimed_path"] = str(_entry_path(root, key, name, "c"))
+            e["_root_key"] = (str(root), key)
+            out.append(e)
+    return out
+
+
+def _stamp_digest_offer(entry):
+    """Persist the offer marker into the CLAIMED file (claim() already rewrote
+    it once for claimed_ts; same shape, keys starting with `_` stay in-memory)."""
+    try:
+        entry[_DIGEST_OFFER_FIELD] = _now()
+        persisted = {k: v for k, v in entry.items() if not k.startswith("_")}
+        with open(entry["_claimed_path"], "w", encoding="utf-8") as f:
+            f.write(json.dumps(persisted, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def _requeue_digest_offers(roots, session_id, conversation_id=None):
+    """turn_start / turn_end seam: hand every offered-but-unsettled digest claim
+    back to pending so the context fold / turn-end fold re-presents it through a
+    channel placement cannot outvote."""
+    for root, key in _owner_keys(roots, session_id, conversation_id):
+        for e in _digest_offers(root, key):
+            requeue(root, key, os.path.basename(e["_claimed_path"]))
+
+
 # ---------- the runner seam (called from wf._wake_deliver) ----------
 
 def window_s():
@@ -830,6 +914,24 @@ def window_s():
         return max(0.0, float(raw))
     except (TypeError, ValueError):
         return 0.0
+
+
+def _write_root(roots):
+    """est-sy342.117 item 3 (#893 FU2): the spool writes ONLY under a root the
+    door scans. offer()'s roots lead with `run.parent/.notice-spool` (runner
+    truth), but the door's hooks scan `_roots_for()` — the resolved runs root
+    and the launch root — and never a directory it has not been told about.
+    A run dir living outside both (a relocated/re-driven run, a
+    `WF_RUNS_ROOT` change after launch) therefore used to get entries the door
+    could not digest: only that runner's later offers swept them, and each one
+    rode FU1's stranding. A run.parent root that IS a scanned root still wins
+    (the standard shape, zero change); otherwise the first scanned root takes
+    the write, and with no resolvable scanned root the old behaviour stands."""
+    scanned = set(_roots_for())
+    for r in roots:
+        if r in scanned:
+            return r
+    return roots[0]
 
 
 def offer(owner_sid, rec, text, tid, run, platform=None):
@@ -873,7 +975,7 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
                 return "already"
             if sum(_pending_count(root, key) for root in roots) >= ENTRY_CAP:
                 return None
-            _atomic_write(_entry_path(roots[0], key, name), entry)
+            _atomic_write(_entry_path(_write_root(roots), key, name), entry)
         return "spooled"
     except Exception:
         return None
@@ -1016,9 +1118,17 @@ def _take(root, key, take_all=False, now_ts=None):
 def tool_boundary(result, session_id, conversation_id=None):
     """`transform_tool_result` handler body: the mid-turn digest (H1). Returns
     the replacement string with the digest appended, or None (leave the result
-    byte-identical). The claim happens only once the digest will be returned;
-    this plugin is the only transform_tool_result registrant — an order
-    dependency on a future second one is documented in the PR."""
+    byte-identical). The claim happens only once the digest will be returned.
+    est-sy342.117 item 2 (HOLD 7571632201 shape (b)): the settle point is
+    CONDITIONED on core's live registrant set at this boundary. SINGLE
+    registrant (the default install): the fresh claims settle AT this return —
+    core has no other string to adopt, so returning the digest IS placement,
+    and it goes out exactly ONCE (origin/main's law). ANOTHER registrant
+    present: core adopts the first string of all registrants (tools/calls.py),
+    so this placement may be discarded — fresh claims carry `digest_offered`
+    and stay claimed, and the next seam (boundary / context fold / turn-end
+    fold) re-presents and settles them. A re-offered digest rides this string
+    too: a swallowed first placement is what that second ride cures."""
     try:
         if _COMMON is None or not session_id or not isinstance(result, str):
             return None
@@ -1027,13 +1137,25 @@ def tool_boundary(result, session_id, conversation_id=None):
             for root in roots:
                 _note_alias(root, conversation_id, session_id)
         refresh_busy(session_id)
-        claimed = []
+        competing = _competitor_present()
+        prior, fresh = [], []
         for root, key in _owner_keys(roots, session_id, conversation_id):
-            claimed.extend(_take(root, key))
-        if not claimed:
+            prior.extend(_digest_offers(root, key))
+            fresh.extend(_take(root, key))
+        # A stale-requeue racing this scan can hand the SAME file back through
+        # _take; one presentation and one settle row must still cover it.
+        _seen_paths = {e["_claimed_path"] for e in prior}
+        fresh = [e for e in fresh if e["_claimed_path"] not in _seen_paths]
+        if not prior and not fresh:
             return None
-        _settle_all(claimed, "digest")
-        return result + _SPILL_SEP + render(claimed)
+        if prior:
+            _settle_all(prior, "digest")      # settles on its SECOND placement ride
+        if competing:
+            for e in fresh:
+                _stamp_digest_offer(e)        # re-offerable: this placement can be outvoted
+        else:
+            _settle_all(fresh, "digest")      # sole registrant: this return IS placement
+        return result + _SPILL_SEP + render(prior + fresh)
     except Exception:
         return None
 
@@ -1041,13 +1163,16 @@ def tool_boundary(result, session_id, conversation_id=None):
 def turn_start(session_id, conversation_id=None):
     """`pre_llm_call` handler body: mark the owner busy (H3); leftovers of a
     turn that died without `post_llm_call` fold into THIS turn's context so
-    typed input carries them instead of paying a turn each (H4)."""
+    typed input carries them instead of paying a turn each (H4). A digest claim
+    a prior boundary offered but never settled re-queues first and rides this
+    context fold (est-sy342.117 item 2)."""
     try:
         if _COMMON is None or not session_id:
             return None
         stamp_busy(session_id)
         sweep_all(throttle=True)
         roots = _roots_for()
+        _requeue_digest_offers(roots, session_id, conversation_id)
         claimed = []
         for root, key in _owner_keys(roots, session_id, conversation_id):
             claimed.extend(_take(root, key, take_all=True))
@@ -1061,16 +1186,19 @@ def turn_start(session_id, conversation_id=None):
 
 def turn_end(session_id, platform=None):
     """`post_llm_call` handler body: clear the marker FIRST (a notice spooling
-    after this point sees an idle owner and wakes now), then fold everything
+    after this point sees an idle owner and wakes now), then fold EVERYTHING
     still spooled for the owner into ONE wake (H4). The fold wake's platform
     prefers the caller's, falls back to the platform the RUNNER stamped on the
     entries (the hook wire sends None as "", which must not outvote a real
-    stamp and push a local fold onto the legacy lane)."""
+    stamp and push a local fold onto the legacy lane). A digest claim a prior
+    boundary offered but never settled re-queues first and rides this fold —
+    the wake is a POST, the channel placement cannot outvote (item 2)."""
     try:
         if _COMMON is None or not session_id:
             return None
         clear_busy(session_id)
         roots = _roots_for()
+        _requeue_digest_offers(roots, session_id)
         claimed = []
         for root, key in _owner_keys(roots, session_id):
             claimed.extend(_take(root, key, take_all=True))
