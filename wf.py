@@ -18810,7 +18810,27 @@ def main(run_id):
                                and deps_ok(n)
                                and (not n.get("requires") or deps_res(n))
                                and n["id"] not in _deferred_holds), None)
-            if _dh is not None and not _live() and not _pre_maybe \
+            # est-sy342.77 REOPEN (hosted main run 48499512346 @5d95dfef):
+            # `not _live()` is not quiescence. `_drive` commits the lane's
+            # done record inside `run_agent_node` and pops its live-id only
+            # when that call returns, so a pass head inside that gap reads
+            # the record SETTLED with the lane still LIVE: the staleness
+            # gate stays silent (a durable done is settled), the old
+            # conjunct handed the pass to the pick, and the pick parked the
+            # machine gate — which no pump pass can serve around a deferred
+            # hold (est-sy342.31) — so its deadline expired before the
+            # hold's service: the reopen's FAIL order (leg S pins the
+            # window). A SELF-SERVE hold therefore also leads when every
+            # ledger-live lane reads settled at this pass head: those lanes
+            # are retiring — there is nothing for this park to bind — and
+            # the park runs WITH THE PUMP, so reap and newly-ready spawns
+            # keep flowing while its own dwell lands. A plain hold's law is
+            # unchanged (B2 above; leg O still pins it).
+            _relax = (_selfserve and _live()
+                      and all(states.get(nid) in ("done", "skipped")
+                              for nid in list(_live_ids)))
+            if _dh is not None and (not _live() or _relax) \
+                    and not _pre_maybe \
                     and (_selfserve or _pick_gate is None):
                 _deferred_holds.discard(_dh["id"])
                 _ans = gate_answer_valid(run, _dh, rs.byid)
@@ -18818,7 +18838,7 @@ def main(run_id):
                     _gate_release_commit(run, _dh, rs.byid, _ans)
                     continue
                 _r = park_gate(run, _dh, rs.byid, consume_markers,
-                               kind="hold")
+                               kind="hold", pump=(_pump if _live() else None))
                 if _r == "stopped": return "stopped"
                 if _r == "held": return f"held at {_dh['id']}"
                 continue

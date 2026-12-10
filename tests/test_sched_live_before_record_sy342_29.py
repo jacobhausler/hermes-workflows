@@ -2053,5 +2053,172 @@ check("legR the sibling loop closed on its OWN facts and released the cone: C1 "
       (_settled_r, starts_r, (rec_r["C1"].get("rework") or {}).get("settled")))
 shutil.rmtree(root, ignore_errors=True)
 
+# ------------------------------------- leg (s): the commit→pop window
+# est-sy342.77 REOPEN (hosted main run 48499512346 @5d95dfef): leg (n)'s
+# window lands the retirement BEFORE the park, so it only races the pick.
+# The hosted FAIL order lives in the OTHER seam: `_drive` commits the lane's
+# done record inside `run_agent_node` and pops its live-id only when that
+# call returns, so a pass head inside that gap reads the record SETTLED and
+# the lane still LIVE — `_live()` is true (the staleness gate stays silent: a
+# durable done is settled), the shipped re-entry conjunct `not _live()`
+# skips, and the pick parks machine gate W. No pump pass can serve a deferred
+# hold (est-sy342.31), so W dies at its deadline while H's dwell burns:
+# `gate.parked(W) < gate.wait_timeout(W) < gate.auto_released(H) <
+# node.started publish`, no by=check release, run FAILED — the reopen order
+# verbatim. This leg makes the gap a STANDING FACT, not a race: `mid`'s
+# worker is held (event waits, no sleeps, no host stress) after its done
+# commit is durable and before the pop, and may only leave the window when
+# the scheduler ENTERS the deferred hold's park (the cure's service point) or
+# commits `gate.parked(W)` — whichever comes FIRST. A cured scheduler reaches
+# the service point while the window is open (release there, with zero
+# parked-W rows); at origin/main the pick wins and the W-park commit releases
+# the lane, so the FAIL order reproduces deterministically. The only
+# wall-clock drivers are H's own dwell (hold_timeout, as in leg F/N) and W's
+# declared deadline (4 s — burned only on the red face).
+DEF_S = [{"id": "H", "type": "gate", "question": "Q?", "options": ["go"],
+          "hold_timeout": 1, "default_option": "go"},
+         {"id": "mid", "type": "agent", "goal": "MID-work"},
+         {"id": "W", "type": "gate", "after": ["mid"],
+          "wait": {"until_argv": [sys.executable, "-c", CHECK_DONE,
+                                  "nodes/publish.json"],
+                   "every_s": 1, "timeout_s": 4}},
+         {"id": "publish", "type": "agent", "after": ["H"],
+          "goal": "PUBLISH-work"}]
+
+
+def drive_poplag(rid, graph, lag, hold_id, park_id):
+    """Run `rid` with the commit→pop window pinned open: LAG's worker halts
+    between its durable done commit and the `_live_ids` pop, and resumes at
+    the first of (the scheduler entering the deferred hold's park, the
+    machine gate's `gate.parked` commit). Records where the release landed
+    and how many `gate.parked(park_id)` rows existed at that instant."""
+    root, runs = fresh(rid)
+    r = runs / rid
+    (r / "graph.json").write_text(json.dumps({"nodes": graph}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE,
+                                            "concurrency": 4}))
+    env = pin_env(dict(os.environ, HERMES_HOME=str(root)), runs, home=root)
+    env["FAKE_LOG"] = str(root / "fake.log")
+    env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
+    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    forcing = {"held": 0, "released_at": "", "parked_rows_at_release": -1,
+               "timed_out": False}
+    ev_rel = threading.Event()
+
+    def _parked_rows(run_):
+        p = Path(run_) / "events.jsonl"
+        rows = 0
+        try:
+            for ln in p.read_text().splitlines():
+                try:
+                    e = json.loads(ln)
+                except Exception:
+                    continue
+                if e.get("event") == "gate.parked" and e.get("node") == park_id:
+                    rows += 1
+        except OSError:
+            pass
+        return rows
+
+    def _release(where, run_):
+        if not forcing["released_at"] and not ev_rel.is_set():
+            forcing["released_at"] = where
+            forcing["parked_rows_at_release"] = _parked_rows(run_)
+        ev_rel.set()
+
+    orig_ran = wf.run_agent_node
+    orig_park = wf.park_gate
+    orig_log = wf.log
+
+    def ran_wrapper(*a, **k):
+        out = orig_ran(*a, **k)
+        node = a[3] if len(a) > 3 else k.get("node")
+        if node is not None and node.get("id") == lag \
+                and not forcing["held"]:
+            # the done commit is durable (it happens inside the call that
+            # just returned) and the live-id has NOT popped: this return IS
+            # the commit→pop window, held open by an event wait.
+            forcing["held"] = 1
+            if not ev_rel.wait(60):
+                forcing["timed_out"] = True
+                forcing["released_at"] = "seam-timeout-60s"
+        return out
+
+    def park_wrapper(run_, gate_, byid_, *a, **kw):
+        if isinstance(gate_, dict) and gate_.get("id") == hold_id:
+            _release("hold-park", run_)
+        return orig_park(run_, gate_, byid_, *a, **kw)
+
+    def log_wrapper(p, event, **kw):
+        orig_log(p, event, **kw)
+        if event == "gate.parked" and kw.get("node") == park_id:
+            _release(f"gate.parked({park_id})", p)
+
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+    try:
+        wf.run_agent_node = ran_wrapper
+        wf.park_gate = park_wrapper
+        wf.log = log_wrapper
+        with patch.dict(os.environ, env, clear=True):
+            wf.main(rid)
+    finally:
+        wf.run_agent_node, wf.park_gate, wf.log = orig_ran, orig_park, orig_log
+        if wf._LOCK_FD is not None:
+            os.close(wf._LOCK_FD)
+            setattr(wf, "_LOCK_FD", None)
+        wf._EXIT_WRITTEN[0] = False
+    return root, runs, forcing
+
+
+root, runs, s_force = drive_poplag("pick_vs_hold_poplag_77",
+                                   [dict(n) for n in DEF_S],
+                                   lag="mid", hold_id="H", park_id="W")
+o = observe(root, runs, "pick_vs_hold_poplag_77")
+s_held = ev_ix(o["ev"], "gate.held", node="H")
+s_auto = ev_ix(o["ev"], "gate.auto_released", node="H")
+s_park = ev_ix(o["ev"], "gate.parked", node="W")
+s_tout = ev_ix(o["ev"], "gate.wait_timeout", node="W")
+s_wauto = ev_ix(o["ev"], "gate.auto_released", node="W")
+s_start = ev_ix(o["ev"], "node.started", node="publish")
+s_rel = [(i, o["ev"][i].get("by"))
+         for i in ev_ix(o["ev"], "gate.released", node="W")]
+check("legS the commit→pop window was pinned open and the scheduler reached "
+      "the hold's service point INSIDE it: the lane's done commit was durable "
+      "while its live-id had not popped, the hold park was entered at that "
+      "instant, and zero gate.parked(W) rows existed yet (origin/main: the "
+      "pick wins and the release lands at the W-park commit with a parked "
+      "row already logged)",
+      s_force["held"] == 1 and not s_force["timed_out"]
+      and s_force["released_at"] == "hold-park"
+      and s_force["parked_rows_at_release"] == 0,
+      s_force)
+check("legS the machine gate never timed out: no gate.wait_timeout(W), no "
+      "auto_released(W) — the deferred hold was served before the pop-lag "
+      "pass could hand it to the pick (hosted red order: parked < wait_timeout "
+      "< auto_released < node.started publish)",
+      not s_tout and not s_wauto, (s_tout, s_wauto))
+check("legS W released by CHECK, not by the clock: the FIRST gate.released(W) "
+      "carries by=check; at most one follow-on release may appear and it is "
+      "the park-settle echo, never a timer release",
+      s_rel and s_rel[0][1] == "check" and len(s_rel) <= 2
+      and not s_wauto and not s_tout,
+      s_rel)
+check("legS the legG contract order holds: gate.held(H) < "
+      "gate.auto_released(H) < gate.parked(W) < node.started(publish) < first "
+      "gate.released(W) — the hold leads the park across the commit→pop "
+      "window too",
+      s_held and s_auto and s_park and s_start and s_rel
+      and s_held[0] < s_auto[0] < s_park[0] < s_start[0] < s_rel[0][0],
+      (s_held, s_auto, s_park, s_start, s_rel))
+check("legS honest tail: publish started exactly once and the run closed "
+      "done; mid started once",
+      len(s_start) == 1 and o["status"] == "done"
+      and len(ev_ix(o["ev"], "node.started", node="mid")) == 1,
+      (len(s_start), o["status"]))
+shutil.rmtree(root, ignore_errors=True)
+
 print(f"{total - fails}/{total} checks passed")
 sys.exit(1 if fails else 0)
