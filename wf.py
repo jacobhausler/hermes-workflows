@@ -6033,8 +6033,18 @@ def _window_proven_respawns(run, node_id, index, entry):
     # be re-earned by the next boot's own first spawn.
     used = _park_pending_base(entry, hi)
     if used != base:
-        _retry_window_park_revert(
-            run, _retry_window_key({"node": node_id, "index": index}), entry, used)
+        # est-sy342.150 FU-B (#963 follow-up): fail OPEN. This is a READ path
+        # (the boot gate's floor) and the revert is a durable write; an ENOSPC
+        # or EROFS here must not crash the boot. The disk entry keeps its
+        # marker — one pending raise per entry, inert to every reader while
+        # the ledger reads closed, and the next ladder save rebuilds the entry
+        # without it (inert until the next save). The in-memory floor below is
+        # already the reverted one, so this boot's answer is exact either way.
+        try:
+            _retry_window_park_revert(
+                run, _retry_window_key({"node": node_id, "index": index}), entry, used)
+        except OSError:
+            pass
     return max(0, hi - used)
 
 def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
@@ -6198,9 +6208,18 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
         # full fresh ladder. A legacy entry without `base` gets no floor.
         proven = _window_proven_respawns(meta["_run"], node_id, index, d)
         if proven > seed:
-            _retry_window_save(meta["_run"], wkey, d.get("deadline", 0.0),
-                               proven, entries=d.get("log"),
-                               base=d.get("base"))
+            # est-sy342.150 FU-B (#963 follow-up): fail OPEN — this heal-save
+            # sits on the same boot-gate read path. A disk fault loses the
+            # heal for at most one boot (the next save re-derives it from the
+            # logs); the gate itself must still answer on the proven count it
+            # just computed, not crash a revival over a full or read-only
+            # filesystem.
+            try:
+                _retry_window_save(meta["_run"], wkey, d.get("deadline", 0.0),
+                                   proven, entries=d.get("log"),
+                                   base=d.get("base"))
+            except OSError:
+                pass
             d = {**d, "attempts": proven}
             seed = proven
         if usable and seed >= cap:
