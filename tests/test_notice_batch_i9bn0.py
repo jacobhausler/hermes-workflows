@@ -89,6 +89,8 @@ live hold. The M2 leg additionally pins that a `held at <gate>` runner_exit
 is a LIVE park and must NOT fold-mark (est-sy342.11 item 1 / B1, HOLD
 7577320839; red at ba6e2e80). Leg 16 pins the same re-check at the RE-OFFER
 seam (mutation MR: delete the `_fold_stale_mark` call in `_digest_offers`).
+Leg 17 pins the production bind of the FU-3 order rule through `register()`
+itself (mutation MB: that bind call replaced by `pass`).
 
 Run: python3 tests/test_notice_batch_i9bn0.py
 """
@@ -1289,6 +1291,40 @@ check("16: the release lands BETWEEN the seams — the re-offer at boundary-2 ca
 _COMP13["say"] = True
 _seed13()
 door._notice_turn_end(session_id=OWNER, platform="local")
+
+# ---- 17. est-sy342.132 FU-3 production wiring (B3, HOLD 7577320839) --------
+# 13b binds through the seam called DIRECTLY (`bind_own_registrant(...)`), so
+# the register-loop call site itself was unpinned: MB (that call replaced by
+# `pass`) left the file green and production fell back to main's presence
+# rule — comp_after presents twice again. This drives door.register(ctx) with
+# a stub ctx (the test_sprint101_D-surface.py / test_card_backend_080.py
+# harness shape) and asserts the spool's bound registrant IS the callable
+# handed to ctx.register_hook("transform_tool_result", ...). RED under MB.
+class _Ctx17:
+    def __init__(self):
+        self.hooks = {}
+
+    def register_skill(self, *a, **k): pass
+    def register_tool(self, *a, **k): pass
+    def register_command(self, *a, **k): pass
+    def register_hook(self, name, fn): self.hooks[name] = fn
+
+
+_c17 = _Ctx17()
+_prev_ctx17 = getattr(door, "_CTX", None)
+_prev_own17 = _ns13._OWN_REGISTRANT
+_ns13._OWN_REGISTRANT = None                        # unbound = MB's observable
+try:
+    door.register(_c17)
+finally:
+    _own17 = _ns13._OWN_REGISTRANT
+    _ns13._OWN_REGISTRANT = _prev_own17
+    door._CTX = _prev_ctx17
+check("17 FU-3 (B3): register(ctx) hands the spool the EXACT callback it placed on core's "
+      "transform_tool_result hook — the production bind, not only the direct seam "
+      "(RED under MB: bind_own_registrant(_fn) replaced by pass keeps the spool unbound)",
+      _own17 is _c17.hooks.get("transform_tool_result") is door._notice_tool_result,
+      f"bound={_own17 is not None} placed={_c17.hooks.get('transform_tool_result') is not None}")
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
