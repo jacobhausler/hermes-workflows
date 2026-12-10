@@ -3381,8 +3381,11 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // 1132px column (182×66, the frame) and still all 24 at a glance in a ~650px
   // transcript card (6 × ~101px) instead of an 8-row column of 182px tiles.
   `.wf-fan-grid { display: grid; grid-template-columns: repeat(auto-fill, clamp(96px, calc((100% - 40px) / 6), 182px)); gap: 8px; }` +
-  `.wf-fan-cell { display: flex; flex-direction: column; justify-content: center; gap: 4px; width: 100%; height: 66px; padding: 8px 12px; border-radius: var(--wf-radius-control); border: 1px solid; text-align: left; cursor: pointer; background: var(--wf-recessed); color: var(--wf-fan-tone); border-color: color-mix(in srgb, var(--wf-fan-tone) 50%, transparent); }` +
-  `.wf-fan-cell-name { font-size: var(--wf-body-text); font-weight: 500; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }` +
+  `.wf-fan-cell { display: flex; flex-direction: column; justify-content: center; gap: 0; line-height: 16px; width: 100%; height: 66px; padding: 8px 12px; border-radius: var(--wf-radius-control); border: 1px solid; text-align: left; cursor: pointer; background: var(--wf-recessed); color: var(--wf-fan-tone); border-color: color-mix(in srgb, var(--wf-fan-tone) 50%, transparent); }` +
+  // A name that does not fit WRAPS to a second line (the 66px tile holds three
+  // 16px lines) instead of ellipsizing: a tail ellipsis eats the one part of
+  // 'Evidence 13' that tells two arms apart.
+  `.wf-fan-cell-name { font-size: var(--wf-body-text); font-weight: 500; color: inherit; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }` +
   `.wf-fan-cell-word { font-size: var(--wf-body-text); text-transform: lowercase; color: inherit; white-space: nowrap; }` +
   // The deck measures a NEUTRAL 1px ring and the #232a3b lift on a picked arm:
   // an accent ring would paint a second status colour over the arm's own.
@@ -3403,7 +3406,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `[data-fan-st="running"] { --wf-fan-tone: var(--wf-status-running); }` +
   `[data-fan-st="held"] { --wf-fan-tone: var(--wf-status-held); }` +
   `:is([data-fan-st="cancelled"], [data-fan-st="skipped"], [data-fan-st="stopped"], [data-fan-st="partial"]) { --wf-fan-tone: var(--wf-status-neutral); }` +
-  `.wf-fan-cell:not(.is-picked):is([data-fan-st="pending"], [data-fan-st="waiting"]) { border-color: var(--wf-hairline); }` +
+  `.wf-fan-cell:not(.is-picked):is([data-fan-st="pending"], [data-fan-st="waiting"]) { border-color: color-mix(in srgb, var(--wf-hairline) 50%, transparent); }` +
   `.wf-fan-bar > span[data-fan-st] { background: var(--wf-fan-tone); }` +
   `.wf-fan-bar > span:is([data-fan-st="pending"], [data-fan-st="waiting"]) { background: var(--wf-hairline-strong); }` +
   `.wf-fan-mini { display: inline-flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 112px; max-width: 120px; }` +
@@ -3413,11 +3416,12 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fan-head-name { font-weight: 600; color: var(--ui-text-primary); }` +
   `.wf-fan-head-scope { font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); white-space: nowrap; }` +
   `.wf-fan-head-census { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` +
-  `.wf-fan-detail { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border: 1px solid var(--wf-hairline); border-radius: var(--wf-radius-control); background: var(--wf-recessed); min-width: 0; }` +
+  `.wf-fan-detail { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--wf-hairline); border-radius: var(--wf-radius-control); background: var(--wf-recessed); min-width: 0; }` +
   `.wf-fan-detail-name { font-size: var(--wf-card-title); font-weight: 700; color: var(--ui-text-primary); overflow-wrap: anywhere; }` +
   `.wf-fan-detail-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: var(--wf-body-text); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }` +
   `.wf-fan-detail-word { color: var(--wf-fan-tone); }` +
   `.wf-fan-detail-goal, .wf-fan-detail-absent { font-size: var(--wf-body-text); color: var(--ui-text-secondary); overflow-wrap: anywhere; }` +
+  `.wf-fan-detail-meta + * { margin-top: 8px; }` +
   `.wf-fan-detail-block { display: flex; flex-direction: column; gap: 2px; min-width: 0; }` +
   `.wf-fan-detail-pre { margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: var(--wf-body-text); color: var(--ui-text-secondary); }` +
   // ---- item 22 (RC-23): the steer ledger, three aligned columns -------------
