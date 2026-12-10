@@ -10302,7 +10302,13 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
         log(run, ("item." if index is not None else "node.") + "tree_kill", **ev)
         # est-sy342.5: the process kill is only half — dial this attempt's
         # owner-side turn through the merged cancel, by its own skey.
-        _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+        # est-sy342.154 FU-C: the same bare guard the lane-kill and wall-kill
+        # sites carry — a dial that dies never changes the tree verdict
+        # (leg K10 forces the seam to raise at both sites).
+        try:
+            _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+        except Exception:
+            pass
         if proof == "unknown":
             return ("fail", _proc_unreadable_record(pid, node["id"], spawn_no))
         rec = _left_live_record(pid, stuck,
@@ -10313,7 +10319,11 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     log(run, ("item." if index is not None else "node.") + "tree_kill", **ev)
     # est-sy342.5: same on the proven-dead leg — a dead tree says nothing about
     # the turn, which the gateway runs outside this process tree entirely.
-    _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+    # est-sy342.154 FU-C: guarded like the stuck leg above (leg K10).
+    try:
+        _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+    except Exception:
+        pass
     extras = {"tree_descendants": sorted(known), "tree_proof": "dead"}
     if has_answer:
         # the harvest law: the answer rode stdout while the real work outlived

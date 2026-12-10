@@ -70,12 +70,17 @@ Legs:
      cancel receipt ({} or None, the shape _turn_dial's `res or {}` produces)
      proves nothing and must stamp no absence and claim no drain — only the
      endpoint field answering False earns endpoint_absent;
+  K10 (est-sy342.154 FU-C) the two tree_kill sites inside the #61 completeness
+     gate (_account_tree) carry the same guard, forced at both the proven-dead
+     and the stuck face, with a control run pinning the guarded sites still
+     dial.
 """
 import json
 import os
 import shutil
 import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -638,12 +643,93 @@ def row_K9_empty_receipt_is_not_proof(home):
               json.dumps({k: rec.get(k) for k in ("status", "error_class")}))
 
 
+def row_K10_account_tree_sites_guarded(home):
+    """FU-C (est-sy342.154): the two tree_kill sites inside the #61
+    completeness gate (`_account_tree`) dialled UNGUARDED — the same shape
+    FU-4 cured at the lane-kill site (leg K8). Force the dial seam to raise
+    at both faces that reach a site (proven-dead, stuck), driving the gate
+    itself; the RuntimeError must not escape and the kill verdict must be
+    byte-faithful to the un-raised shape. A control run with the real dial
+    pins the sites are live — a guard must never hide a removed call (the
+    leg-K3-of-the-wallkill-file contract, drawn for the guards)."""
+    global _META
+    home, run, db, meta = setup(home)
+    _META = meta
+    title, sid = "wf:k1:n1#a0", "s-wf:k1:n1#a0"
+    (run / "nodes" / "n1.json").write_text(json.dumps(
+        {"status": "running", "skey": "wf:k1:n1", "profile_home": str(home)}))
+
+    def _boom(*a, **k):
+        raise RuntimeError("probe: the dial blew up at the tree_kill site")
+
+    outs = {}
+    for face in ("dead", "stuck"):
+        # fresh meta per face: the tracked-pid set is run-memory and a reaped
+        # face-1 child would otherwise fail the face-2 pgid walk closed
+        home, run, db, meta = setup(home)
+        _META = meta
+        put_row(db, title, sid)
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                                 start_new_session=True)
+        with patch.object(wf, "_WAKE_NATIVE", FakeGateway(db, settle=True)), \
+             patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+             patch.object(wf, "_turn_dial", _boom), \
+             patch.object(wf, "_tree_quiesce",
+                          lambda known, pgid, hold, proof, _f=face, _c=child.pid:
+                          (_f, [_c])):
+            raised, verdict = None, "ESCAPED"
+            try:
+                verdict = wf._account_tree(meta, {"id": "n1"}, None, 0, child.pid,
+                                           set(), False)
+            except RuntimeError as e:
+                raised = e
+        outs[face] = (raised, verdict)
+        child.kill()
+        child.wait()
+    for face in ("dead", "stuck"):
+        raised, verdict = outs[face]
+        check(f"K10[{face}] a raising dial never escapes the tree_kill site (RED at origin/main: the unguarded site propagates the RuntimeError out of the completeness gate)",
+              raised is None, repr(raised))
+        if face == "dead":
+            check(f"K10[{face}] the guard changes no verdict: the proven-dead face still fails the exit-0 record and names the descendants",
+                  isinstance(verdict, tuple) and verdict[0] == "failed"
+                  and verdict[1].get("tree_proof") == "dead"
+                  and isinstance(verdict[1].get("tree_descendants"), list)
+                  and len(verdict[1]["tree_descendants"]) >= 1,
+                  json.dumps(verdict, default=str)[:300])
+        else:
+            check(f"K10[{face}] the guard changes no verdict: the stuck face still fails typed left_live_descendants",
+                  isinstance(verdict, tuple) and verdict[0] == "fail"
+                  and (verdict[1] or {}).get("error_class") == "left_live_descendants",
+                  json.dumps(verdict, default=str)[:300])
+    # control: without the boom the gate still dials this lane's row and
+    # stamps the verdict — the guard never silences the live dial.
+    home, run, db, meta = setup(home)
+    _META = meta
+    put_row(db, title, sid)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                             start_new_session=True)
+    gw = FakeGateway(db, settle=True)
+    with patch.object(wf, "_WAKE_NATIVE", gw), patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "_tree_quiesce",
+                      lambda known, pgid, hold, proof, _c=child.pid: ("dead", [_c])):
+        wf._account_tree(meta, {"id": "n1"}, None, 0, child.pid, set(), False)
+    child.kill()
+    child.wait()
+    check("K10 control the guarded sites still dial: one node.turn_cancel why=tree_kill naming this lane's title (a guard must not hide a dead call)",
+          gw.dials == [sid]
+          and [(e.get("why"), e.get("dialed")) for e in events(run, "node.turn_cancel")]
+              == [("tree_kill", [title])],
+          json.dumps({"dials": gw.dials}) + " " + json.dumps(events(run, "node.turn_cancel"))[:200])
+
+
 def main():
     for fn in (row_K1_settling_dial, row_K2_unsetting_dial, row_K3_no_authority,
                row_K5_mirror_is_not_proof, row_K4_core_worker,
                row_K6_docs_truth, row_K7_endpoint_absent_wording,
                row_K8_dial_raise_never_uncommits,
-               row_K9_empty_receipt_is_not_proof):
+               row_K9_empty_receipt_is_not_proof,
+               row_K10_account_tree_sites_guarded):
         home = Path(tempfile.mkdtemp(prefix="wf-sy342-139-"))
         try:
             fn(home / "seat")
