@@ -19151,16 +19151,25 @@ def main(run_id):
             # the park runs WITH THE PUMP, so reap and newly-ready spawns
             # keep flowing while its own dwell lands. A plain hold's law is
             # unchanged (B2 above; leg O still pins it).
-            # PINNED (FU-1/FU-2/FU-3 of HOLD 7580849902): leg V deletes the
-            # pump argument on this park (mutant D1) and reddens because the
-            # sibling gate's `when`-false skip stops landing mid-dwell; leg W
-            # drops the all-settled restriction (D2) and reddens because the
-            # hold parks over a lane that is live with an UNSETTLED record, so
-            # its sibling's park and successor both wait out the dwell; leg X
-            # drops `_selfserve` (D3) and reddens because a PLAIN hold gets
-            # parked inside the commit→pop window — with no expiry and no
-            # answer the runner stays resident there instead of exiting
-            # `held at H` after the sibling gate moved.
+            # PINNED (FU-1/FU-2/FU-3 of HOLD 7580849902, measured on this
+            # head): leg V deletes the pump argument on this park (D1) and
+            # reddens because the sibling gate's `when`-false skip stops
+            # landing mid-dwell — and so does leg Z, whose reload marker is
+            # then consumed only after the dwell, not by the pump inside the
+            # park.  Leg W drops the all-settled restriction (D2) and reddens
+            # on the release face (the hold parks at the latch instant, the
+            # mirror records a pump-carrying entry, and the sibling's park
+            # and successor both wait out the dwell); T, U and Y fall to the
+            # same mutant — relaxing for UNSETTLED records poisons every
+            # shape that relies on the pump park being the only place a
+            # deferred hold is served mid-dwell.  Leg X pins D3: removing
+            # `_selfserve` from `_relax` ALONE (the review's literal mutant)
+            # is inert — the `_pick_gate is None` conjunct is the second
+            # shield, and a plain-hold shape always has the sibling pickable
+            # in the window — so the leg reddens only when the protection is
+            # gone at both sites and a PLAIN hold gets parked inside the
+            # commit→pop window WITH THE PUMP: no expiry, no answer, the
+            # runner stays resident there instead of exiting `held at H`.
             _relax = (_selfserve and _live()
                       and all(states.get(nid) in ("done", "skipped")
                               for nid in list(_live_ids)))
@@ -19240,6 +19249,13 @@ def main(run_id):
                     try:
                         _r = park_gate(run, _dh, rs.byid, consume_markers,
                                        kind="hold",
+                                       # FU-1 (D1): the pump rides this park on
+                                       # purpose — the pump pass commits the
+                                       # sibling's `when`-false skip mid-dwell
+                                       # (leg V) and consumes the amended
+                                       # graph's reload here, not one outer
+                                       # pass after the dwell (leg Z dies with
+                                       # V under this mutant).
                                        pump=(_pump if _live() else None))
                     finally:
                         _deferred_holds.discard(_dhid)

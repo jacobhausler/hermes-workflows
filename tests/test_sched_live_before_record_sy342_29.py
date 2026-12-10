@@ -2280,6 +2280,12 @@ shutil.rmtree(root, ignore_errors=True)
 # `gate.parked(W)` commits, so the ordering is a standing fact, not a cadence
 # coin; the only wall-clock drivers are H's dwell (hold_timeout 2) and W's
 # declared 10 s window — burned only on the red face.
+# SERVICE-LATENCY BOUND (FU-7 of HOLD 7582749989): the pump's unwind defers
+# the hold's service by ONE park-loop tick (the pump cadence caps at 2 s), so
+# a leg pinning a B1-shape window must carry slack GREATER than the dwell plus
+# one tick, or it legitimately times out instead of pinning. Leg T gives it:
+# W's window is 10 s against a 2 s dwell, and every observed release-by-check
+# landed ~2 s after the park row.
 DEF_T = [{"id": "H", "type": "gate", "question": "Q?", "options": ["go"],
           "hold_timeout": 2, "default_option": "go"},
          {"id": "X", "type": "agent", "goal": "X-work"},
@@ -2423,6 +2429,11 @@ shutil.rmtree(root, ignore_errors=True)
 # 6 s window exactly when the unwind stops the polls: the unconditional
 # serve_hold at 6e626cc7 loses W1, the gated unwind and main both release it
 # by check mid-dwell and close done.
+# BOUND STATED (FU-12 of HOLD 7583887816): the green side assumes X's fake
+# child spawns and retires inside W1's 6 s window — the observed `by=check`
+# release lands ~2 s after the park row. A runner starved enough to delay the
+# child past ~4 s turns this leg red with a legitimate `gate.wait_timeout(W1)`:
+# that is the window's own contract, not a pin failure.
 CHECK_MARK = ('import pathlib, sys; '
               'sys.exit(0 if pathlib.Path(sys.argv[1]).is_file() else 1)')
 DEF_U = [{"id": "H", "type": "gate", "question": "Q?", "options": ["go"],
