@@ -188,10 +188,15 @@ def normalize(value, paths):
                                         # the golden.
                  'parent_run_id',       # est-sy342.110: the parent stamp beside it — honest absence
                                         # for a top-level run, same sanctioned-delta law as 'depth'.
-                 'knobs',               # est-sy342.110: the status/doctor knob report; the suite pins
-                                        # WORKFLOW_MAX_DEPTH, so a baseline launched without the knob
-                                        # could never carry it — value is a harness choice, presence
-                                        # is a contract (test_nested_depth_knob_sy342110).
+                 'knobs',               # est-sy342.110 sanctioned delta, RE-CUT by est-sy342.118
+                                        # item 3 (PR #916 HOLD B3): status carries the knobs block
+                                        # ONLY when the value is INVALID (a silent default would
+                                        # lie); doctor_version carries it always. The suite pins
+                                        # WORKFLOW_MAX_DEPTH (valid), so a golden status row
+                                        # normally has no knobs key at all — the key stays listed
+                                        # because a sibling test sharing the golden HOME could
+                                        # plant an invalid knob at read time, and presence must
+                                        # stay a contract, never a mystery diff.
                  'managed',             # est-sy342.127 sanctioned delta: the spawn-time execution
                                         # verdict (the --managed argv decision) rides spawn and
                                         # committed records. The frozen v1.0.15 baseline predates the

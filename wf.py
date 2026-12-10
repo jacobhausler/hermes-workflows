@@ -3072,13 +3072,16 @@ _NOTICE_DRAINS = {}                     # str(run) -> one drain slot per run
 # attempt legitimately costs 82 s and a scan sitting inside a legitimate fold must
 # not be join-timed-out — that timeout fail-opens into an inline re-send of a notice
 # whose fold may still land (est-sy342.96 item 2; the same double item 1 closes).
-# The literals are the shipped defaults rather than an import: the spool loader
+# The render margin (est-sy342.117 item 4): the comment always claimed
+# it; the constant had only the ladder, so a scan that finishes its last attempt
+# on time and then renders/settles was join-timed-out with zero headroom. The
+# literals are the shipped defaults rather than an import: the spool loader
 # (wf._notice_spool) resolves the plugin directory at call time and returns None
 # before that, so a module-level cross-import would put a load-order dependency on
 # the spool's own presence in front of one number. Leg 12h of
 # tests/test_notice_batch_i9bn0.py reads the real knobs and goes RED on any drift; a
 # knob you widen without widening this bound turns that leg RED on purpose.
-_NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * (62.0 + 2 * 10.0) + 7.5
+_NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * (62.0 + 2 * 10.0) + 7.5 + 5.0
 
 
 def _notice_drain_request(run, graph=None, announce=None):
@@ -17272,8 +17275,16 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                     # claims nobody) ride every probe spawn, so a callback can bind
                     # to the run's native identity with ambient residue unable to
                     # vote; HERMES_HOME is not touched (routing, not privileges).
+                    # est-sy342.118 item 1 adds the ONE deletion to that law: a
+                    # probe is a non-agent runner descendant, so the ambient
+                    # HERMES_SESSION_ID is stripped from its env — an id it never
+                    # owns would outrank the run's depth pins in the door's gate
+                    # (the runner already dropped it at boot; stated explicitly
+                    # at the seam so the law survives any future env re-bake).
+                    _probe_env = {k: v for k, v in os.environ.items()
+                                  if k != "HERMES_SESSION_ID"}
                     cp = _aux_run(w["until_argv"], timeout=budget, cwd=str(run),
-                                  env={**os.environ, "HERMES_WF_RUN_DIR": str(run),
+                                  env={**_probe_env, "HERMES_WF_RUN_DIR": str(run),
                                        "HERMES_WF_RUN_ID": run.name, **_routing["env"]})
                     last = {"last_exit": cp.returncode, "check_budget_s": budget,
                             "stdout_tail": cp.stdout[-400:], "stderr_tail": cp.stderr[-400:]}
@@ -17622,6 +17633,17 @@ def main(run_id):
     # operator may list under `terminal.client_env_passthrough` to let a
     # served node's Bash-spawned `wf.py dispatch` carry its depth.
     _meta_depth = meta.get("depth")
+    # est-sy342.118 item 1 (operator ruling on the #916 follow-up): the runner
+    # is NOT an agent. Drop core's last-bound HERMES_SESSION_ID from this
+    # process's environment at boot so every NON-AGENT child that copies it
+    # (machine-gate until_argv probes, helper commands) launches without an id
+    # the door's depth gate would rank ABOVE these pins: an inherited id joins
+    # whatever session it names, proves the caller NOT a child, and admits a
+    # past-cap level — the under-count this cure ends. A door-spawned boot gets
+    # the same drop from _spawn_runner's env build; a direct CLI boot carries
+    # the invoking shell's own id, which is exactly the residue a runner must
+    # not keep. Agent children rebind their own id as today.
+    os.environ.pop("HERMES_SESSION_ID", None)
     os.environ["WF_RUN_DEPTH"] = str(_meta_depth
                                      if isinstance(_meta_depth, int)
                                      and not isinstance(_meta_depth, bool)
@@ -18258,7 +18280,40 @@ def main(run_id):
             # line above) and the runner_exit.json `budget_exhausted` verdict
             # riding main()'s write at exit. The event row had one writer and
             # zero readers in repo, docs, dashboard, desktop and tests.
-            finalize(run, rs.graph, "partial")
+            # est-sy342.123 F1: the SAME skip ledger the done close runs
+            # applies here — an unpaid debt refuses the graceful partial
+            # exactly like it refuses a done: no run.partial line is written
+            # (the close never happened), the run.blocked twin carries the
+            # rows AND the cap facts (exhausted/never_launched stay verbatim
+            # on the refusing line so the cap truth is never thrown
+            # overboard), and the WORKFLOW_FAILED line rides the shared
+            # last-boundary drain, same order as the done-close arm. A paid
+            # (or rowless) debt closes partial with the rows on the
+            # run.partial line.
+            _sl = wfcommon.skip_ledger(
+                rs.nodes, states,
+                lambda c: jload(run / "nodes" / f"{c}.json", {}) or {})
+            _sl_gaps = [g for g in _sl["rows"] if not g["ok"]]
+            if _sl_gaps:
+                _names = "; ".join(
+                    f"{g['pruned']} -> " + ",".join(g["consumers"])
+                    + (f" (named alternate `{g['alt_missing']}` never ran green)"
+                       if g.get("alt_missing")
+                       else " (no alternate_validation, no skip_ok)")
+                    for g in _sl_gaps[:8]) + (
+                    f"; +{len(_sl_gaps) - 8} more" if len(_sl_gaps) > 8 else "")
+                log(run, "run.blocked", failed=[], blocked=[],
+                    error_class="skip_unvalidated",
+                    skip_ledger=_sl["rows"], skip_ledger_rows_total=_sl["rows_total"],
+                    exhausted_nodes=list(_capped), never_launched=list(never))
+                _notify_terminal(run, "run.failed", key="skip unvalidated",
+                                 graph=rs.graph)
+                _v = _recheck_or("blocked by skip_unvalidated: " + _names)
+                if _v is _REPASS: continue
+                _notice_last_boundary_drain(
+                    run, rs.graph, f" (skip unvalidated: {_names})", _v)
+                return _v
+            finalize(run, rs.graph, "partial", skip_ledger=_sl)
             return "budget_exhausted"
         # prune propagation: derived skips become efp-stamped facts (replay-skip law)
         _prune_cascade_commit(run, rs.byid, rs.nodes, states)
@@ -19130,7 +19185,11 @@ def finalize(run, graph, status, skip_ledger=None):
     # before this call; every row here is PAID). Honest absence: no key without
     # rows; bounded by wfcommon.SKIP_LEDGER_ROW_CAP with rows_total naming the
     # truth — recomputed per finalize, never appended.
-    if status == "done" and skip_ledger and skip_ledger.get("rows"):
+    # est-sy342.123 F1: the PARTIAL close takes the same line — main()'s cap
+    # hook runs the identical debt check before calling finalize, so an
+    # unpaid debt never reaches this branch (the close rode run.blocked
+    # instead); rows that land here are PAID debt on a capped run.
+    if status in ("done", "partial") and skip_ledger and skip_ledger.get("rows"):
         log(run, f"run.{status}", skip_ledger=skip_ledger["rows"],
             skip_ledger_rows_total=skip_ledger["rows_total"])
     else:

@@ -7631,7 +7631,17 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     elif (last or {}).get("event") == "run.partial":
         # est-3acn: a RunBudget-capped run that finalized gracefully (the event
         # is the fact; the runner_exit verdict below outranks it when present).
+        # est-sy342.123 F1: the partial close owes the same skip-ledger view —
+        # PAID rows surface on the read (honest absence keeps keyless bytes
+        # main's); an UNPAID row flips the read done->failed style, the same
+        # direction est-sy342.123 F2 pins for retained runs: the pre-law close
+        # wrote the graceful-partial line before the debt was priced, and the
+        # debt is a fact of the committed records, not of the clock.
         status = "partial"
+        _sl = skip_ledger(graph["nodes"], states, lambda c: recs.get(c) or {})
+        _skip_ledger = _sl["rows"]
+        if any(not q["ok"] for q in _skip_ledger):
+            status = "failed"
     elif run_abort_flag(r):
         # WF-GRAFT-4 (est-f1w4u): a persisted abort flag outranks every branch
         # verdict short of an explicit stop/partial close — aborted > (done).
@@ -7725,11 +7735,23 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         status = "stopped"
     elif verdict == "budget_exhausted":
         # est-3acn: the runner's own capped-out verdict — a graceful partial
-        # regardless of which node died the cap (failed and partial node records
-        # both stand as committed; the run is terminal, not blocked).
-        status = "partial"
+        # regardless of which node died the cap (failed and partial node
+        # records both stand as committed; the run is terminal, not blocked).
+        # est-sy342.123 F1: the grace is owed only over a settled ledger — a
+        # retained pre-law partial whose records show UNPAID skip debt reads
+        # failed (the same flip the run.partial event branch applies).
+        status = "failed" if any(not q["ok"] for q in _skip_ledger) else "partial"
     elif verdict.startswith("blocked by failed"):
         status = "failed"
+    elif verdict.startswith("blocked by skip_unvalidated"):
+        # est-sy342.123 F1: a capped close the debt REFUSED — main() wrote no
+        # run.partial line, so the event branch above never ran. The reader
+        # recomputes the same rows the run.blocked line carries (one truth):
+        # pending never-launched lanes keep the all-settled branch out of
+        # reach, and this arm is the terminal failed reading for that shape.
+        status = "failed"
+        _skip_ledger = skip_ledger(graph["nodes"], states,
+                                   lambda c: recs.get(c) or {})["rows"]
     elif verdict.startswith("terminated:"):
         # terminal-record-or-completed: a kill verdict IS the completion truth —
         # it outranks node-commit done-ness (SIGTERM landing after run.done but
@@ -9469,13 +9491,23 @@ def seat_max_seats(dotenv_reader=None, with_source=False):
 WORKFLOW_MAX_DEPTH_ENV = "WORKFLOW_MAX_DEPTH"
 WORKFLOW_MAX_DEPTH_DEFAULT = 3
 
+# est-sy342.118 item 3 (FU3): the invalid-knob WARN prints ONCE per process.
+# The reader is fresh-per-call by law and every status/doctor read re-enters
+# it, so a WARN per read is log spam, not new truth — while the RETURNED
+# (default, raw) pair still rides every read, so no report surface goes quiet.
+# Module-level so a focused test can re-arm the line.
+_DEPTH_WARN_SHOWN = False
+
 
 def workflow_max_depth(environ=None):
     """The effective nesting-depth cap plus the invalid raw value (None when the
     read is clean). (cap, invalid_raw): cap is always an int >= 1; an unparsable
     or sub-1 WORKFLOW_MAX_DEPTH returns WORKFLOW_MAX_DEPTH_DEFAULT with the raw
     string so report surfaces can name what was ignored. Emits the family's
-    stderr WARN on every invalid read, like _int_knob."""
+    stderr WARN the FIRST time an invalid read happens in this process
+    (est-sy342.118 item 3: the knobs block re-reads on every status call —
+    a WARN per read was spam; the per-read truth is the `ignored` datum)."""
+    global _DEPTH_WARN_SHOWN
     env = os.environ if environ is None else environ
     raw = (env.get(WORKFLOW_MAX_DEPTH_ENV) or "").strip()
     if not raw:
@@ -9485,8 +9517,10 @@ def workflow_max_depth(environ=None):
     except ValueError:
         v = 0
     if v < 1:
-        print(f"WORKFLOW_KNOB_WARN {WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive "
-              f"integer; using {WORKFLOW_MAX_DEPTH_DEFAULT}", file=sys.stderr, flush=True)
+        if not _DEPTH_WARN_SHOWN:
+            _DEPTH_WARN_SHOWN = True
+            print(f"WORKFLOW_KNOB_WARN {WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive "
+                  f"integer; using {WORKFLOW_MAX_DEPTH_DEFAULT}", file=sys.stderr, flush=True)
         return WORKFLOW_MAX_DEPTH_DEFAULT, raw
     return v, None
 
