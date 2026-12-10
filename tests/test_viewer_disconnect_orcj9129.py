@@ -936,5 +936,19 @@ check("FU-2: a node id carrying '#a' is REFUSED by the id validator (no '#' in "
       any(e.get("field") == "id" and "invalid node id" in str(e.get("msg", ""))
           for e in _f2errs), str(_f2errs)[:300])
 
+# ---- FU-3 (est-sy342.119 item 4): a truthy non-string skey never raises ----
+# A raw record whose `skey` is a truthy NON-string and which carries no usable
+# `spawn_cmd` (legacy/foreign record shapes) has no launch title to read and
+# none to rebuild. RED on origin/main: `"#a" in skey` dies TypeError.
+try:
+    _v3 = wf.wfcommon._launched_title({"skey": 123, "attempt": 2})
+    _r3 = None
+except TypeError as _e3:
+    _v3, _r3 = None, str(_e3)
+check("FU-3: _launched_title answers the empty title for a truthy non-string "
+      "skey with no argv (no TypeError; RED on origin/main: argument of type "
+      "'int' is not iterable)",
+      _r3 is None and _v3 == "", f"raised={_r3!r} val={_v3!r}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)

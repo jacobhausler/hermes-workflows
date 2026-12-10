@@ -6879,7 +6879,9 @@ def _launched_title(rec):
     no usable `spawn_cmd` (older run directories) falls back to the rebuild:
     `skey` itself when it already carries the `#a` suffix, else
     `<skey>#a<attempt>` — exactly the pre-829 line, and only reached there.
-    Callers have already proven `skey` a non-empty string."""
+    Callers prove `skey` TRUTHY, not its type: a truthy non-string `skey` is a
+    corrupt record with no title to read, answered "" (no title) rather than a
+    TypeError (est-sy342.119 FU-3)."""
     cmd = rec.get("spawn_cmd")
     if isinstance(cmd, str):
         try:
@@ -6892,6 +6894,13 @@ def _launched_title(rec):
             if t == "--continue" and i + 1 < len(toks) and toks[i + 1]:
                 return toks[i + 1]
     skey, attempt = rec.get("skey"), rec.get("attempt")
+    if not isinstance(skey, str):
+        # est-sy342.119 FU-3: a truthy NON-string skey with no usable `spawn_cmd`
+        # (a legacy/foreign raw record) has no launch title to read and none to
+        # rebuild — answer "" (no title). Callers only prove `skey` TRUTHY, and
+        # a falsy title already lands the honest no_title miss; the pre-guard
+        # shape raised TypeError from the `"#a" in skey` test instead.
+        return ""
     return skey if "#a" in skey or not isinstance(attempt, int) else f"{skey}#a{attempt}"
 
 
