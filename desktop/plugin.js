@@ -655,13 +655,22 @@ const motionBridge = (() => {
   // query — the instrument's pill can force calm (or force motion) and the
   // per-pass auto-sync never clobbers the explicit choice. null = follow OS.
   let manual = null
+  let source = null
   const readReduced = () => {
     try { return !!(globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches) } catch { return false }
   }
+  // r4:motion (r2 22-D4): the reduced flag carries its SOURCE — 'manual' when
+  // the debug toggle set it, 'system' when the OS/host media query did. The
+  // old readout derived 'manual' from the resolved boolean, so an emulated
+  // reduce said the user asked for it.
+  function sync (a) {
+    const want = manual ?? readReduced()
+    const from = manual == null ? 'system' : 'manual'
+    if (want !== reduced || from !== source) { reduced = want; source = from; a.setReduced(want, from) }
+  }
   function pass (owner, candidates) {
     const a = ensure()
-    const want = manual ?? readReduced()
-    if (want !== reduced) { reduced = want; a.setReduced(want) }
+    sync(a)
     a.advance(Date.now())
     const ids = new Set()
     const admitted = new Set()
@@ -684,11 +693,18 @@ const motionBridge = (() => {
   }
   function setManual (flag) {
     manual = flag == null ? null : !!flag
-    const want = manual ?? readReduced()
-    reduced = want
-    ensure().setReduced(want)
+    sync(ensure())
   }
-  return { pass, phaseDelay, setManual, alloc: () => alloc }
+  // The budget as of NOW: replay the clock first, so one-shots that settled
+  // with no re-render leave `active`, and a preference flip lands even when no
+  // surface has passed since.
+  function stats () {
+    const a = ensure()
+    sync(a)
+    a.advance(Date.now())
+    return a.stats()
+  }
+  return { pass, phaseDelay, setManual, stats, alloc: () => alloc }
 })()
 
 /** Admit one running-glyph pulse under the registered fresh/quiet gate
@@ -714,6 +730,38 @@ function activityOf(m) {
   const idle = idleS(m)
   const la = m && m.last_activity
   return { idle, ts: typeof la === 'number' && Number.isFinite(la) && la > 0 ? la * 1000 : undefined, m }
+}
+
+/** r4:motion (RC-19 under O-1; item 15, S13): the motion budget line in the
+ *  census voice the motion frames specify —
+ *  `1 active · 0 reserved · 3 static · 4 spilled · cap 12 · reduced false (system)`
+ *  — then the camera facts. Pure, so a test can pin the voice. */
+export function motionLedgerText(s, level, scale) {
+  const motion = s
+    ? `${s.active} active · ${s.reserved} reserved · ${s.static ?? 0} static · ${s.spilled ?? 0} spilled · cap ${s.cap} · reduced ${s.reduced}${s.reducedSource ? ` (${s.reducedSource})` : ''}`
+    : 'motion —'
+  const view = [level ? `level ${level}` : null, Number.isFinite(scale) ? `zoom ${Math.round(scale * 100)}%` : null]
+  return [motion, ...view.filter(Boolean)].join(' · ')
+}
+
+/** The debug instrument's budget line (the sheet shows `.wf-instrument` only
+ *  under data-wf-debug="1"). A COMPONENT, not a string the canvas builds in
+ *  its own body: the canvas body runs BEFORE the cards that submit their
+ *  passes, so the old inline readout said '0 active' beside a live
+ *  wf-attention pull (r2 21-D2). As a later sibling of the canvas it reads
+ *  after the cards have passed; under debug a 1 s tick re-reads after commit,
+ *  so surfaces that render later (rail, tray) and one-shots that settle with
+ *  no re-render show within a second. Outside debug it never ticks. */
+export function MotionLedger({ level, scale }) {
+  const [, bump] = useState(0)
+  const debug = wfDebugOn()
+  useEffect(() => {
+    if (!debug) return
+    bump(v => v + 1)
+    const t = setInterval(() => bump(v => v + 1), 1000)
+    return () => clearInterval(t)
+  }, [debug])
+  return jsx('span', { className: 'wf-instrument-line', children: motionLedgerText(motionBridge.stats(), level, scale) })
 }
 
 /** P18 (Wave 1d): the ONE node-card motion decision, admitted through the
@@ -780,19 +828,18 @@ function Vitals({ m, live, size, cost, wall, mid, words = false }) {
   }
   if (m.attempts > 1) parts.push(jsx('span', { title: 'schema/parse retry', children: `↻${exactCount(m.attempts)}` }))
   const act = live ? activityOf(m) : { idle: null, ts: undefined }
-  // 2.1 (D8/G8-075): the heartbeat rides the REGISTERED fresh/quiet pulse
-  // through the shared allocator — no host animate-pulse literal. Unknown
-  // activity and over-budget glyphs stay static; the IDLE seconds word speaks
-  // either way.
-  const pulse = live ? glyphPulse(`vitals:${mid || 'm'}`, act.idle, act.ts) : { cls: '', delay: undefined }
+  // r4:motion (item 18, RC-19): the pulse moves only the GLYPH. The idle
+  // seconds are a number — the datum the operator reads — and a number that
+  // blinks between two frames reads as a changing value; it also spent a slot
+  // of the shared N=12 budget on a word. It stays still, tone-coded by idleTone;
+  // the running glyph beside it (Dot) carries the admitted pulse.
   const beat = live
     ? jsxs('span', {
         title: m.last_desc ? `last: ${m.last_desc}` : 'seconds since the child last did something',
         style: { display: 'inline-flex', alignItems: 'center', gap: 3, color: idleTone(act.idle), fontVariantNumeric: 'tabular-nums' },
         children: [
-          // RC11: the heartbeat is the WORDED seconds (no dot glyph); the
-          // fresh/quiet pulse rides the word, two-frame holds, glyph lane.
-          jsx('span', { className: pulse.cls || undefined, style: { color: idleTone(act.idle), animationDelay: pulse.delay }, children: act.idle == null ? '—' : `${act.idle}s` })
+          // RC11: the heartbeat is the WORDED seconds (no dot glyph).
+          jsx('span', { style: { color: idleTone(act.idle) }, children: act.idle == null ? '—' : `${act.idle}s` })
         ]
       })
     : null
@@ -3246,8 +3293,13 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 // that said the same thing twice, and the codicon named the
                 // node's TYPE, which the card body already states. A gate node
                 // earns ◇ exactly when it is held; every other state reads the
-                // status glyph, in the status tone.
-                jsx('span', {
+                // status glyph, in the status tone. r4:motion (item 18): a
+                // running card's glyph is the shared Dot — the one running
+                // glyph that carries the admitted fresh/quiet pulse, now that
+                // the vitals seconds word stays still.
+                status === 'running'
+                  ? jsx(Dot, { status, act: m ? { ...activityOf(m), id: `card:${runId}:${def.id}` } : null })
+                  : jsx('span', {
                   'aria-hidden': true,
                   style: { color: ink, fontWeight: 600, flexShrink: 0 },
                   children: CARD_GLYPH[String(status || 'pending').toLowerCase()] || '⋯'
@@ -4014,6 +4066,10 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-view-tab:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; border-radius: var(--wf-radius-control); }` +
   `.wf-instrument { display: none; padding: 4px 16px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }` +
   `.wf-rc11-root[data-wf-debug="1"] .wf-instrument { display: block; }` +
+  // r4:motion (frame 21): the budget line paints ABOVE the canvas card layer
+  // (z-index 1) on an opaque canvas plate — a positioned card's overflow (the
+  // ship receipt) slid over the line's tail and cut 'reduced false (syst…'.
+  `.wf-rc11-root[data-wf-debug="1"] .wf-instrument { position: relative; z-index: 3; background: var(--wf-canvas); }` +
   // ---- item 7: xwide is three regions; the drawer never starves -------------
   `.wf-rec-body { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; position: relative; }` +
   // Item 15: the instrument line is debug chrome. One flag lights it —
@@ -4066,7 +4122,10 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
 // REGISTERED duration/easing token — running glyphs on the fresh/quiet pulses,
 // the held attention pull (constant visible base via --wf-gate-nag-luminance,
 // never a blink to transparent), the admitted route draw-in at --dur-insert, and
-// the one-shot 320ms/240ms entry settles.
+// the one-shot 320ms/240ms entry settles. r4:motion (O-2 a): the held pull and
+// the failed settle ride the REGISTERED status tokens — the static held border
+// is var(--wf-status-held), so a pull keyed to the host's --ui-warning started
+// every cycle on a different amber than the card it animates.
 const WF_KEYFRAME_CSS = `@keyframes wf-pulse {
   0%, 49.9% { opacity: 1; }
   50%, 100% { opacity: 0.5; }
@@ -4074,8 +4133,8 @@ const WF_KEYFRAME_CSS = `@keyframes wf-pulse {
 .wf-pulse-fresh { animation: wf-pulse var(--dur-pulse-fresh) var(--ease-step) infinite; }
 .wf-pulse-quiet { animation: wf-pulse var(--dur-pulse-quiet) var(--ease-step) infinite; }
 @keyframes wf-attention {
-  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }
-  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) var(--wf-gate-nag-luminance), var(--wf-canvas)); }
+  0%, 100% { border-color: var(--wf-status-held); }
+  50% { border-color: color-mix(in srgb, var(--wf-status-held) var(--wf-gate-nag-luminance), var(--wf-canvas)); }
 }
 .wf-attention { animation: wf-attention var(--dur-attention) var(--ease-breathe) infinite; }
 @keyframes wf-route-in {
@@ -4084,7 +4143,7 @@ const WF_KEYFRAME_CSS = `@keyframes wf-pulse {
 }
 .wf-route-draw { stroke-dasharray: 1; animation: wf-route-in var(--dur-insert) var(--ease-settle) 1 forwards; }
 @keyframes wf-settle-failed {
-  from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 55%, transparent); }
+  from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--wf-status-failed) 55%, transparent); }
   to { box-shadow: 0 0 0 0 transparent; }
 }
 .wf-settle-failed { animation: wf-settle-failed var(--dur-failed) var(--ease-settle) 1; }
@@ -4954,17 +5013,10 @@ export function GraphView({ detail }) {
       jsx('div', {
         className: 'wf-instrument',
         children: [
-          (() => {
-            const s = motionBridge.alloc?.()?.stats?.()
-            return [
-              `level ${level}`,
-              `zoom ${Math.round(cam.scale * 100)}%`,
-              s ? `motion reserved ${s.reserved ?? 0} · spilled ${s.spilled ?? 0} · static ${s.static ?? 0} · active ${s.active} of ${s.cap}` : 'motion idle',
-              // S13: the instrument prints the reduction STATE as a value, and
-              // the manual toggle lives HERE, not on the operator's strip.
-              `reduced ${s ? String(s.reduced) : 'unknown'}${s?.reducedSource ? ` (${s.reducedSource})` : ''}`
-            ].join(' · ')
-          })(),
+          // S13: the instrument prints the reduction STATE as a value, and the
+          // manual toggle lives HERE, not on the operator's strip. r4:motion:
+          // the line is a component so it reads AFTER the cards have passed.
+          jsx(MotionLedger, { level, scale: cam.scale }, 'ledger'),
           jsx('button', {
             type: 'button', title: 'Toggle reduced motion for this plugin',
             onClick: () => { motionBridge.setManual?.(!(motionBridge.alloc?.()?.stats?.().reduced ?? false)); setInstrumentTick(v => v + 1) },
@@ -7105,6 +7157,10 @@ export const MOTION_CAP = 12
 // Priority classes, highest first: transitions, attention, running glyphs,
 // edges. A lower index is higher priority.
 export const MOTION_CLASSES = ['transition', 'attention', 'glyph'] // RC11: the edge rank died with the marching flow
+// r4:motion: the ceiling on every per-id memory the allocator keeps (phase
+// anchors, consumed event keys, the static census). A dense record paints a
+// few dozen animated targets; 512 is headroom, not a working set.
+export const MEMORY_CAP = 512
 // The registered dur/ease vocabulary is the single frozen MOTION_TOKENS table
 // in the @scope motion-tokens region above — one source of truth for the
 // emitted sheet and for this allocator; nothing else may enter the vocabulary.
@@ -7127,9 +7183,31 @@ export function createMotionAllocator(options = {}) {
   const totalCeil = options.insertionTotalCeilMs ?? 90
   const slots = new Map()   // target id -> held effect record (active or reserved)
   const anchors = new Map() // target id -> activity-aligned phase anchor; survives release
-  const consumed = new Set()
-  const spill = []
+  const consumed = new Map() // event key -> true: consumed once per event identity
+  // r4:motion (RC-19 accounting, owner law: append-type state is bounded at
+  // every scale). The old spill LOG pushed one row per refused request — and a
+  // refused glyph is re-requested on EVERY render, so a saturated screen grew
+  // it without bound (the r4 baseline read 'spilled 17' two seconds after
+  // mount). `statics` is the census instead: the targets rendering their
+  // static truth NOW (refused, preempted, reduced, stale), one row per target,
+  // each until its owner drops it, it is admitted, or — for a one-shot — its
+  // settle moment passes. `spilledTotal` counts transitions INTO static, a
+  // number, never a log. anchors/consumed/statics are LRU-capped and refreshed
+  // on touch, so a mounted target never ages out; only ids no render has asked
+  // about for MEMORY_CAP newer ids are forgotten.
+  const statics = new Map()  // target id -> { reason, until }
+  let spilledTotal = 0
   let reducedOn = !!options.reduced
+  let reducedSource = options.reducedSource ?? null
+  const remember = (m, k, v) => {
+    m.delete(k)
+    m.set(k, v)
+    if (m.size > MEMORY_CAP) m.delete(m.keys().next().value)
+  }
+  const markStatic = (id, reason, until = Infinity) => {
+    if (!statics.has(id)) spilledTotal++
+    remember(statics, id, { reason, until })
+  }
 
   const rankOf = cls => MOTION_CLASSES.indexOf(cls)
   const isKnown = (ts, now) => typeof ts === 'number' && Number.isFinite(ts) && ts >= 0 && ts <= now
@@ -7141,9 +7219,14 @@ export function createMotionAllocator(options = {}) {
     const now = clock()
     const prev = anchors.get(id)
     const a = isKnown(ts, now) ? (prev === undefined ? ts : Math.min(prev, ts)) : (prev ?? now)
-    anchors.set(id, a)
+    remember(anchors, id, a)
     return a
   }
+  // A refused one-shot is static only for the moment it would have animated;
+  // a refused infinite effect stays static while its owner keeps asking.
+  const staticUntil = effect => (effect.oneShot
+    ? anchorFor(effect.id, effect.ts) + (effect.durationMs ?? tokenMs(effect.token))
+    : Infinity)
 
   const weakestHeld = () => {
     let victim = null
@@ -7156,7 +7239,8 @@ export function createMotionAllocator(options = {}) {
     }
     return victim
   }
-  const spillOut = (e, reason) => { slots.delete(e.id); spill.push({ id: e.id, reason }) }
+  const spillOut = (e, reason) => { slots.delete(e.id); markStatic(e.id, reason, e.oneShot ? e.anchor + e.dur : Infinity) }
+  const admit = rec => { slots.set(rec.id, rec); statics.delete(rec.id) }
   const record = effect => ({
     id: effect.id,
     cls: effect.cls,
@@ -7169,7 +7253,7 @@ export function createMotionAllocator(options = {}) {
     state: 'active'
   })
   const arm = e => { e.settleAt = e.oneShot ? e.anchor + e.dur : Infinity }
-  const eat = effect => { if (effect.key !== undefined) consumed.add(effect.key) }
+  const eat = effect => { if (effect.key !== undefined) remember(consumed, effect.key, true) }
 
   // Admit one effect. Verdicts: 'active' | 'duplicate' | 'static' (spilled —
   // the truthful final state, shown immediately, never queued) | 'invalid'.
@@ -7178,6 +7262,7 @@ export function createMotionAllocator(options = {}) {
       return { verdict: 'invalid', id: effect && effect.id }
     }
     if (effect.key !== undefined && consumed.has(effect.key)) {
+      remember(consumed, effect.key, true)
       return { verdict: 'duplicate', id: effect.id } // consumed once per event identity
     }
     const held = slots.get(effect.id)
@@ -7193,11 +7278,11 @@ export function createMotionAllocator(options = {}) {
       eat(effect)
       return { verdict: held.state, id: effect.id, superseded: true }
     }
-    if (reducedOn) { eat(effect); return { verdict: 'static', id: effect.id } }
+    if (reducedOn) { markStatic(effect.id, 'reduced', staticUntil(effect)); eat(effect); return { verdict: 'static', id: effect.id } }
     const rec = record(effect)
     arm(rec)
     if (slots.size < cap) {
-      slots.set(rec.id, rec)
+      admit(rec)
       eat(effect)
       return { verdict: 'active', id: rec.id }
     }
@@ -7209,11 +7294,11 @@ export function createMotionAllocator(options = {}) {
     const tieWin = rec.rank === victim.rank && rec.anchor === victim.anchor && rec.id < victim.id
     if (rec.rank < victim.rank || tieWin) {
       spillOut(victim, 'preempted')
-      slots.set(rec.id, rec)
+      admit(rec)
       eat(effect)
       return { verdict: 'active', id: rec.id, preempted: victim.id }
     }
-    spill.push({ id: rec.id, reason: 'budget' })
+    markStatic(rec.id, 'budget', rec.settleAt)
     eat(effect)
     return { verdict: 'static', id: rec.id }
   }
@@ -7239,13 +7324,14 @@ export function createMotionAllocator(options = {}) {
       }
       if (delay > totalCeil) {
         // Spill to static rather than extending the queue or hiding work.
-        spill.push({ id: effect.id, reason: 'delay-cap' })
+        markStatic(effect.id, 'delay-cap', staticUntil(effect))
         eat(effect)
         out.push({ id: effect.id, verdict: 'static', delayMs: delay })
         continue
       }
       if (reducedOn) {
         // Reduced mode: no insertion delay and no animation — immediate truth.
+        markStatic(effect.id, 'reduced', staticUntil(effect))
         eat(effect)
         out.push({ id: effect.id, verdict: 'static', delayMs: delay })
         continue
@@ -7253,7 +7339,7 @@ export function createMotionAllocator(options = {}) {
       // Insertions never preempt a live effect (that would hide in-flight
       // work): a batch finding no free slot spills its excess to static.
       if (slots.size >= cap) {
-        spill.push({ id: effect.id, reason: 'budget' })
+        markStatic(effect.id, 'budget', staticUntil(effect))
         eat(effect)
         out.push({ id: effect.id, verdict: 'static', delayMs: delay })
         continue
@@ -7261,14 +7347,14 @@ export function createMotionAllocator(options = {}) {
       const rec = record(effect)
       if (delay === 0) {
         arm(rec)
-        slots.set(rec.id, rec)
+        admit(rec)
         eat(effect)
         out.push({ id: rec.id, verdict: 'active', delayMs: delay })
         continue
       }
       rec.state = 'reserved'
       rec.scheduledAt = clock() + delay
-      slots.set(rec.id, rec)
+      admit(rec)
       eat(effect)
       out.push({ id: rec.id, verdict: 'reserved', delayMs: delay })
     }
@@ -7299,12 +7385,15 @@ export function createMotionAllocator(options = {}) {
         moves.push({ id: e.id, from: 'active', to: 'static', reason: 'settled' })
       }
     }
+    // A refused one-shot leaves the static census at the moment it would
+    // have settled — past that, the card is not withholding any motion.
+    for (const [id, s] of statics) if (s.until <= now) statics.delete(id)
     return moves
   }
 
   // Release a slot for a superseded or finished target. Stale cancels
   // (unknown or already-settled IDs) change nothing and never go negative.
-  function cancel(id) { return slots.delete(id) }
+  function cancel(id) { statics.delete(id); return slots.delete(id) }
 
   // Activity-time-aligned phase for a held effect; recurrence re-admission
   // keeps the ORIGINAL anchor, so the pulse continues instead of restarting.
@@ -7317,8 +7406,9 @@ export function createMotionAllocator(options = {}) {
 
   // The mid-effect reduced flip: EVERY active and reserved effect settles to
   // stillness immediately at full opacity — zero animations, zero reservations.
-  function setReduced(flag) {
+  function setReduced(flag, source) {
     reducedOn = !!flag
+    reducedSource = source ?? null
     const drained = []
     if (reducedOn) for (const e of [...slots.values()]) { spillOut(e, 'reduced'); drained.push(e.id) }
     return drained
@@ -7328,13 +7418,16 @@ export function createMotionAllocator(options = {}) {
     let active = 0
     let reserved = 0
     for (const e of slots.values()) (e.state === 'active' ? active++ : reserved++)
-    return { active, reserved, total: active + reserved, cap, spilled: spill.length, reduced: reducedOn }
+    return {
+      active, reserved, total: active + reserved, cap,
+      static: statics.size, spilled: spilledTotal, reduced: reducedOn, reducedSource
+    }
   }
 
   return {
     request, insert, advance, cancel, settle: cancel, phaseOf, setReduced, stats,
-    spilledIds: () => spill.map(s => s.id),
-    drainSpilled: () => spill.splice(0).map(s => s.id)
+    spilledIds: () => [...statics.keys()],
+    drainSpilled: () => { const ids = [...statics.keys()]; statics.clear(); return ids }
   }
 }
 // ==== region motion-allocator @scope end ====

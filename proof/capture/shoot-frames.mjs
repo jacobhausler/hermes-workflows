@@ -82,10 +82,10 @@ export const FRAMES = [
     notes: 'CLOSEST STATIC STATE: the bench gallery is a multi-specimen sheet; rendered as the 12-node sweep whose nodes span the registered tone table on the live canvas' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', closest: true,
     notes: 'CLOSEST STATIC STATE: the ladder is a three-tier specimen; rendered as the NodePanel drawer (Complete tier) over the record' },
-  { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: true, ...D, theme: 'dark',
-    notes: 'the motion instrument as a real frame (CG-11): the HELD record — the held card pulls its border on the admitted wf-attention cycle (motion_probe.anims names the class; declared/keyframes carry what the sheet states under the reduce guard), and the canvas instrument row — scrolled into view, the way an operator finds it — states the budget in UI voice (N active / cap, reduced auto). The landing render collapsed to a byte-copy of 01 (same scene, no admitted animator on it); this scene is the one the plugin actually animates. What this frame still cannot show is the budget NUMBER moving over time — that receipt is round 5\u2019s timed two-frame pair.' },
-  { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, ...D, theme: 'dark', motion: 'reduce',
-    notes: 'genuine reduced-motion rendering of the RUNNING scene (demo-steer record) under prefers-reduced-motion: reduce emulation: matchMedia true, admitted classes resolve to none — the calm render, pixels of its own; motion_probe carries the proof' },
+  { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: true, debug: true, ...D, theme: 'dark',
+    notes: 'O-1 product route: the HELD record under no-preference — the held card pulls its border on the admitted wf-attention cycle (motion_probe.anims names it), and the debug instrument footer (?wfdebug=1, item 15) is scrolled into view stating the budget in census voice: N active · N reserved · N static · N spilled · cap 12 · reduced false (system). What a still cannot show is the budget NUMBER moving over time — round 5\u2019s timed two-frame pair.' },
+  { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, instrument: true, debug: true, ...D, theme: 'dark', motion: 'reduce',
+    notes: 'O-1 product route: the RUNNING record (demo-steer) under prefers-reduced-motion: reduce emulation — matchMedia true, admitted classes resolve to none (motion_probe), and the debug instrument footer reads 0 active · 0 reserved · reduced true (system): the calm render with identical words' },
   { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark', scrollbars: true,
     notes: 'no-wrap band at 640: rail tier — 13px two-line rows, no ledger, no provenance, count line instead of chips' },
   { frame: '24-fleet-720.png', state: 'fleet', w: 720, h: 1024, theme: 'dark', scrollbars: true,
@@ -313,6 +313,9 @@ for (const f of FRAMES) {
   if (f.node) qs.set('node', f.node)
   if (f.theme === 'light') qs.set('theme', 'light')
   if (f.hang) qs.set('hang', '1')
+  // r4:motion (frames 21/22, O-1): the budget line is debug chrome (item 15),
+  // so the two motion frames light it the way an operator would — ?wfdebug=1.
+  if (f.debug) qs.set('wfdebug', '1')
   const url = `http://127.0.0.1:${port}/proof/capture/index.html?${qs}`
   await send('Emulation.setDeviceMetricsOverride', { width: f.w, height: f.h, deviceScaleFactor: 1, mobile: false })
   await send('Emulation.setEmulatedMedia', { features: [
@@ -349,7 +352,7 @@ for (const f of FRAMES) {
     // hidden span with the same words at rect 0,0 — finding the first match
     // scrolled nothing); the manifest records where the row landed.
     if (f.instrument) {
-      instrumentScrolled = await evalJson(`(() => { const els = [...document.querySelectorAll('span')].filter(e => (e.textContent || '').indexOf('active / ') >= 0); const el = els.find(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 }); if (!el) return null; el.scrollIntoView({ block: 'end' }); const r = el.getBoundingClientRect(); return { y: Math.round(r.y), inView: r.y >= 0 && r.bottom <= window.innerHeight } })()`)
+      instrumentScrolled = await evalJson(`(() => { const els = [...document.querySelectorAll('.wf-instrument')]; const el = els.find(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 }); if (!el) return null; el.scrollIntoView({ block: 'end' }); const r = el.getBoundingClientRect(); return { y: Math.round(r.y), inView: r.y >= 0 && r.bottom <= window.innerHeight, text: (el.textContent || '').trim().slice(0, 240) } })()`)
       await new Promise(r => setTimeout(r, 150))
     }
     // r4:tone (filmstrip): a frame flagged `chip` presses that landing filter

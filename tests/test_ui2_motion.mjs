@@ -403,4 +403,75 @@ test('deterministic clock: the same schedule at any epoch yields the identical t
   assert.equal(traces[0], traces[1], 'verdicts are a pure function of the injected schedule')
 })
 
+// -- 11. r4:motion (RC-19 accounting under O-1): the static census is bounded truth
+test('a refused target is ONE static row however often its owner re-asks', () => {
+  const clk = makeClock()
+  const al = createMotionAllocator({ clock: clk.now })
+  // past, distinct anchors: the challenger is strictly later, so no exact tie
+  for (let i = 0; i < 12; i++) al.request({ id: `p${i}`, cls: 'glyph', ts: clk.t - 100 + i })
+  // a render pass re-requests every candidate; a refused glyph used to push a
+  // spill-log row per render, so a saturated screen grew the log forever
+  for (let r = 0; r < 50; r++) assert.equal(al.request({ id: 'extra', cls: 'glyph', ts: clk.t - 1 }).verdict, 'static')
+  const s = al.stats()
+  assert.deepEqual([s.active, s.reserved, s.static, s.spilled], [12, 0, 1, 1],
+    '12 active · 0 reserved · 1 static — and one transition into static, not fifty')
+  assert.equal(al.cancel('extra'), false, 'cancelling a static target frees no slot')
+  assert.equal(al.stats().static, 0, 'the owner dropped it: it leaves the census')
+})
+
+test('a refused one-shot is static only until its settle moment', () => {
+  const clk = makeClock()
+  const al = createMotionAllocator({ clock: clk.now })
+  for (let i = 0; i < 12; i++) al.request({ id: `t${i}`, cls: 'transition', ts: clk.t - 100 + i })
+  const v = al.request({ id: 'done-card', cls: 'transition', token: '--dur-done', oneShot: true, ts: clk.t, key: 'settle:x' })
+  assert.equal(v.verdict, 'static')
+  assert.equal(al.stats().static, 1)
+  clk.by(239); al.advance(clk.t)
+  assert.equal(al.stats().static, 1, 'still inside the 240ms it would have animated')
+  clk.by(1); al.advance(clk.t)
+  assert.equal(al.stats().static, 0, 'past its settle moment the card withholds no motion')
+  assert.equal(al.request({ id: 'done-card', cls: 'transition', token: '--dur-done', oneShot: true, ts: clk.t, key: 'settle:x' }).verdict, 'duplicate',
+    'the consumed event never replays')
+})
+
+test('admission takes a target out of the census; preemption puts the loser in', () => {
+  const clk = makeClock()
+  const al = createMotionAllocator({ clock: clk.now })
+  for (let i = 0; i < 12; i++) al.request({ id: `g${i}`, cls: 'glyph', ts: clk.t - 100 + i })
+  al.request({ id: 'late', cls: 'glyph', ts: clk.t - 1 })
+  assert.equal(al.stats().static, 1)
+  al.cancel('g0')
+  assert.equal(al.request({ id: 'late', cls: 'glyph', ts: clk.t - 1 }).verdict, 'active')
+  assert.deepEqual([al.stats().active, al.stats().static], [12, 0], 'admitted: no longer static')
+  al.request({ id: 'zoom', cls: 'transition', ts: clk.t })
+  const s = al.stats()
+  assert.deepEqual([s.active, s.static, s.spilled], [12, 1, 2], 'the preempted glyph renders static and counts as a spill')
+})
+
+test('per-id memory is capped: anchors, consumed keys and the census never outgrow MEMORY_CAP', () => {
+  const { MEMORY_CAP } = mod
+  assert.ok(Number.isSafeInteger(MEMORY_CAP) && MEMORY_CAP >= 64, 'a real ceiling is exported')
+  const clk = makeClock()
+  const al = createMotionAllocator({ clock: clk.now, reduced: true })
+  for (let i = 0; i < MEMORY_CAP * 3; i++) al.request({ id: `n${i}`, cls: 'glyph', ts: clk.t, key: `k${i}` })
+  assert.equal(al.stats().static, MEMORY_CAP, 'the census holds the newest MEMORY_CAP targets, never more')
+  assert.ok(!al.spilledIds().includes('n0') && al.spilledIds().includes(`n${MEMORY_CAP * 3 - 1}`), 'the oldest untouched id ages out first')
+})
+
+test('the reduced flag carries its source; the ledger speaks the census voice', () => {
+  const clk = makeClock()
+  const al = createMotionAllocator({ clock: clk.now })
+  assert.equal(al.stats().reducedSource, null, 'no source until someone sets one')
+  al.setReduced(true, 'system')
+  assert.deepEqual([al.stats().reduced, al.stats().reducedSource], [true, 'system'])
+  al.setReduced(false, 'manual')
+  assert.deepEqual([al.stats().reduced, al.stats().reducedSource], [false, 'manual'])
+  const { motionLedgerText } = mod
+  assert.equal(motionLedgerText({ active: 12, reserved: 0, static: 8, spilled: 8, cap: 12, reduced: false, reducedSource: 'system' }, 'Overview', 1),
+    '12 active · 0 reserved · 8 static · 8 spilled · cap 12 · reduced false (system) · level Overview · zoom 100%')
+  assert.equal(motionLedgerText(null), 'motion —')
+  assert.ok(src.includes('jsx(MotionLedger, { level, scale: cam.scale }'),
+    'the canvas instrument renders the ledger COMPONENT (reads after the cards pass), not an inline string built before them')
+})
+
 console.log(`tests/test_ui2_motion.mjs: ${cases} behavior groups, all passed`)
