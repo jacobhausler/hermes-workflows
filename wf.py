@@ -16045,6 +16045,21 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             #       and exempt from a cutoff this boot owes nothing to —
             #       cancelling it DESTROYS the one ledger row whose loss
             #       entails it, overwriting the evidence the recovery reads.
+            # A DYNAMIC roster is NOT exempt from this scan (est-sy342.137): the
+            # crash → `wait` → resume path relaunched and re-committed the DONE
+            # legs of an `items_from` fan (field incident rc11-p1, run
+            # 20261210-035701-hw-rc11-p1 items 3–8), because the scan scoped its
+            # claims to static defs. The claim gate is the dispatch-input
+            # capture, not the def: a dynamic leg is seeded only where the scan
+            # can bind its record to the captured bytes for the value this wave
+            # would dispatch at that index — so a roster that moved still
+            # re-launches wholesale (the #692-F law), and a roster that did not
+            # keeps its receipts byte-exact. The pool's SUBMISSION order is
+            # untouched on purpose: the seeding alone is what returns the freed
+            # slots to unfinished work, and promoting `running` markers ahead of
+            # never-started legs would change WHICH leg a live cutoff catches —
+            # the outcome the S law pins at M2/M3/M5 in
+            # tests/test_fan_redrive_preserve_sy342_40.py.
             # Why scan-time and not "the source of the crossing row" (the
             # exact-head hold on #820 at 5e77dbaf): seeding interleaves with
             # live work under the pool, so the LAST COUNTED receipt
@@ -16057,24 +16072,23 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             replayed_idx = set()
             started_marker = set()
             _never = threading.Event()          # wave-local: never set
-            if not dynamic_fanout:
-                _pres, _failed_legs, _started_legs = wfcommon.fan_item_replay_scan(
-                    run, byid, node)
-                for _stem, _irec in _pres.items():
-                    if not (0 <= int(_stem) < len(items)):
-                        continue            # roster shrank under a drifted def
-                    _i = int(_stem)
-                    results[_i] = {"status": _irec.get("status"), "item": items[_i],
-                                   "output": _irec.get("output"), "ms": _irec.get("ms") or 0,
-                                   "attempts": _irec.get("attempts") or 0,
-                                   "attempts_log": _irec.get("attempts_log") or [],
-                                   "skey": _irec.get("skey"),
-                                   "log_path": _irec.get("log_path"),
-                                   "replayed": True}
-                    replayed_idx.add(_i)
-                    if _irec.get("status") == "done":
-                        done_count[0] += 1
-                started_marker = {int(s) for s in _started_legs}
+            _pres, _failed_legs, _started_legs = wfcommon.fan_item_replay_scan(
+                run, byid, node, items=(items if dynamic_fanout else None))
+            for _stem, _irec in _pres.items():
+                if not (0 <= int(_stem) < len(items)):
+                    continue            # roster shrank under a drifted def
+                _i = int(_stem)
+                results[_i] = {"status": _irec.get("status"), "item": items[_i],
+                               "output": _irec.get("output"), "ms": _irec.get("ms") or 0,
+                               "attempts": _irec.get("attempts") or 0,
+                               "attempts_log": _irec.get("attempts_log") or [],
+                               "skey": _irec.get("skey"),
+                               "log_path": _irec.get("log_path"),
+                               "replayed": True}
+                replayed_idx.add(_i)
+                if _irec.get("status") == "done":
+                    done_count[0] += 1
+            started_marker = {int(s) for s in _started_legs if 0 <= int(s) < len(items)}
             # A cutoff whose quorum is satisfied by the standing receipts
             # ALONE fires the same cancel branch the first live completion
             # would fire: the replayed legs do NOT skip the transition, they
