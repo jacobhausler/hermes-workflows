@@ -9317,8 +9317,16 @@ def _end_run_turns(meta, why="term"):
     # exit, untouched.
     _terminal = False
     try:
+        # est-sy342.124 FU-C: telemetry=False — the gate reads ONLY `status`,
+        # which run_state derives BEFORE its telemetry branch; the fold would
+        # read the clock ledger and compute per-node clocks that nothing on
+        # this path ever touches, on every exit with open rows (SIGTERM
+        # included), before the first child signal. The lock probe run_state
+        # needs for `live` rides either way; the gate's decision is identical
+        # under both flags (pinned by leg (x)).
         _terminal = wfcommon.run_is_terminal(
-            (wfcommon.run_state(Path(run)) or {}).get("status"))
+            (wfcommon.run_state(Path(run), telemetry=False) or {})
+            .get("status"))
     except Exception:
         _terminal = False
     if _terminal:

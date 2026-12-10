@@ -71,7 +71,6 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, "/opt/hermes")
 import wf  # noqa: E402
 import wake_native  # noqa: E402
-import wfcommon  # noqa: E402
 
 fails = total = 0
 
@@ -1027,6 +1026,67 @@ def leg_viii():
 
 
 # ============================================================================
+# (x) est-sy342.124 FU-C — the B2 terminal gate pays ONLY for `status`. The
+# gate's sole read of the run is `run_state(run).get("status")`; the default
+# telemetry=True additionally reads the clock ledger and folds a per-node
+# clock/accounting payload that nobody on this path touches, and it runs on
+# EVERY exit with open rows — SIGTERM included — before the first child
+# signal. The leg spies the call, demands the flag, and pins the decision is
+# unchanged by the flag: same terminal verdict under both reads (the fold
+# provably does not feed `status` — run_state computes status BEFORE the
+# telemetry branch), the settle still fires off it, and the queue still
+# drains. Reversal: drop telemetry=False from the gate and check one reddens
+# (calls=[{}]).
+# ============================================================================
+def leg_x():
+    global GW
+    with TemporaryDirectory(prefix="sy342-113-x-") as td:
+        home, run = Path(td) / "home", Path(td) / "RUNT2"
+        home.mkdir(); run.mkdir()
+        seed_terminal(run)
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.start_socket()
+        title = f"wf:{run.name}:nid:T1#a0"
+        gw.seed("s0", title, running=False,
+                pending=[{"admission_id": "a-q", "status": "queued"}])
+        seen = []
+        # wf spec-loads its wfcommon copy under a private name (sibling-
+        # isolation, wf.py:38-58): patch THAT module, not a bare second import
+        # (same law as tests/test_steer_truth_0924.py's door-side pin).
+        wc = wf.wfcommon
+        real = wc.run_state
+
+        def spy(p, **kw):
+            seen.append(dict(kw))
+            return real(p, **kw)
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None), \
+                patch.object(wc, "run_state", spy):
+            wf._end_run_turns(meta_for(run), why="leg-x")
+        check("(x) the B2 gate calls run_state exactly once and with telemetry=False: "
+              "a status-only read must not pay for the clock ledger or the telemetry "
+              "fold on an exit path that runs before the first child signal",
+              len(seen) == 1 and seen[0].get("telemetry") is False,
+              f"calls={seen}")
+        check("(x) the flag changes nothing the gate reads: the terminal close was "
+              "still derived (settle ran: one event, row settled, queue drained)",
+              len(settle_events(run)) == 1
+              and settle_events(run)[0]["rows"] == [
+                  {"title": title, "settled": True, "phase": "settled_after_dial"}]
+              and gw.live_queue("s0") == [],
+              f"ev={settle_events(run)} q={gw.sessions['s0']['pending']}")
+        st_on = real(Path(run))
+        st_off = real(Path(run), telemetry=False)
+        check("(x) direct readback: run_state's `status` is identical with the fold "
+              "on and off (the telemetry branch only enriches node clocks — the "
+              "gate's telemetry=False is a cost cut, not a decision change)",
+              st_on is not None and st_off is not None
+              and st_on["status"] == st_off["status"] == "failed",
+              f"on={st_on and st_on.get('status')} off={st_off and st_off.get('status')}")
+        gw.stop_socket()
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -1049,7 +1109,7 @@ def leg_wiring():
 
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
-                leg_viii, leg_wiring):
+                leg_viii, leg_x, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
