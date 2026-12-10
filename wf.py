@@ -12504,11 +12504,19 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         #     message on ONE line (gateway_chat.py failed()), so the typed line
         #     IS that print — a quote of the death words on a LATER line under
         #     the trailing-block rule is prose like S5's;
-        # (c) fence (item 2, probe s10 family): the typed line must sit outside
-        #     the fenced answer — locate the fenced BLOCKS (a ``` line paired
-        #     with a later ``` line) instead of toggling parity from the
-        #     capture start, so an odd fence count before a real print (a
-        #     stray fence line) can no longer hide it.
+        # (c) fence (item 2, probe s10 family; claim narrowed by est-sy342.148
+        #     item 3): the typed line must sit outside the fenced answer —
+        #     locate the fenced BLOCKS (a ``` line paired with a later ``` line)
+        #     instead of toggling parity from the capture start, so a stray
+        #     fence line can no longer flip parity and hide a real print that
+        #     follows it. The pairing has an edge, and it is accepted rather
+        #     than cured (review hold probe i2c, pinned by the `i2chide` legs):
+        #     a stray opener that acquires a closer further down still brackets
+        #     the print inside a paired block, so this face keeps its `done`
+        #     while the rc face commits the death. The rule that would dissolve
+        #     it — treating an unclosed-before-print opener as unpaired — is
+        #     the rule that stops a quoted log from staying quoted (s10inside),
+        #     measured: mutants/no-containment runs redden that counter-pin.
         _ls = [l.strip() for l in (cap or "").splitlines() if l.strip()]
         _ei = next((i for i in range(len(_ls) - 1, -1, -1)
                     if _ls[i].lower().startswith("error:")), -1)
@@ -12535,14 +12543,37 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     # item 4 widens the gate to every class the trailing block types, holding
     # the class itself: `_death_print` is the one test every adopt face uses
     # to decide the class and the leg — non-NULL only when the capture really
-    # prints the death the classifier named, and it is that class. Settlement
-    # stays viewer_disconnect's alone: NOT_SENT proves nothing was sent and the
-    # refusal creates no in-flight turn, so neither owes a dial (the rc!=0
-    # face's law, adopted-face twin).
+    # prints a death, and the class it carries is the CLASSIFIER's answer.
+    # Settlement stays viewer_disconnect's alone: NOT_SENT proves nothing was
+    # sent and the refusal creates no in-flight turn, so neither owes a dial
+    # (the rc!=0 face's law, adopted-face twin).
     _death_print = _f2_real_error_print(out)
-    if _death_print != eclass:
-        _death_print = None
-    if _death_print and errs is not None and not errs:
+    _dead = _death_print is not None
+    if _dead and _death_print != eclass:
+        # est-sy342.148 item 5 (the #964 review's FU-5): the print's own class
+        # lost the position contest — a machine marker BELOW it is the later
+        # fact (N4), and that is exactly what `_classify_rc_output` just
+        # answered. Matching the classifier's verdict to the print instead of
+        # nulling the print laundered the death: the guard's `done` on this face
+        # is the divergence run_child does not have, because run_child can SEE
+        # rc and commits the marker's class (its rc!=0 harvest arm types
+        # `error_class: eclass`, unstamped). A real `Error: ` print is death
+        # evidence whatever rc says, so the demotion keeps the classifier's
+        # class — `transport` for the reviewer's probe n4a/n4b captures on both
+        # faces — and the stamp rule is untouched (viewer_disconnect's alone, so
+        # a marker-classed death owes no dial on either face). The quote law is
+        # intact: `_f2_real_error_print` still returns None unless the typed
+        # line IS the print, so an earlier quote never buys a class (item 1) and
+        # never dials a completed turn (the s9exact/s10inside legs). The demoted
+        # class is the classifier's answer only when it TYPED one: `unknown` is
+        # truthy but not a class, and promoting it would outrank the DECLINE rung
+        # below (B1, the re-review's U2: a declined fence + print + untyped
+        # marker must still answer `answer_schema_invalid`, run_child's own
+        # `eclass == "unknown"` rung, not launder the validate errors into
+        # `failed unknown`). The print stays DEATH EVIDENCE either way — `_dead`
+        # keeps the done-drop, only the CLASS is withheld.
+        _death_print = eclass if eclass != "unknown" else None
+    if _dead and errs is not None and not errs:
         errs = None
     if errs is not None and not errs:
         try: os.unlink(report_path)
@@ -12624,7 +12655,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # when the adopted capture prints one, the decline falls through too
         # and the identical capture lands the identical class on both faces.
         _asi = _schema_failed_answer(out, harvest_schema)
-        if not _death_print:
+        if not _death_print and (not _dead or _asi):
             return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
                     "error_class": "answer_schema_invalid" if _asi else "schema",
                     "output": parsed, "raw": (out or "")[-2000:],
