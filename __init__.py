@@ -6919,7 +6919,16 @@ def act_stop(args):
     if bad:
         return bad
     st = run_state(r)
-    if st and _common.run_is_terminal(st["status"]):
+    # est-sy342.151 (issue #849): a `failed` rollup while the runner is LIVE is
+    # not a closed run — one failed node + live siblings reads terminal, and
+    # stop.request is exactly the marker that live runner consumes at its
+    # boundary. Carve this out verbatim in the steer seam's shape (:6152): a
+    # doomed-by-abort run and every other terminal status keep their current
+    # answer; the rollup still answers stop once the runner is gone.
+    _live_failure = (st and st["status"] == "failed" and st.get("runner_live")
+                     and not (r / "stop.request").exists()
+                     and not _common.run_abort_flag(r))
+    if st and _common.run_is_terminal(st["status"]) and not _live_failure:
         return {"ok": True, "already": st["status"]}
     # est-orcj9.121: capture gateway custody at the stop seam, BEFORE the
     # marker — inside the handoff window a live runner can consume the marker
@@ -6979,7 +6988,17 @@ def act_kill(args):
         if not _common.spawn_record_live(r, nid):
             return {"error": f"unknown node {nid!r} in run {run_id}"}
     st = run_state(r)
-    if st and _common.run_is_terminal(st["status"]):
+    # est-sy342.151 (issue #849): `already` is answered from the TARGET NODE's
+    # own committed status, or from the run rollup ONLY when no runner is live
+    # to honor the marker. One failed node + live siblings rolls run_state up
+    # to `failed` (terminal) while those lanes are RUNNING — answering
+    # already:failed there lied about a running lane and disabled the
+    # operator's only sanctioned way to end a hung child for the rest of the
+    # run. The rollup still answers for a runner that is gone.
+    _node_st = ((st or {}).get("nodes", {}).get(nid) or {}).get("status")
+    if _node_st in ("done", "partial", "failed", "skipped"):   # committed lanes never re-spawn, and a kill there is a no-op (#4 vocabulary)
+        return {"ok": True, "already": _node_st}
+    if st and _common.run_is_terminal(st["status"]) and not st.get("runner_live"):
         return {"ok": True, "already": st["status"]}
     custody = _stop_custody(r, node=nid)   # est-orcj9.121: capture at the seam, before the marker
     kd = r / "kill"

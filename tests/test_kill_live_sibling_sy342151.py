@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""est-sy342.151: lane kill must stay alive on a run rolled up to `failed`.
+
+One failed node + live siblings rolls run_state up to `failed` (terminal)
+while the sibling lanes are RUNNING. Before the fix, act_kill and act_stop
+short-circuited on that rollup: they answered {already: failed} and wrote
+nothing, so the operator's only sanctioned way to end a hung child was
+disabled for the rest of the run (issue #849, run 20261210-091809 lane
+fix_notefu2). After the fix:
+
+  RUN 1 (rollup + live siblings):
+    - kill node=<live sibling> is accepted (no `already`), writes the kill
+      marker, the runner SIGKILLs the child within the kill contract, and the
+      lane commits failed / error_class=killed;
+    - the same through the steer door (cmd=kill);
+    - `already` on a committed lane answers from the NODE's own status
+      (kill the done lane -> already: done, not the run's failed);
+    - once the runner is gone, the rollup still answers (kill/stop on the
+      terminal run -> already: failed, zero writes).
+  RUN 2 (the second site — act_stop):
+    - stop on a live runner whose run rolled up to failed is accepted and
+      consumed (the run lands stopped, the live lane cancelled);
+    - a second stop on the terminal run answers already: stopped.
+  RUN 3 (done run): whole-run stop/kill keep their current answers
+    (already: done, no stop.request written).
+
+RED before the fix: run 1's two kills and run 2's stop answer already from
+the rollup (no markers, no SIGKILL), and killing the done lane reports the
+RUN's status, not the NODE's. All subprocess legs use the fake hermes; no
+live gateway. The spawn env is filtered (shelf-isolation S6: a new test that
+inherits the caller's env would raise the counted debt).
+"""
+import importlib.util
+import json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+BUILD = Path(os.environ.get("WF_TEST_BUILD") or Path(__file__).parent)
+if os.environ.get("WF_TEST_BUILD") and not (BUILD / "fake").exists():
+    raise SystemExit("WF_TEST_BUILD names a tests/ dir (this test reads fixtures under it); got " + str(BUILD))
+
+ROOT = BUILD.parent
+sys.path.insert(0, str(ROOT))
+HOME = BUILD / "home_sy342151"
+os.environ["HERMES_HOME"] = str(HOME)
+os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
+RUNS = HOME / "workflows"
+FAKE = str(BUILD / "fake")
+
+# Shelf-isolation S6: never hand a door child the caller's identity — strip the
+# HERMES_*/WF_* families and re-add exactly what this run needs.
+_F = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "WF_"))}
+
+fails = 0
+def check(label, cond, detail=""):
+    global fails
+    print(("PASS " if cond else "FAIL ") + label + (f"  [{detail}]" if detail and not cond else ""))
+    fails += 0 if cond else 1
+
+def load_door():
+    spec = importlib.util.spec_from_file_location("kill_live_sibling_door", ROOT / "__init__.py")
+    door = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(door)
+    return door
+
+def mk_run(rid, nodes):
+    r = RUNS / rid
+    (r / "nodes").mkdir(parents=True); (r / "gates").mkdir()
+    (r / "graph.json").write_text(json.dumps({"name": rid, "nodes": nodes}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 4, "node_timeout": 60}))
+    log = BUILD / f"fake_sy342151_{rid}.log"
+    if log.exists(): log.unlink()
+    env = dict(_F, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS), FAKE_LOG=str(log))
+    proc = subprocess.Popen([sys.executable, str(ROOT / "wf.py"), "run", rid], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    return r, proc
+
+def wait_rollup_live(door, rid, live_nodes, gone_node, done_node=None, deadline=45):
+    """Poll until the run reads `failed` from the dead lane's rollup while the
+    named lanes are still running (the incident shape). Returns the last st."""
+    t0 = time.time()
+    st = {}
+    while time.time() - t0 < deadline:
+        st = door.act_status({"run_id": rid}) or {}
+        ns = st.get("nodes", {})
+        if (st.get("status") == "failed" and st.get("runner_live")
+                and all((ns.get(n) or {}).get("status") == "running" for n in live_nodes)
+                and (ns.get(gone_node) or {}).get("status") == "failed"
+                and (done_node is None or (ns.get(done_node) or {}).get("status") == "done")):
+            return st
+        time.sleep(0.1)
+    return st
+
+shutil.rmtree(HOME, ignore_errors=True)
+HOME.mkdir(parents=True); RUNS.mkdir()
+door = load_door()
+
+# ---------------- RUN 1: failed rollup, two live siblings, kill via both doors
+r1, p1 = mk_run("sy342151-rollup", [
+    {"id": "dead", "type": "agent", "goal": "CRASHME dies first"},
+    {"id": "fast", "type": "agent", "goal": "quick honest answer"},
+    {"id": "sib", "type": "agent", "goal": "SLEEP 12 live sibling lane"},
+    {"id": "sib2", "type": "agent", "goal": "SLEEP 12 second live sibling lane"},
+])
+st = wait_rollup_live(door, "sy342151-rollup", ["sib", "sib2"], "dead", "fast")
+check("rollup shape reached: run failed, runner live, both siblings running",
+      st.get("status") == "failed" and st.get("runner_live")
+      and (st.get("nodes", {}).get("sib") or {}).get("status") == "running"
+      and (st.get("nodes", {}).get("sib2") or {}).get("status") == "running",
+      json.dumps({k: st.get(k) for k in ("status", "runner_live")}))
+
+k1 = door.act_kill({"run_id": "sy342151-rollup", "node": "sib"})
+check("act_kill accepts the live sibling on a failed-rollup run (no `already`)",
+      k1.get("ok") is True and "already" not in k1, json.dumps(k1))
+check("act_kill wrote the kill marker", (r1 / "kill" / "sib.json").exists())
+
+k2 = door.act_steer({"run_id": "sy342151-rollup", "node": "sib2", "cmd": "kill"})
+check("steer cmd=kill accepts the live sibling on a failed-rollup run (no `already`)",
+      k2.get("ok") is True and "already" not in k2, json.dumps(k2))
+check("steer cmd=kill wrote the kill marker", (r1 / "kill" / "sib2.json").exists())
+
+k3 = door.act_kill({"run_id": "sy342151-rollup", "node": "fast"})
+check("kill of a committed lane answers already from the NODE's status, not the run's",
+      k3.get("ok") is True and k3.get("already") == "done", json.dumps(k3))
+
+try:
+    p1.wait(timeout=240)
+except subprocess.TimeoutExpired:
+    p1.kill()
+    check("run 1 finished within 240s", False, "timeout")
+
+rec_sib = json.loads((r1 / "nodes" / "sib.json").read_text()) if (r1 / "nodes" / "sib.json").exists() else {}
+rec_sib2 = json.loads((r1 / "nodes" / "sib2.json").read_text()) if (r1 / "nodes" / "sib2.json").exists() else {}
+check("killed sibling commits failed / error_class=killed",
+      rec_sib.get("status") == "failed" and rec_sib.get("error_class") == "killed",
+      json.dumps(rec_sib)[:300])
+check("killed sibling was cut short of its 12 s hold", 0 < (rec_sib.get("ms") or 0) < 9000,
+      f"ms={rec_sib.get('ms')}")
+check("steer-killed sibling commits failed / error_class=killed",
+      rec_sib2.get("status") == "failed" and rec_sib2.get("error_class") == "killed",
+      json.dumps(rec_sib2)[:300])
+check("lane kill did not globally stop the run (no stop.request)",
+      not (r1 / "stop.request").exists())
+
+k4 = door.act_kill({"run_id": "sy342151-rollup", "node": "sib"})
+check("re-kill of the killed lane answers already from its committed status",
+      k4.get("ok") is True and k4.get("already") == "failed", json.dumps(k4))
+sp1 = door.act_stop({"run_id": "sy342151-rollup"})
+check("with the runner gone the rollup still answers stop (already: failed, zero writes)",
+      sp1.get("ok") is True and sp1.get("already") == "failed" and not (r1 / "stop.request").exists(),
+      json.dumps(sp1))
+
+# ---------------- RUN 2: the second site — act_stop on the same rollup shape
+r2, p2 = mk_run("sy342151-stop", [
+    {"id": "dead", "type": "agent", "goal": "CRASHME dies first"},
+    {"id": "slow", "type": "agent", "goal": "SLEEP 12 live lane"},
+])
+st2 = wait_rollup_live(door, "sy342151-stop", ["slow"], "dead")
+check("stop run reached the rollup shape (failed, live sibling)",
+      st2.get("status") == "failed" and st2.get("runner_live")
+      and (st2.get("nodes", {}).get("slow") or {}).get("status") == "running",
+      json.dumps({k: st2.get(k) for k in ("status", "runner_live")}))
+
+sp2 = door.act_stop({"run_id": "sy342151-stop"})
+check("act_stop accepts the run whose rollup is failed while the runner is live (no `already`)",
+      sp2.get("ok") is True and "already" not in sp2, json.dumps(sp2))
+
+try:
+    p2.wait(timeout=240)
+except subprocess.TimeoutExpired:
+    p2.kill()
+    check("run 2 finished within 240s", False, "timeout")
+
+st2b = door.act_status({"run_id": "sy342151-stop"}) or {}
+check("the live runner consumed stop.request and the run stopped",
+      st2b.get("status") == "stopped" and not (r2 / "stop.request").exists(),
+      json.dumps({k: st2b.get(k) for k in ("status", "runner_live")}))
+rec_slow = json.loads((r2 / "nodes" / "slow.json").read_text()) if (r2 / "nodes" / "slow.json").exists() else {}
+check("the live lane died typed cancelled (re-driveable), not silently",
+      rec_slow.get("error_class") == "cancelled", json.dumps(rec_slow)[:300])
+sp3 = door.act_stop({"run_id": "sy342151-stop"})
+check("stop of the terminal run keeps its current answer (already: stopped)",
+      sp3.get("ok") is True and sp3.get("already") == "stopped", json.dumps(sp3))
+k6 = door.act_kill({"run_id": "sy342151-stop", "node": "slow"})
+check("kill of a stop-cancelled lane on a dead-runner terminal run answers the rollup (already: stopped, no marker)",
+      k6.get("ok") is True and k6.get("already") == "stopped" and not (r2 / "kill" / "slow.json").exists(),
+      json.dumps(k6))
+
+# ---------------- RUN 3: done run — whole-run answers byte-identical
+r3, p3 = mk_run("sy342151-done", [{"id": "solo", "type": "agent", "goal": "honest answer"}])
+try:
+    p3.wait(timeout=240)
+except subprocess.TimeoutExpired:
+    p3.kill()
+    check("run 3 finished within 240s", False, "timeout")
+st3 = door.act_status({"run_id": "sy342151-done"}) or {}
+check("run 3 finished done", st3.get("status") == "done", json.dumps({k: st3.get(k) for k in ("status", "runner_live")}))
+sp4 = door.act_stop({"run_id": "sy342151-done"})
+check("whole-run stop on a done run keeps its answer (already: done, no marker)",
+      sp4.get("ok") is True and sp4.get("already") == "done" and not (r3 / "stop.request").exists(),
+      json.dumps(sp4))
+k5 = door.act_kill({"run_id": "sy342151-done", "node": "solo"})
+check("node kill on a done run answers already from the node's committed status",
+      k5.get("ok") is True and k5.get("already") == "done", json.dumps(k5))
+
+print(f"\n{'ALL PASS' if fails == 0 else str(fails) + ' FAILED'}")
+sys.exit(1 if fails else 0)
