@@ -512,8 +512,8 @@ check("S6 with the run's create hold armed, same-pass spawns still admit no "
       len(ends6) == 4 and _parks6 and max(x["park_s"] for x in _parks6) >= 1.5
       and stamp_val() - _S6_SEED >= 4 * INTERVAL - 0.01
       and stamp_val() - _S6_SEED >= 2.0 + 4 * INTERVAL - 0.01,
-      f"gaps={gaps6} admits={[round(e - t6, 3) for e in ends6]} "
-      f"parks={_parks6} lattice={stamp_val() - _S6_SEED:.3f}")
+      f"lattice={stamp_val() - _S6_SEED:.3f} gaps={gaps6} "
+      f"admits={[round(e - t6, 3) for e in ends6]} parks={_parks6}")
 check("S6 the hold-postponed admits book their waits loudly",
       len(spacing_rows(run6)) >= 3, f"{len(spacing_rows(run6))} rows")
 
