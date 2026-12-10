@@ -9,6 +9,7 @@
 // answer from window.__WF_FIXTURE via the query hooks below.
 // =============================================================================
 import { jsx, jsxs } from './jsx-runtime.mjs'
+import { useState } from './react.mjs'
 
 const listeners = new Set()
 export const renderers = new Set()
@@ -178,13 +179,27 @@ export function useQuery (opts) {
 }
 
 export function useMutation (opts) {
+  // CG-5 (RC11 p1 score 04, HIGH capture_gap): the real SDK's mutation hook
+  // reports isPending WHILE the POST is in flight, and plugin.js paints its
+  // answering tier off that flag (`disabled: mut.isPending` + 'Saving answer…').
+  // The stub used to pin `isPending: false`, so frame 04 collapsed to a byte
+  // copy of 03 — the frame's own subject could not reach the pixels. The flag
+  // is PER CALL SITE (a useState cell), so only the surface that was clicked
+  // goes pending, exactly as the real hook behaves; `?hang=1` (the never-
+  // settling POST) holds it open so the tier is photographable.
+  const [pending, setPending] = useState(false)
   return {
     mutate: async (input) => {
-      const out = await opts.mutationFn(input)
-      if (opts.onSuccess) await opts.onSuccess(out, input)
-      return out
+      setPending(true)
+      try {
+        const out = await opts.mutationFn(input)
+        if (opts.onSuccess) await opts.onSuccess(out, input)
+        return out
+      } finally {
+        setPending(false)
+      }
     },
-    isPending: false
+    isPending: pending
   }
 }
 

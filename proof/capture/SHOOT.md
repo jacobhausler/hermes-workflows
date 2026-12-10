@@ -131,10 +131,8 @@ for every frame now carries `browser_product`, and a `motion_probe`
   emulation, with DOM proof recorded: `motion_probe.reduced=true` and every
   admitted class computing to `animation-name: none` — the calm render, pixels
   of its own (no other frame photographs that record).
-- **21-motion-budget is `unsupported`, with the reason in the manifest.** A
-  budget is observable over time, not in a still; and the closest static render
-  would be the prior lap's lookalike (a byte copy of 01). The sheet needs the
-  live app.
+- **21-motion-budget is `unsupported`, with the reason in the manifest.** A budget is observable over time, not in a still; and the closest static render would be the prior lap's lookalike (a byte copy of 01). The sheet needs the live app.
+- **04-gate-answering is the pending tier, not a copy of 03 (CG-5 closed, round 1).** The p1 identity pass proved the collapse: `?hang=1` keeps the POST in flight forever, but `stubs/sdk.mjs`'s `useMutation` returned a hardcoded `isPending: false`, so plugin.js's `disabled: mut.isPending` and its 'Saving answer…' line could never fire at the bench. The stub now holds a per-callsite pending cell (the micro-React `useState`) and flips it around the mutation, so the flag is per surface — the clicked door goes pending, the rows behind it do not — matching the real hook. Measured at this head: `04` differs from `03` inside the modal (the pending line paints below the option grid); the non-hanging answer states (`05`/`06`/`07`) settle back to `false` before the screenshot, so their pixels are unaffected.
 - Measured at this head: the ONE hoisted animation sheet (golden bytes) emits
   its admitted CSS as one line with literal `\n` escapes, so CSS parses them as
   the ident 'n' — every admitted selector becomes `n.wf-*` (matches nothing)
