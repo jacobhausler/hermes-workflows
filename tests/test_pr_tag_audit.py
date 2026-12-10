@@ -486,8 +486,11 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
         # G9: the COMMITTED snapshot (repo root) is schema-clean when present;
         # it is source-only data, so an unpacked release-ZIP root legitimately
         # lacks it (the audit then answers live, exactly like pre-cutover).
-        invp = ROOT / "scripts" / "pr_tag_inventory.json"
-        if invp.is_file():
+        # The .git guard is the #884 shape: test_package_source_only_756's
+        # closure audit counts an unguarded ROOT/scripts join as a dependency
+        # of the shipped test, and the snapshot is source-only by design.
+        if (ROOT / ".git").exists() and (ROOT / "scripts" / "pr_tag_inventory.json").is_file():
+            invp = ROOT / "scripts" / "pr_tag_inventory.json"
             raw = json.loads(invp.read_text(encoding="utf-8"))
             check("G9 committed GitHub-era snapshot carries schema=1 and usable entries",
                   raw.get("schema") == 1 and isinstance(raw.get("tags"), dict)
