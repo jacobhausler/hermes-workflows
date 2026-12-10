@@ -79,6 +79,17 @@ sdk.setBackend({
   list: state === 'empty' ? EMPTY_LIST : LIST,
   details: DETAILS
 })
+// CG-6 (frames 06/07): the held-ARRIVAL toast fires only on a FRESH hold —
+// a cold mount never toasts holds the census already shows. The toast states
+// therefore mount the census with every held run still RUNNING (no gate yet),
+// and the `arrive` step below swaps in the real census as a NEW object (an
+// in-place mutation would leave the plugin's `runs` dep identical): two gates
+// arrive at once, so the toast shows its '+1 more held' tail.
+const TOAST_STATES = ['toast', 'toast-clicked']
+if (TOAST_STATES.includes(state)) {
+  sdk.setBackend({ list: { runs: LIST.runs.map(r => r && r.status === 'held'
+    ? { ...r, status: 'running', held_gate: undefined } : r) } })
+}
 
 
 // ---- arbitrary-value class repair -------------------------------------------
@@ -205,13 +216,16 @@ const NO_ROW = ['empty', 'skeleton', 'error', 'directive', 'inchat-expanded', 'f
 // CG-1: the gate/toast frames are LANDING frames with a door over them (their
 // targets show the fleet behind the scrim, not a record). The row click that
 // opens a record belongs to the frames whose target IS a record.
-const DOOR_STATES = ['gate-held', 'gate-answering', 'toast']
+const DOOR_STATES = ['gate-held', 'gate-answering', 'toast', 'toast-clicked']
 function stage () {
   if (NO_ROW.includes(state)) return
   if (DOOR_STATES.includes(state)) return
   // r4:gate (CG-1, REVISIONS item 11): 05 answers THROUGH the door over the
   // landing, so its receipt-in-place is the door's — no record navigation.
   if (state === 'gate-answered') return
+  // Frame 17: the tray is the subject, over the RESTING landing — the record
+  // page put its held-header amber rule and a wire-dense canvas behind it.
+  if (state === 'tray-expanded') return
   // RC11 re-roll (cause 1): fleet-state frames capture the LANDING with no
   // selection — the record is opened only by deliberate navigation, which the
   // shot map marks with ?open=1 (frames 13/16/19/26 show a record on purpose).
@@ -288,10 +302,25 @@ function clickRetryChip () {
   if (!b) throw new Error('fixture: no census retry affordance in the error branch')
   b.click()
 }
+// CG-6: frame 07 consumes the PLUGIN's arrival toast (its 'Answer'), on an
+// UNANSWERED gate — not the answer-success notify stand-in.
+function arrive () {
+  sdk.setBackend({ list: { runs: LIST.runs.slice() } })
+  sdk.useQueryClient().invalidateQueries({ queryKey: ['arrival'] })
+}
 function clickToastAction () {
-  const b = document.querySelector('.wf-fixture-toast button')
-  if (!b) throw new Error('fixture: toast carries no action button')
+  const b = [...document.querySelectorAll('[data-wf-toast] button')].find(x => x.textContent.trim() === 'Answer')
+  if (!b) throw new Error('fixture: the arrival toast carries no Answer control')
   b.click()
+}
+// Frame 17's subject is the held run's open block: the row's name is its
+// native disclosure (aria-expanded), clicked the way a human opens it.
+function openTrayRow () {
+  // (The micro renderer drops a false aria-expanded, so the open state is read
+  // off the panel the disclosure controls, not the attribute.)
+  const b = app.querySelector(`[data-tray-row="${runId}"] .wf-tray-name`)
+  if (!b) throw new Error('fixture: no tray row for ' + runId)
+  if (!document.getElementById(`wf-tray-panel-${runId}`)) b.click()
 }
 
 // One step per paint boundary: the ladder lands every staged interaction the
@@ -306,11 +335,12 @@ switch (state) {
   case 'fleet-expanded': STEPS.push(expandFan); break
   case 'gate-answered': STEPS.push(openAskDoor, clickAnswer); break
   case 'gate-held': STEPS.push(openAskDoor); break
-  case 'gate-answering': case 'toast': STEPS.push(openAskDoor, clickAnswer); break
-  // The click-through frame opens the RECORD (that is its subject), so the
-  // gate card is already on screen — no door step.
-  case 'toast-clicked': STEPS.push(clickAnswer, clickToastAction); break
-  case 'tray-expanded': STEPS.push(openTray); break
+  case 'gate-answering': STEPS.push(openAskDoor, clickAnswer); break
+  // CG-6: 06 is the arrival over the resting landing; 07 clicks the toast's
+  // 'Answer', which opens the door over the same list (toast consumed).
+  case 'toast': STEPS.push(arrive); break
+  case 'toast-clicked': STEPS.push(arrive, clickToastAction); break
+  case 'tray-expanded': STEPS.push(openTray, openTrayRow); break
   case 'inchat-expanded': STEPS.push(expandCard); break
   case 'fanstrip': STEPS.push(expandCard, () => (nodePill(nodeSel) || nodeEl(nodeSel))?.click(), () => {
     const b = app.querySelector('button[aria-label="Expand fan-out items"]')

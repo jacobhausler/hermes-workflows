@@ -226,27 +226,25 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
     'another row switches')
 }
 
-// -- 7. the collapsed row: slim `[chevron] N running workflows` ---------------------
+// -- 7. the collapsed row: `[chevron] <honest caption>` (RC11 r4, item 14) ---------
 {
-  // Pure render of the collapsed affordance: numeral + label ONLY, theme-safe
-  // inline styles (muted secondary text, 1px low-contrast border), chevron.
+  // Pure render of the tray header: chevron + ONE caption node. RC-17 retired
+  // 'N running workflows' (it counted the live arm only and sat over a held
+  // AND a partial pill); the caption now counts what the strip shows.
   const row = RunTrayRow({ count: 3, expanded: false, onExpand: () => {} })
-  const labelNodes = findBy(row, n => typeof n.props?.children === 'string' && /running workflows$/.test(n.props.children))
+  const labelNodes = findBy(row, n => n.key === 'label')
   assert.equal(labelNodes.length, 1, 'exactly one label node')
-  assert.match(labelNodes[0].props.children, /^\d+ running workflows$/,
-    'collapsed text matches /^\\d+ running workflows$/ (numeral + label, nothing else)')
-  assert.equal(labelNodes[0].props.children, '3 running workflows', 'the numeral is the running count')
+  assert.equal(labelNodes[0].props.children, '3 active runs', 'a bare count reads N active runs (numeral + noun)')
   const txt = textOf(row)
   assert.ok(!txt.includes('⌬'), 'no #22 pulse glyph')
-  assert.ok(!txt.includes('·'), 'no aggregate separators')
+  assert.ok(!txt.includes('running workflows'), 'the retired live-arm-only copy is gone')
   assert.ok(!/[▁▂▃▄▅▆▇]/.test(txt), 'no sparkline blocks')
-  assert.ok(!/building|held\b/.test(txt), 'no per-band segments in the collapsed row')
   assert.ok(/▾|▴/.test(txt), 'the row carries the disclosure chevron')
   const rowNode = findBy(row, n => n.props?.role === 'button')[0]
   assert.ok(rowNode, 'the row is a focusable button row')
-  const st = rowNode.props.style || {}
-  assert.match(String(st.border || ''), /1px solid/, 'slim 1px border')
-  assert.match(String(st.color || ''), /--ui-text-(secondary|tertiary)/, 'muted secondary text via a CSS var (theme-safe)')
+  assert.equal(rowNode.props.className, 'wf-tray-head', 'the 44px band rides the sheet (one panel rule, not a per-row sticker)')
+  assert.match(src, /\.wf-tray \{[^}]*border: 1px solid var\(--wf-rule\)/, 'ONE outer 1px rule on the tray panel (theme-safe token)')
+  assert.match(src, /\.wf-tray-row \{[^}]*border-top: 1px solid var\(--wf-row-rule\)/, 'rows separate by inset dividers')
   assert.equal(RunTrayRow({ count: 1, expanded: true, onExpand: () => {} }) && 1, 1, 'count=1 renders without throwing')
 }
 
@@ -278,7 +276,7 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   globalThis.__stubOverrides = new Map([[mod.$trayGate, false]])
   const gated = SessionStrip()
   assert.ok(gated, 'z717: gate off -> the strip stays mounted (rail untouched)')
-  assert.ok(!textOf(gated).includes('running workflows'),
+  assert.ok(!/active run|need you|wf-tray/.test(textOf(gated)) && !findBy(gated, n => n.props?.className === 'wf-tray').length,
     'z717: gate off -> NO tray row even with a live run (default OFF)')
   assert.equal(findBy(gated, n => typeof n.type === 'function' && n.type.name === 'PillRail').length, 1,
     'z717: the PillRail is UNTOUCHED by the gate — always-on surface')
@@ -291,7 +289,9 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   const tree = SessionStrip()
   assert.ok(tree, 'live runs + gate ON -> tray renders')
   const txt = textOf(tree)
-  assert.match(txt, /2 running workflows/, 'collapsed row reads N over RUNNING-only (terminal excluded)')
+  // RC11 r4 (item 14): the caption counts the runs the strip shows as pills
+  // (held + running here; the terminal d1 leaves the count) and names them.
+  assert.match(txt, /2 runs · 1 held · 1 running/, 'caption counts the pill set (terminal excluded) and names its parts')
   assert.ok(/▾|▴/.test(txt), 'the row has the disclosure chevron')
   assert.ok(!txt.includes('⌬'), 'the collapsed row is not the #22 pulse-glyph shape')
   assert.ok(!/3 runs · 1 building · 1 held/.test(txt), 'the #22 aggregate label is retired')
@@ -306,11 +306,14 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   const openTxt = textOf(open)
   assert.ok(openTxt.includes('b1'), 'expanded tray names each run')
   assert.ok(openTxt.includes('2/5'), 'row shows node progress x/y')
-  assert.ok(openTxt.includes('open ↗'), 'row offers the bigger-pane escalation')
+  assert.ok(findBy(open, n => n.key === 'open' && n.props?.children === 'Open').length >= 1, 'row offers the bigger-pane escalation (one ghost Open)')
   assert.ok(!openTxt.includes('×'), 'no ack-away × — terminal runs LEAVE, nothing to dismiss')
-  const mini = findBy(open, n => typeof n.type === 'function' && n.type.name === 'MiniGraph')
-  assert.equal(mini.length, 1, 'exactly one accordion-opened row renders the shared MiniGraph')
-  assert.equal(globalThis.__stubLastRunId, 'b1', 'MiniGraph is fed by the opened run only')
+  // RC11 r4 (RC-17 node-strip pill law): the accordion body is the TEXT-ONLY
+  // chain (TrayChain), not the Dot/connector MiniGraph.
+  const mini = findBy(open, n => typeof n.type === 'function' && n.type.name === 'TrayChain')
+  assert.equal(mini.length, 1, 'exactly one accordion-opened row renders the node chain')
+  assert.equal(findBy(open, n => typeof n.type === 'function' && n.type.name === 'MiniGraph').length, 0, 'no MiniGraph in the tray')
+  assert.equal(globalThis.__stubLastRunId, 'b1', 'the chain is fed by the opened run only')
   const ga = findBy(open, n => typeof n.type === 'function' && n.type.name === 'GateActions')
   assert.equal(ga.length, 1, 'held row keeps the existing gate-release surface (no new server surface)')
   assert.ok(!/steer/.test(openTxt) && !/⏹/.test(openTxt),
@@ -319,8 +322,8 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   // collapsed state (RunTray gates the accordion on trayOpen.expanded)
   globalThis.__stubOverrides = new Map([[mod.$trayOpen, { expanded: false, openRun: 'b1' }], [mod.$trayGate, true]])
   const staleClosed = SessionStrip()
-  assert.equal(findBy(staleClosed, n => typeof n.type === 'function' && n.type.name === 'MiniGraph').length, 0,
-    'expanded:false with a stale openRun renders NO MiniGraph')
+  assert.equal(findBy(staleClosed, n => typeof n.type === 'function' && n.type.name === 'TrayChain').length, 0,
+    'expanded:false with a stale openRun renders NO chain')
   globalThis.__stubOverrides = null
 }
 
