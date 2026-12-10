@@ -7622,7 +7622,17 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     elif (last or {}).get("event") == "run.partial":
         # est-3acn: a RunBudget-capped run that finalized gracefully (the event
         # is the fact; the runner_exit verdict below outranks it when present).
+        # est-sy342.123 F1: the partial close owes the same skip-ledger view —
+        # PAID rows surface on the read (honest absence keeps keyless bytes
+        # main's); an UNPAID row flips the read done->failed style, the same
+        # direction est-sy342.123 F2 pins for retained runs: the pre-law close
+        # wrote the graceful-partial line before the debt was priced, and the
+        # debt is a fact of the committed records, not of the clock.
         status = "partial"
+        _sl = skip_ledger(graph["nodes"], states, lambda c: recs.get(c) or {})
+        _skip_ledger = _sl["rows"]
+        if any(not q["ok"] for q in _skip_ledger):
+            status = "failed"
     elif run_abort_flag(r):
         # WF-GRAFT-4 (est-f1w4u): a persisted abort flag outranks every branch
         # verdict short of an explicit stop/partial close — aborted > (done).
@@ -7716,11 +7726,23 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         status = "stopped"
     elif verdict == "budget_exhausted":
         # est-3acn: the runner's own capped-out verdict — a graceful partial
-        # regardless of which node died the cap (failed and partial node records
-        # both stand as committed; the run is terminal, not blocked).
-        status = "partial"
+        # regardless of which node died the cap (failed and partial node
+        # records both stand as committed; the run is terminal, not blocked).
+        # est-sy342.123 F1: the grace is owed only over a settled ledger — a
+        # retained pre-law partial whose records show UNPAID skip debt reads
+        # failed (the same flip the run.partial event branch applies).
+        status = "failed" if any(not q["ok"] for q in _skip_ledger) else "partial"
     elif verdict.startswith("blocked by failed"):
         status = "failed"
+    elif verdict.startswith("blocked by skip_unvalidated"):
+        # est-sy342.123 F1: a capped close the debt REFUSED — main() wrote no
+        # run.partial line, so the event branch above never ran. The reader
+        # recomputes the same rows the run.blocked line carries (one truth):
+        # pending never-launched lanes keep the all-settled branch out of
+        # reach, and this arm is the terminal failed reading for that shape.
+        status = "failed"
+        _skip_ledger = skip_ledger(graph["nodes"], states,
+                                   lambda c: recs.get(c) or {})["rows"]
     elif verdict.startswith("terminated:"):
         # terminal-record-or-completed: a kill verdict IS the completion truth —
         # it outranks node-commit done-ness (SIGTERM landing after run.done but

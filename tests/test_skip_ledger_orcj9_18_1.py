@@ -467,5 +467,104 @@ rc, rows = census_rows()
 check("census: examples/ reports ZERO owing rows once the shipped graphs are declared",
       rc == 0 and not [x for x in rows if "class" in x], str(rows)[:400])
 
+# ---------- 14. est-sy342.123 F1: the ledger applies at the PARTIAL finalize ----
+# A RunBudget-capped close owes the SAME debt check the done close runs (the
+# est-orcj9.18.1 law has no partial bypass): an unpaid debt refuses the
+# graceful partial — no run.partial line, the run.blocked twin carries the
+# rows AND the cap facts verbatim, WORKFLOW_FAILED rides the shared
+# last-boundary drain; a PAID debt closes partial with the rows on the
+# run.partial line. The read model surfaces the ledger on every partial read
+# and flips a retained pre-law partial (the old graceful close, unpaid
+# records underneath) to failed — the same cold-read direction est-sy342.123
+# F2 documents for done. All three legs are RED at origin/main.
+
+# The token-billing child (the est-3acn STUB shape): every spawn lands a
+# 1000-token session row under the test HERMES_HOME, so a node-level
+# budget:{tokens:1000} with item_concurrency 1 caps items 1-2 AFTER item 0
+# bills — the exact _capped boundary the cap hook prices.
+_STUB14 = HOME / "bill_stub.py"
+_STUB14.write_text(r'''#!/usr/bin/env python3
+import sys, os, sqlite3
+a = sys.argv[1:]
+title = a[a.index('--continue') + 1] if '--continue' in a else ''
+db = os.path.join(os.environ['HERMES_HOME'], 'state.db')
+c = sqlite3.connect(db)
+c.execute('CREATE TABLE IF NOT EXISTS sessions (title TEXT, model TEXT, '
+          'input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, '
+          'reasoning_tokens INTEGER, api_call_count INTEGER, tool_call_count INTEGER, '
+          'estimated_cost_usd REAL, last_activity_at TEXT, last_activity_description TEXT, '
+          'ended_at TEXT, started_at TEXT)')
+c.execute('INSERT INTO sessions (title, model, input_tokens, output_tokens, '
+          'api_call_count, tool_call_count, last_activity_at, started_at) '
+          'VALUES (?, ?, ?, ?, 1, 1, ?, ?)',
+          (title, 'test-model', 1000, 0, '2026-12-10T00:00:00', '2026-12-10T00:00:00'))
+c.commit(); c.close()
+print('```json\n{"result": "ok"}\n```')
+''')
+_STUB14.chmod(0o755)
+
+
+def _cap14(tag, paid):
+    nodes = [
+        echo("j", {"verdict": "hold"}),
+        echo("alt", {"ran": True}),
+        gate("go", ["j"], "out.j.verdict == 'ship'", **({"skip_ok": True} if paid else {})),
+        echo("pub", {"shipped": True}, ["go", "alt"]),
+        {"id": "fo", "type": "agent", "after": ["j"], "goal": "item {n}",
+         "budget": {"tokens": 1000},
+         "fanout": {"items": [{"n": 0}, {"n": 1}, {"n": 2}]}},
+    ]
+    r = fresh(f"sl-partial-{tag}", nodes)
+    rj = json.loads((r / "run.json").read_text())
+    rj["hermes_bin"] = str(_STUB14)
+    rj["item_concurrency"] = 1
+    (r / "run.json").write_text(json.dumps(rj))
+    out = run_runner(r)
+    return r, out
+
+
+r, out = _cap14("debt", False)
+b = blocked(r)
+_row14 = b[0]["skip_ledger"][0] if b and b[0].get("skip_ledger") else {}
+check("F1 runtime: an UNPAID debt refuses the graceful partial — WORKFLOW_FAILED, class skip_unvalidated",
+      out.startswith("WORKFLOW_FAILED") and _row14.get("pruned") == "go"
+      and _row14.get("consumers") == ["pub"], out[:200] + str(_row14))
+check("F1 runtime: the refusing line keeps the cap facts (exhausted/never_launched verbatim)",
+      bool(b) and b[0].get("exhausted_nodes") == ["fo"]
+      and isinstance(b[0].get("never_launched"), list), str(b)[:300])
+check("F1 runtime: a refused close writes NO run.partial line (the grace never happened)",
+      not any(e.get("event") == "run.partial" for e in events(r)), "")
+st = status(r)
+check("F1 read: the debt-refused capped close reads failed with the rows",
+      st["status"] == "failed" and bool(st.get("skip_ledger")), str(st.get("status")))
+
+# retained pre-law bytes: the SAME records closed the OLD way — a bare
+# run.partial line and the budget_exhausted exit verdict (what #927 shipped
+# for a capped run over an unpriced arm). The cold read must flip it.
+_p = r / "events.jsonl"
+_lines = [l for l in _p.read_text().splitlines() if '"run.blocked"' not in l]
+_lines.append(json.dumps({"event": "run.partial", "ts": "2026-12-10T00:00:01+00:00"}))
+_p.write_text("\n".join(_lines) + "\n")
+_x = json.loads((r / "runner_exit.json").read_text())
+_x["reason"] = "budget_exhausted"
+(r / "runner_exit.json").write_text(json.dumps(_x))
+st = status(r)
+check("F1 read: a retained graceful-partial over the unpaid records flips to failed and shows the rows",
+      st["status"] == "failed" and bool(st.get("skip_ledger")), str(st.get("status")))
+
+r, out = _cap14("paid", True)
+check("F1 runtime: a PAID debt keeps the grace — WORKFLOW_PARTIAL as before",
+      out.startswith("WORKFLOW_PARTIAL"), out[:200])
+_pe = [e for e in events(r) if e.get("event") == "run.partial"]
+check("F1 finalize: the run.partial line carries the paid rows and the true total",
+      bool(_pe) and bool(_pe[0].get("skip_ledger"))
+      and _pe[0]["skip_ledger"][0]["pruned"] == "go"
+      and _pe[0]["skip_ledger"][0]["ok"] is True
+      and _pe[0].get("skip_ledger_rows_total") == 1, str(_pe)[:300])
+st = status(r)
+check("F1 read: the partial read surfaces the paid rows WITHOUT flipping the verdict",
+      st["status"] == "partial" and bool(st.get("skip_ledger")), str(st.get("status")))
+
+
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
 sys.exit(1 if FAILS else 0)
