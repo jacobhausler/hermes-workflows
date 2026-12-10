@@ -74,6 +74,12 @@ face, absolute or lazily anchored (xvii); and the terminal gate takes its own
 held-flock answer instead of spawning a lock-probe child, with the decision
 identical on the held, released and renamed-lock faces (xviii).
 
+est-sy342.149 FU-A (this lap): the (xix) leg pins that held-flock answer to
+the INODE — this process's flock rides a renamed-away lock path and a fresh
+uncontended file sits at the run's path (the #44 stranded-corpse face); the
+`noinode` mutant — claim busy on any open fd — reddens (xix) alone (72/72 at
+#965's head pinned nothing).
+
 Run: python3 tests/test_terminal_session_settle_sy342113.py
 """
 import asyncio
@@ -1931,6 +1937,79 @@ def leg_xviii():
 
 
 # ============================================================================
+# (xix) est-sy342.149 FU-A — the FU-4 self-held answer is INODE-pinned, and
+# until this leg nothing pinned that. The mutant `noinode` (drop the dev/ino
+# comparison under `_LOCK_FD is not None` — claim busy on any open fd) stayed
+# 72/72 at #965's head: no shipped leg ever put THIS process's flock on a
+# RENAMED-away lock path, which is exactly the stranded-corpse shape #44's law
+# refuses to vouch for (the same dev/ino comparison `acquire_lock` uses
+# against a heal-replaced path). Here the runner's fd holds the OLD inode and
+# a FRESH, uncontended file sits at the run's lock path: the self-held claim
+# would say busy, the kernel says the PATH is free. On a `crashed:` close
+# live-ness flips the verdict, so the mutant reads running, skips the settle,
+# and reddens this leg; at head the comparison falls through to the real
+# probe (gate_calls 1), the close reads terminal, and the row settles.
+# ============================================================================
+def leg_xix():
+    global GW
+    import fcntl as _fc
+    wc = wf.wfcommon
+    real_ls = wc.runner_lock_state
+    with TemporaryDirectory(prefix="sy342-149-xix-") as td:
+        home = Path(td) / "home"
+        home.mkdir()
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.start_socket()
+        run = Path(td) / "RUNFU4E"
+        (run / "nodes").mkdir(parents=True)
+        seed_terminal(run, reason="crashed: signal 11")
+        title_e = f"wf:{run.name}:nid:K5#a0"
+        gw.seed("k5", title_e, running=False,
+                pending=[{"admission_id": "a-k5", "status": "queued"}])
+        lock = run / "runner.lock"
+        fd = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+        _fc.flock(fd, _fc.LOCK_EX)          # the OLD inode — this process's flock
+        os.rename(str(lock), str(Path(td) / "corpse.lock"))
+        fresh = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+        os.close(fresh)                     # a FRESH inode at the path; nobody flocks it
+        calls = []
+
+        def spy_ls(r):
+            calls.append(Path(str(r)))
+            return real_ls(r)
+        gate_calls = probe_status = pre_status = None
+        try:
+            with _env({"HERMES_HOME": str(home),
+                       "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                    wake_env(gw, home, wake=None), \
+                    patch.object(wc, "runner_lock_state", spy_ls), \
+                    patch.object(wf, "_LOCK_FD", fd):
+                wf._end_run_turns(meta_for(run), why="fu4-e")
+                gate_calls = len(calls)
+                probe_status = (wc.run_state(Path(run), telemetry=False)
+                                or {}).get("status")
+                pre_status = (wc.run_state(
+                    Path(run), telemetry=False,
+                    lock_state=("busy", {"probe": "self-held"}))
+                    or {}).get("status")
+        finally:
+            _fc.flock(fd, _fc.LOCK_UN)
+            os.close(fd)
+        ev = settle_events(run)
+        check("(xix) est-sy342.149 FU-A: the stranded-corpse face — this process's flock rides a RENAMED-away lock path and a fresh uncontended file sits at the run's lock path — does NOT self-answer: the dev/ino comparison falls through to the real probe (gate_calls 1), the `crashed:` close reads terminal, and the row settles through the one path. The mutant noinode (comparison removed, busy claimed on any open fd) reddens THIS leg: the claimed busy reads running, skips the settle, and spawns no probe",
+              gate_calls == 1 and calls[0] == run
+              and len(ev) == 1
+              and ev[0]["rows"] == [srow(title_e, True, "settled_after_dial",
+                                         ["settled_after_dial"])]
+              and gw.live_queue("k5") == [],
+              f"calls={calls} gate={gate_calls} ev={ev} q={gw.live_queue('k5')}")
+        check("(xix) est-sy342.149 FU-A: on that face the precomputed 'busy' would have lied — the probed status is failed, the forced-busy read is running — the same lie shape (xviii)'s run_d pins for the unlocked path, now pinned against the inode guard itself",
+              probe_status == "failed" and pre_status == "running",
+              f"probe={probe_status} pre={pre_status}")
+        gw.stop_socket()
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -1954,7 +2033,8 @@ def leg_wiring():
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
                 leg_viii, leg_ix, leg_x, leg_xi, leg_xii, leg_xiii,
-                leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_xviii, leg_wiring):
+                leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_xviii, leg_xix,
+                leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
