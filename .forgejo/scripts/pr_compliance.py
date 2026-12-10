@@ -30,7 +30,10 @@ Fails CLOSED: any HTTP, network, or reply-shape problem exits 1 naming the
 reason. A dead forge must read as a red check, never as a skipped one.
 
 The patterns are applied per line because grep -E matches line by line; inside
-one line `\\s` is exactly `[[:space:]]`. The changed-file status set mirrors
+one line `\\s` is exactly `[[:space:]]`. Lines are split on `\\n` ALONE, which
+is grep's only line separator: `str.splitlines()` would also break on a lone
+`\\r` or `\\u2028` and honour a token that grep does not see at line start.
+The changed-file status set mirrors
 `git diff --diff-filter=AM` as this forge (17.0.0+gitea-1.22.0) spells it.
 `added` marks a new file. A modified TEXT file is spelled `changed` with
 non-zero counts (live forge PR #2: `.forgejo/workflows/ci.yml changed 9/4`). A
@@ -93,14 +96,21 @@ class GateError(Exception):
     """A fact the gate could not establish. Always red, always named."""
 
 
+def _grep_lines(body):
+    """Split the way grep does: on \\n alone (verdict 8 F3). splitlines() would
+    also honour a lone \\r as a line break, exempting a token grep sees
+    mid-line."""
+    return body.split("\n")
+
+
 def exempt(body):
     """True when the body carries the C2 two-claim exemption token line-initially."""
-    return any(C2_RE.search(line) for line in body.splitlines())
+    return any(C2_RE.search(line) for line in _grep_lines(body))
 
 
 def prose_header(body):
     """True when the body carries a C8 leading-prose header on some line."""
-    return any(C8_RE.search(line) for line in body.splitlines())
+    return any(C8_RE.search(line) for line in _grep_lines(body))
 
 
 def diff_pngs(rows):

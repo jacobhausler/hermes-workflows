@@ -16,9 +16,14 @@ instead of passing.
 
   1-2   C2 wins first, mechanically: an exempt body passes with no HTTP at all,
         even with an inherited PNG in the tree and even with the forge dead.
+  2c-2d grep's line scope, both directions: the token is honoured on line 3 (so
+        a first-line-only matcher is not the spec), and a token line-initial
+        only after a lone CR is NOT honoured (split on \n alone, verdict 8 F3).
   3-4   the exemption has teeth: a wrapped token and a one-claim token do not
         match, because grep matches line-initially and owes two dots.
   5-6   C1/C8 pass, and a diff PNG with no leading prose header is C8-red.
+  6b    the C8 header counts on line 3 too — the spec's grep is line-scoped,
+        not first-line-scoped (verdict 8 F1).
   7     a PNG that exists in the tree but is NOT in this PR's diff is C1-red —
         the fake answers its contents route with 200, so a tree-read gate would
         go green here and does not.
@@ -253,6 +258,15 @@ check("2 the exemption outranks a diff that carries a PNG too",
 code, lines, _, _ = run(EXEMPT, [ROW_PNG_ADDED], api=dead_api())
 check("2b the exemption passes with the forge unreachable (C2 is decided before the network)",
       code == 0 and any(l == pc.OK_C2 for l in lines), lines)
+code, lines, forge, seen = run("Some title line.\n\npr-diagram: exempt — the gate moves "
+                               "to the forge. Actions are dark on the mirror.\n", [ROW_CODE])
+check("2c the exemption is honoured on line 3 — grep is line-scoped, not first-line-scoped",
+      code == 0 and any(l == pc.OK_C2 for l in lines)
+      and any("deciding rule C2" in l for l in lines) and seen == [], f"seen {seen}")
+code, lines, _, _ = run("intro line\rpr-diagram: exempt — the gate moves. Actions are dark.\n",
+                        [ROW_CODE])
+check("2d a token line-initial only after a lone CR does not exempt (grep splits on \\n alone)",
+      code == 1 and any("deciding rule C1" in l for l in lines), lines)
 
 # ---- 3-4: the exemption has teeth -------------------------------------------
 code, lines, _, _ = run("Some prose first.\n\n  pr-diagram: exempt — what. why.\n", [ROW_CODE])
@@ -271,6 +285,11 @@ code, lines, _, _ = run("## Summary\n\nNo problem section here.\n", [ROW_PNG_ADD
 check("6 a diff PNG with no leading prose header is C8-red",
       code == 1 and pc.ERR_C8 in "\n".join(lines)
       and any("deciding rule C8" in l for l in lines), lines)
+code, lines, forge, seen = run("Short intro line.\n\n## Why\n\nThe port restores an "
+                               "enforcement the trunk flip deleted.\n", [ROW_PNG_ADDED])
+check("6b the C8 header counts on line 3, not only line 1 (one request, then C1/C8)",
+      code == 0 and any(pc.OK_C18 in l for l in lines)
+      and seen == [f"{FILES_ROUTE}?page=1&limit=50"], f"seen {seen}, {lines}")
 
 # ---- 7: an inherited PNG is not this PR's diagram ---------------------------
 code, lines, forge, seen = run(PROBLEM, [ROW_CODE])
