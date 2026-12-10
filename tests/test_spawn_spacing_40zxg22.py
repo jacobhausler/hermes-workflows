@@ -444,12 +444,16 @@ check("S6 with the run's create hold armed, same-pass spawns still admit no "
       "billed the harness's thread startup to a correct gate), and the spacing the "
       "four admits owe is the lattice the four reservations left — 4 bookings "
       "cannot total less than 4 intervals however the threads are scheduled. The "
-      "one wall-clock residue is the admit-gap floor: 'the admits are separated' is "
-      "a statement about instants, and only about instants, so it keeps the "
-      "measurement while the charge claim above it carries the interval.",
+      "hold deadline joins the same lattice: under slot = max(nxt, now) every "
+      "booking after the hold starts at or after the deadline (seed + 2.0), so "
+      "the final tip is at least deadline + 4 intervals — a bound on the stamp's "
+      "own numbers, never on return instants, and load can only raise it. "
+      "Spacing reserved before the parks (the 38fe49dc shape) and a one-shot "
+      "hold popped by the first reader both leave the tip near seed + 4 "
+      "intervals and redden this leg.",
       len(ends6) == 4 and _parks6 and max(x["park_s"] for x in _parks6) >= 1.5
       and stamp_val() - _S6_SEED >= 4 * INTERVAL - 0.01
-      and min(gaps6) >= INTERVAL - 0.4,
+      and stamp_val() - _S6_SEED >= 2.0 + 4 * INTERVAL - 0.01,
       f"gaps={gaps6} admits={[round(e - t6, 3) for e in ends6]} "
       f"parks={_parks6} lattice={stamp_val() - _S6_SEED:.3f}")
 check("S6 the hold-postponed admits book their waits loudly",
