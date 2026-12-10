@@ -40,6 +40,9 @@ if os.environ.get("FAKE_PID_LOG"):            # spawn-record tests: child pid, o
 if os.environ.get("FAKE_NESTING_LOG"):        # est-sy342.110 (#447): the runner-stamped nesting
     with open(os.environ["FAKE_NESTING_LOG"], "a") as f:   # pins, one line per spawn
         f.write(f"{os.environ.get('WF_RUN_DEPTH', '')} {os.environ.get('WF_RUN_ID', '')}\n")
+if os.environ.get("FAKE_SESSION_LOG"):        # est-sy342.118 B2 (PR #945): what an AGENT child
+    with open(os.environ["FAKE_SESSION_LOG"], "a") as f:   # sees for HERMES_SESSION_ID
+        f.write(os.environ.get("HERMES_SESSION_ID", "<ABSENT>") + "\n")   # ('<ABSENT>' when unset)
 if os.environ.get("FAKE_PROMPT_LOG"):         # prompt-content tests: FULL prompt per child,
     with open(os.environ["FAKE_PROMPT_LOG"], "a") as f:   # delimited (first line + full text)
         f.write("\n=====PROMPT=====\n" + q + "\n")

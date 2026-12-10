@@ -33,7 +33,9 @@ root, no network, one real runner boot):
      hand-stamped depth-2 run whose single shell node dumps its environment;
      S8b adds the est-sy342.118 item 1 boot law: the runner DROPS an inherited
      HERMES_SESSION_ID at boot, so a machine gate's until_argv probe launches
-     without an id that would outrank the run's own depth pins in the door.
+     without an id that would outrank the run's own depth pins in the door. S8b
+     pins the UNION of the two seams (boot pop + probe strip); S8c pins the BOOT
+     POP ALONE — a direct-CLI boot whose AGENT child env must also lack the id.
   S9 the served shell (HOLD B1): HERMES_SESSION_ID alone bounds the 4th level;
   S10 the record-gone branch fails CLOSED (HOLD B2);
   S11 knobs ride status ONLY when the value is INVALID (HOLD B3).
@@ -522,8 +524,10 @@ env(HERMES_SESSION_ID=None)
 _penv3 = dict((kv.split("=", 1) + [""])[:2] for kv in
               _probe_dump.read_text().splitlines() if "=" in kv) if _probe_dump.exists() else {}
 check(_penv3.get("HERMES_SESSION_ID") == "<ABSENT>",
-      "S8b the runner boot dropped the inherited HERMES_SESSION_ID and the machine "
-      "gate's until_argv probe launched WITHOUT it (est-sy342.118 item 1; "
+      "S8b the machine gate's until_argv probe launched WITHOUT the inherited "
+      "HERMES_SESSION_ID — this leg pins the UNION of the two seams (the boot pop and "
+      "the probe-seam strip; removing either ONE alone keeps it green), and the boot "
+      "pop ALONE is pinned by S8c (est-sy342.118 item 1 / HOLD 7572485904 B2; "
       f"probe env saw: {_penv3.get('HERMES_SESSION_ID')!r})")
 check(_penv3.get("WF_RUN_DEPTH") == "2"
       and _penv3.get("WF_RUN_ID") == "20990101-000006-probe"
@@ -551,6 +555,32 @@ check(_p8b.returncode == 1 and _o8b.get("error_type") == "workflow_depth_exceede
       and _o8b.get("current_depth") == 3 and _o8b.get("max_depth") == 3,
       "S8b a `wf.py dispatch` carrying ONLY the runner's pins (no session id) is refused "
       f"the 4th level (rc={_p8b.returncode} out={json.dumps(_o8b)[:200]})")
+
+# ---------- S8c: the BOOT POP alone has a pin (HOLD 7572485904 B2) ----------
+# S8b's probe is defended TWICE (boot pop + probe-seam strip), so it cannot name
+# which seam did the work. The boot pop's UNIQUE job is every OTHER runner child:
+# a runner booted outside `_spawn_runner` — a direct `wf.py run` CLI boot, or a
+# watchdog revive — hands its own environment to its AGENT children (the spawn
+# site builds `env = dict(os.environ, …)` and the routed branch's keep-set is a
+# second belt there, not a substitute), and no probe-seam strip stands between
+# that copy and the child. Plant the residue for a direct-CLI boot and prove the
+# fake agent child never sees it. MUT-6 (boot pop removed alone) reddens THIS leg
+# and leaves S8b green — the pair is what makes each seam individually pinned.
+_agent_sess = s8_home / "agent-session.txt"
+env(HERMES_SESSION_ID="sess-direct-cli", FAKE_SESSION_LOG=str(_agent_sess))
+lines4 = s8_boot("20990101-000007-cliagent", {"depth": 2}, s8_home / "dump4.txt")
+env(HERMES_SESSION_ID=None, FAKE_SESSION_LOG=None)
+_t8c = time.time()
+while not _agent_sess.exists() and time.time() - _t8c < 30:
+    time.sleep(0.1)
+_sess_seen = _agent_sess.read_text().splitlines() if _agent_sess.exists() else []
+check(_sess_seen == ["<ABSENT>"],
+      "S8c a direct-CLI `wf.py run` boot drops the inherited HERMES_SESSION_ID before "
+      "any AGENT child env is built — the boot pop ALONE is pinned (est-sy342.118 item 1 "
+      f"/ HOLD 7572485904 B2; agent child saw: {_sess_seen!r})")
+check(lines4 and lines4[0].split() == ["2", "20990101-000007-cliagent"],
+      f"S8c the same boot still re-stamps the agent child's OWN depth pins (child saw: "
+      f"{lines4!r})")
 
 # ---------- S9: THE SERVED SHELL — the caller names itself by session alone ----------
 # HOLD 7555933012 B1, ported from the reviewer's t8 legs (bank/depthknob-t8-88abd4f0 is
