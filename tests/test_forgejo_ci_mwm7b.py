@@ -18,7 +18,10 @@ publish tree never ships .forgejo/.
 Stdlib only; prints PASS/FAIL lines, exit 0 = green. In the publish tree
 `.forgejo/` is absent (make_public.py excludes it), so the file prints a SKIP
 line and exits 0 there instead of crashing on the missing workflows (est-mwm7b.1
-F1; c1134fe7 had this guard, the 3ddb3b1e rewrite dropped it).
+F1; c1134fe7 had this guard, the 3ddb3b1e rewrite dropped it). The skip is keyed
+on the absence of `.git`, not on the files: a checkout that lacks a workflow
+file reddens (est-mwm7b.13 FU-5, the #956/#965 guard class), and the file's own
+legs measure all three shapes by running itself against made trees.
 """
 import contextlib
 import io
@@ -43,7 +46,17 @@ def check(name, ok, detail=""):
         fails.append(name)
 
 
+# The publish tree ships tests/ without the forge lane (make_public.py excludes
+# .forgejo/), so this file must SKIP — and it may skip ONLY outside a checkout.
+# Keying the skip on the files themselves turned "someone deleted ci-image.yml"
+# into a silent green at rc=0 in a checkout, and an `if True:` guard mutant sat
+# green there too (est-mwm7b.13 FU-5; the #956/#965 guard class: the checkout,
+# not the file list, is what decides skip-versus-red).
 if not (CI.exists() and IMG.exists()):
+    if (ROOT / ".git").exists():
+        _missing = [str(p.relative_to(ROOT)) for p in (CI, IMG) if not p.exists()]
+        print("FAIL .forgejo/ workflow files missing inside a checkout: " + ", ".join(_missing))
+        sys.exit(1)
     print("SKIP .forgejo/workflows/ absent (the publish tree ships tests/ without the forge lane)")
     sys.exit(0)
 
@@ -840,6 +853,47 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import make_public  # noqa: E402
 check("publish tree excludes .forgejo/",
       make_public.excluded(".forgejo/workflows/ci.yml") and make_public.excluded(".forgejo/image/Dockerfile"))
+
+# The guard's own width, measured by running THIS file against made trees (the
+# nested runs all end at the guard, so these legs cannot recurse): outside a
+# checkout with the lane absent it must SKIP rc 0; inside a checkout missing
+# only ci-image.yml it must FAIL rc 1 — a deleted workflow file cannot launder
+# itself into the publish skip; and a run whose checkout key is flipped to
+# `if False:` must skip, so the middle FAIL is proven to ride the key and not
+# an incidental crash (est-mwm7b.13 FU-5).
+import shutil as _shutil  # noqa: E402
+import subprocess as _subprocess  # noqa: E402
+
+_SELF = Path(__file__).resolve()
+_self_src = _SELF.read_text(encoding="utf-8")
+
+
+def _guard_run(root, src):
+    (root / "tests").mkdir(parents=True, exist_ok=True)
+    (root / "tests" / _SELF.name).write_text(src, encoding="utf-8")
+    r = _subprocess.run([sys.executable, str(root / "tests" / _SELF.name)],
+                        capture_output=True, text=True, timeout=120)
+    return r.returncode, r.stdout
+
+
+def _lane_tree(root):
+    (root / ".git").mkdir(parents=True)
+    (root / ".forgejo" / "workflows").mkdir(parents=True)
+    _shutil.copy2(CI, root / ".forgejo" / "workflows" / "ci.yml")  # ci-image.yml absent
+    return root
+
+
+with tempfile.TemporaryDirectory() as _td:
+    _t_pub = _guard_run(Path(_td) / "publish", _self_src)            # no .git, no .forgejo/
+    _t_chk = _guard_run(_lane_tree(Path(_td) / "checkout"), _self_src)
+    _mut_src = _self_src.replace('    if (ROOT / ".git").exists():', "    if False:", 1)
+    _t_mut = _guard_run(_lane_tree(Path(_td) / "guard-mutant"), _mut_src)
+check("the publish tree still skips (no .git, no .forgejo/: SKIP, rc 0)",
+      _t_pub[0] == 0 and _t_pub[1].startswith("SKIP"), f"rc={_t_pub[0]} out={_t_pub[1][:80]!r}")
+check("…and a checkout missing a workflow file reddens instead of skipping (FU-5)",
+      _t_chk[0] == 1 and _t_chk[1].startswith("FAIL"), f"rc={_t_chk[0]} out={_t_chk[1][:80]!r}")
+check("…and that red rides the checkout key: the same tree with the key flipped to `if False:` skips green",
+      _t_mut[0] == 0 and _t_mut[1].startswith("SKIP"), f"rc={_t_mut[0]} out={_t_mut[1][:80]!r}")
 
 print(f"FAILS: {', '.join(fails) if fails else 'none'}")
 sys.exit(1 if fails else 0)
