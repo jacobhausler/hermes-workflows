@@ -2529,6 +2529,13 @@ function GateModal({ run, onClose }) {
 }
 
 export function NodeCard({ runId, def, st, gate, selected, owner, events, answered = null, hovered = false }) {
+  // S2's one-glyph law, kept LOCAL to the card: the harnesses that mount
+  // NodeCard by extraction pass a fixed dependency list, and a shared glyph map
+  // would have to join it. Same words as the fleet row's STATUS_GLYPH table.
+  const CARD_GLYPH = {
+    running: '›', held: HELD_GLYPH, failed: '!', done: '✓', partial: '!',
+    stopped: '□', skipped: '□', cancelled: '□', pending: '⋯', waiting: '⋯'
+  }
   const isGate = def.type === 'gate'
   const liveGate = gate && gate.id === def.id ? gate : null
   // A live held gate outranks the read model's raw 'pending' node status.
@@ -2548,7 +2555,8 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // literals, no transition-colors classes): hover is a static lift.
   const tone = NODE_TONE[status] || NODE_TONE.pending
   const motion = cardMotion(runId, def, status, st, liveGate)
-  const act = m ? { ...activityOf(m), id: `card:${runId}:${def.id}` } : null
+  // (the Dot that consumed the activity pair is gone — S2's one glyph; the
+  // card's live pulse rides cardMotion on the admitted glyph lane)
   // Attempt scars (DESIGN.md:178, "attempt ticks on the card footer"): a
   // retry leaves up to three static 3px ticks PLUS the exact count — scars
   // persist after a successful retry; they never multiply the card.
@@ -2598,13 +2606,24 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             children: [
               box(
                 'flex items-center gap-1.5',
-                jsx(Dot, { status, act }),
-                jsx(Codicon, { name: isGate ? 'eye' : 'robot', size: '0.8em', className: 'text-(--ui-text-tertiary)' }),
+                // S2: ONE leading glyph. The shipped cluster was a status Dot
+                // plus a Codicon (robot/eye) plus the name — two marks per card
+                // that said the same thing twice, and the codicon named the
+                // node's TYPE, which the card body already states. A gate node
+                // earns ◇ exactly when it is held; every other state reads the
+                // status glyph, in the status tone.
+                jsx('span', {
+                  'aria-hidden': true,
+                  style: { color: tone.color, fontWeight: 600, flexShrink: 0 },
+                  children: CARD_GLYPH[String(status || 'pending').toLowerCase()] || '⋯'
+                }),
                 box('min-w-0 flex-1 truncate text-xs font-medium', def.id)
               ),
               box(
                 'mt-1 flex items-center gap-1.5 text-[0.6875rem] text-(--ui-text-tertiary)',
-                jsx('span', { children: status === 'held' ? `${HELD_GLYPH} ${statusLabel(status)}` : statusLabel(status) }),
+                // The word alone: the leading cluster already carries the mark
+                // (S2), and a second ◇ on the same card is the same fact twice.
+                jsx('span', { children: statusLabel(status) }),
                 fc ? jsx('span', { children: fanSummary(fc) }) : null,
                 // The card's elapsed is the NODE clock
                 // (record ms — the child wall this node billed), a different
@@ -2808,6 +2827,14 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 0 auto; white-space: nowrap; }\n` +
   `.wf-fleet-fact > .wf-fleet-run { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; flex: 1 1 auto; }\n` +
   `.wf-fleet-pill { white-space: nowrap; flex-shrink: 0; }\n` +
+  // S1: one this-chat mark, two containers — the chip on a landing row, plain
+  // text on a rail row, both at 11px tertiary and never wrapping.
+  `.wf-fleet-chat { flex: 0 0 auto; white-space: nowrap; font-size: 11px; color: var(--ui-text-tertiary);\n` +
+  `  border: 1px solid var(--wf-chip-border); border-radius: 9999px; padding: 1px 7px; }\n` +
+  `.wf-fleet-chat-rail { display: none; flex: 0 0 auto; white-space: nowrap; font-size: 11px;\n` +
+  `  color: var(--ui-text-tertiary); }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-chat { display: none; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-chat-rail { display: inline; }\n` +
   `.wf-fleet-grid { flex: 0 0 auto; display: grid; grid-template-columns: max-content var(--wf-touch); column-gap: 14px; align-items: center; }\n` +
   `.wf-fleet-ledger { display: grid; grid-template-columns: repeat(4, minmax(72px, max-content)); gap: 0 6px; justify-items: end; }\n` +
   `.wf-fleet-ledger > span { min-width: 72px; text-align: right; white-space: nowrap; }\n` +
@@ -4816,10 +4843,12 @@ export function PaneRow({ run, thisChat, onAsk }) {
             jsx('span', { className: 'shrink-0 wf-fleet-pill text-(--ui-text-tertiary)',
               style: { fontSize: 11 }, title: `launched by @${run.origin || 'unknown'}`,
               children: `@${run.origin || 'unknown'}` }),
-            // The 'this chat' pill must never break across two lines (item 1);
-            // the SDK pill carries no class hook, so the nowrap rides a wrapper.
-            thisChat ? jsx('span', { style: { flexShrink: 0, whiteSpace: 'nowrap' },
-              children: jsx(PanelPill, { tone: 'muted', children: 'this chat' }) }) : null,
+            // S1: the this-chat mark never breaks across two lines (item 1) and
+            // never sits below the 11px floor — the host pill renders at 10px in
+            // this build, so the mark is the plugin's own chip. At the rail tier
+            // the pill is dropped for plain text (item 2's 13px row anatomy).
+            thisChat ? jsx('span', { className: 'wf-fleet-chat', children: 'this chat' }) : null,
+            thisChat ? jsx('span', { className: 'wf-fleet-chat-rail', children: '· this chat' }) : null,
             ask
           ]
         }),
@@ -4990,10 +5019,11 @@ export function WorkflowsPane() {
     coverage = ` · loaded ${loaded} of ${total}`
   else if (truncated)
     coverage = ` · first ${loaded} loaded — more unknown (page cap)`
-  // RC11 (01/03/23 fleet anatomy): the filter band is a 44px tab row — the
-  // chips carry LABELS only (counts ride the group bars, 01 chip-copy delta),
-  // the active state is the measured #171c24 pressed fill under an accent
-  // border (the superseded --ui-bg-secondary bg-fill is deleted, not layered),
+  // RC11 (01/03/23) + REVISIONS items 9/S4: the filter band is the census. The
+  // chips carry the run-derived counts, the active state is the registered
+  // --wf-selected plate under --wf-selected-border (the shipped accent-bordered
+  // #171c24 pressed fill treated selection as an accent claim, which the
+  // grammar forbids),
   // and the whole band carries the 'Search name or run ID' field the frame
   // measures at h=43/44. The query filters the census, the sections, and the
   // matching-runs line — pills and search recount exactly together (deck

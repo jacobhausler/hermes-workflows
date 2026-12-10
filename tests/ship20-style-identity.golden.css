@@ -65,6 +65,12 @@
 .wf-fleet-fact > .wf-fleet-prefix { flex: 0 0 auto; white-space: nowrap; }
 .wf-fleet-fact > .wf-fleet-run { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; flex: 1 1 auto; }
 .wf-fleet-pill { white-space: nowrap; flex-shrink: 0; }
+.wf-fleet-chat { flex: 0 0 auto; white-space: nowrap; font-size: 11px; color: var(--ui-text-tertiary);
+  border: 1px solid var(--wf-chip-border); border-radius: 9999px; padding: 1px 7px; }
+.wf-fleet-chat-rail { display: none; flex: 0 0 auto; white-space: nowrap; font-size: 11px;
+  color: var(--ui-text-tertiary); }
+[data-wf-width="narrow"] .wf-fleet-chat { display: none; }
+[data-wf-width="narrow"] .wf-fleet-chat-rail { display: inline; }
 .wf-fleet-grid { flex: 0 0 auto; display: grid; grid-template-columns: max-content var(--wf-touch); column-gap: 14px; align-items: center; }
 .wf-fleet-ledger { display: grid; grid-template-columns: repeat(4, minmax(72px, max-content)); gap: 0 6px; justify-items: end; }
 .wf-fleet-ledger > span { min-width: 72px; text-align: right; white-space: nowrap; }

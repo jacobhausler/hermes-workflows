@@ -95,6 +95,29 @@ const chipText = buttons(pane).map(b => String(b.props.children)).filter(x => /^
 assert.deepEqual(chipText, ['All 4', 'Held 1', 'Interrupted 1', 'Running 1', 'Finished 1'],
   'the chip row answers the run-derived census in section order (RC11 chip-count law)')
 assert.ok(!/\bUnowned\b|\bLive ·|\bAsks ·/.test(t), 'no second census grammar survives the strip deletion')
+// Item 9's zero tier: a bucket with no runs keeps its chip, dimmed and live.
+// (The capture fixture has no empty bucket, so the law is pinned here.)
+globalThis.__stubRuns = [
+  { ...row('h9', 'held', { session_id: 'S1' }, '2026-01-01T00:04:00Z'),
+    held_gate: { id: 'g', question: 'Ship it?', options: ['approve'] } }
+]
+const pane9 = mod.WorkflowsPane()
+const chips9 = buttons(pane9).filter(b => /^(All|Held|Interrupted|Running|Finished) \d+$/.test(String(b.props.children)))
+assert.deepEqual(chips9.map(b => String(b.props.children)),
+  ['All 1', 'Held 1', 'Interrupted 0', 'Running 0', 'Finished 0'],
+  'a zero bucket still answers its chip with a zero, not a gap in the row')
+assert.deepEqual(chips9.map(b => b.props.style.opacity), [1, 1, 0.55, 0.55, 0.55],
+  'zero-count chips ride at .55 opacity')
+assert.ok(chips9.every(b => typeof b.props.onClick === 'function'),
+  'and every one of them is still clickable (a zero filter is a filter you can select)')
+globalThis.__stubRuns = [
+  row('r1', 'running', { session_id: 'S1' }, '2026-01-01T00:05:00Z'),
+  { ...row('h1', 'held', { session_id: 'S1' }, '2026-01-01T00:04:00Z'),
+    held_gate: { id: 'review', question: 'Ship the census rework?', options: ['approve', 'defer'],
+      context: 'Two lanes are waiting on this call.' } },
+  row('d1', 'done', { session_id: 'S2' }, '2026-01-01T00:03:00Z'),
+  row('u1', 'failed', {}, '2026-01-01T00:02:00Z'),
+]
 // Item 3: the ask door is the ROW's own answer control, not a pill that
 // navigates away — a gate with context answers through the door.
 const door = buttons(pane).find(b => String(b.props.children) === 'Answer…')
