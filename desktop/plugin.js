@@ -1438,7 +1438,7 @@ export function readFailLine(subject, message, loadedAt, cached = !!loadedAt) {
   const when = loadedAt ? `last loaded ${at}` : cached ? 'showing the last good read' : 'nothing loaded yet'
   return {
     long: [`${subject} unreachable`, message ? String(message) : null, when].filter(Boolean).join(' · '),
-    short: loadedAt ? `Cached rows · ${at}` : cached ? 'Cached rows' : 'Offline'
+    short: loadedAt ? `Cached rows, ${at}` : cached ? 'Cached rows' : 'Offline'
   }
 }
 // Hook-free, so it is CALLED (not mounted): the element tree carries the
