@@ -59,6 +59,12 @@ def check(label, cond, detail=""):
     ok = ok and bool(cond)
 
 TMP = Path(tempfile.mkdtemp(prefix="wf-3acn-"))
+# est-sy342.127 (H1): this stub counts ANY invocation as a child, so the
+# `chat --help` capability probe lands as a phantom spawn (and the probe's
+# own grandchild never gets the runner-pid pin). The operator off-switch
+# keeps this file's ledger at the pre-managed contract; the probe's
+# once-per-runner law is pinned by tests/test_child_managed_sy342_127.py.
+os.environ["WORKFLOW_CHILD_MANAGED"] = "0"
 os.environ["HERMES_HOME"] = str(TMP / "home")
 os.environ["WF_RUNS_ROOT"] = str(TMP / "home" / "workflows")
 # est-3acn re-roll 2026-10-16: main's #439 bounds WORKFLOW_MAX_SEATS to the [4,128] bracket

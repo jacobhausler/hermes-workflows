@@ -38,7 +38,13 @@ with tempfile.TemporaryDirectory() as td:
               "requires": {"fix": ["pr_url"]}}
     (r / "graph.json").write_text(json.dumps({"nodes": [fix, lint, review]}))
     (r / "run.json").write_text(json.dumps({"hermes_bin": str(binary), "concurrency": 1}))
-    with patch.dict(os.environ, pin_env(dict(os.environ, HERMES_HOME=str(root)),
+    # est-sy342.127 (H1): this stub counts ANY invocation as a child, so the
+    # `chat --help` capability probe lands as a phantom spawn (and the probe's
+    # own grandchild never gets the runner-pid pin). The operator off-switch
+    # keeps this file's ledger at the pre-managed contract; the probe's
+    # once-per-runner law is pinned by tests/test_child_managed_sy342_127.py.
+    with patch.dict(os.environ, pin_env(dict(os.environ, HERMES_HOME=str(root),
+                                        WORKFLOW_CHILD_MANAGED="0"),
                                         runs, home=root), clear=True), \
          patch.object(wf, "validate_graph", return_value=None):
         verdict = wf.main("precondition")

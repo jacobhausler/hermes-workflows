@@ -53,7 +53,13 @@ def mk(run_id):
     return r
 
 def start(run_id):
+    # est-sy342.127 (H1): this stub counts ANY invocation as a child, so the
+    # `chat --help` capability probe lands as a phantom spawn (and the probe's
+    # own grandchild never gets the runner-pid pin). The operator off-switch
+    # keeps this file's ledger at the pre-managed contract; the probe's
+    # once-per-runner law is pinned by tests/test_child_managed_sy342_127.py.
     env = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
+               WORKFLOW_CHILD_MANAGED="0",
                FAKE_LOG=str(HOME / f"{run_id}.fake.log"),
                FAKE_HB_666=str(HOME / f"{run_id}.hb"),
                FAKE_GC_666=str(HOME / f"{run_id}.gc"),

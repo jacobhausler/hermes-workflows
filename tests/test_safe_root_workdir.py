@@ -65,7 +65,13 @@ def run_graph(tmp, name, graph, safe_root, terminal_cwd=UNSET):
     (run / "graph.json").write_text(json.dumps(graph))
     (run / "run.json").write_text(json.dumps({"hermes_bin": str(fake_bin), "concurrency": 4}))
     fake_log = tmp / (name + ".fake.log")
-    env = dict(os.environ, HERMES_HOME=str(home), WF_RUNS_ROOT=str(home / "workflows"), FAKE_LOG=str(fake_log))
+    # est-sy342.127 (H1): this stub counts ANY invocation as a child, so the
+    # `chat --help` capability probe lands as a phantom spawn (and the probe's
+    # own grandchild never gets the runner-pid pin). The operator off-switch
+    # keeps this file's ledger at the pre-managed contract; the probe's
+    # once-per-runner law is pinned by tests/test_child_managed_sy342_127.py.
+    env = dict(os.environ, HERMES_HOME=str(home), WF_RUNS_ROOT=str(home / "workflows"),
+               WORKFLOW_CHILD_MANAGED="0", FAKE_LOG=str(fake_log))
     env.pop("HERMES_WRITE_SAFE_ROOT", None)
     env.pop("TERMINAL_CWD", None)
     if safe_root is not UNSET:
