@@ -48,7 +48,11 @@ Legs:
      pre-fix bytes (no turn_cancel, no turn_draining) — the honest-absence law
      every other kill site rides, and the pin that this cure costs a
      kill-without-a-gateway nothing;
-  K4 (XFAIL, core) the gateway-owned worker is gone inside the kill contract.
+  K4 (XFAIL, core) the gateway-owned worker is gone inside the kill contract;
+  K6 (est-sy342.147 FU-1) the docs-truth pins: the XFAIL marker and the shipped
+     #962 text say the leg DOCUMENTS the core gap and is re-measured when core
+     changes — neither promises the leg reddens the moment core passes it,
+     because this file fakes the gateway and no core landing can flip it;
 """
 import json
 import os
@@ -361,7 +365,14 @@ def row_K4_core_worker(home):
     """XFAIL (core): the gateway-owned worker, not the row. The holder is
     double-forked into its own session, so no part of the runner's tree quiesce
     can reach it — exactly the estate probe's `agent.managed_worker` + its
-    `sleep 600`. The kill contract is the note's ~2 s."""
+    `sleep 600`. The kill contract is the note's ~2 s.
+
+    This marker DOCUMENTS THE CORE GAP; it does not track core, and it must be
+    RE-MEASURED WHEN CORE CHANGES. The leg fakes the gateway in-process —
+    FakeGateway.cancel_attempts writes only sqlite and the file imports no core
+    module — so a core landing can never flip this leg by itself (the XPASS
+    branch below only fires if the FAKE's shape drifts). Removing the marker is
+    a live-gateway re-measurement, not a green run here (est-sy342.147 FU-1)."""
     home, run, db, meta = setup(home)
     global _META
     _META = meta
@@ -412,9 +423,33 @@ def row_K4_core_worker(home):
           rec.get("error_class") == "killed", json.dumps(rec.get("error_class")))
 
 
+def row_K6_docs_truth(home):
+    """FU-1 (est-sy342.147): the shipped text may not promise that the XFAIL
+    tracks core. This file fakes the gateway (FakeGateway.cancel_attempts
+    writes only sqlite; no core module is imported), so no core landing can
+    redden or XPASS the leg by itself — the honest claims are 'documents the
+    core gap' and 're-measure when core changes'. Reads the fragment while it
+    exists and the folded CHANGELOG.md entry after the release fold deletes
+    it, so the pin never dies at the fold (the same rule #904's HOLD filed)."""
+    k4_doc = " ".join((row_K4_core_worker.__doc__ or "").split()).lower()
+    check("K6 the K4 docstring says the marker documents the core gap and is re-measured when core changes (RED at origin/main: the leg was sold as a core tracker)",
+          "documents the core gap" in k4_doc and "re-measure" in k4_doc,
+          k4_doc[:240])
+    frag = ROOT / "changelog.d" / "962.md"
+    text = frag.read_text() if frag.exists() else (ROOT / "CHANGELOG.md").read_text()
+    norm = " ".join(text.split()).lower()
+    check("K6 the shipped #962 text does not promise the leg reddens the moment core makes it pass (RED at origin/main: it does)",
+          "reddens the moment core makes it pass" not in norm,
+          norm[norm.find("xfail leg"):][:200])
+    check("K6 the shipped #962 text states the re-measure law instead",
+          "documents the core gap" in norm and "re-measure" in norm,
+          norm[norm.find("xfail leg"):][:200])
+
+
 def main():
     for fn in (row_K1_settling_dial, row_K2_unsetting_dial, row_K3_no_authority,
-               row_K5_mirror_is_not_proof, row_K4_core_worker):
+               row_K5_mirror_is_not_proof, row_K4_core_worker,
+               row_K6_docs_truth):
         home = Path(tempfile.mkdtemp(prefix="wf-sy342-139-"))
         try:
             fn(home / "seat")
