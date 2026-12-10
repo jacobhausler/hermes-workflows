@@ -151,6 +151,25 @@ check("a numeric quorum below the item count keeps the ONE existing quorum row "
       and race_rows(door._common.validate_graph_warnings(
           graph_of(fan(items=["a", "b", "c"], extra={"quorum": 2})))) == [])
 
+# (4b) FU-3 (est-sy342.166, operator ruling): a fan that authors
+# `quorum_drain_s` ALONE is a race with a bounded drain — it KEEPS the row
+# (drain is not a wait/bar opt-out), and the row names what the zero-loss
+# default omits: lanes still RUNNING are stopped when the drain window ends.
+# Probe shape lit9_drain: exactly 1 row.
+_rows = F([fan(items=[str(i) for i in range(9)], extra={"quorum_drain_s": 30})])
+check("FU-3: a quorum_drain_s-only 9-item fan keeps the race row (probe lit9_drain: 1 row)",
+      len(_rows) == 1 and _rows[0]["node"] == "HA"
+      and "implicit majority" in _rows[0]["msg"], _rows)
+check("FU-3: the row says lanes still RUNNING are stopped when the 30s drain window ends",
+      _rows and "still RUNNING are stopped when the 30s drain window ends"
+      in _rows[0]["msg"], _rows)
+_rows = F([{"id": "crew", "type": "agent",
+            "fanout": {"items_from": "collect.items", "goal": "Sweep {item}",
+                       "quorum_drain_s": 0}}])
+check("FU-3: the drain clause rides the items_from face too (0 = the immediate window)",
+      _rows and "still RUNNING are stopped when the 0s drain window ends"
+      in _rows[0]["msg"], _rows)
+
 # (5) ITEMS_FROM WARNS — the wave size is unknown at admission
 rows = F([{"id": "crew", "type": "agent",
            "fanout": {"items_from": "collect.items", "goal": "Sweep {item}"}}])

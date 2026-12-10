@@ -6713,10 +6713,20 @@ def fan_default_race_warnings(nodes):
                     "majority (n//2+1)")
         else:
             continue
+        # est-sy342.166 FU-3 (operator ruling): a fan that authors ONLY
+        # `quorum_drain_s` is a race with a bounded drain — it keeps the row,
+        # and the row names what the zero-loss default omits: at the deadline
+        # wf.py runs the full cancel (est-06xk drain-with-deadline), so lanes
+        # still RUNNING when the window ends are stopped there too.
+        ds = fo.get("quorum_drain_s")
+        drain = ""
+        if isinstance(ds, (int, float)) and not isinstance(ds, bool) and ds >= 0:
+            drain = (f"lanes still RUNNING are stopped when the {ds:g}s "
+                     f"drain window ends; ")
         rows.append({"node": n.get("id"), "field": "fanout",
                      "msg": f"fan-out: {wave}: un-started items are cancelled "
                             f"once that majority lands (stopped before launch, "
-                            f"excluded from failure math); " + _FAN_DEFAULT_RACE_OPTOUT})
+                            f"excluded from failure math); " + drain + _FAN_DEFAULT_RACE_OPTOUT})
     return rows
 
 
