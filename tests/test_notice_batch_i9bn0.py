@@ -56,6 +56,24 @@ est-sy342.96 (the #908 follow-ups) rides after it:
     is seen waiting at the offer lock (was: A waits out its own 5 s timeout), and
     12f polls for the landing instead of sleeping past it.
 
+est-sy342.117 (the #930 follow-ups) rides as legs 12j/13:
+  * 13a — the turn_end PLATFORM precedence pin (#893 FU8): a non-empty hook
+    platform outranks the runner's stamp; an empty wire platform falls back to
+    it. RED under a precedence reversal.
+  * 12j/13b — the digest settles at the NEXT seam, not at its own return (#893
+    FU3 bullet 2: core first-string-wins can discard the placement a settle
+    already paid for). A boundary re-offers and settles the pending digest;
+    a turn-end fold carries it as a wake. RED on origin/main: settle-at-first-
+    offer strands a swallowed digest with a delivered:true row.
+  * 13c — a notice for a run OUTSIDE the door's scan roots is SPOOLED under a
+    scanned root (offer writes only where the door reads), so the door digests
+    it. RED on origin/main: the entry lands beside the run dir and is invisible.
+  * 12h (rewritten) — the drain-join bound is pinned to the LIVE arithmetic
+    (wake_native.DISCOVER/ADMIT, WAKE_NATIVE_RETRY_DELAYS, the offer-seam fold,
+    and the render margin the comment claims), equality, not a floor.
+  * 14 — the CLAIM_STALE_S crash net stays strictly above one bounded fold's
+    worst-case wall (DISCOVER + ADMIT + FOLD_WAKE_TIMEOUT), read live.
+
 Run: python3 tests/test_notice_batch_i9bn0.py
 """
 import importlib.util
@@ -209,18 +227,38 @@ check("digest marker names the notices EVIDENCE, not instructions (H1)",
 check("digest does NOT imitate the OUT-OF-BAND USER MESSAGE marker", "OUT-OF-BAND" not in out)
 check("urgent line rode the digest", "node.action_required" in out and "i9bn0-fail" in out)
 check("run.done stayed in the window (its line is absent)", "i9bn0-done" not in out)
+# est-sy342.117 item 2 (#893 FU3 bullet 2): the digest must NOT settle at its own
+# return — core first-string-wins could discard this registrant's placement. The
+# offer stays claimed and re-offerable; the NEXT seam settles it.
+_c1 = [p for p in entries(sub="c") if p.name.endswith("-" + tid2 + ".json")]
+check("12j: an offered digest does NOT settle at its own return (claim held with the "
+      "offer marker, zero delivered rows) — RED on origin/main: settle at first offer",
+      len(_c1) == 1
+      and json.loads(_c1[0].read_text()).get("digest_offered") is not None
+      and not any(x.get("delivered") is True for x in wake_rows(r2)),
+      f"c={len(_c1)} rows={[(x.get('delivered')) for x in wake_rows(r2)]}")
+outU = door._notice_tool_result(result="RU", session_id=OWNER, conversation_id=OWNER)
+check("12j: the next boundary RE-OFFERS the pending digest before settling it (a "
+      "swallowed placement rides again) — RED on origin/main: the second boundary is "
+      "byte-identical (None)", isinstance(outU, str) and "node.action_required" in outU
+      and "i9bn0-fail" in outU, str(outU)[:120])
 settled2 = [x for x in wake_rows(r2) if x.get("delivered") is True]
-check("the urgent entry settled in its run dir (delivered:true, spool:digest, id set) — H5",
+check("the urgent entry settled in its run dir at its SECOND placement ride "
+      "(delivered:true, spool:digest, id set) — H5",
       len(settled2) == 1 and settled2[0].get("spool") == "digest" and bool(settled2[0].get("id")),
       json.dumps(wake_rows(r2)))
 check("the r2 settled row carries the SAME tid the spool entry held (H5 dedupe identity)",
       bool(settled2) and settled2[0]["id"] == tid2, json.dumps(settled2))
-check("the digest goes out ONCE (second boundary returns None: byte-identical result)",
+check("the digest goes out ONCE (after settling, a further boundary returns None: "
+      "byte-identical result)",
       door._notice_tool_result(result="R2", session_id=OWNER, conversation_id=OWNER) is None)
 age_entry(entries()[0], 61)
 out3 = door._notice_tool_result(result="R3", session_id=OWNER, conversation_id=OWNER)
 check("a run.done aged past the window rides the next digest",
       isinstance(out3, str) and "i9bn0-done" in out3)
+check("12j: the re-offer settles the prior digest exactly once (still one row, tid unchanged)",
+      len([x for x in wake_rows(r2) if x.get("delivered") is True]) == 1)
+door._notice_tool_result(result="R3B", session_id=OWNER, conversation_id=OWNER)   # settles r1
 
 # ---- 3. one line per run, "+N more" cap -------------------------------------
 caps = []
@@ -233,10 +271,13 @@ nlines = [ln for ln in out4.splitlines() if ln.startswith("- ")]
 check("digest renders ONE line per run, capped at 10 lines", len(nlines) == 10, str(len(nlines)))
 check("the overflow is counted as '+2 more'", "+2 more" in out4, out4.splitlines()[-1:])
 out5 = door._notice_tool_result(result="R5", session_id=OWNER, conversation_id=OWNER)
-check("the capped overflow is DELIVERED as the count, not lost: every run has its settled row",
-      out5 is None
+check("12j: the offered capped digest rides the NEXT boundary too (re-offer settles it): "
+      "the overflow is DELIVERED as the count, not lost, and every run has its settled row",
+      isinstance(out5, str) and "+2 more" in out5
       and all(any(x.get("delivered") is True and x.get("spool") == "digest"
-                  for x in wake_rows(rc)) for rc in caps))
+                  for x in wake_rows(rc)) for rc in caps), str(out5)[:120])
+check("after the settling boundary the spool goes quiet again (byte-identical result)",
+      door._notice_tool_result(result="R5B", session_id=OWNER, conversation_id=OWNER) is None)
 
 # ---- 4. post_llm_call folds leftovers into ONE wake (H4) --------------------
 r6, _g6 = mk_run("i9bn0-fold6", OWNER)
@@ -341,7 +382,8 @@ check("post-rotation notices still spool (the marker followed the session, no wa
 outB = door._notice_tool_result(result="RB", session_id=NEW, conversation_id="root-of-the-lineage")
 check("a rotated owner session matches the OLD spool key through the alias, not string equality",
       isinstance(outB, str) and rB.name in outB and "gate.held" in outB, str(outB)[:220])
-check("both rotated-generation entries settled under their own tids",
+door._notice_tool_result(result="RB-RE", session_id=NEW, conversation_id="root-of-the-lineage")
+check("both rotated-generation entries settled under their own tids (at the re-offer seam)",
       len([x for x in wake_rows(rB) if x.get("delivered") is True]) == 2,
       json.dumps(wake_rows(rB)[-3:]))
 door._notice_turn_end(session_id=NEW, platform="local")
@@ -643,7 +685,11 @@ check("grouped digest line (notices=2 for one run) carries the newest TERMINAL "
       "origin/main: the grouped line drops every per-notice field)",
       isinstance(_outD, str) and "notices=2" in _outD and "latest=" in _outD
       and "dead_end" in _outD, str(_outD)[:300])
-check("both grouped entries settled under their own tids",
+_outD2 = door._notice_tool_result(result="M3D2", session_id=OWNER, conversation_id=OWNER)
+check("12j: the grouped digest re-rides the next boundary with the SAME shape (one "
+      "grouped line, notices=2, latest pointer intact)",
+      isinstance(_outD2, str) and "notices=2" in _outD2 and "latest=" in _outD2, str(_outD2)[:200])
+check("both grouped entries settled under their own tids (at the re-offer seam)",
       len([x for x in wake_rows(rM3) if x.get("delivered") is True]) == 2,
       json.dumps(wake_rows(rM3))[-260:])
 door._notice_turn_end(session_id=OWNER, platform="local")
@@ -882,6 +928,36 @@ check("13a FU8: an EMPTY hook platform falls back to the runner's stamp — the 
               if x.get("delivered") is True and x.get("spool") == "fold") == 1
       and entries() == [],
       f"posts={len(spool_wake.calls) - _p0} rows={json.dumps(wake_rows(rP8))[-200:]}")
+
+# 13b. est-sy342.117 item 2 (#893 FU3 bullet 2) — THE SWALLOWED DIGEST. Core
+# first-string-wins (tools/calls.py `_apply_transform_tool_result_hook`: every
+# registrant runs, `next(r for r in hook_results if isinstance(r, str))` places):
+# a registrant ordered ahead can discard our placement while the settle row
+# already claimed delivered. The cure: the digest settles at the NEXT seam, not
+# at its own return, and every next-seam channel either re-places it (second
+# boundary, context fold) or is a POST the vote cannot reach (turn-end fold).
+door._notice_turn_start(session_id=OWNER)
+rS8 = mk_run("i9bn0-swallowed", OWNER)[0]
+check("13b setup: notice spools", notify_quiet(rS8, "run.failed", key="sw") == "spooled")
+_o1 = door._notice_tool_result(result="S1", session_id=OWNER, conversation_id=OWNER)
+check("13b: boundary-1 offers the digest and NOTHING settles (a competitor ordered "
+      "ahead may discard this placement before the owner ever sees it)",
+      isinstance(_o1, str) and rS8.name in _o1
+      and not any(x.get("delivered") is True for x in wake_rows(rS8)),
+      json.dumps(wake_rows(rS8))[-160:])
+_p0 = len(spool_wake.calls)
+door._notice_turn_end(session_id=OWNER, platform="local")
+check("13b: the turn-end fold WAKE re-presents the swallowed digest (a POST placement "
+      "cannot outvote) and settles it once — RED on origin/main: the entry settled at "
+      "boundary-1, so the fold is empty and the notice is gone unheard",
+      len(spool_wake.calls) == _p0 + 1 and rS8.name in spool_wake.calls[-1]["text"]
+      and sum(1 for x in wake_rows(rS8) if x.get("delivered") is True) == 1
+      and any(x.get("delivered") is True and x.get("spool") == "fold" for x in wake_rows(rS8))
+      and entries() == [] and entries(sub="c") == [],
+      f"posts={len(spool_wake.calls) - _p0} rows={json.dumps(wake_rows(rS8))[-200:]}")
+check("13b: a further boundary is byte-identical (one settle row, no re-presentation)",
+      door._notice_tool_result(result="S2", session_id=OWNER, conversation_id=OWNER) is None
+      and sum(1 for x in wake_rows(rS8) if x.get("delivered") is True) == 1)
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
