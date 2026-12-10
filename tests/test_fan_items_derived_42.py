@@ -11,20 +11,23 @@ Engine-driven with the fake hermes child; no LLM.
 Run: env -u WF_RUNS_ROOT -u HERMES_HOME python3 tests/test_fan_items_derived_42.py
 """
 import importlib.util
-import json, os, shutil, subprocess, sys
+import json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 BUILD = Path(os.environ.get("WF_TEST_BUILD") or Path(__file__).parent)
 sys.path.insert(0, str(BUILD.parent))
 import wfcommon
 
-HOME = BUILD / "home42"
+# est-sy342.123 F4: every artifact this test WRITES lives in its own temp
+# scratch, never inside the tree (the run dirs, the fake logs and the
+# HERMES_HOME all sat under tests/ on the tree-writing shape).
+HOME = Path(tempfile.mkdtemp(prefix="wf-fan42-"))
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")   # est-2ek.1.762 pin
 RUNS = HOME / "workflows"
-PLOG = BUILD / "fake42-prompts.log"
+PLOG = HOME / "fake42-prompts.log"
 env = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
-           FAKE_LOG=str(BUILD / "fake42.log"), FAKE_PROMPT_LOG=str(PLOG))
+           FAKE_LOG=str(HOME / "fake42.log"), FAKE_PROMPT_LOG=str(PLOG))
 FAKE = str(BUILD / "fake")
 
 fails = 0
