@@ -683,7 +683,11 @@ with TemporaryDirectory(prefix="vd129n2-") as td3:
     check("N2 (F4): the adopted partial carries the class AND the settlement DIAL — "
           "the LIVE row under this attempt's title is cancelled ONCE and reads "
           "terminal (RED if _stamp_disconnect_settlement is lifted off the harvest "
-          "face; the old already-terminal seed could not see that mutation)",
+          "face; NOT because the old already-terminal seed could not see that "
+          "mutation — it could, gateway_settlement is the stamp's own field — but "
+          "because that seed could never see a dial that doesn't go out: its "
+          "already_terminal read came from the seed itself, zero dial cost. This "
+          "leg seeds a LIVE row, so the cancel must really fire)",
           rec3.get("error_class") == "viewer_disconnect"
           and gs3.get("session_id") == N2_SID and gs3.get("settled") is True
           and gs3.get("phase") == "settled_after_dial"
