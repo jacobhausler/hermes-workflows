@@ -229,6 +229,35 @@ out = door.act_run({"graph": graph_of(fan(items=[str(i) for i in range(9)],
 check("dry_run: a quorum_mode:\"all\" preview carries NO race row",
       out.get("ok") is True and race_rows(out.get("run_warnings")) == [], out)
 
+# (9b) FU-4 (est-sy342.166): amend and shelf save compose the advisory the
+# same way validate and run do. The amend dry_run preview and the applied
+# echo carry `amend_warnings` (one row per implicit-race fan in the
+# REPLACEMENT graph); a shelved racing wave carries a `save_warnings` row;
+# an authored-policy replacement grows no key (#475 no-empty-key law).
+door._respawn_runner = lambda r: None   # applied-amend handoff: stub the dead-runner respawn
+_r = door.act_run({"graph": graph_of({"id": "solo", "type": "agent", "goal": "do it"})})
+check("FU-4 setup: a plain launch gives a run to amend", "run_id" in _r, _r)
+am = door.act_amend({"run_id": _r["run_id"], "dry_run": True,
+                     "graph": graph_of(fan(items=[str(i) for i in range(9)]))})
+check("FU-4: amend dry_run previews the replacement graph's implicit race (one HA row)",
+      am.get("ok") is True and len(race_rows(am.get("amend_warnings"))) == 1
+      and race_rows(am["amend_warnings"])[0]["node"] == "HA", am)
+am = door.act_amend({"run_id": _r["run_id"],
+                     "graph": graph_of(fan(items=[str(i) for i in range(9)]))})
+check("FU-4: the APPLIED amend echo carries the same row",
+      am.get("ok") is True and len(race_rows(am.get("amend_warnings"))) == 1
+      and race_rows(am["amend_warnings"])[0]["node"] == "HA", am)
+am = door.act_amend({"run_id": _r["run_id"], "dry_run": True,
+                     "graph": graph_of(fan(items=[str(i) for i in range(9)],
+                                          extra={"quorum_mode": "all"}))})
+check("FU-4: an authored-policy replacement grows no amend_warnings key (no-empty-key law)",
+      am.get("ok") is True and "amend_warnings" not in am, am)
+res = json.loads(door.handle({"action": "save", "name": "orcj9604-sweep",
+                              "graph": graph_of(fan(items=[str(i) for i in range(9)]))}))
+check("FU-4: shelf save composes one HA row onto save_warnings",
+      "saved" in res and len(race_rows(res.get("save_warnings"))) == 1
+      and race_rows(res["save_warnings"])[0]["node"] == "HA", res)
+
 # (10) the CLI carries it and exits 0 — advisory, never a failed validate
 with tempfile.TemporaryDirectory() as td:
     gp = Path(td) / "sweep.json"

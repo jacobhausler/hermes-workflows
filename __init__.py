@@ -2897,6 +2897,12 @@ def act_save(args):
     # a shelved graph whose gate can hold past an after-consumer's wall names
     # both numbers at SAVE time, before the trap is ever launched.
     _warn.extend(_common.wall_invariant_warnings(graph))
+    # est-orcj9.604 FU-4 (est-sy342.166): the implicit-fan-race advisory rides
+    # this SAME non-fatal save channel — a shelved wave that authors no quorum
+    # policy races at the implicit majority, and the author learns the tail can
+    # drop at SAVE time, not only at launch. Node-level truth is the EXPANDED
+    # graph (a fan inside an include is a fan the shelf will launch).
+    _warn.extend(_common.fan_default_race_warnings(_expanded))
     # est-kg3y s12: only an ENVELOPE entry declares a contract (meta is where
     # params live), so only it can disagree with its refs. A bare entry's
     # contract is wholly derived from refs — a bound bare save stays warning-free
@@ -6665,6 +6671,12 @@ def act_amend(args):
     # node_rec), computed on the RESOLVED defs (what lands in graph.json), read-only.
     # dry_run returns here WITHOUT touching graph.json, amends.jsonl, or the runner.
     preview = amend_preview(r, new["nodes"], new.get("defaults"))
+    # est-orcj9.604 FU-4 (est-sy342.166): the implicit-fan-race advisory rides
+    # the amend submit exactly as it rides validate and run — an amendment that
+    # ADDS a no-policy racing fan names the dropped tail on the dry_run preview
+    # AND on the applied echo (key `amend_warnings`, set only when non-empty —
+    # the #475 no-empty-key law every other warnings site keeps).
+    _race_rows = _common.fan_default_race_warnings(new)
     # est-sy342.38 (PR #809 followup): the reset class is CERTAINED by the
     # runner state the preview observed — no "may", no silent survival.
     # will_reset_running names only real resets (moved def / dead spawn record
@@ -6714,6 +6726,8 @@ def act_amend(args):
                **preview,
                "hint": "nothing written — re-run without dry_run to apply"
                        + _rz_note + _liveness_hint_suffix(_liveness_notes)}
+        if _race_rows:
+            out["amend_warnings"] = _race_rows
         if _full:
             out["graph_diff"] = _graph_unified_diff(old, new)
         return out
@@ -6918,6 +6932,7 @@ def act_amend(args):
             # [{node, lane, dirty, bank_patch, bank_cmd}], the boot refusal's shape.
             **({"lane_wreckage": _lane_wreckage} if _lane_wreckage else {}),
             **({"knobs_frozen": _knobs_frozen} if _knobs_frozen else {}),
+            **({"amend_warnings": _race_rows} if _race_rows else {}),
             **preview}
 
 def act_stop(args):
