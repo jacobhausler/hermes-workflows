@@ -1414,12 +1414,19 @@ def leg_xiii():
 # ============================================================================
 # (xiv) est-sy342.125 FU3 — the spawn-seam settle is behavioural, not a
 # source-text grep. The real `run_child` spawns a stub hermes over a
-# FakeGateway whose state.db carries the ledger-vouched prior attempt row;
-# the STUB reads that row's ended_at at its own start and writes the answer
-# to a marker. ended=1 at child start can only be true if the settle ran
-# BEFORE Popen — the ordering claim, observed. Reversal M7 (drop the settle
-# call / land it after Popen) reddens this leg while every direct-call leg
-# stays green — which is precisely what the source-text pin could not see.
+# FakeGateway whose state.db carries the ledger-vouched prior attempt row.
+# TWO observations pin the call site, because the child's own marker cannot
+# order the settle against Popen: the parent's settle beats the stub's
+# interpreter start every time (measured — AFTERPOPEN, the call moved to just
+# after Popen/register inside `_procs_lock`, left the marker leg green 5/5).
+# (1) ORDER: a spy wraps `wf.subprocess.Popen`, reads the prior row's
+# `ended_at` at CALL ENTRY (no process exists yet, so there is no race), and
+# delegates to the real Popen. AFTERPOPEN reddens exactly this check — the
+# ordering claim, observed synchronously. (2) OUTCOME AT THE SEAM: the STUB
+# reads the same ended_at at its own start and writes the marker, and the pass
+# records its session.settle event. Reversal M7DEL (drop the call) reddens all
+# three while every direct-call leg stays green — precisely what the
+# source-text pin could not see. The wiring text-pin is kept as the belt.
 # ============================================================================
 def leg_xiv():
     global GW
@@ -1459,16 +1466,42 @@ def leg_xiv():
         os.environ["XIV_DB"] = str(gw.db)
         os.environ["XIV_TITLE"] = "wf:fu3:work#a0"
         os.environ["XIV_MARKER"] = str(h / "marker.txt")
+        popen_entry = []
+        _real_popen = subprocess.Popen
+
+        def _spy_popen(*args, **kwargs):
+            # The ordering observation at the seam itself: at call entry the
+            # child process does not exist, so what the prior row holds HERE
+            # is a synchronous answer to "did the settle run BEFORE Popen".
+            cmd = args[0] if args else kwargs.get("args")
+            if isinstance(cmd, (list, tuple)) and cmd and str(cmd[0]) == str(stub):
+                con = sqlite3.connect(str(gw.db))
+                try:
+                    r = con.execute("select ended_at from sessions where title=?",
+                                    ("wf:fu3:work#a0",)).fetchone()
+                finally:
+                    con.close()
+                popen_entry.append(r[0] if r else None)
+            return _real_popen(*args, **kwargs)
         try:
             with _env({"HERMES_HOME": str(h)}), \
                     patch.object(wf, "_native_wake", return_value=None), \
-                    patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+                    patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0), \
+                    patch.object(wf.subprocess, "Popen", _spy_popen):
                 wf.run_child(meta, node, {"work": node}, "fu3 lifecycle", "",
                              None, attempt=1, skey="wf:fu3:work")
             marker = (h / "marker.txt").read_text() if (h / "marker.txt").exists() else ""
         finally:
             for k in ("XIV_DB", "XIV_TITLE", "XIV_MARKER"):
                 os.environ.pop(k, None)
+        check("(xiv) FU3: the settle ran BEFORE Popen, observed AT the Popen seam — the "
+              "spy read the prior attempt's row at call entry, before the process "
+              "existed, and it was already ended (ended_at set). Reversal AFTERPOPEN "
+              "(the call moved to just after Popen/register inside _procs_lock) reddens "
+              "THIS check deterministically, even on the run where the child's own "
+              "marker still reads '1'",
+              bool(popen_entry) and all(e is not None for e in popen_entry),
+              f"popen_entry={popen_entry}")
         check("(xiv) FU3: the superseded settle runs at the run_child spawn seam BEFORE "
               "Popen — the child itself observed the prior attempt's row already ended "
               "(marker '1'); on a settle that does not run (or lands after Popen) the "
