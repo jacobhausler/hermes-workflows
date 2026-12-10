@@ -24,13 +24,15 @@ ledger reads topology + states only).
 
 Run: python3 tests/test_skip_ledger_examples_sy342_123.py  (exit code is the verdict)
 """
-import json, os, shutil, subprocess, sys, tempfile
+import ast, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE.parent
 sys.path.insert(0, str(PLUGIN))
 import wfcommon  # noqa: E402
+
+_SIBLING = HERE / "test_skip_ledger_examples_heavy_sy342_123.py"
 
 HOME = Path(tempfile.mkdtemp(prefix="wf-sy342-123-lite-"))
 RUNS = HOME / "workflows"
@@ -202,6 +204,32 @@ check("FU2 coverage: every declared arm of every shipped example appeared as a P
 check("FU2 discovery: every driven file carries ledger declarations, and every declared "
       f"arm of OUR six files is mutated by this or its sibling file.",
       _ours <= set(_EX), str(sorted(_ours - set(_EX))))
+
+# ---- est-sy342.131 FU-4: the sibling's drives, read by AST (importing it would
+# RUN it), so coverage is pinned against BOTH halves at once. The leg above
+# scopes `expected` to this file's own drives, so an example that gained ledger
+# declarations without any drive grew `_EX` silently and every leg stayed green.
+_DRIVEN_KEYS = "DRIVES"
+
+
+def _driven_by(path):
+    try:
+        body = ast.parse(path.read_text()).body
+    except (OSError, ValueError):
+        return set()
+    for node in body:
+        if isinstance(node, ast.Assign) and any(
+                getattr(t, "id", None) == _DRIVEN_KEYS for t in node.targets):
+            return {row[0] for row in ast.literal_eval(node.value)}
+    return set()
+
+
+_UNION = _ours | _driven_by(_SIBLING)
+check("FU-4 coverage: set(_EX) EQUALS the union of the light and heavy driven sets — an "
+      "example that gains ledger declarations cannot join the declared set undriven, and no "
+      "drive may name a file that carries no declarations",
+      set(_EX) == _UNION,
+      f"undriven={sorted(set(_EX) - _UNION)} undeclared={sorted(_UNION - set(_EX))}")
 
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
 sys.exit(1 if FAILS else 0)
