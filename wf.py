@@ -7168,7 +7168,8 @@ _RESUME_STRIPPED_FLAGS = ("--max-turns", "--run-budget", "--reasoning",
 
 def _titled_session_row_read(title, home=None):
     """(exists, transient_failure): the tri-state row-existence evidence of
-    `_titled_session_row_exists` PLUS the reason a None happened, read from
+    the resume-face strip (bd_2026-11-13-aryh) PLUS the reason a None
+    happened, read from
     THIS read's own exception. `transient_failure` is True only when the
     raise is real lock contention (`_sqlite_error_is_final` law — the same
     classifier every state.db ladder uses); every deterministic shape
@@ -7177,7 +7178,14 @@ def _titled_session_row_read(title, home=None):
     SECOND connect running the proxy query `select 1 from sessions limit 0`
     — blind to the shape its own read hits: a `sessions` table without a
     `title` column passes the proxy and paid the 0.2 s re-probe for a
-    deterministic `no such column`. One read, no second connect."""
+    deterministic `no such column`. One read, no second connect.
+    est-sy342.140 FU-3: the one-call wrapper `_titled_session_row_exists`
+    is deleted (zero production callers; the fold itself is the interpreter).
+    A zero-message row COUNTS: the titled-create convoy lands server-side
+    after the client gave up (core branch fix/titled-create-convoy-retry
+    field data), and that is exactly the row the next spawn re-enters — the
+    DECISION is the fold's, not this probe's (est-orcj9.596). The WHY behind
+    a None (final vs lock) is this tuple's second half."""
     if not title:
         return None, False
     import sqlite3
@@ -7197,22 +7205,6 @@ def _titled_session_row_read(title, home=None):
         return None, not _sqlite_error_is_final(e)
     except Exception:
         return None, False
-
-
-def _titled_session_row_exists(title, home=None):
-    """Row-existence evidence for the resume-face strip (bd_2026-11-13-aryh):
-    True when the exact `--continue <title>` key already has a sessions row,
-    False when it has none, None when the evidence is unavailable (missing db,
-    unreadable db, query failure). A zero-message row COUNTS: the titled-create
-    convoy lands server-side after the client gave up (core branch
-    fix/titled-create-convoy-retry field data), and that is exactly the row the
-    next spawn re-enters. Three-state on purpose: the DECISION is the fold's, not
-    this probe's — _resume_face_strip_evidence reads every candidate home and
-    interprets (est-orcj9.596): a missing db is definitive no-row, a present-but-
-    unreadable one is unknown, and the caller fails CLOSED on unknown only where
-    its run's spawn-ledger proves a prior dispatch of the skey. The WHY behind a
-    None (final vs lock) rides `_titled_session_row_read`."""
-    return _titled_session_row_read(title, home)[0]
 
 
 # est-orcj9.596: one bounded re-read of a present-but-unreadable db. The filed
