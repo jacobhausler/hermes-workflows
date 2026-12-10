@@ -12663,7 +12663,20 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # when the adopted capture prints one, the decline falls through too
         # and the identical capture lands the identical class on both faces.
         _asi = _schema_failed_answer(out, harvest_schema)
-        if not _death_print and (not _dead or _asi):
+        # est-sy342.163 item 2 (the #972 MERGE follow-up's face split): the
+        # decline may not outrank a TYPED turn-budget verdict. run_child's
+        # rc!=0 path puts its `tclass == "cap_exhausted"` rung BEFORE every
+        # harvest/decline rung, so a declined (or coerced) answer under a
+        # cap_exhausted turn report commits cap_exhausted there; on this face
+        # the decline rung sat above the budget rung and answered the
+        # answer-quality class first (reviewer probes X1/X6; X7 is the same
+        # split on the `schema` bucket). The loop's own reason names the death
+        # and an unharvestable answer is expected collateral of a capped turn,
+        # so under tclass == "cap_exhausted" the decline falls through to the
+        # budget rung below — the two faces meet on the verdict the core
+        # itself typed. Untyped reports (tclass None) keep the decline rung
+        # exactly as U2 pinned it.
+        if not _death_print and (not _dead or _asi) and tclass != "cap_exhausted":
             return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
                     "error_class": "answer_schema_invalid" if _asi else "schema",
                     "output": parsed, "raw": (out or "")[-2000:],
