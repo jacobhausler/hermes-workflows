@@ -259,10 +259,14 @@ jobs:
           python3 scripts/suite.py . ci-out --merge $dirs
 
       - name: Demand the plugin-contract leg
-        # A lanes-skipped pass has no plugin-contract result to demand; on every
-        # other pass the demand runs even when a lane is red (always()), so the
-        # fan-in names a failed plugin-contract leg instead of skipping it.
-        if: always() && needs.preflight.outputs.skip_lanes != 'true'
+        # A lanes-skipped pass has no plugin-contract result to demand, and a
+        # FAILED preflight has none either — there the Demand-the-preflight-leg
+        # step above owns the story, and this step must not add the misleading
+        # second line 'plugin-contract leg did not pass (result=skipped)'
+        # (est-mwm7b.17 item 2). On every pass that ran the fan-out the demand
+        # fires even when a lane is red (always()), so the fan-in names the
+        # failed leg by name.
+        if: always() && needs.preflight.result == 'success' && needs.preflight.outputs.skip_lanes != 'true'
         run: |
           test "${{ needs.plugin-contract.result }}" = "success" || {
             echo "plugin-contract leg did not pass (result=${{ needs.plugin-contract.result }})";
@@ -285,7 +289,11 @@ jobs:
           API="$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}"
           # The helper pages the list itself until a page comes back empty: one
           # page is the forge's page size, not the size of the store.
-          python3 .forgejo/scripts/ledger_sweep.py --api "$API" --name "$LEDGERS" --token "$FJ" \
+          # The token is this step's env (its own $FJ), never argv: argv rides
+          # the helper's own procfs cmdline, readable by every same-uid process
+          # while it runs (est-mwm7b.13 MERGE-2). Which secret is here stays an
+          # owner call (est-mwm7b.14); only the channel changed.
+          python3 .forgejo/scripts/ledger_sweep.py --api "$API" --name "$LEDGERS" \
             | while read -r v; do
                 curl -s -o /dev/null -w "drop $v: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" "$API/generic/$LEDGERS/$v"
               done
