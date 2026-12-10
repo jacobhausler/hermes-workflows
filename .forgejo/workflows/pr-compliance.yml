@@ -1,0 +1,56 @@
+name: pr-compliance
+# The forge port of .github/workflows/pr-compliance.yml (est-mwm7b.16). Since
+# 2026-12-10 the Forgejo repo is trunk and GitHub is a push mirror with Actions
+# disabled, so the GitHub file runs nowhere and the gate — owner directive
+# 2026-10-09: agents must NOT be able to avoid compliance — needed a home here.
+# The rules and their regexes are that file's, copied into
+# .forgejo/scripts/pr_compliance.py; tests/test_pr_compliance_forge_mwm7b16.py
+# compares the two so the pair cannot drift apart silently.
+#
+# What the decision needs, and why it is not a git diff: forge CI checks out ONE
+# exact sha at depth 1 (host mode, no hosted actions), so a tree read answers
+# "has main ever had a PNG". The changed-file list therefore comes from the
+# forge API — GET /repos/{owner}/{repo}/pulls/{n}/files, paged — read with this
+# job's own token (FORGE_TOKEN below, the same expression ci.yml's preflight
+# uses for its PR-tag audit). No secret is named here.
+#
+# Fails closed: an API or network error is a red check, never a skipped one.
+# The exemption branch runs before the network, so a PR that carries the
+# two-claim token passes on the body alone.
+#
+# Enforcement level matches what GitHub had: a visible check, deliberately NOT
+# added to the branch-protection required list — that is a separate operator
+# call (est-mwm7b.16 acceptance, last line).
+on:
+  pull_request:
+    # `edited` and `ready_for_review` matter: the body is half of the decision,
+    # and a draft->ready or a body rewrite must re-decide on the same head.
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+jobs:
+  diagram-check:
+    name: diagram-check
+    runs-on: hwci
+    timeout-minutes: 5
+    env:
+      BODY: ${{ github.event.pull_request.body }}
+    steps:
+      - name: Checkout (exact sha, no actions)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraHeader="Authorization: Basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: diagram or two-claim exemption (standard C1/C2, prose section C8)
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+        run: |
+          python3 .forgejo/scripts/pr_compliance.py --api "$GITHUB_SERVER_URL/api/v1" \
+            --repo "$GITHUB_REPOSITORY" --pr "${{ github.event.pull_request.number }}"
