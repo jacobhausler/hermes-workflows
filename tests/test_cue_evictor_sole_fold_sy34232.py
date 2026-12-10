@@ -20,12 +20,18 @@ claims. The detector is exercised on FIXTURE sources too — a guard that only
 ever sees the one tree it was written against has never been tested.
 
 Detector scope (AST): an evictor that reaches the dict through an ALIAS
-(`d = _CUE_FETCHERS; d.pop(k)`) is invisible here, same as everywhere a grep
-would reach. Every other removal spelling the review could write down is
-caught, and the fixtures below are the proof.
+(`d = _CUE_FETCHERS; d.pop(k)`) is INVISIBLE NO LONGER — est-sy342.153 FU-4
+cured that: alias bindings are collected per module and method/subscript
+removals through them count, while rebinding an alias (`d = {}`) is a binding
+change, not an eviction (the dict survives under its real name). Every other
+removal spelling the review could write down is caught, and the fixtures
+below are the proof. The production surface is the git-tracked file list
+when git is reachable (FU-4: a stray untracked copy of wf.py used to redden
+the namer leg locally), with the rglob walk as fallback on archive trees.
 """
 import ast
 import pathlib
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -63,16 +69,34 @@ def _is_funnel_type(node):
     return isinstance(node, ast.Name) and node.id in _FUNNEL_TYPES
 
 
+def _alias_names(root):
+    """Names bound to the dict itself (`d = _CUE_FETCHERS`) — removals through
+    them are the same act (est-sy342.153 FU-4)."""
+    out = set()
+    for n in ast.walk(root):
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and (
+                (isinstance(n.value, ast.Name) and n.value.id == DICT)
+                # the cross-module form: `d = wf._CUE_FETCHERS`
+                or (isinstance(n.value, ast.Attribute) and n.value.attr == DICT)):
+            tgts = n.targets if isinstance(n, ast.Assign) else [n.target]
+            out.update(t.id for t in tgts if isinstance(t, ast.Name) and t.id != DICT)
+    return out
+
+
 def evictors(root=None):
     """Every key-removing touch of _CUE_FETCHERS in the tree rooted at `root`
     (default: the whole module set this file scans). Recognised shapes:
       `del _CUE_FETCHERS[...]` / `del _CUE_FETCHERS`            -> "del"
       `_CUE_FETCHERS.pop/popitem/clear/__delitem__(…)`          -> "<m>()"
       `dict.pop(_CUE_FETCHERS, …)` and friends                  -> "<m>()"
+      `d = _CUE_FETCHERS` then `d.pop(…)` / `del d[…]`          -> "<m>(…) via alias" /
+                                                                    "del via alias"
       `_CUE_FETCHERS = …` (a rebinding drops every key)          -> "rebind"
-    Returns (kind, lineno, enclosing_function_or_None)."""
+    A REBIND of an alias (`d = {}`) is not an eviction: the dict survives under
+    its real name. Returns (kind, lineno, enclosing_function_or_None)."""
     found = []
     roots = [tree] if root is None else list(root)
+    aliases = set()
 
     def visit(node, fn):
         for child in ast.iter_child_nodes(node):
@@ -81,14 +105,22 @@ def evictors(root=None):
                 for t in child.targets:
                     if _is_dict_name(t) or (isinstance(t, ast.Subscript) and _is_dict_name(t.value)):
                         kind = "del"
+                    elif isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name) \
+                            and t.value.id in aliases:
+                        kind = "del via alias"
             elif isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute) \
                     and child.func.attr in EVICT_METHODS and (
                         _is_dict_name(child.func.value)
+                        # an alias reached the dict: the same act, quieter name
+                        or (isinstance(child.func.value, ast.Name)
+                            and child.func.value.id in aliases)
                         # the functional spelling: the dict is the FIRST argument
                         # and the callee is the type, not an instance
                         or (_is_funnel_type(child.func.value) and child.args
                             and _is_dict_name(child.args[0]))):
                 kind = child.func.attr + "()"
+                if isinstance(child.func.value, ast.Name) and child.func.value.id in aliases:
+                    kind += " via alias"
             elif isinstance(child, (ast.Assign, ast.AnnAssign)):
                 tgts = child.targets if isinstance(child, ast.Assign) else [child.target]
                 if any(_is_dict_name(t) for t in tgts):
@@ -99,6 +131,7 @@ def evictors(root=None):
                 child, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn)
 
     for r in roots:
+        aliases = _alias_names(r)
         visit(r, None)
     return found
 
@@ -186,7 +219,33 @@ def scan(root):
 def production_sources():
     """Every shipped .py outside tests/ — the modules the guard must read. The
     #949 review's item 1: the scan used to be wf.py alone, so an evictor added
-    in another module was invisible to a guard whose whole claim is uniqueness."""
+    in another module was invisible to a guard whose whole claim is uniqueness.
+    The #966 review's carried FU-4: the walk used to be `ROOT.rglob("*.py")`,
+    which a STRAY untracked copy of wf.py (an unpacked tree, a scratch `build/`)
+    fed with a file that never ships — the namer leg reddened locally and CI
+    stayed green. The tracked manifest is the shipped surface, so `git
+    ls-files` is the census when git answers; the rglob walk stays as the
+    fallback for archive trees (no `.git`, e.g. the shelf file's
+    archive-copy re-derivation trick), where the tree itself is the whole
+    truth and no stray is expected."""
+    try:
+        listing = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"],
+                                 capture_output=True, timeout=10)
+    except OSError:
+        listing = None
+    if listing is not None and listing.returncode == 0:
+        out = []
+        for raw in listing.stdout.split(b"\0"):
+            rel = raw.decode("utf-8", "replace")
+            if not rel.endswith(".py"):
+                continue
+            parts = pathlib.PurePosixPath(rel).parts
+            if parts[0] == "tests" or any(p.startswith(".") for p in parts):
+                continue
+            if not (ROOT / rel).is_file():        # tracked but locally deleted
+                continue
+            out.append(rel)
+        return sorted(out)
     out = []
     for p in sorted(ROOT.rglob("*.py")):
         rel = p.relative_to(ROOT)
@@ -232,12 +291,18 @@ check("wf.py is the ONLY production module that names _CUE_FETCHERS at all",
       _namers == ["wf.py"],
       f"namers: {_namers} — an evictor written in another module would join the fold's "
       "dict from outside the fold's lock (" + CURE + ")")
-_multi = [rel for rel in _namers if rel != "wf.py"]
-if _multi:
-    check("…and no such second module evicts today", False, f"evictors in {_multi}")
-else:
-    check("…and no such second module evicts today",
-          not any(scan(ast.parse((ROOT / rel).read_text()))[2] for rel in _multi))
+# est-sy342.153 FU-4: this used to be an if/else on `_multi` — whenever the namer
+# leg above was green `_multi` was empty, `any([])` was False, and the check passed
+# VACUOUSLY. It now runs the real evictor walk over every production module, so it
+# can go red on its own claim (an evictor the substring namer somehow missed) and
+# stays green for a reason.
+_ev_out = [(rel, kind, ln) for rel in _prod
+           for kind, ln, _fn in scan(ast.parse((ROOT / rel).read_text(
+               encoding="utf-8", errors="replace")))[2]]
+check("…and no such second module evicts today: the evictor WALK (not the "
+      "substring namer) runs over every production module and finds nothing "
+      "outside the fold", not _ev_out,
+      f"out-of-fold evictors: {_ev_out} — " + CURE)
 
 # ---- the detector's own teeth: fixtures the OLD detector walked past ----
 _FOLD_OK = '''
@@ -315,6 +380,35 @@ _, _, _, _ok_fold = scan(_fx(_NESTED_OK))
 check("fixture control: the well-formed fold passes the conjoined leg",
       conjoined(_ok_fold) is True,
       "the tightened leg rejected the shape the real fold has — the pin is broken, not the fold")
+
+_ALIAS_POP = '''
+def _alias_probe(k):
+    d = _CUE_FETCHERS
+    d.pop(k, None)
+'''
+_ALIAS_DEL = '''
+def _alias_del_probe(k):
+    d = _CUE_FETCHERS
+    del d[k]
+'''
+_ALIAS_REBIND = '''
+def _alias_rebind_probe():
+    d = _CUE_FETCHERS
+    d = {}
+'''
+_, _, _al_out, _ = scan(_fx(_ALIAS_POP))
+check("fixture: an evictor through an ALIAS (`d = _CUE_FETCHERS; d.pop(k)`) counts "
+      "(est-sy342.153 FU-4 — the spelling the walk used to look past)",
+      any(k == "pop() via alias" for k, _, _ in _al_out),
+      f"outside={_al_out} — an alias eviction would rot the sole-evictor claim in silence")
+_, _, _ald_out, _ = scan(_fx(_ALIAS_DEL))
+check("fixture: `del d[k]` through an alias counts as an evictor too",
+      any(k == "del via alias" for k, _, _ in _ald_out),
+      f"outside={_ald_out}")
+_, _, _arb_out, _ = scan(_fx(_ALIAS_REBIND))
+check("fixture control: REBINDING an alias (`d = {}`) is a binding change, not an "
+      "eviction — the dict survives under its real name",
+      not _arb_out, f"outside={_arb_out} — over-counting here would red the fold's own leg")
 
 print(f"{checks} checks, {len(fails)} failures")
 sys.exit(1 if fails else 0)
