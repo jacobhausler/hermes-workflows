@@ -142,10 +142,25 @@ const activeTabOf = tree => {
   assert.ok(t.includes('"ok": true') || t.includes('"ok":true'), 'Output tab shows the pretty output')
   assert.ok(t.includes('abc123'), 'efp reads verbatim')
   assert.ok(t.includes('wf:r1:a:0:efp'), 'skey is copy-only text')
-  // RC11: the steer triple renders as a LEDGER (Stage | Exact | Evidence);
-  // the counts and their stage order are the invariant, not the prose line.
-  assert.ok(/queued 2/.test(t) && /baked 2/.test(t) && /consumed 1/.test(t), 'steer ledger renders the full triple')
-  assert.ok(t.indexOf('queued 2') < t.indexOf('baked 2') && t.indexOf('baked 2') < t.indexOf('consumed 1'), 'steer ledger keeps stage order')
+  // RC11 (item 22): the steer triple renders as a LEDGER — .wf-steer rows of
+  // three aligned cells (stage | exact count | evidence), a header row, and the
+  // counts OUTSIDE the stage word. The invariant is still the triple and its
+  // stage order; the shape that carries it is the sheet's grid class, because
+  // the host purges arbitrary-value Tailwind classes (an inline `grid-cols-[…]`
+  // silently collapses to one stacked column on the real app — the round-2
+  // capture is the evidence).
+  const ledgerRows = tree => walk(tree)
+    .filter(n => typeof n.props?.className === 'string' && /\bwf-steer\b/.test(n.props.className) && Array.isArray(n.props.children))
+    .map(row => row.props.children.map(c => (c && typeof c.props?.children === 'string') ? c.props.children : ''))
+  {
+    const rows = ledgerRows(tree)
+    assert.deepEqual(rows[0], ['Stage', 'Exact count · ID', 'Evidence and consequence'],
+      `the header row names the three columns on one line: ${JSON.stringify(rows[0])}`)
+    const body = rows.slice(1)
+    assert.deepEqual(body.map(r => r[0]), ['prepared', 'baked', 'consumed'], 'steer ledger keeps the stage order, one stage per row')
+    assert.deepEqual(body.map(r => r[1]), ['2', '2', '1'], 'the exact count is its OWN cell, never a word glued into the stage')
+    assert.ok(body.every(r => r[2].length > 0), 'every stage row states its evidence and consequence')
+  }
   assert.ok(!/(^|\|)0(\||$)/.test(t.split('|').filter(x => /^(attempts|steer)/.test(x)).join('|')), 'no fabricated zeros in fact sections')
 }
 {
@@ -405,7 +420,12 @@ const activeTabOf = tree => {
   }
   const tree = render({ detail: detailFor(graphNode({}), shown), sel: { runId: 'r1', nodeId: 'a' }, tab: ['a:failed', 'Output'] })
   const t = texts(tree).join('|')
-  assert.ok(/queued 3/.test(t) && /baked 1/.test(t) && /consumed 0/.test(t), 'steer ledger renders with a real zero — recorded zeros are facts, not fabrications')
+  const ledger = walk(tree)
+    .filter(n => typeof n.props?.className === 'string' && /\bwf-steer\b/.test(n.props.className) && Array.isArray(n.props.children))
+    .map(row => row.props.children.map(c => (c && typeof c.props?.children === 'string') ? c.props.children : ''))
+  assert.deepEqual(ledger.slice(1).map(r => [r[0], r[1]]), [['prepared', '3'], ['baked', '1'], ['consumed', '0']],
+    'steer ledger renders with a real zero — recorded zeros are facts, not fabrications')
+  assert.ok(ledger.length === 4 && ledger[0][0] === 'Stage', 'one header row above three stage rows')
   assert.ok(t.includes('"reason": "ratelimit"') && t.includes('"backoff_s": 300'), 'parked renders its recorded reason and backoff')
   assert.ok(t.includes('m · p · medium'), 'model·provider·reasoning badges retained')
   const secTitles = walk(tree).filter(n => n.type === 'div' && typeof n.props?.children === 'string').map(n => n.props.children)
@@ -462,8 +482,12 @@ const labelsIn = tree => texts(tree)
     assert.equal(node.props.style.color, 'var(--ui-text-secondary)',
       `${txt} rides the neutral FACT_TONE — never the failed red (fold F3)`)
   }
-  const badge = walk(tree).find(n => n.type === 'Badge' && n.props.children === 'cancelled')
-  assert.ok(badge, 'the header labels a failed+cancelled record by its OWN neutral word')
+  // Item 23's strip carries the state as a tinted WORD, not a Badge — the law is
+  // the word and its neutral colour, so the pin reads those, not the chrome.
+  const word = walk(tree).find(n => n.props?.children === 'cancelled')
+  assert.ok(word, 'the header labels a failed+cancelled record by its OWN neutral word')
+  assert.ok(!/failed|danger|ff9997/i.test(String(word.props.style?.color || '')),
+    'the cancelled word carries no failed-red tint')
   assert.ok(!texts(tree).includes('failed'), 'no red failed label survives on a cancelled record')
 }
 

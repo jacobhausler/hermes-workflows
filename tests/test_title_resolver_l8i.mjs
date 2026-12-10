@@ -147,6 +147,39 @@ const bareRow = PaneRow({ run: { id: 'r', name: 'tpl', status: 'done' }, thisCha
 assert.ok(!bareRow.props.title.props.children[0].props.children.some(c => c && c.props && c.props.title === 'template'),
   'unlabeled fleet row prints its name once (no duplicate column)')
 
+// -- 5b. ROUND-2 R-1 pin: the failure reason prints ONCE ----------------------
+// RC-06 put the class inside the status word ('Failed — {reason}'), and the
+// row still appended the grey reason tail: '! Failed — blocked by failed
+// harvest blocked by failed harvest'. Worst text on the operator's first
+// screen, at every width, in both themes (01/02/19/20/24/25). The pin is the
+// COUNT, not the shape of the row: a reason may ride the word or the tail, and
+// never both.
+const rowTexts = n => {
+  if (n == null || n === false) return []
+  if (typeof n === 'string' || typeof n === 'number') return [String(n)]
+  if (Array.isArray(n)) return n.flatMap(rowTexts)
+  if (typeof n === 'object') return rowTexts(n.props?.children)
+  return []
+}
+for (const reason of ['blocked by failed harvest', 'child agent died mid-node (exit 137)']) {
+  const failed = PaneRow({ run: { id: 'f', name: 'tpl', status: 'failed', updated: '2026-11-24T00:00:00Z',
+    runner_exit: { reason } }, thisChat: false })
+  const said = rowTexts(failed).join(' ')
+  const hits = said.split(reason).length - 1
+  assert.equal(hits, 1, `the reason '${reason}' prints exactly once on a failed row — saw ${hits} in: ${said}`)
+  assert.ok(/Failed —/.test(said), `the word still names the class: ${said}`)
+}
+// A fact the word does NOT carry still rides the tail (the dedupe is an
+// embedding rule, not a ban on facts): a running row's progress line is not
+// inside the word 'Running', so it must still print.
+const liveTail = PaneRow({ run: { id: 'f2', name: 'tpl', status: 'running', updated: '2026-11-24T00:00:00Z',
+  started: '2026-11-24T00:00:00Z', nodes_done: 3, nodes_total: 9,
+  metrics: { last_activity: Math.floor(Date.now() / 1000) - 700, total_cost_usd: 0.42 } },
+  thisChat: false })
+const liveSaid = rowTexts(liveTail).join(' ')
+assert.ok(/ended nodes/.test(liveSaid), `a running row still carries its progress fact: ${liveSaid}`)
+assert.equal(liveSaid.split('ended nodes').length - 1, 1, 'and prints it once')
+
 // -- 6. rail model: pills carry the resolved label ----------------------------
 const rail = railModel([{ ...proof, status: 'running', started: '2026-11-24T00:00:00Z', owner: { session_id: 'S' } }])
 assert.equal(rail.pills[0].label, 'ship20W2c', 'rail pill labels with the instance')

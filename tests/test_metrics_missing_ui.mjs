@@ -16,9 +16,17 @@ const grab = name => {
 }
 const jsx = (type, props) => ({ type, props })
 const jsxs = jsx
+// RC11 round 3: the record branch lives behind RecordSurface now, so the walker
+// renders child function-components one level down (element stubs stay inert).
+// The @origin / LIVE / Vitals laws this file guards are unchanged — they just
+// read through the component the page now mounts.
 const walk = node => Array.isArray(node)
   ? node.flatMap(walk)
-  : node && typeof node === 'object' ? [node, ...Object.values(node.props || {}).flatMap(walk)] : []
+  : node && typeof node === 'object'
+    ? [node,
+       ...(typeof node.type === 'function' ? walk(node.type(node.props || {})) : []),
+       ...Object.values(node.props || {}).flatMap(walk)]
+    : []
 const texts = node => walk(node).flatMap(n => typeof n === 'string' ? [n] : typeof n.props?.children === 'string' ? [n.props.children] : [])
 
 // -- ItemChips: running chip with metrics missing entirely + read-once -------
@@ -162,7 +170,36 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   const { WorkflowsPage } = new Function('useQuery', 'useValue', '$selRun', 'listQuery', 'runQuery', 'box', 'Dot', 'statusLabel',
     'Vitals', 'Badge', 'GraphView', 'Drawer', 'Timeline', 'EmptyState', 'ScrollArea', 'RunRow', 'Fragment', 'jsx', 'jsxs', 'runHeaderModel', 'PolishStyles', 'originLabel', 'runStatusLabel',
     'WorkflowsPane', 'SkeletonRows', 'RETRY_PILL',
-    `${l8iResolver}\n${navBlock}\n${moduleLaws}\nconst $selNode = {}, useEffect = () => {}, useRef = () => ({ current: null })\n${grab('WorkflowsPage')}; return { WorkflowsPage }`)(
+    // RC11 round 3: the record branch moved behind RecordSurface (one row of
+    // header, one banner, one summary, one tab strip). The @origin law this
+    // file guards lives IN that header now, so the harness slices the whole
+    // record cluster and binds the identifiers their bodies read — the same
+    // law, one level deeper.
+    `${l8iResolver}\n${navBlock}\n${moduleLaws}\nconst $selNode = {}, $fanItem = {}, useEffect = () => {}, useRef = () => ({ current: null }), useState = init => [init, () => {}]` +
+      // RC11 round 3: the record branch moved behind RecordSurface (one header
+      // row, one banner, one summary, one tab strip), so the @origin / LIVE /
+      // header-Vitals laws this file guards now live one level down. The
+      // harness slices the whole record cluster and binds the identifiers
+      // their bodies read — inert where the identifier is a formatter, real
+      // where a law depends on its output.
+      `\nconst NODE_TONE = ${JSON.stringify(NODE_TONE_H)}` +
+      `\nconst WF_VIEWS = ['Graph', 'Timeline', 'Conversation']` +
+      `\nconst useTick = () => {}` +
+      `\nconst wfDebugOn = () => false` +
+      `\nconst parseTime = v => (typeof v === 'number' ? v : v ? Date.parse(v) || null : null)` +
+      `\n${terminalLaw[0]}` +
+      `\n${grab('runClock')}` +
+      `\nconst ago = () => 'unknown'` +
+      `\nconst fmtDur = ms => ms + 'ms'` +
+      `\nconst usd = v => '$' + v` +
+      `\nconst tokenMag = v => String(v)` +
+      `\nconst hasRecordedActivity = () => false` +
+      `\nconst activityLabel = () => 'Running · activity unknown'` +
+      `\nconst statusGlyph = () => '.'` +
+      `\nconst HELD_GLYPH = '\\u25c7'` +
+      `\nconst motionBridge = { alloc: () => null }` +
+      `\n${['RecordSurface', 'IncidentBanner', 'RunSummary', 'ViewTabs', 'ConversationPane', 'useWidthTier'].map(grab).join('\n')}` +
+      `\n${grab('WorkflowsPage')}; return { WorkflowsPage }`)(
     q => (q.queryKey?.[1] === 'run' ? { data: record } : { data: { runs: [{ id: 'r1', status: 'running' }] } }),
     a => (a === selRunAtom ? sel : null), selRunAtom, () => ({ queryKey: ['x', 'runs'] }), id => ({ queryKey: ['x', 'run', id] }),
     (t, ...k) => jsx('div', { children: k }), 'Dot', s => s, 'Vitals', 'Badge', 'GraphView', 'Drawer', 'Timeline',
