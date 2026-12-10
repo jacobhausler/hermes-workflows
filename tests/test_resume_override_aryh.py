@@ -466,15 +466,18 @@ _lc.commit(); _lc.close()
 # the re-read. (M3 — delete the retry — kills the True; the timing assertion
 # kills a retry that only ever fires on instant refuses.)
 _probe_log = []
-_real_probe = wf._titled_session_row_exists
+_real_probe = wf._titled_session_row_read
 def _probe_recorder(title, home=None):
     _t0 = time.monotonic()
     try:
         r = _real_probe(title, home)
     finally:
-        _probe_log.append((r, time.monotonic() - _t0))
+        # est-sy342.129 (HOLD FU-2): the fold's single read now answers
+        # (exists, transient_failure) — record the EXISTS part and the wall,
+        # the leg's premise (a None that spent the busy timeout) unchanged.
+        _probe_log.append((r[0], time.monotonic() - _t0))
     return r
-wf._titled_session_row_exists = _probe_recorder
+wf._titled_session_row_read = _probe_recorder
 try:
     _t11 = _hold_exclusive(lh, 0.8)
     _probe_log.clear()
@@ -487,7 +490,7 @@ try:
     _t11b.wait(timeout=30)
     _log11b = list(_probe_log)
 finally:
-    wf._titled_session_row_exists = _real_probe
+    wf._titled_session_row_read = _real_probe
 check("T11 the locked read of the ROW leg ACTUALLY TIMED OUT (a None that spent "
       "≥0.4 s of the 0.5 s busy timeout — a refuse would not exercise the retry)",
       any(p[0] is None and p[1] >= 0.4 for p in _log11a), _log11a)
