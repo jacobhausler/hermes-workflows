@@ -4708,15 +4708,19 @@ export function PaneTabTitle() {
 const RETRY_PILL = { cursor: 'pointer', height: 'var(--wf-touch)', minHeight: 'var(--wf-touch)',
   padding: '0 16px', borderRadius: 8, font: 'inherit', fontSize: 11, alignSelf: 'flex-start',
   background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-secondary)' }
-function SkeletonRows({ rows = 5, h = 71 }) {
-  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 11, padding: '10px 8px' }, children: [
+/** The loading stand-in rides the ROW PITCH it replaces (item 1: 64px on the
+ *  landing), not the old 71px plate — a skeleton taller than the row it stands
+ *  for tells the eye the fleet will grow when it lands. */
+function SkeletonRows({ rows = 5, h = 64 }) {
+  return jsxs('div', { className: 'wf-fleet-list', style: { display: 'flex', flexDirection: 'column', gap: 0, padding: '10px 8px' }, children: [
     ...Array.from({ length: rows }, (_, i) => jsxs('div', {
+      className: 'wf-fleet-skeleton',
       style: { height: h, borderRadius: 8, background: 'var(--wf-btn-fill)',
         border: '1px solid var(--wf-hairline)', padding: '10px 12px',
-        display: 'flex', flexDirection: 'column', gap: 8 },
+        display: 'flex', flexDirection: 'column', gap: 6 },
       children: [
-        jsx('div', { style: { height: 11, width: '55%', borderRadius: 4, background: 'var(--wf-recessed)' } }),
-        jsx('div', { style: { height: 11, width: '32%', borderRadius: 4, background: 'var(--wf-recessed)' } })
+        jsx('div', { style: { height: 15, width: '55%', borderRadius: 4, background: 'var(--wf-recessed)' } }),
+        jsx('div', { style: { height: 13, width: '32%', borderRadius: 4, background: 'var(--wf-recessed)' } })
       ]
     }, `skeleton-${i}`)),
     jsx('div', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: 'unavailable, not zero' })
