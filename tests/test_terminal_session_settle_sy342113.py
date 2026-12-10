@@ -98,14 +98,18 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 # est-sy342.146 FU-γ: pin the managed-child env for THIS process, at module
-# top, before any leg can read it. A seat that exports WORKFLOW_CHILD_MANAGED=1
-# (this lane's host does; scripts/suite.py sets 0 for its children, a bare
-# shell inherits whatever the gateway exported) makes the REAL _cli_help_probe
-# fire leg (xiv)'s spied Popen before run_child's spawn does: popen_entry
-# becomes [None, ts] — the pre-spawn placeholder the hook never saw — and the
-# leg reddens at ANY load. The leg's own _env manages only the HERMES_*/
-# WORKFLOW_* runtime keys, so it never covered this. The pin makes the file
-# seat-independent; the (wiring) FU-γ check below refuses its removal.
+# top, before any leg can read it. WORKFLOW_CHILD_MANAGED=0 is the ONLY off
+# value (wf.py `_child_managed_requested`, ~L12894): UNSET means managed ON
+# (auto — the measured capability decides). So a bare run with the variable
+# unset reddens leg (xiv) exactly like a seat that exports 1 (this lane's
+# host does; scripts/suite.py exports 0 for its children): the REAL
+# _cli_help_probe fires before run_child's spawn does — popen_entry becomes
+# [None, ts], the pre-spawn placeholder the hook never saw — and the leg
+# reddens at ANY load (measured on origin/main's bytes: red 3/3 unset,
+# 1/1 with =1 — FU-R1, HOLD 7583646865). The leg's own _env manages only the
+# HERMES_*/WORKFLOW_* runtime keys, so it never covered this. The pin cures
+# both cases and makes the file seat-independent; the (wiring) FU-γ check
+# below refuses its removal.
 os.environ["WORKFLOW_CHILD_MANAGED"] = "0"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, "/opt/hermes")
