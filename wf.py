@@ -9017,13 +9017,15 @@ def _owner_turn_cancel_s(meta):
 # OperationalError AND as the DatabaseError base, so type-filtering loses
 # them). ONLY real lock contention is retryable — "database is locked" /
 # "database is busy" (the ladder below keeps its full shape under that
-# contention). The hot-journal shape is NOT one of the lock shapes: measured
-# in the #944 review lane, a ro reader over a crashed writer's hot journal
-# raises `attempt to write a readonly database` (SQLITE_READONLY_ROLLBACK) —
-# a deterministic error, final at the first read there while pre-#944 paid
-# the full 12 (S12 pins it by message; the file shape is build-dependent:
-# sqlite 3.53.1 on this seat recovers ro reads over the same journal without
-# raising at all);
+# contention). The hot-journal shape is NOT one of the lock shapes: a ro
+# reader over a crashed writer's HOT rollback journal (journal header magic
+# present — the writer synced it) raises `attempt to write a readonly
+# database` (SQLITE_READONLY_ROLLBACK, errorcode 776): rollback recovery
+# needs to write and a ro connection cannot, so the raise is deterministic
+# and final at the first read (pre-#944 paid the full 12; S12/S12c pin the
+# message and the shape). The raise is universal across sqlite builds —
+# recovery must write, and no ro connection can; a journal whose header was
+# never synced is NOT hot — invisible to every reader, it reads normally);
 # every other error — no such table, no such column, unable to open
 # database file (absent-permission or missing), file is not a database —
 # cannot heal by asking again, and asking twelve times turned one honest
@@ -9067,10 +9069,12 @@ def _lane_turn_rows(skey, home=None):
         # Only the LOCKED shapes are retryable below (the 0.5 s busy timeout
         # is contention's bound, not a licence to ladder on anything): a
         # deterministic raise — including a ro reader's failed hot-journal
-        # recovery, `attempt to write a readonly database` on the build the
-        # #944 lane measured (pre-#944 paid 12 sleeps on it; S12 pins the
-        # message; other builds, incl. this seat's sqlite 3.53.1, recover ro
-        # without raising) — stops at the first read. A
+        # recovery, `attempt to write a readonly database`
+        # (SQLITE_READONLY_ROLLBACK; pre-#944 paid 12 sleeps on it; S12
+        # pins the message, S12c the real fixture — the raise is universal
+        # across sqlite builds: a hot journal forces recovery, which a ro
+        # connection cannot write; a journal whose header was never synced
+        # is not hot and reads normally) — stops at the first read. A
         # momentary lock is NOT the absence of the authority:
         # retry briefly, and only then report the honest `unreadable`. A
         # BILLING turn re-creates that hot journal every write (estate gateways

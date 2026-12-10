@@ -52,11 +52,35 @@ Legs and their reversals (receipt shows each reversal run):
      IsADirectoryError / PermissionError escapes and the ladder caller
      gets an untyped exception (reversal: delete the guard around the
      append and these two legs go red at head).
+  S12 (est-sy342.129 HOLD FU-3): (a) the classifier and (b) the ladder over
+     a synthetic `attempt to write a readonly database` raise. Both pins
+     are GREEN at origin/main — the classifier they check shipped with
+     #944; the 12-sleep cost they defend against was the pre-#944 ladder,
+     which slept on ANY sqlite3.Error. Teeth: add `readonly database` to
+     `_SQLITE_LOCK_SHAPES` and S12a+S12b redden.
+  S12c (est-sy342.129 refix B1 item 3): the REAL hot-journal fixture, no
+     patches. A DELETE-journal db whose writer is SIGKILLed mid-transaction
+     leaves a journal carrying the header magic (the writer synced it), and
+     the wall-kill read answers `unreadable` with ZERO sleeps — the
+     SQLITE_READONLY_ROLLBACK shape, final at the first read on every build.
+     A journal whose header was never synced is not hot and reads normally.
+     Green at origin/main like S12a/S12b (the classifier shipped with
+     #944); the M5 shape reversal reddens it. The fixture leg is
+     wall-bounded < 5 s or the leg dies (the shape is hermetic only at
+     that size).
+  S13 (est-sy342.129 refix B1 item 1): both wf.py hot-journal comment blocks
+     and this file's S12 comment carry the measured law and refuse the
+     retired build-dependence and `3.53.x` clauses (a later edit cannot
+     re-publish them with the behaviour tests green). The changelog.d/952.md
+     half is fold-tolerant: a present fragment must be clean, an absent one
+     (released) passes with a note.
 """
 import json
 import os
 import shutil
+import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -459,22 +483,27 @@ def row_S9_carrier_readable(home):
 def row_S12_hot_journal(home):
     import sqlite3
     make_db(home)
-    # (a) classifier half, by MESSAGE (the leg's prescribed shape): the
-    # rollback-journal recovery failure a ro reader can raise over a crashed
-    # writer's hot journal is DETERMINISTIC. Measured per-shape: this seat's
-    # sqlite 3.53.1 recovers a ro hot-journal read WITHOUT raising (the #944
-    # review seat measured the raise on its build), so the file shape is
-    # version-dependent and the pin is the synthetic message, not a fixture.
+    # (a) classifier half, by MESSAGE: the rollback-journal recovery failure
+    # a ro reader raises over a HOT journal (header magic present — the
+    # writer synced it) is DETERMINISTIC, final at the first read, on every
+    # sqlite build — recovery is SQLITE_READONLY_ROLLBACK (errorcode 776),
+    # it must write and a ro connection cannot. A journal whose header was
+    # never synced is NOT hot, invisible to every reader, and reads
+    # normally: that cold shape (not a build difference) is what the lane's
+    # earlier zero-header fixture read clean. The pin stays the synthetic
+    # message (no interpreter patching); the real shape — hot magic on disk,
+    # no patches at all — is S12c.
     check("S12a classifier: 'attempt to write a readonly database' is FINAL "
-          "(reversal: add the shape to _SQLITE_LOCK_SHAPES and this row "
-          "reddens)",
+          "(green at origin/main: #944's classifier is there; teeth: add the "
+          "shape to _SQLITE_LOCK_SHAPES and this row reddens)",
           wf._sqlite_error_is_final(sqlite3.OperationalError(
               "attempt to write a readonly database")) is True)
     # (b) ladder half: the wall-kill gate read over that raise pays ZERO
     # sleeps and degrades unreadable — the shape the OLD ladder comment
     # ("a ro reader on a writer's hot journal raises INSTANTLY") wrongly
-    # suggested was lock-like. RED at origin/main: the pre-#944 ladder sleeps
-    # 12x on ANY sqlite3.Error (this leg is the deterministic-message
+    # suggested was lock-like. Green at origin/main (the classifier shipped
+    # with #944); the 12 sleeps belonged to the pre-#944 ladder, which
+    # slept on ANY sqlite3.Error (this leg is the deterministic-message
     # sibling of S3's lock shapes).
     rows, state = None, None
     sleeps = []
@@ -483,11 +512,144 @@ def row_S12_hot_journal(home):
          patch.object(wf.time, "sleep", sleeps.append):
         rows, state = wf._lane_turn_rows("wf:s12:n:", home)
     check("S12b wall-kill gate read over the hot-journal shape: 0 retries, "
-          "state unreadable (RED at origin/main: 12 sleeps; reversal: "
-          "_SQLITE_LOCK_SHAPES gaining the readonly shape reddens this and "
-          "S12a)",
+          "state unreadable (green at origin/main; teeth: _SQLITE_LOCK_SHAPES "
+          "gaining the readonly shape reddens this and S12a)",
           rows is None and state == "unreadable" and sleeps == [],
           f"state={state} sleeps={len(sleeps)}")
+
+
+JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")
+
+
+def row_S12c_real_hot_journal(home):
+    # The reviewer's measured recipe, no patches: a DELETE-journal db; the
+    # writer sets cache_size=1 (forces pages to spill to the journal while
+    # the txn is open), runs `begin immediate` plus an UPDATE, and is
+    # SIGKILLed once at least one full page record has passed the 512-byte
+    # header — that leaves a HOT journal (magic present). The first read
+    # must attempt rollback recovery, a ro connection cannot write, and the
+    # read raises `attempt to write a readonly database`
+    # (SQLITE_READONLY_ROLLBACK, errorcode 776) at ANY sqlite version, so
+    # the ladder pays ZERO sleeps and the fold answers `unreadable`.
+    t0 = time.monotonic()
+    Path(home).mkdir(parents=True, exist_ok=True)
+    db = Path(home) / "state.db"
+    c = sqlite3.connect(str(db))
+    c.execute("pragma journal_mode=delete")
+    c.execute(DDL)
+    for i in range(60):
+        c.execute("insert into sessions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (f"s{i}", f"wf:r:n:{i}#a0", "fake", "fake", 0, 0, 0, 0, 1, 1,
+                   0.0, time.time(), "", None, time.time() - 5, 1, None))
+    c.commit()
+    c.close()
+    child = subprocess.Popen(
+        [sys.executable, "-c", f"""
+import sqlite3, sys, time
+c = sqlite3.connect({str(db)!r}, isolation_level=None)
+c.execute('pragma cache_size=1')
+c.execute('begin immediate')
+c.execute('update sessions set last_activity_description = randomblob(1024)')
+print('ready', flush=True)
+time.sleep(60)
+"""], stdout=subprocess.PIPE, text=True)
+    assert child.stdout.readline().strip() == "ready"
+    jr = Path(str(db) + "-journal")
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        try:
+            # 512-byte header + one full 4096-byte page record + 28-byte
+            # rollrecord: the spill is real, the journal is master-hot.
+            if jr.exists() and jr.stat().st_size >= 512 + 4096 + 28:
+                break
+        except OSError:
+            pass
+        time.sleep(0.005)
+    os.kill(child.pid, signal.SIGKILL)
+    child.wait()
+    head = jr.read_bytes()[:8] if jr.exists() else b""
+    check("S12c fixture: the SIGKILLed writer left a HOT journal "
+          "(header magic d9d505f9 present — a zero-header journal is COLD "
+          "and reads normally, which is what the earlier lane fixture was)",
+          head == JOURNAL_MAGIC,
+          f"journal_head={head.hex()} size={jr.stat().st_size if jr.exists() else 'absent'}")
+    # The raise itself, unpached: the fold's own select over mode=ro.
+    code = None
+    try:
+        r = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        r.execute("select id, title, api_call_count, tool_call_count,"
+                  " last_activity_at from sessions"
+                  " where ended_at is null and title >= ? and title < ?",
+                  ("wf:s12c:n:", "wf:s12c:n;")).fetchall()
+        check("S12c ro read over the hot journal raises", False, "read returned rows")
+    except sqlite3.Error as e:
+        code = getattr(e, "sqlite_errorcode", None)
+        check("S12c ro read over the hot journal raises SQLITE_READONLY_ROLLBACK "
+              "(errorcode 776) — universal, not build-dependent",
+              "attempt to write a readonly database" in str(e).lower()
+              and code == 776,
+              f"exc={type(e).__name__} errcode={code} msg={e}")
+    sleeps = []
+    with patch.object(wf.time, "sleep", sleeps.append):
+        rows, state = wf._lane_turn_rows("wf:s12c:n:", home)
+    check("S12c wall-kill gate read over the REAL hot journal: state "
+          "unreadable, ZERO sleeps (green at origin/main — #944's classifier "
+          "is there; teeth: the M5 shape reversal reddens this with S12a/S12b)",
+          rows is None and state == "unreadable" and sleeps == [],
+          f"state={state} sleeps={len(sleeps)}")
+    wall = time.monotonic() - t0
+    check("S12c fixture is hermetic and fast (wall-bound 5 s — the operator's "
+          "budget for carrying a real-fixture leg at all)", wall < 5.0,
+          f"wall={wall:.2f}s")
+
+
+def _slice_between(src, start_tok, end_tok, where):
+    i = src.index(start_tok)
+    j = src.index(end_tok, i)
+    assert j > i, where
+    return src[i:j]
+
+
+def row_S13_comment_law(home):
+    # B1 item 1: the two wf.py hot-journal comment blocks state the
+    # measured law and refuse the retired clauses (build-dependence of the
+    # raise; `sqlite 3.53.1 recovers ro without raising`). Red at the held
+    # head 19752539, which carried both claims.
+    src = (ROOT / "wf.py").read_text()
+    clf = _slice_between(src, "# The DECIDER is the message",
+                         "# every other error", "classifier block")
+    ladder_start = src.index("def _lane_turn_rows")
+    lad = _slice_between(src[ladder_start:],
+                         "# Only the LOCKED shapes are retryable below",
+                         "# momentary lock is NOT", "ladder block")
+    tsrc = Path(__file__).resolve().read_text()
+    s12 = _slice_between(tsrc, "def row_S12_hot_journal",
+                         "JOURNAL_MAGIC = ", "S12 comment")
+    banned = ("3.53", "build-dependent", "build dependence")
+    required = ("SQLITE_READONLY_ROLLBACK", "never synced")
+    ok = True
+    detail = []
+    for label, region in (("classifier", clf), ("ladder", lad), ("s12-comment", s12)):
+        low = region.lower()
+        hits = [b for b in banned if b in low]
+        miss = [r for r in required if r.lower() not in low]
+        if hits or miss:
+            ok = False
+            detail.append(f"{label}: forbidden={hits} missing={miss}")
+    check("S13 hot-journal comment law: both wf.py blocks and the S12 "
+          "comment refuse the build-dependence and 3.53.x clauses and state "
+          "SQLITE_READONLY_ROLLBACK + the never-synced cold shape (RED at "
+          "held head 19752539)", ok, "; ".join(detail))
+    frag = ROOT / "changelog.d" / "952.md"
+    if frag.exists():
+        flow = frag.read_text().lower()
+        fhits = [b for b in banned if b in flow]
+        check("S13 changelog half: the fragment carries the same law (fold-"
+              "tolerant: absent after release = pass; RED at held head "
+              "19752539)", not fhits, f"forbidden={fhits}")
+    else:
+        print("PASS S13 changelog half fragment folded away (note: not "
+              "re-checkable post-release)")
 
 
 def main():
@@ -495,7 +657,7 @@ def main():
             row_S4_end_run_turns, row_S5_old_schema_fallback, row_S6_strip_fold,
             row_S7_mirror_consumed, row_S8_dead_write,
             row_S10_events_is_dir, row_S11_events_unwritable,
-            row_S12_hot_journal,
+            row_S12_hot_journal, row_S12c_real_hot_journal, row_S13_comment_law,
             row_S9_carrier_readable)
     for fn in rows:
         home = Path(tempfile.mkdtemp(prefix="wf-sy342120-"))
