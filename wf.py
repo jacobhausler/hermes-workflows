@@ -12157,14 +12157,47 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
                 "error_class": "transport" if _ov["kind"] == "transient" else "declared_failure",
                 "raw": (out or "")[-2000:], "ms": ms, "final": final_reply, **evd}
     eclass, marker = _classify_rc_output(out)
-    if eclass == "viewer_disconnect" and errs is not None and not errs:
-        # est-sy342.119 F2 (the #934 carry): a disconnect capture is NEVER a
-        # finished answer. With no node schema the prose coercion validated
-        # empty (errs == []) and the done branch below fired BEFORE any rc
-        # classification: the death whose own words forbid a resend committed
-        # as a completed answer, with no dial and no settlement fact. Drop the
-        # clean verdict so the death path classifies AND settles the gateway
-        # turn (the est-jam8 no-laundering law, one rung earlier).
+
+    def _f2_real_error_print(cap):
+        # est-sy342.126 FU-A: the rc-unobservable demotion needs core's REAL
+        # death print, not a quote of one. rc is unobservable here, so the
+        # capture is the only evidence — and _typed_trailing_death FALLS BACK
+        # to the last line when no `Error:` line exists, so a SUCCESS capture
+        # that quotes both disconnect clauses gets typed as a death under that
+        # fallback (the review's S5: a reply's closing line quoting the
+        # sentence; S6: a quote inside the node's own fenced answer, typed
+        # after an unrelated `Error:` banner). Reuse the trailing-block rules:
+        # require err_i >= 0 (a real `Error: ` print — core's rc=1 face always
+        # emits one and it is never inside the answer) and the typed line
+        # OUTSIDE the last fenced block (a line inside it is the answer).
+        _ls = [l.strip() for l in (cap or "").splitlines() if l.strip()]
+        _ei = next((i for i in range(len(_ls) - 1, -1, -1)
+                    if _ls[i].lower().startswith("error:")), -1)
+        if _ei < 0:
+            return False
+        _d = _typed_trailing_death(_ls, _ei)
+        if not (_d and _d[0] == "viewer_disconnect"):
+            return False
+        _inside = False
+        for _i in range(_d[1] + 1):
+            if _ls[_i].startswith("```"):
+                _inside = not _inside
+                if _i == _d[1]:
+                    return False
+        return not _inside
+    # est-sy342.119 F2 (the #934 carry): a disconnect capture is NEVER a
+    # finished answer. With no node schema the prose coercion validated empty
+    # (errs == []) and the done branch below fired BEFORE any rc
+    # classification: the death whose own words forbid a resend committed as a
+    # completed answer, with no dial and no settlement fact. Drop the clean
+    # verdict so the death path classifies AND settles the gateway turn (the
+    # est-jam8 no-laundering law, one rung earlier). est-sy342.126 FU-A pins
+    # the gate to the real print: without it, an honest completion that merely
+    # QUOTES the sentence lost its verdict, its class went terminal, and the
+    # dial cancelled an open turn that had already completed. `_disc_print` is
+    # the one test every adopt face uses to decide the class and the leg.
+    _disc_print = eclass == "viewer_disconnect" and _f2_real_error_print(out)
+    if _disc_print and errs is not None and not errs:
         errs = None
     if errs is not None and not errs:
         try: os.unlink(report_path)
