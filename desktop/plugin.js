@@ -1438,7 +1438,8 @@ export function readFailLine(subject, message, loadedAt, cached = !!loadedAt) {
   const when = loadedAt ? `last loaded ${at}` : cached ? 'showing the last good read' : 'nothing loaded yet'
   return {
     long: [`${subject} unreachable`, message ? String(message) : null, when].filter(Boolean).join(' · '),
-    short: loadedAt ? `Cached rows, ${at}` : cached ? 'Cached rows' : 'Offline'
+    // Two explicit lines (pre-line): the rail's width never picks the break.
+    short: loadedAt ? `Cached rows\n${at}` : cached ? 'Cached rows' : 'Offline'
   }
 }
 // Hook-free, so it is CALLED (not mounted): the element tree carries the
@@ -1462,7 +1463,7 @@ function readRestored({ onDismiss }, key) {
   return jsxs('div', { className: 'wf-readok', role: 'status', children: [
     jsxs('span', { className: 'wf-readok-text', children: [
       jsx('span', { className: 'wf-readfail-long', children: 'Read restored just now · rows are current · no work was retried' }, 'l'),
-      jsx('span', { className: 'wf-readfail-short', children: 'Read restored · nothing retried' }, 's')
+      jsx('span', { className: 'wf-readfail-short', children: 'Read restored\nnothing retried' }, 's')
     ] }, 't'),
     jsx('button', { type: 'button', className: 'wf-readok-act', onClick: onDismiss, children: 'Dismiss' }, 'd')
   ] }, key)
@@ -3517,7 +3518,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-readfail-page .wf-readfail { margin: 0; max-width: 1352px; }` +
   `.wf-readfail .wf-incident-act { height: var(--wf-touch); min-height: var(--wf-touch); padding: 0 16px; font-size: var(--wf-body-text); font-weight: 500; color: var(--wf-ink); }` +
   `.wf-readfail .wf-incident-act:disabled { cursor: default; opacity: 1; color: var(--wf-neutral); }` +
-  `.wf-readfail-short { display: none; }` +
+  `.wf-readfail-short { display: none; white-space: pre-line; }` +
   `[data-wf-width="narrow"] .wf-readfail-long { display: none; }` +
   `[data-wf-width="narrow"] .wf-readfail-short { display: inline; }` +
   // The rail is ~235px: the short forms WRAP to a second line (the banner's
