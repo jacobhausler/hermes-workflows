@@ -824,19 +824,18 @@ function Vitals({ m, live, size, cost, wall, mid, words = false }) {
   }
   if (m.attempts > 1) parts.push(jsx('span', { title: 'schema/parse retry', children: `↻${exactCount(m.attempts)}` }))
   const act = live ? activityOf(m) : { idle: null, ts: undefined }
-  // 2.1 (D8/G8-075): the heartbeat rides the REGISTERED fresh/quiet pulse
-  // through the shared allocator — no host animate-pulse literal. Unknown
-  // activity and over-budget glyphs stay static; the IDLE seconds word speaks
-  // either way.
-  const pulse = live ? glyphPulse(`vitals:${mid || 'm'}`, act.idle, act.ts) : { cls: '', delay: undefined }
+  // r4:motion (item 18, RC-19): the pulse moves only the GLYPH. The idle
+  // seconds are a number — the datum the operator reads — and a number that
+  // blinks between two frames reads as a changing value; it also spent a slot
+  // of the shared N=12 budget on a word. It stays still, tone-coded by idleTone;
+  // the running glyph beside it (Dot) carries the admitted pulse.
   const beat = live
     ? jsxs('span', {
         title: m.last_desc ? `last: ${m.last_desc}` : 'seconds since the child last did something',
         style: { display: 'inline-flex', alignItems: 'center', gap: 3, color: idleTone(act.idle), fontVariantNumeric: 'tabular-nums' },
         children: [
-          // RC11: the heartbeat is the WORDED seconds (no dot glyph); the
-          // fresh/quiet pulse rides the word, two-frame holds, glyph lane.
-          jsx('span', { className: pulse.cls || undefined, style: { color: idleTone(act.idle), animationDelay: pulse.delay }, children: act.idle == null ? '—' : `${act.idle}s` })
+          // RC11: the heartbeat is the WORDED seconds (no dot glyph).
+          jsx('span', { style: { color: idleTone(act.idle) }, children: act.idle == null ? '—' : `${act.idle}s` })
         ]
       })
     : null
@@ -2895,8 +2894,13 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 // that said the same thing twice, and the codicon named the
                 // node's TYPE, which the card body already states. A gate node
                 // earns ◇ exactly when it is held; every other state reads the
-                // status glyph, in the status tone.
-                jsx('span', {
+                // status glyph, in the status tone. r4:motion (item 18): a
+                // running card's glyph is the shared Dot — the one running
+                // glyph that carries the admitted fresh/quiet pulse, now that
+                // the vitals seconds word stays still.
+                status === 'running'
+                  ? jsx(Dot, { status, act: m ? { ...activityOf(m), id: `card:${runId}:${def.id}` } : null })
+                  : jsx('span', {
                   'aria-hidden': true,
                   style: { color: tone.color, fontWeight: 600, flexShrink: 0 },
                   children: CARD_GLYPH[String(status || 'pending').toLowerCase()] || '⋯'
