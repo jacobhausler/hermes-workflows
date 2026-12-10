@@ -212,6 +212,22 @@ pin_env = _iso762.pin_env
 FAKE = str(ROOT / "tests" / "fake")
 assert os.path.exists(FAKE), "missing %s -- run from the repo checkout root" % FAKE
 
+# est-sy342.109 item 2: this file pins scheduler/rework law; the pool-wide
+# spacing legs live in tests/test_spawn_spacing_40zxg22.py. The pin rides
+# os.environ because every drive helper here builds the child env as
+# `pin_env(dict(os.environ, ...))`, so it reaches the runner AND its fake
+# children. Without it the leg cadence belongs to whoever launched the file:
+# scripts/suite.py happens to pin 0 in every case env, so a solo run of this
+# file (or any future runner that stops pinning) inherits the shipped 1.0 s
+# default and spaces the re-drives — measured 2026-12-10 at origin/main
+# 83860f62: the file takes 125.5 s with `WORKFLOW_SPAWN_SPACING_S=2` in the
+# launcher's env and 53.3 s pinned, and the knob is only reachable from the
+# launcher because the file never set it. legK's own history is exactly this
+# shape (T launched once where twice was expected). Every leg here reads the
+# decision ledger instead of the wall, so the spacing must be pinned, not
+# inherited.
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"
+
 _spec_wf = importlib.util.spec_from_file_location("wf_sched_29", ROOT / "wf.py")
 assert _spec_wf and _spec_wf.loader
 wf = importlib.util.module_from_spec(_spec_wf)
@@ -251,12 +267,24 @@ def _wf_fn_defined(name):
 
 SCHED_FRAME = "_sched_tick"
 LIVE_FRAME = "_live"
+_anchor_ok = _wf_fn_defined(SCHED_FRAME) and _wf_fn_defined(LIVE_FRAME)
 check("anchor: the frame names the forcings key on are defined in wf.py — a "
       "rename that would silently disarm them (and legK's read-cap bail) "
       "fails here instead of hanging the shard (est-sy342.106 item 4)",
-      _wf_fn_defined(SCHED_FRAME) and _wf_fn_defined(LIVE_FRAME),
+      _anchor_ok,
       {SCHED_FRAME: _wf_fn_defined(SCHED_FRAME),
        LIVE_FRAME: _wf_fn_defined(LIVE_FRAME)})
+# est-sy342.121 item 2 (review 7561446440 FU2): `check` only COUNTS a failure
+# and walks on, so the pin reported a rename without stopping the file — and
+# the legs it exists to protect are exactly the ones that cannot report: with
+# the frames gone, legK's read-cap bail never arms and the leg idles to the
+# shard's per-file wall (the hang the anchor was written to prevent, paid
+# anyway, one shard lane later). A guard that cannot stop the run is a
+# postmortem, so the anchor now exits on its own failure, before any drive.
+if not _anchor_ok:
+    print("ANCHOR RED: a scheduler frame the forcings key on is gone from "
+          "wf.py — stopping before any leg runs (est-sy342.121 item 2)")
+    sys.exit(1)
 
 
 # ------------------------------------------------------------- forcing harness

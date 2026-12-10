@@ -110,7 +110,16 @@ class _Env(unittest.TestCase):
         self.seats.mkdir()
         env = {"WF_RUNS_ROOT": str(self.runs),
                "HERMES_HOME": str(self.root / "home"),
-               "WF_SEATS_DIR": str(self.seats)}
+               "WF_SEATS_DIR": str(self.seats),
+               # est-sy342.109 items 1+2: this file pins dispatch-verb law; the
+               # pool-wide spacing legs live in tests/test_spawn_spacing_40zxg22.py.
+               # The pin belongs HERE, not in scripts/suite.py's base env: Test8
+               # compares the two runs' event-name surfaces, and an ambient
+               # WORKFLOW_SPAWN_SPACING_S makes `door.spacing` appear in only one
+               # of them (red with the knob at 2: 'Items in the second set but not
+               # the first: door.spacing'). A case must not inherit its shape from
+               # the env it happens to run in.
+               "WORKFLOW_SPAWN_SPACING_S": "0"}
         env = {k: v for k, v in env.items() if v is not None}
         patcher = patch.dict(os.environ, env, clear=False)
         patcher.start()
