@@ -30,7 +30,7 @@ export const LIST_EXTRA = {
     {
       id: 'demo-fan24', name: 'demo-fan24', status: 'done', terminal: true,
       runner_live: false, started: T - 10800, owner: { session_id: 'chat:demo-fan24-owner' },
-      nodes_done: 3, nodes_skipped: 0, nodes_total: 3, updated: T + 5,
+      nodes_done: 3, nodes_skipped: 0, nodes_total: 3, updated: T - 3600,
       description: 'Nightly lane review — 24-item directive fanstrip',
       owner_profile: 'gault',
       metrics: { tokens_in: 12400000, tokens_out: 640000, api_calls: 182, tool_calls: 96,
@@ -39,8 +39,8 @@ export const LIST_EXTRA = {
     },
     {
       id: 'demo-crash', name: 'demo-crash', status: 'failed', terminal: true,
-      runner_live: false, started: T - 4200, owner: { session_id: 'chat:demo-crash-owner' },
-      nodes_done: 1, nodes_skipped: 0, nodes_total: 4, updated: T + 1,
+      runner_live: false, started: T - 5100, owner: { session_id: 'chat:demo-crash-owner' },
+      nodes_done: 1, nodes_skipped: 0, nodes_total: 4, updated: T - 900,
       description: 'Ingest sweep failed on the enrich node',
       owner_profile: 'quill',
       // CG-3 (WORKLIST §4): the pack had no failed row, so the red '!' tier was
@@ -87,7 +87,7 @@ export const LIST_EXTRA = {
     {
       id: 'demo-nograph', name: 'demo-nograph', status: 'done', terminal: true,
       runner_live: false, started: null, owner: null,
-      nodes_done: 0, nodes_skipped: 0, nodes_total: 0, updated: T + 1,
+      nodes_done: 0, nodes_skipped: 0, nodes_total: 0, updated: T - 172800,
       description: 'Published nothing — the no-graph specimen keeps no metrics',
       runner_exit: { reason: 'done', at: '2026-12-05T20:00:00+00:00', graph_fingerprint: '0123456789abcdef' }
     }
@@ -100,6 +100,9 @@ export const LIST_EXTRA = {
 // seeded facts onto the generated rows BY ID at boot (payloads.mjs is a baked
 // artifact and stays byte-exact); the values are fixture vocabulary, the same
 // kind as the invented session ids the bake already carries.
+// r4:tone: a TERMINAL row's `updated` is when it ended — in the past. The
+// post-dated T+n stamps made ago() clamp every settled row to 'now' (a run
+// whose last activity was 23h ago read 'Finished now' beside a 24h wall).
 export const LIST_PATCH = {
   'demo-hold': {
     started: T - 7200, updated: T + 600,
@@ -108,13 +111,13 @@ export const LIST_PATCH = {
       cost: 0, last_activity: T - 90 }
   },
   'demo-incident': {
-    started: T - 6600, updated: T + 100,
+    started: T - 8400, updated: T - 1800,
     description: 'Failed on the reconcile node — blocked downstream',
     metrics: { tokens_in: 2600000, tokens_out: 130000, api_calls: 44, tool_calls: 18,
       cost: 1.05, last_activity: T - 1800 }
   },
   'demo-budge': {
-    started: T - 3600, updated: T + 150,
+    started: T - 4200, updated: T - 600,
     description: 'Closed at the budget cap — partial',
     metrics: { tokens_in: 7400000, tokens_out: 380000, api_calls: 121, tool_calls: 60,
       cost: 24.00, last_activity: T - 600 },
@@ -135,12 +138,12 @@ export const LIST_PATCH = {
     }
   },
   'demo-scan': {
-    started: T - 10800, updated: T + 30,
+    started: T - 18000, updated: T - 7200,
     description: 'Inventory scan — finished with no metrics published',
     metrics: {}
   },
   'demo-archive': {
-    started: T - 86400, updated: T + 10,
+    started: T - 86400, updated: T - 82800,
     description: 'Nightly archive pass — finished',
     metrics: { tokens_in: 1500000, tokens_out: 70000, api_calls: 28, tool_calls: 12,
       cost: 0.62, last_activity: T - 82800 }
@@ -154,7 +157,7 @@ export const DETAILS_EXTRA = {
   'demo-fan24': {
     id: 'demo-fan24', name: 'demo-fan24', status: 'done', terminal: true, runner_live: false,
     started: null, owner: { session_id: 'chat:demo-fan24-owner' }, nodes_done: 3, nodes_skipped: 0,
-    nodes_total: 3, updated: T + 5, description: 'Nightly lane review — 24-item directive fanstrip',
+    nodes_total: 3, updated: T - 3600, description: 'Nightly lane review — 24-item directive fanstrip',
     owner_profile: 'gault',
     runner_exit: { reason: 'done', at: '2026-12-05T20:00:00+00:00', graph_fingerprint: 'f0123456789abcde' },
     graph: { name: 'demo-fan24', description: 'Nightly lane review — 24-item directive fanstrip',
@@ -176,7 +179,10 @@ export const DETAILS_EXTRA = {
   },
   'demo-sparse12': {
     id: 'demo-sparse12', name: 'demo-sparse12', status: 'held', terminal: false, runner_live: true,
-    started: null, owner: { session_id: 'chat:demo-sparse12-owner' }, nodes_done: 6, nodes_skipped: 2,
+    // r4:tone (19 delta 9): the detail mirrors the list row's clock and
+    // magnitudes — LIST_PATCH only ever patched LIST, so the record read
+    // 'Elapsed —' / 'Cost —' for a run the fleet row prices.
+    started: T - 5400, owner: { session_id: 'chat:demo-sparse12-owner' }, nodes_done: 6, nodes_skipped: 2,
     nodes_total: 12, updated: T + 4, description: 'Twelve-node tone sweep — held at the merge gate',
     owner_profile: 'birgit',
     held_gate: { id: 'merge', question: 'Merge the sweep after review?', options: ['approve', 'hold'], context: 'Sparse-tier remedy specimen: all twelve nodes earn Complete tier.' },
@@ -190,9 +196,11 @@ export const DETAILS_EXTRA = {
         { id: 'archive', type: 'agent', after: ['reconcile'], goal: 'Archive working papers TELEMETRY-EMIT' },
         { id: 'publish', type: 'agent', after: ['reconcile'], goal: 'Publish the summary TELEMETRY-EMIT' },
         { id: 'notify', type: 'agent', after: ['publish'], goal: 'Notify the floor TELEMETRY-EMIT' },
-        { id: 'gate', type: 'gate', after: ['publish'], goal: 'Merge the sweep after review?' },
-        { id: 'audit', type: 'agent', after: ['gate'], goal: 'Audit the trail TELEMETRY-EMIT' },
-        { id: 'sweep', type: 'agent', after: ['gate'], goal: 'Sweep residue TELEMETRY-EMIT' },
+        // r4:tone (19 delta 9): the gate node IS the held gate ('merge') — the
+        // id mismatch meant the held tier could never bind to its card.
+        { id: 'merge', type: 'gate', after: ['publish'], goal: 'Merge the sweep after review?' },
+        { id: 'audit', type: 'agent', after: ['merge'], goal: 'Audit the trail TELEMETRY-EMIT' },
+        { id: 'sweep', type: 'agent', after: ['merge'], goal: 'Sweep residue TELEMETRY-EMIT' },
         { id: 'report', type: 'agent', after: ['audit', 'sweep'], goal: 'File the report TELEMETRY-EMIT' }
       ] },
     // One node per registered tone word — the gallery's ONE tone table, told
@@ -203,13 +211,14 @@ export const DETAILS_EXTRA = {
       enrich: node('enrich', 'done'), value: node('value', 'done'),
       reconcile: node('reconcile', 'done'), archive: node('archive', 'done'),
       publish: node('publish', 'running'), notify: node('notify', 'waiting'),
-      gate: { type: 'gate', status: 'pending' }, audit: node('audit', 'pending'),
+      merge: { type: 'gate', status: 'pending' }, audit: node('audit', 'pending'),
       sweep: node('sweep', 'skipped'),
       report: node('report', 'cancelled')
     },
     events: [{ ts: '2026-12-05T20:00:00+00:00', event: 'run.started' }],
     gates: null, gate: { id: 'merge', question: 'Merge the sweep after review?', options: ['approve', 'hold'], context: 'Sparse-tier remedy specimen: all twelve nodes earn Complete tier.' },
-    metrics: {}
+    metrics: { tokens_in: 4100000, tokens_out: 210000, api_calls: 63, tool_calls: 31,
+      cost: 0, last_activity: T - 45 }
   },
   'demo-steer': {
     id: 'demo-steer', name: 'demo-steer', status: 'running', terminal: false, runner_live: true,
@@ -258,7 +267,7 @@ export const DETAILS_EXTRA = {
   },
   'demo-nograph': {
     id: 'demo-nograph', name: 'demo-nograph', status: 'done', terminal: true, runner_live: false,
-    started: null, owner: null, nodes_done: 0, nodes_skipped: 0, nodes_total: 0, updated: T + 1,
+    started: null, owner: null, nodes_done: 0, nodes_skipped: 0, nodes_total: 0, updated: T - 172800,
     description: 'Published nothing — no graph was recorded',
     runner_exit: { reason: 'done', at: '2026-12-05T20:00:00+00:00', graph_fingerprint: '0123456789abcdef' },
     graph: { name: 'demo-nograph', description: 'Published nothing — no graph was recorded', nodes: [] },
