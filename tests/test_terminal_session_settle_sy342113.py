@@ -2115,6 +2115,52 @@ def leg_xix():
 
 
 # ============================================================================
+# (xx) est-sy342.164 FU-R4 — the DEFAULT control endpoint keeps a POSITIVE
+# test. The (xiv) leg once leaned on the fake gateway sitting at core's own
+# default, $HERMES_HOME/gateway.sock (see the FU-5 note inside leg (xiv));
+# FU-5 (#966) named the endpoint explicitly and the default face lost its only
+# dial. The hold asked whether another test still covers default-endpoint
+# resolution and it does not: at forge/main 4970fcdb a mutant that deletes the
+# `home / "gateway.sock"` candidate from wf.py's fallback tuple leaves this
+# file ALL PASS and test_viewer_disconnect_orcj9129.py 87/87 — that file pins
+# only the negative faces (no channel anywhere -> no_channel; a fixture-only
+# env name is not obeyed). A production candidate no test dials is exactly the
+# silent-face class. This leg pins the face at the settle's own seam. FU-5's
+# length law is honoured: the home is built under a fixed short /tmp dir (never
+# TMPDIR-derived), and the bind registers itself through the FU-R3 wrap.
+# ============================================================================
+def leg_xx():
+    global GW
+    with TemporaryDirectory(prefix="s", dir="/tmp") as td:   # FU-5: short, never TMPDIR
+        home = Path(td) / "home"
+        home.mkdir()
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.sock_path = home / "gateway.sock"    # core's OWN default endpoint
+        gw.start_socket()
+        gw.seed("s0", "wf:xx:nid#a0", running=False,
+                pending=[{"admission_id": "a-q", "status": "queued"}])
+        with _env({"HERMES_HOME": str(home)}), \
+                patch.object(wf, "_native_wake", return_value=None), \
+                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+            r = wf._gateway_turn_settle("wf:xx:nid#a0", home)
+        frame = gw.sock_frames[0] if gw.sock_frames else {}
+        check("(xx) FU-R4: with the seat knob unset the settle resolves core's OWN default endpoint — the session.interrupt envelope lands on $HERMES_HOME/gateway.sock and the readback settles the row (reversal: delete the home/gateway.sock candidate from wf.py's fallback tuple and this check reddens to no_channel while every named-knob leg stays green — the exact mutant that was suite-invisible at 4970fcdb)",
+              r["phase"] == "settled_after_dial" and r["settled"] is True
+              and frame.get("protocol") == 1
+              and frame.get("verb") == "session.interrupt"
+              and (frame.get("params") or {}).get("session_id") == "s0"
+              and len(gw.sock_frames) == 1,
+              f"r={r} frames={gw.sock_frames}")
+        check("(xx) FU-R4: the dial ran the fake core's one-shot semantics — the answering session.interrupt ENDED the row and took the queued notice terminal, so a boot finds no replay",
+              gw.live_queue("s0") == [] and gw.sessions["s0"]["ended_at"] is not None,
+              f"q={gw.live_queue('s0')} s={gw.sessions['s0']}")
+        check("(xx) FU-R4 + FU-R3: the default-endpoint bind registered itself with no manual append — the leg home is in SOCK_BIND_DIRS, so a future TMPDIR-derived home here would surface in the (wiring) FU-5 all() conjunct (this one is a fixed short /tmp dir, so it passes that conjunct too)",
+              str(home) in SOCK_BIND_DIRS,
+              f"bound={sorted(set(SOCK_BIND_DIRS))}")
+        gw.stop_socket()
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -2178,7 +2224,7 @@ if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
                 leg_viii, leg_ix, leg_x, leg_xi, leg_xii, leg_xiii,
                 leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_xviii, leg_xix,
-                leg_wiring):
+                leg_xx, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
