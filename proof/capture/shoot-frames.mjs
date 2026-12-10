@@ -354,7 +354,10 @@ for (const f of FRAMES) {
     // chip first — the filmstrip's subject is the RUNNING rows, not the held
     // band that otherwise owns a 300px strip.
     if (f.chip) {
-      await evalJson(`(() => { const b = [...document.querySelectorAll('.wf-fleet-pills button')].find(e => (e.textContent || '').startsWith(${JSON.stringify(f.chip)} + ' ')); if (b) b.click(); return JSON.stringify(!!b) })()`)
+      // Every pane carries its own chip row (the rail's is hidden at this
+      // width), so press the chip in EACH — pressing only the first match
+      // filtered the rail and left the landing on All.
+      await evalJson(`(() => { const bs = [...document.querySelectorAll('.wf-fleet-pills button')].filter(e => (e.textContent || '').startsWith(${JSON.stringify(f.chip)} + ' ')); bs.forEach(b => b.click()); return JSON.stringify(bs.length) })()`)
       await new Promise(r => setTimeout(r, 300))
     }
     probe = JSON.parse(await evalJson(PROBE))
