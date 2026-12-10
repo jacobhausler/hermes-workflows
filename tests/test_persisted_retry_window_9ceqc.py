@@ -1159,5 +1159,51 @@ check("I2 the watchdog revival of a killed park ran its fresh generation: the P4
                   "rec": {k: rec7.get(k) for k in ("status", "error_class", "refusal")},
                   "tick_out": (_wd7.stdout + _wd7.stderr)[-300:]}))
 
+# ---------- est-sy342.150 FU-A (#963 re-review follow-up): the settle-before-
+# restamp branch in `_retry_window_rebase_park` (`eff = _park_pending_base(d, hi)`)
+# was unpinned — mutant MH2d (`eff = cur_b`) left this file at 61/0 and the
+# review's probe differed from head on no face. The branch is reachable: a
+# provisional raise whose revert write failed (FU-B's fail-open face) or whose
+# boot-side gate never ran leaves an UNEARNED `park_pending` on disk, and the
+# next park's pre-spawn stamp must settle it FIRST (H2: "a re-stamp can never
+# compound onto a raise whose respawn never landed"). MH2d starts the new raise
+# from the RAISED base, making an unearned raise permanent or compounding it.
+# Hand-seeded faces (in-process, deterministic): the raise is unearned while the
+# spawn it pre-billed has no log (`hi < spawn`).
+r15 = fresh_run("u15-settle-restamp")
+(r15 / "logs").mkdir()
+for _i15 in (0, 1):
+    (r15 / "logs" / f"a.a{_i15}.log").write_text("x")
+(r15 / "retry-window.json").write_text(json.dumps({"a": {
+    "deadline": time.time() + 60.0, "attempts": 1, "base": 2,
+    "park_pending": {"spawn": 2, "base": 1}, "log": []}}))
+wf._retry_window_rebase_park(r15, "a", "a", None, imminent=1)
+_w15 = json.loads((r15 / "retry-window.json").read_text())["a"]
+check("U15 a re-stamp over an UNEARNED raise settles to the fallback base: hi 1 "
+      "(a2 never opened its log) with the imminent spawn already inside the "
+      "fallback floor leaves {base: 1} and NO marker — the unearned raise "
+      "forfeits and nothing re-raises (MH2d: eff = cur_b keeps the stranded "
+      "base 2, making the unearned raise permanent)",
+      _w15.get("base") == 1 and "park_pending" not in _w15, json.dumps(_w15))
+
+r15b = fresh_run("u15-restamp-raise")
+(r15b / "logs").mkdir()
+for _i15b in (0, 1, 2):
+    (r15b / "logs" / f"a.a{_i15b}.log").write_text("x")
+(r15b / "retry-window.json").write_text(json.dumps({"a": {
+    "deadline": time.time() + 60.0, "attempts": 1, "base": 2,
+    "park_pending": {"spawn": 4, "base": 1}, "log": []}}))
+wf._retry_window_rebase_park(r15b, "a", "a", None, imminent=1)
+_w15b = json.loads((r15b / "retry-window.json").read_text())["a"]
+check("U15b a re-stamp that DOES raise starts the raise from the fallback base: "
+      "hi 2 (a4 — and so a3 — unlanded), eff 1, booked max(1, 2-1)=1, nb "
+      "max(1, 2+1-1)=2 → {base: 2, park_pending: {spawn: 3, base: 1}} — the new "
+      "marker names the CURRENT pre-billed spawn and carries the OLD fallback, "
+      "never the raised base (MH2d: eff 2 → booked 1 counts the unearned raise "
+      "as ground → nb 3 and marker fallback 2 — the raise compounds)",
+      _w15b.get("base") == 2
+      and _w15b.get("park_pending") == {"spawn": 3, "base": 1},
+      json.dumps(_w15b))
+
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
