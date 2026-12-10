@@ -7168,7 +7168,8 @@ _RESUME_STRIPPED_FLAGS = ("--max-turns", "--run-budget", "--reasoning",
 
 def _titled_session_row_read(title, home=None):
     """(exists, transient_failure): the tri-state row-existence evidence of
-    `_titled_session_row_exists` PLUS the reason a None happened, read from
+    the resume-face strip (bd_2026-11-13-aryh) PLUS the reason a None
+    happened, read from
     THIS read's own exception. `transient_failure` is True only when the
     raise is real lock contention (`_sqlite_error_is_final` law — the same
     classifier every state.db ladder uses); every deterministic shape
@@ -7177,7 +7178,14 @@ def _titled_session_row_read(title, home=None):
     SECOND connect running the proxy query `select 1 from sessions limit 0`
     — blind to the shape its own read hits: a `sessions` table without a
     `title` column passes the proxy and paid the 0.2 s re-probe for a
-    deterministic `no such column`. One read, no second connect."""
+    deterministic `no such column`. One read, no second connect.
+    est-sy342.140 FU-3: the one-call wrapper `_titled_session_row_exists`
+    is deleted (zero production callers; the fold itself is the interpreter).
+    A zero-message row COUNTS: the titled-create convoy lands server-side
+    after the client gave up (core branch fix/titled-create-convoy-retry
+    field data), and that is exactly the row the next spawn re-enters — the
+    DECISION is the fold's, not this probe's (est-orcj9.596). The WHY behind
+    a None (final vs lock) is this tuple's second half."""
     if not title:
         return None, False
     import sqlite3
@@ -7197,22 +7205,6 @@ def _titled_session_row_read(title, home=None):
         return None, not _sqlite_error_is_final(e)
     except Exception:
         return None, False
-
-
-def _titled_session_row_exists(title, home=None):
-    """Row-existence evidence for the resume-face strip (bd_2026-11-13-aryh):
-    True when the exact `--continue <title>` key already has a sessions row,
-    False when it has none, None when the evidence is unavailable (missing db,
-    unreadable db, query failure). A zero-message row COUNTS: the titled-create
-    convoy lands server-side after the client gave up (core branch
-    fix/titled-create-convoy-retry field data), and that is exactly the row the
-    next spawn re-enters. Three-state on purpose: the DECISION is the fold's, not
-    this probe's — _resume_face_strip_evidence reads every candidate home and
-    interprets (est-orcj9.596): a missing db is definitive no-row, a present-but-
-    unreadable one is unknown, and the caller fails CLOSED on unknown only where
-    its run's spawn-ledger proves a prior dispatch of the skey. The WHY behind a
-    None (final vs lock) rides `_titled_session_row_read`."""
-    return _titled_session_row_read(title, home)[0]
 
 
 # est-orcj9.596: one bounded re-read of a present-but-unreadable db. The filed
@@ -9106,8 +9098,10 @@ def _owner_turn_cancel_s(meta):
 # database` (SQLITE_READONLY_ROLLBACK, errorcode 776): rollback recovery
 # needs to write and a ro connection cannot, so the raise is deterministic
 # and final at the first read (pre-#944 paid the full 12; S12/S12c pin the
-# message and the shape). The raise is universal across sqlite builds —
-# recovery must write, and no ro connection can; a journal whose header was
+# message and the shape). It is the documented SQLite case — the rescode
+# exists precisely for a hot journal that needs rollback while the
+# database reads read-only — so no per-build verification is owed; a
+# journal whose header was
 # never synced is NOT hot — invisible to every reader, it reads normally);
 # every other error — no such table, no such column, unable to open
 # database file (absent-permission or missing), file is not a database —
@@ -9154,8 +9148,8 @@ def _lane_turn_rows(skey, home=None):
         # deterministic raise — including a ro reader's failed hot-journal
         # recovery, `attempt to write a readonly database`
         # (SQLITE_READONLY_ROLLBACK; pre-#944 paid 12 sleeps on it; S12
-        # pins the message, S12c the real fixture — the raise is universal
-        # across sqlite builds: a hot journal forces recovery, which a ro
+        # pins the message, S12c the real fixture — a documented
+        # SQLite case: a hot journal forces recovery, which a ro
         # connection cannot write; a journal whose header was never synced
         # is not hot and reads normally) — stops at the first read. A
         # momentary lock is NOT the absence of the authority:
@@ -15195,9 +15189,18 @@ def _redrive_front_gate(meta, kind, ident, node):
                         "retry_refused": ot["refused"],
                         "owner_turn": dict(ot.get("payload") or {}),
                         "attempts_log": [entry], "attempts": 0, "ms": 0}
-            log(run, kind + ".redrive_gated", owner_turn=ot.get("proof"),
-                **(ident or {}))      # the fence ran and passed — evidence,
-            # not a silent spawn (R8's law for the in-ladder gate)
+            # est-sy342.129 (MERGE FU-2) extends to the PASS path per
+            # est-sy342.140 FU-2: a fence that PASSED must not die on its
+            # own evidence append — the verdict stands, the event is
+            # evidence (same never-raises law and same bare-Exception
+            # reason: a stream fault raises ValueError, not OSError).
+            try:
+                log(run, kind + ".redrive_gated", owner_turn=ot.get("proof"),
+                    **(ident or {}))      # the fence ran and passed — evidence,
+            except Exception:
+                pass                      # not a silent spawn (R8's law for
+            # the in-ladder gate; S15 pins the guard, the reversal is
+            # removing it)
     return None
 
 
