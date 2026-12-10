@@ -139,6 +139,10 @@ export const Fragment = 'Fragment'
   const GATE = { id: 'review', question: 'Save this review decision?',
     options: ['Approve review', 'Keep for revision'], context: 'Isolated review workflow' }
   const OWNER = { session_id: 'owner-sess' }
+  // r4:gate (item 11): the gate surfaces render the door's ISO stamp as a
+  // humane local short date once it is older than a day.
+  const HUMAN_AT = new Date('2026-11-23T03:00:00+00:00').toLocaleString(undefined,
+    { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
   // -- 1. held: verbatim question, declared requester, every option enabled ----
   {
@@ -190,9 +194,13 @@ export const Fragment = 'Fragment'
     assert.ok(globalThis.__invalidations >= 1, 'the census is invalidated before any re-read')
     const notif = globalThis.__notifs.find(n => n.kind === 'success')
     assert.ok(notif, 'a success receipt toast fires')
+    // r4:gate (REVISIONS item 11): the server-stamped time renders in HUMAN
+    // terms (a >24h stamp reads as a local short date); no raw ISO string
+    // reaches the rendered message.
     assert.equal(notif.message,
-      '◇ Answer saved · Approve review · Isolated review workflow · R1 / review · 2026-11-23T03:00:00+00:00',
+      `◇ Answer saved · Approve review · Isolated review workflow · R1 / review · ${HUMAN_AT}`,
       'the toast IS the receipt: answer saved, exact answer, requester, run / gate, server-stamped time (Q2)')
+    assert.doesNotMatch(notif.message, /\d{4}-\d{2}-\d{2}T/, 'no raw ISO stamp in the receipt toast (item 11)')
     assert.equal(notif.action.label, 'View exact gate', 'the toast action is the exact-gate jump')
     $selRun.set('OTHER') // viewer was somewhere else — the click must re-point identity
     $selNode.set(null)
@@ -205,8 +213,9 @@ export const Fragment = 'Fragment'
     const tLocal = render({ runId: 'R1', gate: GATE, owner: OWNER, events: [] })
     assert.ok(textOf(tLocal).includes('Answer saved · nothing will be sent on this path.'),
       'the receipt renders in place from this write, before any refetch lands')
-    assert.ok(textOf(tLocal).includes('Answered · 2026-11-23T03:00:00+00:00'),
+    assert.ok(textOf(tLocal).includes(`Answered · ${HUMAN_AT}`),
       'the pre-refetch receipt already carries the DOOR-stamped time, not a client clock')
+    assert.doesNotMatch(textOf(tLocal), /\d{4}-\d{2}-\d{2}T/, 'the receipt renders no raw ISO stamp (item 11)')
   }
 
   // -- 5a. SAME-MOUNT refetch (review-2 Q1): the durable record outranks the
@@ -220,7 +229,7 @@ export const Fragment = 'Fragment'
     const text = textOf(t)
     assert.ok(text.includes('held 5m'),
       'same-mount refetch: dwell is the FIXED recorded age (5m), not now-minus-held (Q1)')
-    assert.ok(text.includes('Answered · 2026-11-23T03:00:00+00:00'),
+    assert.ok(text.includes(`Answered · ${HUMAN_AT}`),
       'the durable server timestamp renders once the read model carries it')
     // Durable truth outranks the optimistic local record: if the read model
     // shows a different answer (amend + re-answer beat our paint), the

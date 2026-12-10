@@ -209,6 +209,9 @@ const DOOR_STATES = ['gate-held', 'gate-answering', 'toast']
 function stage () {
   if (NO_ROW.includes(state)) return
   if (DOOR_STATES.includes(state)) return
+  // r4:gate (CG-1, REVISIONS item 11): 05 answers THROUGH the door over the
+  // landing, so its receipt-in-place is the door's — no record navigation.
+  if (state === 'gate-answered') return
   // RC11 re-roll (cause 1): fleet-state frames capture the LANDING with no
   // selection — the record is opened only by deliberate navigation, which the
   // shot map marks with ?open=1 (frames 13/16/19/26 show a record on purpose).
@@ -301,7 +304,7 @@ if (!NO_ROW.includes(state)) STEPS.push(stage)
 switch (state) {
   case 'panel': STEPS.push(() => (nodePill(nodeSel) || nodeEl(nodeSel))?.click()); break
   case 'fleet-expanded': STEPS.push(expandFan); break
-  case 'gate-answered': STEPS.push(clickAnswer); break
+  case 'gate-answered': STEPS.push(openAskDoor, clickAnswer); break
   case 'gate-held': STEPS.push(openAskDoor); break
   case 'gate-answering': case 'toast': STEPS.push(openAskDoor, clickAnswer); break
   // The click-through frame opens the RECORD (that is its subject), so the
