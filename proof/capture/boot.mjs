@@ -73,11 +73,21 @@ plugin.register({ rest, register: reg => { regs[reg.id] = reg } })
 sdk.setRenderHook(schedule)
 sdk.host.state.focusedSessionId.set(FOCUS.sessionId)
 sdk.host.state.focusedStoredSessionId.set(FOCUS.storedId)
+// r4:chat: the in-chat frames (08/09/18) — their ids, in transcript order.
+const CHAT_STATES = {
+  'retry-before': ['demo-hold', 'demo-incident', 'demo-redrive', 'not/a/valid/run'],
+  'retry-after': ['demo-hold', 'demo-incident', 'demo-redrive', 'not/a/valid/run'],
+  'inchat-expanded': ['demo-hold', 'demo-steer', 'demo-archive']
+}
+const RETRY_STATES = ['error', 'error-retry', 'retry-before', 'retry-after']
 sdk.setBackend({
   mode: state === 'skeleton' ? 'pending'
-    : (state === 'error' || state === 'error-retry') ? 'stale-error' : 'live',
+    : RETRY_STATES.includes(state) ? 'stale-error' : 'live',
   list: state === 'empty' ? EMPTY_LIST : LIST,
-  details: DETAILS
+  details: DETAILS,
+  // RC-11 BEFORE (08/09): the first card's run answers its first read with an
+  // error — the valid-id 'unknown' card; its Retry read lets the read land.
+  failRuns: new Set(state === 'retry-before' || state === 'retry-after' ? ['demo-hold'] : [])
 })
 
 
@@ -146,7 +156,30 @@ function repairClasses (root) {
 
 // ---- mount ------------------------------------------------------------------
 function tree () {
-  if (state === 'directive' || state === 'inchat-expanded' || state === 'fanstrip') {
+  // r4:chat (08/09/18): the screen an operator actually has in a chat — the
+  // WORKFLOWS pane docked left, the transcript's ::workflow cards in the main
+  // column, the composer strip below. Several cards, so the expanded and the
+  // collapsed baselines (and the tri-state retry words) share one image.
+  if (CHAT_STATES[state]) {
+    const directive = regs.directive.data
+    return jsx('div', {
+      className: 'fx-app',
+      children: [
+        jsx('div', {
+          className: 'fx-row',
+          children: [
+            jsx('div', { className: 'fx-pane', children: regs.pane.render() }),
+            jsx('div', {
+              className: 'fx-chat',
+              children: CHAT_STATES[state].map(id => jsx('div', { className: 'fx-chat-turn', children: directive.render({ attrs: { id } }) }, id))
+            })
+          ]
+        }),
+        jsx('div', { className: 'fx-strip', children: regs['session-strip'].render() })
+      ]
+    })
+  }
+  if (state === 'directive' || state === 'fanstrip') {
     return jsx('div', {
       className: 'fx-transcript',
       children: regs.directive.data.name === 'workflow'
@@ -195,7 +228,7 @@ const nodePill = id => app.querySelector(`[data-node="${id}"] button[data-graph-
 // after renders pixel-equal to a fresh mount (frame 01) — a lookalike with no
 // pixels of its own. The retry transition rides the record (the driver sends
 // ?open=1 for that frame), where the chip's disappearance is a visible delta.
-const NO_ROW = ['empty', 'skeleton', 'error', 'directive', 'inchat-expanded', 'fanstrip']
+const NO_ROW = ['empty', 'skeleton', 'error', 'directive', 'inchat-expanded', 'fanstrip', 'retry-before', 'retry-after']
 // CG-1: the gate/toast frames are LANDING frames with a door over them (their
 // targets show the fleet behind the scrim, not a record). The row click that
 // opens a record belongs to the frames whose target IS a record.
@@ -274,6 +307,15 @@ function expandCard () {
   if (!b) throw new Error('fixture: no directive expand control on the card')
   b.click()
 }
+// r4:chat (09): the AFTER half presses BOTH reads a human would — the
+// failed card's Retry read, then the rail's — so the card and the rail each
+// carry their own receipt (cache retained, no work retried).
+function clickReadIn (sel) {
+  const scope = app.querySelector(sel)
+  const b = scope && [...scope.querySelectorAll('button')].find(x => /^Retry read$/.test(x.textContent.trim()))
+  if (!b) throw new Error('fixture: no Retry read control in ' + sel)
+  b.click()
+}
 function clickRetryChip () {
   const b = btnMatching(/retry/i)
   if (!b) throw new Error('fixture: no census retry affordance in the error branch')
@@ -308,6 +350,7 @@ switch (state) {
     if (b) b.click()
   }); break
   case 'error-retry': STEPS.push(clickRetryChip); break
+  case 'retry-after': STEPS.push(() => clickReadIn('.fx-chat'), () => clickReadIn('.fx-pane')); break
 }
 STEPS.push(() => { repairClasses(app); window.__fxReady = state })
 ;(function ladder (i) {

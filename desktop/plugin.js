@@ -1360,7 +1360,7 @@ function DirectiveBody({ id }) {
   // RC-11 (09) data-wins-over-error as COPY: a cached read says so, a read
   // the operator asked for says it landed — and neither claims a work retry.
   const note = stale ? ['Last good read retained', 'the latest read failed', 'no work was retried']
-    : readAsked ? ['Read restored just now', 'no work was retried', ...(ra ? [] : ['retry availability unchanged'])]
+    : readAsked ? ['Read restored just now', 'no work was retried']
       : []
   if (ra) note.push(ra.label, ra.reason)
   const title = displayTitle(data)
@@ -1435,7 +1435,9 @@ export function readFailLine(subject, message, loadedAt) {
   const when = !loadedAt ? 'nothing loaded yet' : !age || age === 'now' ? 'last loaded just now' : `last loaded ${age} ago`
   return {
     long: [`${subject} unreachable`, message ? String(message) : null, when].filter(Boolean).join(' · '),
-    short: !loadedAt ? 'Unreachable' : `Unreachable · ${!age || age === 'now' ? 'just now' : `${age} ago`}`
+    // The rail's form keeps the mode pair's vocabulary: rows on screen are
+    // 'cached' (as of when), nothing on screen is 'offline'.
+    short: !loadedAt ? 'Offline' : `Cached · ${!age || age === 'now' ? 'just now' : `${age} ago`}`
   }
 }
 function ReadFailBanner({ subject, error, loadedAt, busy, onRetry }) {
@@ -1455,7 +1457,10 @@ function ReadFailBanner({ subject, error, loadedAt, busy, onRetry }) {
  *  Dismiss (no glyph-only affordance). */
 function ReadRestored({ onDismiss }) {
   return jsxs('div', { className: 'wf-readok', role: 'status', children: [
-    jsx('span', { className: 'wf-readok-text', children: 'Read restored just now · rows are current · no work was retried' }, 't'),
+    jsxs('span', { className: 'wf-readok-text', children: [
+      jsx('span', { className: 'wf-readfail-long', children: 'Read restored just now · rows are current · no work was retried' }, 'l'),
+      jsx('span', { className: 'wf-readfail-short', children: 'Read restored · nothing retried' }, 's')
+    ] }, 't'),
     jsx('button', { type: 'button', className: 'wf-readok-act', onClick: onDismiss, children: 'Dismiss' }, 'd')
   ] })
 }
@@ -3503,7 +3508,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // RC-11: the read-failure line rides item 12's banner (neutral '!', recessed
   // ground, ≤56px) with a 44px Retry read at the body tier, inset to the list's
   // own content column so it sits over the rows it qualifies.
-  `.wf-readfail { margin: 8px 12px; }` +
+  `.wf-readfail { min-height: 56px; padding: 0 6px 0 12px; margin: 8px 12px; }` +
   `[data-wf-width="wide"] .wf-readfail, [data-wf-width="xwide"] .wf-readfail, [data-wf-width="xxwide"] .wf-readfail { margin: 12px 24px 8px; max-width: 1352px; }` +
   `.wf-readfail-page { padding: 16px 24px; }` +
   `.wf-readfail-page .wf-readfail { margin: 0; max-width: 1352px; }` +

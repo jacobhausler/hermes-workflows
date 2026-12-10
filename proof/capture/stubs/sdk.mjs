@@ -147,7 +147,12 @@ class Qc {
     // renderers repaint, which is the retry-after TRANSITION the 09 frame
     // photographs. (The plugin's chip calls exactly this method; it used to
     // notify nobody, so 08 and 09 collapsed to one screen.)
-    if (backend.mode === 'stale-error') backend.mode = 'live'
+    // r4:chat (frames 08/09): a RUN key re-reads that run only — the run's
+    // read lands (failRuns forgets it) and the census tier is untouched, so
+    // the card's Retry read and the rail's Retry read are separate facts.
+    const key = (o && o.queryKey) || []
+    if (key[1] === 'run') backend.failRuns?.delete(key[2])
+    else if (backend.mode === 'stale-error') backend.mode = 'live'
     listeners.forEach(f => f(o))
     schedule()
   }
@@ -164,6 +169,14 @@ const pending = { isLoading: true, isPending: true, data: undefined, error: null
 
 export function useQuery (opts) {
   if (backend.mode === 'pending') return pending
+  // r4:chat (frames 08/09, CG-7): a run id in backend.failRuns answers its
+  // read with an error and NO data — the valid-id-first-read-failed card
+  // (RC-11 'unknown'); invalidating that run's key lets the next read land.
+  const qk = opts.queryKey || []
+  if (qk[1] === 'run' && backend.failRuns?.has(qk[2])) {
+    return { isLoading: false, isPending: false, data: undefined, isFetching: false,
+      error: { message: 'fixture: run read failed' }, refetch: () => {} }
+  }
   // 'stale-error': the census walk failed but the last good list is still
   // cached — the data-wins-over-error tier the pane renders as rows + a
   // clickable '— stale · retry' chip. refetch() re-walks and the cache wins.
@@ -171,6 +184,9 @@ export function useQuery (opts) {
     return {
       isLoading: false, isPending: false, data: backend.list,
       error: { message: 'fixture: census walk failed' },
+      // r4:chat (08): the last successful census read, two minutes back —
+      // the read-failure line states how old the rows beneath it are.
+      dataUpdatedAt: Date.now() - 120000,
       refetch: () => { backend.mode = 'live'; schedule() }
     }
   }
