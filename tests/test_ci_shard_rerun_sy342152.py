@@ -19,6 +19,9 @@ Pins (all offline; parse .github/workflows/ci.yml, no hosted API):
     est-sy342.157): quoted true and a trailing ` # ...` comment are valid
     spellings and satisfy the pin; anything else (absent, false, 'false')
     still fails closed;
+  * the attempt-name fan-in leg counts run_attempt only in the merge step's
+    shell CODE — a mention inside a comment is prose, not wiring (FU-4,
+    est-sy342.157);
   * the gates job's merged-ledger upload (name `ci-out`, under if: always())
     is rerun-safe the same way — a failed-jobs rerun replays that step and
     the duplicate upload is accepted (the bead's run 48514673867 shows a
@@ -185,6 +188,27 @@ def rerun_safe(step):
     return scalar_is_true(step["with"].get("overwrite", ""))
 
 
+def shell_code(text):
+    """Drop shell comments from a run-step blob: a `#` opens a comment when
+    it starts a word (line start, or after whitespace); the comment runs to
+    end of line. Quote tracking is deliberately absent — the pin only asks
+    whether the surviving text names run_attempt, and no `${{ }}` expression
+    or path in this workflow carries a word-initial `#`."""
+    kept = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        cut = re.search(r"\s+#", line)
+        kept.append(line[:cut.start()] if cut else line)
+    return "\n".join(kept)
+
+
+def merge_step_selects_attempt(step_text):
+    """FU-4 (est-sy342.157): the merge step names run_attempt in its CODE —
+    a mention inside a comment does not wire anything."""
+    return "run_attempt" in shell_code(step_text)
+
+
 if shard_ups:
     check("a rerun replaces the shard ledger (overwrite: true, or the name "
           "carries github.run_attempt): no two same-name shard artifacts "
@@ -203,9 +227,10 @@ if merged_ups:
 shard_name = shard_ups[0]["with"].get("name", "") if shard_ups else ""
 if "github.run_attempt" in shard_name:
     check("attempt-named shard artifacts require a newest-attempt fan-in "
-          "(the merge step must select by run_attempt, not the bare dir)",
-          "run_attempt" in merge_step,
-          f"merge step text lacks run_attempt: {merge_step[:120]!r}")
+          "(the merge step must select by run_attempt in its code, not the "
+          "bare dir and not a comment)",
+          merge_step_selects_attempt(merge_step),
+          f"merge step code lacks run_attempt: {shell_code(merge_step)[:120]!r}")
 
 # --- FU-3 (est-sy342.157): the overwrite scalar is read, not string-matched ---
 check("the overwrite pin accepts the quoted spelling (overwrite: 'true')",
@@ -221,6 +246,18 @@ check("the overwrite pin refuses false in every spelling and an absent key "
                                    "overwrite": "false  # two slots can exist"}})
       and not rerun_safe({"with": {"name": "ci-out-shard-0"}})
       and not rerun_safe({"with": {"name": "ci-out-shard-0", "overwrite": "trueish"}}))
+
+# --- FU-4 (est-sy342.157): a comment is not wiring ---
+check("run_attempt named only inside a merge-step comment does NOT satisfy "
+      "the fan-in wiring leg",
+      not merge_step_selects_attempt(
+          "# fan-in selects the newest run_attempt slot\n"
+          "  gh run download -n ci-out-shard-3 -d shards/ci-out-shard-3\n"
+          "  seq 0 $((SHARDS - 1))  # zero based\n"))
+check("run_attempt in a live command DOES satisfy it",
+      merge_step_selects_attempt(
+          "  AT=$(gh api repos/o/r/actions/runs/$RUN --jq .run_attempt)\n"
+          "  # a stale comment\n"))
 
 # --- the fan-in shape the cure preserves ---
 check("fan-in keeps its explicit per-shard merge (pattern download + "
