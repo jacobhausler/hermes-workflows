@@ -7126,10 +7126,14 @@ def act_redrive(args):
                 # est-sy342.40: the enumeration is the SAME computation the
                 # wave performs at dispatch (wfcommon.fan_item_replay_scan) —
                 # one definition of "what stands", answered here and honored
-                # there. Preservation is static-roster-scoped: a dynamic leg
-                # re-launches as one fresh captured pair (#692-F), so the
-                # door must not advertise a receipt the scheduler will
-                # re-commit. A committed `failed` fact (a cancel straggler's
+                # there. A dynamic roster's legs enter the answer only when the
+                # dispatch-input capture binds them to the value this wave would
+                # dispatch (est-sy342.137): the door and the wave call the same
+                # function with the same bytes, so a receipt can never name a
+                # leg the scheduler re-commits — the failure this enumeration
+                # exists to prevent. An UNBOUND dynamic leg still re-launches as
+                # one fresh captured pair (#692-F) and is not claimed here.
+                # A committed `failed` fact (a cancel straggler's
                 # failed+cancelled record included — est-6226) re-drives,
                 # never preserves. Under `new-fingerprint-rerun` every
                 # preserved fact is stale-by-mode (stale == pending): the leg
