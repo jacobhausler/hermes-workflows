@@ -1286,5 +1286,191 @@ check("FU-C (S4): a schema'd adopted prose disconnect capture commits viewer_dis
       and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
       str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})[:300])
 
+# ---- est-sy342.135 item 3 (the #950 review's FU-3/probe s11): path-invariance ----
+# on the DECLINED-fence face. A schema'd adopted capture whose fenced answer
+# parses but misses the node schema, followed by core's real disconnect print,
+# commits viewer_disconnect WITH the settlement — exactly what run_child's
+# rc!=0 twin does for the same capture (its answer_schema_invalid rung sits
+# behind `if eclass == "unknown"`, so a typed death outranks the decline).
+# RED at origin/main: failed answer_schema_invalid, gateway_settlement absent,
+# 0 frames, the LIVE row never dialled (the decline returned before the death
+# path could classify). REVERSAL: restoring `if _asi or not _disc_print:`
+# reddens this leg alone.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s11decline", '```json\n{"x": 1}\n```\n' + DISC_ERR + "\n\nsession_id: @SID@\n", REQ)
+check("item 3: an adopted DECLINED fence over core's real print commits "
+      "viewer_disconnect with the settlement, not answer_schema_invalid (RED at "
+      "origin/main: answer_schema_invalid, no settlement, 0 frames, row live)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and str(_rec.get("error", "")).startswith("adopted child died (rc unobservable")
+      and _gs_of(_rec).get("phase") == "settled_after_dial"
+      and _gs_of(_rec).get("settled") is True
+      and _gs_of(_rec).get("session_id") == _sid
+      and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+# ---- est-sy342.135 item 4 (the #950 review's FU-4, probes s15/s16): sibling ----
+# death words on the adopt face. F2 and FU-C cover viewer_disconnect; the same
+# done/schema coercion launders the OTHER classes the trailing block types.
+# run_child types them off _classify_rc_output before any schema bucket, so the
+# adopt face must too: NOT_SENT's print commits failed not_sent (and NOT_SENT
+# owes no settlement — its own words prove nothing was sent, so there is no
+# in-flight turn to dial, exactly like the rc!=0 face), and the core's
+# resume-policy refusal commits route_inexpressible, not `schema`. A valid
+# fence surviving either print rides the harvest partial with the class kept —
+# run_child's N2 law, adopted-face twin. RED at origin/main: the NOT_SENT
+# captures commit done (the prose/valid-fence coercion validated), the refusal
+# commits failed schema; 0 frames either way, the LIVE row never touched.
+# REVERSAL: restoring `_d[0] == "viewer_disconnect"` in _f2_real_error_print
+# (and the `eclass == "viewer_disconnect"` gate) reddens these three legs only.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s15notsent", "Working.\n" + NOTS_ERR + "\n\nsession_id: @SID@\n", None)
+check("item 4: a schemaless adopted NOT_SENT print commits failed not_sent, not done "
+      "(RED at origin/main: done — the coercion laundered the death), and owes no "
+      "settlement (nothing was sent: no frame, no gateway_settlement, row stays live)",
+      _rec.get("status") == "failed" and _rec.get("error_class") == "not_sent"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s14notfence", FENCE_OK + NOTS_ERR + "\n\nsession_id: @SID@\n", REQ)
+check("item 4: a valid fence surviving the NOT_SENT print harvests as partial not_sent, "
+      "not done (run_child's N2 law on the adopted face; RED at origin/main: done)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and _rec.get("error_class") == "not_sent"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "output")})[:200])
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s16refusal", "Working.\nError: Resume retains gateway session policy; creation "
+                  "overrides are unsupported on resume.\n", REQ)
+check("item 4: a schema'd adopted capture printing the core's resume-policy refusal "
+      "commits route_inexpressible, not failed schema (RED at origin/main: schema), "
+      "with no settlement and no dial (the refusal creates no in-flight turn)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "route_inexpressible"
+      and str(_rec.get("error", "")).startswith("adopted child died (rc unobservable")
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)}")
+
+# item 4 workdir face (HOLD 7579496057 B1): the same NOT_SENT print with the
+# schema'd node's answer riding the child work dir instead of a stdout fence —
+# the `if hv_wd is not None:` return is a separate hunk from the fence return
+# s14notfence pins, and it owes the same law: the death's OWN class survives
+# the harvest, and NOT_SENT still owes no settlement (the stamp stays
+# viewer_disconnect's alone — this leg pins that no-stamp rule at this return
+# too; s14notfence pins it only at the fence return). RED at origin/main:
+# partial `unknown` — main's `_disc_print` typed only the disconnect, so the
+# workdir return laundered the sibling word. RED under M4w: gating this one
+# return back to viewer_disconnect reddens ONLY this leg (71/1) — s3wprose and
+# s5wd keep viewer_disconnect at this return, and s14notfence/s2fence ride the
+# other, unmuted return.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s17notwd", "Working.\n" + NOTS_ERR + "\n\nsession_id: @SID@\n", REQ,
+    answer_json='{"verdict": "ok", "files": []}')
+check("item 4 (workdir twin): a schema-declined NOT_SENT capture with a valid workdir "
+      "answer.json rides partial not_sent from harvest.source=workdir (RED at "
+      "origin/main: partial unknown; RED under an M4w gating of the hv_wd return to "
+      "viewer_disconnect alone), with no settlement fact, no frame, and the LIVE row "
+      "untouched",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and (_rec.get("harvest") or {}).get("source") == "workdir"
+      and _rec.get("error_class") == "not_sent"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "harvest")})[:300])
+
+# ---- est-sy342.135 item 1 (the #950 review's FU-A residual, probe s9): the ----
+# gate must be EXACT, not trailing-block-wide. The core prints its death as
+# `Error: ` + message on ONE line (gateway_chat.py failed()), so the typed line
+# must BE that print — a quote of the pair on a LATER line under the trailing-
+# block rule is prose the same way S5's quote is: `Error: unrelated trouble`
+# followed by a closing line quoting both clauses is a success capture that
+# mentions an error, and demoting it cancels a completed turn.
+# RED at origin/main (and at bf6f8bf8's probe s9): failed viewer_disconnect +
+# ONE session.interrupt dialled against the LIVE row.
+# REVERSAL: dropping the typed-line-is-the-print check reddens this leg alone.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s9exact", "Error: unrelated tool hiccup was retried\nDone. The capture said: "
+               "gateway disconnected; do not resend the work.\n", None)
+check("item 1: a schemaless adopted capture whose unrelated Error: line is followed by "
+      "a QUOTING line stays done with no dial (RED at origin/main: failed "
+      "viewer_disconnect + a cancel against a completed turn)",
+      _rec.get("status") == "done"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+# the fence twin of the same exactness law, est-sy342.135 item 2 (probe s10
+# family): _f2_real_error_print must LOCATE the fenced blocks (opener paired
+# with a later closer) instead of toggling on every ``` line from the capture
+# start — an ODD fence count before a real print used to hide that print and
+# bring back F2's done laundering. (a) the print after a closed block plus one
+# stray ``` line: 3 fence lines before it, toggle says inside, the print is
+# real. RED at origin/main: done, no dial, row live.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s10parity", "Here is the log:\n```\nError: boot notice\n```\n```\n"
+                 + DISC_ERR + "\n\nsession_id: @SID@\n", None)
+check("item 2: an odd fence count BEFORE the real print does not hide it — the death "
+      "commits viewer_disconnect with the settlement (RED at origin/main: done — the "
+      "line-wise toggle claimed the print sat inside a block)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and _gs_of(_rec).get("phase") == "settled_after_dial"
+      and _gs_of(_rec).get("settled") is True
+      and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+# (b) the counter-pin: a print INSIDE the last PAIRED fenced block stays the
+# answer (the #950 probe s10 shape) — this guards the item-2 cure from
+# over-swinging to "always visible". Green at origin/main (the toggle hid it
+# too); RED under a cure that stops checking paired containment entirely.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s10inside", "Here is the log:\n```\n" + DISC_ERR
+                 + "\n```\nAll fine, finished.\n", None)
+check("item 2 counter-pin: a print inside a PAIRED fenced block is still the answer — "
+      "done, no dial (green at origin/main; reddens only if paired containment dies)",
+      _rec.get("status") == "done"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)}")
+
+# the workdir twin of the same law, est-sy342.135 item 5 (review probe s3w):
+# the same item-3 capture MINUS the fence with a valid <child_work_dir>/
+# answer.json. run_child's rc!=0 harvest branch commits the workdir twin with
+# the death's OWN class and the stamp (wf.py 14100-14108: `error_class:
+# eclass`, stamped under `eclass == "viewer_disconnect"`) for every harvest
+# source — the adopt face must be the same capture classified the same way
+# (est-2ek.1.541 R8 path-invariance). RED at origin/main: partial "schema",
+# no stamp, no dial — the N2 disease through the harvest branch: the re-drive
+# treats the row as an ordinary schema miss while the live turn sat undialled.
+import time as _time5  # noqa: E402
+_time5.sleep(0.0)   # keep the harness's own spawn anchor; the twin rides answer_json
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s5wd", '{"note": "progress so far"}\n' + DISC_ERR + "\n\nsession_id: @SID@\n",
+    REQ, answer_json='{"verdict": "ok", "files": []}')
+check("item 5: a schema-declined capture with the real print and a valid workdir twin "
+      "rides partial viewer_disconnect with the settlement (RED at origin/main: "
+      "partial schema, no stamp), not a laundered schema class",
+      _rec.get("status") == "partial"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and _gs_of(_rec).get("phase") == "settled_after_dial"
+      and _gs_of(_rec).get("settled") is True
+      and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
