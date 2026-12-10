@@ -1775,41 +1775,18 @@ export function safeProfileLabel(map, sessionId) {
 const pillProgress = r =>
   (r?.nodes_done != null && r?.nodes_total != null) ? `${countCell(r.nodes_done, '?')}/${countCell(r.nodes_total, '?')}` : '?'
 
-/** Progress ring (P13, tray row): the ratio speaks as stroke fill ONLY when
- *  KNOWN — an absent ratio renders the word 'unavailable', never an invented
- *  0% fill (the deleted trayBarPct stub). 2sf/measure laws ride the words
- *  beside it; the ring is decoration over the exact x/y text, never instead. */
-function ProgressRing({ done, total, size = 14, color }) {
-  if (!(Number.isSafeInteger(total) && total > 0 && Number.isSafeInteger(done) && done >= 0))
-    return box('wf-micro text-(--ui-text-tertiary)', 'unavailable')
-  const r = (size - 2) / 2
-  const C = 2 * Math.PI * r
-  const frac = Math.min(1, done / total)
-  return jsx('svg', {
-    'aria-hidden': true,
-    width: size, height: size, viewBox: `0 0 ${size} ${size}`,
-    style: { flexShrink: 0 },
-    children: jsxs(Fragment, { children: [
-      jsx('circle', { cx: size / 2, cy: size / 2, r, fill: 'none', stroke: 'var(--ui-stroke-secondary)', strokeWidth: 2 }),
-      jsx('circle', { cx: size / 2, cy: size / 2, r, fill: 'none', stroke: color || 'var(--ui-accent)', strokeWidth: 2,
-        strokeDasharray: `${(C * frac).toFixed(2)} ${C.toFixed(2)}`, strokeLinecap: 'butt',
-        transform: `rotate(-90 ${size / 2} ${size / 2})` })
-    ] })
-  })
-}
-
-// The pill census baseline (INCHAT §1): exact node fraction, an EXPLICIT
-// failure count when nonzero, run wall time under ◷, and the notice census —
-// '— notices' when the evidence is absent (never a fabricated 0, never a
-// reassuring fraction hiding a failure).
-function pillCensusBits(run) {
+// r4:toasttray (RC-17, item 14): the pill's ONE fact line — 'held 7m' (or the
+// status word) then the exact node fraction, an EXPLICIT failure count when
+// nonzero, and 'N notices' only when there are any (the '— notices' sentinel
+// read as a missing value at the same weight as the numeral).
+function pillFacts(run) {
+  const age = heldAge(run)
+  const word = run?.status === 'held' ? (age ? `held ${age}` : 'held') : String(statusLabel(run?.status)).toLowerCase()
   const bits = [pillProgress(run)]
   const f = Number.isSafeInteger(run?.nodes_failed) && run.nodes_failed > 0 ? run.nodes_failed : null
   if (f != null) bits.push(`${f} failed`)
-  const clk = runClock(run)
-  if (clk.label) bits.push(`◷ run ${clk.label}`)
-  bits.push(Number.isSafeInteger(run?.notices) && run.notices >= 0 ? `${run.notices} notices` : '— notices')
-  return bits
+  if (Number.isSafeInteger(run?.notices) && run.notices > 0) bits.push(`${run.notices} notices`)
+  return { word, bits }
 }
 
 /** Rail model over one chat's owned runs. 2.1 (P08/INCHAT §3): attention
@@ -1844,69 +1821,52 @@ export function railModel(ownedRunsList, expanded = false) {
   }
 }
 
-/** The two-baseline run pill (N05, INCHAT §1): baseline 1 = identity (status
- *  glyph, full name, status word); baseline 2 = census (exact node fraction,
- *  failures, ◷ run wall, notices). Native sibling controls: the disclosure
- *  announces aria-expanded/aria-controls, the full-view button is separate,
- *  the container is not an ambiguous click surface (D2 law at rail scale).
- *  P08/D3: pill-embedded GateActions are DELETED — gate release lives on the
- *  expanded tray row (one release surface), never a second one here. */
+/** The run pill — r4:toasttray (RC-17, item 14): ONE 44px line at 13px,
+ *  `◇ name · held 7m · 5/6` — status glyph in tone ink, the name cut at 28
+ *  characters (the whole name rides the tooltip), the status word in tone
+ *  ink, the census muted. The pill is a group; its single native button IS
+ *  the identity and the node-strip disclosure (aria-expanded) — no fold
+ *  glyph beside it. P08/D3: pill-embedded GateActions stay DELETED — gate
+ *  release lives on the expanded tray row (one release surface). */
 export function Pill({ run, sid, open, onToggle }) {
-  const tone = NODE_TONE[run?.status] || NODE_TONE.pending
-  const act = run?.metrics ? { ...activityOf(run.metrics), id: `rail:${run.id}` } : null
-  return jsxs('div', {
-    role: 'group',
+  const st = String(run?.status || '').toLowerCase()
+  const tone = NODE_TONE[st] || NODE_TONE.pending
+  const name = displayTitle(run)
+  const short = name.length > 28 ? `${name.slice(0, 27)}…` : name
+  const { word, bits } = pillFacts(run)
+  return jsx('div', {
+    role: 'group', className: 'wf-pill',
     // Instance label in the tooltip headline; the demoted template rides
     // behind it as the secondary fact.
     title: templateTag(run)
-      ? `${displayTitle(run)} (template ${run.name}) — node strip above the rail`
-      : `${displayTitle(run)} — node strip above the rail`,
+      ? `${name} (template ${run.name}) — node strip above the rail`
+      : `${name} — node strip above the rail`,
     style: {
-      display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 280,
-      fontSize: 'var(--wf-micro-label)', padding: '2px 8px', borderRadius: 'var(--wf-radius-control)',
-      // RC11: an OPEN pill is a pressed surface, not an inset shadow ring.
-      // Parity (14-empty: "rail rides the host sidebar surface instead of the
-      // recess token"): the closed rail interior is the measured recess #020408.
+      display: 'inline-flex', alignItems: 'stretch', maxWidth: 360, minHeight: 'var(--wf-touch)',
+      borderRadius: 'var(--wf-radius-control)',
+      // RC11: an OPEN pill is a pressed surface, not an inset shadow ring;
+      // the closed interior is the measured recess #020408.
       background: open ? 'var(--wf-selected)' : 'var(--wf-recessed)',
       // A box-shadow inside the `border` shorthand is an invalid declaration
-      // the browser drops WHOLE (the open pill would lose its border — an
-      // inverted signal): the ring rides its own real property, and both
-      // colours come from the ONE tone table (border = borderColor; ring =
-      // a centered color-mix of the state's accent).
+      // the browser drops WHOLE: the border is a clean stroke from the ONE
+      // tone table; the ring property stays off.
       border: `1px solid ${tone.borderColor}`,
       boxShadow: 'none',
     },
     children: [
-      jsxs('span', {
-        style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, textAlign: 'left' },
-        children: [
-          jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }, children: [
-            jsx(Dot, { status: run.status, act }),
-            jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }, children: displayTitle(run) }),
-            // ROUND-2 §5 tone table: the state word is a TONE, not a dimmed
-            // copy of the title. Grey at 0.75 read as 'less important text' on
-            // every held card — held is the one state the operator must see
-            // first. The tone table colours it exactly like the row and the
-            // tray do; the same word, the same colour, one vocabulary.
-            jsx('span', { style: { color: (NODE_TONE[String(run.status || '').toLowerCase()] || NODE_TONE.pending).color }, children: statusLabel(run.status) })
-          ] }),
-          jsx('span', {
-            style: { display: 'inline-flex', gap: 6, fontSize: 'var(--wf-micro-label)', lineHeight: 1.2, fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-tertiary)' },
-            children: pillCensusBits(run).map((text, i) => jsx('span', { children: text }, i))
-          })
-        ]
-      }, 'identity'),
-      // Native disclosure, sibling of the identity block (button-in-button
-      // law: the pill is a group, the controls are real buttons).
-      jsx('button', {
-        type: 'button',
+      // Native disclosure (button-in-button law: the pill is a group, the
+      // control is a real button; Enter/Space and focus are native).
+      jsxs('button', {
+        type: 'button', className: 'wf-pill-btn',
         'aria-expanded': !!open,
         'aria-controls': `wf-rail-panel-${sid}-${run.id}`,
-        'aria-label': open ? 'Collapse the node strip' : 'Expand the node strip',
-        title: 'Toggle the mini node strip',
-        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' },
         onClick: e => { e?.stopPropagation?.(); onToggle?.() },
-        children: FOLD_GLYPH[open ? 'open' : 'closed']
+        children: [
+          jsx('span', { 'aria-hidden': true, style: { color: tone.color }, children: statusGlyph(st) }, 'glyph'),
+          jsx('span', { className: 'wf-pill-name', children: short }, 'name'),
+          jsx('span', { style: { color: tone.color }, children: `· ${word}` }, 'word'),
+          jsx('span', { className: 'wf-pill-facts', children: `· ${bits.join(' · ')}` }, 'facts')
+        ]
       }, 'disclose'),
     ]
   }, run.id)
@@ -1934,15 +1894,15 @@ export function PillRail({ runs, sid, railOpen, onPill, expanded, onToggleExpand
       expanded
         ? jsx('button', {
             type: 'button', 'aria-expanded': true,
-            style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' },
+            className: 'wf-pill-more',
             onClick: () => onToggleExpanded?.(),
-            children: `${FOLD_GLYPH.open} fewer`
+            children: 'Show fewer'
           }, 'overflow')
         : overflow > 0
           ? jsx('button', {
               type: 'button', 'aria-expanded': false,
               title: 'Open the full index in place',
-              style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: 'var(--wf-micro-label)' },
+              className: 'wf-pill-more',
               onClick: () => onToggleExpanded?.(),
               // RC11 (F3): the census never hides — the count rides the
               // 'more' word; the affordance is a chip, not a hidden list.
@@ -2007,9 +1967,33 @@ export function trayLiveModel(runs) {
   return trayRunModel(runs).rows.map(r => r.run)
 }
 
+/** r4:toasttray (RC-17, REVISIONS item 14): the caption counts EXACTLY the
+ *  runs the strip shows as pills (railModel's whole set: held → interrupted →
+ *  running), attention first, and names what they are — '2 runs need you ·
+ *  1 held · 1 partial'. The shipped 'N running workflows' counted the live
+ *  arm only and sat over a held AND a partial pill: count and contents
+ *  disagreed. A ledger with no attention reads 'N active runs' (no breakdown
+ *  that would only repeat the number). Pure, node-testable. */
 export function trayRunningLabel(runs) {
-  const count = trayLiveModel(runs).length
-  return { count, line: `${count} running workflows` }
+  const pills = railModel(runs || [], true).pills
+  const byId = new Map((runs || []).filter(Boolean).map(r => [r.id, r]))
+  const count = pills.length
+  const tally = new Map()
+  let running = 0
+  for (const p of pills) {
+    const raw = String(byId.get(p.id)?.status || 'pending').toLowerCase()
+    if (raw === 'running' || raw === 'pending') { running++; continue }
+    const w = raw === 'held' ? 'held' : String(statusLabel(raw)).toLowerCase()
+    tally.set(w, (tally.get(w) || 0) + 1)
+  }
+  const need = count - running
+  const noun = `${count} ${count === 1 ? 'run' : 'runs'}`
+  if (!count) return { count, need, line: 'No active runs' }
+  if (!need) return { count, need, line: `${count} active ${count === 1 ? 'run' : 'runs'}` }
+  const parts = [...tally].map(([w, n]) => `${n} ${w}`)
+  if (running) parts.push(`${running} running`)
+  const head = need === count ? `${noun} ${count === 1 ? 'needs' : 'need'} you` : noun
+  return { count, need, line: [head, ...parts].join(' · ') }
 }
 
 /** Pure chevron transition (item 2): given the current glyph or the
@@ -2046,14 +2030,14 @@ export function toggleTray(state, runId) {
   return { expanded: true, openRun: state.openRun === runId ? null : runId }
 }
 
-/** Collapsed affordance (#230 items 1+2; P12 INTEGRATED — unchanged law):
- *  ONE slim single-line row `[chevron] N running workflows` — numeral +
- *  label, muted secondary text via a CSS var, 1px low-contrast border, the
- *  registered 24px desktop row height. Click / Enter / Space expands.
- *  `count` is the live-set count (held + running). */
+/** The tray header (#230 items 1+2; P12 INTEGRATED — unchanged law): ONE
+ *  44px band — [chevron] + the honest caption (trayRunningLabel), 13px
+ *  primary ink. Click / Enter / Space expands. r4:toasttray: the chevron is
+ *  the ONE disclosure glyph on the surface (rows and pills carry none). */
 export function RunTrayRow({ runs, count, expanded, onExpand, panelId }) {
-  const n = runs !== undefined ? trayRunningLabel(runs).count
-    : (Number.isFinite(count) && count > 0 ? Math.trunc(count) : 0)
+  const n = Number.isFinite(count) && count > 0 ? Math.trunc(count) : 0
+  const line = runs !== undefined ? trayRunningLabel(runs).line
+    : (n ? `${n} active ${n === 1 ? 'run' : 'runs'}` : 'No active runs')
   const chev = flipChevron(!!expanded)
   return jsxs('div', {
     role: 'button',
@@ -2061,137 +2045,132 @@ export function RunTrayRow({ runs, count, expanded, onExpand, panelId }) {
     'aria-expanded': !!expanded,
     'aria-controls': panelId,
     title: 'Toggle the running-workflow tray',
+    className: 'wf-tray-head',
     onClick: e => { e?.stopPropagation?.(); onExpand?.() },
     onKeyDown: e => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onExpand?.() }
     },
-    style: {
-      display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer',
-      fontSize: 'var(--wf-micro-label)', lineHeight: '1.2', padding: '3px 8px', borderRadius: 'var(--wf-radius-control)',
-      minHeight: 'var(--wf-touch)',
-      // RC11 (F3): the collapsed row is the 44px touch band; the hairline
-      // rides the token (still 1px solid, still a CSS var — theme-safe).
-      color: 'var(--ui-text-secondary)',
-      border: '1px solid var(--wf-hairline)',
-      background: 'var(--wf-card-lift)'
-    },
     children: [
-      jsx('span', {
-        'aria-hidden': true,
-        style: { color: 'var(--ui-text-tertiary)' },
-        children: chev
-      }, 'chev'),
-      jsx('span', {
-        style: { fontVariantNumeric: 'tabular-nums' },
-        children: `${n} running workflows`
-      }, 'label')
+      jsx('span', { 'aria-hidden': true, className: 'wf-tray-chev', children: chev }, 'chev'),
+      jsx('span', { className: 'wf-tray-caption', children: line }, 'label')
     ]
   }, 'tray-row')
 }
 
-/** Per-run row — 2.1 two-baseline anatomy (P13/N05): baseline 1 = identity
- *  (status word + glyph, instance label, demoted template, lane chip);
- *  baseline 2 = census (exact x/y fraction beside the PROGRESS RING, the
- *  current step, the run clock, tokens). An absent ratio reads 'unavailable'
- *  at the ring slot — the invented 0% bar stub is deleted (D6). The 34px
- *  expanded-row token applies. Gate release for a held row rides HERE (P08:
- *  the only release surface); the full-view escalation stays a separate
- *  affordance ('open ↗'). */
+/** Hold age for the attention surfaces (toast, tray row, pill): the gate's
+ *  own held_at when the read model carries it, else the run's last update —
+ *  a held run does not move between its hold and its answer. '' = unknown
+ *  (honest absence, never a fabricated age). */
+function heldAge(run) {
+  if (!run || run.status !== 'held') return ''
+  return ago(run.held_gate?.held_at || run.updated)
+}
+
+/** Per-run tray row — r4:toasttray (RC-17, item 14 + frame 17): ONE 13px
+ *  line `name · glyph status · facts` with one ghost 'Open' (44px, the only
+ *  accent on the surface), on a full-width band under an inset divider —
+ *  no per-row tone border, no progress ring, no fold glyph, no token
+ *  magnitudes (vitals ride the pane and the card). The name is the native
+ *  disclosure button for the row's chain strip (the row click is the mouse
+ *  shortcut). A held row adds line 2: the verbatim question + the inline
+ *  option buttons (P08: the tray's release surface, the row tier of
+ *  GateActions). */
 export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
   const r = run || {}
-  const tone = NODE_TONE[runStatusOf(r)] || NODE_TONE.pending
+  const st = runStatusOf(r)
+  const tone = NODE_TONE[st] || NODE_TONE.pending
   const nodes = r.nodes || null
   const nodeIds = nodes ? Object.keys(nodes) : []
   const current = nodeIds.find(n => nodes[n]?.status === 'running')
     || nodeIds.find(n => nodes[n]?.status === 'held') || null
-  const ti = r.tokens_in, to = r.tokens_out
   const gate = r.status === 'held' && r.held_gate ? r.held_gate : null
-  const ratioKnown = r.nodes_done != null && r.nodes_total != null
-  const act = r.metrics ? { ...activityOf(r.metrics), id: `tray:${r.id}` } : null
+  const age = heldAge(r)
+  const clock = runClock(r).label
+  const facts = [
+    age ? `held ${age}` : null,
+    r.nodes_done != null && r.nodes_total != null ? pillProgress(r) : null,
+    current && r.status !== 'held' ? `→ ${current}` : null,
+    clock ? `run ${clock}` : null
+  ].filter(Boolean)
+  const toggle = e => { e?.stopPropagation?.(); onToggleRow?.(r.id) }
   // div (never <button>): GateActions carries SDK Buttons (F6 law).
   // Key 'rr-<id>' rides the ROOT div (the RunTray call-site keys the
   // component element 'rrc-<id>').
   return jsxs('div', {
-    style: {
-      display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--wf-micro-label)',
-      padding: '3px 8px', cursor: 'pointer', borderRadius: 'var(--wf-radius-pill)',
-      minHeight: 'var(--wf-touch)',
-      // RC11: expanded rows join the 44px touch band; the tone border stays.
-      border: `1px solid ${tone.borderColor}`
-    },
-    onClick: e => { e?.stopPropagation?.(); onToggleRow?.(r.id) },
+    className: 'wf-tray-row', 'data-tray-row': r.id || '',
+    onClick: toggle,
     children: [
-      jsx(ProgressRing, { done: ratioKnown ? r.nodes_done : null, total: ratioKnown ? r.nodes_total : null, color: tone.color }),
-      jsxs('span', {
-        style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: '1 1 auto' },
-        children: [
-          jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }, children: [
-            // RC11 (F3): no Dot lead — the status word carries the tone flat.
-            jsx('span', { style: { color: tone.color }, children: statusLabel(r.status) }, 'chip'),
-            jsx('span', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: displayTitle(r) }, 'name'),
-            // The template word is secondary metadata — muted, after the
-            // (also-secondary) status word; the full lane_key chip stays so a
-            // team-prefixed key reads whole next to its short title segment.
-            templateTag(r)
-              ? jsx('span', { style: { opacity: 0.55 }, title: `template ${templateTag(r)}`, children: templateTag(r) }, 'tmpl')
-              : null,
-            r.lane_key ? jsx('span', { style: { opacity: 0.7 }, children: r.lane_key }, 'lane') : null
-          ] }),
-          jsxs('span', {
-            // Line 2: the census baseline (10-11px secondary, tabular).
-            style: { display: 'inline-flex', gap: 6, fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
-            children: [
-              jsx('span', { children: pillProgress(r) }, 'xy'),
-              current ? jsx('span', { children: `→ ${current}` }, 'current') : null,
-              runClock(r).label ? jsx('span', { children: `◷ run ${runClock(r).label}` }, 'elapsed') : null,
-              (ti != null || to != null)
-                ? jsx('span', { title: 'tokens in ▸ out', children: `${tokenMag(ti ?? 0)}▸${tokenMag(to ?? 0)}` }, 'tokens')
-                : null
-            ]
-          })
-        ]
-      }, 'body'),
+      jsxs('div', { className: 'wf-tray-line', children: [
+        jsx('button', {
+          type: 'button', className: 'wf-tray-name', 'aria-expanded': !!open,
+          'aria-controls': `wf-tray-panel-${r.id}`, title: `${displayTitle(r)} — show the node chain`,
+          onClick: toggle, children: displayTitle(r)
+        }, 'name'),
+        jsx('span', { 'aria-hidden': true, className: 'wf-tray-glyph', style: { color: tone.color }, children: statusGlyph(st) }, 'glyph'),
+        jsx('span', { className: 'wf-tray-status', style: { color: tone.color }, children: statusLabel(r.status) }, 'chip'),
+        facts.length ? jsx('span', { className: 'wf-tray-facts', children: facts.join(' · ') }, 'facts') : null,
+        // The template word is secondary metadata — muted, after the facts;
+        // the full lane_key chip stays so a team-prefixed key reads whole
+        // next to its short title segment.
+        templateTag(r)
+          ? jsx('span', { className: 'wf-tray-meta', title: `template ${templateTag(r)}`, children: templateTag(r) }, 'tmpl')
+          : null,
+        r.lane_key ? jsx('span', { className: 'wf-tray-meta', children: r.lane_key }, 'lane') : null,
+        jsx('button', {
+          type: 'button', className: 'wf-tray-open', title: 'Open in the Workflows pane',
+          onClick: e => { e?.stopPropagation?.(); onOpenPane?.(r.id) },
+          children: 'Open'
+        }, 'open')
+      ] }, 'line'),
       gate
-        ? jsx('div', {
-            onClick: e => e?.stopPropagation?.(),
-            children: jsx(GateActions, { runId: r.id, gate, owner: r.owner || {} }, 'gate')
+        ? jsxs('div', {
+            className: 'wf-tray-ask', onClick: e => e?.stopPropagation?.(),
+            children: [
+              jsx('span', { className: 'wf-tray-question', children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'q'),
+              jsx(GateActions, { runId: r.id, gate, owner: r.owner || {}, row: true }, 'gate')
+            ]
           }, 'gate')
-        : null,
-      jsx('button', {
-        type: 'button', 'aria-expanded': !!open,
-        'aria-label': `${open ? 'Collapse' : 'Expand'} the node strip for ${displayTitle(r)}`,
-        'aria-controls': `wf-tray-panel-${r.id}`,
-        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: 'var(--wf-micro-label)' },
-        onClick: e => { e?.stopPropagation?.(); onToggleRow?.(r.id) },
-        children: FOLD_GLYPH[open ? 'open' : 'closed']
-      }, 'fold'),
-      jsx('button', {
-        type: 'button', title: 'Open in the Workflows pane',
-        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: 'var(--wf-micro-label)' },
-        onClick: e => { e?.stopPropagation?.(); onOpenPane?.(r.id) },
-        children: 'open ↗'
-      }, 'open')
+        : null
     ]
   }, `rr-${r.id}`)
 }
 
-/** Accordion body: the SHARED MiniGraph (#28 visual language, same
- *  runQuery-fed pattern as RailPanel) for the one opened row only. Its own
- *  component so the runQuery hook runs only while a row is open. */
+/** Accordion body for the one opened row — r4:toasttray (RC-17 node-strip
+ *  pill law, frame 17): the run's nodes as a TEXT-ONLY chain of 44px pills
+ *  (status ink on border + label, plain → between), no Dots, connectors,
+ *  fan badges or group markers. Each pill opens that node on the record —
+ *  the 44px box is a real target, not decoration. Its own component so the
+ *  runQuery hook runs only while a row is open. */
 function TrayPanel({ runId }) {
   const { data } = useQuery(runQuery(runId))
   if (!data) return null
   return jsx('div', {
-    id: `wf-tray-panel-${runId}`,
-    style: {
-      maxWidth: '100%', maxHeight: 160, overflowY: 'auto',
-      // RC11: expansion panels are recessed wells under one hairline.
-      border: '1px solid var(--wf-hairline)', borderRadius: 'var(--wf-radius-control)',
-      background: 'var(--wf-recessed)',
-      padding: '4px 6px'
-    },
-    children: jsx(MiniGraph, { detail: data })
+    id: `wf-tray-panel-${runId}`, className: 'wf-tray-panel',
+    children: jsx(TrayChain, { runId, detail: data })
   }, 'tray-panel')
+}
+
+export function TrayChain({ runId, detail }) {
+  const defs = detail?.graph?.nodes || []
+  const states = detail?.nodes || {}
+  if (!defs.length) return jsx('span', { className: 'wf-tray-facts', children: 'No graph recorded for this run.' })
+  const kids = []
+  defs.forEach((def, i) => {
+    const st = nodeState(def, states, detail.gate)
+    if (i) kids.push(jsx('span', { 'aria-hidden': true, className: 'wf-tray-arrow', children: '→' }, `a-${def.id}`))
+    kids.push(jsx('button', {
+      type: 'button', className: 'wf-tray-node', style: { color: (NODE_TONE[st] || NODE_TONE.pending).color },
+      title: `${def.id} · ${statusLabel(st)} — open this node`,
+      onClick: e => {
+        e?.stopPropagation?.()
+        $selRun.set(runId)
+        $selNode.set({ runId, nodeId: def.id })
+        host.navigate('/workflows')
+      },
+      children: def.id
+    }, `n-${def.id}`))
+  })
+  return jsx('div', { className: 'wf-tray-chain', children: kids })
 }
 
 /** The tray family root (2.1 N05): collapsed RunTrayRow + the BUCKETED
@@ -2232,16 +2211,13 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
     }, `rrc-${r.id}`),
     openRun === r.id ? jsx(TrayPanel, { runId: r.id }, `tp-${r.id}`) : null
   ]
-  const bucket = (title, list) => [
-    title ? jsx('span', {
-      style: { fontSize: 'var(--wf-micro-label)', letterSpacing: 'var(--wf-micro-track)', color: 'var(--ui-text-tertiary)', padding: '2px 8px 0' },
-      children: `${title} · ${list.length}`
-    }, `bucket-${title}`) : null,
-    ...list.flatMap(rowNode)
-  ]
+  // r4:toasttray (RC-17): no 11px bucket captions — the header caption names
+  // the breakdown and every row its status word; the bucket ORDER stays
+  // (attention → interrupted → running → finished), one inset divider apart.
+  const bucket = list => list.flatMap(rowNode)
   return jsxs('div', {
     ref: trayRef,
-    style: { display: 'flex', flexDirection: 'column', gap: 2 },
+    className: 'wf-tray',
     children: [
       jsx(RunTrayRow, {
         runs: scoped, panelId,
@@ -2252,26 +2228,24 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
         ? jsx(ScrollArea, {
             className: 'min-h-0',
             children: jsxs('div', {
-              id: panelId,
-              style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: '40vh', overflowY: 'auto' },
+              id: panelId, className: 'wf-tray-list',
               children: [
-                ...bucket('HELD', col.attention),
-                ...bucket('INTERRUPTED', col.failed),
-                ...bucket('RUNNING', col.running),
+                ...bucket(col.attention),
+                ...bucket(col.failed),
+                ...bucket(col.running),
                 fold.folds
-                  ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 }, children: [
+                  ? jsxs('div', { className: 'wf-tray-foldwrap', children: [
                       jsx('button', {
                         type: 'button', 'aria-expanded': !!fold.open, 'aria-controls': foldId,
-                        className: folding ? 'wf-collection-fold' : undefined,
-                        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '2px 8px', fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', textAlign: 'left' },
+                        className: folding ? 'wf-tray-fold wf-collection-fold' : 'wf-tray-fold',
                         onClick: () => $trayFold.set(!trayOpen?.foldOpen),
                         children: fold.label
                       }, 'fold-toggle'),
                       fold.open
-                        ? jsxs('div', { id: foldId, style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 360, overflowY: 'auto' }, children: fold.rows.map(rec => rowNode(rec.run)) }, 'fold-rows')
+                        ? jsxs('div', { id: foldId, className: 'wf-tray-foldrows', children: fold.rows.map(rec => rowNode(rec.run)) }, 'fold-rows')
                         : null
                     ] }, 'fold')
-                  : bucket('FINISHED', fold.rows.map(rec => rec.run))
+                  : bucket(fold.rows.map(rec => rec.run))
               ]
             })
           }, 'drop')
@@ -2651,50 +2625,45 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
 
 /** RC11 (06-toast overlay): the held-gate ARRIVAL notice — the plugin's one
  *  app-drawn toast, position:fixed bottom-right at the measured 28/28px
- *  inset, 440×165, r10 (2px tighter than the modal's durable surface),
- *  inset fill, and the receipt-border recipe for the calm-amber outline:
- *  the same color-mix law the answer receipt rides, not the old 26% card
- *  glow. Three text lines at ~33px pitch: the requester-bearing heading
- *  (MF-A — never a fabricated persona), the verbatim question, and the
- *  ledger-law line; then the 44px ghost row: `View exact gate` (MF-B — the
- *  one label across toast and ledger) and `Dismiss`. Laws: NONMODAL (zero
- *  scrim, zero focus trap, no shadow block — the amber hairline is the only
- *  z-separation) and SUPPRESS-NOT-ERASE (Dismiss hides the notice; the held
- *  row and the ledger entry survive — the toast never resolves attention by
- *  fading silently, the durable copy lives in the fleet). The superseded
- *  per-kind notify msg-map era is gone: one component shape, one amber
- *  literal, one border recipe. */
-function HeldToast({ run, onDismiss, onView }) {
+ *  inset, 440 wide, r10 (2px tighter than the modal's durable surface),
+ *  inset fill, and the receipt-border recipe for the calm-amber outline.
+ *  r4:toasttray (RC-10, REVISIONS item 20): three 13px lines — the
+ *  requester-bearing heading (MF-A — never a fabricated persona), the
+ *  verbatim question (≤2 lines), and the AGE line (`held 7m · <run> / <gate>`
+ *  — the arrival facts the operator needs; the 104-char ledger-law sentence
+ *  wrapped to three lines and said nothing the row does not); a tail
+ *  `+N more held` when arrivals queue; then the 44px ghost pair `Answer`
+ *  (opens the door over the list, item 3) and `Dismiss` (suppresses this
+ *  gate and surfaces the next). Height hugs content (min 120, not a fixed
+ *  165); every line is single-line ellipsised, so a long requester or run
+ *  title never grows the box. Laws: NONMODAL (zero scrim, zero focus trap —
+ *  the amber hairline is the z-separation) and SUPPRESS-NOT-ERASE (the held
+ *  row and the ledger entry survive Dismiss; no auto-expire). */
+function HeldToast({ run, more = 0, onDismiss, onAnswer }) {
   const gate = run.held_gate || {}
-  const btn = { cursor: 'pointer', height: 'var(--wf-touch)', borderRadius: 'var(--wf-radius-control)', padding: '0 12px',
-    fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', color: 'var(--ui-text-primary, #dbe0e5)',
-    background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)' }
+  const requester = gateRequester(gate, run.owner)
+  const age = heldAge(run)
+  const where = [displayTitle(run), gate.id].filter(Boolean).join(' / ')
   return jsxs('div', {
-    role: 'status', 'data-wf-toast': 'held',
-    style: {
-      position: 'fixed', right: 28, bottom: 28, zIndex: 55, width: 440, maxWidth: 'calc(100vw - 56px)',
-      boxSizing: 'border-box', minHeight: 165, borderRadius: 'var(--wf-radius-card)', padding: 19,
-      background: 'var(--wf-recessed)',
-      // Re-roll cause 15: the attention border rides --ui-warning at the
-      // measured strength (45% over recessed ≈ #6b573a; the frames measure
-      // ≈#b88843, i.e. ~75%). One border law with the modal below.
-      border: '1px solid color-mix(in srgb, var(--ui-warning, var(--wf-status-held)) 75%, var(--wf-recessed))',
-      display: 'flex', flexDirection: 'column', gap: 14
-    },
+    role: 'status', 'data-wf-toast': 'held', className: 'wf-toast',
+    // Fixed placement rides inline: the sheet styles plugin classes only and
+    // never positions against the page (test_tab_polish_48 guard).
+    style: { position: 'fixed', right: 28, bottom: 28, zIndex: 55 },
     children: [
-      // MF-A: the heading attributes the SEED requester; the ◇ stays
-      // copy-neutral inside the bordered surface (the border carries the
-      // status, the copy carries the meaning).
-      jsx('div', { style: { fontSize: 'var(--wf-body-text)', fontWeight: 600, color: 'var(--ui-text-primary, #dbe0e5)' },
-        children: `${HELD_GLYPH} Held · ${gateRequester(gate, run.owner)}` }, 'tt-head'),
-      jsx('div', { style: { fontSize: 'var(--wf-body-text)', fontWeight: 600, color: 'var(--ui-text-primary, #dbe0e5)',
-        whiteSpace: 'normal' }, children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'tt-question'),
-      jsx('div', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-secondary)', fontVariantNumeric: 'tabular-nums' },
-        children: `Live hold · ${run.id} / ${gate.id || 'gate'} · durable copy lives in the fleet ledger — Dismiss suppresses, never erases` }, 'tt-note'),
-      jsxs('div', { style: { display: 'flex', gap: 8, marginTop: 'auto' }, children: [
-        jsx('button', { type: 'button', style: btn, onClick: onView, children: 'View exact gate' }, 'tt-view'),
-        jsx('button', { type: 'button', style: btn, onClick: onDismiss, children: 'Dismiss' }, 'tt-dismiss')
-      ] })
+      // The ◇ stays copy-neutral inside the bordered surface (the border
+      // carries the status, the copy carries the meaning).
+      jsx('div', { className: 'wf-toast-line wf-toast-strong', title: requester,
+        children: `${HELD_GLYPH} Held · ${requester}` }, 'tt-head'),
+      jsx('div', { className: 'wf-toast-question wf-toast-strong',
+        children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'tt-question'),
+      jsx('div', { className: 'wf-toast-line wf-toast-meta', title: where,
+        children: age ? `held ${age} · ${where}` : where }, 'tt-age'),
+      more > 0 ? jsx('div', { className: 'wf-toast-line wf-toast-meta',
+        children: `+${more} more held` }, 'tt-more') : null,
+      jsxs('div', { className: 'wf-toast-actions', children: [
+        jsx('button', { type: 'button', className: 'wf-toast-btn', onClick: onAnswer, children: 'Answer' }, 'tt-answer'),
+        jsx('button', { type: 'button', className: 'wf-toast-btn', onClick: onDismiss, children: 'Dismiss' }, 'tt-dismiss')
+      ] }, 'tt-actions')
     ]
   })
 }
@@ -3083,6 +3052,64 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // 44px-law geometry and the FIX-RC1 #6 responsive law need a real sheet
   // (@media cannot ride an inline style).
   `.wf-rc11-root { --ui-accent: var(--wf-accent); }\n` +
+  // ---- r4:toasttray — held-arrival toast (RC-10, item 20) + composer tray
+  // (RC-17, item 14). Toast: 440 wide, hugs content (min 120), every line
+  // 13px; the fleet list keeps 150px of scroll room while a toast stands so
+  // no row control stays under it. Tray: ONE bordered panel (#262f45 rule,
+  // r8) with inset row dividers, 44px bands, 13px everywhere, primary ink;
+  // accent only on the Open control; status = glyph + word in tone ink.
+  `.wf-toast { width: 440px; max-width: calc(100vw - 56px);\n` +
+  `  box-sizing: border-box; min-height: 120px; padding: 18px 19px; border-radius: var(--wf-radius-card);\n` +
+  `  background: var(--wf-recessed); border: 1px solid color-mix(in srgb, var(--ui-warning, var(--wf-status-held)) 75%, var(--wf-recessed));\n` +
+  `  box-shadow: inset 0 0 0 1px rgba(255,255,255,.04); display: flex; flex-direction: column; gap: 8px;\n` +
+  `  font-size: var(--wf-body-text); line-height: 18px; color: var(--ui-text-primary); }\n` +
+  `.wf-toast-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }\n` +
+  `.wf-toast-strong { font-weight: 600; }\n` +
+  `.wf-toast-question { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }\n` +
+  `.wf-toast-meta { color: var(--ui-text-secondary); font-variant-numeric: tabular-nums; }\n` +
+  `.wf-toast-actions { display: flex; gap: 8px; margin-top: 4px; }\n` +
+  `.wf-toast-btn { height: var(--wf-touch); padding: 0 14px; border-radius: var(--wf-radius-control); font: inherit; font-weight: 500;\n` +
+  `  color: var(--ui-text-primary); background: var(--wf-recessed); border: 1px solid var(--wf-hairline); cursor: pointer; }\n` +
+  `.wf-toast-btn:hover { background: var(--wf-tertiary-fill); }\n` +
+  `.wf-toast-btn:focus-visible, .wf-tray-open:focus-visible, .wf-tray-node:focus-visible, .wf-tray-name:focus-visible, .wf-pill-btn:focus-visible, .wf-pill-more:focus-visible, .wf-tray-fold:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: 2px; }\n` +
+  `.wf-rc11-root:has([data-wf-toast]) .wf-fleet-list { padding-bottom: 150px; }\n` +
+  `.wf-tray { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--wf-rule); border-radius: 8px;\n` +
+  `  background: var(--wf-canvas); font-size: var(--wf-body-text); line-height: 18px; color: var(--ui-text-primary); }\n` +
+  `.wf-tray-head { display: flex; align-items: center; gap: 8px; min-height: var(--wf-touch); padding: 0 14px; cursor: pointer;\n` +
+  `  border-radius: 8px; font-variant-numeric: tabular-nums; }\n` +
+  `.wf-tray-head:hover { background: var(--wf-tertiary-fill); }\n` +
+  `.wf-tray-head:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; }\n` +
+  `.wf-tray-chev { color: var(--ui-text-tertiary); }\n` +
+  `.wf-tray-list { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; padding-bottom: 6px; }\n` +
+  `.wf-tray-row { display: flex; flex-direction: column; gap: 4px; margin: 0 14px; padding: 4px 0; border-top: 1px solid var(--wf-row-rule); cursor: pointer; min-width: 0; }\n` +
+  `.wf-tray-line { display: flex; align-items: center; gap: 8px; min-height: var(--wf-touch); min-width: 0; }\n` +
+  `.wf-tray-name { font: inherit; font-weight: 600; color: var(--ui-text-primary); background: none; border: none; padding: 0; cursor: pointer;\n` +
+  `  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; text-align: left; }\n` +
+  `.wf-tray-glyph, .wf-tray-status, .wf-tray-meta { white-space: nowrap; flex: 0 0 auto; }\n` +
+  `.wf-tray-glyph { margin-right: -4px; }\n` +
+  `.wf-tray-facts { color: var(--ui-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; font-variant-numeric: tabular-nums; }\n` +
+  `.wf-tray-meta { color: var(--ui-text-tertiary); }\n` +
+  `.wf-tray-open { margin-left: auto; height: var(--wf-touch); padding: 0 16px; border-radius: var(--wf-radius-control); border: 1px solid var(--wf-hairline);\n` +
+  `  background: var(--wf-recessed); color: var(--wf-accent); font: inherit; font-weight: 500; cursor: pointer; flex: 0 0 auto; }\n` +
+  `.wf-tray-open:hover, .wf-tray-node:hover { background: var(--wf-tertiary-fill); }\n` +
+  `.wf-tray-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding-bottom: 4px; cursor: default; }\n` +
+  `.wf-tray-question { font-weight: 600; margin-right: 4px; }\n` +
+  `.wf-tray-panel { padding: 0 0 8px; }\n` +
+  `.wf-tray-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }\n` +
+  `.wf-tray-node { height: var(--wf-touch); padding: 0 16px; border-radius: var(--wf-radius-control); background: var(--wf-recessed);\n` +
+  `  border: 1px solid color-mix(in srgb, currentColor 70%, transparent); font: inherit; font-weight: 500; cursor: pointer; }\n` +
+  `.wf-tray-arrow { color: var(--ui-text-secondary); }\n` +
+  `.wf-tray-foldwrap, .wf-tray-foldrows { display: flex; flex-direction: column; }\n` +
+  `.wf-tray-foldrows { max-height: 360px; overflow-y: auto; }\n` +
+  `.wf-tray-fold { align-self: flex-start; min-height: var(--wf-touch); margin: 0 14px; padding: 0; background: none; border: none;\n` +
+  `  font: inherit; color: var(--ui-text-secondary); cursor: pointer; text-align: left; }\n` +
+  `.wf-pill-btn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0 12px; background: none; border: none;\n` +
+  `  font: inherit; font-size: var(--wf-body-text); line-height: 18px; color: var(--ui-text-primary); cursor: pointer; white-space: nowrap;\n` +
+  `  font-variant-numeric: tabular-nums; }\n` +
+  `.wf-pill-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }\n` +
+  `.wf-pill-facts { color: var(--ui-text-secondary); }\n` +
+  `.wf-pill-more { min-height: var(--wf-touch); padding: 0 8px; background: none; border: none; font: inherit; font-size: var(--wf-body-text);\n` +
+  `  color: var(--ui-text-secondary); cursor: pointer; }\n` +
   // RC11 round 1 (RC-01 + REVISIONS items 1/13): the row's right side is
   // BOUNDED. Four max-content ledger columns (min 72px, right ink) beside the
   // 44px open square, 14px gutters; the identity clamps to one ellipsised
@@ -5785,7 +5812,10 @@ export function WorkflowsPane() {
   // durable attention for those already lives in the Held section. Dismiss
   // suppresses per-gate (history survives); the toast never fades silently.
   const [askRun, setAskRun] = useState(null)
-  const [toastKey, setToastKey] = useState(null)
+  // r4:toasttray (RC-10, item 20): arrivals QUEUE — one toast at a time, the
+  // rest counted on its tail ('+N more held'); Dismiss or Answer surfaces the
+  // next. A key leaves the queue when its hold releases (liveQueue below).
+  const [toastQueue, setToastQueue] = useState([])
   const [dismissedToast, setDismissedToast] = useState(() => new Set())
   const seenHeld = useRef(null)
   const heldKey = r => `${r.id}:${r.held_gate?.id || ''}`
@@ -5795,8 +5825,8 @@ export function WorkflowsPane() {
     seenHeld.current = keys
     if (!prev) return
     const fresh = [...keys].filter(k => !prev.has(k) && !dismissedToast.has(k))
-    if (fresh.length && !toastKey) setToastKey(fresh[0])
-  }, [runs, dismissedToast, toastKey])
+    if (fresh.length) setToastQueue(q => [...q, ...fresh.filter(k => !q.includes(k))])
+  }, [runs, dismissedToast])
   // The dialog follows the live row: once the census shows the hold released
   // (answered here or in another chat), the door closes; a row that merely
   // paged out of the loaded window keeps its snapshot open.
@@ -5805,7 +5835,10 @@ export function WorkflowsPane() {
     const live = runs.find(r => r && r.id === askRun.id)
     if (live && live.status !== 'held') setAskRun(null)
   }, [runs, askRun])
+  const liveQueue = toastQueue.filter(k => runs.some(r => r && r.status === 'held' && heldKey(r) === k))
+  const toastKey = liveQueue[0] || null
   const toastRun = toastKey ? runs.find(r => r && r.status === 'held' && heldKey(r) === toastKey) : null
+  const dropToast = key => setToastQueue(q => q.filter(k => k !== key))
   const modalRun = askRun ? (runs.find(r => r && r.id === askRun.id && r.status === 'held') || askRun) : null
   // REVISIONS item 3: the row's 'Answer…' opens the door OVER THE LIST the
   // operator was reading — the door is the answer surface, so it must not
@@ -5819,13 +5852,10 @@ export function WorkflowsPane() {
     setAskRun(run)
     if (gateId) markNavFocus(`ask:${run.id}:${gateId}`)
   }
-  // The held-arrival toast's View path is the exception: it lands the operator
-  // on the record AND opens the door there (frames 06/07's click-through).
-  const openAskRecord = run => {
-    openAskDoor(run)
-    const gateId = run.held_gate?.id
-    if (gateId) gateViewAction(run.id, gateId).onClick()
-  }
+  // r4:toasttray (item 20 → item 3): the arrival toast's 'Answer' opens the
+  // SAME door over the list the operator is on (frame 07: toast consumed,
+  // modal unobscured, landing under the scrim) — no record navigation; 'View
+  // exact gate' inside the door stays the deliberate escalation.
   // The census counts are the backend's full-census numbers (wfcommon
   // run_summary); absent means unknown, never a fabricated zero. When the
   // bounded walk could not cover the counted census (a page flaked mid-walk,
@@ -6064,10 +6094,12 @@ export function WorkflowsPane() {
       // RC11 overlay pack (03/06): the arrival toast is nonmodal (no scrim);
       // the answer dialog is the one scrimmed surface. Both ride fixed
       // positioning, out of the pane's flex flow by construction.
-      toastRun ? jsx(HeldToast, {
-        run: toastRun,
-        onDismiss: () => { setDismissedToast(s => new Set(s).add(toastKey)); setToastKey(null) },
-        onView: () => { setToastKey(null); openAskRecord(toastRun) }
+      // r4:toasttray: one attention surface at a time — while the door is up
+      // the queue waits (frame 07: zero toast px over the decision surface).
+      toastRun && !modalRun ? jsx(HeldToast, {
+        run: toastRun, more: liveQueue.length - 1,
+        onDismiss: () => { setDismissedToast(s => new Set(s).add(toastKey)); dropToast(toastKey) },
+        onAnswer: () => { dropToast(toastKey); openAskDoor(toastRun) }
       }, 'held-toast') : null,
       modalRun ? jsx(GateModal, { run: modalRun, onClose: () => setAskRun(null) }, 'gate-modal') : null
     ]

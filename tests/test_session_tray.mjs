@@ -141,8 +141,13 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   ]
   const label = trayRunningLabel(runs)
   assert.equal(label.count, 3, 'count is the LIVE set (held + running); terminal runs leave')
-  assert.match(label.line, /^3 running workflows$/, `pictured line, got: ${label.line}`)
-  assert.equal(trayRunningLabel([]).line, '0 running workflows', 'empty live set reads 0 running workflows (never fabricated)')
+  // RC11 r4 (RC-17, item 14): the caption counts the pill set and names its
+  // parts, attention first; an all-attention ledger says it needs you.
+  assert.equal(label.line, '3 runs · 1 held · 2 running', `honest caption, got: ${label.line}`)
+  assert.equal(trayRunningLabel([mk('h1', 'held', 'S1'), mk('p1', 'partial', 'S1')]).line, '2 runs need you · 1 held · 1 partial',
+    'held + interrupted only -> the caption says they need you (item 14 copy)')
+  assert.equal(trayRunningLabel([mk('b1', 'running', 'S1')]).line, '1 active run', 'no attention -> N active runs, no echo breakdown')
+  assert.equal(trayRunningLabel([]).line, 'No active runs', 'empty set reads No active runs (never a fabricated count)')
   // No 60 s recap window on the tray: finished-only ledgers are hidden AT ONCE
   // at any wall clock (trayRecap remains a pure pane-side model, untouched).
   // est-z717: trayShouldShow's SECOND arg is now the settings gate (the old
@@ -173,17 +178,19 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   const collapsed = mod.RunTrayRow({ runs: mod.trayScoping([mk('b1', 'running', 'S1'), mk('f1', 'done', 'S1')], 'S1'), expanded: false })
   assert.ok(collapsed, 'collapsed tray row renders')
   const txt = textOf(collapsed)
-  assert.match(txt, /1 running workflows/, `collapsed row reads the pictured density, got: ${txt}`)
+  assert.match(txt, /1 active run\b/, `collapsed row reads the honest caption, got: ${txt}`)
   assert.equal(txt.trim().split(/\s+/).filter(t => t === '▾' || t === '▴').length, 1,
     'exactly ONE chevron on the slim row')
   assert.ok(/▾/.test(txt), 'collapsed chevron points down (flipChevron(false) === ▾)')
   assert.equal(flipChevron(false), '▾'); assert.equal(flipChevron(true), '▴')
   assert.equal(flipChevron('▴'), '▾', 'flipChevron flips the current glyph (pure transition fn)')
-  // Inline styles only (purged Tailwind): no className on the collapsed row.
+  // Purged-Tailwind law: no host utility class on the row. RC11 r4: the band
+  // rides the PLUGIN's own sheet class (.wf-tray-head, injected with the
+  // plugin), never a Tailwind utility the host build could purge.
   const row = collapsed.type === 'div' || typeof collapsed.type === 'string' ? collapsed : null
   assert.ok(row, 'collapsed row is a plain element')
-  assert.equal(row.props.className, undefined, 'collapsed slim row uses INLINE styles only (no Tailwind class)')
-  assert.ok(row.props.style, 'collapsed row carries inline styles')
+  assert.equal(row.props.className, 'wf-tray-head', 'collapsed row uses the plugin sheet class only (no Tailwind utility)')
+  assert.match(src, /\.wf-tray-head \{[^}]*min-height: var\(--wf-touch\)/, 'the sheet rule carries the 44px band')
   // Every colour on the collapsed row reads the ONE --ui var table.
   const flat = JSON.stringify(collapsed)
   for (const m of flat.matchAll(/color:\s*["']([^"']+)["']/g)) {
@@ -208,13 +215,12 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   assert.ok(txt.includes('→ c'), 'thick row shows the CURRENT running node id')
   assert.ok(txt.includes('Ship the cut'), 'held row shows the gate-question snippet')
   assert.ok(/\d+m( \d+s)?/.test(txt), 'thick row shows elapsed time')
-  // 2.1 (P13/D6): the invented 0% bar stub is replaced by the PROGRESS RING —
-  // stroke fill speaks the ratio ONLY when known, beside the exact x/y text.
+  // RC11 r4 (RC-17, item 14 + frame 17): ONE line per row — the ratio rides
+  // the exact x/y text; the progress ring (and its svg arcs) is retired from
+  // the tray with the two-baseline anatomy. Never an invented 0% either.
   const byKey = key => findBy(open, n => n.key === key)
-  const rings = findBy(open, n => n.type === 'svg')
-  assert.ok(rings.length >= 2, `every thick row carries a progress ring (2 live rows) — saw ${rings.length}`)
-  const arcs = findBy(open, n => n.type === 'circle' && String(n.props?.strokeDasharray || '').includes(' '))
-  assert.equal(arcs.length, 3, 'one measured arc per KNOWN ratio — the visible clean row counts too (d1: 3/3)')
+  assert.equal(findBy(open, n => n.type === 'svg').length, 0, 'tray rows carry no progress ring (ratio = x/y text)')
+  assert.ok(txt.includes('3/3'), 'the visible clean row keeps its exact ratio as text')
   // The clean run stays counted: ≤6 clean rows render directly (N05 bucket).
   assert.ok(!txt.includes('last run done'), 'NO 60 s recap window on the tray')
   const doneRows = findBy(open, n => n.key === 'rr-d1')
@@ -224,10 +230,12 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   const rowClick = keyed(open, 'rr-b1')[0]
   assert.ok(rowClick, 'b1 thick row rendered')
   rowClick.props.onClick({ stopPropagation: () => {} })
-  const mini = findBy(open, n => typeof n.type === 'function' && n.type.name === 'MiniGraph')
-  assert.equal(mini.length, 1, 'exactly one accordion-opened row renders the shared MiniGraph')
+  // RC11 r4 (RC-17 node-strip pill law): the accordion body is the text-only
+  // chain (TrayChain) for THAT run, not the Dot/connector MiniGraph.
+  const mini = findBy(open, n => typeof n.type === 'function' && n.type.name === 'TrayChain')
+  assert.equal(mini.length, 1, 'exactly one accordion-opened row renders the node chain')
   assert.equal(globalThis.__stubLastRunId, 'b1', 'runQuery key equals the CLICKED run id')
-  assert.ok(txt.includes('open ↗'), 'row keeps the bigger-pane escalation')
+  assert.ok(byKey('open').some(n => n.props?.children === 'Open'), 'row keeps the bigger-pane escalation (one ghost Open)')
   globalThis.__stubOverrides = null
 }
 
@@ -319,7 +327,7 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
   assert.deepEqual(norm(mirror.RunTrayRow(props)), norm(mod.RunTrayRow(props)),
     'mirror collapsed row renders the SAME tree as plugin.js (design-doc truth)')
   const mTxt = textOf(mirror.RunTrayRow(props))
-  assert.match(mTxt, /1 running workflows/, 'mirror collapsed row reads the pictured density too')
+  assert.match(mTxt, /1 active run\b/, 'mirror collapsed row reads the honest caption too')
   assert.ok(/▾/.test(mTxt), 'mirror collapsed chevron points down')
   // Thick rows render through the mirror too (real bodies, not null).
   const thick = mirror.RunTrayRunRow({ run: mk('b1', 'running', 'S1', { nodes_done: 2, nodes_total: 5 }), band: 'building', open: false })
@@ -378,4 +386,4 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
 }
 
 rmSync(tmp, { recursive: true, force: true })
-console.log('ALL PASS test_session_tray (live-set model + splitRuns parity, cron/owner law, pictured `N running workflows` density, slim collapsed row + flipChevron, thick rows w/ bar+node id+snippet+elapsed, MiniGraph for the clicked run, dedupe GateActions, collapse laws, single implementation)')
+console.log('ALL PASS test_session_tray (live-set model + splitRuns parity, cron/owner law, honest pill-count caption, slim collapsed row + flipChevron, one-line rows w/ x/y+node id+snippet+elapsed, text-only chain for the clicked run, dedupe GateActions, collapse laws, single implementation)')

@@ -119,7 +119,11 @@ for (const [name, f] of Object.entries({ trayRunModel, trayLiveModel, splitRuns,
   assert.notEqual(tree, null, 'RunTray with a partial-only ledger stays present — failure never leaves silently')
   const collapsedEl = tree?.props?.children?.[0]
   const rendered = collapsedEl && typeof collapsedEl.type === 'function' ? collapsedEl.type(collapsedEl.props) : collapsedEl
-  assert.ok(JSON.stringify(rendered).includes('0 running workflows'), 'the collapsed count stays exact (0 live, partial is interrupted-bucket)')
+  // RC11 r4 (RC-17, item 14): the caption counts the PILL set — the rail keeps
+  // the terminal partial explicit, so the caption names it too (the shipped
+  // '0 running workflows' over a visible partial pill was the count/contents
+  // disagreement item 14 retires).
+  assert.ok(JSON.stringify(rendered).includes('1 run needs you · 1 partial'), 'the collapsed caption counts and names the partial the rail shows')
 }
 
 // -- (2) ELAPSED FREEZE law -----------------------------------------------------
@@ -188,7 +192,9 @@ for (const [name, f] of Object.entries({ trayRunModel, trayLiveModel, splitRuns,
   assert.deepEqual(f.outside.map(r => r.id), ['p1'],
     'mirror partition: raw partial is terminal-but-not-clean — OUTSIDE the fold, never counted finished')
   assert.deepEqual(f.fold.rows.map(r => r.id), ['d1'], 'the clean fold stays done-only')
-  assert.equal(rt.trayRunningLabel(rows).count, 1, 'mirror label counts only live rows')
+  assert.equal(rt.trayRunningLabel(rows).count, rt.railModel(rows).pills.length,
+    'the caption count equals the pill count (live b1 + interrupted p1; the clean d1 leaves)')
+  assert.equal(rt.trayRunningLabel(rows).count, 2, 'caption counts exactly the two pills')
 }
 
 // -- (5) OWNERSHIP: both client copies speak the one vocabulary -------------------

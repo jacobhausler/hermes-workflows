@@ -180,8 +180,13 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
   assert.ok(texts.includes('4/7'), 'pill shows done/total')
   const pills = findBy(tree, n => typeof n.type === 'function' && n.type.name === 'Pill')
   assert.equal(pills.length, 2, 'one Pill per live run')
-  const dots = pills.flatMap(p => findBy(render(p), n => typeof n.type === 'function' && /Dot$/.test(n.type.name)))
-  assert.equal(dots.length, 2, 'every pill leads with a Dot ([Dot][short name][done/total])')
+  // RC11 round 4 (RC-17, REVISIONS item 14): the pill is ONE 13px line led by
+  // the status GLYPH in tone ink — the Dot lead is retired with the
+  // two-baseline anatomy ([glyph][name][· word][· done/total]).
+  const glyphs = pills.flatMap(p => findBy(render(p), n => n.key === 'glyph'))
+  assert.equal(glyphs.length, 2, 'every pill leads with its status glyph ([glyph][short name][done/total])')
+  assert.equal(pills.flatMap(p => findBy(render(p), n => typeof n.type === 'function' && /Dot$/.test(n.type.name))).length, 0,
+    'no Dot on the pill (status is glyph + word, item 14)')
 
   // 2.1 (P08/D3): the pill-embedded GateActions is DELETED — the pill is a
   // glance surface; gate RELEASE lives on the expanded tray row (pinned in
