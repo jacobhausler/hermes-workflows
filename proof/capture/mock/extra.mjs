@@ -3,9 +3,14 @@
 // LIST_EXTRA.runs into the census and DETAILS_EXTRA into the detail map, so
 // every frame below is still rendered by the shipped plugin.js over the
 // plugin's real read-model shapes — invented ids, invented facts.
-const T = 1796498500 // fixed census clock — older than every generated run, so
-                     // the generated demo-hold stays the freshest held row and
-                     // the Asks door opens on the same gate in every frame.
+// CG-4 (WORKLIST §4): the clock is the CAPTURE clock, not the bake clock. A
+// fixed epoch makes every run wall read ~110h the week after the bake, which is
+// the seeded-magnitude defect wearing a different hat — the ledger's RUN WALL
+// column is a fact about now. Offsets below are relative, so the ORDER and the
+// magnitudes stay deterministic frame to frame while the wall times stay
+// plausible; LIST_PATCH pins demo-hold as the freshest held row, so the row's
+// answer door opens on the same gate in every frame.
+const T = Math.floor(Date.now() / 1000)
 
 const fan24Results = []
 const fan24Items = []
@@ -56,7 +61,10 @@ export const LIST_EXTRA = {
       // seat-billed specimen — the ledger must read 'included', never '—').
       metrics: { tokens_in: 4100000, tokens_out: 210000, api_calls: 63, tool_calls: 31,
         cost: 0, last_activity: T - 45 },
-      held_gate: { id: 'merge', question: 'Merge the sweep after review?', options: ['approve', 'hold'], context: 'Sparse-tier remedy specimen: all twelve nodes earn Complete tier.' }
+      // REVISIONS item 3's INLINE tier: <=3 declared options and NO context
+      // answers on the row itself. demo-hold keeps its 4-option gate WITH
+      // context, so the same fleet frame proves both tiers of the answer law.
+      held_gate: { id: 'merge', question: 'Merge the sweep after review?', options: ['approve', 'hold'] }
     },
     {
       id: 'demo-steer', name: 'demo-steer', status: 'running', terminal: false,
@@ -94,30 +102,30 @@ export const LIST_EXTRA = {
 // kind as the invented session ids the bake already carries.
 export const LIST_PATCH = {
   'demo-hold': {
-    started: T - 7200,
+    started: T - 7200, updated: T + 600,
     description: 'Isolated review workflow — held at the sign-off gate',
     metrics: { tokens_in: 18000000, tokens_out: 1200000, api_calls: 154, tool_calls: 71,
       cost: 0, last_activity: T - 90 }
   },
   'demo-incident': {
-    started: T - 6600,
+    started: T - 6600, updated: T + 100,
     description: 'Failed on the reconcile node — blocked downstream',
     metrics: { tokens_in: 2600000, tokens_out: 130000, api_calls: 44, tool_calls: 18,
       cost: 1.05, last_activity: T - 1800 }
   },
   'demo-budge': {
-    started: T - 3600,
+    started: T - 3600, updated: T + 150,
     description: 'Closed at the budget cap — partial',
     metrics: { tokens_in: 7400000, tokens_out: 380000, api_calls: 121, tool_calls: 60,
       cost: 24.00, last_activity: T - 600 }
   },
   'demo-scan': {
-    started: T - 10800,
+    started: T - 10800, updated: T + 30,
     description: 'Inventory scan — finished with no metrics published',
     metrics: {}
   },
   'demo-archive': {
-    started: T - 86400,
+    started: T - 86400, updated: T + 10,
     description: 'Nightly archive pass — finished',
     metrics: { tokens_in: 1500000, tokens_out: 70000, api_calls: 28, tool_calls: 12,
       cost: 0.62, last_activity: T - 82800 }

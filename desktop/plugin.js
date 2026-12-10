@@ -2335,8 +2335,7 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
     if (row) {
       return jsxs('div', {
         ref: receiptRef, tabIndex: -1, 'data-gate-receipt': gate.id || '',
-        className: 'wf-fleet-receipt',
-        style: { display: 'flex', alignItems: 'center', gap: 8, outline: 'none', minWidth: 0 },
+        className: 'wf-fleet-receipt wf-fleet-ask',
         children: [
           box('wf-fleet-pill text-[0.8125rem] text-(--ui-success, var(--ui-text-secondary))',
             `✓ Answered · ${saved} · ` +
@@ -2376,7 +2375,12 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
     })
   }
   const opts = (gate.options || []).map(opt =>
-    jsx('button', { type: 'button', disabled: mut.isPending, onClick: () => mut.mutate(opt),
+    jsx('button', { type: 'button', disabled: mut.isPending,
+      // REVISIONS item 3: inside a ROW the click answers and does NOT navigate
+      // — the row's own onSelect would otherwise open the record it just
+      // answered (measured: frame 05 answered the RAIL row and the page moved to
+      // that run's record).
+      onClick: row ? (e => { e?.stopPropagation?.(); mut.mutate(opt) }) : () => mut.mutate(opt),
       // REVISIONS item 3: the ROW tier labels the option by its id
       // sentence-cased ('Approve', 'Request changes') — the door keeps the
       // recorded string verbatim until item 21's door pass owns that surface.
@@ -2384,9 +2388,11 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
       children: row ? optionLabel(opt) : opt }, opt)
   )
   return jsxs('div', {
-    className: modal ? '' : 'flex flex-col border-t border-(--ui-stroke-secondary)',
+    className: row
+      ? 'wf-fleet-ask'
+      : modal ? '' : 'flex flex-col border-t border-(--ui-stroke-secondary)',
     style: row
-      ? { display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }
+      ? null // the sheet owns the row tier's line, so the tier rule can hide it
       : modal
         ? { display: 'flex', flexDirection: 'column', gap: 8 }
         : { gap: 4, padding: '6px 8px 8px' },
@@ -2404,9 +2410,9 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
           const i = /^[1-9]$/.test(String(e.key || '')) ? Number(e.key) - 1 : -1
           if (i >= 0 && i < opts.length) { e.preventDefault(); opts[i].props.onClick(e) }
         } : undefined,
-        className: row ? 'wf-fleet-ask' : undefined,
+        className: row ? 'wf-fleet-opts' : undefined,
         style: row
-          ? { display: 'flex', flexWrap: 'wrap', gap: 6 }
+          ? null // .wf-fleet-opts carries the line geometry in the sheet
           : modal
             ? { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }
             : { display: 'flex', flexDirection: 'column', gap: 4 },
@@ -2788,7 +2794,10 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // acceptance forbids, so the buttons stay in the row bounds (item 3's own
   // accept) on the line the eye reaches first.
   `.wf-fleet-line1 { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }\n` +
-  `.wf-fleet-ask { margin-left: auto; flex: 0 0 auto; }\n` +
+  `.wf-fleet-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;\n` +
+  `  margin-left: auto; flex: 0 0 auto; }\n` +
+  `.wf-fleet-opts { display: flex; flex-wrap: wrap; gap: 6px; }\n` +
+  `.wf-fleet-receipt { align-items: center; gap: 8px; outline: none; min-width: 0; }\n` +
   `.wf-fleet-ask button, .wf-fleet-ask > button { width: auto; }\n` +
   `.wf-fleet-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0; }\n` +
   // Item 1's two-baseline clamp. -webkit-box BLOCKIFIES its children (each
@@ -2823,9 +2832,17 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // would leave the rail header standing in a container that forbids it.
   `.wf-fleet-head { display: flex; flex-direction: column; gap: 4px; padding: 10px 8px 2px; }\n` +
   `.wf-fleet-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 4px 0; min-width: 0; }\n` +
+  // A chip never shrinks or wraps internally: at the tablet tier it is the ROW
+  // that scrolls (item 2), not the census label that breaks in half.
+  `.wf-fleet-pills button { flex: 0 0 auto; white-space: nowrap; }\n` +
   `.wf-fleet-band { display: flex; align-items: center; height: 42px; padding: 0 12px;\n` +
   `  background: var(--wf-recessed); border-top: 1px solid var(--wf-band-rule);\n` +
   `  font-size: 13px; font-weight: 600; color: var(--ui-text-secondary); }\n` +
+  // S3/item 2: the field shares the chip row and grows. The brackets live in
+  // the sheet because the compact tier must shrink the floor (a 200px minimum
+  // in a 460px container pushes the control off the visible row).
+  `.wf-fleet-search { flex: 1 1 200px; min-width: 200px; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-search { flex: 1 0 120px; min-width: 120px; }\n` +
   `.wf-fleet-vline { display: none; }\n` +
   `.wf-fleet-go { display: none; }\n` +
   // REVISIONS item 2 (RC-02): anatomy keys to the CONTAINER, never the
@@ -4731,7 +4748,11 @@ export function PaneRow({ run, thisChat, onAsk }) {
     ['RUN WALL', runClock(run).label || '—'],
     ['INPUT', run.metrics?.tokens_in != null ? tokenMag(run.metrics.tokens_in) : '—'],
     ['API CALLS', run.metrics?.api_calls != null ? exactCount(run.metrics.api_calls) : '—'],
-    ['COST', run.metrics?.cost != null ? usd(run.metrics.cost) : '—']
+    // The record page's own cost law rides the row: zero cost OVER recorded
+    // activity is seat-billed ('included'), not a dash — and a dash is reserved
+    // for a value the ledger never learned.
+    ['COST', run.metrics?.cost > 0 ? usd(run.metrics.cost)
+      : (run.metrics?.cost === 0 && hasRecordedActivity(run.metrics) ? 'included' : '—')]
   ]
   // Item 13's <900 tier: the same four values as one 11px tertiary tabular
   // line, units as words, ABSENT values omitted (never dashed) — and the
@@ -5022,9 +5043,8 @@ export function WorkflowsPane() {
     'aria-label': 'Search runs',
     onChange: e => setQuery(String(e?.target?.value ?? '')),
     style: {
-      flex: '1 1 200px', minWidth: 200, boxSizing: 'border-box', height: 'var(--wf-touch)',
-      padding: '0 12px', fontSize: 13, borderRadius: 8,
-      background: 'var(--wf-recessed)', border: '1px solid var(--wf-chip-border)',
+      boxSizing: 'border-box', height: 'var(--wf-touch)', padding: '0 12px', fontSize: 13,
+      borderRadius: 8, background: 'var(--wf-recessed)', border: '1px solid var(--wf-chip-border)',
       color: 'var(--ui-text-secondary)', outline: 'none'
     }
   }, 'fleet-search')
@@ -5090,6 +5110,9 @@ export function WorkflowsPane() {
   const filterBand = jsxs('span', {
     className: 'wf-fleet-pills',
     'aria-label': 'fleet census — run-derived counts',
+    // No inline display: the tier rules hide this row at the rail width, and an
+    // inline style outranks a class rule (that is how the rail kept a second
+    // chip row after the strip deletion).
     children: [pill('All'), ...sections.map(([name]) => pill(name)), search]
   }, 'fleet-pills')
   const matchingLine = jsx('span', {

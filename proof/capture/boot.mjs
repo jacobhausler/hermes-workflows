@@ -220,10 +220,21 @@ function openAskDoor () {
 }
 function clickAnswer () {
   // Option labels are the recorded strings on the door/record tiers, and the
-  // row tier sentence-cases them (item 3): match either shape, first option
-  // wins, and fail loudly when no approve control exists at all.
-  const b = [...app.querySelectorAll('button')]
-    .find(x => /^approve\b/i.test(x.textContent.trim()) || /\bApprove\b/.test(x.textContent.trim()))
+  // row tier sentence-cases them (item 3): match either shape. Prefer the
+  // CONTROL INSIDE THE DOOR when a door is open — a second held row may carry
+  // its own inline 'Approve' earlier in the DOM, and answering that one instead
+  // would photograph the wrong gate.
+  const isApprove = x => /^approve\b/i.test(x.textContent.trim()) || /\bApprove\b/.test(x.textContent.trim())
+  const door = app.querySelector('[data-wf-modal="gate"]')
+  if (door) {
+    const b = [...door.querySelectorAll('button')].find(isApprove)
+    if (b) return b.click()
+  }
+  // No door open: the answer belongs to the RECORD surface. The rail rows sit
+  // earlier in the DOM and carry their own inline options, so prefer the
+  // candidate that is NOT inside a fleet row.
+  const all = [...app.querySelectorAll('button')].filter(isApprove)
+  const b = all.find(x => !x.closest('.wf-fleet-row')) || all[0]
   if (!b) throw new Error('fixture: approve option not on screen')
   b.click()
 }

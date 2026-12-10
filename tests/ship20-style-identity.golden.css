@@ -55,7 +55,10 @@
 .wf-fleet-row { min-width: 0; max-height: 96px; }
 .wf-fleet-identity { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
 .wf-fleet-line1 { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
-.wf-fleet-ask { margin-left: auto; flex: 0 0 auto; }
+.wf-fleet-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;
+  margin-left: auto; flex: 0 0 auto; }
+.wf-fleet-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.wf-fleet-receipt { align-items: center; gap: 8px; outline: none; min-width: 0; }
 .wf-fleet-ask button, .wf-fleet-ask > button { width: auto; }
 .wf-fleet-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0; }
 .wf-fleet-fact { display: flex; align-items: flex-start; gap: 4px; min-width: 0; overflow: hidden; }
@@ -74,9 +77,12 @@
 [data-wf-width="wide"] .wf-fleet-row:has(.wf-fleet-ask), [data-wf-width="compact"] .wf-fleet-row:has(.wf-fleet-ask), [data-wf-width="xwide"] .wf-fleet-row:has(.wf-fleet-ask) { max-height: 112px; }
 .wf-fleet-head { display: flex; flex-direction: column; gap: 4px; padding: 10px 8px 2px; }
 .wf-fleet-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 4px 0; min-width: 0; }
+.wf-fleet-pills button { flex: 0 0 auto; white-space: nowrap; }
 .wf-fleet-band { display: flex; align-items: center; height: 42px; padding: 0 12px;
   background: var(--wf-recessed); border-top: 1px solid var(--wf-band-rule);
   font-size: 13px; font-weight: 600; color: var(--ui-text-secondary); }
+.wf-fleet-search { flex: 1 1 200px; min-width: 200px; }
+[data-wf-width="compact"] .wf-fleet-search { flex: 1 0 120px; min-width: 120px; }
 .wf-fleet-vline { display: none; }
 .wf-fleet-go { display: none; }
 [data-wf-width="wide"] .wf-fleet-ledger, [data-wf-width="xwide"] .wf-fleet-ledger { grid-template-columns: repeat(4, 96px); }

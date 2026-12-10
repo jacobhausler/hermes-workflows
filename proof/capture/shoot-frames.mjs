@@ -134,6 +134,71 @@ const PROBE = `(() => {
   const pluginSheets = [...document.querySelectorAll('style[data-plugin]')].map(el => ({
     dataHref: el.dataset.href || null, hasHrefAttr: el.hasAttribute('href'), rules: ruleCount(el.sheet) }))
   const toasts = [...document.querySelectorAll('.wf-fixture-toast')].map(t => t.textContent.slice(0, 160))
+  // RC11 round 1: the acceptance line is measurable, so the manifest carries
+  // the measurements — selection chrome (item 9/S4: the active chip is a slate
+  // plate, never an accent border) and the fleet geometry per container tier
+  // (item 1/2/13: row pitch, first-row offset, CAPS labels on one line box).
+  const lineBoxes = el => {
+    const rg = document.createRange(); rg.selectNodeContents(el)
+    return rg.getClientRects().length
+  }
+  const painted = el => {
+    if (!el) return false
+    const r = el.getBoundingClientRect()
+    if (r.width <= 0 || r.height <= 0) return false
+    // Ancestor visibility, not just self: a text node under a tier-hidden
+    // header reports its own box but is never on the pixels.
+    for (let n = el; n; n = n.parentElement) if (getComputedStyle(n).display === 'none') return false
+    return true
+  }
+  const chips = [...document.querySelectorAll('.wf-fleet-pills button')].map(b => {
+    const s = getComputedStyle(b)
+    return { text: (b.textContent || '').trim().slice(0, 18), pressed: b.getAttribute('aria-pressed'),
+      bg: s.backgroundColor, border: s.borderTopColor, opacity: s.opacity }
+  })
+  // The accent (#5883f6 = rgb(88,131,246)) may not paint a selection border
+  // anywhere on the pane (RC-04). String compare, so the probe carries no
+  // regex escapes through the template-literal layer.
+  const flat = s => String(s || '').split(' ').join('')
+  const isAccent = c => { const t = flat(c); return t === 'rgb(88,131,246)' || t.indexOf('rgba(88,131,246,') === 0 }
+  // Only elements that PAINT a border count: with border:none the computed
+  // border-color resolves to currentColor, and a status word would read as an
+  // accent border that is not one.
+  const accentBorders = [...document.querySelectorAll('.wf-rc11-root *')]
+    .filter(e => {
+      const s = getComputedStyle(e)
+      const w = px => px && px !== '0px'
+      return (w(s.borderTopWidth) && isAccent(s.borderTopColor)) || (w(s.borderBottomWidth) && isAccent(s.borderBottomColor))
+    })
+    .map(e => (e.className || '').toString().slice(0, 40))
+  const fleet = [...document.querySelectorAll('[data-wf-width]')].map(r0 => {
+    const rows = [...r0.querySelectorAll('.wf-fleet-row')].filter(painted)
+    const labels = [...r0.querySelectorAll('.wf-fleet-ledger-label')].filter(painted)
+    // Type floor, measured per NAMED surface rather than by walking the whole
+    // tree: the acceptance's rail law is about the words the pane paints, and a
+    // text walk also collects the tier-hidden nodes it just excluded.
+    const sizeOf = sel => [...new Set([...r0.querySelectorAll(sel)].filter(painted)
+      .map(e => Math.round(parseFloat(getComputedStyle(e).fontSize))).filter(Number.isFinite))]
+    const sizes = {
+      head: sizeOf('.wf-fleet-head span'), chips: sizeOf('.wf-fleet-pills button'),
+      search: sizeOf('.wf-fleet-search'), bands: sizeOf('.wf-fleet-band'),
+      count: sizeOf('.wf-fleet-count'), match: sizeOf('.wf-fleet-match'),
+      titles: sizeOf('.wf-fleet-title'), facts: sizeOf('.wf-fleet-fact'),
+      ask: sizeOf('.wf-fleet-ask button')
+    }
+    return {
+      tier: r0.getAttribute('data-wf-width'), width: Math.round(r0.getBoundingClientRect().width),
+      rowCount: rows.length,
+      rowHeights: rows.map(e => Math.round(e.getBoundingClientRect().height)),
+      firstRowY: rows.length ? Math.round(rows[0].getBoundingClientRect().y - r0.getBoundingClientRect().y) : null,
+      firstBandY: (() => { const b = [...r0.querySelectorAll('.wf-fleet-band')].filter(painted)[0]
+        return b ? Math.round(b.getBoundingClientRect().y - r0.getBoundingClientRect().y) : null })(),
+      ledgerLabelLineBoxes: labels.length ? [...new Set(labels.map(lineBoxes))] : [],
+      paintedTypeSizes: sizes,
+      scrollFade: (() => { const l = r0.querySelector('.wf-fleet-list'); if (!l) return null
+        const s = getComputedStyle(l); return { mask: s.maskImage !== 'none' || s.webkitMaskImage !== 'none', overflowY: s.overflowY } })()
+    }
+  })
   const admitted = ['wf-attention', 'wf-pulse-fresh', 'wf-pulse-quiet', 'wf-route-draw', 'wf-settle-failed', 'wf-settle-done', 'wf-collection-fold']
   const anims = {}
   for (const c of admitted) {
@@ -144,7 +209,8 @@ const PROBE = `(() => {
     wf_canvas: pick('--wf-canvas'), wf_recessed: pick('--wf-recessed'), wf_hairline: pick('--wf-hairline'),
     reduced: !!(globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches),
     anims,
-    styleSheetCount: sheets.length, sheets, pluginSheets, toasts })
+    styleSheetCount: sheets.length, sheets, pluginSheets, toasts,
+    selection: { chips, accentBorders }, fleet })
 })()`
 
 // ---- head + plugin identity + browser ------------------------------------------
