@@ -2391,8 +2391,8 @@
   },
   {
     "case": "test_spawn_spacing_40zxg22.py",
-    "wall_s": 16.3,
-    "timeout_s": 49
+    "wall_s": 16.6,
+    "timeout_s": 50
   },
   {
     "case": "test_sprint101_A-door.py",
