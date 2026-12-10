@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -360,14 +361,68 @@ for path, text in ((CI, ci), (IMG, img)):
     check(f"{path.name}: header says '{PIN_CLAIM}'",
           PIN_CLAIM in words and "every job asserts" not in words and "every ci job asserts" not in words)
 
-for path in sorted(WF_DIR.glob("*.yml")):
-    text = path.read_text(encoding="utf-8")
-    check(f"{path.name}: no hosted actions", re.search(r"^\s*-?\s*uses:", text, re.M) is None)
-    # CI jobs run on `hwci` (one Nomad alloc per job, no docker socket); only
-    # the image build needs the host daemon, on `hwci-build`.
-    want = {"hwci-build"} if path == IMG else {"hwci"}
-    check(f"{path.name}: runs on {sorted(want)} only",
-          set(re.findall(r"runs-on: (\S+)", text)) == want)
+# Every per-file rule globs BOTH extensions Forgejo reads, and takes file text
+# rather than a path, so a fixture file is audited the same way a live one is:
+# a third workflow named extra.yaml slipped past the uses:, runs-on and secrets
+# rules purely by its suffix (est-mwm7b.13 FU-4, the width half of est-mwm7b.3 F4).
+WF_GLOBS = ("*.yml", "*.yaml")
+ALLOWED_SECRETS = {"FJ_PACKAGES_TOKEN"}
+SECRET_NAME = re.compile(r"secrets\s*(?:\.\s*|\[\s*['\"])([A-Za-z0-9_]+)")
+
+
+def workflow_files(directory):
+    """every workflow file Forgejo would read in `directory`."""
+    return sorted(p for g in WF_GLOBS for p in directory.glob(g))
+
+
+def wf_file_offences(text, want_runners):
+    """the three per-file rules, each keyed by its claim, value the offence or None.
+
+    Every step of a job can read whatever that job holds (host mode: one uid, one
+    container, steps in sequence), so the forge workflows name only narrow
+    secrets: FJ_PACKAGES_TOKEN is user hwci-publish, write:package and nothing
+    else. A site-admin token here is readable by every test the suite runs, and
+    so is any GitHub token: the PR-tag audit reads the forge's own PRs with the
+    job token instead. est-mwm7b.3 F4: both secret spellings count."""
+    out = {}
+    out["no hosted action"] = (None if re.search(r"^\s*-?\s*uses:", text, re.M) is None
+                               else "names a hosted action")
+    runners = set(re.findall(r"runs-on: (\S+)", text))
+    out["the estate runner label"] = (None if runners == want_runners
+                                      else f"runs on {sorted(runners)}, want {sorted(want_runners)}")
+    named = set(SECRET_NAME.findall(text))
+    out["narrow secrets only"] = (None if named <= ALLOWED_SECRETS
+                                  else f"names broad secrets {sorted(named - ALLOWED_SECRETS)}")
+    return out
+
+
+# CI jobs run on `hwci` (one Nomad alloc per job, no docker socket); only the
+# image build needs the host daemon, on `hwci-build`.
+for _p in workflow_files(WF_DIR):
+    _want = {"hwci-build"} if _p == IMG else {"hwci"}
+    for _rule, _offence in wf_file_offences(_p.read_text(encoding="utf-8"), _want).items():
+        check(f"{_p.name}: {_rule}", _offence is None, _offence or "")
+
+# The fixture the glob-width claim is measured against: a `.yaml` workflow holding
+# one offence per rule. A rule that only globs `*.yml` finds none of this.
+EXTRA_YAML = """name: extra
+on: push
+jobs:
+  extra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo ${{ secrets.FJ_ESTATE_TOKEN }}
+"""
+_with_tempdir = tempfile.TemporaryDirectory()
+_fx_dir = Path(_with_tempdir.name)
+(_fx_dir / "extra.yaml").write_text(EXTRA_YAML, encoding="utf-8")
+_fx_offences = wf_file_offences(EXTRA_YAML, {"hwci"})
+check("…and the rules glob both extensions Forgejo reads: a third workflow named "
+      "extra.yaml is found, and its hosted action / ubuntu-latest / FJ_ESTATE_TOKEN "
+      "each break one rule (FU-4)",
+      [p.name for p in workflow_files(_fx_dir)] == ["extra.yaml"]
+      and len(_fx_offences) == 3 and all(v is not None for v in _fx_offences.values()))
 
 import datetime as _dt  # noqa: E402
 sys.path.insert(0, str(ROOT / ".forgejo" / "scripts"))
@@ -622,21 +677,6 @@ check("gates sweeps with the forge-only helper, paging the list and handing the 
       and "--token" not in run_text(one_step(ci, SWEEP))
       and re.search(r"^ {10}FJ: \$\{\{ secrets\.FJ_PACKAGES_TOKEN \}\}$", one_step(ci, SWEEP), re.M) is not None
       and "pkgs.json" not in ci)
-
-# Every step of a job can read whatever that job holds (host mode: one uid, one
-# container, steps in sequence), so the forge workflows name only narrow
-# secrets: FJ_PACKAGES_TOKEN is user hwci-publish, write:package and nothing
-# else. A site-admin token here is readable by every test the suite runs, and
-# so is any GitHub token: the PR-tag audit reads the forge's own PRs with the
-# job token instead. est-mwm7b.3 F4: both spellings count, and every file in
-# the directory — the `uses:` rule above already globs, and a secrets rule that
-# read two named files missed a third one naming a site-admin token.
-ALLOWED_SECRETS = {"FJ_PACKAGES_TOKEN"}
-SECRET_NAME = re.compile(r"secrets\s*(?:\.\s*|\[\s*['\"])([A-Za-z0-9_]+)")
-for path in sorted(WF_DIR.glob("*.yml")):
-    named = set(SECRET_NAME.findall(path.read_text(encoding="utf-8")))
-    check(f"{path.name}: only narrow secrets ({sorted(ALLOWED_SECRETS)})", named <= ALLOWED_SECRETS,
-          f"names {sorted(named - ALLOWED_SECRETS)}")
 check("the PR-tag audit reads this forge's PRs with the job token, not a GitHub token",
       re.search(r'^\s+FORGE_TOKEN: \$\{\{ github\.token \}\}$', ci, re.M) is not None
       and 'pr_tag_audit.py --repo "$GITHUB_REPOSITORY" --forge "$GITHUB_SERVER_URL"' in ci
