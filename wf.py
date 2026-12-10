@@ -5955,6 +5955,51 @@ def _window_proven_respawns(run, node_id, index, entry):
     hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
     return max(0, hi - base) if hi >= 0 else 0
 
+def _retry_window_rebase_park(run, key, node_id, index):
+    """est-sy342.128 (FU-1, #940 MERGE review): re-base a window that survived a
+    ratelimit park.
+
+    A transient rung whose respawn dies on a credential banner hands the node to
+    `_ratelimit_park`, whose OWN respawns raise the spawn-log high-water without
+    being transient grants. Left alone, the next boot's `_window_proven_respawns`
+    bills them to this window and heals `attempts` above the grants this ladder
+    made, so the boot-side gate refuses `lifetime_cap_spent` on a spawn count the
+    transient ladder never spent — and the refusal text over-states the grants
+    (probe P1: a transport death at a0, rung 1 (a1) dies ratelimit, the park's
+    respawn (a2) dies transport, leaving {attempts:1, base:0}; the next boot
+    healed to 2 and refused against cap 2, where main granted the remaining rung).
+    Re-stamping the base to `high-water minus the grants the entry already books`
+    keeps the floor window-relative AND counts only this ladder's currency,
+    because the entry's own ledger is the grant record (the park never writes it).
+
+    Only ever RAISES the base (never lowers it), so the error direction stays
+    under-grant, and a window whose grants already cover every spawn on disk is
+    left byte-identical. Same no-floor laws as `_window_proven_respawns`: a
+    legacy entry with no `base`, a CLOSED generation (`attempts` <= 0, the P40
+    zeroing) and an unreadable log floor all stay as they are. Call it AFTER
+    `_retry_window_keep` — a verdict that cleared the window has nothing left to
+    re-base."""
+    if key is None or run is None:
+        return
+    with _WINDOW_LOCK:
+        w = _retry_window_load(run)
+        d = w.get(key)
+        if not isinstance(d, dict):
+            return
+        cur_b, cur_a = d.get("base"), d.get("attempts")
+        if type(cur_b) is not int or type(cur_a) is not int or cur_a <= 0:
+            return
+        hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
+        if hi < 0:
+            return
+        nb = max(cur_b, hi - cur_a)
+        if nb == cur_b:
+            return
+        w[key] = {**d, "base": nb}
+        tmp = run / (RETRY_WINDOW_FILE + ".tmp")
+        tmp.write_text(json.dumps(w))
+        os.replace(tmp, run / RETRY_WINDOW_FILE)
+
 def _retry_window_keep(meta, wkey, r):
     """est-9ceqc: the window survives iff the node settled on the same
     transient death the ladder was retrying (or its exhausted verdict) — a
@@ -14352,6 +14397,12 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
                                    node=node, cancel=cancel,
                                    prior_attempts_log=attempts_log)
             _retry_window_keep(meta, wkey, _ret)   # est-9ceqc: the banner ledger takes over
+            # est-sy342.128 (FU-1): the park's respawns raised the log
+            # high-water but are not transient grants — re-base a window the
+            # park left live, so the next boot's floor bills only the grants
+            # this ladder made. No-op when the verdict cleared the key.
+            _retry_window_rebase_park(run, wkey, str(ev_kw.get("node")),
+                                      ev_kw.get("index"))
             return _ret
     if ot_proof:
         r["owner_turn"] = ot_proof   # est-sy342.102 F3: the proof is true of the

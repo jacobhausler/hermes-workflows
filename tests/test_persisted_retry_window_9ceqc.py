@@ -48,6 +48,7 @@ Plain script, no pytest: exits non-zero on the first red.
 import importlib.util
 import json
 import os
+import random
 import shutil
 import signal
 import subprocess
@@ -241,6 +242,84 @@ try:
           seen.get("sibling", 9e9) < seen.get("honor", -1), seen)
 finally:
     wf._attempt_api_calls = _orig_calls
+
+# ---------- est-sy342.128 FU-1 (PR #940's MERGE review): a ratelimit park's
+# respawns are NOT transient grants. The review's probe P1 shape (its kit:
+# hw-lanes/rwfloor/t/review/probe/probe.py), driven in-process here: a transport
+# death at a0 opens the ladder, rung 1 (a1) dies on the credential banner, and
+# `_ratelimit_park` takes over — the PARK's respawn (a2) then dies transport. The
+# park's respawns raise the spawn high-water without being grants, so a window
+# left at {attempts:1, base:0} makes the floor `hi - base` bill them to this
+# ladder: the next boot's `_honor_retry_window` heals the window to 2 and refuses
+# `lifetime_cap_spent` (main grants the remaining rung), and its text names "2
+# persisted re-spawn grant(s)" when ONE was made. Ruling: re-base the entry when
+# the park hands back, so only the transient grants the ledger already books
+# count and the refusal text names the grants actually made. U10 is the
+# over-refusal; U11 pins the text at the cap-1 boundary, where a refusal IS the
+# right verdict and only the count may change.
+BANNER10 = ("hermes -z: agent failed: Anthropic credentials are rate-limited for "
+            "claude-fable-5-1; other Claude models remain available (see "
+            "`hermes auth list`).")
+
+def park_shape(tag, cap, seq):
+    """Run the probe's P1 shape through the REAL ladder: `seq` is the
+    (error_class, spawn number) of every respawn the fake makes, and the run
+    dir's log files grow with each one — the same disk state a parked runner
+    leaves behind."""
+    r = fresh_run(tag)
+    (r / "logs").mkdir()
+    (r / "logs" / "a.a0.log").write_text("boot 1's transport death\n")
+    meta = unit_meta(r, ratelimit_interval=0.05, ratelimit_jitter=0.0,
+                     retry_backoff=[0.01, 0.01])
+    node = {"id": "a", "type": "agent", "timeout": 600,
+            "retry": {"transient": cap, "bounded": 1}}
+    made = []
+    def respawn(**kw):
+        cls, n = seq[min(len(made), len(seq) - 1)]
+        made.append(n)
+        (r / "logs" / f"a.a{n}.log").write_text("x")
+        return {"status": "failed", "error": "boom", "error_class": cls,
+                "raw": BANNER10 if cls == "ratelimit" else "conn", "ms": 5,
+                "spawn": n, "skey": f"a#a{n}", "profile_home": None}
+    _oc, _or = wf._attempt_api_calls, wf.random
+    wf._attempt_api_calls = lambda *a, **k: 0     # zero-call evidence: replay safe
+    wf.random = random.Random(0.5)
+    try:
+        wf._transient_retry(meta, {"status": "failed", "error": "boom",
+                                   "error_class": "transport", "ms": 5, "spawn": 0,
+                                   "skey": "a#a0", "profile_home": None},
+                            respawn, "node", {"node": "a"}, node=node)
+    finally:
+        wf._attempt_api_calls, wf.random = _oc, _or
+    return r, node
+
+_orig_rand10 = wf.random
+try:
+    r10, node10 = park_shape("u10-park", 2, [("ratelimit", 1), ("transport", 2)])
+    w10 = json.loads((r10 / "retry-window.json").read_text())["a"]
+    check("U10 the park's respawns are re-based out of the window's grant floor "
+          "(a kept window says {attempts:1, base:1}: hi 2 minus the ONE transient "
+          "grant), not the raw opening spawn",
+          w10.get("attempts") == 1 and w10.get("base") == 1, json.dumps(w10))
+    spent10 = wf._honor_retry_window(unit_meta(r10), "a", None, node=node10)
+    check("U10b the next boot grants the remaining rung: no `lifetime_cap_spent` "
+          "refusal bought by a spawn the PARK made (main grants it too)",
+          spent10 is None, json.dumps(spent10))
+    check("U10c and the file it read stayed unhealed",
+          json.loads((r10 / "retry-window.json").read_text())["a"]["attempts"] == 1)
+
+    r11, node11 = park_shape("u11-park-text", 1, [("ratelimit", 1), ("transport", 2)])
+    spent11 = wf._honor_retry_window(unit_meta(r11), "a", None, node=node11)
+    rec11 = wf._window_spent_record(node11, spent11 or {})
+    check("U11 where the one grant really IS spent the boot still refuses, and the "
+          "refusal text names the grants actually made (1, not the park's respawn)",
+          isinstance(spent11, dict)
+          and rec11.get("refusal") == "lifetime_cap_spent"
+          and "1 persisted re-spawn grant(s)" in rec11.get("error", "")
+          and "2 persisted" not in rec11.get("error", ""),
+          json.dumps({k: rec11.get(k) for k in ("refusal", "attempts", "error")}))
+finally:
+    wf.random = _orig_rand10
 
 # ---------- integration half: SIGKILL mid-backoff, resume, window honored ----------
 
