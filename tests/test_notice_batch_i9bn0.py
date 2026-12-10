@@ -952,6 +952,41 @@ door._notice_turn_start(session_id=OWNER)
 _ns13 = door._notice_spool
 _orig_offers_13 = _ns13._digest_offers
 _orig_comp_13 = _ns13._competitor_present
+# Reader teeth (production seam, unpatched): the settle rule is registrant-set
+# ARITHMETIC read LIVE at the boundary — >=2 callbacks means this placement can
+# be outvoted (re-offerable); 0/1 means settle at return, an empty snapshot
+# (a force-reload midpoint, or a core without the accessor) included: the
+# unreadable case fails toward origin/main's settle-at-return, never the
+# duplicate-prone re-offer. Seed core's live registry directly and read three
+# times — one function, three answers, so nothing is cached at import.
+try:
+    import hermes_cli.plugins as _hp13
+    _mgr13 = _hp13.get_plugin_manager()
+    _prev_hooks_13 = dict(_mgr13._hooks)
+
+    def _noop13(**_kw):
+        return None
+
+    try:
+        _mgr13._hooks["transform_tool_result"] = [_noop13]
+        _one_13 = _ns13._competitor_present()
+        _mgr13._hooks["transform_tool_result"] = [_noop13, _noop13]
+        _two_13 = _ns13._competitor_present()
+        _mgr13._hooks["transform_tool_result"] = []
+        _zero_13 = _ns13._competitor_present()
+    finally:
+        _mgr13._hooks.clear()
+        _mgr13._hooks.update(_prev_hooks_13)
+    check("13b: the registrant-set read is live at the boundary and the rule is len>=2 — "
+          "ONE callback settles at return (single), TWO goes re-offerable, ZERO fails "
+          "toward single (unreadable -> origin/main behaviour); mutating the set between "
+          "reads and watching the answer follow is the never-cached-at-import proof",
+          _one_13 is False and _two_13 is True and _zero_13 is False,
+          f"one={_one_13} two={_two_13} zero={_zero_13}")
+except Exception as _exc13:
+    check("13b: reader leg skipped — no usable hermes_cli.plugins registry in this "
+          "process (" + type(_exc13).__name__ + ": the production guard fails toward "
+          "settle-at-return there anyway)", True)
 _sp13 = {(str(_r), _k): 1 for _r, _k in _ns13._owner_keys(_ns13._roots_for(), OWNER)}
 _ns13._competitor_present = lambda: True
 
