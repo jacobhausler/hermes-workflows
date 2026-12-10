@@ -182,6 +182,16 @@ Legs:
       committed a skip is the same meaning whatever the anchor; settle it.
       Red at bf5d9dfa (deterministic stuck close), green with the widened
       settle, inside the same read budget.
+  (r) the CROSS-LOOP settle (est-sy342.121 item 1, review 7564106786 FU1): a
+      second loop's face re-drives A, whose fresh commit flips the fixer's
+      `when` back to true, so the face that settled over a committed skip now
+      has a runnable fixer under it. Pinned answer: the settled face STANDS ON
+      ITS STAMP — zero `node.rework_open` naming it, one exhausted row, no
+      second round — while the sibling loop closes `approved` on its own facts
+      and the fixer's new life runs as ordinary work. Item 5's mechanism
+      assertion (`_spy_unlinks`) rides on (p)/(q) so a settle that ever starts
+      re-driving the fixer reddens on the re-drive itself, not on the event
+      surface a re-committed skip can make identical.
 
 Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
 fresh scratch HOME per leg (issue #651 residency).
@@ -1767,6 +1777,32 @@ SC = [{"id": "A", "type": "agent", "goal": "a-work"},
 _sc_byid = {n["id"]: n for n in SC}
 
 
+def _spy_unlinks(fn):
+    """est-sy342.121 item 5: run `fn` with `wf._rework_record_unlink` wrapped, so a
+    leg can pin the re-drive MECHANISM rather than only its event surface. In this
+    engine a re-drive IS an unlink — every transition point (`_rework_invalidate`,
+    the settle's cone pass) drops the record and lets the ordinary pending
+    machinery re-launch it — so an unlink spy sees a re-drive even when the
+    re-driven lane re-commits bytes so alike the originals that the ledger cannot
+    tell them apart (the leg-P/Q shape exactly: a re-pruned `when`-false fixer
+    re-commits a byte-identical skip, same efp, no output), and it sees one even
+    when the run closes before the relaunch lands. Returns (fn's return, the ids
+    unlinked, in call order)."""
+    seen = []
+    real = wf._rework_record_unlink
+
+    def spy(run, cid):
+        seen.append(cid)
+        return real(run, cid)
+
+    wf._rework_record_unlink = spy
+    try:
+        out = fn()
+    finally:
+        wf._rework_record_unlink = real
+    return out, seen
+
+
 def _seed_face(r, anchor):
     """Legs (p)/(q): A done-approve, T a COMMITTED `skipped` (its `when` is
     false), C2 done-HOLD, and a `fixing` face C2->T. `anchor` picks the
@@ -1832,9 +1868,11 @@ check("legP the settle is the ONLY thing that moved: one exhausted stamp, no "
       (starts_p, len(ev_ix(o["ev"], "agent.skipped", node="T"))))
 shutil.rmtree(root, ignore_errors=True)
 
-root, runs, qerr, qreads = drive_bounded("face_skip_anchor_77_miss",
-                                         [dict(n) for n in SC], 600,
-                                         pre=lambda r: _seed_face(r, "miss"))
+(qroot, qruns, qerr, qreads), unlinks_q = _spy_unlinks(
+    lambda: drive_bounded("face_skip_anchor_77_miss",
+                          [dict(n) for n in SC], 600,
+                          pre=lambda r: _seed_face(r, "miss")))
+root, runs = qroot, qruns
 o = observe(root, runs, "face_skip_anchor_77_miss")
 rq = runs / "face_skip_anchor_77_miss"
 exit_q = json.loads((rq / "runner_exit.json").read_text()) \
@@ -1864,6 +1902,155 @@ check("legQ the settle is the only thing that moved: no re-drive of the "
       not starts_q["T"]
       and len(ev_ix(o["ev"], "agent.skipped", node="T")) == 0,
       (starts_q, len(ev_ix(o["ev"], "agent.skipped", node="T"))))
+check("legQ and the settle did not re-drive the fixer by MECHANISM: the "
+      "`_rework_record_unlink` spy saw the settle's own cone pass (`report` is "
+      "in the list, so this is not the vacuous pass the event-surface check "
+      "made at the held head, where nothing moved at all) and it never named T "
+      "— a future settle that re-drives a skipped fixer drops its record and "
+      "reddens here even on a green close (est-sy342.121 item 5, review "
+      "7564106786 FU4's leg-Q half; reversal: adding `_rework_record_unlink"
+      "(run, tgt)` inside the skip-settle arm puts 'T' in this list and reddens "
+      "the leg — receipt row ITEM 4)",
+      "T" not in unlinks_q and "report" in unlinks_q, (unlinks_q,))
+shutil.rmtree(root, ignore_errors=True)
+
+# ------------- leg (r): the cross-loop settle (est-sy342.121 item 1, FU1) ----
+# Legs (p)/(q) pin the skip-settle on a one-loop board. The carried FU asks what
+# the settled face does when a DIFFERENT loop is turning at the same time: C1's
+# face re-drives A, and A's fresh commit flips T's `when` back to true — the
+# fixer C2 settled over has become runnable again. Two answers are legal-looking
+# and they are not the same machine: REOPEN (the exhausted stamp is treated as a
+# round the loop may still spend, so C2 restarts and drives another fix round)
+# vs STAND ON THE STAMP (the stamp is the durable fact that a standing HOLD never
+# reopens the loop, so C2 stays settled and T's new life is the ordinary ready
+# pick's business, not the loop's).
+#
+# PINNED ANSWER: C2 STANDS ON THE STAMP. The board is seeded so C2's face settles
+# on the committed skip on the FIRST pass, before any of the sibling loop's
+# effects: the forcing is the declaration order (C2 ahead of C1), because C1's
+# in-branch freeze clobbers T's `skipped` pass state to `running` inside that same
+# pass, so a sibling-first pass takes C2 around the loop instead (measured: swap
+# the two declarations and legR's second and third checks below go red — T starts
+# twice and C2 starts once on a reopened round, while the run still closes done).
+# The FU's "no red observed" is a cadence coin, and this hands it the
+# deterministic face. Downstream the
+# sibling settles and its cone pass unlinks T's stale skip, T's `when` is true
+# against A's HOLD, and T runs for real: the leg pins that the running fixer does
+# NOT reopen C2 (zero `node.rework_open` for C2, C2 starts zero times, one
+# exhausted row), that C1's loop closes `approved` on its own facts, and that the
+# run closes `done`. Reversal: deleting the reopen guard's
+# `not isinstance(_rec.get("rework_exhausted"), dict)` clause re-opens C2 the
+# moment T commits its fresh fix — a second `node.rework_open`/`node.rework_exhausted`
+# pair, C2 and T both starting again, and every total below moves (receipt row
+# ITEM 4).
+XR = [{"id": "A", "type": "agent", "goal": "a-work VERDICT-SEQ a HOLD=1 MUSTFIX=x"},
+      {"id": "T", "type": "agent", "after": ["A"], "goal": "T-work",
+       "when": "out.A.verdict == 'hold'", "on_skip": "prune",
+       # The seeded skip is hand-written, so it owes no ledger row; the RE-RUN
+       # (the flip landing first) is what `skip_ok` pays for, and it is the face
+       # this leg exists to pin.
+       "skip_ok": True},
+      {"id": "C2", "type": "agent", "after": ["T"],
+       "goal": "REVIEW c2 VERDICT-SEQ c2 HOLD=99 MUSTFIX=m2",
+       "rework": {"to": "T", "max_iters": 3}},
+      {"id": "C1", "type": "agent", "after": ["A"],
+       "goal": "REVIEW c1 VERDICT-SEQ c1 HOLD=0 MUSTFIX=m1",
+       "rework": {"to": "A", "max_iters": 2}},
+      # `report` sits after BOTH carriers: an independent lane after only one
+      # carrier closes the run `stuck` over the other's frozen cone (the leg-K
+      # lesson), which would answer this leg's question about the wrong thing.
+      {"id": "report", "type": "agent", "after": ["C1", "C2"],
+       "goal": "REPORT-work"}]
+_xr_byid = {n["id"]: n for n in XR}
+
+
+def _seed_cross_loop(r):
+    """The two-loop board: see leg (r)'s comment. Both faces are `fixing` and
+    anchored on the commit the sibling's re-drive will supersede."""
+    wf.save_node(r, _xr_byid["A"], _xr_byid,
+                 {"status": "done", "ms": 0,
+                  "output": {"verdict": "approve", "must_fix": [],
+                             "summary": "", "lines_changed": 0}})
+    wf.save_node(r, _xr_byid["T"], _xr_byid, {"status": "skipped", "ms": 0})
+    wf.save_node(r, _xr_byid["C2"], _xr_byid,
+                 {"status": "done", "ms": 0,
+                  "output": {"verdict": "hold", "must_fix": ["m2#r2"],
+                             "summary": "", "lines_changed": 0}})
+    wf._rework_face_save(r, "C2", {
+        "to": "T", "max_iters": 3, "round": 2, "phase": "fixing",
+        "efp": wf.efp(_xr_byid, _xr_byid["C2"], memo={}),
+        "replaces": wf._rework_rec_hash(r, "T"),
+        "feedback": {"verdict": "hold", "must_fix": ["m2#r2"], "summary": ""},
+        "history": [{"round": 0, "verdict": "hold", "at": 0},
+                    {"round": 1, "verdict": "hold", "at": 0}],
+        "snapshot": {"status": "done"}})
+    wf.save_node(r, _xr_byid["C1"], _xr_byid,
+                 {"status": "done", "ms": 0,
+                  "output": {"verdict": "hold", "must_fix": ["m1#r1"],
+                             "summary": "", "lines_changed": 0}})
+    wf._rework_face_save(r, "C1", {
+        "to": "A", "max_iters": 2, "round": 1, "phase": "fixing",
+        "efp": wf.efp(_xr_byid, _xr_byid["C1"], memo={}),
+        "replaces": wf._rework_rec_hash(r, "A"),
+        "feedback": {"verdict": "hold", "must_fix": ["m1#r1"], "summary": ""},
+        "history": [{"round": 0, "verdict": "hold", "at": 0}],
+        "snapshot": {"status": "done"}})
+
+
+root, runs, rerr, rreads = drive_bounded("cross_loop_settle_121",
+                                         [dict(n) for n in XR], 600,
+                                         pre=_seed_cross_loop)
+o = observe(root, runs, "cross_loop_settle_121")
+rr = runs / "cross_loop_settle_121"
+exit_r = json.loads((rr / "runner_exit.json").read_text()) \
+    if (rr / "runner_exit.json").exists() else {}
+starts_r = {n: len(ev_ix(o["ev"], "node.started", node=n))
+            for n in ("A", "T", "C1", "C2", "report")}
+recs_r = {n["id"]: wf.node_rec(rr, n, _xr_byid)[0] for n in XR}
+rec_r = {n: (wf.node_rec(rr, _xr_byid[n], _xr_byid)[1] or {})
+         for n in ("A", "T", "C1", "C2", "report")}
+_exhausted_r = [o["ev"][i] for i in ev_ix(o["ev"], "node.rework_exhausted", node="C2")]
+_settled_r = [o["ev"][i] for i in ev_ix(o["ev"], "node.rework_settled", node="C1")]
+check("legR a cross-loop settle STANDS ON THE STAMP: with a second loop's face "
+      "re-driving A (so the fixer's `when` goes true again), C2 settles "
+      "exhausted over the committed skip on the pass it is consulted, the "
+      "sibling's settle then re-lives T as ordinary work, and the run closes "
+      f"done inside the read budget — cap 600, observed {rreads} reads, "
+      f"{starts_r}, {recs_r}",
+      rerr is None and rreads < 600 and o["status"] == "done"
+      and exit_r.get("reason") == "done"
+      and recs_r == {"A": "done", "T": "done", "C1": "done", "C2": "done",
+                     "report": "done"},
+      (rerr, rreads, o["status"], exit_r.get("reason"), recs_r))
+check("legR and the flip really landed (this is not leg P with an extra node): "
+      "A was re-driven once and its live commit is a HOLD, T's `when` was true "
+      "against it and T started exactly once — the settled face never denied "
+      "the fixer its new life",
+      starts_r["A"] == 1 and starts_r["T"] == 1
+      and (rec_r["A"].get("output") or {}).get("verdict") == "hold",
+      (starts_r, (rec_r["A"].get("output") or {}).get("verdict")))
+check("legR C2 STOOD on the stamp: no reopen at all — zero `node.rework_open` "
+      "naming C2, exactly ONE `node.rework_exhausted` naming C2 (the seeded "
+      "round 2, `to` T), the durable stamp on its record, no face file left, "
+      "and C2 started zero times",
+      len(ev_ix(o["ev"], "node.rework_open", node="C2")) == 0
+      and len(_exhausted_r) == 1
+      and _exhausted_r[0].get("rounds") == 2
+      and _exhausted_r[0].get("to") == "T"
+      and isinstance(rec_r["C2"].get("rework_exhausted"), dict)
+      and rec_r["C2"]["rework_exhausted"].get("to") == "T"
+      and not (rr / "rework" / "C2.json").exists()
+      and starts_r["C2"] == 0,
+      (ev_ix(o["ev"], "node.rework_open", node="C2"), _exhausted_r,
+       rec_r["C2"].get("rework_exhausted"), starts_r["C2"]))
+check("legR the sibling loop closed on its OWN facts and released the cone: C1 "
+      "settled `approved` once (its re-review saw the HOLD it asked for), its "
+      "re-review started exactly once, and `report` — downstream of both "
+      "carriers — ran once on the released board",
+      len(ev_ix(o["ev"], "node.rework_settled", node="C1")) == 1
+      and starts_r["C1"] == 1 and starts_r["report"] == 1
+      and (rec_r["C1"].get("rework") or {}).get("settled") == "approved",
+      (_settled_r, starts_r, (rec_r["C1"].get("rework") or {}).get("settled")))
 shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")
