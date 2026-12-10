@@ -164,11 +164,13 @@ const sdkMod = A.stub
   sdkMod.host.state.focusedStoredSessionId.set('')
 }
 {
-  const i = src.indexOf('function WorkflowsPane()')
+  // r4:landing: the pane now takes a { landing } prop (the canvas container
+  // passes it), so the body starts at the first ') {' after the name.
+  const i = src.indexOf('function WorkflowsPane(')
   assert.ok(i >= 0, 'WorkflowsPane exists')
   // bd_2026-11-13-yjp grew the pane head (qc/retry/stale chip) — the window is
   // now measured to the function end (brace match), not a fixed 800 chars.
-  let depth = 0, end = src.indexOf('{', i + 'function WorkflowsPane()'.length)
+  let depth = 0, end = src.indexOf(') {', i) + 2
   for (; end < src.length; end++) {
     if (src[end] === '{') depth++
     else if (src[end] === '}' && --depth === 0) { end++; break }
