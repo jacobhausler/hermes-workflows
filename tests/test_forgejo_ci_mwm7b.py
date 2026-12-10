@@ -2,22 +2,32 @@
 """Forgejo CI lane contract (est-mwm7b): .forgejo/workflows/ci.yml mirrors the
 GitHub gates on the estate runner without any hosted action.
 
-Pins: jobs run host-mode in the dispatched hw-ci image and assert its baked
-pin; ledgers travel through the forge registry, not a host bind; the shard matrix
-is exactly range(SHARDS) and the lane names agree; the build job reads the core
-pin from .github/workflows/ci.yml with the same expression every CI job uses to
-assert it; `gates` merges every lane, demands plugin-contract by name; no `uses:`
-anywhere under .forgejo/workflows; the workflows name only narrow secrets
-(no site-admin token); the publish tree never ships .forgejo/.
-Stdlib only; prints PASS/FAIL lines, exit 0 = green.
+Pinned, in the order the checks run: no job container; ledgers travel through
+the forge's generic package registry and no step names an absolute host path;
+the shard matrix is exactly range(SHARDS) and the lane names agree; the publish,
+fetch and merge loops each cover every lane; every job that runs tests asserts
+the image's baked pin AND compares the two values it read (a step that reads
+both and asserts nothing is not a check); `gates` carries `if: always()`,
+demands plugin-contract by name, drops its own ledgers on green, and sweeps the
+store with a helper that pages until an empty page; every once-per-run leg is
+pinned by its own step name; no `uses:` anywhere under .forgejo/workflows; the
+workflows name only narrow secrets — dotted OR bracket form, in every file — and
+the image push holds its registry token only in the step that uses it; the
+publish tree never ships .forgejo/.
+
+Stdlib only; prints PASS/FAIL lines, exit 0 = green. In the publish tree
+`.forgejo/` is absent (make_public.py excludes it), so the file prints a SKIP
+line and exits 0 there instead of crashing on the missing workflows (est-mwm7b.1
+F1; c1134fe7 had this guard, the 3ddb3b1e rewrite dropped it).
 """
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CI = ROOT / ".forgejo" / "workflows" / "ci.yml"
-IMG = ROOT / ".forgejo" / "workflows" / "ci-image.yml"
+WF_DIR = ROOT / ".forgejo" / "workflows"
+CI = WF_DIR / "ci.yml"
+IMG = WF_DIR / "ci-image.yml"
 GH = ROOT / ".github" / "workflows" / "ci.yml"
 fails = []
 
@@ -36,11 +46,104 @@ ci = CI.read_text(encoding="utf-8")
 img = IMG.read_text(encoding="utf-8")
 gh = GH.read_text(encoding="utf-8")
 
+
+def steps(text):
+    """[(step name, step body)] — one entry per step, keyed on the `- name:` line
+    at 6 spaces (the uniform indentation both files use) up to the next step or
+    the first line that leaves the step list. A quoted step name is unpicked, so
+    a check can name it the way the file writes it."""
+    out, name, body = [], None, []
+
+    def flush():
+        out.append((name, "\n".join(body)))
+
+    for line in text.split("\n"):
+        m = re.match(r"^      - name: (.*)$", line)
+        if m:
+            if name is not None:
+                flush()
+            name, body = m.group(1).strip().strip("'\""), [line]
+        elif name is not None:
+            if re.match(r"^(?:  |    )\S", line):
+                flush()
+                name, body = None, []
+            else:
+                body.append(line)
+    if name is not None:
+        flush()
+    return out
+
+
+def step_bodies(text, want):
+    return [b for n, b in steps(text) if n == want]
+
+
+def one_step(text, want):
+    """the body of the step named `want`, or '' — the singular shape, so a check
+    that means ONE step says so and a duplicated step cannot pass it."""
+    bodies = step_bodies(text, want)
+    return bodies[0] if len(bodies) == 1 else ""
+
+
+def run_text(body):
+    """the shell of one step: the lines under its `run:` block."""
+    out, inside = [], False
+    for line in body.split("\n"):
+        if re.match(r"^ {8}run:", line):
+            inside = True
+            continue
+        if not inside:
+            continue
+        if line.strip() and not line.startswith(" " * 10):
+            inside = False
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def job_keys(text, job_id):
+    """the mapping keys a job carries itself (4-space lines). A step's `if:` sits
+    deeper, so it cannot answer a job-level pin."""
+    lines = text.split("\n")
+    if f"  {job_id}:" not in lines:
+        return []
+    own = []
+    for line in lines[lines.index(f"  {job_id}:") + 1:]:
+        if re.match(r"^  \S", line):
+            break
+        if re.match(r"^    \S", line):
+            own.append(line.strip())
+    return own
+
+
 # Host mode: the estate ops dispatcher runs each job as one Nomad alloc of
 # the digest-pinned hw-ci image, so no job here names a container; the baked
 # pin assertion below is what ties the run to the right image.
 check("no job container (jobs run in the dispatched image)", re.search(r"^\s+container:", ci, re.M) is None)
 check("no host bind for ledgers (jobs can land on different hosts)", "/runs" not in ci)
+
+ABS_PATH = re.compile(r"(?<![\w:/])/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+")
+ALLOWED_ABS = {"/dev/null"}
+
+
+def written_paths(text):
+    """Every absolute path a step's shell names, with `${{ … }}` expressions and
+    `$(…)` substitutions folded out (they are expansions, not paths this file
+    chooses). est-mwm7b.1 F2(a): a lane's ledger reaches the merge job through
+    the forge registry, so the only absolute path a step may name is /dev/null.
+    Banning the literal `/runs` alone let a move to `/srv/ci-ledgers` pass — this
+    reddens on whatever the host directory is called next."""
+    found = set()
+    for _name, body in steps(text):
+        shell = re.sub(r"\$\([^)]*\)", "CMD", re.sub(r"\$\{[^}]*\}", "", run_text(body)))
+        found |= {m.group(0) for m in ABS_PATH.finditer(shell)}
+    return found
+
+
+for path, text in ((CI, ci), (IMG, img)):
+    extra = written_paths(text) - ALLOWED_ABS
+    check(f"{path.name}: ledgers travel through the registry, never a host path",
+          not extra, f"host paths {sorted(extra)}")
 
 shards = int(re.search(r'^\s+SHARDS: "(\d+)"$', ci, re.M).group(1))
 matrix = re.search(r"shard: \[([0-9, ]+)\]", ci).group(1)
@@ -49,21 +152,53 @@ check("matrix is exactly range(SHARDS)", [int(x) for x in matrix.split(",")] == 
 check("lane name carries SHARDS", f"/{shards})" in ci)
 check("shard runs suite.py --shard I/SHARDS",
       'scripts/suite.py . "ci-out-shard-${{ matrix.shard }}" --shard ${{ matrix.shard }}/$SHARDS' in ci)
+PUBLISH = "Publish the shard ledger (pass or fail)"
 check("every lane publishes its ledger, pass or fail, and gates fetches each",
-      ci.count("api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID") == 2 and "Publish the shard ledger (pass or fail)" in ci)
-check("gates merges every lane", "seq 0 $((SHARDS - 1))" in ci and "--merge $dirs" in ci)
+      ci.count("api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID") == 2
+      and one_step(ci, PUBLISH) != "")
+check("a lane publishes even when its suite died",
+      re.search(r"^ {8}if: always\(\)$", one_step(ci, PUBLISH), re.M) is not None)
+FETCH = "Fetch every shard ledger"
+MERGE = "Merge shard ledgers (full-contract fan-in)"
+LOOP = "seq 0 $((SHARDS - 1))"
+check("gates fetches every lane's ledger", LOOP in run_text(one_step(ci, FETCH)))
+check("gates merges every lane (the merge loop, not just the fetch loop)",
+      LOOP in run_text(one_step(ci, MERGE)) and "--merge $dirs" in run_text(one_step(ci, MERGE)))
 check("gates needs both legs and demands plugin-contract",
       "needs: [gates-shard, plugin-contract]" in ci
-      and 'needs.plugin-contract.result }}" = "success"' in ci)
+      and 'needs.plugin-contract.result }}\" = \"success\"' in ci)
+DEMAND = "Demand the plugin-contract leg"
+check("gates demands the plugin-contract leg even when a lane is red",
+      re.search(r"^ {8}if: always\(\)$", one_step(ci, DEMAND), re.M) is not None)
+check("gates runs even when a lane is red", "if: always()" in job_keys(ci, "gates"))
+DROP = "Drop this run's ledgers (green only)"
+check("a green run drops its own ledgers",
+      re.search(r"^ {8}if: success\(\)$", one_step(ci, DROP), re.M) is not None
+      and "-X DELETE" in run_text(one_step(ci, DROP))
+      and "$GITHUB_RUN_ID" in run_text(one_step(ci, DROP)))
 check("the required check is still named gates", re.search(r"^  gates:\n    name: gates$", ci, re.M) is not None)
 
+# Each once-per-run leg is pinned by its own step name: removing one must redden
+# a check that names it, not survive as collateral damage from a neighbour's cut.
+for leg in ("Validate plugin against pinned hermes",
+            "Desktop half parses (ESM)",
+            "Scrub audit (private strings)",
+            "Release ZIP provenance (pack + ZIP-vs-blob at the stamped rev)",
+            "PR-tag doc audit (CONTRIBUTING: stale open-PR tags block)"):
+    check(f"leg pinned by name: {leg}", bool(step_bodies(ci, leg)))
+
 pin_expr = r"sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml"
-check("every CI job asserts the image pin", ci.count(pin_expr) == 2 and ci.count("$(cat /etc/hwci-hermes-pin)") == 2)
+PIN_STEP = "Image pin equals the CI pin"
+pin_steps = step_bodies(ci, PIN_STEP)
+check("every job that runs tests asserts the image's baked pin, and compares it",
+      len(pin_steps) == 2
+      and all(pin_expr in b and "/etc/hwci-hermes-pin" in b
+              and re.search(r'test [^\n]*=\s*"\$PIN"', b) for b in pin_steps))
 check("image build reads the same pin", pin_expr in img)
 m = re.search(r"^  HERMES_PIN: ([0-9a-f]{40})", gh, re.M)
 check("the GitHub ci.yml still writes HERMES_PIN where the expression reads it", m is not None)
 
-for path in sorted((ROOT / ".forgejo" / "workflows").glob("*.yml")):
+for path in sorted(WF_DIR.glob("*.yml")):
     text = path.read_text(encoding="utf-8")
     check(f"{path.name}: no hosted actions", re.search(r"^\s*-?\s*uses:", text, re.M) is None)
     # CI jobs run on `hwci` (one Nomad alloc per job, no docker socket); only
@@ -81,6 +216,8 @@ _rows = [{"name": "hw-ci-ledgers", "version": "800", "created_at": "2026-12-07T0
          {"name": "other", "version": "1", "created_at": "2026-01-01T00:00:00Z"}]
 check("ledger sweep picks only this package's day-old versions",
       ledger_sweep.stale(_rows, "hw-ci-ledgers", _now) == ["800"] and ledger_sweep.stale(None, "x", _now) == [])
+
+
 check("gates sweeps with the forge-only helper", "python3 .forgejo/scripts/ledger_sweep.py" in ci)
 
 # Every step of a job can read whatever that job holds (host mode: one uid, one
