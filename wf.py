@@ -12320,23 +12320,31 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # capture that quotes both disconnect clauses gets typed as a death
         # under that fallback (the review's S5: a reply's closing line quoting
         # the sentence; S6: a quote inside the node's own fenced answer, typed
-        # after an unrelated `Error:` banner). Reuse the trailing-block rules:
-        # require err_i >= 0 (a real `Error: ` print — core's rc=1 face always
-        # emits one and it is never inside the answer) and the typed line
-        # OUTSIDE the last fenced block (a line inside it is the answer).
-        # FU-4/#950 covered only viewer_disconnect, and the same done/schema
-        # coercion launders the sibling words the trailing block types — the
-        # NOT_SENT print and the resume-policy refusal — so the gate returns
-        # WHICHEVER class the print carries; the caller matches it against the
-        # classifier's own verdict before anything may demote, so an earlier
-        # quote can never outrank a later machine marker (N4 holds).
+        # after an unrelated `Error:` banner). est-sy342.119 FU-4/#950 covered
+        # only viewer_disconnect, and the same done/schema coercion launders the
+        # sibling words the trailing block types — the NOT_SENT print and the
+        # resume-policy refusal — so the gate returns WHICHEVER class the print
+        # carries; the caller matches it against the classifier's own verdict
+        # before anything may demote, so an earlier quote can never outrank a
+        # later machine marker (N4 holds). The exact rules, est-sy342.135:
+        # (a) the capture must carry a real `Error: ` print — core's rc=1 face
+        #     always emits one and it is never inside the answer;
+        # (b) exact (item 1, probe s9): core prints its death as `Error: ` +
+        #     message on ONE line (gateway_chat.py failed()), so the typed line
+        #     IS that print — a quote of the death words on a LATER line under
+        #     the trailing-block rule is prose like S5's;
+        # (c) fence (item 2, probe s10 family): the typed line must sit outside
+        #     the fenced answer — locate the fenced BLOCKS (a ``` line paired
+        #     with a later ``` line) instead of toggling parity from the
+        #     capture start, so an odd fence count before a real print (a
+        #     stray fence line) can no longer hide it.
         _ls = [l.strip() for l in (cap or "").splitlines() if l.strip()]
         _ei = next((i for i in range(len(_ls) - 1, -1, -1)
                     if _ls[i].lower().startswith("error:")), -1)
         if _ei < 0:
             return None
         _d = _typed_trailing_death(_ls, _ei)
-        if not _d:
+        if not _d or _d[1] != _ei:
             return None
         _inside = False
         for _i in range(_d[1] + 1):

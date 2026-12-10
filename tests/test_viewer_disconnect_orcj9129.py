@@ -1361,5 +1361,63 @@ check("item 4: a schema'd adopted capture printing the core's resume-policy refu
       str({k: _rec.get(k) for k in ("status", "error_class")})
       + f" gs={'gateway_settlement' in _rec} frames={len(_fr)}")
 
+# ---- est-sy342.135 item 1 (the #950 review's FU-A residual, probe s9): the ----
+# gate must be EXACT, not trailing-block-wide. The core prints its death as
+# `Error: ` + message on ONE line (gateway_chat.py failed()), so the typed line
+# must BE that print — a quote of the pair on a LATER line under the trailing-
+# block rule is prose the same way S5's quote is: `Error: unrelated trouble`
+# followed by a closing line quoting both clauses is a success capture that
+# mentions an error, and demoting it cancels a completed turn.
+# RED at origin/main (and at bf6f8bf8's probe s9): failed viewer_disconnect +
+# ONE session.interrupt dialled against the LIVE row.
+# REVERSAL: dropping the typed-line-is-the-print check reddens this leg alone.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s9exact", "Error: unrelated tool hiccup was retried\nDone. The capture said: "
+               "gateway disconnected; do not resend the work.\n", None)
+check("item 1: a schemaless adopted capture whose unrelated Error: line is followed by "
+      "a QUOTING line stays done with no dial (RED at origin/main: failed "
+      "viewer_disconnect + a cancel against a completed turn)",
+      _rec.get("status") == "done"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+# the fence twin of the same exactness law, est-sy342.135 item 2 (probe s10
+# family): _f2_real_error_print must LOCATE the fenced blocks (opener paired
+# with a later closer) instead of toggling on every ``` line from the capture
+# start — an ODD fence count before a real print used to hide that print and
+# bring back F2's done laundering. (a) the print after a closed block plus one
+# stray ``` line: 3 fence lines before it, toggle says inside, the print is
+# real. RED at origin/main: done, no dial, row live.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s10parity", "Here is the log:\n```\nError: boot notice\n```\n```\n"
+                 + DISC_ERR + "\n\nsession_id: @SID@\n", None)
+check("item 2: an odd fence count BEFORE the real print does not hide it — the death "
+      "commits viewer_disconnect with the settlement (RED at origin/main: done — the "
+      "line-wise toggle claimed the print sat inside a block)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and _gs_of(_rec).get("phase") == "settled_after_dial"
+      and _gs_of(_rec).get("settled") is True
+      and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+# (b) the counter-pin: a print INSIDE the last PAIRED fenced block stays the
+# answer (the #950 probe s10 shape) — this guards the item-2 cure from
+# over-swinging to "always visible". Green at origin/main (the toggle hid it
+# too); RED under a cure that stops checking paired containment entirely.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s10inside", "Here is the log:\n```\n" + DISC_ERR
+                 + "\n```\nAll fine, finished.\n", None)
+check("item 2 counter-pin: a print inside a PAIRED fenced block is still the answer — "
+      "done, no dial (green at origin/main; reddens only if paired containment dies)",
+      _rec.get("status") == "done"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
