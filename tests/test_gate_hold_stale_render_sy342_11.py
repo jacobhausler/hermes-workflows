@@ -17,9 +17,13 @@ bytes (the same authority the E13 pointers already ride):
     naming the release time, zero owner turns, verdict "skipped" (a
     suppressed hold is one dispatcher strike at the entry — #561 law, so the
     watchdog shape is unchanged);
-  * a committed terminal verdict (runner_exit.json present, or a
-    run.done/run.failed/run.partial line as the newest lifecycle fact in the
-    bounded events tail) means the run is gone: same drop, same audit row;
+  * a committed terminal verdict (a runner_exit.json whose `reason` is
+    terminal under wf._terminal_status — est-sy342.144 FU-d folded this arm
+    off the bare existence predicate, so a `held at <gate>` park and an
+    unparseable record read LIVE, matching the spool fold's
+    _exit_reason_terminal mirror — or a run.done/run.failed/run.partial line
+    as the newest lifecycle fact in the bounded events tail) means the run
+    is gone: same drop, same audit row;
   * every NOT-provable case passes exactly as before — no answer, an answer
     invalidated by an amend (the A->B->A law: a re-hold at a new definition
     is live even with the old answer on disk), a resumed run (run.resumed
@@ -209,6 +213,48 @@ try:
           v == "delivered" and len(POSTS) == n_before + 1, f"{v} {POSTS[n_before:]}")
 except Exception as exc:
     check("resumed-run leg runs", False, repr(exc))
+
+# ---- 6. est-sy342.144 FU-d: a `held at <gate>` runner_exit is a LIVE PARK,
+# not a close. The #959 spool fold (B1) made the fold re-check reason-aware;
+# the render point kept the bare existence predicate, so a gate.held
+# (re-)render over a parked close was dropped as run_terminal — the same
+# false verdict the sibling already refuses. RED on origin/main (dropped);
+# green here (delivered, live wording).
+try:
+    r = seed("parked-held", [dict(GATE)],
+             events=[ev("run.started"), ev("gate.held", node="remit")])
+    held_face(r, GATE, 1764959006.0)
+    (r / "runner_exit.json").write_text(json.dumps(
+        {"reason": "held at remit", "at": T2_ISO}))
+    n_before = len(POSTS)
+    v = notify_hold(r, "remit", GATE)
+    check("a gate.held over a `held at <gate>` runner_exit is LIVE (RED on main: "
+          "the bare existence predicate drops the re-notify as run_terminal — "
+          "est-sy342.144 FU-d)",
+          v == "delivered" and len(POSTS) == n_before + 1
+          and "gate_hold_stale" not in str(POSTS[-1]["text"])
+          and not any(w.get("funnel") == "suppressed" for w in wake_rows(r)),
+          f"{v} {wake_rows(r)}")
+except Exception as exc:
+    check("parked-held leg runs", False, repr(exc))
+
+# ---- 7. FU-d sibling face: an UNPARSEABLE runner_exit.json names no verdict
+# and reads live (fail-open, the mirror's documented behaviour; est-sy342.144
+# FU-h records the fold face — this pins the render point to the same law).
+try:
+    r = seed("unparsed-exit", [dict(GATE)],
+             events=[ev("run.started"), ev("gate.held", node="remit")])
+    held_face(r, GATE, 1764959006.0)
+    (r / "runner_exit.json").write_text("{not json")
+    n_before = len(POSTS)
+    v = notify_hold(r, "remit", GATE)
+    check("a gate.held over an UNPARSEABLE runner_exit is LIVE, not a fabricated "
+          "terminal (RED on main: exists ⇒ run_terminal)",
+          v == "delivered" and len(POSTS) == n_before + 1
+          and not any(w.get("funnel") == "suppressed" for w in wake_rows(r)),
+          f"{v} {wake_rows(r)}")
+except Exception as exc:
+    check("unparseable-exit leg runs", False, repr(exc))
 
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)
