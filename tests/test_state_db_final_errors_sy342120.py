@@ -73,7 +73,13 @@ base the leg was RED on — never bare "origin/main" for a fix already shipped
      the bare wall assert used to orphan the 60 s sleeper), and the wall
      is printed, not asserted — the sub-5 s bound was a timing bet that
      never reddened.
-  S13 (est-sy342.129 refix B1 item 1): both wf.py hot-journal comment blocks
+  S14/S15 (est-sy342.140 HOLD FU-1/FU-2): S14 raises ValueError from the
+     refusal-path append — the pin the bare-Exception guard's stated reason
+     lacked (the except-OSError reversal reddens S14 alone). S15 drives the
+     PASS path with an unwritable events.jsonl — a passed fence must
+     proceed, not escape untyped (RED at origin/main; the reversal is
+     removing the guard).
+   S13 (est-sy342.129 refix B1 item 1): both wf.py hot-journal comment blocks
      and this file's S12 comment carry the measured law and refuse the
      retired build-dependence, `3.53.x` and build-universality clauses
      (est-sy342.140 FU-A: "universal across sqlite builds" overclaimed the
@@ -449,6 +455,76 @@ def row_S11_events_unwritable(home):
           json.dumps(out)[:200])
 
 
+# ------------------------------------------------- S14 (est-sy342.140 FU-1): ValueError append
+def row_S14_valueerror_append(home):
+    # The HOLD's FU-1: the refusal-path guard names its reason (a closed
+    # stream raises ValueError, not OSError) and S10/S11 only exercise the
+    # OSError shapes — the hold's M1b mutation (guard -> `except OSError`)
+    # stayed green. This leg raises ValueError from the append itself; the
+    # typed refusal must still come back. Reversal (receipt): the guard ->
+    # except-OSError mutation reddens THIS row while S10/S11 stay green.
+    r = run_dir(home, "rs14")
+    (r / "nodes").mkdir(parents=True, exist_ok=True)
+    (r / "nodes" / "n.redrive-history.jsonl").write_text("{}\n")
+    c = sqlite3.connect(str(Path(home) / "state.db"))
+    c.execute("create table sessions (title text)")   # present, no id/ended_at
+    c.commit(); c.close()
+    nw1, nw2 = no_wake_native()
+
+    def boom(*a, **k):
+        raise ValueError("I/O operation on closed file")
+    with patch.object(wf, "hermes_home", lambda: Path(home)), \
+         patch.object(wf, "_node_route_home", lambda node: str(home)), \
+         nw1, nw2, patch.object(wf.time, "sleep", lambda s: None), \
+         patch.object(wf.wfcommon, "append_event", boom):
+        try:
+            out = wf._redrive_front_gate(meta_for(r), "node", {"node": "n"}, {"id": "n"})
+        except Exception as e:                        # record, do not hide
+            out = {"raised": type(e).__name__}
+    check("S14 refused re-drive survives an event append that raises "
+          "ValueError (est-sy342.140 FU-1: pins the refusal-path guard's "
+          "stated reason — the fault need not be an OSError; the "
+          "guard-to-except-OSError reversal reddens THIS row while S10/S11 "
+          "stay green)",
+          isinstance(out, dict) and out.get("error_class") == "precondition"
+          and out.get("retry_refused") == "evidence_unreadable"
+          and "raised" not in out,
+          json.dumps(out)[:200])
+
+
+# ------------------------------------- S15 (est-sy342.140 FU-2): PASS-path append never-raises
+def row_S15_pass_path_events_unwritable(home):
+    # The HOLD's FU-2: the pass-path redrive_gated append was unguarded — a
+    # fence that PASSED escaped as an untyped exception when the evidence
+    # append raises (events.jsonl directory shape, chmod-000 too). Same law
+    # as the refusal path: the verdict stands, the event is evidence. RED
+    # at origin/main: IsADirectoryError escapes the gate.
+    db = make_db(home)
+    put_row(db, "wf:rs15:n:f00d0002#a0", api=3, ended=None,
+            la=time.time() - 999)                    # fossil open row
+    r = run_dir(home, "rs15")
+    (r / "events.jsonl").mkdir()                     # append raises IsADirectoryError
+    fake = FakeDialNoEndpoint({"endpoint": False,
+                               "sessions": [{"title": "wf:rs15:n:f00d0002#a0",
+                                             "outcome": "refused",
+                                             "reason": "no_endpoint"}]})
+    with patch.object(wf, "hermes_home", lambda: Path(home)), \
+         patch.object(wf, "_node_route_home", lambda node: str(home)), \
+         patch.object(wf, "_WAKE_NATIVE", fake), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf.time, "sleep", lambda s: None):
+        try:
+            out = wf._redrive_front_gate(meta_for(r), "node", {"node": "n"}, {"id": "n"})
+            raised = None
+        except Exception as e:
+            out, raised = None, type(e).__name__
+    check("S15 a PASSED fence proceeds when the redrive_gated append raises "
+          "(est-sy342.140 FU-2: the pass path carries the same never-raises "
+          "law — the gate returns None so the ladder runs; RED at "
+          "origin/main: IsADirectoryError escapes untyped)",
+          out is None and raised is None, f"raised={raised}")
+
+
 # ------------------------------------------------------------------ S9: carrier over readable row
 def row_S9_carrier_readable(home):
     db = make_db(home)
@@ -715,6 +791,7 @@ def main():
             row_S4_end_run_turns, row_S5_old_schema_fallback, row_S6_strip_fold,
             row_S7_mirror_consumed, row_S8_dead_write,
             row_S10_events_is_dir, row_S11_events_unwritable,
+            row_S14_valueerror_append, row_S15_pass_path_events_unwritable,
             row_S12_hot_journal, row_S12c_real_hot_journal, row_S13_comment_law,
             row_S9_carrier_readable)
     for fn in rows:

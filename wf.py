@@ -15197,9 +15197,18 @@ def _redrive_front_gate(meta, kind, ident, node):
                         "retry_refused": ot["refused"],
                         "owner_turn": dict(ot.get("payload") or {}),
                         "attempts_log": [entry], "attempts": 0, "ms": 0}
-            log(run, kind + ".redrive_gated", owner_turn=ot.get("proof"),
-                **(ident or {}))      # the fence ran and passed — evidence,
-            # not a silent spawn (R8's law for the in-ladder gate)
+            # est-sy342.129 (MERGE FU-2) extends to the PASS path per
+            # est-sy342.140 FU-2: a fence that PASSED must not die on its
+            # own evidence append — the verdict stands, the event is
+            # evidence (same never-raises law and same bare-Exception
+            # reason: a stream fault raises ValueError, not OSError).
+            try:
+                log(run, kind + ".redrive_gated", owner_turn=ot.get("proof"),
+                    **(ident or {}))      # the fence ran and passed — evidence,
+            except Exception:
+                pass                      # not a silent spawn (R8's law for
+            # the in-ladder gate; S15 pins the guard, the reversal is
+            # removing it)
     return None
 
 
