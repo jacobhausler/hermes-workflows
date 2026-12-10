@@ -384,19 +384,60 @@ check("S5a WORKFLOW_DOOR=off bypasses spacing too (exact fail-open, one hatch): 
       f"dt={dt:.3f}/{dt2:.3f} stamps={sv5a}/{sv5b}")
 os.environ.pop("WORKFLOW_DOOR", None)
 os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0.15"
-disarm_stamp()
-r, dt, e1, k1 = gate(run5)
-r, dt, e2, k2 = gate(run5, i=1)
+# S5b, load-free (est-sy342.130 FU-1, the review's cure): seed the stamp in
+# the FUTURE so call 1 itself owes and books — the paid row is then a
+# certainty, not an arrival — and start call 2 from a poll on call 1's
+# BOOKING, not on its return, so its entry latency measures from the
+# reservation instead of adding a whole sleep-wake on top of the interval.
+# Same lattice shape as S6: the equalities read off the seeded base. The old
+# form (stamp seeded in the PAST, both calls sequential) bet the row on
+# call 2 arriving inside the 0.15 s window: a loaded runner delivered it a
+# hair past k1 — owed zero, booked no row, step still read 0.1520 — and the
+# #946 re-review logged that exact `step=0.1500 rows=[]` red twice on hosted
+# heads. The 1.0 s lead absorbs call 1's entry; what remains timed is call
+# 2's start-to-booking window, a sub-millisecond path with no sleep-wake in
+# it, ~100x narrower than the bet this replaces.
+_seed = round(time.time() + 1.0, 3)
+STAMP.write_text(f"{_seed}\n")
+_out5b = {}
+
+
+def _s5b_call(i):
+    _out5b[i] = gate(run5, i=i)
+
+
+_t1 = threading.Thread(target=_s5b_call, args=(0,))
+_t1.start()
+_deadline = time.time() + 5.0                # a missing booking reddens at
+booked = _seed                               # the step, after a bounded poll
+while booked == _seed and time.time() < _deadline:
+    time.sleep(0.001)
+    try:
+        booked = float(STAMP.read_text().strip())  # a mid-write partial read
+    except ValueError:                               # looks like no change
+        booked = _seed
+_t2 = threading.Thread(target=_s5b_call, args=(1,))   # call 1's reservation,
+_t2.start()                                           # observed while call 2
+_t1.join(30)                                          # can't exist
+_t2.join(30)
+k2 = _out5b[1][3]
 check("S5b the knob retimes the RECORDED lattice, not merely the observed gap: "
-      "with 0.15 the second booking is exactly 0.15 s after the first, and the "
-      "door's own receipt names the interval it applied (est-sy342.109 item 4: "
-      "the old bet `0.1 <= e2 - e1 < 1.0` is a return-instant statement and once "
-      "read 0.041 across legs on a mutated tree; the lattice step and the receipt "
-      "are file contents. Reversal: a `_spawn_spacing_s` that ignores the knob "
-      "steps 1.000 here and stamps 1.0 on the receipt)",
-      abs((k2 - k1) - 0.15) <= 0.002
+      "with a future-seeded stamp the first booking is exactly one interval "
+      "after the seed and the second exactly two, and the door's own receipt "
+      "names the interval it applied (est-sy342.109 item 4 + est-sy342.130 "
+      "FU-1: the paid-row conjunct was an arrival bet — seeded in the PAST, "
+      "the row could only come from call 2 and a late call 2 booked none, so "
+      "`rows=[]` reddened the leg with the step equality gray-passing at "
+      "0.150x; future-seeding moves the row to call 1's forced debt and the "
+      "steps to the seed base. Reversal: a `_spawn_spacing_s` that ignores "
+      "the knob steps 1.000 here and stamps 1.0 on the receipt; a stamp "
+      "write of `slot` instead of `slot + interval` parks the first booking "
+      "at the seed itself and reddens the step1 equality at 0.0000)",
+      abs((booked - _seed) - 0.15) <= 0.002
+      and abs((k2 - _seed) - 0.30) <= 0.002
       and any(x.get("interval_s") == 0.15 for x in spacing_rows(run5)),
-      f"step={k2 - k1:.4f} k1={k1} k2={k2} rows={spacing_rows(run5)}")
+      f"step1={booked - _seed:.4f} step2={k2 - _seed:.4f} "
+      f"rows={spacing_rows(run5)}")
 os.environ["WORKFLOW_SPAWN_SPACING_S"] = "soon"
 check("S5c garbage on the knob reads as the default, never as off and never raises",
       getattr(wfmod, "_spawn_spacing_s", lambda: -1.0)() == 1.0)
