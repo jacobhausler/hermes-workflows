@@ -890,6 +890,24 @@ def window_s():
         return 0.0
 
 
+def _write_root(roots):
+    """est-sy342.117 item 3 (#893 FU2): the spool writes ONLY under a root the
+    door scans. offer()'s roots lead with `run.parent/.notice-spool` (runner
+    truth), but the door's hooks scan `_roots_for()` — the resolved runs root
+    and the launch root — and never a directory it has not been told about.
+    A run dir living outside both (a relocated/re-driven run, a
+    `WF_RUNS_ROOT` change after launch) therefore used to get entries the door
+    could not digest: only that runner's later offers swept them, and each one
+    rode FU1's stranding. A run.parent root that IS a scanned root still wins
+    (the standard shape, zero change); otherwise the first scanned root takes
+    the write, and with no resolvable scanned root the old behaviour stands."""
+    scanned = set(_roots_for())
+    for r in roots:
+        if r in scanned:
+            return r
+    return roots[0]
+
+
 def offer(owner_sid, rec, text, tid, run, platform=None):
     """Runner seam: hold this notice for mid-turn delivery while the owner is
     busy. Returns "spooled" (held), "already" (this tid is held — re-notices
@@ -931,7 +949,7 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
                 return "already"
             if sum(_pending_count(root, key) for root in roots) >= ENTRY_CAP:
                 return None
-            _atomic_write(_entry_path(roots[0], key, name), entry)
+            _atomic_write(_entry_path(_write_root(roots), key, name), entry)
         return "spooled"
     except Exception:
         return None

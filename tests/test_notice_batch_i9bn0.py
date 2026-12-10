@@ -959,5 +959,36 @@ check("13b: a further boundary is byte-identical (one settle row, no re-presenta
       door._notice_tool_result(result="S2", session_id=OWNER, conversation_id=OWNER) is None
       and sum(1 for x in wake_rows(rS8) if x.get("delivered") is True) == 1)
 
+# 13c. est-sy342.117 item 3 (#893 FU2) — SECOND SPOOL ROOT. offer() led with
+# run.parent/.notice-spool; the door's hooks scan only the resolved runs root
+# and the launch root. A run dir OUTSIDE both (relocated/re-driven run, a
+# WF_RUNS_ROOT move after launch) got entries the door never digested. The
+# cure: the spool writes only under a scanned root. This drives the REAL
+# notify seam with an out-of-root run dir.
+ELSE = HOME / "elsewhere"
+rX = ELSE / "i9bn0-outruns"
+(rX / "nodes").mkdir(parents=True)
+(rX / "gates").mkdir()
+(rX / "graph.json").write_text(json.dumps({"name": rX.name, "nodes": []}))
+(rX / "run.json").write_text(json.dumps({"owner": {"session_id": OWNER}}))
+(rX / "wake_protocol").write_text("runner-authored/v1")
+door._notice_turn_start(session_id=OWNER)
+_vX = notify_quiet(rX, "run.failed", key="x3")
+check("13c FU2: an out-of-root notice spools UNDER A SCANNED ROOT — no spool dir is "
+      "created beside the run, the entry lands under the runs root the door reads "
+      "(RED on origin/main: entries/<...>/elsewhere/.notice-spool holds it)",
+      _vX == "spooled" and len(entries()) == 1 and not (ELSE / ".notice-spool").exists(),
+      f"verdict={_vX} spool={len(entries())} beside={list(ELSE.glob('.notice-spool*'))}")
+_outX = door._notice_tool_result(result="X1", session_id=OWNER, conversation_id=OWNER)
+check("13c: the door DIGESTS the out-of-root notice (RED on origin/main: the door "
+      "scans roots only, so it returns None and the notice waits on FU1's strand)",
+      isinstance(_outX, str) and rX.name in _outX, str(_outX)[:160])
+door._notice_tool_result(result="X2", session_id=OWNER, conversation_id=OWNER)   # re-offer settles
+check("13c: the settle row lands in the run's OWN dir wherever it lives, exactly once",
+      sum(1 for x in wake_rows(rX) if x.get("delivered") is True) == 1
+      and (ELSE / ".notice-spool").is_dir() is False,
+      json.dumps(wake_rows(rX))[-160:])
+door._notice_turn_end(session_id=OWNER, platform="local")
+
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
