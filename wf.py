@@ -12523,7 +12523,8 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     # sent and the refusal creates no in-flight turn, so neither owes a dial
     # (the rc!=0 face's law, adopted-face twin).
     _death_print = _f2_real_error_print(out)
-    if _death_print is not None and _death_print != eclass:
+    _dead = _death_print is not None
+    if _dead and _death_print != eclass:
         # est-sy342.148 item 5 (the #964 review's FU-5): the print's own class
         # lost the position contest — a machine marker BELOW it is the later
         # fact (N4), and that is exactly what `_classify_rc_output` just
@@ -12538,9 +12539,16 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # a marker-classed death owes no dial on either face). The quote law is
         # intact: `_f2_real_error_print` still returns None unless the typed
         # line IS the print, so an earlier quote never buys a class (item 1) and
-        # never dials a completed turn (the s9exact/s10inside legs).
-        _death_print = eclass
-    if _death_print and errs is not None and not errs:
+        # never dials a completed turn (the s9exact/s10inside legs). The demoted
+        # class is the classifier's answer only when it TYPED one: `unknown` is
+        # truthy but not a class, and promoting it would outrank the DECLINE rung
+        # below (B1, the re-review's U2: a declined fence + print + untyped
+        # marker must still answer `answer_schema_invalid`, run_child's own
+        # `eclass == "unknown"` rung, not launder the validate errors into
+        # `failed unknown`). The print stays DEATH EVIDENCE either way — `_dead`
+        # keeps the done-drop, only the CLASS is withheld.
+        _death_print = eclass if eclass != "unknown" else None
+    if _dead and errs is not None and not errs:
         errs = None
     if errs is not None and not errs:
         try: os.unlink(report_path)
@@ -12622,7 +12630,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # when the adopted capture prints one, the decline falls through too
         # and the identical capture lands the identical class on both faces.
         _asi = _schema_failed_answer(out, harvest_schema)
-        if not _death_print:
+        if not _death_print and (not _dead or _asi):
             return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
                     "error_class": "answer_schema_invalid" if _asi else "schema",
                     "output": parsed, "raw": (out or "")[-2000:],

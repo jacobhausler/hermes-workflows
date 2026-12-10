@@ -1751,5 +1751,69 @@ check("item 1 reference face (i5c): the rc face answers the SAME shape different
       str({k: _recz3.get(k) for k in ("status", "error_class", "gateway_settlement")})
       + f" spawns={_spawnsz3} frames={len(_frz3)} term={_termz3}")
 
+# est-sy342.148 B1 (the re-review's U2/U3): the item-5 retype may not promote a
+# marker with NO typed class — `_classify_rc_output` answers `unknown` for
+# `Provider said: …`, and `"unknown"` is truthy, so a truthy retype lets the
+# declined-fence branch fall through and the generic death launder the
+# declined-answer fact (the validate errors) into `failed unknown`. The cure is
+# run_child's own `eclass == "unknown"` rung (wf.py:14403): a death print whose
+# class contest resolved to `unknown` is death EVIDENCE (`_dead`) but not a
+# class — the decline rung below it still answers `answer_schema_invalid`, and
+# the harvest rung keeps a typed turn-budget verdict instead of `unknown`.
+MARKER_UNK = "Provider said: the model refused the request body"
+U2_CAPTURE = 'Done.\n```json\n{"other": 1}\n```\n' + DISC_ERR + "\n" + MARKER_UNK + "\n"
+U3_CAPTURE = FENCE_OK + DISC_ERR + "\n" + MARKER_UNK + "\n"
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("u2declined", U2_CAPTURE, REQ)
+check("B1 (U2, adopt face): a declined fence + real print + later untyped marker keeps "
+      "the decline's own rung — failed answer_schema_invalid carrying the validate "
+      "errors, no death class, no settlement, no dial (RED at 13d56a6e: failed unknown)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "answer_schema_invalid"
+      and "schema validation" in str(_rec.get("error"))
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "error")})[:300]
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape("u2declined", U2_CAPTURE, REQ)
+check("B1 twin (U2, rc observable): the SAME bytes exit 1 as failed "
+      "answer_schema_invalid, ONE spawn, no settlement, no dial — the reference the "
+      "adopt leg must match (green at origin/main: run_child's unknown rung already "
+      "kept the decline's fact; the head is what lost it)",
+      _spawnsz == 1 and _recz.get("status") == "failed"
+      and _recz.get("error_class") == "answer_schema_invalid"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "u3fencecap", U3_CAPTURE, REQ, tclass="cap_exhausted")
+check("B1 (U3, adopt face): a valid fence + real print + untyped marker under a forced "
+      "cap_exhausted keeps the TYPED verdict the harvest carries — partial "
+      "cap_exhausted, the fenced verdict riding, unstamped, no dial (RED at 13d56a6e: "
+      "partial unknown — the truthy retype outranked the turn report)",
+      _rec.get("status") == "partial"
+      and _rec.get("error_class") == "cap_exhausted"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape(
+    "u3fencecap", U3_CAPTURE, REQ, tclass="cap_exhausted")
+check("B1 twin (U3, rc observable): the SAME bytes commit partial cap_exhausted with "
+      "the verdict riding, no dial — run_child's documented tclass-first harvest order "
+      "(green at origin/main; the death-first twin is the i5a pair)",
+      _spawnsz == 1 and _recz.get("status") == "partial"
+      and _recz.get("error_class") == "cap_exhausted"
+      and (_recz.get("output") or {}).get("verdict") == "ok"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
