@@ -2971,8 +2971,8 @@ const METER_TONE = { 'on-track': EDGE_TONE.running, 'near-wall': EDGE_TONE.held,
 // a registered --wf-status-* token, because text on #0d1014 must clear the
 // contrast floor. Round 3's item 5 quieted the settled WIRE by re-pointing
 // EDGE_TONE.done, and the word inherited it (02: 'Finished' 1.44:1; 25: 1.4:1
-// and 1.25:1). Wires read EDGE_TONE (edgeTone, timelineTone) and stay quiet;
-// `fill` is the segment tier the record bar reads, so pending stays a hairline.
+// and 1.25:1). Wires read EDGE_TONE (edgeTone) and stay quiet; `fill` is the
+// segment tier the record bar reads, so a pending segment stays a hairline.
 export const NODE_TONE = {
   pending: { color: 'var(--wf-status-neutral)', fill: EDGE_TONE.pending, borderColor: EDGE_TONE.pending, calm: false, ui: 'muted' },
   running: { color: 'var(--wf-status-running)', borderColor: 'var(--wf-status-running)', calm: false, ui: 'accent' },
@@ -3273,9 +3273,11 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // ONE content column (24 D2, 25 D4, RC-21): the SDK row's fixed lead track
   // and side padding collapse, so band words, chips, row titles, the ledger and
   // the open square share the list's two edges — no 38px rule overhang at the
-  // left, no 68px dead strip at the right. Two classes of specificity so a host
-  // utility on the row root cannot win by source order.
-  `.wf-rc11-root .wf-fleet-row > * { grid-template-columns: 0 minmax(0, 1fr) auto; column-gap: 0; padding-left: 0; padding-right: 0; }\n` +
+  // left, no 68px dead strip at the right. The row root is found STRUCTURALLY
+  // (the element holding both the identity and the meta slot) — the SDK row's
+  // own class is not ours to name, and a component host may sit between
+  // .wf-fleet-row and it; the weight also outranks a host utility on the root.
+  `.wf-rc11-root .wf-fleet-row *:has(.wf-fleet-identity):has(.wf-fleet-grid) { grid-template-columns: 0 minmax(0, 1fr) auto; column-gap: 0; padding-left: 0; padding-right: 0; }\n` +
   `.wf-rc11-root .wf-fleet-row .wf-fleet-grid { margin-left: 14px; }\n` +
   `.wf-rc11-root .wf-fleet-row .wf-fleet-go { margin-left: 8px; }\n` +
   `.wf-fleet-band { padding: 0; }\n` +
@@ -3523,11 +3525,11 @@ function edgeTone(upState, downState) {
 
 // The timeline reads the ONE tone table's colour column too: cancelled
 // reads neutral like skipped/stopped, never the failed red.
-const timelineTone = sp => sp.status === 'pending' ? EDGE_TONE.pending
+const timelineTone = sp => sp.status === 'pending' ? NODE_TONE.pending.color
   : sp.status === 'skipped' || sp.status === 'stopped' || sp.status === 'cancelled' ? NODE_TONE.skipped.color
   : sp.kind === 'gate' && sp.status === 'held' ? NODE_TONE.held.color
     : sp.status === 'failed' ? NODE_TONE.failed.color
-      : sp.status === 'done' ? EDGE_TONE.done
+      : sp.status === 'done' ? NODE_TONE.done.color
         : NODE_TONE.running.color
 
 // Tier name if the owner's vocabulary was used, else the model id's last segment.

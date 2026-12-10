@@ -105,7 +105,7 @@ await new Promise(r => srv.listen(0, '127.0.0.1', r))
 const port = srv.address().port
 
 const chrome = spawn(CH, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-  '--hide-scrollbars', '--force-device-scale-factor=1', '--remote-debugging-port=9333', '--window-size=1440,1000', 'about:blank'])
+  '--force-device-scale-factor=1', '--remote-debugging-port=9333', '--window-size=1440,1000', 'about:blank'])
 await new Promise(r => setTimeout(r, 1500))
 const targets = await (await fetch('http://127.0.0.1:9333/json')).json()
 const page = targets.find(t => t.type === 'page')
@@ -312,8 +312,11 @@ for (const f of FRAMES) {
     { name: 'prefers-color-scheme', value: f.theme },
     { name: 'prefers-reduced-motion', value: f.motion || 'no-preference' }
   ] })
-  // CG-13 (r4:tone): the process runs --hide-scrollbars; a frame flagged
-  // `scrollbars` re-enables them so the plugin's styled thumb is provable.
+  // CG-13 (r4:tone): scrollbars hide PER FRAME. The --hide-scrollbars process
+  // flag cannot be undone by this call (measured: flag + hidden:false paints
+  // nothing), so the flag is gone and every frame states its own choice —
+  // unflagged frames keep today's hidden pixels, `scrollbars` frames show the
+  // plugin's styled thumb.
   await send('Emulation.setScrollbarsHidden', { hidden: !f.scrollbars })
   await send('Page.navigate', { url })
   let ready = null, probe = null, err = null, png = null, instrumentScrolled = null, shotSha = null
