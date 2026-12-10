@@ -9468,6 +9468,10 @@ def _owner_turn_gate(meta, r):
         # (hold 7542353791 F4: the no-skip wait drove 150 s / 78 s walls).
         age = _turn_last_activity_age(rows)
         if age is not None and age >= _owner_turn_proof_s(meta):
+            # est-sy342.154 FU-D: `gateway_absent` names THIS proof alone —
+            # absent endpoint AND a stale row. The lane-kill record's weaker
+            # absence-only stamp is named `endpoint_absent`, so a reader
+            # grepping either key finds exactly one meaning.
             return {"pass": True, "proof": {
                 "proof": "gateway_absent", "waited_s": 0.0,
                 "row_age_s": round(age, 1),
@@ -10325,7 +10329,13 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
         log(run, ("item." if index is not None else "node.") + "tree_kill", **ev)
         # est-sy342.5: the process kill is only half — dial this attempt's
         # owner-side turn through the merged cancel, by its own skey.
-        _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+        # est-sy342.154 FU-C: the same bare guard the lane-kill and wall-kill
+        # sites carry — a dial that dies never changes the tree verdict
+        # (leg K10 forces the seam to raise at both sites).
+        try:
+            _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+        except Exception:
+            pass
         if proof == "unknown":
             return ("fail", _proc_unreadable_record(pid, node["id"], spawn_no))
         rec = _left_live_record(pid, stuck,
@@ -10336,7 +10346,11 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     log(run, ("item." if index is not None else "node.") + "tree_kill", **ev)
     # est-sy342.5: same on the proven-dead leg — a dead tree says nothing about
     # the turn, which the gateway runs outside this process tree entirely.
-    _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+    # est-sy342.154 FU-C: guarded like the stuck leg above (leg K10).
+    try:
+        _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+    except Exception:
+        pass
     extras = {"tree_descendants": sorted(known), "tree_proof": "dead"}
     if has_answer:
         # the harvest law: the answer rode stdout while the real work outlived
@@ -14175,13 +14189,27 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                        "viewer_pid": proc.pid}
                 if isinstance(_tc.get("cancel"), dict) \
                         and _tc["cancel"].get("endpoint") is False:
-                    _dr["gateway_absent"] = True   # honest absence: only the
+                    # est-sy342.154 FU-D: one meaning per key. The record
+                    # stamps the fact the dial actually PROVED (`endpoint:
+                    # False`), so it is named `endpoint_absent`; the re-drive
+                    # gate's `gateway_absent` stays the ONE name of the
+                    # stronger absence-PLUS-staleness PASS proof below.
+                    _dr["endpoint_absent"] = True  # honest absence: only the
                                                    # proven-absent face stamps
         return {"status": "failed",
                 "error": "killed by lane kill (action=kill)"
                          + ("" if not _dr else
+                            # est-sy342.154 FU-B: the drain claim is honest only
+                            # where a report actually spoke — an unresolved
+                            # session receipt. With NO session report at all
+                            # (no channel, or a receipt carrying none) nothing
+                            # was dialled or proven, so that face claims NOT
+                            # PROVEN ENDED too, naming the missing receipt; the
+                            # proven-absent face keeps its endpoint wording.
                             (" — owner-side turn not proven ended (no gateway endpoint answers; the open row may be a fossil)"
-                             if _dr.get("gateway_absent")
+                             if _dr.get("endpoint_absent")
+                             else " — owner-side turn not proven ended (no cancel receipt)"
+                             if not _dr.get("sessions")
                              else " — gateway turn still draining")),
                 "error_class": "killed", "raw": (out or "")[-2000:], "ms": ms,
                 "final": final_reply, **sk, **evd,
