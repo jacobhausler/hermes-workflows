@@ -27,11 +27,19 @@ Numbered checks map to the reconcile findings (est-4vnq):
          snapshot's own hygiene survive the mechanism. G9's unpacked-root face
          was a vacuous `check(..., True)` until est-mwm7b.11 FU-4 — it now
          exercises the live-fallback behavior the branch labels. G9b
-         (est-mwm7b.12 FU-B) pins the COMMITTED snapshot's `note` to the
-         post-#971 law — a listed tag resolves only under --forge, only
-         against the forge's affirmative 404, a two-forge collision is
-         refused, and the GitHub path never consults the snapshot; red on
-         origin/main's pre-#971 wording.
+         (est-mwm7b.12 FU-B, re-tightened by est-mwm7b.15 FU-2) pins the
+         COMMITTED snapshot's `note` to the law it actually runs under — a
+         listed tag answers only under --forge, only against the forge's
+         affirmative 404, a two-forge collision is refused, and the GitHub
+         path never ANSWERS from the snapshot while a malformed or unusable
+         entry still fails closed there. G9c pins the module docstring to the
+         same conjunct list: the two prose surfaces drifting apart is exactly
+         what FU-2 reported. H8/H9 (FU-2) pin the behaviour that reworded
+         prose claims — on the GitHub path a malformed snapshot and an
+         unusable entry each exit 2 naming the tag, with a live gh OPEN
+         available; both are green at forge/main (the behaviour always held,
+         the prose overstated it) and each reddens with its guard moved under
+         `if forge:`. Red on origin/main's pre-#971 wording.
   H1-H7  est-mwm7b.11 — the #956 follow-ups, run offline against the same fake
          gh / fake forge: H1/H2 (FU-1) the snapshot answers ONLY under --forge,
          so a live gh read outranks an as-of-date entry in both directions;
@@ -61,6 +69,7 @@ the minimum file set into a scratch dir and mutates THAT — the tree is never
 touched. Stdlib only; no network beyond a loopback fake forge (section F);
 gh is only ever the fixture or genuinely absent (PATH=).
 """
+import ast
 import json
 import os
 import re
@@ -179,6 +188,37 @@ def run_audit(tree: Path, env: dict, extra_argv: list | None = None):
 
 NO_GH = {k: v for k, v in os.environ.items() if k not in ("WF_RUNS_ROOT", "HERMES_HOME")}
 NO_GH["PATH"] = ""  # gh (and git) genuinely absent; --repo passed so git is not needed
+
+# The snapshot-law conjuncts, stated ONCE and applied to every prose surface
+# that claims the law (G9b: the committed note; G9c: the module docstring).
+# est-mwm7b.15 FU-2 is exactly the class this shape prevents: the note and the
+# docstring both said the GitHub path "never consults" the snapshot, while the
+# code reads it on that path too — main() returns exit 2 on a malformed snapshot
+# before either path branches, and state() runs the per-entry unusable guard
+# ahead of its `if not forge` arm. The GitHub path takes the snapshot's
+# VALIDITY and never its answers; H8/H9 pin the behaviour so the reworded prose
+# is tested, not asserted.
+SNAPSHOT_LAW = (
+    ("names the --forge path as the only answering path",
+     lambda t: "--forge" in t),
+    ("names the forge's affirmative 404 as the only licence to answer",
+     lambda t: "404" in t),
+    ("says a two-forge collision is refused as ambiguous",
+     lambda t: re.search(r"refus|ambiguous", t, re.I) is not None),
+    ("says the GitHub path never ANSWERS from the snapshot",
+     lambda t: re.search(r"GitHub path.*never answers", t, re.I | re.S) is not None),
+    ("says a malformed or unusable entry still fails closed on both paths",
+     lambda t: re.search(r"(malformed|unusable)[^.]*\bfails? closed\b[^.]*both paths",
+                         t, re.I | re.S) is not None),
+    ("drops the old absolute 'never consults' claim",
+     lambda t: re.search(r"never consult", t, re.I) is None),
+)
+
+
+def snapshot_law_misses(text: str) -> list:
+    """The conjuncts `text` fails to state (empty list = the law is complete)."""
+    return [name for name, holds in SNAPSHOT_LAW if not holds(text)]
+
 
 with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td:
     tdp = Path(td)
@@ -530,17 +570,20 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
                           and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v.get("checked", "")))
                           for v in raw["tags"].values()),
                   raw)
-            # G9b (est-mwm7b.12 FU-B): the note must state the LAW the snapshot
-            # actually operates under post-#971, not the pre-#971 membership
-            # story. Reverse the wording (restore the old sentence) and this
-            # leg reddens on all four conjuncts' absence; mutate the leg to
-            # pass on any note and the docs drift free again.
+            # G9b (est-mwm7b.12 FU-B, re-tightened by est-mwm7b.15 FU-2): the
+            # note must state the LAW the snapshot actually operates under, not
+            # a story that overstates it. FU-2's defect was the note's (and the
+            # docstring's) absolute "the GitHub path never consults the
+            # snapshot": the path does consult it, and refuses every tag on a
+            # malformed file and every defective entry on a bad one, on BOTH
+            # paths. The conjunct list is shared with G9c, so the two prose
+            # surfaces cannot drift apart again; reverse the wording (restore
+            # main's sentence) and this leg reddens on the two new conjuncts.
             _note = str(raw.get("note", ""))
-            check("G9b committed snapshot note matches the module docstring: --forge-only, affirmative 404, collision refused, GitHub path never consults",
-                  "--forge" in _note and "404" in _note
-                  and re.search(r"refus|ambiguous", _note, re.I) is not None
-                  and re.search(r"GitHub path.*never consult", _note, re.I | re.S) is not None,
-                  _note)
+            _note_miss = snapshot_law_misses(_note)
+            check("G9b committed snapshot note states the snapshot law: --forge answers, affirmative 404, collision refused, GitHub path never answers, malformed/unusable fails closed on both paths",
+                  not _note_miss,
+                  f"missing {len(_note_miss)}/{len(SNAPSHOT_LAW)}: {_note_miss} — note={_note}")
         else:
             # FU-4 (est-mwm7b.11): this face used to be `check(..., True)` — a leg
             # that passes whatever the code does — and it is the face EVERY
@@ -563,6 +606,21 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
             check("G9 unpacked root: a forge-era tag answers live with no snapshot consulted",
                   r.returncode == 0 and "OK" in r.stdout and "snapshot" not in r.stdout,
                   f"exit={r.returncode} out={r.stdout!r}")
+
+        # ---- G9c (est-mwm7b.15 FU-2): the MODULE DOCSTRING states the same
+        # law in the same words. G9b pinned only the committed note, which is
+        # precisely how the two prose surfaces drifted into the same wrong
+        # absolute. Deliberately outside the .git guard: scripts/pr_tag_audit.py
+        # SHIPS (pack.py lists it because this file executes it), so the leg
+        # also runs on an unpacked root — the note it must agree with is
+        # source-only data and is pinned by G9b wherever it exists. Reverse it:
+        # restore main's docstring wording and this leg reddens on the two new
+        # conjuncts while every behavioural leg stays green (docs-only change).
+        _doc = ast.get_docstring(ast.parse(SCRIPT.read_text(encoding="utf-8"))) or ""
+        _doc_miss = snapshot_law_misses(_doc)
+        check("G9c module docstring states the same snapshot law as the committed note",
+              not _doc_miss,
+              f"missing {len(_doc_miss)}/{len(SNAPSHOT_LAW)}: {_doc_miss}")
 
         # ---- H: the #956 follow-ups (est-mwm7b.11). Same fixtures, still fully
         # offline: fake gh on PATH, or the loopback fake forge, never a network.
@@ -681,6 +739,37 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
               and "Traceback" not in r.stderr,
               f"exit={r.returncode} out={r.stdout!r} err={r.stderr[:200]!r}")
         g_states.pop(901, None)
+
+        # ---- H8/H9 (est-mwm7b.15 FU-2): the GitHub path DOES consult the
+        # snapshot — it just never answers from it. G8b and H3 pinned the two
+        # fail-closed faces only under --forge, which is how the docstring and
+        # the committed note could claim the GitHub path "never consults" it.
+        # These two legs replay those fixtures with the fake gh instead of the
+        # fake forge: a live OPEN is available for the tagged PR, and the
+        # snapshot must still refuse the tag. Both are GREEN at forge/main —
+        # the behaviour always held, the prose was the bug — and each reddens
+        # when its guard is moved under `if forge:` (receipt's mutation table),
+        # so the reworded claim is pinned rather than asserted.
+        tree = make_tree(tdp / "h8", lambda s: add_doc_only_tag(s, 901))
+        inv8 = write_inventory(tree, {"901": {"state": "OPEN", "checked": "2026-12-09"}})
+        inv8.write_text(inv8.read_text(encoding="utf-8")[:-2], encoding="utf-8")  # malformed
+        h8_gh = make_fake_gh(tdp / "h8", {**states_all_open, 901: "OPEN"})
+        r = run_audit(tree, {**NO_GH, "PATH": str(h8_gh)})
+        check("H8 (FU-2) GitHub path: a malformed snapshot fails closed (exit 2, names the tag) with a live gh OPEN available",
+              r.returncode == 2 and "malformed" in r.stdout and "#901" in r.stdout
+              and "Traceback" not in r.stderr,
+              f"exit={r.returncode} out={r.stdout[:300]!r} err={r.stderr[:200]!r}")
+
+        # H9: the per-entry face. state() marks exactly the defective number
+        # unusable BEFORE its `if not forge` arm, so a live OPEN cannot save it.
+        tree = make_tree(tdp / "h9", lambda s: add_doc_only_tag(s, 901))
+        write_inventory(tree, {"901": {"state": "BOGUS", "checked": "2026-12-09"}})
+        h9_gh = make_fake_gh(tdp / "h9", {**states_all_open, 901: "OPEN"})
+        r = run_audit(tree, {**NO_GH, "PATH": str(h9_gh)})
+        check("H9 (FU-2) GitHub path: one unusable entry fails closed (exit 2, names the entry) with a live gh OPEN available",
+              r.returncode == 2 and "unusable" in r.stdout and "#901" in r.stdout
+              and "BOGUS" in r.stdout and "Traceback" not in r.stderr,
+              f"exit={r.returncode} out={r.stdout[:300]!r} err={r.stderr[:200]!r}")
     finally:
         srv_g.shutdown()
         srv_g.server_close()
