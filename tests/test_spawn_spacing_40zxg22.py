@@ -412,8 +412,9 @@ os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0.15"
 # hair past k1 — owed zero, booked no row, step still read 0.1520 — and the
 # #946 re-review logged that exact `step=0.1500 rows=[]` red twice on hosted
 # heads. The 1.0 s lead absorbs call 1's entry; what remains timed is call
-# 2's start-to-booking window, a sub-millisecond path with no sleep-wake in
-# it, ~100x narrower than the bet this replaces.
+# 2's start-to-booking window: the leg tolerates about 1.15 s of call-2 entry
+# latency before it reddens (measured green at 0.9 s, red at 1.3 s) — about
+# 7.7x the 0.15 s window it replaced, not ~100x (est-sy342.136 FU-C).
 _seed = round(time.time() + 1.0, 3)
 STAMP.write_text(f"{_seed}\n")
 _out5b = {}
@@ -437,7 +438,9 @@ _t2 = threading.Thread(target=_s5b_call, args=(1,))   # call 1's reservation,
 _t2.start()                                           # observed while call 2
 _t1.join(30)                                          # can't exist
 _t2.join(30)
-k2 = _out5b[1][3]
+# A call-2 thread that outlives join(30) must FAIL this leg, not raise past it
+# and cost S5c-S7 (est-sy342.136 FU-B).
+k2 = (_out5b.get(1) or (_seed + 9e9, 0, 0, _seed + 9e9))[3]
 check("S5b the knob retimes the RECORDED lattice, not merely the observed gap: "
       "with a future-seeded stamp the first booking is exactly one interval "
       "after the seed and the second exactly two, and the door's own receipt "

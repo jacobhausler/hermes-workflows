@@ -680,5 +680,15 @@ for _eof in (Path(__file__).resolve(),
           _tail.hex())
 
 
+# ---- est-sy342.142 item 1 (from #958's FU-6 face): the scratch this test makes,
+# this test un-makes. FU-6 fixed only the file it named, so a green run of this
+# one still left wf-orcj9-18-1-* in TMPDIR forever, one tree per run, on every machine
+# that runs the suite. The leg runs AFTER the removal, so a file that stops
+# cleaning reds HERE - the fan42 pattern from that PR, at the acceptance the
+# bead asks for.
+shutil.rmtree(HOME, ignore_errors=True)
+check("FU-6 hygiene: the test's own wf-orcj9-18-1-* scratch is gone at exit",
+      not HOME.exists(), str(HOME))
+
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
 sys.exit(1 if FAILS else 0)

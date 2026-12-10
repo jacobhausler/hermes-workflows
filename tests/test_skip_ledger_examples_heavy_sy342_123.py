@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """est-sy342.123 FU2 (heavy half): the skip-ledger cross-name pin over every
-shipped example arm — the light (basics+build) halves; see
+shipped example arm — THIS file is the heavy (release/review) half; see
 test_skip_ledger_examples_light_sy342_123.py for the basics/build half. (the #927 re-review: the committed dynamic leg drove
 only submit-pr's happy path, so a wrong cross-name on the other four
 examples or on submit-pr's halt/red arm passed every leg).
@@ -22,7 +22,7 @@ live — no release is performed); operator/machine gates WITHOUT a `when` are
 never ledger subjects and become echo commits (the only speed change; the
 ledger reads topology + states only).
 
-Run: python3 tests/test_skip_ledger_examples_sy342_123.py  (exit code is the verdict)
+Run: python3 tests/test_skip_ledger_examples_heavy_sy342_123.py  (exit code is the verdict)
 """
 import ast, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -242,6 +242,29 @@ check("FU-4 coverage: set(_EX) EQUALS the union of the light and heavy driven se
       "drive may name a file that carries no declarations",
       set(_EX) == _UNION,
       f"undriven={sorted(set(_EX) - _UNION)} undeclared={sorted(_UNION - set(_EX))}")
+
+# ---- est-sy342.142 item 3: the docstring drift the review found (the split left
+# both halves quoting the pre-split file, and the heavy file calling itself the
+# light (basics+build) halves). The leg reads this file's OWN docstring, so the
+# wording cannot drift again without a red line.
+_self = Path(__file__).name
+_doc = Path(__file__).read_text(encoding="utf-8").split(chr(34) * 3)[1]
+check("FU-3 docstring: the Run: line of this file's own docstring names this file, and "
+      "the half it claims is the half this file IS (never the pre-split file, never the "
+      "other half)",
+      f"Run: python3 tests/{_self}" in _doc and "heavy (release/review) half" in _doc
+      and "test_skip_ledger_examples_sy342_123.py" not in _doc,
+      f"file={_self} run_line={[l for l in _doc.splitlines() if l.startswith('Run:')][0]}")
+
+# ---- est-sy342.142 item 1 (from #958's FU-6 face): the scratch this test makes,
+# this test un-makes. FU-6 fixed only the file it named, so a green run of this
+# one still left wf-sy342-123-hv-* in TMPDIR forever, one tree per run, on every machine
+# that runs the suite. The leg runs AFTER the removal, so a file that stops
+# cleaning reds HERE - the fan42 pattern from that PR, at the acceptance the
+# bead asks for.
+shutil.rmtree(HOME, ignore_errors=True)
+check("FU-6 hygiene: the test's own wf-sy342-123-hv-* scratch is gone at exit",
+      not HOME.exists(), str(HOME))
 
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
 sys.exit(1 if FAILS else 0)
