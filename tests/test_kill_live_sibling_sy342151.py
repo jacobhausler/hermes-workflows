@@ -41,8 +41,13 @@ skipped answer from the NODE even with the runner live), and the kill/stop
 asymmetry (F4: a kill on the stop-cancelled lane of a run that already logged
 `run.stopped` while its runner exits answers `already: stopped` and writes NO
 marker — a marker there would last the whole run; red at forge/main), plus
-kill's clause-for-clause symmetry with act_stop on the pending-stop and
-doomed-by-abort shapes (also red at forge/main).
+kill's symmetry with act_stop on the pending-stop shape (also red at
+forge/main). On the doomed-by-abort shape kill deliberately OMITS act_stop's
+abort clause: the clause there cost the operator the only verb that ends a
+live lane of a run abort.json cannot end (the fan-out-with-empty-items shape
+dies fanout_empty, flags the run, and strands the sibling to its wall), so the
+leg pins main's accepted+marker answer as the #977 guarantee for
+abort-flagged runs.
 """
 import fcntl
 import importlib.util
@@ -276,7 +281,8 @@ check("F4 symmetry: kill matches act_stop clause-for-clause — a pending stop.r
       kA.get("ok") is True and kA.get("already") == "failed" and not (rA / "kill" / "slow.json").exists(),
       json.dumps(kA))
 
-# (b) the abort flag: the doomed-by-abort run keeps its existing answer (MS3).
+# (b) the abort flag: the doomed-by-abort run keeps its existing answer at
+#     act_stop's door (MS3). act_kill diverges on purpose — see the leg below.
 rB, recB = mk_fixture("sy342160-abort")
 recB("dead", {"status": "failed", "error": "boom"})
 (rB / "abort.json").write_text(json.dumps({"node": "dead", "source": "on_fail",
@@ -286,8 +292,8 @@ check("F1b: a present abort.json keeps already: failed (the doomed-by-abort run 
       spb.get("ok") is True and spb.get("already") == "failed", json.dumps(spb))
 check("F1b: and no stop.request is written", not (rB / "stop.request").exists())
 kB = door.act_kill({"run_id": "sy342160-abort", "node": "slow"})
-check("F4 symmetry: kill answers already: failed for a doomed-by-abort run with a live runner, no marker",
-      kB.get("ok") is True and kB.get("already") == "failed" and not (rB / "kill" / "slow.json").exists(),
+check("#977 guarantee for abort-flagged runs: kill is ACCEPTED for a doomed-by-abort run with a live runner, marker written (the operator's only verb that ends a lane abort.json cannot end)",
+      kB.get("ok") is True and "already" not in kB and (rB / "kill" / "slow.json").exists(),
       json.dumps(kB))
 
 # The node arm's whole committed vocabulary (#4): done is already pinned by
