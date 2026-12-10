@@ -64,15 +64,16 @@ is alive left the billable spawn stranded as proven-but-unbooked
 ({attempts:1, base:0} beside logs a0..a2 — review probe P1e), and the next
 boot's heal refused `lifetime_cap_spent` for a grant the transient ladder
 never spent. `_ratelimit_park` now re-bases the window with `imminent=1`
-BEFORE each of its own respawns opens its log, so the kill face and the return
-face persist the same state. The #963 re-review narrowed that pre-stamp onto
-the under-grant side (H1): the raise is computed against the HEALED grant count
-(`max(attempts, hi - base)`), because `_drive_retry_ladders`' first rung IS the
-park and an un-healed count re-bases the resumed boot's own billable spawn into
-park currency, buying that boot a second transient rung (U14i). The U14 family
-kills a driven ladder at the crash instant (the respawn callback raises; the
-hand-back never runs) and hands the disk state to the boot-side consumers;
-U14g/U14h pin the cure is not wider
+BEFORE each of its own respawns opens its log. The #963 re-review narrowed that
+pre-stamp onto the under-grant side: the raise is computed against the HEALED
+grant count (H1 — `_drive_retry_ladders`' first rung IS the park, so an
+un-healed count re-bases the resumed boot's own billable spawn and buys it a
+second rung), and it rides `park_pending` so it binds only once the spawn it
+pre-billed has a log (H2 — a kill between the stamp and the log open must not
+leave a raise for a spawn that never happened; U14g pins main's count). The
+U14 family kills a driven ladder at the crash instant (the respawn callback
+raises; the hand-back never runs) and hands the disk state to the boot-side
+consumers; U14g/U14h pin the cure is not wider
 than the bug (a stamp alone must not heal, refuse, or resurrect); I1 resumes a
 real killed park on its remaining rung and I2 revives one through the engine's
 own watchdog (the redrive door type-refuses an interrupted run; the tick
@@ -540,20 +541,30 @@ try:
 
     # U14g — the cure is not wider than the bug: killed AFTER the stamp but
     # BEFORE the log opened (no spawned child on disk) must leave the boot
-    # exactly where an un-parked window leaves it — no heal, no refusal. The
-    # stamped base sits ABOVE the high-water, which only ever under-counts.
+    # exactly where an un-parked window leaves it. The raised base is
+    # PROVISIONAL — the entry names the spawn it pre-billed, and because a
+    # resumed boot numbers its own first spawn EXACTLY where the killed respawn
+    # left off, the gate must revert the raise durably rather than let that
+    # later corpse earn it. Reverted, the floor books the boot's first spawn as
+    # the grant the stamp was for (main's count), so the boot runs ZERO rungs:
+    # honouring the raise instead spends a second rung, and the over-grant is
+    # the direction est-sy342.122 rules out (#963 re-review H2).
     r14g, node14g = park_crash_shape("u14g-nospawn", 2,
                                      [("ratelimit", 1), ("transport", 2)], 2,
                                      log_at_crash=False)
     _w14g = json.loads((r14g / "retry-window.json").read_text())["a"]
     _out14g = next_boot(r14g, node14g)
     check("U14g a kill between the stamp and the spawn's log open leaves NOTHING "
-          "billable: the gate neither heals nor refuses, and the boot runs its "
-          "remaining rung as an ordinary respawn (the stamp never manufactures "
-          "a grant — the file reaches 2 only through that rung's OWN save)",
+          "billable: the stamped raise carries `park_pending` naming the spawn it "
+          "pre-billed (2), the boot-side gate reverts it (no heal, no refusal on "
+          "the reverted base), and the boot makes ONE spawn — its own first spawn "
+          "fills the grant, the rung the honoured raise would spend is already spent",
           _w14g.get("attempts") == 1 and _w14g.get("base") == 1
-          and _out14g.get("gate") is None and _out14g.get("boot_spawns") == [2, 3]
-          and (_out14g.get("window_after") or {}).get("attempts") == 2,
+          and isinstance(_w14g.get("park_pending"), dict)
+          and _w14g["park_pending"].get("spawn") == 2
+          and _out14g.get("gate") is None and _out14g.get("boot_spawns") == [2]
+          and (_out14g.get("window_after") or {}).get("attempts") == 2
+          and (_out14g.get("window_after") or {}).get("base") == 0,
           json.dumps({"entry": _w14g, "boot": _out14g}))
 
     # U14h — and a park that RECOVERS after being pre-stamped must still CLEAR
