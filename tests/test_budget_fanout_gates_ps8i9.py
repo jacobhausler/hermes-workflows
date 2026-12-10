@@ -66,6 +66,7 @@ Run: env -u WF_RUNS_ROOT -u HERMES_HOME PYTHONPATH=/opt/hermes
 """
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -339,6 +340,16 @@ check("G3 the lane demote event names the budget cause as well — the cap is th
       and demG[0].get("harvested") is True
       and demG[0].get("budget_cause") == "budget_exhausted"
       and demG[0].get("harvested_items") == 1, json.dumps(demG))
+
+# ---- est-sy342.142 item 1 (from #958's FU-6 face): the scratch this test makes,
+# this test un-makes. FU-6 fixed only the file it named, so a green run of this
+# one still left wf-ps8i9-* in TMPDIR forever, one tree per run, on every machine
+# that runs the suite. The leg runs AFTER the removal, so a file that stops
+# cleaning reds HERE - the fan42 pattern from that PR, at the acceptance the
+# bead asks for.
+shutil.rmtree(TMP, ignore_errors=True)
+check("FU-6 hygiene: the test's own wf-ps8i9-* scratch is gone at exit",
+      not TMP.exists(), str(TMP))
 
 print("\nRESULT:", "ALL PASS" if ok else "FAILURES ABOVE")
 sys.exit(0 if ok else 1)

@@ -977,7 +977,18 @@ def leg_vii():
 # ============================================================================
 def leg_viii():
     global GW
-    with TemporaryDirectory(prefix="sy342-113-viii-") as td:
+    # FU-6 (est-sy342.141, carried from est-sy342.133 FU-6): the gateway socket
+    # gets its OWN short scratch dir. bind(2) caps an AF_UNIX path at ~108 bytes,
+    # and the socket used to ride `home` — inside this leg's TemporaryDirectory,
+    # i.e. under the CALLER's TMPDIR, which a lane may set to a deep worktree
+    # path. Measured on origin/main with a 90-byte TMPDIR: 10 of this file's 25
+    # checks died as `OSError: AF_UNIX path too long`, this leg among them
+    # (`FAIL leg_viii: completed :: OSError: AF_UNIX path too long`). A socket is
+    # a transport, not state, so it moves; `home` stays the HERMES_HOME and every
+    # state.db assertion below is byte-identical. The other legs' sockets are the
+    # same defect and are named in the PR body for est-sy342.138's lane.
+    with TemporaryDirectory(prefix="sy342-113-viii-") as td, \
+            TemporaryDirectory(prefix="hw113v-", dir="/tmp") as sock_home:
         absent = Path(td) / "home-absent"
         absent.mkdir()                       # a real dir, NO state.db
         unopen = Path(td) / "home-unopen"
@@ -987,7 +998,17 @@ def leg_viii():
         home.mkdir(); run.mkdir()
         seed_terminal(run)                   # terminal: the exit shape is legit
         gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.sock_path = Path(sock_home) / "gw.sock"
         gw.start_socket()
+        check("(viii) FU-6: the gateway socket binds under a short directory the leg "
+              "owns, NOT under the caller's TMPDIR — AF_UNIX caps the path at ~108 "
+              "bytes, so a deep lane TMPDIR turned this leg red on the bind alone "
+              "(reversal: drop the sock_path line and this check reddens anywhere, "
+              "while a long TMPDIR additionally kills the leg)",
+              gw.sock_path.parent == Path(sock_home)
+              and not str(gw.sock_path).startswith(str(Path(td)))
+              and len(os.fsencode(gw.sock_path)) < 60,
+              f"sock={gw.sock_path} leg_scratch={td}")
         # A. store_absent first base: the row lives in the runner home.
         t_a = f"wf:{run.name}:nid:A9#a0"
         gw.seed("s0", t_a, running=False,
