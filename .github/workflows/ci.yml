@@ -199,6 +199,13 @@ jobs:
         with:
           name: ci-out-shard-${{ matrix.shard }}
           path: ci-out/
+          # est-sy342.152: a failed-jobs rerun replays this step under the
+          # same artifact name; the action keeps one artifact per name by
+          # HIGHEST id and ids are not time-ordered, so without overwrite the
+          # gates fan-in can merge the stale first-attempt ledger and report
+          # red on a green rerun (run 48514673867: fresh 16390434847 lost to
+          # stale 16390455503). overwrite makes the rerun replace its slot.
+          overwrite: true
 
       - name: Scrub audit (private strings)
         run: python3 scripts/make_public.py /tmp/public-tree
@@ -322,3 +329,8 @@ jobs:
         with:
           name: ci-out
           path: ci-out/
+          # est-sy342.152: same rerun face as the shard uploads — a
+          # failed-jobs rerun replays this step (if: always()) against the
+          # first attempt's `ci-out`, and a duplicate-name refusal here
+          # redds gates even after a green merge.
+          overwrite: true
