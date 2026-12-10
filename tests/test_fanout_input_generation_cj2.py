@@ -150,6 +150,15 @@ if len(sys.argv) > 3 and sys.argv[2] == 'engine':
             return dict(skey=skey, spawn=0, ms=1, attempts=1, status='done',
                         output={'result': 'fallback handled'})
         assert node['id'] == 'review' and index in (0, 1)
+        if phase == 'redriven':
+            # est-sy342.159 (FU-1): an UNCONDITIONAL spawn marker for the redrive
+            # leg. The parked-marker form was inert — the park table names only
+            # item 1, so `<run>.redriven.item0.parked` could never exist whatever
+            # the engine did, and the leg printed ok while proving nothing. This
+            # marker lands on EVERY launch of this index, so its absence at item
+            # 0 is a claim with teeth: a re-dispatch of the bound done leg (the
+            # pre-bind law) leaves it behind.
+            (out / f'{runname}.redriven.item{index}.spawned').touch()
         if phase == 'failA':                      # the redrive fixture's death era
             if index == 1:
                 return dict(skey=skey, spawn=0, ms=1, attempts=1, status='failed',
@@ -451,7 +460,15 @@ case('samedef/legR-redrive-preserved-coherent', RV1, 0,
      expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, sid(r.name, 'failA', 'review', 0)))
 (out / f'{r.name}.redriven.item1.rel').touch()
 assert p.wait(timeout=25) == 0
-check(not (out / f'{r.name}.redriven.item0.parked').exists(),
+# est-sy342.159 (FU-1): the pair the claim needs. The `.parked` spelling was inert here —
+# the park table names only item 1, so a parked-marker at item 0 could never exist whatever
+# the engine did and this leg printed ok while proving nothing. `.spawned` lands on EVERY
+# launch of a redrive-phase leg, so the negative at item 0 has teeth — and item 1 is its
+# positive control: the re-drive DID launch the one leg that owed an answer.
+check((out / f'{r.name}.redriven.item1.spawned').exists(),
+      'leg R (est-sy342.159 FU-1): the spawn marker is live — the redriven leg really launched '
+      '(without this the negative below is unfalsifiable)')
+check(not (out / f'{r.name}.redriven.item0.spawned').exists(),
       'leg R (est-sy342.137 re-rule): the BOUND done leg is a claim — the re-drive never relaunched it; '
       'at origin/main this marker exists because the old law re-dispatched every dynamic member')
 check(not (out / f'{r.name}.prep-re-ran').exists(), 'leg R: the producer was never re-driven')

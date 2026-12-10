@@ -137,6 +137,23 @@ mirrored rules):
     A slot that exists and disagrees still unbinds (the digest never overrules
     the capture), a moved roster value still unbinds the digest path, and a
     foreign-key row cannot claim a sibling's slot lineage.
+  K dynamic replay-only cutoff law (run 17, est-sy342.159 FU-3): the grammar
+    says the bind carries a dynamic roster's `running` markers into the
+    recovery exemption — the V/Y faces run `quorum_mode:"all"`, so no dynamic
+    leg ever reached a replay-only cutoff with a bound marker (the S legs are
+    static). Run 17 is the S-C forcing over `items_from`: three dynamic legs at
+    width 3 (implicit majority, a running lane never SIGKILLed), the runner
+    killed at item 2's finalize, and the recovery boot SERIALIZED to width 1 so
+    the two standing receipts alone latch the cutoff before the marker leg is
+    dispatched — the bound marker RE-DRIVES and the replayed legs keep every
+    owned byte. In-process, a marker beyond the roster the wave would dispatch
+    is no longer an exempt marker (the roster-bound filter).
+  L interleaved-width crash law (run 18, est-sy342.159 FU-4): the V crash
+    face runs width 1 (one live leg); the field had width 9 with interleaved
+    done and live legs. Run 18 crashes a width-3 dynamic wave holding done
+    {0,2} and live {1,3} and pins the interleaved index shape: exactly {1,3}
+    re-drive and the standing {0,2} rows keep every owned byte.
+
 Style: PASS/FAIL lines + exit code (test_failures_0923 house style, as
 #692's). Children are tests/fake_hermes.py under FAKE_MODE=create_fail with
 FAKE_CREATE_FAIL_IF token-gating (marker-in-prompt discrimination, inert
@@ -1564,12 +1581,169 @@ check("G5 (the precedence and scope of the new branch) a slot that EXISTS and ag
                   "foreign": _bind_foreign}))
 
 
+# ============ run 17: K — a DYNAMIC wave whose standing receipts alone reach ==
+# the cutoff: the replay-only cancel may drop only a NEVER-STARTED leg, so the ==
+# bound `running` marker RE-DRIVES (est-sy342.159 FU-3) ======================
+# V and Y run `quorum_mode:"all"`, so no dynamic leg ever met a replay-only
+# quorum cutoff with a bound marker — the S-C face that did runs a STATIC
+# roster, and the grammar promises the bind carries a dynamic roster's
+# `running` markers into the same exemption. This is S-C over `items_from`:
+# three dynamic legs at width 3 (the auto-race shape: no `quorum` key, so the
+# implicit majority is 2 of 3 and a running lane is never SIGKILLed), the runner
+# SIGKILLed at item 2's finalize — so 0,1 stand as receipts and item 2 holds the
+# started marker. The recovery boot is SERIALIZED to width 1, the same forcing
+# S-C uses, so the two seeded receipts latch the cutoff BEFORE the marker leg is
+# dispatched: the cutoff's source is REPLAY, and the bound dynamic marker earns
+# the exemption its static twin already had. In-process, the same scan is read
+# over a roster shrunk below the marker: a marker beyond the roster the wave
+# would dispatch is not an exempt marker (the roster-bound filter).
+_ROSTER17 = [{"q": f"dyn{i} DYNMARK{i} QSLEEP {s}"}
+             for i, s in ((0, "0.6"), (1, "0.6"), (2, "2.0"))]
+
+
+def dyn_race_nodes():
+    return [{"id": "src", "type": "echo", "output": {"items": _ROSTER17}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 race base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK K-REPORT"}]
+
+
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"   # honest answers, one honest crash
+r17 = mk("fx40-dyn-race", dyn_race_nodes(), item_concurrency=3)
+_p17a = boot("fx40-dyn-race", want_proc=True, timeout=120,
+             extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "2"})
+_st17a = call(action="status", run_id="fx40-dyn-race")
+_byid17 = {n["id"]: n for n in json.loads((r17 / "graph.json").read_text())["nodes"]}
+_fnode17 = _byid17["f"]
+_p17, _f17, _s17 = wfcommon.fan_item_replay_scan(r17, _byid17, _fnode17, items=_ROSTER17)
+_p17c, _f17c, _s17c = wfcommon.fan_item_replay_scan(r17, _byid17, _fnode17,
+                                                    items=_ROSTER17[:2])
+check("K0 crash #1 leaves 0,1 committed done and item 2 at the running marker (the crash hook "
+      "killed the runner before its record swap; its child answered and died with the wave), and "
+      "the scan over the DYNAMIC roster classifies EXACTLY that — preserved 0,1, marker [2], no "
+      "failed rows — while over a roster shrunk below the marker the marker is no longer an exempt "
+      "marker (the roster-bound filter, the same predicate the wave applies to its own items list)",
+      _p17a.returncode is not None and _p17a.returncode < 0
+      and [_legs17.get("status") for _legs17 in (rec_opt(r17, f"f.{i}") for i in range(3))]
+      == ["done", "done", "running"]
+      and _st17a.get("status") == "interrupted" and not (r17 / "nodes" / "f.json").exists()
+      and sorted(_p17) == ["0", "1"] and _s17 == ["2"] and _f17 == []
+      and sorted(_p17c) == ["0", "1"] and _s17c == [],
+      json.dumps({"rc": _p17a.returncode,
+                  "legs": {i: rec_opt(r17, f"f.{i}").get("status") for i in range(3)},
+                  "run": _st17a.get("status"),
+                  "preserved": sorted(_p17), "started": _s17, "shrunk_started": _s17c}))
+_sha17 = {i: rec_sha(r17, f"f.{i}") for i in (0, 1)}
+_bytes17 = {i: leg_bytes(r17, f"f.{i}") for i in (0, 1)}
+_skey17 = {i: rec(r17, f"f.{i}").get("skey") for i in (0, 1)}
+_skey17m = rec(r17, "f.2").get("skey")
+_mark17 = n_events(r17)
+_led17a = len(ledger_rows(r17))
+_lines17a = len(FAKELOG.read_text().splitlines())
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+_meta17 = json.loads((r17 / "run.json").read_text())
+_meta17["item_concurrency"] = 1                # the recovery boot SERIALIZES the wave
+(r17 / "run.json").write_text(json.dumps(_meta17))
+call(action="wait", run_id="fx40-dyn-race", timeout=30)
+_st17b = settle("fx40-dyn-race", {"done", "failed"}, timeout=120)
+_started17 = started_indices_since(r17, _mark17, node="f")
+_led17b = sorted(ledger_child_indices(r17, "f", since=_led17a))
+_calls17 = fake_index_calls(r"GOAL-FX40 dyn([0-2]) ", 3, since=_lines17a)
+check("K1 (RED when the bind stops carrying a dynamic marker into the exemption: the cutoff is "
+      "REPLAY-ONLY — the two standing receipts alone reach the implicit majority — so the cancel "
+      "may drop nothing at all) the serialised resume starts EXACTLY the marker leg 2, with one "
+      "child on it and none on the replayed legs",
+      _started17 == {2} and _led17b == [2]
+      and all(_calls17[i] == (1 if i == 2 else 0) for i in range(3)),
+      json.dumps({"starts": sorted(_started17), "ledger": _led17b, "invocations": _calls17}))
+check("K2 the marker RE-DRIVES rather than cancels: item 2 commits done under a fresh state key "
+      "with exactly one child, and no leg of this wave lands failed+cancelled",
+      rec(r17, "f.2")["status"] == "done" and rec(r17, "f.2").get("output") is not None
+      and rec(r17, "f.2").get("skey") != _skey17m
+      and all(rec_opt(r17, f"f.{i}").get("error_class") != "cancelled" for i in range(3)),
+      json.dumps({i: [rec_opt(r17, f"f.{i}").get(k) for k in ("status", "error_class")]
+                  for i in range(3)}))
+check("K3 the two standing receipts are byte-frozen across the racing resume (same skey, no "
+      "second-attempt artifact) and the run converges done over three outputs, one downstream spawn",
+      all(rec_sha(r17, f"f.{i}") == _sha17[i] and leg_bytes(r17, f"f.{i}") == _bytes17[i]
+          and rec(r17, f"f.{i}").get("skey") == _skey17[i] for i in (0, 1))
+      and _st17b.get("status") == "done" and rec(r17, "f")["status"] == "done"
+      and len(_items(rec(r17, "f"))) == 3
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " K-REPORT" in ln) == 1,
+      json.dumps({"status": _st17b.get("status"),
+                  "moved": {i: rec_sha(r17, f"f.{i}") != _sha17[i] for i in (0, 1)}}))
+
+# ============ run 18: L — the crash face at width > 1 with INTERLEAVED done ===
+# and live legs (est-sy342.159 FU-4): the field incident had width 9 with done
+# and live legs alternating; V runs width 1. -------------------------------
+def dyn_w3_nodes():
+    return [{"id": "src", "type": "echo",
+             "output": {"items": [{"q": f"dyn{i} DYNMARK{i}" + (f" QSLEEP {s}" if s else "")}
+                                  for i, s in ((0, 0.1), (1, 10), (2, 0.2), (3, 0.6))]}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 w3 base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}",
+                        "quorum_mode": "all"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK L-REPORT"}]
+
+
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+r18 = mk("fx40-dyn-w3", dyn_w3_nodes(), item_concurrency=3)
+_p18a = boot("fx40-dyn-w3", want_proc=True, timeout=120,
+             extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "3"})
+_st18a = call(action="status", run_id="fx40-dyn-w3")
+check("L0 crash #1 lands on the interleaved shape the field had: width 3, items 0 and 2 "
+      "committed DONE, items 1 and 3 both at running markers (1 in flight when the runner died, "
+      "3 killed at its own finalize)",
+      _p18a.returncode is not None and _p18a.returncode < 0
+      and [_legs18.get("status") for _legs18 in (rec_opt(r18, f"f.{i}") for i in range(4))]
+      == ["done", "running", "done", "running"]
+      and _st18a.get("status") == "interrupted",
+      json.dumps({"legs": {i: rec_opt(r18, f"f.{i}").get("status") for i in range(4)}}))
+_pid18 = rec(r18, "f.1").get("pid")          # the in-flight orphan: reap it so the resume
+try:                                          # deterministically RE-DRIVES (not adopts)
+    os.kill(_pid18, signal.SIGKILL)
+except (OSError, TypeError):
+    pass
+_deadline18 = time.monotonic() + 10
+while time.monotonic() < _deadline18 and Path(f"/proc/{_pid18}").exists():
+    time.sleep(0.1)
+_sha18 = {i: rec_sha(r18, f"f.{i}") for i in (0, 2)}
+_bytes18 = {i: leg_bytes(r18, f"f.{i}") for i in (0, 2)}
+_mark18 = n_events(r18)
+_led18a = len(ledger_rows(r18))
+_lines18a = len(FAKELOG.read_text().splitlines())
+call(action="wait", run_id="fx40-dyn-w3", timeout=30)
+_st18b = settle("fx40-dyn-w3", {"done", "failed"}, timeout=120)
+_started18 = started_indices_since(r18, _mark18, node="f")
+_led18b = ledger_child_indices(r18, "f", since=_led18a)
+_calls18 = fake_index_calls(r"GOAL-FX40 dyn([0-3]) ", 4, since=_lines18a)
+check("L2 (teeth: the interleaved indices themselves — a bind that mis-pairs index to record "
+      "preserves the wrong legs) the resume starts EXACTLY {1,3} (both markers, the live one "
+      "included), the done legs 0 and 2 keep every owned byte, and the run converges done "
+      "over four outputs with nothing cancelled",
+      _started18 == {1, 3} and sorted(_led18b) == [1, 3]
+      and all(_calls18[i] == (1 if i in (1, 3) else 0) for i in range(4))
+      and all(rec_sha(r18, f"f.{i}") == _sha18[i] and leg_bytes(r18, f"f.{i}") == _bytes18[i]
+              and f"logs/f.{i}.a1.log" not in leg_bytes(r18, f"f.{i}") for i in (0, 2))
+      and rec(r18, "f.1")["status"] == "done" and rec(r18, "f.3")["status"] == "done"
+      and _st18b.get("status") == "done" and rec(r18, "f")["status"] == "done"
+      and all(rec(r18, f"f.{i}").get("error_class") != "cancelled" for i in range(4))
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " L-REPORT" in ln) == 1,
+      json.dumps({"starts": sorted(_started18), "ledger": _led18b, "invocations": _calls18,
+                  "moved": {i: rec_sha(r18, f"f.{i}") != _sha18[i] for i in (0, 2)}}))
+
+
 # teardown: stop anything still live so no daemon outlives the file
 for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash",
              "fx40-src-marker", "fx40-src-commit", "fx40-src-replay",
              "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn", "fx40-dotted",
              "fx40-o9-fan", "fx40-crash-wait", "fx40-dyn-crash", "fx40-dyn-drift",
-             "fx40-dyn-caps"):
+             "fx40-dyn-caps", "fx40-dyn-race", "fx40-dyn-w3"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)
