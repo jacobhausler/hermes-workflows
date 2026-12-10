@@ -6036,10 +6036,13 @@ def _window_proven_respawns(run, node_id, index, entry):
         # est-sy342.150 FU-B (#963 follow-up): fail OPEN. This is a READ path
         # (the boot gate's floor) and the revert is a durable write; an ENOSPC
         # or EROFS here must not crash the boot. The disk entry keeps its
-        # marker — one pending raise per entry, inert to every reader while
-        # the ledger reads closed, and the next ladder save rebuilds the entry
-        # without it (inert until the next save). The in-memory floor below is
-        # already the reverted one, so this boot's answer is exact either way.
+        # marker — one pending raise per entry. It is inert only while the
+        # ledger reads closed; on a live ledger this boot's first spawn takes
+        # the pre-billed number and re-earns the raise, and the next ladder
+        # save drops the marker while keeping that base: a lost revert
+        # under-bills at most one spawn (the over-grant side, at most one
+        # rung on a later boot). The in-memory floor below is already the
+        # reverted one, so this boot's answer is exact either way.
         try:
             _retry_window_park_revert(
                 run, _retry_window_key({"node": node_id, "index": index}), entry, used)
