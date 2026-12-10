@@ -339,6 +339,10 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.ok(!run.props.style.animation, 'running card itself carries no CSS animation (the glow + dot pulse are enough)')
   const pulseDots = findBy(run, n => /wf-pulse-fresh|wf-pulse-quiet/.test(String(n.props?.className || '')))
   assert.ok(pulseDots.length >= 1, 'running card with a fresh stamp pulses the live glyph on admitted registered timing')
+  // r4:motion (item 18): ONLY the glyph pulses — exactly one pulsing node on
+  // the card, and it is the running chevron, never the vitals seconds word.
+  assert.equal(pulseDots.length, 1, 'one admitted pulse per running card')
+  assert.equal(pulseDots[0].props.children, '\u203a', 'the pulse rides the running glyph (›), not a number')
   // held-at-gate: slow BORDER LUMINANCE pull via the admitted sheet class (P18).
   const held = render(cardProps(NODES[2], {}, GATE))
   assert.ok(String(held.props.className).includes('wf-attention'),
