@@ -1815,5 +1815,47 @@ check("B1 twin (U3, rc observable): the SAME bytes commit partial cap_exhausted 
       str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
       + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
 
+# ---- est-sy342.163 item 1 (the #972 MERGE follow-up, surviving mutant M1): ----
+# the decline gate's `(not _dead or _asi)` conjunct is pinned by U5: prose
+# transcript (NO fence, so no declined answer either), core's real print, and a
+# later UNtyped marker, on a schema'd node. The print is demoted (the unknown
+# marker outranks it by position and `unknown` is not a class), `_dead` stays
+# death evidence, and the prose coercion is not a fenced answer — so the gate
+# may not decline: the fall-through commits the classifier's class, `failed
+# unknown`, exactly what run_child's rc!=0 twin commits for the same bytes (no
+# fence, so its answer_schema_invalid rung stays behind the fenced-only accept
+# rule). MEASURED: reverting the conjunct to bare `not _death_print` (mutant
+# M1) keeps forge/main's file at 87/0 — the only shape that moves the term is
+# this one (logs in the receipt). REVERSAL: mutant M1 reddens the adopt leg
+# alone (it commits `failed schema`, the pre-#972 value); the rc twin never
+# consults the print gate. The twin's claim inverts under mutant SERRANY (the
+# rc face's `if serr:` accept rule widened past the fenced-only law), which
+# reddens the twin leg alone.
+U5_CAPTURE = "Working on the task.\n" + DISC_ERR + "\n" + MARKER_UNK + "\n"
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("u5prose", U5_CAPTURE, REQ)
+check("item 1 (U5, adopt face): prose + real print + later untyped marker on a schema'd "
+      "node commits failed unknown through the death path — the decline gate's "
+      "(not _dead or _asi) conjunct pinned (RED under mutant M1: failed schema)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "unknown"
+      and str(_rec.get("error", "")).startswith("adopted child died (rc unobservable")
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "error")})[:300]
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape("u5prose", U5_CAPTURE, REQ)
+check("item 1 twin (U5, rc observable): the SAME bytes exit 1 as failed unknown, ONE "
+      "spawn, no settlement, no dial — the reference the adopt leg must match (green "
+      "at forge/main; RED under mutant SERRANY, the unfenced-coercion laundering of "
+      "the rc face)",
+      _spawnsz == 1 and _recz.get("status") == "failed"
+      and _recz.get("error_class") == "unknown"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
