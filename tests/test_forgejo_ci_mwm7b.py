@@ -28,6 +28,10 @@ def check(name, ok, detail=""):
         fails.append(name)
 
 
+if not (CI.exists() and IMG.exists()):
+    print("SKIP .forgejo/workflows/ absent (the publish tree ships tests/ without the forge lane)")
+    sys.exit(0)
+
 ci = CI.read_text(encoding="utf-8")
 img = IMG.read_text(encoding="utf-8")
 gh = GH.read_text(encoding="utf-8")
