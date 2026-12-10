@@ -722,15 +722,23 @@ class Test10DirectDispatchGateLeg(_Env):
         # a wait for that slot, ON TOP of the real reservation the dispatched
         # runner's child books when it actually spawns. Green at this head: the
         # no-reserve arm books nothing, so the seats dir stays EMPTY, the park
-        # ledger holds no spacing receipt, and waited_s is 0.0 on every call. Reversal: `reserve=False` -> `reserve=True` at the arm
+        # ledger holds no spacing receipt, and no call pays a spacing wait.
+        # est-sy342.130 FU-2: the bound is `< 0.5`, not `== 0.0` —
+        # `waited_s` is the child's own `round(monotonic delta, 2)`, so any
+        # >= 5 ms stall anywhere in the gate call (GIL handoff, scheduler
+        # slice: an injected 8 ms sleep reads exactly 0.01) reddened the
+        # exact equality while the door booked and charged nothing. The red
+        # value of a paid wait is 1.6-2.0 here (spacing 2.0, wait_s 8.0: the
+        # pressure cap leaves >= 1.6), so the bound keeps every tooth with no
+        # timing bet. Reversal: `reserve=False` -> `reserve=True` at the arm
         # (one word) reddens all three assertions below (receipt row ITEM 2).
         for i in range(3):
             out = self._spawn_arm("0.05", {"WORKFLOW_SPAWN_SPACING_S": "2.0"},
                                   wait_s=8.0)
             self.assertEqual(out["park"]["outcome"], "cleared", f"call {i}")
-            self.assertEqual(out["park"]["waited_s"], 0.0,
-                             f"call {i} paid {out['park']['waited_s']} s of "
-                             f"spacing for a spawn that never happened")
+            self.assertLess(out["park"]["waited_s"], 0.5,
+                            f"call {i} paid {out['park']['waited_s']} s of "
+                            f"spacing for a spawn that never happened")
         led = self.root / "park" / "events.jsonl"
         rows = [json.loads(l) for l in led.read_text().splitlines()
                 if '"door.spacing"' in l] if led.exists() else []
