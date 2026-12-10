@@ -39,9 +39,8 @@ sys.path.insert(0, str(ROOT))
 # caller's nesting identity: suite.py strips HERMES_SESSION_* for every case, and the
 # nesting pins join them — a test launch is a FRESH top-level family, never a
 # continuation of the shell that runs the test.
-for _scrub_k in ("HERMES_SESSION_ID", "HERMES_UI_SESSION_ID", "HERMES_WF_RUN_ID",
-                 "HERMES_WF_RUN_DIR", "WF_RUN_ID", "WF_RUN_DEPTH"):
-    os.environ.pop(_scrub_k, None)
+import wf_caller_scrub as _caller_scrub  # noqa: E402  # caller-scrub: est-sy342.133 FU-5 shared helper
+_caller_scrub.scrub_caller_identity()
 os.environ.setdefault("WF_OWNER_SESSION", "")
 HOME = BUILD / "home_uvs"
 # est-iftr3 (#763 ask a): declare this fixture's runs ephemeral test children.

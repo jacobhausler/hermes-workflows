@@ -14,9 +14,13 @@ tests/test_gate_park_residency_lenient_orcj9233.py and the #243 re-pin law):
     an empty pin means the run claims nobody (the consumer's refuse-unbound
     binding), never "inherit whatever the ambient env says";
   * HERMES_HOME is never overridden by the bake, KEEPER_INTERNAL is never set;
-  * an ambient identity that DISAGREES with a run claim logs
-    gate.wait_owner_conflict ONCE per park identity (the owner_warned stamp
-    rides the parked mirror) and is disclosed, never silently trusted;
+  * an ambient identity pin (HERMES_WF_OWNER / HERMES_WF_DISPATCHED_BY) that
+    DISAGREES with a run claim logs gate.wait_owner_conflict ONCE per park
+    identity (the owner_warned stamp rides the parked mirror) and is disclosed,
+    never silently trusted. An ambient HERMES_SESSION_ID does NOT vote: the
+    runner pops the name at boot (est-sy342.118 item 1) and the only
+    production caller is park_gate in that runner, so the leg was deleted
+    (est-sy342.133 FU-2) and scenario 2 pins the silence;
   * the routing echoes on every face: parked mirror (wfcommon copies mirror
     keys into nodes[<id>].parked for status/wait), the committed machine
     answer, and the failed wait outputs.
@@ -146,22 +150,27 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     check("bound run: no conflict event when ambient claims nothing",
           not events(run, "gate.wait_owner_conflict"), events(run))
 
-    # 2. (consumer law: ambient conflict disclosed and ignored, not trusted) Ambient
-    #    session identity disagreeing with the run's owner never wins the pin;
-    #    the disagreement surfaces as ONE gate.wait_owner_conflict warn.
+    # 2. (est-sy342.133 FU-2 operator ruling: the ambient session id does NOT
+    #    vote) The HERMES_SESSION_ID conflict leg is deleted: the only
+    #    production caller of gate_owner_routing is park_gate, which runs in
+    #    the runner, and the runner pops HERMES_SESSION_ID at boot
+    #    (est-sy342.118 item 1) before any park — no runner or in-process
+    #    production path reaches the routing with the name still set. So an
+    #    ambient session id that DISAGREES with the run owner must bake the
+    #    run's pin unchanged, add NO conflict row and emit NO
+    #    gate.wait_owner_conflict event, and the probe env must not carry the
+    #    ambient id at all (the #945 seam strip stays).
     run = mkrun(T, "20990101-000002-ambient", META_BOUND)
     res, envs = park(run, [0], {"HERMES_SESSION_ID": "sess-foreign",
                                 "HERMES_SESSION_PLATFORM": "discord"})
     P = pins(envs[0]) if envs else {}
-    check("ambient conflict: run claim still owns the pin",
+    check("ambient session: run claim still owns the pin",
           res == "released" and envs[0].get("HERMES_WF_OWNER") == "sess-a", (res, P))
-    wc = events(run, "gate.wait_owner_conflict")
-    check("ambient conflict: exactly one warn event", len(wc) == 1, events(run))
-    _cf = wc[0].get("conflicts", []) if wc else []
-    check("ambient conflict: warn names the ambient id and the run value",
-          any(c.get("ambient_key") == "HERMES_SESSION_ID" and c.get("ambient") == "sess-foreign"
-              and c.get("run_value") == "sess-a" for c in _cf), wc)
-    check("ambient conflict: park keeps its verdict (warn never fails the park)",
+    check("ambient session: no conflict warn — the name cannot vote (FU-2 leg deleted)",
+          not events(run, "gate.wait_owner_conflict"), events(run))
+    check("ambient session: stripped from the probe env at the #945 seam",
+          "HERMES_SESSION_ID" not in envs[0], pins(envs[0]))
+    check("ambient session: park keeps its verdict (silence never fails the park)",
           (run / "gates" / "probe.json").exists())
 
     # 3. (consumer law: unbound machine gate refused) A run that claims no owner
@@ -208,16 +217,17 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
                                and c.get("run_value") == "" for c in wc[0]["conflicts"]), wc)
 
     # 6. (consumer law: ambiguity refused BEFORE registration — the warn-count law)
-    #    A conflicted park that dies and re-parks warns exactly once across
-    #    the park identity: the owner_warned stamp rides the mirror, a respawn
-    #    neither re-warns nor strands.
+    #    A conflicted park (inherited owner pin disagreeing; FU-2 moved the
+    #    conflict source off the dead session leg) that dies and re-parks warns
+    #    exactly once across the park identity: the owner_warned stamp rides the
+    #    mirror, a respawn neither re-warns nor strands.
     run = mkrun(T, "20990101-000006-once", META_BOUND)
-    res1, _ = park(run, [1], {"HERMES_SESSION_ID": "sess-foreign"}, marks=iter([None, "stopped"]))
+    res1, _ = park(run, [1], {"HERMES_WF_OWNER": "sess-foreign"}, marks=iter([None, "stopped"]))
     check("conflicted park pass1: probe red keeps the park (marker owns the exit)",
           res1 == "stopped", res1)
     check("conflicted park pass1: mirror carries the owner_warned stamp",
           mirror(run).get("owner_warned") is True, mirror(run))
-    res2, envs2 = park(run, [0], {"HERMES_SESSION_ID": "sess-foreign"})
+    res2, envs2 = park(run, [0], {"HERMES_WF_OWNER": "sess-foreign"})
     check("conflicted park pass2: clean probe releases", res2 == "released", res2)
     wc = events(run, "gate.wait_owner_conflict")
     check("conflicted park: warn stayed at exactly one across the re-park",
@@ -231,7 +241,7 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     #    with the provenance attached; the conflict warn does not outrank the
     #    probe/deadline verdict, and the failed record keeps owner_routing.
     run = mkrun(T, "20990101-000007-timeout", META_BOUND)
-    res, _ = park(run, [1], {"HERMES_SESSION_ID": "sess-foreign"}, timeout_s=1.2)
+    res, _ = park(run, [1], {"HERMES_WF_OWNER": "sess-foreign"}, timeout_s=1.2)
     rec = json.loads((run / "nodes" / "probe.json").read_text())
     check("timeout park: red probe dies at its own deadline",
           res == "failed" and rec.get("status") == "failed"

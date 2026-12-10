@@ -16966,10 +16966,14 @@ def gate_owner_routing(run):
     _identity_stamps; the runner has no reason to re-derive them). Returns
     {owner, dispatched_by, env, conflicts}: env is the pin map to bake (empty
     strings for honest absence), conflicts lists every ambient identity that
-    DISAGREES with a run claim — an ambient HERMES_SESSION_ID against a
-    non-empty owner.session_id, or an inherited pin (ancestor runner, #243
-    shape) against the run value. An unbound run plus an ambient session id is
-    NOT a conflict: the empty pin is the honest answer, and the run claims
+    DISAGREES with a run claim — an inherited routing pin (ancestor runner,
+    #243 shape) against the run value. An ambient HERMES_SESSION_ID is NOT a
+    conflict voter (est-sy342.133 FU-2 removed the leg): the only production
+    caller is park_gate, which runs in the runner, and the runner pops that
+    name at boot (est-sy342.118 item 1), so no runner or in-process
+    production path reaches this function with the name still set. An
+    unbound run plus an ambient session id is NOT a conflict either: the
+    empty pin is the honest answer, and the run claims
     nothing for the ambient value to contradict."""
     m = jload(Path(run) / "run.json", {}) or {}
     own = m.get("owner")
@@ -16979,10 +16983,6 @@ def gate_owner_routing(run):
     dispatched = str(dispatched) if dispatched else None
     env = {WF_OWNER_PIN: owner or "", WF_DISPATCHED_BY_PIN: dispatched or ""}
     conflicts = []
-    _amb = str(os.environ.get("HERMES_SESSION_ID") or "").strip()
-    if _amb and owner and _amb != owner:
-        conflicts.append({"ambient_key": "HERMES_SESSION_ID", "ambient": _amb,
-                          "run_value": owner})
     for _k, _v in ((WF_OWNER_PIN, env[WF_OWNER_PIN]),
                    (WF_DISPATCHED_BY_PIN, env[WF_DISPATCHED_BY_PIN])):
         if _k in os.environ and os.environ[_k] != _v:

@@ -81,15 +81,27 @@ os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"
 # a solo run of this file must see the same law. est-sy342.118 item 2 extends the hermetic
 # scrub to the nesting pins: a workflow CHILD's shell can carry WF_RUN_ID/WF_RUN_DEPTH (and
 # the runner's HERMES_WF_RUN_DIR), and a launch from this file is a FRESH top-level family —
-# it must not inherit an ancestor's level.
-os.environ.pop("HERMES_SESSION_ID", None)
-os.environ.pop("WF_RUN_ID", None)
-os.environ.pop("WF_RUN_DEPTH", None)
-os.environ.pop("HERMES_WF_RUN_DIR", None)
+# it must not inherit an ancestor's level. est-sy342.133 FU-5: the copy became the shared
+# helper call (the helper also clears HERMES_UI_SESSION_ID and HERMES_WF_RUN_ID — honest
+# absence, same law as scripts/suite.py's per-case env).
+import wf_caller_scrub as _caller_scrub  # noqa: E402  # caller-scrub: est-sy342.133 FU-5 shared helper
+_caller_scrub.scrub_caller_identity()
 os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "fake")   # door-resolved hermes bin
 os.environ["WF_SEATS_DIR"] = str(SEATS)
 sys.path.insert(0, str(BUILD))
 import wfcommon  # noqa: E402
+
+
+def _rearm_warn():
+    """Clear the knob-WARN once-stamp in BOTH shapes this file must run
+    against: main's per-instance module global (the pre-FU-3 flag) and the
+    process-wide `sys` attribute behind wfcommon._reset_depth_warn() (the
+    est-sy342.133 FU-3 cure). Each shape ignores the other's write, so
+    clearing both is correct at base and at head."""
+    wfcommon._DEPTH_WARN_SHOWN = False
+    if hasattr(wfcommon, "_reset_depth_warn"):
+        wfcommon._reset_depth_warn()
+
 
 _spec = importlib.util.spec_from_file_location("doorSY342110", BUILD / "__init__.py")
 door = importlib.util.module_from_spec(_spec)
@@ -204,7 +216,7 @@ check(wfcommon.workflow_max_depth() == (3, None),
 env(WORKFLOW_MAX_DEPTH=5)
 check(wfcommon.workflow_max_depth() == (5, None), "S1 knob=5 parses clean")
 for bad in ("0", "-2", "seven", "3.5"):   # an all-whitespace value is UNSET (the first check)
-    wfcommon._DEPTH_WARN_SHOWN = False    # re-arm: each invalid shape gets its own first WARN
+    _rearm_warn()                          # re-arm: each invalid shape gets its own first WARN
     env(WORKFLOW_MAX_DEPTH=None)
     env(WORKFLOW_MAX_DEPTH=bad)
     e = StringIO()
@@ -213,7 +225,7 @@ for bad in ("0", "-2", "seven", "3.5"):   # an all-whitespace value is UNSET (th
     check(cap == 3 and invalid == bad.strip() and
           "WORKFLOW_KNOB_WARN" in e.getvalue() and bad.strip() in e.getvalue(),
           f"S1 invalid {bad!r} falls back to 3 and WARNS, naming the raw value")
-wfcommon._DEPTH_WARN_SHOWN = False
+_rearm_warn()
 env(WORKFLOW_MAX_DEPTH="wide")
 e = StringIO()
 with redirect_stderr(e):
@@ -222,7 +234,26 @@ with redirect_stderr(e):
 check(_r1 == _r2 == (3, "wide") and e.getvalue().count("WORKFLOW_KNOB_WARN") == 1,
       f"S1 the WARN line prints ONCE per process while every read still returns "
       f"(3, raw) [est-sy342.118 item 3 / FU3] (stderr={e.getvalue()!r})")
-wfcommon._DEPTH_WARN_SHOWN = False
+
+# ---------- S1b: once per PROCESS, not per module instance (est-sy342.133 FU-3) ----------
+# The door loads wfcommon as a PRIVATE copy under `_hermes_workflows_wfcommon`
+# (a direct `import wfcommon` above is the second instance of the same file),
+# so the once-stamp must live outside either module's globals. One invalid read
+# through EACH instance prints the WARN at most once in this process.
+_rearm_warn()
+_priv_spec = importlib.util.spec_from_file_location("_hermes_workflows_wfcommon",
+                                                    BUILD / "wfcommon.py")
+wfcommon_priv = importlib.util.module_from_spec(_priv_spec)
+_priv_spec.loader.exec_module(wfcommon_priv)
+env(WORKFLOW_MAX_DEPTH="wide")
+e = StringIO()
+with redirect_stderr(e):
+    _b1 = wfcommon.workflow_max_depth()
+    _b2 = wfcommon_priv.workflow_max_depth()
+check(_b1 == _b2 == (3, "wide") and e.getvalue().count("WORKFLOW_KNOB_WARN") == 1,
+      f"S1b the direct instance AND the door's private copy print the WARN ONCE "
+      f"per process [est-sy342.133 FU-3] (stderr={e.getvalue()!r})")
+_rearm_warn()
 env(WORKFLOW_MAX_DEPTH=None)
 
 # ---------- S2: the ladder, and a refusal that created nothing ----------
@@ -429,7 +460,7 @@ check(n_before == n_after, "S6 the refusal created no run dirs")
 env(WORKFLOW_MAX_DEPTH=None, WF_RUN_DEPTH=None, WF_RUN_ID=None)
 
 # ---------- S7: the invalid knob reports on every knobs surface ----------
-wfcommon._DEPTH_WARN_SHOWN = False           # re-arm for this surface's first WARN
+_rearm_warn()                                    # re-arm for this surface's first WARN
 env(WORKFLOW_MAX_DEPTH="wide")
 out, errtxt = capture_launch({"graph": one_graph("knob")})
 check(out.get("run_id"), "S7 an invalid knob degrades, it never refuses the launch")

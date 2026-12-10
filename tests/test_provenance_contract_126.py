@@ -42,9 +42,8 @@ sys.path.insert(0, str(BUILD))
 # (caller-run-record-unreadable on every run verb). The suite strips HERMES_SESSION_*
 # for every case; the nesting pins join them — a test launch is a FRESH top-level
 # family, never a continuation of the shell that runs the test.
-for _scrub_k in ("HERMES_SESSION_ID", "HERMES_UI_SESSION_ID", "HERMES_WF_RUN_ID",
-                 "HERMES_WF_RUN_DIR", "WF_RUN_ID", "WF_RUN_DEPTH"):
-    os.environ.pop(_scrub_k, None)
+import wf_caller_scrub as _caller_scrub  # noqa: E402  # caller-scrub: est-sy342.133 FU-5 shared helper
+_caller_scrub.scrub_caller_identity()
 spec = importlib.util.spec_from_file_location("hw126", str(BUILD / "__init__.py"))
 door = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(door)
