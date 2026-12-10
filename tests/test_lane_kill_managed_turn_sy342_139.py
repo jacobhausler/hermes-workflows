@@ -73,7 +73,11 @@ Legs:
   K10 (est-sy342.154 FU-C) the two tree_kill sites inside the #61 completeness
      gate (_account_tree) carry the same guard, forced at both the proven-dead
      and the stuck face, with a control run pinning the guarded sites still
-     dial.
+     dial;
+  K6b (est-sy342.154 FU-1/FU-2) the K6 locator's scoping self-tested on
+     synthetic changelogs: sibling exclusion, banned-phrase exclusion, the
+     miss detail (never a whole-file fallback), root-scoped post-fold reads,
+     and the documented blank-line split of a folded bullet.
 """
 import json
 import os
@@ -469,20 +473,36 @@ def row_K4_core_worker(home):
           rec.get("error_class") == "killed", json.dumps(rec.get("error_class")))
 
 
-def _k6_shipped_962_text():
+def _k6_shipped_962_text(text=None, root=None):
     """(text, miss_detail) — the shipped #962 entry ALONE: the live fragment
     while it exists, else the folded CHANGELOG.md bullet(s) carrying both
     '(est-sy342.139)' and 'xfail leg'. The post-fold scoping is the HOLD
     7582165292 B1 cure: reading the whole changelog let the folded #968 entry
     itself trip the banned-phrase check, and let ANY later entry satisfy the
     re-measure check. text is None only when the folded entry cannot be
-    located — the leg then FAILS with the detail, never passes vacuously."""
-    frag = ROOT / "changelog.d" / "962.md"
-    if frag.exists():
-        return frag.read_text(), None
+    located — the leg then FAILS with the detail, never passes vacuously.
+
+    est-sy342.154 FU-1: `text` forces the scan on a caller-supplied
+    CHANGELOG body and `root` re-anchors the fragment/CHANGELOG lookups, so
+    leg K6b can self-test the scoping on synthetic trees (the shipped
+    behavior at the defaults is byte-identical). FU-2 robustness note: the
+    fold renders a blank fragment line as whitespace-only, and the
+    continuation test below requires line.strip(), so a folded #962 entry
+    HAND-EDITED into two paragraphs SPLITS at the blank line and only the
+    first paragraph is read. Today's fragment is one paragraph, and a split
+    that strands a locator or claim word turns the leg RED with a miss
+    detail or a failed re-measure check — loud, never a vacuous pass; leg
+    K6b pins this truncation shape.
+    """
+    root = Path(root) if root is not None else ROOT
+    if text is None:
+        frag = root / "changelog.d" / "962.md"
+        if frag.exists():
+            return frag.read_text(), None
+        text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     blocks = []
     cur = []
-    for line in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         if line[:2] in ("- ", "* "):
             if cur:
                 blocks.append("\n".join(cur))
@@ -531,6 +551,59 @@ def row_K6_docs_truth(home):
     check("K6 the shipped #962 text states the re-measure law instead",
           "documents the core gap" in norm and "re-measure" in norm,
           norm[norm.find("xfail leg"):][:200])
+
+
+def row_K6b_locator_scope(home):
+    """FU-1 + FU-2 (est-sy342.154): the locator's scoping, self-tested. On the
+    unfolded tree and the plain fold, mutant mB (the locator without the
+    (est-sy342.139) conjunct) and mutant mA (whole-CHANGELOG fallback on a
+    miss) both stayed green — only a reviewer editing the real CHANGELOG by
+    hand caught them. This leg feeds SYNTHETIC changelogs through the same
+    code the shipped leg uses and forces each scoping claim: (1) a sibling
+    carrying the locator words plus the re-measure words but not the bead id
+    is EXCLUDED (mB dies here); (2) the banned phrase in a sibling is IGNORED
+    (any match-broadening dies here); (3) no #962 bullet at all yields the
+    MISS detail, not the whole file (mA dies here); (4) the post-fold branch
+    reads the CHANGELOG.md under the ROOT IT IS GIVEN (a root-ignoring
+    fallback dies on the nonce); (5) FU-2: a fold-blank line (rendered
+    two spaces) inside the bullet SPLITS it — only the first paragraph is
+    read, so a hand-edited two-paragraph folded entry strands the words past
+    the blank and the shipped leg goes red loudly rather than reading half a
+    bullet vacuously (the lenient-continuation mutant dies here)."""
+    header = "# Changelog\n\n## 99.0.0 - synthetic\n\n"
+    real = ("- Real (est-sy342.139) nonce-k6b-7f3a: the xfail leg documents the\n"
+            "  core gap and is re-measured when core changes.\n")
+    sib_mB = ("- Sibling mB (est-sy342.7): the xfail leg needs its own re-measure note.\n")
+    sib_banned = ("- Sibling banned (est-sy342.8): this leg reddens the moment core makes it pass.\n")
+    body_a = header + real + sib_mB + sib_banned
+    text_a, miss_a = _k6_shipped_962_text(text=body_a)
+    check("K6b the locator hits the #962 bullet and EXCLUDES a sibling carrying the locator+re-measure words without the bead id (RED under mutant mB: dropping the (est-sy342.139) conjunct lets the sibling in)",
+          miss_a is None and isinstance(text_a, str)
+          and "nonce-k6b-7f3a" in text_a and "est-sy342.7" not in text_a,
+          json.dumps({"miss": miss_a, "text": (text_a or "")[:200]}))
+    check("K6b the banned phrase in a sibling is IGNORED — the returned text is scoped to the located entry (RED under any matcher that widens past the locator conjuncts)",
+          "reddens the moment core makes it pass" not in " ".join((text_a or "").split()).lower(),
+          json.dumps((text_a or "")[:200]))
+    text_b, miss_b = _k6_shipped_962_text(text=header + sib_mB + sib_banned)
+    check("K6b a changelog with no #962 bullet yields the MISS detail naming the locator, never the whole file (RED under mutant mA: a whole-CHANGELOG fallback on a miss re-opens HOLD 7582165292 B1)",
+          text_b is None and isinstance(miss_b, str) and "est-sy342.139" in miss_b,
+          json.dumps({"text": (text_b or "")[:120], "miss": (miss_b or "")[:160]}))
+    fold_root = Path(home) / "fold"
+    (fold_root / "changelog.d").mkdir(parents=True)     # no 962.md: the post-fold shape
+    (fold_root / "CHANGELOG.md").write_text(body_a, encoding="utf-8")
+    text_c, miss_c = _k6_shipped_962_text(root=fold_root)
+    check("K6b the post-fold branch reads the CHANGELOG.md under the GIVEN root (RED if the scan ignores `root` and re-anchored lookups drift to the real repo tree — the synthetic nonce proves the read)",
+          miss_c is None and "nonce-k6b-7f3a" in (text_c or "")
+          and "est-sy342.7" not in text_c,
+          json.dumps({"miss": miss_c, "text": (text_c or "")[:160]}))
+    split = (header + "- Real (est-sy342.139): the xfail leg documents the core gap.\n"
+             "  \n"
+             "  RE-MEASURE when core changes nonce-k6b-7f3d.\n")
+    text_d, miss_d = _k6_shipped_962_text(text=split)
+    check("K6b a fold-blank line (two spaces) inside the bullet SPLITS it — only the first paragraph is read, documenting why the folded #962 entry must stay one paragraph (RED under a lenient-continuation mutant; under a stranding hand-edit the shipped leg fails its re-measure check, loud, not vacuous)",
+          miss_d is None and isinstance(text_d, str) and "core gap" in text_d
+          and "nonce-k6b-7f3d" not in text_d,
+          json.dumps({"miss": miss_d, "text": (text_d or "")[:200]}))
 
 
 def row_K7_endpoint_absent_wording(home):
@@ -728,6 +801,7 @@ def main():
                row_K5_mirror_is_not_proof, row_K4_core_worker,
                row_K6_docs_truth, row_K7_endpoint_absent_wording,
                row_K8_dial_raise_never_uncommits,
+               row_K6b_locator_scope,
                row_K9_empty_receipt_is_not_proof,
                row_K10_account_tree_sites_guarded):
         home = Path(tempfile.mkdtemp(prefix="wf-sy342-139-"))
