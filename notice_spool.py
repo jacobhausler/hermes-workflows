@@ -435,6 +435,8 @@ def claim(root, key, name):
         except OSError:
             pass
         return None
+    _fold_stale_mark(entry)             # est-sy342.11 item 1: re-read the run's
+    # record AT THE FOLD CLAIM — a gate.held spooled live may be history now.
     try:                                  # when the claim happened (stale-claim law)
         entry["claimed_ts"] = _now()
         with open(dst, "w", encoding="utf-8") as f:
@@ -510,6 +512,73 @@ def _settle(entry, route, fold=None):
 
 
 # ---------- rendering (H1 marker + one line per run + "+N more") ----------
+
+def _gate_held_history(entry):
+    """est-sy342.11 item 1 residual: a gate.held notice is a FACT AT OFFER
+    TIME; spooled behind a busy owner's turn it can reach the fold after its
+    gate was released or its run went terminal. The spool's render-point
+    sibling (`wf._gate_hold_staleness`, the #890 drop) sits at the RUNNER's
+    notify seam and never sees an already-spooled entry, so the fold re-reads
+    the run's own committed record — the same bytes and the same law: an
+    efp-valid answer under the CURRENT definition (`gate_answer_valid`; an
+    amend invalidates the old answer, a re-held gate stays live) names the
+    release; `runner_exit.json` (the durable close stamp) or a terminal
+    lifecycle line as the NEWEST fact in the bounded events tail names the
+    terminal verdict. Live or unprovable (unreadable store) -> None: fail
+    open exactly like the render point — a marked-live wake is harmless, a
+    silently dropped transition is the incident class. Returns
+    'superseded_at_<iso>' / 'run_terminal_at_<iso>' ('?' where the record
+    carries no time)."""
+    try:
+        common = _COMMON
+        if common is None or entry.get("event") != "gate.held":
+            return None
+        gate_id = entry.get("gate")
+        run = Path(str(entry.get("run_dir") or ""))
+        if not isinstance(gate_id, str) or not gate_id or not run.is_dir():
+            return None
+        g = _load_json(run / "graph.json", {})
+        nodes = g.get("nodes") if isinstance(g, dict) else None
+        if not isinstance(nodes, list) or not nodes:
+            return None                     # store unreadable: fail open
+        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
+        gdef = byid.get(gate_id)
+        if isinstance(gdef, dict) and gdef.get("type") == "gate":
+            ans = common.gate_answer_valid(run, gdef, byid)
+            if isinstance(ans, dict):
+                return f"superseded_at_{ans.get('at') or '?'}"
+        if (run / "runner_exit.json").is_file():
+            exit_doc = _load_json(run / "runner_exit.json", None)
+            at = exit_doc.get("at") if isinstance(exit_doc, dict) else None
+            return f"run_terminal_at_{at or '?'}"
+        for ev in reversed(common.tail_events(run, limit=400)):
+            e = ev.get("event") if isinstance(ev, dict) else None
+            if e in ("run.done", "run.failed", "run.partial"):
+                return f"run_terminal_at_{ev.get('ts') or '?'}"
+            if e in ("run.started", "run.resumed", "gate.released"):
+                break                       # live after the last lifecycle line
+        return None
+    except Exception:
+        return None
+
+
+def _fold_stale_mark(entry):
+    """Annotate a spooled gate.held whose hold is provably history at the
+    fold. The bead allows drop OR supersede-marked delivery; the mark keeps
+    the exactly-once settle semantics intact (the entry is still claimed and
+    settled once — a silent drop here would re-open the wake-vanished-with-
+    no-row class the est-mnd funnel laws close). Idempotent across re-claims
+    and re-offers: one marker, never stacked."""
+    try:
+        hist = _gate_held_history(entry)
+        if hist:
+            text = str(entry.get("text") or "")
+            if "gate_hold_stale=" not in text:
+                entry["text"] = f"{text} [gate_hold_stale={hist}]"
+    except Exception:
+        pass
+    return entry
+
 
 def render(entries):
     """The digest block. One line per RUN: a run with several notices gets one
@@ -869,6 +938,7 @@ def _digest_offers(root, key):
     for name in _list_names(root, key, "c"):
         e = _entry_load(root, key, name, "c")
         if isinstance(e, dict) and e.get(_DIGEST_OFFER_FIELD):
+            _fold_stale_mark(e)         # est-sy342.11 item 1 at the re-offer seam
             e["_claimed_path"] = str(_entry_path(root, key, name, "c"))
             e["_root_key"] = (str(root), key)
             out.append(e)
@@ -953,6 +1023,10 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
         if not _is_busy(roots, owner_sid):
             return None
         entry = {"tid": tid, "event": rec.get("event"), "run_id": rec.get("run_id"),
+                 # est-sy342.11 item 1: the gate subject rides so the FOLD can
+                 # re-read the gate's answer face (gate.held is the only event
+                 # whose record lives under the gate id; others pass None).
+                 "gate": rec.get("gate") if isinstance(rec, dict) else None,
                  "run_dir": str(run), "owner": str(owner_sid), "platform": platform,
                  # F4 at the persistence point: the spool file is on disk, so the
                  # text lands bearer-redacted (the wake.jsonl settle row mirrors

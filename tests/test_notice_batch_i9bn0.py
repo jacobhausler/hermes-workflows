@@ -80,6 +80,13 @@ est-sy342.117 (the #930 follow-ups) rides as legs 13:
   * 14 — the CLAIM_STALE_S crash net stays strictly above one bounded fold's
     worst-case wall (DISCOVER + ADMIT + FOLD_WAKE_TIMEOUT), read live.
 
+est-sy342.11 item 1 residual rides as leg 15: a gate.held notice spooled
+while the owner was mid-turn is re-checked AT THE FOLD against the run's own
+record — released -> delivered marked superseded with the release time,
+closed -> marked run_terminal with the close time, live/unprovable -> worded
+live unchanged (fail open). RED on origin/main: the fold words history as a
+live hold.
+
 Run: python3 tests/test_notice_batch_i9bn0.py
 """
 import importlib.util
@@ -1094,6 +1101,81 @@ check("13c: the settle row lands in the run's OWN dir wherever it lives, exactly
       sum(1 for x in wake_rows(rX) if x.get("delivered") is True) == 1
       and (ELSE / ".notice-spool").is_dir() is False,
       json.dumps(wake_rows(rX))[-160:])
+door._notice_turn_end(session_id=OWNER, platform="local")
+
+# ---- 15. est-sy342.11 item 1 residual — FOLD-TIME staleness re-check -------
+# A gate.held notice is a fact at OFFER time. Spooled behind a busy owner's
+# turn it can reach the fold AFTER its gate released or its run went terminal,
+# and origin/main delivers it worded as a live hold (the #890 drop sits at the
+# RUNNER's notify render point; it never sees an already-spooled entry). The
+# cure re-reads the run's own record at the spool CLAIM seam: an efp-valid
+# answer -> delivered marked superseded with the release time; a committed
+# terminal verdict -> marked run_terminal with the close time; live or
+# unprovable -> unchanged (fail open, the render point's own law).
+GATE15 = {"id": "remit", "type": "gate", "question": "Ship the cut?",
+          "options": ["ship", "hold"]}
+BYID15 = {"remit": GATE15}
+EFP15 = wf.efp(BYID15, GATE15)
+REL_AT15 = "2026-12-09T20:11:12+00:00"
+EXIT_AT15 = "2026-12-09T20:14:03+00:00"
+
+
+def mk_gate_run(name):
+    r = RUNS / name
+    (r / "nodes").mkdir(parents=True)
+    (r / "gates").mkdir()
+    (r / "graph.json").write_text(json.dumps({"name": name, "nodes": [GATE15]}))
+    (r / "run.json").write_text(json.dumps({"owner": {"session_id": OWNER}}))
+    (r / "wake_protocol").write_text("runner-authored/v1")
+    (r / "gates" / "remit.held.json").write_text(json.dumps(
+        {"since": time.time() - 30, "_def": EFP15,
+         "fp_rule_version": wf.FP_RULE_VERSION}))
+    return r
+
+
+door._notice_turn_start(session_id=OWNER)                 # owner mid-turn
+rSt15 = mk_gate_run("i9bn0-fold-stale")
+check("15 setup: a LIVE gate.held spools under the busy owner (no answer, no close at offer time)",
+      notify_quiet(rSt15, "gate.held", key="remit:h1", node="remit") == "spooled"
+      and len(entries()) == 1 and entries(sub="c") == [])
+(rSt15 / "gates" / "remit.json").write_text(json.dumps(
+    {"answer": "ship", "_def": EFP15, "fp_rule_version": wf.FP_RULE_VERSION,
+     "at": REL_AT15}))                                    # released mid-turn
+_d15 = door._notice_tool_result(result="F1", session_id=OWNER, conversation_id=OWNER)
+check("15: the released hold reaches the fold marked SUPERSEDED with the release time, not worded as a live hold (RED on origin/main: the digest carries the live-hold wording with no supersession)",
+      isinstance(_d15, str) and rSt15.name in _d15
+      and f"gate_hold_stale=superseded_at_{REL_AT15}" in _d15,
+      str(_d15)[:240])
+check("15: the settle row mirrors the marked text — the ledger tells the owner what was actually said (RED on origin/main: the row words it live)",
+      any(x.get("delivered") is True and "gate_hold_stale=superseded_at_" in str(x.get("text"))
+          for x in wake_rows(rSt15)),
+      json.dumps(wake_rows(rSt15))[-160:])
+rTm15 = mk_gate_run("i9bn0-fold-terminal")
+check("15 setup: a second live gate.held spools",
+      notify_quiet(rTm15, "gate.held", key="remit:h1", node="remit") == "spooled")
+(rTm15 / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in (
+    {"event": "run.started", "ts": "2026-12-09T20:01:00+00:00"},
+    {"event": "run.done", "ts": EXIT_AT15})))
+(rTm15 / "runner_exit.json").write_text(json.dumps(
+    {"reason": "done", "at": EXIT_AT15}))                 # the durable close stamp
+_p0 = len(spool_wake.calls)
+door._notice_turn_end(session_id=OWNER, platform="local")  # the fold goes as a WAKE
+check("15: the terminal face reaches the owner's fold WAKE marked RUN_TERMINAL with the close time (RED on origin/main: the POST reads as a live hold of a dead run)",
+      len(spool_wake.calls) == _p0 + 1
+      and f"gate_hold_stale=run_terminal_at_{EXIT_AT15}" in spool_wake.calls[-1]["text"]
+      and any(x.get("delivered") is True and x.get("spool") == "fold"
+              and "gate_hold_stale=run_terminal_at_" in str(x.get("text"))
+              for x in wake_rows(rTm15)),
+      f"posts={len(spool_wake.calls) - _p0} last={spool_wake.calls[-1]['text'][:160] if len(spool_wake.calls) > _p0 else None}")
+# The live control: an ALWAYS-mark reversal (fabricated supersession) dies here.
+door._notice_turn_start(session_id=OWNER)
+rLv15 = mk_gate_run("i9bn0-fold-live")
+check("15 setup: a third gate.held spools",
+      notify_quiet(rLv15, "gate.held", key="remit:h1", node="remit") == "spooled")
+_d15b = door._notice_tool_result(result="F2", session_id=OWNER, conversation_id=OWNER)
+check("15: a gate.held whose hold is STILL live at the fold keeps its live wording unchanged (RED under an always-mark reversal: a fabricated supersession on a live hold; an unreadable store passes the same way)",
+      isinstance(_d15b, str) and rLv15.name in _d15b
+      and "gate_hold_stale" not in _d15b, str(_d15b)[:240])
 door._notice_turn_end(session_id=OWNER, platform="local")
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
