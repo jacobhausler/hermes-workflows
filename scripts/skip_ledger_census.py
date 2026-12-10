@@ -17,7 +17,13 @@ Two finding classes:
     depends on the predicate at run time; the graph carries no declaration.
     Complementary branch PAIRS (ship-arm / hold-arm rejoining at a sink) are
     the common shape; the PR teaches the cross-named pair in
-    examples/basics/branch-on-verdict.json.
+    examples/basics/branch-on-verdict.json. A guard whose arm cascade-dies
+    entirely but that a `rework` loop below RE-ENTERS (a reviewer whose
+    `rework.to` names the guard or a node at/above it) is AT_RISK too — on a
+    re-pass the guard re-evaluates while that reviewer's prior-round `done`
+    commit stands, so the debt materialises at runtime; those rows carry
+    `rework` (the looping reviewer ids) beside `consumers` (est-sy342.123
+    FU-A).
   * MATERIALISED — a run dir whose committed node records show the debt fired
     (the ledger's own not-ok row). Cold-reading such a run flips done -> failed.
 
@@ -95,6 +101,7 @@ def audit_static(g):
     nodes = _nodes(g)
     ids = {n["id"] for n in nodes}
     cons = _consumers_map(nodes)
+    byid = {n["id"]: n for n in nodes}
     non_core = sorted({str(n.get("type")) for n in nodes
                        if n.get("type") not in ("agent", "gate", "echo", "join")})
     rows = []
@@ -111,6 +118,22 @@ def audit_static(g):
                       if states.get(c) != "skipped")
         if surv:
             rows.append({"node": n["id"], "class": "AT_RISK", "consumers": surv})
+            continue
+        # est-sy342.123 FU-A: REWORK-REACHABLE guards. The cascade above prices
+        # only the first pass — it kills the guard's whole arm, survivors none.
+        # A reviewer below the guard whose `rework.to` loops back to the guard
+        # or above it re-enters the guard on a later pass: the guard is
+        # re-evaluated while the reviewer's PRIOR-round `done` commit stands, so
+        # the arm goes green-over-skipped at runtime and the ledger closes the
+        # run FAILED skip_unvalidated (the #927 re-review's FS/SC shape). Same
+        # AT_RISK class; the looping reviewers are the would-be green consumers.
+        d_excl = _descendants(cons, n["id"]) - {n["id"]}
+        rw = sorted(k for k in d_excl
+                    if isinstance(byid[k].get("rework"), dict)
+                    and byid[k]["rework"].get("to") not in d_excl)
+        if rw:
+            rows.append({"node": n["id"], "class": "AT_RISK", "consumers": rw,
+                         "rework": rw})
     return rows, non_core
 
 

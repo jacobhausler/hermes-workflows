@@ -356,6 +356,65 @@ check("census: run-dir leg materialises the sl-gap debt through wfcommon.skip_le
       rc == 0 and len(_gap) == 1 and _gap[0]["node"] == "go"
       and _gap[0]["consumers"] == ["pub"], str(_gap))
 
+# (d) est-sy342.123 FU-A: REWORK-REACHABLE guards. A when-guarded arm that
+# cascade-dies on the FIRST pass still owes at runtime when a reviewer below it
+# loops `rework.to` back to the guard or above: the re-pass re-evaluates the
+# guard while the reviewer's prior-round `done` commit stands, and the run
+# closes FAILED skip_unvalidated (hosted cadence run 48411547015 shard 7 on
+# 096e23e2; the #927 re-review's FS/SC shapes). The operator ruling keeps the
+# runtime law as shipped (graphs declare skip_ok) and teaches the census to
+# report these guards AT_RISK — origin/main reports TOTAL 0 for exactly these
+# graphs. Reversals pinned below: a loop landing INSIDE the arm (FS2) and no
+# loop at all (FS3) cascade-die clean and must NOT be reported.
+def _fx(name, nodes):
+    p = HOME / name
+    p.write_text(json.dumps({"nodes": nodes}))
+    return str(p)
+
+
+_FS_BASE = [
+    {"id": "A", "type": "agent", "after": [], "goal": "work", "timeout": 30},
+    {"id": "C1", "type": "agent", "after": ["A"], "goal": "review", "timeout": 30,
+     "rework": {"to": "A", "when": "out.C1.verdict == 'revise'", "max_rounds": 2,
+                "feedback_from": "C1", "note": "re-drive A"}},
+    {"id": "T", "type": "agent", "after": ["A"], "goal": "fix", "timeout": 30,
+     "when": "out.A.verdict == 'hold'", "on_skip": "prune"},
+    {"id": "C2", "type": "agent", "after": ["T"], "goal": "review", "timeout": 30,
+     "rework": {"to": "T", "when": "out.C2.verdict == 'revise'", "max_rounds": 3,
+                "feedback_from": "C2", "note": "re-drive T"}},
+    {"id": "report", "type": "echo", "after": ["C2"], "output": {"done": True}},
+]
+_f1 = _fx("census-fs.json", _FS_BASE)
+_f2 = _fx("census-sc.json", [n for n in _FS_BASE if n["id"] != "C1"])
+_f3 = _fx("census-fs-loop-inside.json", [
+    {"id": "A", "type": "agent", "after": [], "goal": "work", "timeout": 30},
+    {"id": "T", "type": "agent", "after": ["A"], "goal": "fix", "timeout": 30,
+     "when": "out.A.verdict == 'hold'", "on_skip": "prune"},
+    {"id": "M", "type": "agent", "after": ["T"], "goal": "mid", "timeout": 30},
+    {"id": "C2", "type": "agent", "after": ["M"], "goal": "review", "timeout": 30,
+     "rework": {"to": "M", "when": "out.C2.verdict == 'revise'", "max_rounds": 3,
+                "feedback_from": "C2", "note": "re-drive M only"}},
+    {"id": "report", "type": "echo", "after": ["C2"], "output": {"done": True}},
+])
+_f4 = _fx("census-fs-noloop.json", [
+    {k: (v if k != "rework" else None) for k, v in n.items() if k != "rework"}
+    for n in _FS_BASE])
+rc, rows = census_rows("--graph", _f1, _f2, _f3, _f4)
+_by = {(r["path"].rsplit("/", 1)[-1]): r for r in rows if r.get("class") == "AT_RISK"}
+check("census rework leg: FS (C1 loops to A above, C2 loops to the guard) reports T AT_RISK",
+      rc == 0 and _by.get("census-fs.json", {}).get("node") == "T"
+      and _by["census-fs.json"]["consumers"] == ["C2"]
+      and _by["census-fs.json"]["rework"] == ["C2"], str(rows))
+check("census rework leg: SC (no first-pass reviewer; C2 alone) reports T AT_RISK",
+      _by.get("census-sc.json", {}).get("node") == "T"
+      and _by["census-sc.json"]["rework"] == ["C2"], str(rows))
+check("census rework leg: a loop landing INSIDE the arm (to M, below the guard) "
+      "cascade-dies clean and is NOT reported",
+      "census-fs-loop-inside.json" not in _by, str(rows))
+check("census rework leg: the same guard with NO rework loop is NOT reported "
+      "(the prune default kept: a fully-dying arm still closes done)",
+      "census-fs-noloop.json" not in _by, str(rows))
+
 # ---------- 12. a shipped example's happy path reaches WORKFLOW_DONE (H2) ----------
 # Drives examples/release/submit-pr.workflow.json through the REAL runner on the
 # happy path (preflight ok, validate green). Topology, `when`, `on_skip`,
