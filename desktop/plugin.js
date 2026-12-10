@@ -3265,7 +3265,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // one-step raise over the canvas. The record's loading branch reuses the
   // plates, so a set outside the pane list carries its own inset.
   `.wf-fleet-skeletons { display: flex; flex-direction: column; gap: 8px; padding: 12px; }\n` +
-  `.wf-fleet-list > .wf-fleet-skeletons { padding: 0 0 8px; }\n` +
+  `.wf-fleet-list .wf-fleet-skeletons { padding: 0 0 8px; }\n` +
   `.wf-fleet-skeleton { flex: 0 0 auto; box-sizing: border-box; border-radius: var(--wf-radius-control); background: var(--wf-btn-fill); border: 1px solid var(--wf-btn-fill-border); }\n` +
   // The pending stack's second line sits in the census line's slot.
   `.wf-landing-pending { padding: 12px 0 16px; font-size: var(--wf-body-text); line-height: 1.45; color: var(--ui-text-secondary); }\n` +
@@ -3273,9 +3273,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // The answered-empty cluster: centred on the content column, upper third,
   // heading 18/600 (item 25), subline 13 secondary, roots 11 tertiary, one
   // 44px recessed action (14-empty's CTA geometry).
-  `.wf-landing-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 88px 16px 24px; }\n` +
-  `[data-wf-width="narrow"] .wf-landing-empty { padding-top: 48px; }\n` +
-  `.wf-landing-empty-title { font-size: 18px; font-weight: 600; line-height: 1.3; color: var(--ui-text-primary); }\n` +
+  `.wf-landing-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 148px 16px 24px; }\n` +
+  `[data-wf-width="narrow"] .wf-landing-empty { padding-top: 56px; }\n` +
+  `.wf-landing-empty-title { margin-bottom: 8px; font-size: 18px; font-weight: 600; line-height: 1.3; color: var(--ui-text-primary); }\n` +
   `.wf-landing-empty-sub { font-size: var(--wf-body-text); line-height: 1.45; color: var(--ui-text-secondary); }\n` +
   `.wf-landing-empty-roots { font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); overflow-wrap: anywhere; }\n` +
   `.wf-landing-cta { margin-top: 8px; box-sizing: border-box; height: var(--wf-touch); min-height: var(--wf-touch); padding: 0 16px;\n` +
