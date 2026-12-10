@@ -14867,7 +14867,11 @@ def _steer_bake(run, node, index, spawn_no):
     LATER generation may still act on; the exception is the budget cue: a cue
     stamped to a prior spawn names THAT generation's remaining turns, so it is
     DRAINED, not re-baked (drained_cues counts the drain) — a respawn prompt
-    never carries a cue the prior spawn already saw."""
+    never carries a cue the prior spawn already saw. INDEX DISCIPLINE
+    (est-orcj9.606): the addressee is ONE (node,index), so a SIBLING fan-out
+    item's cue is a foreign generation too and is drained from every other
+    item's bake — the bake filter reads the cue's own index, never just the
+    node."""
     nf = _node_file(node, index)
     d = run / "steer"
     d.mkdir(parents=True, exist_ok=True)
@@ -14889,7 +14893,12 @@ def _steer_bake(run, node, index, spawn_no):
             continue
         if msg.get("cmd") == "kill" or msg.get("node") != node["id"] or msg.get("text") is None:
             continue
-        if msg.get("budget_cue") and cue_seen:
+        if msg.get("budget_cue") and (cue_seen or msg.get("index") != index):
+            # E14 (est-orcj9.606): the cue addresses ONE (node,index). A cue
+            # stamped to a prior spawn of this lane (cue_seen) or to a SIBLING
+            # fan-out item is a foreign generation's turns-left fact — drained,
+            # never baked, or the fresh lane spawns lied-to (measured: 4 of 4
+            # later lanes told '5 turns left' against max_turns=26).
             drained += 1
             continue
         recs.append({"i": i, "text": msg["text"]})
