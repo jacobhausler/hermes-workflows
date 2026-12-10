@@ -53,6 +53,10 @@ Legs:
      #962 text say the leg DOCUMENTS the core gap and is re-measured when core
      changes — neither promises the leg reddens the moment core passes it,
      because this file fakes the gateway and no core landing can flip it;
+  K7 (est-sy342.147 FU-2) the gateway-absent face: a dial that proves no
+     endpoint answers is claimed as "not proven ended", never as a live drain
+     (the re-drive gate's F4 draws the same distinction — an open row under an
+     absent gateway may be a fossil the dead CLI left);
 """
 import json
 import os
@@ -175,8 +179,12 @@ class FakeGateway:
     SCHEMA = "wake-native-admission/v1"
     CANCEL_SCHEMA = "wake-native-cancel/v1"
 
-    def __init__(self, db, settle=True, reason="readback_idle"):
+    def __init__(self, db, settle=True, reason="readback_idle", endpoint=True):
         self.db, self.settle, self.reason = Path(db), settle, reason
+        # wake_native's absent-gateway shape: discover() found nothing, every
+        # session comes back unresolved with reason no_endpoint, and the report
+        # itself answers `endpoint: False` (K7).
+        self.endpoint = endpoint
         self.dials, self.budgets = [], []
 
     def deliver(self, sid, text, tid, home):
@@ -200,7 +208,7 @@ class FakeGateway:
                 sess.append({"session_id": e.get("session_id"), "title": e.get("title"),
                              "outcome": "unresolved", "reason": self.reason,
                              "cancelled_admissions": []})
-        return {"schema": self.CANCEL_SCHEMA, "endpoint": True, "sessions": sess}
+        return {"schema": self.CANCEL_SCHEMA, "endpoint": self.endpoint, "sessions": sess}
 
 
 def setup(home, with_db=True, extra_env=None):
@@ -446,10 +454,38 @@ def row_K6_docs_truth(home):
           norm[norm.find("xfail leg"):][:200])
 
 
+def row_K7_gateway_absent_wording(home):
+    """FU-2 (est-sy342.147): the gateway-absent face. wake_native's no-endpoint
+    shape (endpoint: False, every session unresolved with reason no_endpoint)
+    PROVES no owner process answers — the same proof the re-drive gate's F4
+    (wf.py `_owner_turn_gate`) skips on. A killed lane's open row under an
+    absent gateway may be a fossil the dead CLI left, so the record must claim
+    the end NOT PROVEN, never a live drain."""
+    home, run, db, meta = setup(home)
+    global _META
+    _META = meta
+    title, sid = "wf:k1:n1#a0", "s-wf:k1:n1#a0"
+    put_row(db, title, sid)
+    gw = FakeGateway(db, settle=False, reason="no_endpoint", endpoint=False)
+    with patch.object(wf, "_WAKE_NATIVE", gw), patch.object(wf, "_WAKE_NATIVE_TRIED", True):
+        rec = drive_kill(run, home, "n1", "KILL-NOW", "wf:k1:n1")
+    dr = rec.get("turn_draining") or {}
+    err = rec.get("error") or ""
+    check("K7 an endpoint:False dial stamps the claim gateway_absent and still names the no_endpoint reason (RED at origin/main: the face is indistinguishable from a live drain)",
+          dr.get("gateway_absent") is True and dr.get("reasons") == ["no_endpoint"]
+          and dr.get("dial") == [title], json.dumps(dr))
+    check("K7 the error text words the claim 'not proven ended' and does NOT say the turn is draining (RED at origin/main: it says still draining)",
+          "not proven ended" in err and "still draining" not in err,
+          json.dumps(err))
+    check("K7 the death keeps its terminal class either way",
+          rec.get("status") == "failed" and rec.get("error_class") == "killed",
+          json.dumps({k: rec.get(k) for k in ("status", "error_class")}))
+
+
 def main():
     for fn in (row_K1_settling_dial, row_K2_unsetting_dial, row_K3_no_authority,
                row_K5_mirror_is_not_proof, row_K4_core_worker,
-               row_K6_docs_truth):
+               row_K6_docs_truth, row_K7_gateway_absent_wording):
         home = Path(tempfile.mkdtemp(prefix="wf-sy342-139-"))
         try:
             fn(home / "seat")
