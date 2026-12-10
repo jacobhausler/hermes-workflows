@@ -611,8 +611,16 @@ time.sleep(60)
 
 
 def _slice_between(src, start_tok, end_tok, where):
-    i = src.index(start_tok)
-    j = src.index(end_tok, i)
+    # est-sy342.140 FU-B: a missing anchor is a check(...) FAIL, not a
+    # ValueError traceback. The raw `str.index` form made a later reword of
+    # any pinned sentence crash the whole file at S13 — and S9 trails S13
+    # in main()'s order, so the crash hid the remaining legs.
+    try:
+        i = src.index(start_tok)
+        j = src.index(end_tok, i)
+    except ValueError as e:
+        check(f"S13 slice of the {where}: anchors present ({e})", False)
+        return None
     assert j > i, where
     return src[i:j]
 
@@ -625,10 +633,16 @@ def row_S13_comment_law(home):
     src = (ROOT / "wf.py").read_text()
     clf = _slice_between(src, "# The DECIDER is the message",
                          "# every other error", "classifier block")
-    ladder_start = src.index("def _lane_turn_rows")
-    lad = _slice_between(src[ladder_start:],
-                         "# Only the LOCKED shapes are retryable below",
-                         "# momentary lock is NOT", "ladder block")
+    lad = None
+    try:
+        ladder_start = src.index("def _lane_turn_rows")
+    except ValueError:
+        check("S13 slice of the ladder block: anchor `def _lane_turn_rows` "
+              "present in wf.py", False)
+    else:
+        lad = _slice_between(src[ladder_start:],
+                             "# Only the LOCKED shapes are retryable below",
+                             "# momentary lock is NOT", "ladder block")
     tsrc = Path(__file__).resolve().read_text()
     s12 = _slice_between(tsrc, "def row_S12_hot_journal",
                          "JOURNAL_MAGIC = ", "S12 comment")
@@ -649,6 +663,8 @@ def row_S13_comment_law(home):
         return re.sub(r"\s+", " ", re.sub(r"#\s*", " ", region)).lower()
 
     for label, region in (("classifier", clf), ("ladder", lad), ("s12-comment", s12)):
+        if region is None:
+            continue        # the missing slice already printed its FAIL row
         low = fold(region)
         hits = [b for b in banned if b in low]
         miss = [r for r in required if r.lower() not in low]
