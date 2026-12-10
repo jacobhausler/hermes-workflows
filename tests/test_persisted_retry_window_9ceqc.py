@@ -81,6 +81,7 @@ zeroes the ledger at the generation boundary and respawns).
 
 Plain script, no pytest: exits non-zero on the first red.
 """
+import errno
 import importlib.util
 import json
 import os
@@ -1204,6 +1205,79 @@ check("U15b a re-stamp that DOES raise starts the raise from the fallback base: 
       _w15b.get("base") == 2
       and _w15b.get("park_pending") == {"spawn": 3, "base": 1},
       json.dumps(_w15b))
+
+# ---------- est-sy342.150 FU-B (#963 re-review follow-up): the boot gate is a
+# read path that writes, and BOTH writes must fail open (owner law: new
+# durable writes fail open). `_window_proven_respawns` persists the durable
+# revert of an unearned raise; the heal-save beside it in `_honor_retry_window`
+# was already unguarded on main. With the guards an ENOSPC on the revert or an
+# EROFS on the heal leaves the disk stale (the marker is inert while the entry
+# reads closed, and the next ladder save rebuilds it — 'inert until the next
+# save', FU-C's wording) while the gate still answers; without them the boot
+# dies on a disk fault during a read. The raisers replace the WRITE seams at
+# the call boundary — the real ENOSPC/EROFS sources (write_text / os.replace)
+# surface identically as OSError there.
+r16 = fresh_run("u16-revert-enospc")
+(r16 / "logs").mkdir()
+for _i16 in (0, 1):
+    (r16 / "logs" / f"a.a{_i16}.log").write_text("x")
+_SEED16 = {"a": {"deadline": time.time() - 5.0, "attempts": 1, "base": 2,
+                 "park_pending": {"spawn": 2, "base": 1}, "log": []}}
+(r16 / "retry-window.json").write_text(json.dumps(_SEED16))
+_orig_revert16 = wf._retry_window_park_revert
+def _revert_enospc(*a, **k):
+    raise OSError(errno.ENOSPC, "No space left on device")
+wf._retry_window_park_revert = _revert_enospc
+_blew16 = None
+try:
+    _gate16 = wf._honor_retry_window(unit_meta(r16), "a", None,
+                                     node={"id": "a", "retry": {"transient": 2}})
+except OSError as _e16:
+    _blew16 = _e16
+    _gate16 = "raised"
+finally:
+    wf._retry_window_park_revert = _orig_revert16
+check("U16 (FU-B) an ENOSPC on the durable revert FAILS OPEN: the boot gate "
+      "still answers (None — the reverted floor 1-1 bills zero, the cap is not "
+      "spent) instead of raising out of the read path, and the disk entry stays "
+      "exactly as seeded (raised base + marker: one pending raise, inert to "
+      "every reader and rebuilt by the next ladder save). No guard: OSError "
+      "escapes _window_proven_respawns and the boot dies",
+      _blew16 is None and _gate16 is None
+      and json.loads((r16 / "retry-window.json").read_text()) == _SEED16,
+      json.dumps({"blew": str(_blew16), "gate": _gate16,
+                  "file": json.loads((r16 / "retry-window.json").read_text())}))
+
+r16b = fresh_run("u16-heal-erofs")
+(r16b / "logs").mkdir()
+for _i16b in (0, 1, 2):
+    (r16b / "logs" / f"a.a{_i16b}.log").write_text("x")
+(r16b / "retry-window.json").write_text(json.dumps({"a": {
+    "deadline": time.time() - 5.0, "attempts": 1, "base": 0, "log": []}}))
+_orig_save16 = wf._retry_window_save
+def _save_erofs(*a, **k):
+    raise OSError(errno.EROFS, "Read-only file system")
+wf._retry_window_save = _save_erofs
+_blew16b = None
+try:
+    _gate16b = wf._honor_retry_window(unit_meta(r16b), "a", None,
+                                      node={"id": "a", "retry": {"transient": 2}})
+except OSError as _e16b:
+    _blew16b = _e16b
+    _gate16b = "raised"
+finally:
+    wf._retry_window_save = _orig_save16
+check("U16b (FU-B) an EROFS on the heal-save FAILS OPEN: the gate still answers "
+      "with the refusal the PROVEN count deserves (logs 0..2 over base 0 prove "
+      "2 spawns against cap 2 → the spent entry comes back and the caller "
+      "commits the exhausted verdict), while the disk keeps the stale 1 — a "
+      "lost heal under-counts for one boot at worst, never crashes it. No "
+      "guard: OSError escapes the gate",
+      _blew16b is None and isinstance(_gate16b, dict)
+      and _gate16b.get("attempts") == 2
+      and json.loads((r16b / "retry-window.json").read_text())["a"]["attempts"] == 1,
+      json.dumps({"blew": str(_blew16b), "gate": _gate16b,
+                  "file": json.loads((r16b / "retry-window.json").read_text())}))
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
