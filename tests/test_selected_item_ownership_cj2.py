@@ -216,7 +216,7 @@ check(im[0].get('item') == 'Amber' and im[0].get('session_display') == {'status'
       and im[0].get('session_current') == sid('dyn', 0),
       'LEG A: the sourced decision ships the identity beside the same status/chat pair')
 case('dyn/mixed-amber', mixed, 0,
-     expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, sid('dyn', 0)))
+     expect('Amber', 'done', 'review Amber', [], 'finished', None, None, sid('dyn', 0)))
 case('dyn/mixed-sibling', mixed, 1,
      # membership without a committed record stays a PLACEHOLDER live chip —
      # no guessed name, no certified card; its own recorded chat is exact
@@ -228,7 +228,7 @@ check(settled['status'] == 'done'
           == ['Amber', 'Quartz'],
       'LEG A: the aggregate rows carry the same resolved items the records own')
 case('dyn/settled-amber', settled, 0,
-     expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, sid('dyn', 0)))
+     expect('Amber', 'done', 'review Amber', [], 'finished', None, None, sid('dyn', 0)))
 
 # ------------------------------------------------------------------ LEG A2 --
 # The SAME dynamic expansion with a LIST-ROOT head: 'prep.0' indexes the
@@ -263,7 +263,7 @@ check(lim[0].get('item') == 'Amber' and lim[0].get('session_display') == {'statu
       and lim[0].get('session_current') == sid('lhead', 0),
       'LEG A2: the list-root join ships the identity beside the same status/chat pair')
 case('lhead/mixed-amber', lhead_mixed, 0,
-     expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, sid('lhead', 0)))
+     expect('Amber', 'done', 'review Amber', [], 'finished', None, None, sid('lhead', 0)))
 case('lhead/mixed-sibling', lhead_mixed, 1,
      expect('#1', 'pending', 'review ', [], 'pending', None, None, sid('lhead', 1)))
 lhead_settled = api._view(lhead, full=True)
@@ -272,7 +272,7 @@ check(lhead_settled['status'] == 'done'
           == ['Amber', 'Quartz'],
       'LEG A2: the settled aggregate rows carry the same resolved items the records own')
 case('lhead/settled-amber', lhead_settled, 0,
-     expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, sid('lhead', 0)))
+     expect('Amber', 'done', 'review Amber', [], 'finished', None, None, sid('lhead', 0)))
 
 # ------------------------------------------------------------------- LEG B --
 forb = mk_run('own-forb', [
@@ -286,7 +286,7 @@ check(fb['nodes']['review']['error_class'] == 'forbidden_model',
 check('error_class' not in record(forb, 'review.0'),
       'LEG B: the successful item record names no error class of its own')
 case('fb/amber', fb, 0,
-     expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, sid('forb', 0)))
+     expect('Amber', 'done', 'review Amber', [], 'finished', None, None, sid('forb', 0)))
 case('fb/quartz', fb, 1,
      expect('Quartz', 'failed', 'served a forbidden model', ['forbidden_model'],
             'failed', None, 'red', sid('forb', 1)))
@@ -416,7 +416,7 @@ check('item' not in aim and aim.get('session_current') == sid('absent', 0),
       'LEG A2c: an absent path names NOTHING — the row keeps its own decision and exact '
       'chat without a guessed item (honest absence, never a new default)')
 case('a2c/absent-path-unnamed', absent_view, 0,
-     expect('#0', 'done', 'review ', [], 'Finished', None, None, sid('absent', 0)))
+     expect('#0', 'done', 'review ', [], 'finished', None, None, sid('absent', 0)))
 
 # ---------------------------------------------------------------- observer --
 # Drive the checkout-local vendored observer (tests/observe_outcome_cj2.mjs —
@@ -436,7 +436,7 @@ for before, after in (
     ("const actual={painted,outcome,unavailable:text(tree).includes('Session unavailable'),calls:[...calls]}",
      """const words=new Set()
  for (const n of walk(tree)) if (n.type==='span' && typeof n.props?.children==='string' && ['forbidden_model','cancelled','timeout'].includes(n.props.children)) words.add(n.props.children)
- const badges=[...walk(tree)].filter(n=>n.type==='Badge').map(n=>n.props?.children)
+ const badges=[...walk(tree)].filter(n=>n.type==='span'&&n.props?.style?.textTransform==='lowercase'&&typeof n.props?.children==='string').map(n=>n.props.children)
  const esect=[...walk(tree)].find(n=>n.type==='div'&&Array.isArray(n.props?.children)&&n.props.children[0]?.props?.children==='error'&&n.props.children[1]?.type==='pre')
  const errorTone=esect?(esect.props.children[1].props.style.color==='var(--ui-danger, #ff9997)'?'red':'neutral'):null
  const actual={painted,outcome,title:target.title,classes:[...words].sort(),badge:badges[0]??null,refusal:text(tree).includes('lifetime_cap_spent')?'lifetime_cap_spent':null,errorTone,unavailable:text(tree).includes('Session unavailable'),calls:[...calls]}"""),

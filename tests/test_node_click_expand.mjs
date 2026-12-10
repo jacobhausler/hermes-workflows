@@ -51,12 +51,18 @@ const $selNode = { set: v => sets.push(v) }
 const fanItemsFn = new Function(`${grab('fanItems')}\n${grab('itemLabel')}\n${grab('renderGoal')}\n${constGrab('fanCounts')}; return { fanItems, fanCounts }`)()
 const realFanSummary = new Function(`${constGrab('fanCounts')}\n${constGrab('fanSummary')}; return fanSummary`)()
 const realModelTag = new Function(`${constGrab('modelTag')}; return modelTag`)()
+// RC11 round 3 (RC-16 item 5): the collapsed fan card reads its counts as a
+// SENTENCE, and the vitals line appears only on recorded activity — two new
+// module-level deps the fixed injection list has to carry.
+const realFanCardCounts = new Function(`${constGrab('fanCardCounts')}; return fanCardCounts`)()
+const realHasRecordedActivity = new Function(`${constGrab('hasRecordedActivity')}; return hasRecordedActivity`)()
 
 // Instantiate the real NodeCard with the real helpers.
 const { NodeCard: RealNodeCard } = new Function(
   'jsx', 'jsxs', 'box', 'cn', 'Dot', 'Codicon', 'Vitals', 'GateActions', 'useTick',
   'fanItems', 'fanCounts', 'fanSummary', 'modelTag', 'statusLabel', 'fmtDur',
   '$selNode', 'CARD_W', 'NODE_TONE', 'cardMotion', 'activityOf', 'HELD_GLYPH',
+  'fanCardCounts', 'hasRecordedActivity',
   // 2.1 (D10/D12): the card's admitted-motion + activity deps ride as inert
   // stubs; the selection/keyboard laws below are untouched.
   `${grab('NodeCard')}\nreturn { NodeCard }`
@@ -67,7 +73,8 @@ const { NodeCard: RealNodeCard } = new Function(
      [s, { color: s, borderColor: s, shadow: s === 'running' ? 'glow' : null, shadowHover: null,
            calm: s === 'done' || s === 'failed' || s === 'stopped',
            ui: 'muted' }])),
-   () => ({ cls: '', delay: undefined }), m => ({ idle: null, ts: undefined, m }), '◇')
+   () => ({ cls: '', delay: undefined }), m => ({ idle: null, ts: undefined, m }), '◇',
+   realFanCardCounts, realHasRecordedActivity)
 
 const def = { id: 'plain', after: [] }
 const headButton = props => {

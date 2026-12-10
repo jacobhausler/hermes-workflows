@@ -267,7 +267,7 @@ for form, (out0, out1, ref) in FORMS.items():
           and crows[0].get('session_current') == sid(form, 0, 0),
           f'{form}: CONTROL ships the valid old pair — label, status and the exact chat')
     case(f'{form}/control-amber', control, 0,
-         expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, sid(form, 0, 0)))
+         expect('Amber', 'done', 'review Amber', [], 'finished', None, None, sid(form, 0, 0)))
     case(f'{form}/control-sibling', control, 1,
          expect('#1', 'pending', 'review ', [], 'pending', None, None, sid(form, 0, 1)))
 
@@ -331,8 +331,8 @@ for form, (out0, out1, ref) in FORMS.items():
     # judge; both coherent shapes are allowed — old roster riding the
     # captured revision, or the honest placeholder beside the same exact chat.
     case(f'{form}/race-newer-label-must-not-pair-the-old-chat', raced, 0,
-         expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, sid(form, 0, 0)),
-         expect('#0', 'done', 'review ', [], 'Finished', None, None, sid(form, 0, 0)))
+         expect('Amber', 'done', 'review Amber', [], 'finished', None, None, sid(form, 0, 0)),
+         expect('#0', 'done', 'review ', [], 'finished', None, None, sid(form, 0, 0)))
     sib_allowed = [expect('#1', 'pending', 'review ', [], 'pending', None, None, sid(form, 0, 1)),
                    expect('#1', 'running', 'review ', [], 'running', None, None, sid(form, 0, 1))]
     case(f'{form}/race-sibling-stays-unnamed', raced, 1, *sib_allowed)
@@ -350,7 +350,7 @@ for form, (out0, out1, ref) in FORMS.items():
           f'{form}: under the amended revision the row binds the NEW era exact chat')
     # The stale old chat must not open: one call, the NEW session, in-place.
     case(f'{form}/rekeyed-stale-old-chat-must-not-open', rekeyed, 0,
-         expect('Quartz', 'done', 'review Quartz', [], 'Finished', None, None, sid(form, 1, 0)))
+         expect('Quartz', 'done', 'review Quartz', [], 'finished', None, None, sid(form, 1, 0)))
 
     (out / f'{form}-gen1-release-1').touch()
     assert p2.wait(timeout=30) == 0
@@ -360,7 +360,7 @@ for form, (out0, out1, ref) in FORMS.items():
               == ['Quartz', 'Amber'],
           f'{form}: the settled aggregate rows carry the amended roster the records expanded from')
     case(f'{form}/settled-exact-open', settled, 0,
-         expect('Quartz', 'done', 'review Quartz', [], 'Finished', None, None, sid(form, 1, 0)))
+         expect('Quartz', 'done', 'review Quartz', [], 'finished', None, None, sid(form, 1, 0)))
 
     # ---- INERT amendment as a POSITIVE (proof matrix item 2): resubmitting
     # the CURRENT committed graph rekeys nothing; the settled exact open and
@@ -376,7 +376,7 @@ for form, (out0, out1, ref) in FORMS.items():
     check((r / 'nodes/review.json').read_bytes() == agg_bytes and item0.read_bytes() == rec0_bytes,
           f'{form}: the inert amendment moves no record byte')
     case(f'{form}/inert-amend-positive', inert, 0,
-         expect('Quartz', 'done', 'review Quartz', [], 'Finished', None, None, sid(form, 1, 0)))
+         expect('Quartz', 'done', 'review Quartz', [], 'finished', None, None, sid(form, 1, 0)))
 
 # ---------------------------------------------------------------- observer --
 # The UNCHANGED vendored panel observer, in-memory-extended by the EXACT four
@@ -393,7 +393,7 @@ for before, after in (
     ("const actual={painted,outcome,unavailable:text(tree).includes('Session unavailable'),calls:[...calls]}",
      """const words=new Set()
  for (const n of walk(tree)) if (n.type==='span' && typeof n.props?.children==='string' && ['forbidden_model','cancelled','timeout'].includes(n.props.children)) words.add(n.props.children)
- const badges=[...walk(tree)].filter(n=>n.type==='Badge').map(n=>n.props?.children)
+ const badges=[...walk(tree)].filter(n=>n.type==='span'&&n.props?.style?.textTransform==='lowercase'&&typeof n.props?.children==='string').map(n=>n.props.children)
  const esect=[...walk(tree)].find(n=>n.type==='div'&&Array.isArray(n.props?.children)&&n.props.children[0]?.props?.children==='error'&&n.props.children[1]?.type==='pre')
  const errorTone=esect?(esect.props.children[1].props.style.color==='var(--ui-danger, var(--ui-text-tertiary))'?'red':'neutral'):null
  const actual={painted,outcome,title:target.title,classes:[...words].sort(),badge:badges[0]??null,refusal:text(tree).includes('lifetime_cap_spent')?'lifetime_cap_spent':null,errorTone,unavailable:text(tree).includes('Session unavailable'),calls:[...calls]}"""),

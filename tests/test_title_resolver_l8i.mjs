@@ -154,11 +154,19 @@ assert.ok(!bareRow.props.title.props.children[0].props.children.some(c => c && c
 // screen, at every width, in both themes (01/02/19/20/24/25). The pin is the
 // COUNT, not the shape of the row: a reason may ride the word or the tail, and
 // never both.
+// RC11 round 3: a row's painted text rides PanelListRow's NAMED slots
+// (title/meta/lead) as well as children, so the walker takes every object
+// prop; a primitive prop (a tooltip `title`, a class) is not painted text.
 const rowTexts = n => {
   if (n == null || n === false) return []
   if (typeof n === 'string' || typeof n === 'number') return [String(n)]
   if (Array.isArray(n)) return n.flatMap(rowTexts)
-  if (typeof n === 'object') return rowTexts(n.props?.children)
+  if (typeof n === 'object') {
+    const p = n.props ?? {}
+    return [p.children, ...Object.entries(p)
+      .filter(([k, v]) => k !== 'children' && typeof v === 'object').map(([, v]) => v)]
+      .flatMap(rowTexts)
+  }
   return []
 }
 for (const reason of ['blocked by failed harvest', 'child agent died mid-node (exit 137)']) {

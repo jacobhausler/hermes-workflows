@@ -328,7 +328,7 @@ for form in ('dict', 'list'):
     check(len(s0) == 1 and s0[0]['skey'] == rec0['skey'] and s0[0]['item'] == 'Amber',
           f"{form}: the capture is keyed by the record's OWN full base skey")
     case(f'{form}/writer-A-parked', vA, 0,
-         expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, old_id))
+         expect('Amber', 'done', 'review Amber', [], 'finished', None, None, old_id))
     case(f'{form}/writer-A-sibling', vA, 1,
          expect('#1', 'pending', 'review ', [], 'pending', None, None, sid(r.name, 'old', 'review', 1)))
     (out / f'{r.name}.old.item1.rel').touch()
@@ -370,7 +370,7 @@ for form in ('dict', 'list'):
           and any(k != rec0['skey'] and v == 'Quartz' for k, v in vals.items()),
           f"{form}: A' captured separately under the fresh key; ≤2 slots, the OLD key never reassigned")
     case(f'{form}/writer-Aprime-parked', vP, 0,
-         expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, old_id))
+         expect('Amber', 'done', 'review Amber', [], 'finished', None, None, old_id))
     (out / f'{r.name}.restored.item0.rel').touch()
     wait_for(lambda: item0.read_bytes() != old_item and raw_json(item0).get('status') == 'done', p2)
     rowF = row0(api._view(r, full=True))
@@ -383,12 +383,12 @@ for form in ('dict', 'list'):
         stale = db.execute('select count(*) from sessions where id=?', (old_id,)).fetchone()[0]
     check(stale == 1, f'{form}: the stale old chat remains landable history (absence legs stay separate)')
     case(f'{form}/writer-Aprime-fresh-item', api._view(r, full=True), 0,
-         expect('Quartz', 'done', 'review Quartz', [], 'Finished', None, None, new_id))
+         expect('Quartz', 'done', 'review Quartz', [], 'finished', None, None, new_id))
     # The sibling's OWN era-A row: its committed record (item 1 of era A was
     # Quartz) keeps its captured label and era-A chat under A' — no sibling
     # knowledge transfer, no borrowed new-era label.
     case(f'{form}/writer-Aprime-sibling-parked', api._view(r, full=True), 1,
-         expect('Quartz', 'done', 'review Quartz', [], 'Finished', None, None,
+         expect('Quartz', 'done', 'review Quartz', [], 'finished', None, None,
                 sid(r.name, 'old', 'review', 1)))
     (out / f'{r.name}.restored.item1.rel').touch()
     assert p2.wait(timeout=20) == 0
@@ -405,7 +405,7 @@ wait_for(lambda: (out / f'{r.name}.delA.item1.parked').exists() and item0.is_fil
 V0 = api._view(r, full=True)
 check(row0(V0).get('item') == 'Amber', 'leg D: the positive control ships its coherent pair before the recovery')
 case('samedef/v0-boot-positive', V0, 0,
-     expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, old_id))
+     expect('Amber', 'done', 'review Amber', [], 'finished', None, None, old_id))
 p.send_signal(signal.SIGKILL); assert p.wait(timeout=10) != 0
 gsha = (r / 'graph.json').read_bytes()
 d_pre = raw_json(r / 'nodes/prep.json')
@@ -417,7 +417,7 @@ check(row0(VD1).get('item') == 'Amber' and row0(VD1).get('session_current') == o
       "leg D: the re-drive replaced the PRODUCER, not the old record's captured input")
 check((r / 'graph.json').read_bytes() == gsha, 'leg D: the same-def re-drive moved no def bytes')
 case('samedef/vd1-delete-and-wait-must-not-relabel', VD1, 0,
-     expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, old_id))
+     expect('Amber', 'done', 'review Amber', [], 'finished', None, None, old_id))
 (out / f'{r.name}.delB.item0.rel').touch()
 assert p.wait(timeout=25) == 0
 prep2 = raw_json(r / 'nodes/prep.json')
@@ -426,7 +426,7 @@ check(prep2['efp'] == d_pre['efp'] and prep2['output'] == shaped('dict', R2)
       'leg D: the producer OUTPUT was replaced under byte-identical EFP and a fresh skey')
 VD2 = api._view(r, full=True)
 case('samedef/vd2-settled-own-record-owns-pair', VD2, 0,
-     expect('Quartz', 'done', 'review Quartz', [], 'Finished', None, None, sid(r.name, 'delB', 'review', 0)))
+     expect('Quartz', 'done', 'review Quartz', [], 'finished', None, None, sid(r.name, 'delB', 'review', 0)))
 
 # ==================================================== leg 3: ordinary act_redrive preserve
 r = mk_run('own-redrive', [PRODUCER, dict(REVIEW, after_partial=True,
@@ -448,7 +448,7 @@ RV1 = api._view(r, full=True)
 check(row0(RV1).get('item') == 'Amber' and row0(RV1).get('session_current') == sid(r.name, 'failA', 'review', 0),
       'leg R: the ordinary re-drive rides the preserved roster — coherent old pair, no relabel')
 case('samedef/legR-redrive-preserved-coherent', RV1, 0,
-     expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, sid(r.name, 'failA', 'review', 0)))
+     expect('Amber', 'done', 'review Amber', [], 'finished', None, None, sid(r.name, 'failA', 'review', 0)))
 (out / f'{r.name}.redriven.item1.rel').touch()
 assert p.wait(timeout=25) == 0
 check(not (out / f'{r.name}.redriven.item0.parked').exists(),
@@ -523,7 +523,7 @@ check('item' not in row0(V) and row0(V).get('session_current') == att1,
       'corrupt: no carrier, no label — the independently proven chat still binds '
       '(A2c absence law on fresh evidence: ordinal chip, blank item tooltip)')
 case('corrupt/carrier-gone-ordinal-tooltip-exact-chat', V, 0,
-     expect('#0', 'done', 'review ', [], 'Finished', None, None, att1))
+     expect('#0', 'done', 'review ', [], 'finished', None, None, att1))
 case('corrupt/sibling-keeps-own-binding', V, 1,
      # the parked sibling has no record — the fold's own last-entry law names
      # its chat; the #a1 corruptx row (started later) is the last entry.
@@ -534,13 +534,13 @@ V = api._view(r, full=True)
 check(row0(V).get('session_current') is None,
       'corrupt: the exact current row is gone — the older #a0 does NOT escalate (no legacy fallback)')
 case('corrupt/exact-row-deleted-zero-calls', V, 0,
-     expect('#0', 'done', 'review ', [], 'Finished', None, None, None))
+     expect('#0', 'done', 'review ', [], 'finished', None, None, None))
 side_path.write_bytes(good)
 with sqlite3.connect(home / 'state.db') as db:
     db.execute('insert into sessions values (' + ','.join('?' for _ in range(15)) + ')',
                (att1, f'{base_key}#a1', 'fake', 1, 1, 0, 0, 1, 1, 0, time.time() + 10, 1, 'fixture', 2, 0))
 case('corrupt/restored-one-call', api._view(r, full=True), 0,
-     expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, att1))
+     expect('Amber', 'done', 'review Amber', [], 'finished', None, None, att1))
 (out / f'{r.name}.item1.rel').touch()
 assert p.wait(timeout=20) == 0
 check('Amber' not in (r / 'events.jsonl').read_text(),
@@ -559,7 +559,7 @@ check('item' not in row0(VP)
       and row0(VP).get('session_current') == sid(r.name, 'old', 'review', 0),
       'pubfail: pre-aggregate the row reads unproved, never guessed, beside its exact chat')
 case('pubfail/preaggregate-unproved', VP, 0,
-     expect('#0', 'done', 'review ', [], 'Finished', None, None, sid(r.name, 'old', 'review', 0)))
+     expect('#0', 'done', 'review ', [], 'finished', None, None, sid(r.name, 'old', 'review', 0)))
 (out / f'{r.name}.old.item1.rel').touch()
 check(p.wait(timeout=25) == 0, 'pubfail: the runner completed despite the unwritable capture')
 os.chmod(r / 'fanout-inputs', 0o755)
@@ -613,12 +613,12 @@ for keep, tag in ((True, 'adopt-ev'), (False, 'adopt-no')):
         check(rows[0].get('item') == 'Amber',
               f'{tag}: the adopted aggregate row rode the CAPTURE, never the newly enumerated value')
         case(f'{tag}/settled-adopted-row-keeps-captured-label', api._view(r, full=True), 0,
-             expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, era_chat))
+             expect('Amber', 'done', 'review Amber', [], 'finished', None, None, era_chat))
     else:
         check('item' not in rows[0],
               f'{tag}: with no retained capture the adopted item stands UNPROVED in the aggregate')
         case(f'{tag}/settled-adopted-row-unproved', api._view(r, full=True), 0,
-             expect('#0', 'done', 'review ', [], 'Finished', None, None, era_chat))
+             expect('#0', 'done', 'review ', [], 'finished', None, None, era_chat))
     check(rows[1].get('item') == 'Amber',
           f'{tag}: the freshly spawned sibling rides ITS OWN capture (index 1 of the replaced roster)')
     check(raw_json(r / 'nodes/review.0.json')['status'] == 'adopted',
@@ -701,7 +701,7 @@ for before, after in (
     ("const actual={painted,outcome,unavailable:text(tree).includes('Session unavailable'),calls:[...calls]}",
      """const words=new Set()
  for (const n of walk(tree)) if (n.type==='span' && typeof n.props?.children==='string' && ['forbidden_model','cancelled','timeout'].includes(n.props.children)) words.add(n.props.children)
- const badges=[...walk(tree)].filter(n=>n.type==='Badge').map(n=>n.props?.children)
+ const badges=[...walk(tree)].filter(n=>n.type==='span'&&n.props?.style?.textTransform==='lowercase'&&typeof n.props?.children==='string').map(n=>n.props.children)
  const esect=[...walk(tree)].find(n=>n.type==='div'&&Array.isArray(n.props?.children)&&n.props.children[0]?.props?.children==='error'&&n.props.children[1]?.type==='pre')
  const errorTone=esect?(esect.props.children[1].props.style.color==='var(--ui-danger, var(--ui-text-tertiary))'?'red':'neutral'):null
  const actual={painted,outcome,title:target.title,classes:[...words].sort(),badge:badges[0]??null,refusal:text(tree).includes('lifetime_cap_spent')?'lifetime_cap_spent':null,errorTone,unavailable:text(tree).includes('Session unavailable'),calls:[...calls]}"""),
