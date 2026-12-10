@@ -13,10 +13,15 @@ naming the URL and ends the sweep with what it has, as main's `|| exit 0` did:
 a dead forge is not a CI failure, it is a ledger nobody sweeps — but it is not
 allowed to be invisible either. The DELETE legs stay in the workflow, which is
 where the forge token is already scoped.
+
+The list token arrives in the environment under TOKEN_ENV and has no argv
+channel at all: /proc/<pid>/cmdline is readable by every same-uid process for
+the helper's whole life (est-mwm7b.13 MERGE-2).
 """
 # ruff: allow
 import argparse
 import json
+import os
 import sys
 import urllib.request
 from datetime import datetime, timezone
@@ -24,6 +29,8 @@ from datetime import datetime, timezone
 MAX_AGE_S = 86400
 PAGE_LIMIT = 50
 MAX_PAGES = 30
+# The env name the sweep step exports the forge token under (its `FJ`).
+TOKEN_ENV = "FJ"
 
 
 def _created(row):
@@ -104,10 +111,10 @@ def main(argv=None, fetcher=None, now=None, out=None):
     ap.add_argument("--api", required=True,
                     help="the forge's package base, $SERVER/api/v1/packages/<owner>")
     ap.add_argument("--name", required=True, help="the ledger package name")
-    ap.add_argument("--token", help="the forge token for the list call (the workflow's $FJ)")
-    args = ap.parse_args(argv)
+    args = ap.parse_args(argv)  # no --token option: the token rides TOKEN_ENV
     if fetcher is None:
-        fetcher = lambda page: _fetch_page(args.api, args.name, page, args.token)  # noqa: E731
+        fetcher = lambda page: _fetch_page(args.api, args.name, page,  # noqa: E731
+                                           os.environ.get(TOKEN_ENV))
     print("\n".join(stale_versions(fetcher, args.name, now)), file=out or sys.stdout)
     return 0
 

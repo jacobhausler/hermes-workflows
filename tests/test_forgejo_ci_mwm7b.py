@@ -23,6 +23,7 @@ F1; c1134fe7 had this guard, the 3ddb3b1e rewrite dropped it).
 import contextlib
 import io
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -318,19 +319,6 @@ def page_request():
     seen = []
     wire_err = io.StringIO()
 
-    class _Resp:
-        def __init__(self, body):
-            self._body = body
-
-        def read(self):
-            return self._body
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
     def fake_open(url, data=None, timeout=None, **kw):
         seen.append(url)
         if urlparse(url.full_url).path != "/api/v1/packages/org":
@@ -365,6 +353,59 @@ def page_request():
             and "http://forge.invalid/api/v1/packages/org" in wire_err.getvalue())
 
 
+class _Resp:
+    """a urlopen response small enough to spy on: one body, no socket."""
+
+    def __init__(self, body):
+        self._body = body
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def cli_token_from_env():
+    """the CLI's token channel (est-mwm7b.13 MERGE-2): the step env named by
+    TOKEN_ENV, and no argv channel for it at all — the helper has no option that
+    takes the secret on the command line, because argv sits in
+    /proc/<pid>/cmdline, readable by every same-uid process for the helper's
+    whole life, which is the exposure the review named."""
+    import urllib.request as ur
+    seen = []
+
+    def spy(req, data=None, timeout=None, **kw):
+        seen.append(req)
+        return _Resp(b"[]")
+
+    real = ur.urlopen
+    saved = os.environ.get(ledger_sweep.TOKEN_ENV)
+    api = "http://forge.invalid/api/v1/packages/org"
+    try:
+        ur.urlopen = spy
+        os.environ[ledger_sweep.TOKEN_ENV] = "ENVTOK"
+        buf = io.StringIO()
+        rc = ledger_sweep.main(["--api", api, "--name", "hw-ci-ledgers"], now=_now, out=buf)
+        argv_refused = False
+        try:
+            ledger_sweep.main(["--api", api, "--name", "hw-ci-ledgers", "--token", "ARGVSEEN"],
+                              now=_now, out=buf)
+        except SystemExit:
+            argv_refused = True
+    finally:
+        ur.urlopen = real
+        if saved is None:
+            os.environ.pop(ledger_sweep.TOKEN_ENV, None)
+        else:
+            os.environ[ledger_sweep.TOKEN_ENV] = saved
+    return (rc == 0 and len(seen) == 1 and argv_refused
+            and all(r.get_header("Authorization") == "token ENVTOK" for r in seen))
+
+
 SWEEP_LEGS = [
     ("the sweep pages until an empty page, and reports a version once",
      lambda: (lambda sink: ledger_sweep.stale_versions(fake_store({1: _rows, 2: _page2}, sink),
@@ -380,16 +421,24 @@ SWEEP_LEGS = [
     ("the sweep's page fetch names the ListPackages URL, the page number and the forge token",
      page_request),
     ("the sweep's CLI pages the ListPackages route end to end and prints one stale version per line", cli_sweep),
+    ("the sweep's CLI reads its forge token from the step env and refuses it on argv", cli_token_from_env),
 ]
 if hasattr(ledger_sweep, "stale_versions") and hasattr(ledger_sweep, "main"):
     for _name, _leg in SWEEP_LEGS:
-        check(_name, bool(_leg()))
+        try:
+            _ok = bool(_leg())
+        except Exception as _err:  # a leg that raises has not pinned its claim
+            _ok, _name = False, f"{_name} — raised {type(_err).__name__}: {_err}"
+        check(_name, _ok)
 else:
     for _name, _leg in SWEEP_LEGS:
         check(_name, False, "ledger_sweep.py reads one page: no paged reader, no CLI entry point")
-check("gates sweeps with the forge-only helper and lets it page the list",
-      "python3 .forgejo/scripts/ledger_sweep.py --api" in ci
-      and '--token "$FJ"' in ci and "pkgs.json" not in ci)
+SWEEP = "Sweep ledgers older than a day"
+check("gates sweeps with the forge-only helper, paging the list and handing the token by env",
+      "python3 .forgejo/scripts/ledger_sweep.py --api" in run_text(one_step(ci, SWEEP))
+      and "--token" not in run_text(one_step(ci, SWEEP))
+      and re.search(r"^ {10}FJ: \$\{\{ secrets\.FJ_PACKAGES_TOKEN \}\}$", one_step(ci, SWEEP), re.M) is not None
+      and "pkgs.json" not in ci)
 
 # Every step of a job can read whatever that job holds (host mode: one uid, one
 # container, steps in sequence), so the forge workflows name only narrow

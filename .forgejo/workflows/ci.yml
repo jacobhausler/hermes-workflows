@@ -209,7 +209,11 @@ jobs:
           API="$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}"
           # The helper pages the list itself until a page comes back empty: one
           # page is the forge's page size, not the size of the store.
-          python3 .forgejo/scripts/ledger_sweep.py --api "$API" --name "$LEDGERS" --token "$FJ" \
+          # The token is this step's env (its own $FJ), never argv: argv rides
+          # the helper's own procfs cmdline, readable by every same-uid process
+          # while it runs (est-mwm7b.13 MERGE-2). Which secret is here stays an
+          # owner call (est-mwm7b.14); only the channel changed.
+          python3 .forgejo/scripts/ledger_sweep.py --api "$API" --name "$LEDGERS" \
             | while read -r v; do
                 curl -s -o /dev/null -w "drop $v: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" "$API/generic/$LEDGERS/$v"
               done
