@@ -2861,7 +2861,7 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns }) {
     ? jsx('span', { className: 'wf-gate-badge is-answered', children: '✓ Answered' }, 'gm-badge')
     : jsxs('span', { className: 'wf-gate-badge', children: [
       jsx('span', { className: 'wf-gate-badge-word', children: `${HELD_GLYPH} Held` }, 'w'),
-      dwell ? jsx('span', { className: 'wf-gate-badge-dwell', children: ` · ${dwell}` }, 'd') : null
+      dwell ? jsx('span', { className: 'wf-gate-badge-dwell', children: `· ${dwell}` }, 'd') : null
     ] }, 'gm-badge')
   return jsx('div', {
     role: 'dialog', 'aria-modal': true, 'aria-label': 'Gate answer', 'data-wf-modal': 'gate',
@@ -3275,7 +3275,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-gate-veil { display: flex; align-items: center; justify-content: center; background: var(--wf-scrim); }\n` +
   `.wf-gate-door { width: min(640px, 90vw); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 24px 25px 25px; background: var(--wf-recessed); border-radius: var(--wf-radius-card); border: 1px solid color-mix(in srgb, var(--ui-warning, var(--wf-status-held)) 75%, var(--wf-recessed)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.04); }\n` +
   `.wf-gate-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }\n` +
-  `.wf-gate-badge { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: var(--wf-radius-pill); background: color-mix(in srgb, var(--wf-accent) 4%, transparent); border: 1px solid color-mix(in srgb, var(--wf-accent) 20%, transparent); font-size: var(--wf-micro-label); font-weight: 600; white-space: nowrap; font-variant-numeric: var(--wf-numerals); }\n` +
+  `.wf-gate-badge { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: var(--wf-radius-pill); background: color-mix(in srgb, var(--wf-accent) 4%, transparent); border: 1px solid color-mix(in srgb, var(--wf-accent) 20%, transparent); font-size: var(--wf-micro-label); font-weight: 600; white-space: nowrap; font-variant-numeric: var(--wf-numerals); }\n` +
   `.wf-gate-badge-word { color: var(--wf-status-held); }\n` +
   `.wf-gate-badge-dwell { color: var(--ui-text-secondary); font-weight: 500; }\n` +
   `.wf-gate-badge.is-answered { color: var(--ui-text-primary); }\n` +
