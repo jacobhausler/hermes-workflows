@@ -116,7 +116,11 @@ function toast (msg, level = 'info', action) {
     b.type = 'button'
     b.className = 'wf-fixture-toast-action'
     b.textContent = action.label
-    b.addEventListener('click', () => action.onClick && action.onClick())
+    // RC-10 (notify-path dismissal): the real host runs the action and then
+    // DISMISSES the notification (apps/desktop components/notifications.tsx:
+    // `action?.onClick(); dismissNotification(id)`), so a clicked notice never
+    // lingers over the screen it navigated to. The stand-in does the same.
+    b.addEventListener('click', () => { if (action.onClick) action.onClick(); el.remove() })
     el.appendChild(b)
   }
   document.body.appendChild(el)

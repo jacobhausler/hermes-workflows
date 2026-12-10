@@ -1780,8 +1780,8 @@ const pillProgress = r =>
 // nonzero, and 'N notices' only when there are any (the '— notices' sentinel
 // read as a missing value at the same weight as the numeral).
 function pillFacts(run) {
-  const age = heldAge(run)
-  const word = run?.status === 'held' ? (age ? `held ${age}` : 'held') : String(statusLabel(run?.status)).toLowerCase()
+  const dwell = heldFor(run)
+  const word = run?.status === 'held' ? (dwell ? `held ${dwell}` : 'held') : String(statusLabel(run?.status)).toLowerCase()
   const bits = [pillProgress(run)]
   const f = Number.isSafeInteger(run?.nodes_failed) && run.nodes_failed > 0 ? run.nodes_failed : null
   if (f != null) bits.push(`${f} failed`)
@@ -1862,9 +1862,9 @@ export function Pill({ run, sid, open, onToggle }) {
         'aria-controls': `wf-rail-panel-${sid}-${run.id}`,
         onClick: e => { e?.stopPropagation?.(); onToggle?.() },
         children: [
-          jsx('span', { 'aria-hidden': true, style: { color: tone.color }, children: statusGlyph(st) }, 'glyph'),
+          jsx('span', { 'aria-hidden': true, style: { color: trayInk(st) }, children: statusGlyph(st) }, 'glyph'),
           jsx('span', { className: 'wf-pill-name', children: short }, 'name'),
-          jsx('span', { style: { color: tone.color }, children: `· ${word}` }, 'word'),
+          jsx('span', { style: { color: trayInk(st) }, children: `· ${word}` }, 'word'),
           jsx('span', { className: 'wf-pill-facts', children: `· ${bits.join(' · ')}` }, 'facts')
         ]
       }, 'disclose'),
@@ -2057,14 +2057,22 @@ export function RunTrayRow({ runs, count, expanded, onExpand, panelId }) {
   }, 'tray-row')
 }
 
-/** Hold age for the attention surfaces (toast, tray row, pill): the gate's
+/** Hold dwell for the attention surfaces (toast, tray row, pill): the gate's
  *  own held_at when the read model carries it, else the run's last update —
- *  a held run does not move between its hold and its answer. '' = unknown
- *  (honest absence, never a fabricated age). */
-function heldAge(run) {
+ *  a held run does not move between its hold and its answer. Reads 'just
+ *  now' / 'for 7m'; '' = unknown (honest absence, never a fabricated age). */
+function heldFor(run) {
   if (!run || run.status !== 'held') return ''
-  return ago(run.held_gate?.held_at || run.updated)
+  const a = ago(run.held_gate?.held_at || run.updated)
+  return !a ? '' : a === 'now' ? 'just now' : `for ${a}`
 }
+/** Status INK for text on the tray surfaces. NODE_TONE's colour column is
+ *  the WIRE palette, where a finished wire is deliberately a quiet hairline
+ *  and a pending one the stroke tier — right for edges, illegible as words
+ *  (a done pill label measured near-invisible on the recess). */
+const TRAY_INK = { done: 'var(--wf-status-finished)', running: 'var(--wf-status-running)',
+  held: 'var(--wf-status-held)', failed: 'var(--wf-status-failed)' }
+const trayInk = st => TRAY_INK[String(st || '').toLowerCase()] || 'var(--ui-text-tertiary)'
 
 /** Per-run tray row — r4:toasttray (RC-17, item 14 + frame 17): ONE 13px
  *  line `name · glyph status · facts` with one ghost 'Open' (44px, the only
@@ -2078,16 +2086,16 @@ function heldAge(run) {
 export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
   const r = run || {}
   const st = runStatusOf(r)
-  const tone = NODE_TONE[st] || NODE_TONE.pending
+  const ink = trayInk(st)
   const nodes = r.nodes || null
   const nodeIds = nodes ? Object.keys(nodes) : []
   const current = nodeIds.find(n => nodes[n]?.status === 'running')
     || nodeIds.find(n => nodes[n]?.status === 'held') || null
   const gate = r.status === 'held' && r.held_gate ? r.held_gate : null
-  const age = heldAge(r)
+  const dwell = heldFor(r)
   const clock = runClock(r).label
   const facts = [
-    age ? `held ${age}` : null,
+    dwell || null,
     r.nodes_done != null && r.nodes_total != null ? pillProgress(r) : null,
     current && r.status !== 'held' ? `→ ${current}` : null,
     clock ? `run ${clock}` : null
@@ -2106,8 +2114,8 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
           'aria-controls': `wf-tray-panel-${r.id}`, title: `${displayTitle(r)} — show the node chain`,
           onClick: toggle, children: displayTitle(r)
         }, 'name'),
-        jsx('span', { 'aria-hidden': true, className: 'wf-tray-glyph', style: { color: tone.color }, children: statusGlyph(st) }, 'glyph'),
-        jsx('span', { className: 'wf-tray-status', style: { color: tone.color }, children: statusLabel(r.status) }, 'chip'),
+        jsx('span', { 'aria-hidden': true, className: 'wf-tray-glyph', style: { color: ink }, children: statusGlyph(st) }, 'glyph'),
+        jsx('span', { className: 'wf-tray-status', style: { color: ink }, children: statusLabel(r.status) }, 'chip'),
         facts.length ? jsx('span', { className: 'wf-tray-facts', children: facts.join(' · ') }, 'facts') : null,
         // The template word is secondary metadata — muted, after the facts;
         // the full lane_key chip stays so a team-prefixed key reads whole
@@ -2159,7 +2167,7 @@ export function TrayChain({ runId, detail }) {
     const st = nodeState(def, states, detail.gate)
     if (i) kids.push(jsx('span', { 'aria-hidden': true, className: 'wf-tray-arrow', children: '→' }, `a-${def.id}`))
     kids.push(jsx('button', {
-      type: 'button', className: 'wf-tray-node', style: { color: (NODE_TONE[st] || NODE_TONE.pending).color },
+      type: 'button', className: 'wf-tray-node', style: { color: trayInk(st) },
       title: `${def.id} · ${statusLabel(st)} — open this node`,
       onClick: e => {
         e?.stopPropagation?.()
@@ -2639,10 +2647,16 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
  *  title never grows the box. Laws: NONMODAL (zero scrim, zero focus trap —
  *  the amber hairline is the z-separation) and SUPPRESS-NOT-ERASE (the held
  *  row and the ledger entry survive Dismiss; no auto-expire). */
+// r4:toasttray: ONE toast host per window. WorkflowsPane mounts up to three
+// times (rail pane, landing, xwide record rail); every instance tracks
+// arrivals, but only the host instance draws the toast — two stacked copies
+// left a second toast under the door after the first one was answered.
+const $toastHost = atom(null)
+
 function HeldToast({ run, more = 0, onDismiss, onAnswer }) {
   const gate = run.held_gate || {}
   const requester = gateRequester(gate, run.owner)
-  const age = heldAge(run)
+  const dwell = heldFor(run)
   const where = [displayTitle(run), gate.id].filter(Boolean).join(' / ')
   return jsxs('div', {
     role: 'status', 'data-wf-toast': 'held', className: 'wf-toast',
@@ -2657,7 +2671,7 @@ function HeldToast({ run, more = 0, onDismiss, onAnswer }) {
       jsx('div', { className: 'wf-toast-question wf-toast-strong',
         children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'tt-question'),
       jsx('div', { className: 'wf-toast-line wf-toast-meta', title: where,
-        children: age ? `held ${age} · ${where}` : where }, 'tt-age'),
+        children: dwell ? `held ${dwell} · ${where}` : where }, 'tt-age'),
       more > 0 ? jsx('div', { className: 'wf-toast-line wf-toast-meta',
         children: `+${more} more held` }, 'tt-more') : null,
       jsxs('div', { className: 'wf-toast-actions', children: [
@@ -3094,7 +3108,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-tray-open:hover, .wf-tray-node:hover { background: var(--wf-tertiary-fill); }\n` +
   `.wf-tray-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding-bottom: 4px; cursor: default; }\n` +
   `.wf-tray-question { font-weight: 600; margin-right: 4px; }\n` +
-  `.wf-tray-panel { padding: 0 0 8px; }\n` +
+  `.wf-tray-panel { margin: 0 14px; padding: 0 0 10px; }\n` +
   `.wf-tray-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }\n` +
   `.wf-tray-node { height: var(--wf-touch); padding: 0 16px; border-radius: var(--wf-radius-control); background: var(--wf-recessed);\n` +
   `  border: 1px solid color-mix(in srgb, currentColor 70%, transparent); font: inherit; font-weight: 500; cursor: pointer; }\n` +
@@ -5819,6 +5833,13 @@ export function WorkflowsPane() {
   const [dismissedToast, setDismissedToast] = useState(() => new Set())
   const seenHeld = useRef(null)
   const heldKey = r => `${r.id}:${r.held_gate?.id || ''}`
+  const toastTok = useRef(null)
+  if (toastTok.current == null) toastTok.current = {}
+  const toastHost = useValue($toastHost)
+  const toastHostRef = useRef(null)
+  toastHostRef.current = toastHost
+  useEffect(() => { if (toastHost == null) $toastHost.set(toastTok.current) }, [toastHost])
+  useEffect(() => () => { if (toastHostRef.current === toastTok.current) $toastHost.set(null) }, [])
   useEffect(() => {
     const keys = new Set(runs.filter(r => r && r.status === 'held').map(heldKey))
     const prev = seenHeld.current
@@ -6096,7 +6117,7 @@ export function WorkflowsPane() {
       // positioning, out of the pane's flex flow by construction.
       // r4:toasttray: one attention surface at a time — while the door is up
       // the queue waits (frame 07: zero toast px over the decision surface).
-      toastRun && !modalRun ? jsx(HeldToast, {
+      toastRun && !modalRun && toastHost === toastTok.current ? jsx(HeldToast, {
         run: toastRun, more: liveQueue.length - 1,
         onDismiss: () => { setDismissedToast(s => new Set(s).add(toastKey)); dropToast(toastKey) },
         onAnswer: () => { dropToast(toastKey); openAskDoor(toastRun) }
