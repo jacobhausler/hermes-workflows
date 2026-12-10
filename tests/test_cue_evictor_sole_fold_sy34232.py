@@ -216,6 +216,26 @@ def scan(root):
     return decls, in_fold, outside, fold_body(root)
 
 
+def _git_census_is_authoritative(listing, prefix):
+    """The git answer's authority over THIS tree: the listing's stdout bytes when
+    git speaks FOR the tree, None when it does not. est-sy342.162 F2: the two
+    ways git can answer rc 0 while describing nothing — the tree extracted
+    UNTRACKED inside another git repo (ls-files returns an empty list, so the
+    census reads 'production .py files scanned: 0' and the namer legs redden
+    while the rglob walk would pass), and any placement of this tree in a git
+    SUBDIRECTORY (show-prefix names the ancestor walk). A real checkout of this
+    repo tracks wf.py at its own top level, so requiring the listing to hold
+    wf.py with an empty show-prefix accepts exactly the trees the census was
+    written for."""
+    if listing is None or prefix is None:
+        return None
+    if listing.returncode != 0 or prefix.returncode != 0:
+        return None
+    if prefix.stdout.strip():
+        return None
+    return listing.stdout if b"wf.py" in listing.stdout.split(b"\0") else None
+
+
 def production_sources():
     """Every shipped .py outside tests/ — the modules the guard must read. The
     #949 review's item 1: the scan used to be wf.py alone, so an evictor added
@@ -224,18 +244,24 @@ def production_sources():
     which a STRAY untracked copy of wf.py (an unpacked tree, a scratch `build/`)
     fed with a file that never ships — the namer leg reddened locally and CI
     stayed green. The tracked manifest is the shipped surface, so `git
-    ls-files` is the census when git answers; the rglob walk stays as the
-    fallback for archive trees (no `.git`, e.g. the shelf file's
-    archive-copy re-derivation trick), where the tree itself is the whole
-    truth and no stray is expected."""
+    ls-files` is the census when git answers FOR THIS TREE (est-sy342.162 F2:
+    an rc-0 answer that omits wf.py, or that needed an ancestor walk to reach
+    the directory, is the outer repo speaking — or saying nothing — not this
+    tree); the rglob walk stays as the fallback wherever git does not answer
+    for the tree (no `.git`, e.g. the shelf file's archive-copy re-derivation
+    trick, or an untracked copy inside another repo), where the tree itself is
+    the whole truth and no stray is expected."""
     try:
         listing = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"],
                                  capture_output=True, timeout=10)
+        prefix = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--show-prefix"],
+                                capture_output=True, timeout=10)
     except OSError:
-        listing = None
-    if listing is not None and listing.returncode == 0:
+        listing = prefix = None
+    _manifest = _git_census_is_authoritative(listing, prefix)
+    if _manifest is not None:
         out = []
-        for raw in listing.stdout.split(b"\0"):
+        for raw in _manifest.split(b"\0"):
             rel = raw.decode("utf-8", "replace")
             if not rel.endswith(".py"):
                 continue
@@ -303,6 +329,41 @@ check("…and no such second module evicts today: the evictor WALK (not the "
       "substring namer) runs over every production module and finds nothing "
       "outside the fold", not _ev_out,
       f"out-of-fold evictors: {_ev_out} — " + CURE)
+
+# ---- est-sy342.162 F2: the census authority rule, pinned on fake git answers ----
+# The untracked-copy face cannot be forced without a second tree, so the DECISION
+# is the fixture: the rc-0 answers that faked 'production .py files scanned: 0'
+# on a tree the rglob walk passes (the #975 review-s exact-head report: 16 checks,
+# 2 failures, CI green throughout) must route to the rglob fallback (None), and
+# the answer a real checkout gives must stay authoritative (its bytes) — the
+# census cannot silently flip which source it trusts.
+class _Proc:
+    def __init__(self, rc, out=b""):
+        self.returncode, self.stdout = rc, out
+
+
+check("census authority: a top-level tracked listing holding wf.py describes the tree "
+      "(est-sy342.162 F2)",
+      _git_census_is_authoritative(_Proc(0, b"wf.py\0wfcommon.py\0"), _Proc(0, b""))
+      == b"wf.py\0wfcommon.py\0",
+      "a real checkout must keep the git census (est-sy342.140 FU-4)")
+check("census authority: …an rc-0 EMPTY listing — the untracked copy inside another "
+      "repo — does not (est-sy342.162 F2)",
+      _git_census_is_authoritative(_Proc(0, b""), _Proc(0, b"inner/")) is None,
+      "this empty outer-repo answer is what faked 'scanned: 0' and reddened the namer "
+      "legs on a tree the rglob walk passes")
+check("census authority: …a listing missing the top-level anchor wf.py does not, even "
+      "at an empty show-prefix (est-sy342.162 F2)",
+      _git_census_is_authoritative(_Proc(0, b"notes.py\0"), _Proc(0, b"")) is None,
+      "no wf.py means the listing is not this repo's manifest")
+check("census authority: …a non-empty show-prefix does not, even when the listing "
+      "holds wf.py (est-sy342.162 F2)",
+      _git_census_is_authoritative(_Proc(0, b"wf.py\0"), _Proc(0, b"sub/")) is None,
+      "the tree sits in a git subdirectory: ls-files answers under the outer repo")
+check("census authority: …a failed or absent git answer does not (est-sy342.162 F2)",
+      _git_census_is_authoritative(_Proc(128, b""), _Proc(0, b"")) is None
+      and _git_census_is_authoritative(None, None) is None,
+      "the no-git archive-tree fallback to rglob must keep working")
 
 # ---- the detector's own teeth: fixtures the OLD detector walked past ----
 _FOLD_OK = '''
