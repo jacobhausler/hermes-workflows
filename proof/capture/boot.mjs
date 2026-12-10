@@ -149,6 +149,12 @@ function tree () {
   if (state === 'directive' || state === 'inchat-expanded' || state === 'fanstrip') {
     return jsx('div', {
       className: 'fx-transcript',
+      // Frame 10 (round 4): the target measures the strip in a 1132px content
+      // column; the fixture's 720px transcript is a fixture constant, not a
+      // host value. fanstrip gives the card that column (1132 + 22 card chrome
+      // + 48 transcript pad, border-box); ?tw=<px> overrides it, so the same
+      // state also proves the grid law at a narrow transcript (tw=720).
+      style: state === 'fanstrip' ? { maxWidth: `${Number(q.get('tw')) || 1202}px` } : undefined,
       children: regs.directive.data.name === 'workflow'
         ? regs.directive.data.render({ attrs: { id: runId } })
         : null
@@ -306,6 +312,13 @@ switch (state) {
   case 'fanstrip': STEPS.push(expandCard, () => (nodePill(nodeSel) || nodeEl(nodeSel))?.click(), () => {
     const b = app.querySelector('button[aria-label="Expand fan-out items"]')
     if (b) b.click()
+  }, () => {
+    // CG-8: one arm picked (?item=<index>, default the cancelled arm 18 — the
+    // target's picked card), so the neutral ring + lift and the ItemDetail
+    // swap are photographed, not argued from CSS.
+    const idx = q.has('item') ? Number(q.get('item')) : 18
+    const cell = app.querySelectorAll('.wf-fan-grid [role="option"]')[idx]
+    if (cell) cell.click()
   }); break
   case 'error-retry': STEPS.push(clickRetryChip); break
 }

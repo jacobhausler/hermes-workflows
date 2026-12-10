@@ -25,6 +25,33 @@ const fan24Items = []
   }
 }
 
+// CG-8 (frame 10, round 4): the 5-tone fan. The monochrome 24/24-done cohort
+// above cannot prove the arm tone table, the cancelled-never-red law or the
+// picked-arm panel. demo-fan24-live is the same review MID-FLIGHT, journaled
+// the way the runner journals a live fan: item.started for every dispatched
+// arm, then item.finished with the raw status for the settled ones (a
+// cancelled arm is status failed + error_class cancelled — the engine's stop
+// shape, which fanItems reads as its own neutral word), no aggregate yet.
+// Row-major mix of the target: 10 done, 2 failed, 6 running, 1 cancelled,
+// 5 pending. Detail-only (no census row): no fleet frame changes.
+const FAN_LIVE_MIX = [...Array(10).fill('done'), 'failed', 'failed', ...Array(6).fill('running'),
+  'cancelled', ...Array(5).fill('pending')]
+const fanLiveEvents = [{ ts: '2026-12-05T19:20:00+00:00', event: 'run.started' }]
+for (let i = 0; i < FAN_LIVE_MIX.length; i++) {
+  const tone = FAN_LIVE_MIX[i]
+  if (tone === 'pending') continue
+  fanLiveEvents.push({ ts: '2026-12-05T19:21:00+00:00', event: 'item.started', node: 'fan', index: i })
+  if (tone === 'running') continue
+  fanLiveEvents.push({ ts: '2026-12-05T19:40:00+00:00', event: 'item.finished', node: 'fan', index: i,
+    status: tone === 'cancelled' ? 'failed' : tone,
+    error_class: tone === 'failed' ? 'timeout' : tone === 'cancelled' ? 'cancelled' : null,
+    error: tone === 'failed' ? 'child exceeded its 900 s wall' : tone === 'cancelled' ? 'cancelled: stopped by the operator' : null,
+    ms: 41000 + i * 1300, attempts: 1 })
+}
+const fanLiveItems = Array.from({ length: FAN_LIVE_MIX.length }, (_, i) => ({ name: `Evidence ${i + 1}`,
+  lane: ['alpha','bravo','cinder','delta','echo','foxtrot','golf','hotel','india','juliet','kilo','lima',
+    'mike','november','oscar','papa','quebec','romeo','sierra','tango','uniform','victor','whiskey','x-ray'][i] }))
+
 export const LIST_EXTRA = {
   runs: [
     {
@@ -154,6 +181,27 @@ const node = (id, status, after) => ({ type: 'agent', status, after: after || un
   disposition: status === 'done' ? 'SUCCEEDED' : undefined })
 
 export const DETAILS_EXTRA = {
+  'demo-fan24-live': {
+    id: 'demo-fan24-live', name: 'demo-fan24-live', status: 'running', terminal: false, runner_live: true,
+    started: T - 2400, owner: { session_id: 'chat:demo-fan24-owner' }, nodes_done: 1, nodes_skipped: 0,
+    nodes_total: 3, updated: T - 3, description: 'Evidence fan-out — 24 lanes in flight',
+    owner_profile: 'gault',
+    graph: { name: 'demo-fan24', description: 'Evidence fan-out — 24 lanes in flight',
+      nodes: [
+        { id: 'brief', type: 'agent', goal: 'Brief the board TELEMETRY-EMIT' },
+        { id: 'fan', type: 'agent', after: ['brief'], goal: 'Gather evidence per lane',
+          fanout: { items: fanLiveItems, goal: 'Gather evidence for lane {lane}' } },
+        { id: 'close', type: 'agent', after: ['fan'], goal: 'Close the review TELEMETRY-EMIT' }
+      ] },
+    nodes: {
+      brief: node('brief', 'done'),
+      fan: { type: 'agent', status: 'running', after: ['brief'], fanout: true, output: null },
+      close: node('close', 'pending', ['fan'])
+    },
+    events: fanLiveEvents,
+    gate: null,
+    metrics: { tokens_in: 8100000, tokens_out: 410000, api_calls: 121, tool_calls: 64, cost: 2.18, last_activity: T - 3 }
+  },
   'demo-fan24': {
     id: 'demo-fan24', name: 'demo-fan24', status: 'done', terminal: true, runner_live: false,
     started: null, owner: { session_id: 'chat:demo-fan24-owner' }, nodes_done: 3, nodes_skipped: 0,
