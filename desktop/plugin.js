@@ -3191,16 +3191,13 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }\n` +
   `.wf-fleet-mode-pair { flex: 0 0 auto; font-size: var(--wf-micro-label); font-weight: 500;\n` +
   `  letter-spacing: var(--wf-micro-track); text-transform: uppercase; color: var(--ui-text-secondary); white-space: nowrap; }\n` +
-  // RC-27 (S15) + r4:tone: ONE scrollbar for every plugin scroller — the 6px
-  // #87888a thumb on the #2a2d30 track (light #b4bac4 on #eef1f7). Only the
-  // -webkit- form: Chromium >= 121 IGNORES these pseudo-elements on any element
-  // that sets scrollbar-color/scrollbar-width, which is why the old pair on
-  // .wf-fleet-list painted the UA bar (and only the rail's list ever scrolled).
-  `.wf-rc11-root ::-webkit-scrollbar { width: 6px; height: 6px; }\n` +
-  `.wf-rc11-root ::-webkit-scrollbar-track { background: #2a2d30; }\n` +
-  `.wf-rc11-root ::-webkit-scrollbar-thumb { background: #87888a; border-radius: 3px; }\n` +
-  `[data-theme="light"] .wf-rc11-root ::-webkit-scrollbar-track { background: #eef1f7; }\n` +
-  `[data-theme="light"] .wf-rc11-root ::-webkit-scrollbar-thumb { background: #b4bac4; }\n` +
+  // RC-27 (S15) + r4:tone: ONE scrollbar for every plugin scroller — the thin
+  // #87888a thumb on the #2a2d30 track (light #b4bac4 on #eef1f7), in the
+  // STANDARD properties. Chromium >= 121 ignores ::-webkit-scrollbar wherever
+  // scrollbar-color/width is set, and a host that sets them on `*` (the capture
+  // shell does) left the old .wf-fleet-list rules dead: the UA bar painted.
+  `.wf-rc11-root, .wf-rc11-root * { scrollbar-width: thin; scrollbar-color: #87888a #2a2d30; }\n` +
+  `[data-theme="light"] .wf-rc11-root, [data-theme="light"] .wf-rc11-root *, .wf-rc11-root[data-theme="light"] * { scrollbar-color: #b4bac4 #eef1f7; }\n` +
   `.wf-fleet-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 4px 0; min-width: 0; }\n` +
   // A chip never shrinks or wraps internally: at the tablet tier it is the ROW
   // that scrolls (item 2), not the census label that breaks in half.
@@ -3296,10 +3293,16 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // 'Isolated rev…' mid-word on one (02 delta 3); a long verdict word ellipsizes
   // instead of hard-clipping at the divider (24 D3).
   `[data-wf-width="narrow"] .wf-fleet-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: break-word; line-height: 1.3; }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n` +
+  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-fact > .wf-fleet-run { flex: 1 1 0; }\n` +
+  // Compact: the open square is hidden, so its 44px track goes with it — the
+  // trailing › sits flush at the content edge instead of 58px inside it.
+  `[data-wf-width="compact"] .wf-fleet-grid { grid-template-columns: auto; column-gap: 0; }\n` +
   // The field's placeholder speaks the tertiary ink, not the UA #757575 (02 delta 10).
   `.wf-fleet-search::placeholder { color: var(--ui-text-tertiary); opacity: 1; }\n` +
+  // Row titles read the registered primary ink (#e6edf5 / light #1f2328), not
+  // whatever the host body inherits (25 D3 measured the host #e8eaed).
+  `.wf-fleet-title { color: var(--ui-text-primary); }\n` +
   `.wf-node-strip-row { display: flex; align-items: center; gap: 8px; min-width: 0; }` +
   `.wf-node-goal { font-size: var(--wf-body-text); color: var(--ui-text-secondary); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }` +
   // ---- item 6 (RC-14's remainder): ONE 44px record header row ---------------
@@ -5936,7 +5939,9 @@ export function WorkflowsPane() {
         height: 'var(--wf-touch)', padding: '0 12px', borderRadius: 'var(--wf-radius-control)',
         fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums', fontWeight: 600,
         border: `1px solid ${active ? 'var(--wf-selected-border)' : 'var(--wf-chip-border)'}`,
-        background: active ? 'var(--wf-selected)' : 'transparent',
+        // r4:tone (02 delta 7): an idle chip sits on the canvas plate — invisible
+        // on the dark ground, the deck's #f6f8fa chip on the light page.
+        background: active ? 'var(--wf-selected)' : 'var(--wf-canvas)',
         // ROUND-2 clause 3: on the #1a2031 selected plate the secondary ink
         // measured 4.43:1 — a hair under the 4.5 floor, on the ONE chip that
         // says what the operator is looking at. The active label takes the

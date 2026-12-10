@@ -104,10 +104,15 @@ const srv = http.createServer((req, res) => {
 await new Promise(r => srv.listen(0, '127.0.0.1', r))
 const port = srv.address().port
 
+// r4:tone (measured collision): with a fixed 9333 two lanes shooting at once
+// share ONE Chrome — the second instance cannot bind, its driver drives the
+// first one's tab, and both lanes photograph each other's pixels. CDP_PORT
+// gives each lane its own browser; 9333 stays the default.
+const CDP_PORT = process.env.CDP_PORT || '9333'
 const chrome = spawn(CH, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-  '--force-device-scale-factor=1', '--remote-debugging-port=9333', '--window-size=1440,1000', 'about:blank'])
+  '--force-device-scale-factor=1', `--remote-debugging-port=${CDP_PORT}`, '--window-size=1440,1000', 'about:blank'])
 await new Promise(r => setTimeout(r, 1500))
-const targets = await (await fetch('http://127.0.0.1:9333/json')).json()
+const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json()
 const page = targets.find(t => t.type === 'page')
 const ws = new WebSocket(page.webSocketDebuggerUrl)
 await new Promise(r => { ws.onopen = r })
