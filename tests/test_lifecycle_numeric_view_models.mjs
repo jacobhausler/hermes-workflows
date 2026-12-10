@@ -197,10 +197,14 @@ const resolver = [
   assert.ok(line.includes('4/4 ended nodes'), `known census stays exact: ${line}`)
   assert.ok(line.includes('run 120s'), `the pill clock is labelled run (WF-06): ${line}`)
   const cancelled = pillModel({ id: 'w', status: 'cancelled' }).collapsedLine
-  assert.ok(cancelled.includes('cancelled'), `cancelled keeps its own neutral word: ${cancelled}`)
+  // REVISIONS item 19 (RC-06): a terminal run's word is the CLASS of its
+  // ending, sentence-cased like every line-initial status label.
+  assert.ok(cancelled.includes('Cancelled'), `cancelled keeps its own neutral word: ${cancelled}`)
   assert.ok(!/Finished|failed/i.test(cancelled), 'cancelled is never Finished and never failed')
   const gone = pillModel({ id: 'w', status: 'running', started: '2026-01-01T00:00:00Z' }, true).collapsedLine
-  assert.ok(gone.startsWith('w · Disconnected · last known Running'), `cached-directive reads Disconnected, keeps last-known word: ${gone}`)
+  // Item 19: the transport failure reads as the stale CLASS with the
+  // last-known word kept — a bare 'stale:' conflated it with the verdict.
+  assert.ok(gone.startsWith('w · Runner stale · last known Running'), `cached-directive names the disconnect, keeps last-known word: ${gone}`)
   assert.ok(!/fresh|quiet, alive/.test(gone), 'a disconnected record never infers present liveness')
   const empty = pillModel({}).collapsedLine
   assert.ok(empty.includes('—'), `an absent status is the em-dash: ${empty}`)

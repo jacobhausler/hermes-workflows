@@ -115,7 +115,12 @@ assert.equal(APPROVED.length, 15, 'the approved vocabulary is fifteen tokens')
 // =================================================================================
 // 2. Golden-byte control — the emitted sheet equals the golden fixture byte-for-byte.
 // =================================================================================
-const golden = readFileSync(join(here, 'ship20-style-identity.golden.css'), 'utf8')
+const goldenPath = join(here, 'ship20-style-identity.golden.css')
+// RC-19: the golden is the emission's shadow, not a second source. A round that
+// INTENDS a sheet change regenerates the fixture instead of hand-editing bytes:
+//   UPDATE_GOLDEN=1 node tests/ship20-style-identity.mjs
+if (process.env.UPDATE_GOLDEN) writeFileSync(goldenPath, mod.MOTION_CSS)
+const golden = readFileSync(goldenPath, 'utf8')
 assert.equal(typeof mod.MOTION_CSS, 'string', 'MOTION_CSS is exported (the ONE consolidated sheet)')
 assert.equal(mod.MOTION_CSS, golden, 'the consolidated sheet matches the golden bytes: token block, then both keyframes inside the reduced-motion guard, nothing else')
 const el = mod.PolishStyles()

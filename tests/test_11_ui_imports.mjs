@@ -181,7 +181,7 @@ function makeNodePanel(srcCode) {
 
 // ---- the F2 badge lines, exactly as they appear in NodeCard / NodePanel -------
 const CARD_BADGE = "def.profile ? jsx('span', { title: `as @${def.profile}`, children: `as @${def.profile}` }) : null,"
-const PANEL_BADGE = "def.profile ? jsx('span', { title: `as @${def.profile}`, className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: `as @${def.profile}` }) : null,"
+const PANEL_BADGE = "def.profile ? jsx('span', { title: `as @${def.profile}`, className: 'wf-micro text-(--ui-text-tertiary)', children: `as @${def.profile}` }) : null,"
 assert.ok(src.includes(CARD_BADGE), 'NodeCard carries the as-@-profile badge (F2)')
 assert.ok(src.includes(PANEL_BADGE), 'NodePanel carries the as-@-profile badge (F2)')
 

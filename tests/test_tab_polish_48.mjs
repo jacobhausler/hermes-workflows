@@ -479,7 +479,10 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.ok(css.includes('wf-attention') && css.includes('wf-pulse'),
     'the hoisted keyframes are the same animation names the admitted classes invoke (one vocabulary)')
   assert.ok(/@keyframes\s+[A-Za-z0-9_-]+\s*\{[^}]*border-color/.test(css), 'the gate nag keyframe animates border-color')
-  assert.ok(!/position:\s*fixed/.test(css) && !/html\s*\{|body\s*\{/.test(css),
+  // The guard is about ELEMENT selectors. Round 2's type tiers ship as
+  // classes (.wf-body is the 13px tier), so the pattern anchors: a bare
+  // 'html {'/'}body {' is banned, '.wf-body {' is plugin-owned.
+  assert.ok(!/position:\s*fixed/.test(css) && !/(^|[}\s])(html|body)\s*\{/.test(css),
     'the injector styles only plugin-owned classes (no global page styles)')
 }
 
@@ -535,9 +538,15 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   // bracket-digit Tailwind: ONLY the #48-approved pre-existing allow-list
   // 2.1 (D18): max-w-[8rem] dies with the truncated fact column; the 13px
   // fact baseline rides an inline style, not a novel bracket class.
-  const ALLOWED_BRACKET = ['text-[0.6875rem]']
+  // RC-20 (REVISIONS item 24) deleted the last arbitrary-value size class:
+  // every tier rides a sheet class now, so the allow-list is empty.
+  const ALLOWED_BRACKET = []
   const seen = new Set()
-  for (const m of src.matchAll(/className: '([^']*)'|className: cn\(([^)]*)\)/g)) {
+  // Class lists reach the DOM three ways in this file: a className literal, a
+  // cn(...) call, and box('...') — the file's own helper, whose first argument is
+  // the whole class list. Scanning only the first two let an arbitrary value
+  // through (text-[0.8125rem] at the receipt pill), so both guards name all three.
+  for (const m of src.matchAll(/className: '([^']*)'|className: cn\(([^)]*)\)|box\('([^']*)'/g)) {
     const body = (m[1] || m[2] || '')
     for (const c of body.split(/[\s'",+]+/)) if (/\[[0-9]/.test(c)) seen.add(c)
   }
@@ -548,7 +557,11 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   // className — all live animation rides the hoisted, admitted sheet. Comment
   // mentions of the old class name are history, not shipped bytes.
   const anim = new Set()
-  for (const m of src.matchAll(/className: '([^']*)'|className: cn\(([^)]*)\)/g)) {
+  // Class lists reach the DOM three ways in this file: a className literal, a
+  // cn(...) call, and box('...') — the file's own helper, whose first argument is
+  // the whole class list. Scanning only the first two let an arbitrary value
+  // through (text-[0.8125rem] at the receipt pill), so both guards name all three.
+  for (const m of src.matchAll(/className: '([^']*)'|className: cn\(([^)]*)\)|box\('([^']*)'/g)) {
     const body = (m[1] || m[2] || '')
     for (const c of body.split(/[\s'",+]+/)) if (/^animate-/.test(c)) anim.add(c)
   }
