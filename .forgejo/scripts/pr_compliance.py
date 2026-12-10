@@ -31,10 +31,19 @@ reason. A dead forge must read as a red check, never as a skipped one.
 
 The patterns are applied per line because grep -E matches line by line; inside
 one line `\\s` is exactly `[[:space:]]`. The changed-file status set mirrors
-`git diff --diff-filter=AM`: `added` and `changed` are the two spellings this
-forge answers (read from live PRs, Forgejo 17.0.0+gitea-1.22.0); `modified` is
-accepted too because the API docs spell it that way. `deleted` and `renamed`
-are not in the AM set, so a deleted or moved PNG does not satisfy C1.
+`git diff --diff-filter=AM` as this forge (17.0.0+gitea-1.22.0) spells it.
+`added` marks a new file. A modified TEXT file is spelled `changed` with
+non-zero counts (live forge PR #2: `.forgejo/workflows/ci.yml changed 9/4`). A
+modified BINARY file is spelled `unchanged`: a binary patch carries 0 additions
+and 0 deletions, and ToChangedFile answers `unchanged` for a touched file that
+is none of deleted/created/copied/renamed when the counts are 0/0 (tag v17.0.0,
+services/convert/convert.go L517-531). On this route `unchanged` can only mean
+a modification: the API lists only files the PR touches, so an untouched file
+never appears, and what remains is a binary content change or a mode-only
+change — git counts both as `M`. `changed` and `modified` stay accepted — the
+first is this forge's text spelling, the second the API docs' spelling.
+`deleted` and `renamed` are not in the AM set, so a deleted or moved PNG does
+not satisfy C1.
 
 Auth shape is ci_plan.py's: try `token`, then Basic, then Bearer, and remember
 the one that works — which shape this build's job token accepts is a server
@@ -73,7 +82,9 @@ ERR_C1 = ("::error::needs a docs/pr-diagrams/*.png ADDED IN THIS PR'S DIFF "
           "(tree-inherited PNGs do not count — est-2d1c9) OR 'pr-diagram: exempt — "
           "<what>. <why>.' in the body (haus-docs rules/pr-diagram-standard.md C1/C2)")
 
-ADDED_OR_MODIFIED = {"added", "modified", "changed"}
+# `unchanged` is in the AM set because on this forge's PR-files route it IS a
+# modification: the binary spelling (see the docstring; verdict 8 H1).
+ADDED_OR_MODIFIED = {"added", "modified", "changed", "unchanged"}
 _SCHEMES = ("token", "basic", "bearer")
 _STATE = {"scheme": "token"}
 

@@ -7,7 +7,9 @@ network beyond 127.0.0.1, and everything driven in-process except the one CLI
 leg. The fake serves the ONE route the gate reads — GET
 /api/v1/repos/{o}/{r}/pulls/{n}/files, paged with page/limit (the shape read off
 the live server: page 1 and page 2 answer disjoint slices, and a modified file
-is spelled `changed`) — plus a contents route for the inherited-PNG leg, and it
+is spelled `changed` for text and `unchanged` at 0/0 for a binary (gitdiff
+never counts lines into a binary patch) — plus a contents route for the
+inherited-PNG leg, and it
 404s everything else, so a gate that poked an invented route fails closed here
 instead of passing.
 
@@ -19,8 +21,9 @@ instead of passing.
   7     a PNG that exists in the tree but is NOT in this PR's diff is C1-red —
         the fake answers its contents route with 200, so a tree-read gate would
         go green here and does not.
-  8-11  the AM set, read the way `git diff --diff-filter=AM` reads it: `changed`
-        and `added` count; `deleted`, `renamed` and a PNG outside
+  8-11  the AM set, read the way `git diff --diff-filter=AM` reads it: `added`
+        and a modified PNG count (on this forge a binary modification is
+        spelled `unchanged` at 0/0); `deleted`, `renamed` and a PNG outside
         docs/pr-diagrams/ do not.
   12    paging: a full 50-row page 1 keeps the walk going, the PNG on page 2
         decides, and the exact page/limit queries are pinned.
@@ -106,7 +109,10 @@ EXEMPT = ("pr-diagram: exempt — the gate moves to the forge. GitHub Actions is
 PROBLEM = "## Problem\n\nThe gate no longer runs.\n"
 PNG = "docs/pr-diagrams/pr-compliance.png"
 ROW_PNG_ADDED = {"filename": PNG, "status": "added"}
-ROW_CHANGED_PNG = {"filename": PNG, "status": "changed"}
+# A modified PNG on this forge: the binary patch carries 0/0, so ToChangedFile
+# answers `unchanged`, not `changed` (verdict 8 H1). Live binary rows are 0/0
+# too — forge PR #2: `examples/diagrams/operator-atom.png added 0/0`.
+ROW_UNCHANGED_PNG = {"filename": PNG, "status": "unchanged", "additions": 0, "deletions": 0}
 ROW_DELETED_PNG = {"filename": PNG, "status": "deleted"}
 ROW_RENAMED_PNG = {"filename": PNG, "status": "renamed"}
 ROW_OUTSIDE = {"filename": "docs/architecture/other.png", "status": "added"}
@@ -283,12 +289,16 @@ check("7b that inherited PNG really is readable in the tree (the leg above would
 for label, row, want_code, rule in (
         ("8 a deleted PNG does not satisfy C1", ROW_DELETED_PNG, 1, "C1"),
         ("9 a renamed PNG does not satisfy C1", ROW_RENAMED_PNG, 1, "C1"),
-        ("10 the `changed` spelling this forge answers for a modified file does", ROW_CHANGED_PNG, 0, "C1/C8"),
+        ("10 the 0/0 `unchanged` spelling this forge answers for a modified PNG does", ROW_UNCHANGED_PNG, 0, "C1/C8"),
         ("11 a PNG outside docs/pr-diagrams/ does not satisfy C1", ROW_OUTSIDE, 1, "C1"),
         ("11b a non-PNG inside docs/pr-diagrams/ does not satisfy C1",
          {"filename": "docs/pr-diagrams/notes.md", "status": "added"}, 1, "C1")):
     code, lines, _, _ = run(PROBLEM, [row])
     check(label, code == want_code and any(f"deciding rule {rule}" in l for l in lines), lines)
+code, lines, _, _ = run("## Summary\n\nNo problem section here.\n", [ROW_UNCHANGED_PNG])
+check("10b the modified-PNG row reaches the C8 predicate too: same `unchanged` row, no prose header, is C8-red",
+      code == 1 and pc.ERR_C8 in "\n".join(lines)
+      and any("deciding rule C8" in l for l in lines), lines)
 
 # ---- 12: paging, with the PNG on page 2 -------------------------------------
 page1 = [{"filename": f"src/f{i}.py", "status": "changed"} for i in range(pc.PAGE_LIMIT)]
