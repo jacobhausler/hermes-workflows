@@ -412,10 +412,13 @@ check("the PR-tag audit reads this forge's PRs with the job token, not a GitHub 
 check("the image push logs in as the token's own user",
       re.search(r"^\s+REGISTRY_USER: hwci-publish$", img, re.M) is not None and "forge_api_bot" not in img + ci)
 _push = one_step(img, "Build and push")
+# B2 (est-mwm7b.3 F5): the old exclusion pinned `^ {4}REGISTRY_TOKEN:`, but the
+# job's env keys sit at 6 spaces, so it could never fire. The file must hold
+# exactly one REGISTRY_TOKEN key, and it must sit in the push step's env.
 check("the image push holds its registry token only in the step that uses it",
       re.search(r"^ {8}env:$", _push, re.M) is not None
       and re.search(r"^ {10}REGISTRY_TOKEN: \$\{\{ secrets\.FJ_PACKAGES_TOKEN \}\}$", _push, re.M) is not None
-      and re.search(r"^ {4}REGISTRY_TOKEN:", img, re.M) is None)
+      and len(re.findall(r"^ *REGISTRY_TOKEN:", img, re.M)) == 1)
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import make_public  # noqa: E402
