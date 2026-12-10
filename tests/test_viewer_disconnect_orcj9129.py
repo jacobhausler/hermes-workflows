@@ -919,5 +919,22 @@ with TemporaryDirectory(prefix="vd129n2d-") as td6:
     gwd.stop()
 
 
+# ---- FU-2 (est-sy342.119 item 3): '#' cannot reach a node id — the last-#a ----
+# The last-#a split in _adopt_child (and every <skey>#a<attempt> join) differs
+# from a first-#a split only when the join base itself can carry "#a". The base
+# is <skey>, whose node segment is the node id — and the strict id validator
+# (wfcommon.ID_OK: alnum start, [A-Za-z0-9_.-], <=64) refuses '#' outright, so
+# the split is total and rpartition is defence-in-depth, never load-bearing on
+# an admitted graph. This leg pins the refusal the split's safety rides.
+# REVERSAL: widening ID_OK's class to include '#' makes the validator admit
+# "work#a1", the error row disappears, and this leg goes red alone.
+_f2errs = wf.wfcommon.validate_graph_errors(
+    [{"id": "work#a1", "type": "agent", "goal": "hash in the id"}])
+check("FU-2: a node id carrying '#a' is REFUSED by the id validator (no '#' in "
+      "ID_OK) — no admitted graph can put a second '#a' in a join base, so the "
+      "LAST-#a split cannot mis-slice",
+      any(e.get("field") == "id" and "invalid node id" in str(e.get("msg", ""))
+          for e in _f2errs), str(_f2errs)[:300])
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
