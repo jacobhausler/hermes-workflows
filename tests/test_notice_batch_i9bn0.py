@@ -1252,6 +1252,54 @@ check("15: a gate.held whose hold is STILL live at the fold keeps its live wordi
       and "gate_hold_stale" not in _d15b, str(_d15b)[:240])
 door._notice_turn_end(session_id=OWNER, platform="local")
 
+# ---- 15b. est-sy342.144 FU-f — the faces ONLY the exit-reason helper can
+# name. Leg 15's terminal face seeds runner_exit.json `reason: done` BESIDE a
+# run.done events line, so mutant MX (_exit_reason_terminal never terminal)
+# leaves the file green: the events tail names that face either way (MERGE
+# 7577811739, r2/probe/item1_faces.py F2/F3). The faces here carry no
+# run.done/run.failed/run.partial line at all — `run.stopped` is in neither
+# tail list, and the crashed face has no events tail — so only the helper can
+# mark them, and MX goes RED on both.
+ST_AT15B = "2026-12-09T20:31:07+00:00"
+CR_AT15B = "2026-12-09T20:33:44+00:00"
+door._notice_turn_start(session_id=OWNER)
+rSt15b = mk_gate_run("i9bn0-fold-stopped")
+check("15b setup: a live gate.held spools",
+      notify_quiet(rSt15b, "gate.held", key="remit:h1", node="remit") == "spooled")
+(rSt15b / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in (
+    {"event": "run.started", "ts": "2026-12-09T20:28:00+00:00"},
+    {"event": "run.stopped", "ts": ST_AT15B})))            # NO run.* verdict line
+(rSt15b / "runner_exit.json").write_text(json.dumps(
+    {"reason": "stopped", "at": ST_AT15B}))
+_p0 = len(spool_wake.calls)
+door._notice_turn_end(session_id=OWNER, platform="local")
+check("15b FU-f: a `reason: stopped` exit beside a tail ending run.stopped folds marked "
+      "RUN_TERMINAL with the close time (RED under MX: the tail names neither verdict "
+      "nor life — only _exit_reason_terminal can mark this face)",
+      len(spool_wake.calls) == _p0 + 1
+      and f"gate_hold_stale=run_terminal_at_{ST_AT15B}" in spool_wake.calls[-1]["text"]
+      and any(x.get("delivered") is True and x.get("spool") == "fold"
+              and f"gate_hold_stale=run_terminal_at_{ST_AT15B}" in str(x.get("text"))
+              for x in wake_rows(rSt15b)),
+      f"posts={len(spool_wake.calls) - _p0} last={spool_wake.calls[-1]['text'][:160] if len(spool_wake.calls) > _p0 else None}")
+door._notice_turn_start(session_id=OWNER)
+rCr15b = mk_gate_run("i9bn0-fold-crashed")
+check("15b setup: a second live gate.held spools",
+      notify_quiet(rCr15b, "gate.held", key="remit:h1", node="remit") == "spooled")
+(rCr15b / "runner_exit.json").write_text(json.dumps(
+    {"reason": "crashed: graph invalid", "at": CR_AT15B}))  # NO events.jsonl at all
+_p0 = len(spool_wake.calls)
+door._notice_turn_end(session_id=OWNER, platform="local")
+check("15b FU-f: a `crashed: ...` exit with no run.* verdict line in the tail folds "
+      "marked RUN_TERMINAL with the close time (RED under MX: with an empty tail the "
+      "helper is the ONLY fact that can name this face)",
+      len(spool_wake.calls) == _p0 + 1
+      and f"gate_hold_stale=run_terminal_at_{CR_AT15B}" in spool_wake.calls[-1]["text"]
+      and any(x.get("delivered") is True and x.get("spool") == "fold"
+              and f"gate_hold_stale=run_terminal_at_{CR_AT15B}" in str(x.get("text"))
+              for x in wake_rows(rCr15b)),
+      f"posts={len(spool_wake.calls) - _p0} last={spool_wake.calls[-1]['text'][:160] if len(spool_wake.calls) > _p0 else None}")
+
 # ---- 16. est-sy342.11 item 1 (B2, HOLD 7577320839) — the RE-OFFER seam ----
 # Leg 15 pins the claim seam (mutation MC turns those assertions red); the
 # re-offer seam was unpinned: MR (delete the `_fold_stale_mark(e)` call in
