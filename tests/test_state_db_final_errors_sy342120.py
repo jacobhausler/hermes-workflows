@@ -13,29 +13,31 @@ paid the full ladder on every refusal (24 sleeps per refused redrive prefix:
 durable corruption on every pinned spawn. The legs count SLEEPS and probe
 calls through patched seams — never elapsed time.
 
-Legs and their reversals (receipt shows each reversal run):
+Legs and their reversals (receipt shows each reversal run). Labels name the
+base the leg was RED on — never bare "origin/main" for a fix already shipped
+(est-sy342.140 FU-D: #944 and #952 are on main, so the old labels read false):
   S1 redrive front over a schema-mismatched state.db: refusal preserved,
-     ZERO ladder sleeps (RED at origin/main: 24 sleeps).
+     ZERO ladder sleeps (RED at pre-#944 main: 24 sleeps).
      Reversal A: `_front_gate_prior_attempt` -> always False (fence deleted):
      S1/S2/S9 die.
   S2 front gate over a chmod-000 (present-but-unreadable) state.db: refusal
-     preserved, ZERO sleeps (RED at origin/main: 24 sleeps).
+     preserved, ZERO sleeps (RED at pre-#944 main: 24 sleeps).
   S3 a genuinely locked db (every read raises `database is locked` /
      `database is busy`) still pays the FULL 12-sleep ladder (pin; reversal:
      an empty lock-shape tuple zeroes it).
   S4 `_end_run_turns`' exit-dial ladder over a schema-mismatched db: ZERO
-     sleeps (RED at origin/main: 12 sleeps).
+     sleeps (RED at pre-#944 main: 12 sleeps).
   S5 the old-schema `no such column` FALLBACK (tool_call_count absent,
      api-only select) still answers `ok` with zero sleeps (pin: the
      classifier must stay BEHIND the inner fallback, not replace it).
   S6 pinned-spawn fold: (a) durable corruption answers `unknown` with ZERO
-     re-probe sleeps (RED at origin/main: one 0.2 s retry per unreadable
+     re-probe sleeps (RED at pre-#944 main: one 0.2 s retry per unreadable
      home); (b) a transient `database is locked` STILL takes the bounded
      re-probe (est-sy342.119 item 5 F3: the lock must stay retryable
      through the same classifier — pin, and reversal B: treat locked as
      final and S6b goes to 0 sleeps); (c) est-sy342.129 HOLD FU-2: the
      fold's OWN read classifies — a `sessions` table without a `title`
-     column answers `unknown` with ZERO sleeps (RED at origin/main: the
+     column answers `unknown` with ZERO sleeps (RED at pre-#952 main: the
      second-connect proxy passes and pays the 0.2 s re-probe).
   (S7/S8 — item 5's mirror-consumed proof and item 7's dead-write removal —
    shipped in the same #944 merge, above this file's S9 section.)
@@ -48,7 +50,7 @@ Legs and their reversals (receipt shows each reversal run):
   S10/S11 (est-sy342.129 MERGE FU-2, the review probe's C5a/C5b): a refused
      re-drive whose `node.retry_refused` append raises (events.jsonl is a
      directory / chmod-000) still RETURNS the typed precondition refusal —
-     the record is the verdict, the event is evidence. RED at origin/main:
+     the record is the verdict, the event is evidence. RED at pre-#952 main:
      IsADirectoryError / PermissionError escapes and the ladder caller
      gets an untyped exception (reversal: delete the guard around the
      append and these two legs go red at head).
@@ -207,7 +209,7 @@ def row_S1_schema(home):
           and out.get("retry_refused") == "evidence_unreadable"
           and len(events(r, "node.retry_refused")) == 1, json.dumps(out)[:200])
     check("S1 ZERO ladder sleeps over a schema-mismatched db "
-          "(red at origin/main: 24 — the front read plus the gate's own read)",
+          "(red at pre-#944 main: 24 — the front read plus the gate's own read)",
           sleeps == [], f"sleeps={len(sleeps)}")
 
 
@@ -226,7 +228,7 @@ def row_S2_unreadable_file(home):
           and out.get("retry_refused") == "evidence_unreadable"
           and len(events(r, "node.retry_refused")) == 1, json.dumps(out)[:200])
     check("S2 ZERO ladder sleeps over an unreadable file "
-          "(red at origin/main: 24)", sleeps == [], f"sleeps={len(sleeps)}")
+          "(red at pre-#944 main: 24)", sleeps == [], f"sleeps={len(sleeps)}")
 
 
 # ------------------------------------------------------------------ S3: contention still ladders
@@ -255,7 +257,7 @@ def row_S4_end_run_turns(home):
          patch.object(wf.time, "sleep", sleeps.append):
         wf._end_run_turns(meta_for(r), why="S4")
     check("S4 the exit-dial ladder over a schema-mismatched db: ZERO sleeps, "
-          "silent degradation unchanged (red at origin/main: 12)",
+          "silent degradation unchanged (red at pre-#944 main: 12)",
           sleeps == [], f"sleeps={len(sleeps)}")
 
 
@@ -291,7 +293,7 @@ def row_S6_strip_fold(home):
     with patch.object(wf.time, "sleep", sleeps.append):
         ev = wf._resume_face_strip_evidence("wf:x:gone#a0", prof, runner_home=run_h)
     check("S6a durable corruption: the fold answers unknown (None) with ZERO "
-          "re-probe sleeps (red at origin/main: one 0.2 s retry per unreadable "
+          "re-probe sleeps (red at pre-#944 main: one 0.2 s retry per unreadable "
           "home — the pinned-spawn ladder tax, est-sy342.119 item 1 / F1)",
           ev is None and sleeps == [], f"ev={ev} sleeps={len(sleeps)}")
 
@@ -326,7 +328,7 @@ def row_S6_strip_fold(home):
     with patch.object(wf.time, "sleep", sleeps.append):
         ev = wf._resume_face_strip_evidence("wf:x:notitle#a0", nc, runner_home=nc)
     check("S6c sessions table without a title column: the fold answers "
-          "unknown (None) with ZERO re-probe sleeps (RED at origin/main: the "
+          "unknown (None) with ZERO re-probe sleeps (RED at pre-#952 main: the "
           "proxy query sees the table, calls the deterministic `no such "
           "column` transient, and pays one 0.2 s re-probe; reversal: "
           "reintroduce the second-connect proxy and this row goes red)",
@@ -375,7 +377,7 @@ def row_S8_dead_write(home):
                                         "profile_home": str(home)})
     check("S8 the endpoint-absent dial still short-circuits the fossil row to "
           "proof gateway_absent WITHOUT the dead meta stamp (red at "
-          "origin/main: meta carries _wake_native_endpoint)",
+          "pre-#944 main: meta carried _wake_native_endpoint)",
           ot.get("pass") and (ot.get("proof") or {}).get("proof") == "gateway_absent"
           and "_wake_native_endpoint" not in meta,
           f"meta_keys={sorted(k for k in meta if k.startswith('_wake'))}")
@@ -412,7 +414,7 @@ def row_S10_events_is_dir(home):
     out = _front_events_unwritable(home, "dir", seed)
     check("S10 refused re-drive returns the typed precondition/evidence_"
           "unreadable record when events.jsonl is a directory (C5a: the "
-          "retry_refused append raises IsADirectoryError; RED at origin/"
+          "retry_refused append raises IsADirectoryError; RED at pre-#952 "
           "main: the exception escapes and the verdict reaches the caller "
           "untyped)",
           isinstance(out, dict) and out.get("error_class") == "precondition"
@@ -433,7 +435,7 @@ def row_S11_events_unwritable(home):
     out = _front_events_unwritable(home, "perm", seed)
     check("S11 refused re-drive returns the typed refusal when events.jsonl "
           "is chmod-000 (C5b: the retry_refused append raises PermissionError;"
-          " RED at origin/main: IsADirectoryError/PermissionError escapes)",
+          " RED at pre-#952 main: IsADirectoryError/PermissionError escapes)",
           isinstance(out, dict) and out.get("error_class") == "precondition"
           and out.get("retry_refused") == "evidence_unreadable"
           and out.get("status") == "failed" and "raised" not in out,
