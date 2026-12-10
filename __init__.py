@@ -8973,6 +8973,12 @@ def register(ctx):
         if _hook in _hooks:
             try:
                 ctx.register_hook(_hook, _fn)
+                if _hook == "transform_tool_result" and _notice_spool is not None:
+                    # est-sy342.132 FU-3: hand the spool the exact callback THIS
+                    # process placed, so the re-offer rule keys on registrant
+                    # ORDER (a callback after ours can never swallow ours);
+                    # unbound (a floor core) it keeps the presence fallback.
+                    _notice_spool.bind_own_registrant(_fn)
             except Exception:
                 pass
 

@@ -1,53 +1,53 @@
 [
   {
     "case": "test_11_common_team_readmodel.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_11_door_lane.py",
-    "wall_s": 0.8,
-    "timeout_s": 3
+    "wall_s": 2.0,
+    "timeout_s": 6
   },
   {
     "case": "test_11_integration_claim.py",
-    "wall_s": 2.1,
-    "timeout_s": 7
+    "wall_s": 3.4,
+    "timeout_s": 11
   },
   {
     "case": "test_11_integration_crash_resume.py",
-    "wall_s": 20.4,
-    "timeout_s": 62
+    "wall_s": 26.7,
+    "timeout_s": 81
   },
   {
     "case": "test_11_integration_golden.py",
-    "wall_s": 4.1,
-    "timeout_s": 13
+    "wall_s": 7.3,
+    "timeout_s": 22
   },
   {
     "case": "test_11_integration_lane_supervisor.py",
-    "wall_s": 20.6,
-    "timeout_s": 62
+    "wall_s": 42.2,
+    "timeout_s": 127
   },
   {
     "case": "test_11_integration_team.py",
-    "wall_s": 6.0,
-    "timeout_s": 18
+    "wall_s": 10.0,
+    "timeout_s": 30
   },
   {
     "case": "test_11_runner_profile.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
+    "wall_s": 1.1,
+    "timeout_s": 4
   },
   {
     "case": "test_11_runner_requires.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
+    "wall_s": 1.1,
+    "timeout_s": 4
   },
   {
     "case": "test_11_ui_imports.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_actionable_transition_identity_610.py",
@@ -56,33 +56,38 @@
   },
   {
     "case": "test_actionable_transition_wake_610.py",
-    "wall_s": 2.4,
+    "wall_s": 2.6,
     "timeout_s": 8
   },
   {
     "case": "test_admission_door_ilnvx.py",
-    "wall_s": 7.8,
-    "timeout_s": 24
+    "wall_s": 9.2,
+    "timeout_s": 28
   },
   {
     "case": "test_admission_ledger_85.py",
-    "wall_s": 2.9,
-    "timeout_s": 9
+    "wall_s": 4.6,
+    "timeout_s": 14
   },
   {
     "case": "test_admission_ledger_rows_104.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
-  },
-  {
-    "case": "test_adopt_stop_race.py",
-    "wall_s": 0.3,
+    "wall_s": 0.1,
     "timeout_s": 1
   },
   {
+    "case": "test_adopt_stop_race.py",
+    "wall_s": 0.4,
+    "timeout_s": 2
+  },
+  {
     "case": "test_agent_experience_p01.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
+    "wall_s": 1.9,
+    "timeout_s": 6
+  },
+  {
+    "case": "test_agent_goal_placeholder_warnings.py",
+    "wall_s": 0.0,
+    "timeout_s": 0
   },
   {
     "case": "test_alias_explicit_provider_ping_55z04.py",
@@ -96,8 +101,8 @@
   },
   {
     "case": "test_alias_receipt_respawn_318.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
+    "wall_s": 1.1,
+    "timeout_s": 4
   },
   {
     "case": "test_alias_route_ping_318.py",
@@ -106,133 +111,138 @@
   },
   {
     "case": "test_always_settle_w95h7.py",
-    "wall_s": 1.5,
-    "timeout_s": 5
-  },
-  {
-    "case": "test_amend_bound_preamble_838.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_amend_door_text_sy34249.py",
-    "wall_s": 1.2,
-    "timeout_s": 4
-  },
-  {
-    "case": "test_amend_handoff_truth_83v.py",
-    "wall_s": 2.8,
-    "timeout_s": 9
-  },
-  {
-    "case": "test_amend_invalidate_ack_orcj141.py",
-    "wall_s": 0.8,
-    "timeout_s": 3
-  },
-  {
-    "case": "test_amend_preview_compact_sy34251.py",
-    "wall_s": 0.3,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_amend_preview_defdiff.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_amend_rebake_034849a2.py",
-    "wall_s": 0.3,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_amend_rebind_run_context_qohvi.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_amend_reload_observed_sy34250.py",
-    "wall_s": 37.9,
-    "timeout_s": 114
-  },
-  {
-    "case": "test_amend_reset_semantics_sy34238.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
-  },
-  {
-    "case": "test_amend_stale_lane_no_extension_sy34249.py",
-    "wall_s": 27.3,
-    "timeout_s": 82
-  },
-  {
-    "case": "test_amended_abort_clear_364.py",
-    "wall_s": 1.0,
-    "timeout_s": 3
-  },
-  {
-    "case": "test_amended_roster_race_cj2.py",
-    "wall_s": 2.5,
-    "timeout_s": 8
-  },
-  {
-    "case": "test_amendment_evidence_e18.py",
-    "wall_s": 8.7,
-    "timeout_s": 27
-  },
-  {
-    "case": "test_argv_residency_7ncu0.py",
     "wall_s": 1.7,
     "timeout_s": 6
   },
   {
-    "case": "test_asks166_fixture_isolation_sy34286.py",
-    "wall_s": 6.4,
-    "timeout_s": 20
-  },
-  {
-    "case": "test_authoring_next_cut.py",
-    "wall_s": 5.2,
-    "timeout_s": 16
-  },
-  {
-    "case": "test_bank_the_corpse_131.py",
-    "wall_s": 11.0,
-    "timeout_s": 33
-  },
-  {
-    "case": "test_bead_close_claim_13z1.py",
-    "wall_s": 3.3,
-    "timeout_s": 10
-  },
-  {
-    "case": "test_bench_retention_4fy.mjs",
-    "wall_s": 5.2,
-    "timeout_s": 16
-  },
-  {
-    "case": "test_blocked_legibility_100.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
-  },
-  {
-    "case": "test_boolean_schema_0924.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_budget_cue_bbfy.py",
-    "wall_s": 49.0,
-    "timeout_s": 147
-  },
-  {
-    "case": "test_budget_fanout_gates_ps8i9.py",
+    "case": "test_amend_bound_preamble_838.py",
     "wall_s": 0.4,
     "timeout_s": 2
   },
   {
-    "case": "test_budget_shape_warning_vj8m.py",
+    "case": "test_amend_door_text_sy34249.py",
+    "wall_s": 1.3,
+    "timeout_s": 4
+  },
+  {
+    "case": "test_amend_handoff_truth_83v.py",
+    "wall_s": 3.1,
+    "timeout_s": 10
+  },
+  {
+    "case": "test_amend_invalidate_ack_orcj141.py",
+    "wall_s": 1.6,
+    "timeout_s": 5
+  },
+  {
+    "case": "test_amend_preview_compact_sy34251.py",
+    "wall_s": 0.5,
+    "timeout_s": 2
+  },
+  {
+    "case": "test_amend_preview_defdiff.py",
     "wall_s": 0.3,
     "timeout_s": 1
+  },
+  {
+    "case": "test_amend_rebake_034849a2.py",
+    "wall_s": 0.6,
+    "timeout_s": 2
+  },
+  {
+    "case": "test_amend_rebind_run_context_qohvi.py",
+    "wall_s": 3.3,
+    "timeout_s": 10
+  },
+  {
+    "case": "test_amend_record_ownership_sy34268.py",
+    "wall_s": 1.9,
+    "timeout_s": 6
+  },
+  {
+    "case": "test_amend_reload_observed_sy34250.py",
+    "wall_s": 39.2,
+    "timeout_s": 118
+  },
+  {
+    "case": "test_amend_reset_semantics_sy34238.py",
+    "wall_s": 0.9,
+    "timeout_s": 3
+  },
+  {
+    "case": "test_amend_stale_lane_no_extension_sy34249.py",
+    "wall_s": 27.9,
+    "timeout_s": 84
+  },
+  {
+    "case": "test_amended_abort_clear_364.py",
+    "wall_s": 1.4,
+    "timeout_s": 5
+  },
+  {
+    "case": "test_amended_roster_race_cj2.py",
+    "wall_s": 3.9,
+    "timeout_s": 12
+  },
+  {
+    "case": "test_amendment_evidence_e18.py",
+    "wall_s": 9.3,
+    "timeout_s": 28
+  },
+  {
+    "case": "test_argv_residency_7ncu0.py",
+    "wall_s": 2.2,
+    "timeout_s": 7
+  },
+  {
+    "case": "test_asks166_fixture_isolation_sy34286.py",
+    "wall_s": 6.9,
+    "timeout_s": 21
+  },
+  {
+    "case": "test_authoring_next_cut.py",
+    "wall_s": 5.4,
+    "timeout_s": 17
+  },
+  {
+    "case": "test_bank_the_corpse_131.py",
+    "wall_s": 12.0,
+    "timeout_s": 36
+  },
+  {
+    "case": "test_bead_close_claim_13z1.py",
+    "wall_s": 3.8,
+    "timeout_s": 12
+  },
+  {
+    "case": "test_bench_retention_4fy.mjs",
+    "wall_s": 5.3,
+    "timeout_s": 16
+  },
+  {
+    "case": "test_blocked_legibility_100.py",
+    "wall_s": 1.4,
+    "timeout_s": 5
+  },
+  {
+    "case": "test_boolean_schema_0924.py",
+    "wall_s": 0.1,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_budget_cue_bbfy.py",
+    "wall_s": 50.3,
+    "timeout_s": 151
+  },
+  {
+    "case": "test_budget_fanout_gates_ps8i9.py",
+    "wall_s": 0.8,
+    "timeout_s": 3
+  },
+  {
+    "case": "test_budget_shape_warning_vj8m.py",
+    "wall_s": 0.4,
+    "timeout_s": 2
   },
   {
     "case": "test_canvas_wrap.mjs",
@@ -241,7 +251,7 @@
   },
   {
     "case": "test_card_backend_080.py",
-    "wall_s": 0.5,
+    "wall_s": 0.4,
     "timeout_s": 2
   },
   {
@@ -261,53 +271,58 @@
   },
   {
     "case": "test_census_pages_full_yjp.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
-  },
-  {
-    "case": "test_census_parts_truth_wf07.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_changelog_fragments_izi7.py",
-    "wall_s": 0.3,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_child_exit_prompt.py",
     "wall_s": 1.9,
     "timeout_s": 6
   },
   {
-    "case": "test_child_write_grant_2mhl.py",
-    "wall_s": 1.8,
+    "case": "test_census_parts_truth_wf07.py",
+    "wall_s": 0.8,
+    "timeout_s": 3
+  },
+  {
+    "case": "test_changelog_fragments_izi7.py",
+    "wall_s": 1.0,
+    "timeout_s": 3
+  },
+  {
+    "case": "test_child_exit_prompt.py",
+    "wall_s": 2.0,
     "timeout_s": 6
   },
   {
+    "case": "test_child_managed_sy342_127.py",
+    "wall_s": 8.6,
+    "timeout_s": 26
+  },
+  {
+    "case": "test_child_write_grant_2mhl.py",
+    "wall_s": 3.3,
+    "timeout_s": 10
+  },
+  {
     "case": "test_clean_lane_1660.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
+    "wall_s": 1.3,
+    "timeout_s": 4
   },
   {
     "case": "test_clip_head_tail_par_qx7.py",
+    "wall_s": 0.4,
+    "timeout_s": 2
+  },
+  {
+    "case": "test_completed_seat_nonzero_rc.py",
+    "wall_s": 3.7,
+    "timeout_s": 12
+  },
+  {
+    "case": "test_completed_truth_on5.py",
     "wall_s": 0.2,
     "timeout_s": 1
   },
   {
-    "case": "test_completed_seat_nonzero_rc.py",
-    "wall_s": 2.6,
-    "timeout_s": 8
-  },
-  {
-    "case": "test_completed_truth_on5.py",
+    "case": "test_composer_owner.mjs",
     "wall_s": 0.1,
     "timeout_s": 1
-  },
-  {
-    "case": "test_composer_owner.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
   },
   {
     "case": "test_concurrency_bake_100.py",
@@ -316,23 +331,23 @@
   },
   {
     "case": "test_concurrency_retry_knobs_24.py",
-    "wall_s": 60.2,
-    "timeout_s": 181
+    "wall_s": 64.1,
+    "timeout_s": 193
   },
   {
     "case": "test_confidence_substrate_116.py",
-    "wall_s": 1.0,
-    "timeout_s": 3
+    "wall_s": 1.4,
+    "timeout_s": 5
   },
   {
     "case": "test_config_input_paths_jam8.py",
-    "wall_s": 16.7,
-    "timeout_s": 51
+    "wall_s": 17.3,
+    "timeout_s": 52
   },
   {
     "case": "test_config_input_tmuu.py",
-    "wall_s": 16.7,
-    "timeout_s": 51
+    "wall_s": 17.3,
+    "timeout_s": 52
   },
   {
     "case": "test_config_lite_lookup.py",
@@ -341,27 +356,27 @@
   },
   {
     "case": "test_consolidate_effect_gate_5e1.py",
-    "wall_s": 2.3,
-    "timeout_s": 7
+    "wall_s": 3.0,
+    "timeout_s": 9
   },
   {
     "case": "test_continuous_sched_oaro.py",
-    "wall_s": 71.6,
-    "timeout_s": 215
+    "wall_s": 73.2,
+    "timeout_s": 220
   },
   {
     "case": "test_convoy_splice_ij0.py",
-    "wall_s": 2.2,
-    "timeout_s": 7
+    "wall_s": 2.9,
+    "timeout_s": 9
   },
   {
     "case": "test_crash_respawn_idempotence_8.py",
-    "wall_s": 3.7,
-    "timeout_s": 12
+    "wall_s": 4.4,
+    "timeout_s": 14
   },
   {
     "case": "test_cross_container_liveness_91b9a3de.py",
-    "wall_s": 1.4,
+    "wall_s": 1.5,
     "timeout_s": 5
   },
   {
@@ -370,59 +385,64 @@
     "timeout_s": 1
   },
   {
+    "case": "test_cue_evictor_sole_fold_sy34232.py",
+    "wall_s": 0.6,
+    "timeout_s": 2
+  },
+  {
     "case": "test_current_attempt_metrics.py",
-    "wall_s": 1.5,
-    "timeout_s": 5
-  },
-  {
-    "case": "test_current_attempt_replay_cj2.py",
-    "wall_s": 0.9,
-    "timeout_s": 3
-  },
-  {
-    "case": "test_current_attempt_turnover_cj2.py",
-    "wall_s": 2.6,
-    "timeout_s": 8
-  },
-  {
-    "case": "test_current_graph_amend_cj2.py",
     "wall_s": 3.8,
     "timeout_s": 12
   },
   {
+    "case": "test_current_attempt_replay_cj2.py",
+    "wall_s": 0.6,
+    "timeout_s": 2
+  },
+  {
+    "case": "test_current_attempt_turnover_cj2.py",
+    "wall_s": 2.7,
+    "timeout_s": 9
+  },
+  {
+    "case": "test_current_graph_amend_cj2.py",
+    "wall_s": 3.7,
+    "timeout_s": 12
+  },
+  {
     "case": "test_daemonize_8.py",
-    "wall_s": 20.5,
-    "timeout_s": 62
+    "wall_s": 22.0,
+    "timeout_s": 66
   },
   {
     "case": "test_dashboard_entry_77.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
-  },
-  {
-    "case": "test_dead_end_names_pruned_sy342_56.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
-  },
-  {
-    "case": "test_dead_node_completion.py",
     "wall_s": 0.1,
     "timeout_s": 1
   },
   {
-    "case": "test_death_loud_3qo.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
+    "case": "test_dead_end_names_pruned_sy342_56.py",
+    "wall_s": 2.6,
+    "timeout_s": 8
   },
   {
-    "case": "test_defaults_schema_union.py",
-    "wall_s": 0.3,
+    "case": "test_dead_node_completion.py",
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
+    "case": "test_death_loud_3qo.py",
+    "wall_s": 1.5,
+    "timeout_s": 5
+  },
+  {
+    "case": "test_defaults_schema_union.py",
+    "wall_s": 0.6,
+    "timeout_s": 2
+  },
+  {
     "case": "test_deleted_cwd_resume_5c37b19.py",
-    "wall_s": 8.4,
-    "timeout_s": 26
+    "wall_s": 9.1,
+    "timeout_s": 28
   },
   {
     "case": "test_derived_contract_3h2e1.py",
@@ -431,13 +451,13 @@
   },
   {
     "case": "test_detach_redrive_o79j.py",
-    "wall_s": 5.7,
-    "timeout_s": 18
+    "wall_s": 6.2,
+    "timeout_s": 19
   },
   {
     "case": "test_diagram_law.py",
-    "wall_s": 0.8,
-    "timeout_s": 3
+    "wall_s": 1.4,
+    "timeout_s": 5
   },
   {
     "case": "test_digest_spelling_sy342_13.py",
@@ -446,8 +466,8 @@
   },
   {
     "case": "test_directive_card_error.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_dispatch_caps_hw-sp9.py",
@@ -456,13 +476,13 @@
   },
   {
     "case": "test_dispatch_verb.py",
-    "wall_s": 8.0,
-    "timeout_s": 40
+    "wall_s": 14.9,
+    "timeout_s": 45
   },
   {
     "case": "test_display_authority_pair_cj2.py",
-    "wall_s": 2.7,
-    "timeout_s": 9
+    "wall_s": 4.4,
+    "timeout_s": 14
   },
   {
     "case": "test_disposition_table_25t.py",
@@ -471,8 +491,8 @@
   },
   {
     "case": "test_docs_flag_strip_w2n12.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_docs_hint_cap_73c.py",
@@ -506,8 +526,8 @@
   },
   {
     "case": "test_docs_lint.py",
-    "wall_s": 24.8,
-    "timeout_s": 75
+    "wall_s": 27.5,
+    "timeout_s": 83
   },
   {
     "case": "test_docs_state_root_hw3hs.py",
@@ -516,48 +536,48 @@
   },
   {
     "case": "test_docs_surface_drift.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_doctor_process_truth_sy342_43.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_door.py",
-    "wall_s": 5.5,
-    "timeout_s": 17
-  },
-  {
-    "case": "test_door_examples_z79.py",
     "wall_s": 0.4,
     "timeout_s": 2
   },
   {
+    "case": "test_doctor_process_truth_sy342_43.py",
+    "wall_s": 0.4,
+    "timeout_s": 2
+  },
+  {
+    "case": "test_door.py",
+    "wall_s": 7.3,
+    "timeout_s": 22
+  },
+  {
+    "case": "test_door_examples_z79.py",
+    "wall_s": 0.7,
+    "timeout_s": 3
+  },
+  {
     "case": "test_door_general_51.py",
-    "wall_s": 0.5,
+    "wall_s": 0.4,
     "timeout_s": 2
   },
   {
     "case": "test_door_lib_50.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
+    "wall_s": 0.8,
+    "timeout_s": 3
   },
   {
     "case": "test_door_quorum_copy.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_door_quota_route_identity_rq169.py",
     "wall_s": 0.2,
     "timeout_s": 1
   },
   {
+    "case": "test_door_quota_route_identity_rq169.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
+  },
+  {
     "case": "test_door_red_probe_sy34259.py",
-    "wall_s": 43.1,
-    "timeout_s": 130
+    "wall_s": 42.9,
+    "timeout_s": 129
   },
   {
     "case": "test_door_sibling_root_58.py",
@@ -571,7 +591,7 @@
   },
   {
     "case": "test_door_typo_lints_w1_10_w1_19.py",
-    "wall_s": 0.4,
+    "wall_s": 0.6,
     "timeout_s": 2
   },
   {
@@ -581,8 +601,8 @@
   },
   {
     "case": "test_drift_check_125.py",
-    "wall_s": 1.0,
-    "timeout_s": 3
+    "wall_s": 1.7,
+    "timeout_s": 6
   },
   {
     "case": "test_edge_routing.mjs",
@@ -591,8 +611,8 @@
   },
   {
     "case": "test_effects_receipt_pygyy.py",
-    "wall_s": 13.3,
-    "timeout_s": 40
+    "wall_s": 19.4,
+    "timeout_s": 59
   },
   {
     "case": "test_efp_memo_dag.py",
@@ -601,23 +621,23 @@
   },
   {
     "case": "test_efp_memo_stale_gen.py",
-    "wall_s": 20.7,
-    "timeout_s": 63
+    "wall_s": 21.1,
+    "timeout_s": 64
   },
   {
     "case": "test_efp_memo_tables.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
+    "wall_s": 0.4,
+    "timeout_s": 2
   },
   {
     "case": "test_engine.py",
-    "wall_s": 7.3,
-    "timeout_s": 22
+    "wall_s": 12.3,
+    "timeout_s": 37
   },
   {
     "case": "test_engine_next_cut.py",
-    "wall_s": 8.3,
-    "timeout_s": 25
+    "wall_s": 12.4,
+    "timeout_s": 38
   },
   {
     "case": "test_error_class_doc_sync.py",
@@ -626,17 +646,17 @@
   },
   {
     "case": "test_error_classes_exhaustive_vb65.py",
-    "wall_s": 0.2,
+    "wall_s": 0.1,
     "timeout_s": 1
   },
   {
     "case": "test_exact_attempt_bind_cj2.py",
-    "wall_s": 1.0,
-    "timeout_s": 3
+    "wall_s": 1.3,
+    "timeout_s": 4
   },
   {
     "case": "test_example_blind_council.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
@@ -646,8 +666,8 @@
   },
   {
     "case": "test_example_exchange_run.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_example_issue_to_pr.py",
@@ -656,7 +676,7 @@
   },
   {
     "case": "test_example_portable_review.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
@@ -666,38 +686,38 @@
   },
   {
     "case": "test_example_submit_pr.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
-  },
-  {
-    "case": "test_examples.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_examples_bundle_ypx.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_examples_hw_gft.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_examples_params_hw-nul.py",
     "wall_s": 0.1,
     "timeout_s": 1
   },
   {
-    "case": "test_execution_clocks_p02.py",
+    "case": "test_examples.py",
     "wall_s": 1.1,
     "timeout_s": 4
   },
   {
+    "case": "test_examples_bundle_ypx.py",
+    "wall_s": 0.9,
+    "timeout_s": 3
+  },
+  {
+    "case": "test_examples_hw_gft.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_examples_params_hw-nul.py",
+    "wall_s": 0.2,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_execution_clocks_p02.py",
+    "wall_s": 1.5,
+    "timeout_s": 5
+  },
+  {
     "case": "test_exit0_is_not_success_imp1z.py",
-    "wall_s": 12.9,
-    "timeout_s": 39
+    "wall_s": 32.7,
+    "timeout_s": 99
   },
   {
     "case": "test_explain_stale_0929.py",
@@ -706,38 +726,38 @@
   },
   {
     "case": "test_fail_closed_f1w4u.py",
-    "wall_s": 13.9,
-    "timeout_s": 42
+    "wall_s": 7.5,
+    "timeout_s": 23
   },
   {
     "case": "test_failed_events_77.py",
-    "wall_s": 2.1,
-    "timeout_s": 7
+    "wall_s": 2.8,
+    "timeout_s": 9
   },
   {
     "case": "test_failed_nodes_5lnm.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_failures_0923.py",
-    "wall_s": 26.2,
-    "timeout_s": 79
+    "wall_s": 32.3,
+    "timeout_s": 97
   },
   {
     "case": "test_fake_runner_door_scan.py",
-    "wall_s": 0.4,
+    "wall_s": 0.5,
     "timeout_s": 2
   },
   {
     "case": "test_fakeb1_gitpin_954r.py",
-    "wall_s": 44.2,
-    "timeout_s": 133
+    "wall_s": 45.0,
+    "timeout_s": 135
   },
   {
     "case": "test_fan_create_retry_scf34.py",
-    "wall_s": 50.3,
-    "timeout_s": 151
+    "wall_s": 49.4,
+    "timeout_s": 149
   },
   {
     "case": "test_fan_item_ledger_e17.py",
@@ -746,33 +766,33 @@
   },
   {
     "case": "test_fan_items_derived_42.py",
-    "wall_s": 1.9,
-    "timeout_s": 6
+    "wall_s": 4.8,
+    "timeout_s": 15
   },
   {
     "case": "test_fan_redrive_preserve_sy342_40.py",
-    "wall_s": 54.4,
-    "timeout_s": 164
+    "wall_s": 65.9,
+    "timeout_s": 198
   },
   {
     "case": "test_fan_refill_hold_scf34.py",
-    "wall_s": 52.5,
-    "timeout_s": 158
+    "wall_s": 54.3,
+    "timeout_s": 163
   },
   {
     "case": "test_fan_storm_recovery_scf34.py",
-    "wall_s": 53.2,
-    "timeout_s": 160
+    "wall_s": 52.2,
+    "timeout_s": 157
   },
   {
     "case": "test_fanout_aggregate_readmodel.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_fanout_cell_dcd.py",
-    "wall_s": 2.5,
-    "timeout_s": 8
+    "wall_s": 4.2,
+    "timeout_s": 13
   },
   {
     "case": "test_fanout_empty_items_0p.py",
@@ -781,113 +801,118 @@
   },
   {
     "case": "test_fanout_expand.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_fanout_input_generation_cj2.py",
-    "wall_s": 6.7,
-    "timeout_s": 21
+    "wall_s": 9.7,
+    "timeout_s": 30
   },
   {
     "case": "test_fanout_item_commit_765.py",
-    "wall_s": 2.1,
-    "timeout_s": 7
+    "wall_s": 3.5,
+    "timeout_s": 11
   },
   {
     "case": "test_fanout_item_goal.py",
-    "wall_s": 5.5,
-    "timeout_s": 17
+    "wall_s": 9.2,
+    "timeout_s": 28
   },
   {
     "case": "test_fanout_stragglers_nxr.py",
-    "wall_s": 49.8,
-    "timeout_s": 150
+    "wall_s": 50.9,
+    "timeout_s": 153
   },
   {
     "case": "test_fanout_ui.mjs",
-    "wall_s": 6.9,
-    "timeout_s": 21
+    "wall_s": 11.0,
+    "timeout_s": 33
   },
   {
     "case": "test_fatal_quota_24.py",
-    "wall_s": 0.9,
-    "timeout_s": 3
+    "wall_s": 1.3,
+    "timeout_s": 4
   },
   {
     "case": "test_fb_e1_partial_default_gate_q.py",
-    "wall_s": 4.1,
-    "timeout_s": 13
+    "wall_s": 6.0,
+    "timeout_s": 18
+  },
+  {
+    "case": "test_fence_law_docs_pin_sy342129.py",
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_findrun_twin_t1kk.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
+    "wall_s": 0.6,
+    "timeout_s": 2
   },
   {
     "case": "test_forbidden_route_identity_e0yqy.py",
-    "wall_s": 0.4,
+    "wall_s": 0.6,
     "timeout_s": 2
   },
   {
     "case": "test_foreign_ns_child_818.py",
-    "wall_s": 3.7,
+    "wall_s": 3.9,
     "timeout_s": 12
   },
   {
     "case": "test_forgejo_ci_mwm7b.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_fp_rule_95d70102.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_fp_rule_f0f154d5.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_from_searched_roots_orcj965.py",
     "wall_s": 0.2,
     "timeout_s": 1
   },
   {
-    "case": "test_g6_meta_ref_atom_xgop6.py",
-    "wall_s": 1.6,
-    "timeout_s": 5
-  },
-  {
-    "case": "test_g6_meta_ref_door_xgop6.py",
-    "wall_s": 0.1,
+    "case": "test_fp_rule_f0f154d5.py",
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
-    "case": "test_gate_answer_flows_00e46adb.py",
+    "case": "test_from_searched_roots_orcj965.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_g6_meta_ref_atom_xgop6.py",
     "wall_s": 2.8,
     "timeout_s": 9
   },
   {
+    "case": "test_g6_meta_ref_door_xgop6.py",
+    "wall_s": 0.2,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_gate_answer_flows_00e46adb.py",
+    "wall_s": 3.1,
+    "timeout_s": 10
+  },
+  {
     "case": "test_gate_check_budget_fb214.py",
-    "wall_s": 5.2,
-    "timeout_s": 16
+    "wall_s": 5.4,
+    "timeout_s": 17
   },
   {
     "case": "test_gate_hold_payload_mnd.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
     "case": "test_gate_hold_stale_render_sy342_11.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
     "case": "test_gate_hybrid_question_wait_un6.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_gate_lint_477.py",
@@ -896,7 +921,7 @@
   },
   {
     "case": "test_gate_out_skip_pass_w2n10.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
@@ -911,43 +936,43 @@
   },
   {
     "case": "test_gate_repark_after_timeout_sy34262.py",
-    "wall_s": 13.2,
-    "timeout_s": 40
+    "wall_s": 14.9,
+    "timeout_s": 45
   },
   {
     "case": "test_gate_skip_fields_1ek89.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_gateway_sigterm_detach_6226.py",
-    "wall_s": 10.2,
-    "timeout_s": 31
+    "wall_s": 11.8,
+    "timeout_s": 36
   },
   {
     "case": "test_gateway_stop_cancel_orcj9121.py",
-    "wall_s": 20.6,
-    "timeout_s": 62
+    "wall_s": 28.4,
+    "timeout_s": 86
   },
   {
     "case": "test_gc_verb_orcj305.py",
+    "wall_s": 0.9,
+    "timeout_s": 3
+  },
+  {
+    "case": "test_goal_placeholder_door_warn.py",
     "wall_s": 0.5,
     "timeout_s": 2
   },
   {
-    "case": "test_goal_placeholder_door_warn.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
-  },
-  {
     "case": "test_golden_seat_no_inherited_identity_862.py",
-    "wall_s": 9.3,
-    "timeout_s": 28
+    "wall_s": 15.7,
+    "timeout_s": 48
   },
   {
     "case": "test_grant_ledger_generation_3qo.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
+    "wall_s": 1.2,
+    "timeout_s": 4
   },
   {
     "case": "test_graph_legacy_pin_hw_sl0.py",
@@ -956,42 +981,42 @@
   },
   {
     "case": "test_graph_result_158.py",
-    "wall_s": 0.9,
-    "timeout_s": 3
+    "wall_s": 1.2,
+    "timeout_s": 4
   },
   {
     "case": "test_graph_revision_cas_19.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
+    "wall_s": 1.1,
+    "timeout_s": 4
   },
   {
     "case": "test_handoff_truth_release_stop_gexk5.py",
-    "wall_s": 2.6,
-    "timeout_s": 8
+    "wall_s": 3.3,
+    "timeout_s": 10
   },
   {
     "case": "test_harness_probe_and_park_races.py",
-    "wall_s": 4.6,
-    "timeout_s": 14
+    "wall_s": 5.5,
+    "timeout_s": 17
   },
   {
     "case": "test_harvest_cap_retry_ggqs.py",
-    "wall_s": 13.8,
-    "timeout_s": 42
+    "wall_s": 14.2,
+    "timeout_s": 43
   },
   {
     "case": "test_harvest_scan_guard.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
     "case": "test_harvest_workdir_c4wx4.py",
-    "wall_s": 9.4,
-    "timeout_s": 29
+    "wall_s": 10.5,
+    "timeout_s": 32
   },
   {
     "case": "test_heartbeat_verdict_127.py",
-    "wall_s": 0.4,
+    "wall_s": 0.5,
     "timeout_s": 2
   },
   {
@@ -1001,28 +1026,28 @@
   },
   {
     "case": "test_honest_status_jam_a3.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_hook_abandon_safety.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
     "case": "test_import_purity_133387.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
+    "wall_s": 0.8,
+    "timeout_s": 3
   },
   {
     "case": "test_incident_response_93.py",
-    "wall_s": 8.8,
+    "wall_s": 8.9,
     "timeout_s": 27
   },
   {
     "case": "test_include_door.py",
-    "wall_s": 5.9,
-    "timeout_s": 18
+    "wall_s": 10.3,
+    "timeout_s": 31
   },
   {
     "case": "test_include_expansion_core.py",
@@ -1031,83 +1056,88 @@
   },
   {
     "case": "test_inline_header.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
-  },
-  {
-    "case": "test_inputs_0923.py",
-    "wall_s": 3.2,
-    "timeout_s": 10
-  },
-  {
-    "case": "test_integration_080.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
-  },
-  {
-    "case": "test_item_record_clip_rucmf.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_jec0_recursion_containment.py",
     "wall_s": 0.1,
     "timeout_s": 1
   },
   {
-    "case": "test_jitter_backoff_hackathon.py",
-    "wall_s": 10.7,
-    "timeout_s": 33
+    "case": "test_inputs_0923.py",
+    "wall_s": 5.2,
+    "timeout_s": 16
   },
   {
-    "case": "test_join_kind_hack.py",
-    "wall_s": 3.8,
-    "timeout_s": 12
+    "case": "test_integration_080.py",
+    "wall_s": 0.9,
+    "timeout_s": 3
   },
   {
-    "case": "test_kill_verdict_status_tv4.py",
+    "case": "test_item_record_clip_rucmf.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_jec0_recursion_containment.py",
     "wall_s": 0.2,
     "timeout_s": 1
   },
   {
-    "case": "test_killer_attribution_32b.py",
-    "wall_s": 0.5,
+    "case": "test_jitter_backoff_hackathon.py",
+    "wall_s": 10.4,
+    "timeout_s": 32
+  },
+  {
+    "case": "test_join_kind_hack.py",
+    "wall_s": 5.2,
+    "timeout_s": 16
+  },
+  {
+    "case": "test_kill_verdict_status_tv4.py",
+    "wall_s": 0.4,
     "timeout_s": 2
+  },
+  {
+    "case": "test_killer_attribution_32b.py",
+    "wall_s": 0.6,
+    "timeout_s": 2
+  },
+  {
+    "case": "test_lane_delete_fence_sy342_74.py",
+    "wall_s": 0.2,
+    "timeout_s": 1
   },
   {
     "case": "test_lane_gate_64c6772b.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
+    "wall_s": 1.5,
+    "timeout_s": 5
   },
   {
     "case": "test_lane_hygiene_preamble_8edcc9bf.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
+    "wall_s": 1.2,
+    "timeout_s": 4
   },
   {
     "case": "test_lane_kill_child_tree_2lcp8.py",
-    "wall_s": 8.7,
-    "timeout_s": 27
+    "wall_s": 9.2,
+    "timeout_s": 28
   },
   {
     "case": "test_lane_kill_cl7t.py",
-    "wall_s": 8.8,
+    "wall_s": 8.9,
     "timeout_s": 27
   },
   {
     "case": "test_lane_kill_parked_orcj9161.py",
-    "wall_s": 27.5,
-    "timeout_s": 83
+    "wall_s": 29.0,
+    "timeout_s": 87
   },
   {
     "case": "test_lane_kill_steer_cl7t.py",
-    "wall_s": 8.8,
-    "timeout_s": 27
+    "wall_s": 9.2,
+    "timeout_s": 28
   },
   {
     "case": "test_lane_recover_8edcc9bf.py",
-    "wall_s": 1.7,
-    "timeout_s": 6
+    "wall_s": 2.2,
+    "timeout_s": 7
   },
   {
     "case": "test_lane_shelf_guard_1599.py",
@@ -1116,47 +1146,47 @@
   },
   {
     "case": "test_lane_verdict_door_sy34221.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
+    "wall_s": 1.1,
+    "timeout_s": 4
   },
   {
     "case": "test_lane_wreckage_retry_orcj9_383.py",
-    "wall_s": 16.0,
-    "timeout_s": 48
+    "wall_s": 18.0,
+    "timeout_s": 54
   },
   {
     "case": "test_launch_root_primary_w2n13.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
     "case": "test_launcher_config.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_launcher_recovery_851.py",
-    "wall_s": 2.8,
-    "timeout_s": 9
-  },
-  {
-    "case": "test_launcher_resolution_w2n15.py",
     "wall_s": 0.9,
     "timeout_s": 3
   },
   {
+    "case": "test_launcher_recovery_851.py",
+    "wall_s": 5.0,
+    "timeout_s": 15
+  },
+  {
+    "case": "test_launcher_resolution_w2n15.py",
+    "wall_s": 1.9,
+    "timeout_s": 6
+  },
+  {
     "case": "test_lease_busy_retry.py",
-    "wall_s": 6.4,
-    "timeout_s": 20
+    "wall_s": 7.1,
+    "timeout_s": 22
   },
   {
     "case": "test_library.py",
-    "wall_s": 2.6,
-    "timeout_s": 8
+    "wall_s": 3.7,
+    "timeout_s": 12
   },
   {
     "case": "test_library_b2b.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
@@ -1166,12 +1196,12 @@
   },
   {
     "case": "test_library_cooc_146.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_library_cooc_cause_yzoy.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
@@ -1181,17 +1211,17 @@
   },
   {
     "case": "test_library_door_orcj9592.py",
-    "wall_s": 0.5,
+    "wall_s": 0.4,
     "timeout_s": 2
   },
   {
     "case": "test_library_empty_shelf_bvg0.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_library_empty_vocab_yzoy.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
@@ -1201,43 +1231,43 @@
   },
   {
     "case": "test_library_tag_read_qeul.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_lifecycle_next_cut_0923.py",
-    "wall_s": 1.9,
-    "timeout_s": 6
+    "wall_s": 2.9,
+    "timeout_s": 9
   },
   {
     "case": "test_lifecycle_numeric_view_models.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_lifetime_bound_redrive_9qhpf.py",
-    "wall_s": 12.8,
-    "timeout_s": 39
+    "wall_s": 9.6,
+    "timeout_s": 29
   },
   {
     "case": "test_list_root_280.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_literal_provider_prefix_46.py",
     "wall_s": 0.4,
     "timeout_s": 2
   },
   {
+    "case": "test_literal_provider_prefix_46.py",
+    "wall_s": 0.9,
+    "timeout_s": 3
+  },
+  {
     "case": "test_live_truth.py",
-    "wall_s": 2.5,
-    "timeout_s": 8
+    "wall_s": 5.1,
+    "timeout_s": 16
   },
   {
     "case": "test_live_truth_ui.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_locale_ledger_est7hp3f.py",
@@ -1246,28 +1276,28 @@
   },
   {
     "case": "test_lock_wedge_44b.py",
-    "wall_s": 2.0,
-    "timeout_s": 6
+    "wall_s": 3.3,
+    "timeout_s": 10
   },
   {
     "case": "test_lost_handoff_sync_wake_r18.py",
-    "wall_s": 47.7,
+    "wall_s": 48.0,
     "timeout_s": 144
   },
   {
     "case": "test_machine_watch_94.py",
-    "wall_s": 62.1,
+    "wall_s": 62.2,
     "timeout_s": 187
   },
   {
     "case": "test_malformed_turn_541.py",
-    "wall_s": 12.5,
-    "timeout_s": 38
+    "wall_s": 13.6,
+    "timeout_s": 41
   },
   {
     "case": "test_malformed_turn_adopted_541.py",
-    "wall_s": 41.8,
-    "timeout_s": 126
+    "wall_s": 42.2,
+    "timeout_s": 127
   },
   {
     "case": "test_measured_zero_7ps8.py",
@@ -1276,23 +1306,23 @@
   },
   {
     "case": "test_mechanic_admission_gate_104.py",
-    "wall_s": 7.2,
-    "timeout_s": 22
+    "wall_s": 10.9,
+    "timeout_s": 33
   },
   {
     "case": "test_metrics_0923.py",
-    "wall_s": 1.3,
-    "timeout_s": 4
+    "wall_s": 1.7,
+    "timeout_s": 6
   },
   {
     "case": "test_metrics_fold_parity_114.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
+    "wall_s": 1.4,
+    "timeout_s": 5
   },
   {
     "case": "test_metrics_missing_ui.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_metrics_unknown_fold_114.py",
@@ -1301,22 +1331,22 @@
   },
   {
     "case": "test_model_law_dad50be0.py",
-    "wall_s": 7.1,
-    "timeout_s": 22
+    "wall_s": 8.7,
+    "timeout_s": 27
   },
   {
     "case": "test_model_preflight_0924.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_models_collapse_agentbytes.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
+    "wall_s": 1.8,
+    "timeout_s": 6
   },
   {
     "case": "test_motion_record_binding.mjs",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
@@ -1326,43 +1356,43 @@
   },
   {
     "case": "test_native_live_fanout.py",
-    "wall_s": 7.0,
+    "wall_s": 6.9,
     "timeout_s": 21
   },
   {
     "case": "test_nested_depth_knob_sy342110.py",
-    "wall_s": 15.4,
-    "timeout_s": 180
+    "wall_s": 76.2,
+    "timeout_s": 229
   },
   {
     "case": "test_nested_gate_run_dir_243.py",
-    "wall_s": 7.2,
-    "timeout_s": 22
+    "wall_s": 7.9,
+    "timeout_s": 24
   },
   {
     "case": "test_node_call_ceilings.py",
-    "wall_s": 7.3,
-    "timeout_s": 22
+    "wall_s": 8.7,
+    "timeout_s": 27
   },
   {
     "case": "test_node_click_expand.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_node_facts.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
+    "wall_s": 0.5,
+    "timeout_s": 2
   },
   {
     "case": "test_node_id_advisory.py",
-    "wall_s": 0.7,
+    "wall_s": 0.9,
     "timeout_s": 3
   },
   {
     "case": "test_node_metrics_receipt_r4.py",
-    "wall_s": 3.8,
-    "timeout_s": 12
+    "wall_s": 4.2,
+    "timeout_s": 13
   },
   {
     "case": "test_node_panel.mjs",
@@ -1371,48 +1401,53 @@
   },
   {
     "case": "test_node_telemetry_sidecar_wqml6.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
+    "wall_s": 1.1,
+    "timeout_s": 4
   },
   {
     "case": "test_node_types_registry.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_notice_batch_i9bn0.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
+    "wall_s": 7.9,
+    "timeout_s": 24
   },
   {
     "case": "test_notice_deferred_handoff_sy342.py",
-    "wall_s": 1.4,
+    "wall_s": 1.6,
     "timeout_s": 5
   },
   {
     "case": "test_notice_drain_sy34236.py",
-    "wall_s": 1.7,
-    "timeout_s": 6
+    "wall_s": 19.5,
+    "timeout_s": 59
   },
   {
     "case": "test_notice_drop_mnd.py",
-    "wall_s": 0.7,
+    "wall_s": 0.8,
     "timeout_s": 3
   },
   {
     "case": "test_notice_funnel_mnd.py",
-    "wall_s": 0.7,
+    "wall_s": 0.9,
     "timeout_s": 3
   },
   {
     "case": "test_notice_ledger_sy34264.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
+    "wall_s": 0.5,
+    "timeout_s": 2
   },
   {
     "case": "test_notice_miss_channels_qcoa9.py",
     "wall_s": 0.1,
     "timeout_s": 1
+  },
+  {
+    "case": "test_notice_tid_once_sy342_94.py",
+    "wall_s": 0.7,
+    "timeout_s": 3
   },
   {
     "case": "test_notify_docstring_settled_replay_sy342_73.py",
@@ -1426,42 +1461,42 @@
   },
   {
     "case": "test_numeric_type_validation_113.py",
-    "wall_s": 2.8,
-    "timeout_s": 9
+    "wall_s": 3.8,
+    "timeout_s": 12
   },
   {
     "case": "test_old_door_resume_152.py",
-    "wall_s": 6.1,
-    "timeout_s": 19
+    "wall_s": 8.4,
+    "timeout_s": 26
   },
   {
     "case": "test_on_exit_129.py",
-    "wall_s": 11.8,
-    "timeout_s": 36
+    "wall_s": 12.6,
+    "timeout_s": 38
   },
   {
     "case": "test_on_fail_h23.py",
-    "wall_s": 4.3,
-    "timeout_s": 13
+    "wall_s": 6.4,
+    "timeout_s": 20
   },
   {
     "case": "test_operator_vocabulary.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_originator_lookup_wk7l.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
+    "wall_s": 1.0,
+    "timeout_s": 3
   },
   {
     "case": "test_orphan_adopt_790c6ad.py",
-    "wall_s": 13.3,
-    "timeout_s": 40
+    "wall_s": 14.3,
+    "timeout_s": 43
   },
   {
     "case": "test_orphan_watch.py",
-    "wall_s": 0.7,
+    "wall_s": 0.9,
     "timeout_s": 3
   },
   {
@@ -1481,38 +1516,38 @@
   },
   {
     "case": "test_pack_provenance_w2n05.py",
-    "wall_s": 2.2,
-    "timeout_s": 7
+    "wall_s": 4.6,
+    "timeout_s": 14
   },
   {
     "case": "test_pack_provenance_wd1zu.py",
-    "wall_s": 3.1,
-    "timeout_s": 10
+    "wall_s": 6.1,
+    "timeout_s": 19
   },
   {
     "case": "test_package_source_only_756.py",
-    "wall_s": 1.7,
-    "timeout_s": 6
+    "wall_s": 5.7,
+    "timeout_s": 18
   },
   {
     "case": "test_packaging.py",
-    "wall_s": 22.9,
-    "timeout_s": 69
+    "wall_s": 40.6,
+    "timeout_s": 122
   },
   {
     "case": "test_pane_model_agentfirst.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_pane_origin_hardening.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_pane_render_uncapped.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_papercuts_0922.py",
@@ -1521,87 +1556,87 @@
   },
   {
     "case": "test_papercuts_0922b.py",
-    "wall_s": 14.2,
-    "timeout_s": 43
+    "wall_s": 10.8,
+    "timeout_s": 33
   },
   {
     "case": "test_params_contract_bwv0h.py",
-    "wall_s": 3.8,
-    "timeout_s": 12
-  },
-  {
-    "case": "test_park_watchdog.py",
-    "wall_s": 47.0,
-    "timeout_s": 141
-  },
-  {
-    "case": "test_parked_gate_pump_sy34231.py",
-    "wall_s": 51.3,
-    "timeout_s": 154
-  },
-  {
-    "case": "test_partial_block_87.py",
-    "wall_s": 7.5,
-    "timeout_s": 23
-  },
-  {
-    "case": "test_partial_release_hw-sq1.py",
-    "wall_s": 2.7,
-    "timeout_s": 9
-  },
-  {
-    "case": "test_partial_rescue_law_134.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
-  },
-  {
-    "case": "test_patch_amend_diff_2del.py",
-    "wall_s": 0.8,
-    "timeout_s": 3
-  },
-  {
-    "case": "test_persisted_retry_window_9ceqc.py",
-    "wall_s": 6.3,
+    "wall_s": 6.1,
     "timeout_s": 19
   },
   {
+    "case": "test_park_watchdog.py",
+    "wall_s": 47.1,
+    "timeout_s": 142
+  },
+  {
+    "case": "test_parked_gate_pump_sy34231.py",
+    "wall_s": 51.9,
+    "timeout_s": 156
+  },
+  {
+    "case": "test_partial_block_87.py",
+    "wall_s": 11.3,
+    "timeout_s": 34
+  },
+  {
+    "case": "test_partial_release_hw-sq1.py",
+    "wall_s": 4.0,
+    "timeout_s": 12
+  },
+  {
+    "case": "test_partial_rescue_law_134.py",
+    "wall_s": 0.1,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_patch_amend_diff_2del.py",
+    "wall_s": 1.6,
+    "timeout_s": 5
+  },
+  {
+    "case": "test_persisted_retry_window_9ceqc.py",
+    "wall_s": 35.1,
+    "timeout_s": 106
+  },
+  {
     "case": "test_personal_path_scrub_867.py",
-    "wall_s": 6.7,
-    "timeout_s": 21
+    "wall_s": 13.8,
+    "timeout_s": 42
   },
   {
     "case": "test_pill_rail.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_pill_rail_expand.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_pin_delta_check_133387.py",
-    "wall_s": 0.8,
-    "timeout_s": 3
+    "wall_s": 1.4,
+    "timeout_s": 5
   },
   {
     "case": "test_plugin_asks_165_remaining.py",
-    "wall_s": 1.3,
-    "timeout_s": 4
+    "wall_s": 2.3,
+    "timeout_s": 7
   },
   {
     "case": "test_plugin_asks_166_version_handshake.py",
-    "wall_s": 2.6,
-    "timeout_s": 8
+    "wall_s": 3.7,
+    "timeout_s": 12
   },
   {
     "case": "test_poll_census_wide_w1.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_poll_storm_bound_40zxg17.py",
-    "wall_s": 19.7,
+    "wall_s": 19.8,
     "timeout_s": 60
   },
   {
@@ -1616,18 +1651,18 @@
   },
   {
     "case": "test_portable_32.py",
-    "wall_s": 2.0,
-    "timeout_s": 6
+    "wall_s": 2.6,
+    "timeout_s": 8
   },
   {
     "case": "test_post_exit_strip_xwvu9.py",
-    "wall_s": 1.7,
-    "timeout_s": 6
+    "wall_s": 3.3,
+    "timeout_s": 10
   },
   {
     "case": "test_pr_tag_audit.py",
-    "wall_s": 2.4,
-    "timeout_s": 8
+    "wall_s": 4.1,
+    "timeout_s": 13
   },
   {
     "case": "test_preflight_liveness_152be7f7.py",
@@ -1636,72 +1671,72 @@
   },
   {
     "case": "test_private_core_imports.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
+    "wall_s": 1.3,
+    "timeout_s": 4
   },
   {
     "case": "test_private_core_imports_softguard.py",
-    "wall_s": 1.7,
-    "timeout_s": 6
+    "wall_s": 3.1,
+    "timeout_s": 10
   },
   {
     "case": "test_proctree_61.py",
-    "wall_s": 15.8,
-    "timeout_s": 48
+    "wall_s": 16.3,
+    "timeout_s": 49
   },
   {
     "case": "test_proctree_61b.py",
-    "wall_s": 29.7,
-    "timeout_s": 90
+    "wall_s": 31.9,
+    "timeout_s": 96
   },
   {
     "case": "test_proctree_identity_80.py",
-    "wall_s": 1.8,
+    "wall_s": 2.0,
     "timeout_s": 6
   },
   {
     "case": "test_proctree_nonleader_40zxg24.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_profile_home_0928.py",
-    "wall_s": 1.4,
-    "timeout_s": 5
-  },
-  {
-    "case": "test_profile_route_guard_pcg.py",
-    "wall_s": 0.3,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
+    "case": "test_profile_home_0928.py",
+    "wall_s": 1.7,
+    "timeout_s": 6
+  },
+  {
+    "case": "test_profile_route_guard_pcg.py",
+    "wall_s": 0.5,
+    "timeout_s": 2
+  },
+  {
     "case": "test_progress_channel_128.py",
-    "wall_s": 1.5,
+    "wall_s": 1.6,
     "timeout_s": 5
   },
   {
     "case": "test_prompt_run_dir_ced.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_prompt_workdir.py",
-    "wall_s": 0.9,
+    "wall_s": 0.8,
     "timeout_s": 3
   },
   {
+    "case": "test_prompt_workdir.py",
+    "wall_s": 1.9,
+    "timeout_s": 6
+  },
+  {
     "case": "test_proof_bench_env.mjs",
+    "wall_s": 0.5,
+    "timeout_s": 2
+  },
+  {
+    "case": "test_proof_harness_first_dial_order.mjs",
     "wall_s": 0.1,
     "timeout_s": 1
   },
   {
-    "case": "test_proof_harness_first_dial_order.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
-  },
-  {
     "case": "test_proof_harness_repro.mjs",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
@@ -1726,112 +1761,112 @@
   },
   {
     "case": "test_provenance_contract_126.py",
-    "wall_s": 1.2,
-    "timeout_s": 4
-  },
-  {
-    "case": "test_provenance_counters_57.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_prune_0923.py",
-    "wall_s": 5.6,
-    "timeout_s": 17
-  },
-  {
-    "case": "test_publisher_cap_1603.py",
-    "wall_s": 3.5,
-    "timeout_s": 11
-  },
-  {
-    "case": "test_px11_memoryerror_containment.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_quiet_submit_cutoff.py",
-    "wall_s": 2.2,
-    "timeout_s": 7
-  },
-  {
-    "case": "test_quorum_cause_guard_6226.py",
-    "wall_s": 1.6,
-    "timeout_s": 5
-  },
-  {
-    "case": "test_quorum_default_flip_eh1.py",
-    "wall_s": 19.4,
-    "timeout_s": 59
-  },
-  {
-    "case": "test_quorum_drain_deadline_06xk.py",
-    "wall_s": 14.7,
-    "timeout_s": 45
-  },
-  {
-    "case": "test_quorum_flip_replay_eh1.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
-  },
-  {
-    "case": "test_quorum_mode_eh1.py",
-    "wall_s": 2.0,
+    "wall_s": 1.9,
     "timeout_s": 6
   },
   {
-    "case": "test_quota_horizonless_25t.py",
-    "wall_s": 1.5,
-    "timeout_s": 5
-  },
-  {
-    "case": "test_ratelimit_54.py",
-    "wall_s": 4.9,
-    "timeout_s": 15
-  },
-  {
-    "case": "test_ratelimit_history_ja41.py",
-    "wall_s": 23.6,
-    "timeout_s": 71
-  },
-  {
-    "case": "test_ratelimit_park_walls_159c.py",
-    "wall_s": 16.5,
-    "timeout_s": 50
-  },
-  {
-    "case": "test_reap_receipt_o79j.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_reaper_reason_8.py",
+    "case": "test_provenance_counters_57.py",
     "wall_s": 0.3,
     "timeout_s": 1
   },
   {
-    "case": "test_reconcile_pass_az9.py",
-    "wall_s": 49.8,
-    "timeout_s": 150
+    "case": "test_prune_0923.py",
+    "wall_s": 7.0,
+    "timeout_s": 21
   },
   {
-    "case": "test_recovery_readout_e16.py",
-    "wall_s": 0.8,
-    "timeout_s": 3
-  },
-  {
-    "case": "test_redrive_seed_qh6.py",
-    "wall_s": 1.5,
-    "timeout_s": 5
-  },
-  {
-    "case": "test_redrive_verb_692.py",
+    "case": "test_publisher_cap_1603.py",
     "wall_s": 4.9,
     "timeout_s": 15
   },
   {
+    "case": "test_px11_memoryerror_containment.py",
+    "wall_s": 0.7,
+    "timeout_s": 3
+  },
+  {
+    "case": "test_quiet_submit_cutoff.py",
+    "wall_s": 2.3,
+    "timeout_s": 7
+  },
+  {
+    "case": "test_quorum_cause_guard_6226.py",
+    "wall_s": 2.3,
+    "timeout_s": 7
+  },
+  {
+    "case": "test_quorum_default_flip_eh1.py",
+    "wall_s": 22.4,
+    "timeout_s": 68
+  },
+  {
+    "case": "test_quorum_drain_deadline_06xk.py",
+    "wall_s": 15.9,
+    "timeout_s": 48
+  },
+  {
+    "case": "test_quorum_flip_replay_eh1.py",
+    "wall_s": 0.1,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_quorum_mode_eh1.py",
+    "wall_s": 3.1,
+    "timeout_s": 10
+  },
+  {
+    "case": "test_quota_horizonless_25t.py",
+    "wall_s": 2.0,
+    "timeout_s": 6
+  },
+  {
+    "case": "test_ratelimit_54.py",
+    "wall_s": 5.1,
+    "timeout_s": 16
+  },
+  {
+    "case": "test_ratelimit_history_ja41.py",
+    "wall_s": 23.4,
+    "timeout_s": 71
+  },
+  {
+    "case": "test_ratelimit_park_walls_159c.py",
+    "wall_s": 21.9,
+    "timeout_s": 66
+  },
+  {
+    "case": "test_reap_receipt_o79j.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_reaper_reason_8.py",
+    "wall_s": 0.5,
+    "timeout_s": 2
+  },
+  {
+    "case": "test_reconcile_pass_az9.py",
+    "wall_s": 50.6,
+    "timeout_s": 152
+  },
+  {
+    "case": "test_recovery_readout_e16.py",
+    "wall_s": 1.0,
+    "timeout_s": 3
+  },
+  {
+    "case": "test_redrive_seed_qh6.py",
+    "wall_s": 2.3,
+    "timeout_s": 7
+  },
+  {
+    "case": "test_redrive_verb_692.py",
+    "wall_s": 5.7,
+    "timeout_s": 18
+  },
+  {
     "case": "test_refusal_facts_t7yod.py",
-    "wall_s": 0.2,
+    "wall_s": 0.1,
     "timeout_s": 1
   },
   {
@@ -1846,12 +1881,12 @@
   },
   {
     "case": "test_release_identity_crew2a.py",
-    "wall_s": 0.9,
-    "timeout_s": 3
+    "wall_s": 1.5,
+    "timeout_s": 5
   },
   {
     "case": "test_release_lock_sibling_root_58.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
@@ -1861,8 +1896,8 @@
   },
   {
     "case": "test_release_zip_1nkx.py",
-    "wall_s": 46.1,
-    "timeout_s": 139
+    "wall_s": 48.8,
+    "timeout_s": 147
   },
   {
     "case": "test_repo_lane_decl_h951x.py",
@@ -1871,72 +1906,77 @@
   },
   {
     "case": "test_repo_render_459.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_require_route_25.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
-  },
-  {
-    "case": "test_resume_fresh_session_102.py",
-    "wall_s": 28.9,
-    "timeout_s": 87
-  },
-  {
-    "case": "test_resume_hint_130.py",
-    "wall_s": 48.0,
-    "timeout_s": 144
-  },
-  {
-    "case": "test_resume_override_aryh.py",
-    "wall_s": 13.0,
-    "timeout_s": 39
-  },
-  {
-    "case": "test_resume_spawn_log_hls8y.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_retry_knobs_23c.py",
-    "wall_s": 35.7,
-    "timeout_s": 108
-  },
-  {
-    "case": "test_review_fixes.py",
-    "wall_s": 16.3,
-    "timeout_s": 49
-  },
-  {
-    "case": "test_rework_accept_459.py",
     "wall_s": 0.2,
     "timeout_s": 1
   },
   {
+    "case": "test_require_route_25.py",
+    "wall_s": 1.4,
+    "timeout_s": 5
+  },
+  {
+    "case": "test_resume_fresh_session_102.py",
+    "wall_s": 29.6,
+    "timeout_s": 89
+  },
+  {
+    "case": "test_resume_hint_130.py",
+    "wall_s": 51.5,
+    "timeout_s": 155
+  },
+  {
+    "case": "test_resume_override_aryh.py",
+    "wall_s": 10.8,
+    "timeout_s": 33
+  },
+  {
+    "case": "test_resume_spawn_log_hls8y.py",
+    "wall_s": 0.2,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_retry_knobs_23c.py",
+    "wall_s": 35.6,
+    "timeout_s": 107
+  },
+  {
+    "case": "test_review_fixes.py",
+    "wall_s": 20.9,
+    "timeout_s": 63
+  },
+  {
+    "case": "test_rework_accept_459.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
+  },
+  {
     "case": "test_rework_bounded_790.py",
-    "wall_s": 20.6,
-    "timeout_s": 62
+    "wall_s": 27.5,
+    "timeout_s": 83
   },
   {
     "case": "test_rework_face_hygiene_sy34216.py",
-    "wall_s": 2.9,
-    "timeout_s": 9
+    "wall_s": 4.2,
+    "timeout_s": 13
   },
   {
     "case": "test_rework_loop_459.py",
-    "wall_s": 5.8,
-    "timeout_s": 18
+    "wall_s": 11.2,
+    "timeout_s": 34
   },
   {
     "case": "test_route_bake_cron_45b038.py",
-    "wall_s": 0.5,
+    "wall_s": 0.6,
     "timeout_s": 2
   },
   {
+    "case": "test_route_door_av3oj.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
+  },
+  {
     "case": "test_route_efforts_b3c98b2a.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
@@ -1945,13 +1985,18 @@
     "timeout_s": 1
   },
   {
+    "case": "test_route_hold_commit_with_note_orcj9290.py",
+    "wall_s": 3.2,
+    "timeout_s": 10
+  },
+  {
     "case": "test_route_hold_optout_retry_w56.py",
     "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_route_identity_699.py",
-    "wall_s": 0.5,
+    "wall_s": 0.4,
     "timeout_s": 2
   },
   {
@@ -1966,38 +2011,38 @@
   },
   {
     "case": "test_routes_echo_grouping_sy34220.py",
-    "wall_s": 1.0,
-    "timeout_s": 3
+    "wall_s": 3.1,
+    "timeout_s": 10
   },
   {
     "case": "test_routing_routes.py",
-    "wall_s": 0.6,
+    "wall_s": 0.4,
     "timeout_s": 2
   },
   {
     "case": "test_run_binding.py",
-    "wall_s": 1.7,
-    "timeout_s": 6
+    "wall_s": 2.9,
+    "timeout_s": 9
   },
   {
     "case": "test_run_budget_3acn.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
+    "wall_s": 0.7,
+    "timeout_s": 3
   },
   {
     "case": "test_run_context_seed_guard.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
+    "wall_s": 0.9,
+    "timeout_s": 3
   },
   {
     "case": "test_run_dir_proof_199.py",
-    "wall_s": 2.8,
+    "wall_s": 2.9,
     "timeout_s": 9
   },
   {
     "case": "test_run_dry_run.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
+    "wall_s": 3.3,
+    "timeout_s": 10
   },
   {
     "case": "test_run_terminal_owner_w2n08.py",
@@ -2006,18 +2051,18 @@
   },
   {
     "case": "test_run_tray.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_runctx_contract_kg3y.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
+    "wall_s": 1.0,
+    "timeout_s": 3
   },
   {
     "case": "test_runner_orphan_666.py",
-    "wall_s": 11.9,
-    "timeout_s": 36
+    "wall_s": 12.5,
+    "timeout_s": 38
   },
   {
     "case": "test_runner_watchdog_ip975.py",
@@ -2026,27 +2071,27 @@
   },
   {
     "case": "test_runs_offloop_ey31s.py",
-    "wall_s": 0.8,
+    "wall_s": 0.9,
     "timeout_s": 3
   },
   {
     "case": "test_runs_root_realpath_7ps8.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_s20_label_child.py",
     "wall_s": 0.5,
     "timeout_s": 2
   },
   {
+    "case": "test_s20_label_child.py",
+    "wall_s": 0.6,
+    "timeout_s": 2
+  },
+  {
     "case": "test_safe_root_workdir.py",
-    "wall_s": 1.9,
-    "timeout_s": 6
+    "wall_s": 3.9,
+    "timeout_s": 12
   },
   {
     "case": "test_sandbox_conftest_z2heo.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
@@ -2056,18 +2101,18 @@
   },
   {
     "case": "test_save_stale_literals_245.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_sched_live_before_record_sy342_29.py",
-    "wall_s": 55.3,
-    "timeout_s": 166
+    "wall_s": 50.7,
+    "timeout_s": 153
   },
   {
     "case": "test_schema_enum_107.py",
-    "wall_s": 1.9,
-    "timeout_s": 6
+    "wall_s": 3.0,
+    "timeout_s": 9
   },
   {
     "case": "test_schema_key_suggest_62.py",
@@ -2076,43 +2121,43 @@
   },
   {
     "case": "test_schema_max_472.py",
-    "wall_s": 1.6,
-    "timeout_s": 5
+    "wall_s": 2.3,
+    "timeout_s": 7
   },
   {
     "case": "test_schema_min_96.py",
-    "wall_s": 1.5,
-    "timeout_s": 5
+    "wall_s": 2.3,
+    "timeout_s": 7
   },
   {
     "case": "test_schema_rejection_values_25t.py",
-    "wall_s": 1.0,
-    "timeout_s": 3
+    "wall_s": 1.3,
+    "timeout_s": 4
   },
   {
     "case": "test_schema_values_e25_25t.py",
-    "wall_s": 0.9,
-    "timeout_s": 3
+    "wall_s": 1.4,
+    "timeout_s": 5
   },
   {
     "case": "test_scrub_nul_readme_580.py",
-    "wall_s": 0.3,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_scrub_surface_1w0hoy.py",
-    "wall_s": 5.1,
-    "timeout_s": 16
-  },
-  {
-    "case": "test_scrub_yml_166b.py",
-    "wall_s": 0.6,
+    "wall_s": 0.4,
     "timeout_s": 2
   },
   {
+    "case": "test_scrub_surface_1w0hoy.py",
+    "wall_s": 10.3,
+    "timeout_s": 31
+  },
+  {
+    "case": "test_scrub_yml_166b.py",
+    "wall_s": 1.3,
+    "timeout_s": 4
+  },
+  {
     "case": "test_seat_admission_deadline_g255.py",
-    "wall_s": 7.6,
-    "timeout_s": 23
+    "wall_s": 7.7,
+    "timeout_s": 24
   },
   {
     "case": "test_seat_admit_lock_r3.py",
@@ -2121,8 +2166,8 @@
   },
   {
     "case": "test_seat_cancel_at_ticket_r2_g255.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
+    "wall_s": 0.7,
+    "timeout_s": 3
   },
   {
     "case": "test_seat_cap_dotenv_gxjh6.py",
@@ -2136,7 +2181,7 @@
   },
   {
     "case": "test_seat_cap_provenance_w2n14.py",
-    "wall_s": 0.2,
+    "wall_s": 0.1,
     "timeout_s": 1
   },
   {
@@ -2146,42 +2191,42 @@
   },
   {
     "case": "test_seat_lending_identity_r2_g255.py",
-    "wall_s": 0.9,
+    "wall_s": 1.0,
     "timeout_s": 3
   },
   {
     "case": "test_seat_live_g2xx.py",
-    "wall_s": 36.4,
-    "timeout_s": 110
+    "wall_s": 37.1,
+    "timeout_s": 112
   },
   {
     "case": "test_seat_nesting_noprocs_g255.py",
-    "wall_s": 0.7,
+    "wall_s": 0.9,
     "timeout_s": 3
   },
   {
     "case": "test_seat_overadmit_857.py",
-    "wall_s": 27.5,
-    "timeout_s": 83
+    "wall_s": 28.4,
+    "timeout_s": 86
   },
   {
     "case": "test_seat_popen_exception_g255.py",
-    "wall_s": 0.5,
+    "wall_s": 0.6,
     "timeout_s": 2
   },
   {
     "case": "test_seat_postpopen_cleanup_r2_g255.py",
-    "wall_s": 1.3,
-    "timeout_s": 4
+    "wall_s": 1.4,
+    "timeout_s": 5
   },
   {
     "case": "test_seat_quorum_straggler_g255.py",
-    "wall_s": 3.7,
+    "wall_s": 3.8,
     "timeout_s": 12
   },
   {
     "case": "test_seat_ticket_identity_g255.py",
-    "wall_s": 1.2,
+    "wall_s": 1.3,
     "timeout_s": 4
   },
   {
@@ -2191,7 +2236,7 @@
   },
   {
     "case": "test_seats_not_a_run_g2xx.py",
-    "wall_s": 0.6,
+    "wall_s": 0.5,
     "timeout_s": 2
   },
   {
@@ -2201,13 +2246,13 @@
   },
   {
     "case": "test_selected_item_identity_cj2.py",
-    "wall_s": 11.6,
-    "timeout_s": 35
+    "wall_s": 12.1,
+    "timeout_s": 37
   },
   {
     "case": "test_selected_item_ownership_cj2.py",
-    "wall_s": 2.0,
-    "timeout_s": 6
+    "wall_s": 2.4,
+    "timeout_s": 8
   },
   {
     "case": "test_self_review_422_1866.py",
@@ -2216,13 +2261,13 @@
   },
   {
     "case": "test_session_create_terminal_scf.py",
-    "wall_s": 12.3,
-    "timeout_s": 37
+    "wall_s": 19.0,
+    "timeout_s": 57
   },
   {
     "case": "test_session_strip.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_session_tray.mjs",
@@ -2231,17 +2276,17 @@
   },
   {
     "case": "test_session_wake_101.py",
-    "wall_s": 16.0,
-    "timeout_s": 48
+    "wall_s": 19.9,
+    "timeout_s": 60
   },
   {
     "case": "test_session_wake_matrix_101.py",
-    "wall_s": 17.1,
-    "timeout_s": 52
+    "wall_s": 22.7,
+    "timeout_s": 69
   },
   {
     "case": "test_settings_route_z717.py",
-    "wall_s": 0.5,
+    "wall_s": 0.4,
     "timeout_s": 2
   },
   {
@@ -2251,23 +2296,23 @@
   },
   {
     "case": "test_settled_item_truth_cj2.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
+    "wall_s": 0.9,
+    "timeout_s": 3
   },
   {
     "case": "test_shard_merge_speed.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
+    "wall_s": 1.6,
+    "timeout_s": 5
   },
   {
     "case": "test_shard_weights_3p1ax.py",
-    "wall_s": 4.6,
-    "timeout_s": 14
+    "wall_s": 7.5,
+    "timeout_s": 23
   },
   {
     "case": "test_shelf_census_husk_hw0y7.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
+    "wall_s": 1.2,
+    "timeout_s": 4
   },
   {
     "case": "test_shelf_discovery_validation_828.py",
@@ -2281,28 +2326,28 @@
   },
   {
     "case": "test_shelf_isolation_71.py",
-    "wall_s": 0.3,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_ship20_fleet_window.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
-  },
-  {
-    "case": "test_ship20_fleet_window_render.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
-  },
-  {
-    "case": "test_ship20_gate_door.py",
-    "wall_s": 0.5,
+    "wall_s": 0.6,
     "timeout_s": 2
   },
   {
+    "case": "test_ship20_fleet_window.mjs",
+    "wall_s": 0.1,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_ship20_fleet_window_render.mjs",
+    "wall_s": 0.1,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_ship20_gate_door.py",
+    "wall_s": 0.7,
+    "timeout_s": 3
+  },
+  {
     "case": "test_ship20_gate_ui.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_ship20_graph.mjs",
@@ -2311,13 +2356,13 @@
   },
   {
     "case": "test_ship20_inspection_source.py",
-    "wall_s": 0.9,
+    "wall_s": 0.8,
     "timeout_s": 3
   },
   {
     "case": "test_ship20_timeline_jtf.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_ship20_tray_order.mjs",
@@ -2326,7 +2371,7 @@
   },
   {
     "case": "test_ship20_wake_owner_fixture.py",
-    "wall_s": 0.7,
+    "wall_s": 0.8,
     "timeout_s": 3
   },
   {
@@ -2336,17 +2381,17 @@
   },
   {
     "case": "test_silent_death_reaper_8.py",
-    "wall_s": 32.5,
-    "timeout_s": 98
+    "wall_s": 34.3,
+    "timeout_s": 103
   },
   {
     "case": "test_skey_title_budget.py",
-    "wall_s": 10.1,
-    "timeout_s": 31
+    "wall_s": 13.1,
+    "timeout_s": 40
   },
   {
     "case": "test_skill_docs.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
@@ -2355,14 +2400,29 @@
     "timeout_s": 0
   },
   {
+    "case": "test_skip_ledger_examples_heavy_sy342_123.py",
+    "wall_s": 42.7,
+    "timeout_s": 129
+  },
+  {
+    "case": "test_skip_ledger_examples_light_sy342_123.py",
+    "wall_s": 12.4,
+    "timeout_s": 38
+  },
+  {
+    "case": "test_skip_ledger_orcj9_18_1.py",
+    "wall_s": 13.7,
+    "timeout_s": 42
+  },
+  {
     "case": "test_skip_pass_bead_close_ikeon.py",
-    "wall_s": 2.4,
-    "timeout_s": 8
+    "wall_s": 3.7,
+    "timeout_s": 12
   },
   {
     "case": "test_skip_pass_effects_0lxnh.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
+    "wall_s": 1.1,
+    "timeout_s": 4
   },
   {
     "case": "test_spawn_enoent_retry_w33.py",
@@ -2371,73 +2431,73 @@
   },
   {
     "case": "test_spawn_expressibility_483.py",
-    "wall_s": 0.3,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_spawn_identity_title_sy34260.py",
-    "wall_s": 45.5,
-    "timeout_s": 137
-  },
-  {
-    "case": "test_spawn_ledger_8.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_spawn_seat_cap_scrub_mg5o2.py",
-    "wall_s": 1.9,
-    "timeout_s": 6
-  },
-  {
-    "case": "test_spawn_spacing_40zxg22.py",
-    "wall_s": 16.6,
-    "timeout_s": 50
-  },
-  {
-    "case": "test_sprint101_A-door.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_sprint101_D-surface.py",
     "wall_s": 0.5,
     "timeout_s": 2
   },
   {
+    "case": "test_spawn_identity_title_sy34260.py",
+    "wall_s": 46.3,
+    "timeout_s": 139
+  },
+  {
+    "case": "test_spawn_ledger_8.py",
+    "wall_s": 0.8,
+    "timeout_s": 3
+  },
+  {
+    "case": "test_spawn_seat_cap_scrub_mg5o2.py",
+    "wall_s": 2.2,
+    "timeout_s": 7
+  },
+  {
+    "case": "test_spawn_spacing_40zxg22.py",
+    "wall_s": 15.4,
+    "timeout_s": 47
+  },
+  {
+    "case": "test_sprint101_A-door.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_sprint101_D-surface.py",
+    "wall_s": 0.6,
+    "timeout_s": 2
+  },
+  {
     "case": "test_sprint101w2_B1-classes.py",
-    "wall_s": 44.1,
-    "timeout_s": 133
+    "wall_s": 44.8,
+    "timeout_s": 135
   },
   {
     "case": "test_sprint101w2_B2-retry.py",
-    "wall_s": 7.4,
-    "timeout_s": 23
+    "wall_s": 8.5,
+    "timeout_s": 26
   },
   {
     "case": "test_sprint101w2_C1-defaults.py",
-    "wall_s": 11.7,
-    "timeout_s": 36
+    "wall_s": 14.2,
+    "timeout_s": 43
   },
   {
     "case": "test_sprint101w2_C2-prompt.py",
-    "wall_s": 4.8,
-    "timeout_s": 15
+    "wall_s": 7.7,
+    "timeout_s": 24
   },
   {
     "case": "test_sprint101w2_C3-fanout-gates.py",
-    "wall_s": 60.8,
-    "timeout_s": 183
+    "wall_s": 63.7,
+    "timeout_s": 192
   },
   {
     "case": "test_sprint101w2_D2-steer-liveness.py",
-    "wall_s": 47.1,
-    "timeout_s": 142
+    "wall_s": 48.4,
+    "timeout_s": 146
   },
   {
     "case": "test_stale_queued_spawn_byft8.py",
-    "wall_s": 35.1,
-    "timeout_s": 106
+    "wall_s": 36.6,
+    "timeout_s": 110
   },
   {
     "case": "test_start_verb.py",
@@ -2446,63 +2506,63 @@
   },
   {
     "case": "test_state_db_final_errors_sy342120.py",
-    "wall_s": 4.6,
-    "timeout_s": 14
+    "wall_s": 0.7,
+    "timeout_s": 3
   },
   {
     "case": "test_status_clock_fold_sy34220.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_status_next.py",
     "wall_s": 0.8,
     "timeout_s": 3
   },
   {
+    "case": "test_status_next.py",
+    "wall_s": 1.4,
+    "timeout_s": 5
+  },
+  {
     "case": "test_status_read_once_wsr.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_steer_delivery_truth_42t.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
-  },
-  {
-    "case": "test_steer_live_40.py",
-    "wall_s": 4.2,
-    "timeout_s": 13
-  },
-  {
-    "case": "test_steer_push_sy3426.py",
-    "wall_s": 2.3,
-    "timeout_s": 7
-  },
-  {
-    "case": "test_steer_truth_0924.py",
-    "wall_s": 0.9,
+    "wall_s": 1.0,
     "timeout_s": 3
   },
   {
+    "case": "test_steer_live_40.py",
+    "wall_s": 4.9,
+    "timeout_s": 15
+  },
+  {
+    "case": "test_steer_push_sy3426.py",
+    "wall_s": 7.3,
+    "timeout_s": 22
+  },
+  {
+    "case": "test_steer_truth_0924.py",
+    "wall_s": 1.4,
+    "timeout_s": 5
+  },
+  {
     "case": "test_stop_core_handoff_kwb.py",
-    "wall_s": 2.5,
+    "wall_s": 2.6,
     "timeout_s": 8
   },
   {
     "case": "test_stop_escalation_kwb.py",
-    "wall_s": 2.1,
+    "wall_s": 2.2,
     "timeout_s": 7
   },
   {
     "case": "test_stop_reason_status_95.py",
-    "wall_s": 2.7,
-    "timeout_s": 9
+    "wall_s": 3.9,
+    "timeout_s": 12
   },
   {
     "case": "test_stored_session_nav.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_stored_session_order_cj2.py",
@@ -2511,38 +2571,43 @@
   },
   {
     "case": "test_straggler_fires_at_crossing.py",
-    "wall_s": 40.4,
-    "timeout_s": 122
+    "wall_s": 40.7,
+    "timeout_s": 123
   },
   {
     "case": "test_string_type_validation_59.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
+    "wall_s": 0.3,
+    "timeout_s": 1
   },
   {
     "case": "test_suite_admission_17.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
+    "wall_s": 0.7,
+    "timeout_s": 3
+  },
+  {
+    "case": "test_suite_dash_outdir_116.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
   },
   {
     "case": "test_suite_perfile_deadline_581.py",
-    "wall_s": 6.3,
-    "timeout_s": 19
+    "wall_s": 6.6,
+    "timeout_s": 20
   },
   {
     "case": "test_suite_pythonpath_1w0hoy.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
     "case": "test_suite_runs_root_762.py",
-    "wall_s": 45.4,
-    "timeout_s": 137
+    "wall_s": 87.0,
+    "timeout_s": 261
   },
   {
     "case": "test_suite_stale_receipt_m11.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
+    "wall_s": 0.7,
+    "timeout_s": 3
   },
   {
     "case": "test_suite_tempdir_cleanup_7ps8.py",
@@ -2551,18 +2616,18 @@
   },
   {
     "case": "test_suite_zero_discovery_112.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
+    "wall_s": 0.9,
+    "timeout_s": 3
   },
   {
     "case": "test_summary_all_nodes_p318w.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
+    "wall_s": 1.0,
+    "timeout_s": 3
   },
   {
     "case": "test_systemexit_stamp.py",
-    "wall_s": 0.8,
-    "timeout_s": 3
+    "wall_s": 1.5,
+    "timeout_s": 5
   },
   {
     "case": "test_tab_polish_48.mjs",
@@ -2571,18 +2636,23 @@
   },
   {
     "case": "test_tail_events_window.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_terminal_handoff_boundary_r19.py",
-    "wall_s": 2.0,
-    "timeout_s": 6
+    "wall_s": 2.1,
+    "timeout_s": 7
   },
   {
     "case": "test_terminal_partial_w2n08.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_terminal_session_settle_sy342113.py",
+    "wall_s": 3.9,
+    "timeout_s": 12
   },
   {
     "case": "test_tick_bridge.py",
@@ -2591,8 +2661,8 @@
   },
   {
     "case": "test_tick_pinned_launcher_p41.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
+    "wall_s": 0.4,
+    "timeout_s": 2
   },
   {
     "case": "test_tiebreak_law_1n7gx.py",
@@ -2601,8 +2671,8 @@
   },
   {
     "case": "test_tier_report_0924.py",
-    "wall_s": 2.0,
-    "timeout_s": 6
+    "wall_s": 2.7,
+    "timeout_s": 9
   },
   {
     "case": "test_tiers.py",
@@ -2610,19 +2680,29 @@
     "timeout_s": 1
   },
   {
+    "case": "test_timing_observe_forge_mwm7b5.py",
+    "wall_s": 3.5,
+    "timeout_s": 11
+  },
+  {
     "case": "test_title_resolver_l8i.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_tool_bridge_settings_9c41e2b7.py",
-    "wall_s": 19.8,
-    "timeout_s": 60
+    "wall_s": 16.9,
+    "timeout_s": 51
   },
   {
     "case": "test_tool_call_text_6st.py",
     "wall_s": 0.1,
     "timeout_s": 1
+  },
+  {
+    "case": "test_tool_free_helper_netting_sy342_19.py",
+    "wall_s": 6.5,
+    "timeout_s": 20
   },
   {
     "case": "test_tree_quiesce_reap.py",
@@ -2631,108 +2711,108 @@
   },
   {
     "case": "test_turn_accounting_contract_lw1eh.py",
-    "wall_s": 31.5,
-    "timeout_s": 95
+    "wall_s": 32.2,
+    "timeout_s": 97
   },
   {
     "case": "test_ui2_motion.mjs",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_ui2_proof_driver.mjs",
-    "wall_s": 0.4,
-    "timeout_s": 2
+    "wall_s": 0.7,
+    "timeout_s": 3
   },
   {
     "case": "test_unconditional_version_stamp.py",
-    "wall_s": 1.4,
-    "timeout_s": 5
+    "wall_s": 2.2,
+    "timeout_s": 7
   },
   {
     "case": "test_unlabeled_shelf_l8i.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
+    "wall_s": 1.0,
+    "timeout_s": 3
   },
   {
     "case": "test_upstream_hook_contract.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_v3_fixes.py",
-    "wall_s": 7.7,
-    "timeout_s": 24
+    "wall_s": 8.7,
+    "timeout_s": 27
   },
   {
     "case": "test_v4_fixes.py",
+    "wall_s": 7.0,
+    "timeout_s": 21
+  },
+  {
+    "case": "test_v5_fixes.py",
+    "wall_s": 9.3,
+    "timeout_s": 28
+  },
+  {
+    "case": "test_validate_0923.py",
     "wall_s": 6.0,
     "timeout_s": 18
   },
   {
-    "case": "test_v5_fixes.py",
-    "wall_s": 8.8,
-    "timeout_s": 27
-  },
-  {
-    "case": "test_validate_0923.py",
-    "wall_s": 6.2,
-    "timeout_s": 19
-  },
-  {
     "case": "test_validate_action_hack.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_validate_argv_474.py",
-    "wall_s": 3.1,
-    "timeout_s": 10
-  },
-  {
-    "case": "test_validate_run_ref.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_validate_semantic_warnings_udg.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_validator_caps.py",
     "wall_s": 0.3,
     "timeout_s": 1
   },
   {
+    "case": "test_validate_argv_474.py",
+    "wall_s": 6.4,
+    "timeout_s": 20
+  },
+  {
+    "case": "test_validate_run_ref.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_validate_semantic_warnings_udg.py",
+    "wall_s": 0.3,
+    "timeout_s": 1
+  },
+  {
+    "case": "test_validator_caps.py",
+    "wall_s": 0.4,
+    "timeout_s": 2
+  },
+  {
     "case": "test_version_truth_159.py",
-    "wall_s": 4.1,
-    "timeout_s": 13
+    "wall_s": 8.1,
+    "timeout_s": 25
   },
   {
     "case": "test_viewer_disconnect_orcj9129.py",
-    "wall_s": 9.8,
-    "timeout_s": 30
+    "wall_s": 10.1,
+    "timeout_s": 31
   },
   {
     "case": "test_wait_payload_76.py",
-    "wall_s": 16.6,
-    "timeout_s": 50
+    "wall_s": 21.9,
+    "timeout_s": 66
   },
   {
     "case": "test_wait_receipt_gate.py",
-    "wall_s": 9.9,
-    "timeout_s": 30
+    "wall_s": 10.7,
+    "timeout_s": 33
   },
   {
     "case": "test_waitgate_0923.py",
-    "wall_s": 11.3,
-    "timeout_s": 34
+    "wall_s": 13.5,
+    "timeout_s": 41
   },
   {
     "case": "test_wake_catchall_jbcrw.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
+    "wall_s": 0.7,
+    "timeout_s": 3
   },
   {
     "case": "test_wake_debounce_trailing_zmizd.py",
@@ -2746,23 +2826,23 @@
   },
   {
     "case": "test_wake_digest_agentbytes.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
+    "wall_s": 0.7,
+    "timeout_s": 3
   },
   {
     "case": "test_wake_exit_502_orcj157.py",
-    "wall_s": 14.0,
-    "timeout_s": 42
+    "wall_s": 14.7,
+    "timeout_s": 45
   },
   {
     "case": "test_wake_first_class_25t.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
     "case": "test_wake_hermetic_env.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
+    "wall_s": 1.6,
+    "timeout_s": 5
   },
   {
     "case": "test_wake_native_admission.py",
@@ -2776,48 +2856,53 @@
   },
   {
     "case": "test_wake_payload_pointers_501.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_wake_silent_tiers_1f7cn.py",
-    "wall_s": 0.8,
+    "wall_s": 0.9,
     "timeout_s": 3
   },
   {
     "case": "test_wake_single_events_read.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
     "case": "test_wake_test_scratch_xfcps.py",
-    "wall_s": 0.5,
+    "wall_s": 0.6,
     "timeout_s": 2
   },
   {
     "case": "test_wake_tristate_7rudf.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_wall_extend_session_595.py",
-    "wall_s": 40.2,
-    "timeout_s": 121
+    "wall_s": 40.8,
+    "timeout_s": 123
   },
   {
     "case": "test_wall_invariant_475.py",
-    "wall_s": 0.2,
+    "wall_s": 0.3,
     "timeout_s": 1
   },
   {
     "case": "test_wall_meter_133.py",
-    "wall_s": 0.7,
-    "timeout_s": 3
+    "wall_s": 1.2,
+    "timeout_s": 4
   },
   {
     "case": "test_wall_truth_42t.py",
-    "wall_s": 8.7,
-    "timeout_s": 27
+    "wall_s": 9.4,
+    "timeout_s": 29
+  },
+  {
+    "case": "test_wallkill_owner_turn_sy3425.py",
+    "wall_s": 42.3,
+    "timeout_s": 127
   },
   {
     "case": "test_wf_qa_render_group.mjs",
@@ -2826,8 +2911,8 @@
   },
   {
     "case": "test_wfcommon_contract_pins_batch3.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_wfcommon_contract_pins_batch4.py",
@@ -2846,43 +2931,43 @@
   },
   {
     "case": "test_wfcommon_contract_pins_batch7.py",
-    "wall_s": 0.1,
+    "wall_s": 0.2,
     "timeout_s": 1
   },
   {
     "case": "test_wfcommon_contract_pins_batch8.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_wfcommon_validator_contracts_batch2_vq9.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_wfcommon_validator_contracts_par_c9k.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_wfpid_owner_8.py",
-    "wall_s": 3.9,
-    "timeout_s": 12
+    "wall_s": 4.7,
+    "timeout_s": 15
   },
   {
     "case": "test_when_ancestry_0930.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_when_on_agent.py",
-    "wall_s": 0.0,
-    "timeout_s": 0
+    "wall_s": 0.1,
+    "timeout_s": 1
   },
   {
     "case": "test_when_on_agent_engine.py",
-    "wall_s": 2.9,
-    "timeout_s": 9
+    "wall_s": 4.1,
+    "timeout_s": 13
   },
   {
     "case": "test_wofify.py",
@@ -2891,8 +2976,8 @@
   },
   {
     "case": "test_z717_zero_directive_capture.mjs",
-    "wall_s": 0.9,
-    "timeout_s": 3
+    "wall_s": 0.6,
+    "timeout_s": 2
   },
   {
     "case": "test_zombie_reaper_continuous.py",

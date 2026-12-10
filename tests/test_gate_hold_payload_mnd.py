@@ -30,6 +30,7 @@ import os
 import shutil
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -71,7 +72,8 @@ r = RUNS / "mnd-hold"
 (r / "graph.json").write_text(json.dumps({"name": "mnd-hold", "nodes": NODES}))
 (r / "run.json").write_text(json.dumps({"owner": {"session_id": "hold-mnd"}}))
 (r / "wake_protocol").write_text("runner-authored/v1")
-(r / "gates" / "g1.held.json").write_text(json.dumps({"since": time.time() - 123}))
+_SINCE = time.time() - 123
+(r / "gates" / "g1.held.json").write_text(json.dumps({"since": _SINCE}))
 
 def rows():
     return [json.loads(l) for l in (r / "wake.jsonl").read_text().splitlines()]
@@ -94,6 +96,17 @@ check("diff-first: gate_hold_diff precedes the question field",
                                           "context": "new_hold"}, t[:240])
 check("the hold marker's clock renders as dwell age",
       abs((field(t, "gate_hold_dwell_s") or 0) - 123) <= 2, str(field(t, "gate_hold_dwell_s")))
+# est-sy342.11 item 2 residual: the acceptance names the hold's OWN entry
+# timestamp, not only a derived dwell — a dwell forces the owner to recompute
+# the hold's start from the row's ts (which is the NOTICE time, not the hold's).
+_ga = field(t, "gate_held_at")
+check("the notice carries the hold's OWN entry timestamp, ISO UTC, from the run's hold marker (RED on origin/main: field absent)",
+      isinstance(_ga, str)
+      and abs(datetime.fromisoformat(_ga.replace("Z", "+00:00")).timestamp() - _SINCE) <= 2,
+      str(_ga))
+check("gate_held_at is the hold entry, not the delivery instant (a derived-dwell-only notice re-based the hold to now)",
+      isinstance(_ga, str) and time.time() - datetime.fromisoformat(
+          _ga.replace("Z", "+00:00")).timestamp() >= 100, str(_ga))
 check("the declared hold timeout rides", field(t, "gate_hold_timeout_s") == 600, t[:240])
 check("template body after the separator stays verbatim",
       t.split(" \u2014 ", 1)[1] == wf._WAKE_TEMPLATES["gate.held"], t[:240])
@@ -115,6 +128,15 @@ check("refire: a bearer shape inside graph prose is redacted in the persisted ro
       "SYNTHHOLD" not in row2["text"] and "[redacted]" in row2["text"], row2["text"][:300])
 check("refire: the NEW question still rides (never suppressed for containing prose)",
       "v2" in str(field(t2, "gate_question")), t2[:300])
+check("refire: the hold's OWN entry timestamp rides UNMOVED from the marker (item 2 — the hold aged, its start did not move)",
+      field(t2, "gate_held_at") == field(t, "gate_held_at"), str(field(t2, "gate_held_at")))
+
+# ---- item 2 fallback: a hold with no park marker dates from its own ledger ----
+(r / "gates" / "g1.held.json").unlink()
+wf.notify(r, "gate.held", key="g1:hdefC", node="g1")
+t3 = rows()[-1]["text"]
+check("item 2 fallback: with no park marker the entry timestamp is the gate's last notified hold row (the run record's own hold-adjacent fact, not a fabrication; dwell would fall back the same way)",
+      field(t3, "gate_held_at") == rows()[-2]["ts"], f"{field(t3, 'gate_held_at')} vs {rows()[-2]['ts']}")
 
 # ---- honest degradation: unresolvable gate def -> id + new_hold, no lie ----
 wf.notify(r, "gate.held", key="ghostdef", node="ghostdef")

@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "note": "GitHub-era `(open PR #NN)` doc tags: PR numbers minted on GitHub before the 2026-12-08 trunk cutover, each with the GitHub state read at commit time (`gh pr view N --repo <owner>/<name> --json state,mergedAt`) and the read date in `checked`. Membership is provenance: a listed tag resolves from this snapshot (forge CI holds no GitHub credential); an unlisted tag keeps the live read. Shrink with `python3 scripts/pr_tag_audit.py --retire` as docs drop tags. See scripts/pr_tag_audit.py docstring (est-mwm7b.9).",
+  "tags": {}
+}
