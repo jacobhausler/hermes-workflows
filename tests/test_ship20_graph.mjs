@@ -394,7 +394,7 @@ const { FanStack, attemptTicks } = new Function(
     const useEffect = () => {}, navRestore = () => null
     ${grab('useGraphCamera')}
      ${grab('fanPageProjection')}
-     ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\n
+     ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\nconst MotionLedger = 'MotionLedger' // r4:motion: the instrument's ledger is a component (an element type here)\n
      ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
   )(jsx, jsxs, box, (...xs) => xs.filter(Boolean).join(' '), 'Dot', 'Vitals', s => s || 'unknown',
     ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,
