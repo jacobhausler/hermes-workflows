@@ -92,6 +92,20 @@ seam (mutation MR: delete the `_fold_stale_mark` call in `_digest_offers`).
 Leg 17 pins the production bind of the FU-3 order rule through `register()`
 itself (mutation MB: that bind call replaced by `pass`).
 
+est-sy342.144 (the #959 follow-ups) rides as legs 15b and 18 plus two
+strengthenings inside 13b: leg 15b adds the terminal faces ONLY
+`_exit_reason_terminal` can name (reason `stopped` + a tail ending
+`run.stopped`; reason `crashed: ...` + no events tail) so mutant MX (never
+terminal) goes red; leg 18 pins the mirror's LOCKSTEP with `wf._terminal_status`
+(AST predicate-constant equality plus behavioural parity over every
+`write_runner_exit` literal); the FU-a leg pins the not-in-snapshot arm on a
+NON-EMPTY readable set (the zero case cannot separate the arm from the
+`len >= 2` fallback); the FU-b strengthening makes the post-settle boundary
+assert OUR OWN return is None (the competitor-placed string made the
+not-shown conjunct vacuous). The render-point sibling of the fold re-check
+(`wf._gate_hold_staleness`) was folded onto the same reason law — pinned in
+tests/test_gate_hold_stale_render_sy342_11.py legs 6/7.
+
 Run: python3 tests/test_notice_batch_i9bn0.py
 """
 import importlib.util
@@ -1067,6 +1081,24 @@ check("13b FU-1: an accessor that RAISES and a core that LACKS the accessor both
       _raises13 is False and _missing13 is False,
       f"raises={_raises13} missing={_missing13}")
 
+# FU-a (est-sy342.144): the not-in-snapshot arm on a NON-EMPTY readable set.
+# The HOLD (7577320839) measured MN ('that arm answers presence') as surviving
+# the file; on fresh origin/main the rewritten zero case already reddens MN
+# (empty set + bound own walks the arm). What the zero case CANNOT separate is
+# the arm from the fallback arithmetic — `len(snapshot) >= 2` also answers
+# False on an empty set. This seeds the force-reload-midpoint face the
+# docstring names (own absent, two other registrants present): the arm answers
+# False, the len-based sibling answers True, so MN dies here on BOTH shapes.
+_stub_a18b = lambda result=None, **_kw: None       # a second, silent registrant
+_seed13(_competitor_13, _stub_a18b)                 # NON-EMPTY, ours ABSENT
+_absent18b = _ns13._competitor_present()
+_seed13(_competitor_13, door._notice_tool_result)   # restore the comp-first shape
+check("13b FU-a: our bound callback absent from a NON-EMPTY readable set answers False — "
+      "the force-reload-midpoint face; RED under mutation MN (arm answers presence) AND "
+      "under the fallback-arithmetic sibling that re-adopts len >= 2, which the empty-seed "
+      "zero case cannot tell apart",
+      _absent18b is False, f"absent={_absent18b}")
+
 rS8 = mk_run("i9bn0-swallowed", OWNER)[0]
 check("13b setup: notice spools", notify_quiet(rS8, "run.failed", key="sw") == "spooled")
 _COMP13["say"] = True
@@ -1088,11 +1120,16 @@ check("13b: the next boundary RE-OFFERS the swallowed digest before settling it 
       str(_p2)[:160])
 _COMP13["say"] = True
 _p3 = _boundary13("S3")
+_d3 = door._notice_tool_result(result="S3", session_id=OWNER, conversation_id=OWNER)
 check("13b: after settling, a further boundary carries no digest inline (one settle row, "
-      "no duplicate — RED under a re-offer-always cure)",
-      not _shown13(rS8, _p3)
+      "no duplicate — RED under a re-offer-always cure). FU-b (est-sy342.144): the direct "
+      "None read is the load-bearing conjunct — with the competitor ordered first and "
+      "speaking, the placed string is the competitor's whatever ours returns, so the "
+      "not-shown conjunct alone cannot see an UNSETTLED inline re-presentation",
+      _d3 is None
+      and not _shown13(rS8, _p3)
       and sum(1 for x in wake_rows(rS8) if x.get("delivered") is True) == 1,
-      str(_p3)[:160])
+      str(_d3)[:160])
 # The turn-end leg: a claim a competing boundary left offered must ride the
 # coalesced fold WAKE (a POST placement cannot be outvoted) instead of dying as
 # an offered claim.
@@ -1373,6 +1410,75 @@ check("17 FU-3 (B3): register(ctx) hands the spool the EXACT callback it placed 
       "(RED under MB: bind_own_registrant(_fn) replaced by pass keeps the spool unbound)",
       _own17 is _c17.hooks.get("transform_tool_result") is door._notice_tool_result,
       f"bound={_own17 is not None} placed={_c17.hooks.get('transform_tool_result') is not None}")
+
+# ---- 18. est-sy342.144 FU-g — terminal-reason LOCKSTEP (the shape of
+# r2/probe/lockstep.py, MERGE 7577811739). _exit_reason_terminal mirrors
+# wf._terminal_status with a comment only: nothing fails when wf.py gains a
+# terminal reason and the mirror is not taught. This leg AST-extracts the
+# PREDICATE constants of both functions (comparison operands and
+# startswith/endswith args — not the return words, which legitimately differ)
+# and demands the sets agree, then runs behavioural parity over every literal
+# reason at a write_runner_exit call site (f-string prefixes carry their
+# literal head; a prefix/equality predicate sees exactly that head) plus the
+# documented closed set. A new terminal reason on one side reddens until both
+# helpers — and the render point folded onto them by FU-d — agree.
+import ast as _ast18
+
+
+def _pred_consts18(fn):
+    out = set()
+    for c in _ast18.walk(fn):
+        if isinstance(c, _ast18.Compare):
+            for comp in c.comparators:
+                if isinstance(comp, _ast18.Constant) and isinstance(comp.value, str):
+                    out.add(comp.value)
+                elif isinstance(comp, _ast18.Tuple):
+                    out.update(e.value for e in comp.elts
+                               if isinstance(e, _ast18.Constant) and isinstance(e.value, str))
+        elif (isinstance(c, _ast18.Call) and isinstance(c.func, _ast18.Attribute)
+                and c.func.attr in ("startswith", "endswith")):
+            out.update(a.value for a in c.args
+                       if isinstance(a, _ast18.Constant) and isinstance(a.value, str))
+    return out
+
+
+def _fn18(tree, name):
+    return next((n for n in _ast18.walk(tree)
+                 if isinstance(n, _ast18.FunctionDef) and n.name == name), None)
+
+
+_tree_wf18 = _ast18.parse((BUILD / "wf.py").read_text())
+_tree_sp18 = _ast18.parse((BUILD / "notice_spool.py").read_text())
+_fn_ts18 = _fn18(_tree_wf18, "_terminal_status")
+_fn_er18 = _fn18(_tree_sp18, "_exit_reason_terminal")
+_pred_wf18 = _pred_consts18(_fn_ts18) if _fn_ts18 else set()
+_pred_sp18 = _pred_consts18(_fn_er18) if _fn_er18 else set()
+_lit18 = set()
+for _n18 in _ast18.walk(_tree_wf18):
+    if (isinstance(_n18, _ast18.Call) and isinstance(_n18.func, _ast18.Name)
+            and _n18.func.id == "write_runner_exit" and len(_n18.args) >= 2):
+        _a18 = _n18.args[1]
+        if isinstance(_a18, _ast18.Constant) and isinstance(_a18.value, str):
+            _lit18.add(_a18.value)
+        elif isinstance(_a18, _ast18.JoinedStr):
+            _head18 = "".join(v.value for v in _a18.values
+                              if isinstance(v, _ast18.Constant) and isinstance(v.value, str))
+            if _head18:
+                _lit18.add(_head18)
+_probe18 = _lit18 | {"done", "stopped", "crashed: boom", "blocked by failed n1",
+                     "aborted by stop", "graph stuck", "held at remit",
+                     "blocked: plugin version handshake", "interrupted: runner killed"}
+_parity18 = all((wf._terminal_status(_r) is not None)
+                == door._notice_spool._exit_reason_terminal(_r) for _r in _probe18)
+check("18 FU-g: the mirror and wf._terminal_status extract the SAME predicate-constant set, "
+      "both non-empty, and classify every write_runner_exit literal reason plus the closed-"
+      "set probes identically (RED when either side learns/forgets a terminal reason alone — "
+      "e.g. drop `or r == \"graph stuck\"` from the mirror — and RED under MX, which empties "
+      "the mirror's set against wf's)",
+      _fn_ts18 is not None and _fn_er18 is not None
+      and bool(_pred_wf18) and _pred_wf18 == _pred_sp18
+      and _parity18 and len(_lit18) >= 4,
+      f"wf={sorted(_pred_wf18)} spool={sorted(_pred_sp18)} parity={_parity18} lits={sorted(_lit18)}")
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
