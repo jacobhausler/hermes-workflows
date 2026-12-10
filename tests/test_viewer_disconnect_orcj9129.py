@@ -831,5 +831,93 @@ with TemporaryDirectory(prefix="vd129n2c-") as td5:
           str((str(rec5.get("error", ""))[:300], l5)))
     gwc.stop()
 
+# ---- N2d (est-sy342.119 item 2): the RAW-RECORD (on_exit) face of the ----------
+# launched-title join. N2c drives the ACTIVE-CHILD identity, whose `skey`
+# carries the launched title verbatim — so the mutant M3 (`str(child.get("skey")
+# or "")` in place of `_launched_title(child)`) survives it at 47/0. The on_exit
+# adoption hands _adopt_child the RAW nodes/<id>.json record, whose `skey` is
+# the bare base and whose launched title rides ONLY in `spawn_cmd`. Force the
+# shape the joins disagree on: launched #a1 at spawn_no=2, minted by the real
+# write_spawn_record. M3 falls back to attempt 0 (the #a0 decoy); a counter
+# re-derivation names #a2 (no row); only the argv read settles the LIVE #a1
+# turn (PR #934 r3 FU-1).
+with TemporaryDirectory(prefix="vd129n2d-") as td6:
+    h6 = Path(td6)
+    db6 = h6 / "state.db"
+    c6 = sqlite3.connect(db6)
+    c6.execute(SCHEMA)
+    c6.commit()
+    c6.close()
+    N2D_BASE = "wf:n2raw:work"
+    N2D_SID = "local-" + "n5" * 24 + "00"
+    seed(db6, N2D_SID, N2D_BASE + "#a1", ended=None)                    # LIVE turn
+    seed(db6, "local-n2d-prior", N2D_BASE + "#a0", ended=None)          # M3's target
+    seed(db6, "local-n2d-bare", N2D_BASE, ended=None)                   # bare-skey decoy
+    gwd = FakeGateway(h6 / "gw.sock", db6, settle_after_dial=True)
+    run6 = h6 / "runs" / "n2raw"
+    (run6 / "nodes").mkdir(parents=True)
+    (run6 / "gates").mkdir()
+    (run6 / "logs").mkdir()
+    node6 = {"id": "work", "type": "agent", "goal": "raw record",
+             "schema": {"type": "object", "required": ["verdict"]}}
+    (run6 / "graph.json").write_text(json.dumps({"name": "n2raw", "nodes": [node6]}))
+    lp6 = run6 / "logs" / "work.a1.log"
+    lp6.write_text("Working...\n```json\n{verdict: half-written\n```\n"
+                   + DISC_ERR + "\n\nsession_id: " + N2D_SID + "\n")
+    _argv6 = [sys.executable, "-c", "import time; time.sleep(30)",
+              "--continue", N2D_BASE + "#a1", "--create-if-missing"]
+    _orph6 = subprocess.Popen(_argv6)
+    time.sleep(0.3)                     # the exec lands before the record write
+    wf.write_spawn_record(run6, node6, {"work": node6}, None, 2, _argv6, lp6,
+                          _orph6.pid, N2D_BASE)
+    child6 = json.loads((run6 / "nodes" / "work.json").read_text())    # the RAW record
+    _orph6.kill(); _orph6.wait()        # the orphan dies on the disconnect print
+    check("N2d (FU-1): the raw record really drifts — bare base `skey`, cumulative "
+          "spawn_no 2, launched #a1 only in spawn_cmd (the shape N2c's identity "
+          "cannot express)",
+          child6.get("skey") == N2D_BASE and child6.get("attempt") == 2
+          and N2D_BASE + "#a1" in (child6.get("spawn_cmd") or []),
+          str({k: child6.get(k) for k in ("skey", "attempt", "spawn_cmd")})[:300])
+    meta6 = {"_run": run6, "hermes_bin": "/bin/false", "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 20}
+    with _env({"HERMES_HOME": str(h6), "HERMES_WF_GATEWAY_SOCK": str(h6 / "gw.sock")}), \
+            patch.object(wf, "_native_wake", return_value=None), \
+            patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+        rec6 = wf._adopt_child(meta6, node6, None, child6, node6["schema"])
+    gs6 = rec6.get("gateway_settlement") or {}
+    for _ in range(50):                 # the FakeGateway records after its ack
+        if gwd.frames:
+            break
+        time.sleep(0.02)
+    _f6 = gwd.frames[0] if gwd.frames else {}
+    check("N2d (FU-1): the raw-record adopted death settles the row under the "
+          "argv-read LAUNCHED title — RED under M3 (bare skey -> the #a0 decoy) "
+          "and under a counter re-derivation (-> #a2, no row)",
+          rec6.get("status") == "failed"
+          and rec6.get("error_class") == "viewer_disconnect"
+          and gs6.get("session_id") == N2D_SID and gs6.get("settled") is True
+          and gs6.get("phase") == "settled_after_dial",
+          str({k: rec6.get(k) for k in ("status", "error_class", "gateway_settlement")}))
+    check("N2d (FU-1): exactly ONE cancel frame, and it is the LIVE #a1 turn's SID "
+          "— never the #a0 decoy, never the bare skey",
+          len(gwd.frames) == 1
+          and _f6.get("verb") == "session.interrupt"
+          and (_f6.get("params") or {}).get("session_id") == N2D_SID,
+          str(gwd.frames[:2]))
+    c6b = sqlite3.connect(db6)
+    l6 = dict(c6b.execute("select title, ended_at from sessions").fetchall())
+    c6b.close()
+    check("N2d (FU-1): the operator error names the LAUNCHED #a1 title only; the "
+          "#a0 and bare decoys stay live and untouched",
+          N2D_BASE + "#a1" in (rec6.get("error") or "")
+          and N2D_BASE + "#a0" not in (rec6.get("error") or "")
+          and "settlement verified" in (rec6.get("error") or "")
+          and l6.get(N2D_BASE) is None and l6.get(N2D_BASE + "#a0") is None
+          and l6.get(N2D_BASE + "#a1") is not None,
+          str((str(rec6.get("error", ""))[:300], l6)))
+    gwd.stop()
+
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
