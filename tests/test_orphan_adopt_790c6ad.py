@@ -50,6 +50,13 @@ def env_for(fake_log):
     for k in ("FAKE_MODE", "FAKE_ATTEMPT_DIR", "FAKE_PID_LOG", "FAKE_ARGV_LOG",
               "FAKE_PROMPT_LOG", "FAKE_API_CALLS", "FAKE_POLL_SLEEP", "FAKE_EARLY_SLEEP"):
         e.pop(k, None)
+    # est-sy342.127: this file counts stub invocations to prove NO re-spawn —
+    # the `chat --help` capability probe is a measurement, not a spawn, and the
+    # stub would count it (and stall the bounded probe on its sleep). The
+    # operator off-switch keeps this file's spawn-count law at the pre-managed
+    # contract; the probe's own law is pinned by
+    # tests/test_child_managed_sy342_127.py.
+    e["WORKFLOW_CHILD_MANAGED"] = "0"
     e["STUB_SLEEP"] = "12"          # children outlive the kill+respawn window with margin
     return e
 

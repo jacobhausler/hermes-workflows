@@ -234,7 +234,9 @@ check("S1d the second same-pass spawn's RECORDED reservation sits exactly one "
       "instants. Reversal: `slot + interval` -> `slot` in `_spawn_space_gate` "
       "collapses the lattice to -1.000 and reddens S1d, S2b, S5b and S6's bound "
       "together; a mutant that returns the charge without sleeping it reddens "
-      "the covers-the-charge half here alone)",
+      "the covers-the-charge half here, and — cross-process — S2f's span floor, "
+      "added by est-sy342.130 FU-5 because this in-process half was the wake "
+      "claim's only teeth)",
       r is None and sv1 is not None and sv2 is not None
       and abs((sv2 - sv1) - INTERVAL) <= 0.002
       and _charged > 0 and dt2 >= _charged / 1000.0 - 0.05,
@@ -310,6 +312,21 @@ check("S2d each runner's waits are loud on its own ledger (>=2 door.spacing rows
 check("S2e still exactly one new seats-dir file after the cross-process fan",
       STAMP.exists() and sorted(p.name for p in SEATS.iterdir()) == ["spawn-stamp.txt"],
       str(sorted(p.name for p in SEATS.iterdir())))
+check("S2f the six cross-process starts are themselves spaced: the last start "
+      "lands at least four intervals past the first (est-sy342.130 FU-5: S2b's "
+      "re-base moved the pool claim onto the recorded lattice, which pinned the "
+      "BOOKINGS but left the cross-process SLEEP unpinned — the wake half of "
+      "the claim had no teeth outside a process until now. Unlike the old "
+      "`min(gap)` form this is a one-sided floor: each child's start is its own "
+      "post-call print, a late wake can only pull the SPAN down when the child "
+      "holding the EARLIEST slot wakes latest, and the 1.0 s allowance covers "
+      "one full interval of wake latency — no two-sided reordering bet lives "
+      "here. Reversal: a spacing gate that books and reports the charge but "
+      "skips the park clusters all six starts at the entry (span ~0.05, and a "
+      "1/10-park form reads ~0.5) — the cross-process half of that reddening "
+      "lives here, and the in-process half is S1d's covers-the-charge leg)",
+      len(starts) == 6 and starts[-1] - starts[0] >= 5 * INTERVAL - 1.0,
+      f"span={starts[-1] - starts[0]:.2f}")
 
 # ---------------- S3 corrupt / empty / far-future stamps never block --------
 # H2 (review follow-up 2): never-block is proved from the door's OWN decision
@@ -384,19 +401,60 @@ check("S5a WORKFLOW_DOOR=off bypasses spacing too (exact fail-open, one hatch): 
       f"dt={dt:.3f}/{dt2:.3f} stamps={sv5a}/{sv5b}")
 os.environ.pop("WORKFLOW_DOOR", None)
 os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0.15"
-disarm_stamp()
-r, dt, e1, k1 = gate(run5)
-r, dt, e2, k2 = gate(run5, i=1)
+# S5b, load-free (est-sy342.130 FU-1, the review's cure): seed the stamp in
+# the FUTURE so call 1 itself owes and books — the paid row is then a
+# certainty, not an arrival — and start call 2 from a poll on call 1's
+# BOOKING, not on its return, so its entry latency measures from the
+# reservation instead of adding a whole sleep-wake on top of the interval.
+# Same lattice shape as S6: the equalities read off the seeded base. The old
+# form (stamp seeded in the PAST, both calls sequential) bet the row on
+# call 2 arriving inside the 0.15 s window: a loaded runner delivered it a
+# hair past k1 — owed zero, booked no row, step still read 0.1520 — and the
+# #946 re-review logged that exact `step=0.1500 rows=[]` red twice on hosted
+# heads. The 1.0 s lead absorbs call 1's entry; what remains timed is call
+# 2's start-to-booking window, a sub-millisecond path with no sleep-wake in
+# it, ~100x narrower than the bet this replaces.
+_seed = round(time.time() + 1.0, 3)
+STAMP.write_text(f"{_seed}\n")
+_out5b = {}
+
+
+def _s5b_call(i):
+    _out5b[i] = gate(run5, i=i)
+
+
+_t1 = threading.Thread(target=_s5b_call, args=(0,))
+_t1.start()
+_deadline = time.time() + 5.0                # a missing booking reddens at
+booked = _seed                               # the step, after a bounded poll
+while booked == _seed and time.time() < _deadline:
+    time.sleep(0.001)
+    try:
+        booked = float(STAMP.read_text().strip())  # a mid-write partial read
+    except ValueError:                               # looks like no change
+        booked = _seed
+_t2 = threading.Thread(target=_s5b_call, args=(1,))   # call 1's reservation,
+_t2.start()                                           # observed while call 2
+_t1.join(30)                                          # can't exist
+_t2.join(30)
+k2 = _out5b[1][3]
 check("S5b the knob retimes the RECORDED lattice, not merely the observed gap: "
-      "with 0.15 the second booking is exactly 0.15 s after the first, and the "
-      "door's own receipt names the interval it applied (est-sy342.109 item 4: "
-      "the old bet `0.1 <= e2 - e1 < 1.0` is a return-instant statement and once "
-      "read 0.041 across legs on a mutated tree; the lattice step and the receipt "
-      "are file contents. Reversal: a `_spawn_spacing_s` that ignores the knob "
-      "steps 1.000 here and stamps 1.0 on the receipt)",
-      abs((k2 - k1) - 0.15) <= 0.002
+      "with a future-seeded stamp the first booking is exactly one interval "
+      "after the seed and the second exactly two, and the door's own receipt "
+      "names the interval it applied (est-sy342.109 item 4 + est-sy342.130 "
+      "FU-1: the paid-row conjunct was an arrival bet — seeded in the PAST, "
+      "the row could only come from call 2 and a late call 2 booked none, so "
+      "`rows=[]` reddened the leg with the step equality gray-passing at "
+      "0.150x; future-seeding moves the row to call 1's forced debt and the "
+      "steps to the seed base. Reversal: a `_spawn_spacing_s` that ignores "
+      "the knob steps 1.000 here and stamps 1.0 on the receipt; a stamp "
+      "write of `slot` instead of `slot + interval` parks the first booking "
+      "at the seed itself and reddens the step1 equality at 0.0000)",
+      abs((booked - _seed) - 0.15) <= 0.002
+      and abs((k2 - _seed) - 0.30) <= 0.002
       and any(x.get("interval_s") == 0.15 for x in spacing_rows(run5)),
-      f"step={k2 - k1:.4f} k1={k1} k2={k2} rows={spacing_rows(run5)}")
+      f"step1={booked - _seed:.4f} step2={k2 - _seed:.4f} "
+      f"rows={spacing_rows(run5)}")
 os.environ["WORKFLOW_SPAWN_SPACING_S"] = "soon"
 check("S5c garbage on the knob reads as the default, never as off and never raises",
       getattr(wfmod, "_spawn_spacing_s", lambda: -1.0)() == 1.0)
@@ -454,8 +512,8 @@ check("S6 with the run's create hold armed, same-pass spawns still admit no "
       len(ends6) == 4 and _parks6 and max(x["park_s"] for x in _parks6) >= 1.5
       and stamp_val() - _S6_SEED >= 4 * INTERVAL - 0.01
       and stamp_val() - _S6_SEED >= 2.0 + 4 * INTERVAL - 0.01,
-      f"gaps={gaps6} admits={[round(e - t6, 3) for e in ends6]} "
-      f"parks={_parks6} lattice={stamp_val() - _S6_SEED:.3f}")
+      f"lattice={stamp_val() - _S6_SEED:.3f} gaps={gaps6} "
+      f"admits={[round(e - t6, 3) for e in ends6]} parks={_parks6}")
 check("S6 the hold-postponed admits book their waits loudly",
       len(spacing_rows(run6)) >= 3, f"{len(spacing_rows(run6))} rows")
 

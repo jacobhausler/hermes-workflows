@@ -245,5 +245,51 @@ for p in sorted(HERE.glob("*.py")):
         leakers.append(p.name)
 check("S3 every in-process door writer pins WF_RUNS_ROOT + settings.runs_root", not leakers, f"leakers: {leakers}")
 
+# ---- S6 (est-sy342.133 FU-5): door-LAUNCHING test files must scrub the caller's ----
+# session identity and nesting pins, or PR #945's B1 class bites the next new file:
+# a gateway-served shell's HERMES_SESSION_ID (or a child shell's WF_RUN_ID/WF_RUN_DEPTH)
+# makes the door's depth gate join the TEST's run — fail-closed
+# (caller-run-record-unreadable) on every launch. The law is the shared helper: import
+# tests/wf_caller_scrub and call scrub_caller_identity() before spec-loading the door,
+# or keep a deliberate own-file scrub marked `# caller-scrub:`. The LEDGER below is
+# FROZEN debt — files matching the shape that today rely on the suite's per-case env
+# strip and are unproven under a solo poison run (each #945 B1 red began exactly
+# there). The set may only SHRINK: adopting the helper (or the marker) deletes an
+# entry; a NEW door-launching file not on this list fails here RED.
+CALLER_SCRUB_LEDGER = {
+    "11-canary.py", "11-golden-solo.py", "11-lane-supervisor.py",
+    "test_11_door_lane.py", "test_11_integration_claim.py", "test_11_integration_team.py",
+    "test_agent_experience_p01.py", "test_concurrency_bake_100.py", "test_death_loud_3qo.py",
+    "test_dispatch_verb.py", "test_door_general_51.py", "test_door_lib_50.py",
+    "test_engine_next_cut.py", "test_from_searched_roots_orcj965.py",
+    "test_gateway_stop_cancel_orcj9121.py", "test_golden_seat_no_inherited_identity_862.py",
+    "test_grant_ledger_generation_3qo.py", "test_graph_result_158.py",
+    "test_harness_probe_and_park_races.py", "test_integration_080.py", "test_machine_watch_94.py",
+    "test_mechanic_admission_gate_104.py", "test_model_law_dad50be0.py",
+    "test_node_call_ceilings.py", "test_node_telemetry_sidecar_wqml6.py", "test_on_exit_129.py",
+    "test_owner_session_override_z717.py", "test_retry_knobs_23c.py", "test_route_door_av3oj.py",
+    "test_routes_echo_grouping_sy34220.py", "test_run_budget_3acn.py", "test_run_dir_proof_199.py",
+    "test_runner_watchdog_ip975.py", "test_seat_cap_override_856.py", "test_sprint101_D-surface.py",
+    "test_steer_push_sy3426.py", "test_steer_truth_0924.py", "test_string_type_validation_59.py",
+    "test_validate_run_ref.py", "test_wait_payload_76.py", "test_wait_receipt_gate.py",
+    "test_card_backend_080.py", "test_card_notice_157.py", "test_daemonize_8.py",
+    "test_graph_legacy_pin_hw_sl0.py", "test_launcher_config.py", "test_library_door_orcj9592.py",
+    "test_lost_handoff_sync_wake_r18.py", "test_node_id_advisory.py", "test_profile_home_0928.py",
+    "test_run_binding.py", "test_run_context_seed_guard.py", "test_runctx_contract_kg3y.py",
+    "test_unlabeled_shelf_l8i.py", "test_wall_invariant_475.py",
+}
+unscrubbed = []
+for p in sorted(HERE.glob("*.py")):
+    if p.name in (Path(__file__).name, "fake_hermes.py", "wf_caller_scrub.py"):
+        continue
+    t = p.read_text(encoding="utf-8", errors="replace")
+    launched = "act_run(" in t or '"action": "run"' in t or "'action': 'run'" in t
+    if ("spec_from_file_location" in t and "__init__.py" in t and launched
+            and "wf_caller_scrub" not in t and "# caller-scrub:" not in t
+            and p.name not in CALLER_SCRUB_LEDGER):
+        unscrubbed.append(p.name)
+check("S6 every door-launching test file scrubs the caller identity (helper, marker, or frozen ledger)",
+      not unscrubbed, f"unscrubbed: {unscrubbed}")
+
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)

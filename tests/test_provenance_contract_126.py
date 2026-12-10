@@ -34,6 +34,16 @@ def check(label, cond, detail=""):
 
 sys.path.insert(0, "/opt/hermes")
 sys.path.insert(0, str(BUILD))
+# est-sy342.118 item 2 (HOLD 7572485904 B1): hermetic to the CALLER, the same scrub
+# test_unconditional_version_stamp.py got. A workflow child's shell carries
+# HERMES_SESSION_ID naming a wf: session whose run lives in ANOTHER runs root; this
+# file launches through the real door, and the depth gate ranks that proven row above
+# everything and fails CLOSED when its record is not under the sandbox WF_RUNS_ROOT
+# (caller-run-record-unreadable on every run verb). The suite strips HERMES_SESSION_*
+# for every case; the nesting pins join them — a test launch is a FRESH top-level
+# family, never a continuation of the shell that runs the test.
+import wf_caller_scrub as _caller_scrub  # noqa: E402  # caller-scrub: est-sy342.133 FU-5 shared helper
+_caller_scrub.scrub_caller_identity()
 spec = importlib.util.spec_from_file_location("hw126", str(BUILD / "__init__.py"))
 door = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(door)

@@ -44,8 +44,14 @@ class LauncherRecovery(unittest.TestCase):
         # Only the fixture's PATH can choose a launcher. Never inherit a real
         # seat's override, provider, settings home, session identity or shelf.
         env = {k: os.environ[k] for k in ('TMPDIR', 'SYSTEMROOT') if k in os.environ}
+        # est-sy342.127 (H1): this stub counts ANY invocation as a child, so the
+        # `chat --help` capability probe lands as a phantom spawn (and the probe's
+        # own grandchild never gets the runner-pid pin). The operator off-switch
+        # keeps this file's ledger at the pre-managed contract; the probe's
+        # once-per-runner law is pinned by tests/test_child_managed_sy342_127.py.
         env.update(HOME=str(self.home), HERMES_HOME=str(self.home),
                    WF_RUNS_ROOT=str(self.home / 'workflows'),
+                   WORKFLOW_CHILD_MANAGED='0',
                    WF_SEATS_DIR=str(self.home / 'seats'), WORKFLOW_MAX_SEATS='0',
                    PATH=str(self.bin) if path is None else path,
                    LAUNCH_LOG=str(self.log), PYTHONPATH=str(ROOT))

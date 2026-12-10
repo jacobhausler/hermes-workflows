@@ -123,8 +123,14 @@ def drive(goal, node_extra, launcher=None):
         fake.write_text(launcher, encoding="utf-8")
     os.chmod(fake, 0o755)
     pidlog = home / "pids.log"
+    # est-sy342.127 (H1): this stub counts ANY invocation as a child, so the
+    # `chat --help` capability probe lands as a phantom spawn (and the probe's
+    # own grandchild never gets the runner-pid pin). The operator off-switch
+    # keeps this file's ledger at the pre-managed contract; the probe's
+    # once-per-runner law is pinned by tests/test_child_managed_sy342_127.py.
     env = {**os.environ, "HERMES_HOME": str(home), "WF_RUNS_ROOT": str(runs),
-           "HERMES_WF_HERMES_BIN": str(fake), "FAKE_PID_LOG": str(pidlog)}
+           "HERMES_WF_HERMES_BIN": str(fake), "FAKE_PID_LOG": str(pidlog),
+           "WORKFLOW_CHILD_MANAGED": "0"}
     env.pop("WORKFLOW_MAX_SEATS", None)
     with patch.dict(os.environ, env, clear=True):
         node = {"id": "a", "type": "agent", "goal": goal}

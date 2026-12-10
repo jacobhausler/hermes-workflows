@@ -64,6 +64,12 @@ STUB.write_text(
 STUB.chmod(0o755)
 LEDGER = HOME / "attempts.ledger"
 os.environ["HERMES_WF_483_LEDGER"] = str(LEDGER)
+# est-sy342.127 (H1): this stub counts ANY invocation as a child, so the
+# `chat --help` capability probe lands as a phantom spawn (and the probe's
+# own grandchild never gets the runner-pid pin). The operator off-switch
+# keeps this file's ledger at the pre-managed contract; the probe's
+# once-per-runner law is pinned by tests/test_child_managed_sy342_127.py.
+os.environ["WORKFLOW_CHILD_MANAGED"] = "0"
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(RUNS)
 

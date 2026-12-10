@@ -7740,6 +7740,14 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         # est-sy342.123 F1: the grace is owed only over a settled ledger — a
         # retained pre-law partial whose records show UNPAID skip debt reads
         # failed (the same flip the run.partial event branch applies).
+        # est-sy342.131 FU-3: COMPUTE the ledger here, the way the
+        # skip_unvalidated arm below does. `_skip_ledger` is filled by the event
+        # branch ONLY when run.partial is the LAST event, so an arm reading the
+        # inherited list lost the flip (and the rows) the moment any event
+        # trailed the close line — a capped run with unpaid skip debt read as a
+        # graceful partial with no ledger on the view at all.
+        _skip_ledger = skip_ledger(graph["nodes"], states,
+                                   lambda c: recs.get(c) or {})["rows"]
         status = "failed" if any(not q["ok"] for q in _skip_ledger) else "partial"
     elif verdict.startswith("blocked by failed"):
         status = "failed"
@@ -9491,13 +9499,32 @@ def seat_max_seats(dotenv_reader=None, with_source=False):
 WORKFLOW_MAX_DEPTH_ENV = "WORKFLOW_MAX_DEPTH"
 WORKFLOW_MAX_DEPTH_DEFAULT = 3
 
+# est-sy342.118 item 3 (FU3): the invalid-knob WARN prints ONCE per process.
+# The reader is fresh-per-call by law and every status/doctor read re-enters
+# it, so a WARN per read is log spam, not new truth — while the RETURNED
+# (default, raw) pair still rides every read, so no report surface goes quiet.
+# est-sy342.133 FU-3: the once-flag lives on the SHARED `sys` module, not on
+# this module's globals — the door loads a private copy under
+# `_hermes_workflows_wfcommon` while a direct `import wfcommon` is a second
+# instance of this file in the same process, and a per-instance flag printed
+# the WARN once PER INSTANCE. A `sys` attribute is one per process whichever
+# copy reads the knob; `_reset_depth_warn()` is the focused test's re-arm.
+_DEPTH_WARN_FLAG = "_hermes_workflows_depth_warn_shown"
+
+
+def _reset_depth_warn():
+    """Clear the once-per-process knob-WARN stamp (focused tests re-arm)."""
+    setattr(sys, _DEPTH_WARN_FLAG, False)
+
 
 def workflow_max_depth(environ=None):
     """The effective nesting-depth cap plus the invalid raw value (None when the
     read is clean). (cap, invalid_raw): cap is always an int >= 1; an unparsable
     or sub-1 WORKFLOW_MAX_DEPTH returns WORKFLOW_MAX_DEPTH_DEFAULT with the raw
     string so report surfaces can name what was ignored. Emits the family's
-    stderr WARN on every invalid read, like _int_knob."""
+    stderr WARN the FIRST time an invalid read happens in this process
+    (est-sy342.118 item 3: the knobs block re-reads on every status call —
+    a WARN per read was spam; the per-read truth is the `ignored` datum)."""
     env = os.environ if environ is None else environ
     raw = (env.get(WORKFLOW_MAX_DEPTH_ENV) or "").strip()
     if not raw:
@@ -9507,8 +9534,10 @@ def workflow_max_depth(environ=None):
     except ValueError:
         v = 0
     if v < 1:
-        print(f"WORKFLOW_KNOB_WARN {WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive "
-              f"integer; using {WORKFLOW_MAX_DEPTH_DEFAULT}", file=sys.stderr, flush=True)
+        if not getattr(sys, _DEPTH_WARN_FLAG, False):
+            setattr(sys, _DEPTH_WARN_FLAG, True)
+            print(f"WORKFLOW_KNOB_WARN {WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive "
+                  f"integer; using {WORKFLOW_MAX_DEPTH_DEFAULT}", file=sys.stderr, flush=True)
         return WORKFLOW_MAX_DEPTH_DEFAULT, raw
     return v, None
 

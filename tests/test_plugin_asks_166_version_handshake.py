@@ -49,6 +49,17 @@ sys.path.insert(0, str(ROOT))
 _STATE_PARENT = Path(os.environ.get("WF_TEST_SANDBOX_ROOT") or tempfile.gettempdir())
 _STATE_PARENT.mkdir(parents=True, exist_ok=True)
 HOME = Path(tempfile.mkdtemp(prefix="home_166-", dir=_STATE_PARENT))
+# est-sy342.118 item 2 (v2.7.0 release review): hermetic to the CALLER — a
+# workflow child's shell carries HERMES_SESSION_ID naming a wf: session whose run
+# lives in ANOTHER runs root, and this fixture's door calls fail CLOSED
+# (caller-run-record-unreadable, workflow_depth_exceeded) on that proven-but-
+# unreadable parent. Scrub the caller's nesting identity; the door process and the
+# env dict below are both built from the scrubbed os.environ, so the arm, the
+# probe-verb call, and every launch are measured as FRESH top-level family.
+# (test_asks166_fixture_isolation_sy34286.py relies on this scrub riding into the
+# fixture subprocess it launches.)
+import wf_caller_scrub as _caller_scrub  # noqa: E402  # caller-scrub: est-sy342.133 FU-5 shared helper
+_caller_scrub.scrub_caller_identity()
 # est-iftr3 (#763 ask a): declare this fixture's runs ephemeral test children.
 # WF_TEST_SCRATCH=1 in the launch env makes the door COMMIT `ephemeral_test` to
 # run.json and the runner's wake seam suppress the whole owner-wake class with
