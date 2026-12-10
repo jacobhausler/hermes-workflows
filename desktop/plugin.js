@@ -1428,20 +1428,23 @@ function DirectiveBody({ id }) {
 // 'Retry read' ghost, and whatever was last read stays BENEATH it (the guard
 // order is data-first everywhere). The control is named for what it does: it
 // re-reads; it never retries work, never resumes a run, and the copy says so.
-// `loadedAt` is the query's last-success stamp (absent = nothing loaded yet).
-// The rail tier swaps the sentence for its short form by CLASS (one sheet).
-export function readFailLine(subject, message, loadedAt) {
+// `cached` says rows from an earlier read are on screen; `loadedAt` is that
+// read's success stamp when the query layer carries one (absent = unstated,
+// never guessed). The rail tier swaps the sentence for its short form by
+// CLASS (one sheet), keeping the mode pair's words: cached / offline.
+export function readFailLine(subject, message, loadedAt, cached = !!loadedAt) {
   const age = loadedAt ? ago(loadedAt) : ''
-  const when = !loadedAt ? 'nothing loaded yet' : !age || age === 'now' ? 'last loaded just now' : `last loaded ${age} ago`
+  const at = !age || age === 'now' ? 'just now' : `${age} ago`
+  const when = loadedAt ? `last loaded ${at}` : cached ? 'showing the last good read' : 'nothing loaded yet'
   return {
     long: [`${subject} unreachable`, message ? String(message) : null, when].filter(Boolean).join(' · '),
-    // The rail's form keeps the mode pair's vocabulary: rows on screen are
-    // 'cached' (as of when), nothing on screen is 'offline'.
-    short: !loadedAt ? 'Offline' : `Cached · ${!age || age === 'now' ? 'just now' : `${age} ago`}`
+    short: loadedAt ? `Cached · ${at}` : cached ? 'Cached rows' : 'Offline'
   }
 }
-function ReadFailBanner({ subject, error, loadedAt, busy, onRetry }) {
-  const t = readFailLine(subject, error?.message || (error ? String(error) : ''), loadedAt)
+// Hook-free, so it is CALLED (not mounted): the element tree carries the
+// button itself, and every container's pins read it where it renders.
+function readFailBanner({ subject, error, loadedAt, cached, busy, onRetry }, key) {
+  const t = readFailLine(subject, error?.message || (error ? String(error) : ''), loadedAt, !!cached || !!loadedAt)
   return jsxs('div', { className: 'wf-incident wf-readfail', role: 'status', children: [
     jsx('span', { className: 'wf-incident-mark', 'aria-hidden': true, children: '!' }, 'm'),
     jsxs('span', { className: 'wf-incident-text', title: `${t.long} · no work is retried`, children: [
@@ -1450,19 +1453,19 @@ function ReadFailBanner({ subject, error, loadedAt, busy, onRetry }) {
     ] }, 't'),
     jsx('button', { type: 'button', className: 'wf-incident-act wf-readfail-act', disabled: !!busy, onClick: onRetry,
       title: 'Read again · no work is retried', children: busy ? 'Reading…' : 'Retry read' }, 'r')
-  ] })
+  ] }, key)
 }
 /** RC-11 AFTER (09): the read the operator asked for landed. One quiet line —
  *  the cache was the truth all along, nothing was retried — and a word
  *  Dismiss (no glyph-only affordance). */
-function ReadRestored({ onDismiss }) {
+function readRestored({ onDismiss }, key) {
   return jsxs('div', { className: 'wf-readok', role: 'status', children: [
     jsxs('span', { className: 'wf-readok-text', children: [
       jsx('span', { className: 'wf-readfail-long', children: 'Read restored just now · rows are current · no work was retried' }, 'l'),
       jsx('span', { className: 'wf-readfail-short', children: 'Read restored · nothing retried' }, 's')
     ] }, 't'),
     jsx('button', { type: 'button', className: 'wf-readok-act', onClick: onDismiss, children: 'Dismiss' }, 'd')
-  ] })
+  ] }, key)
 }
 
 /** Inline fan-out expansion under the mini-DAG: item chips, then the picked
@@ -5674,7 +5677,7 @@ export function WorkflowsPage() {
           // (its pane carries the read-failure line over the last-good rows);
           // only a census that never loaded hands the canvas to the line.
           : list.error && !list.data
-            ? jsx('div', { className: 'wf-readfail-page', children: jsx(ReadFailBanner, { subject: 'Workflows', error: list.error,
+            ? jsx('div', { className: 'wf-readfail-page', children: readFailBanner({ subject: 'Workflows', error: list.error,
                 busy: !!list.isFetching, onRetry: () => list.refetch?.() }) }, 'list-error')
             : runs.length
               // Cause 1: the landing owns the canvas — rendered by the ONE
@@ -5689,7 +5692,7 @@ export function WorkflowsPage() {
                 : jsx(EmptyState, { title: 'Nothing to watch', description: 'No workflow runs reported yet.' })
         : d ? jsx(RecordSurface, { detail: d }, 'record')
           : detail.error
-            ? jsx('div', { className: 'wf-readfail-page', children: jsx(ReadFailBanner, { subject: `Run ${requested}`, error: detail.error,
+            ? jsx('div', { className: 'wf-readfail-page', children: readFailBanner({ subject: `Run ${requested}`, error: detail.error,
                 busy: !!detail.isFetching, onRetry: () => detail.refetch?.() }) }, 'detail-error')
             : jsx(SkeletonRows, {}, 'detail-skeleton')
     )
@@ -5981,9 +5984,9 @@ export function WorkflowsPane() {
   // names the fact the operator needs (the rows are a cached read) and the
   // control names what it does (it re-reads; no work is retried).
   const staleChip = error && data
-    ? jsx(ReadFailBanner, { subject: 'Workflows', error, loadedAt: dataUpdatedAt, busy: !!isFetching, onRetry: retry }, 'census-stale')
+    ? readFailBanner({ subject: 'Workflows', error, loadedAt: dataUpdatedAt, cached: true, busy: !!isFetching, onRetry: retry }, 'census-stale')
     : readAsked && data && !isFetching
-      ? jsx(ReadRestored, { onDismiss: () => setReadAsked(false) }, 'census-restored')
+      ? readRestored({ onDismiss: () => setReadAsked(false) }, 'census-restored')
       : null
   // Same key pairing as SessionStrip: owner.session_id pairs with the runtime id,
   // both atoms live under host.state (sdk/index.ts:665-697 — see #23).
@@ -6233,7 +6236,7 @@ export function WorkflowsPane() {
         // is an ARRAY (a single element throws 'content is not iterable').
         // RC-11: nothing was ever loaded — the same neutral line, no rows
         // beneath it, and never the 'No runs' costume.
-        ? [jsx(ReadFailBanner, { subject: 'Workflows', error, busy: !!isFetching, onRetry: retry }, 'census-error')]
+        ? [readFailBanner({ subject: 'Workflows', error, busy: !!isFetching, onRetry: retry }, 'census-error')]
         : [jsx(SkeletonRows, {}, 'loading')]
   return jsxs('div', {
     ref: rootRef,
