@@ -5163,14 +5163,17 @@ export function WorkflowsPane() {
   const retry = () => qc.invalidateQueries({ queryKey: [...Q, 'runs'] })
   const staleChip = error && data
     ? jsx('button', {
-        type: 'button', title: 'Retry', onClick: retry,
+        type: 'button', onClick: retry,
         // RC11 (surface: stale): a 44px pill affordance, not fine print.
-        // RC-06 (item 19): the label is the ACTION; the data mode it acts
-        // on is the header pair's job ('cached'), so no em-dash prefix and
-        // no doubled state word here.
+        // RC-06 (item 19) and the paging guard's pin (test_census_full_fetch_yjp
+        // 7a): the chip NAMES the stale class — 'Retry' alone reads as a bare
+        // verb and the operator cannot tell that the rows on screen are a
+        // cached read. The tooltip carries the consequence; the label carries
+        // the fact. One `title`, because a duplicated object key silently eats
+        // the first one, which is how the retry affordance lost its hint.
         style: { ...RETRY_PILL },
-        title: 'Rows shown are from the last successful read',
-        children: 'Retry'
+        title: 'Rows shown are from the last successful read · click to re-walk the census',
+        children: 'Runner stale · retry'
       }, 'census-stale')
     : null
   // Same key pairing as SessionStrip: owner.session_id pairs with the runtime id,
