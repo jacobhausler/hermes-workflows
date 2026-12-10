@@ -1673,19 +1673,24 @@ def leg_xv():
               and "cannot order the settle against the spawn" in ffold,
               f"rendered={ffold[-320:]!r}")
     else:
-        # est-sy342.149 FU-D: the skip is legitimate only for the unpacked
-        # package, which ships NEITHER the source-only assembler NOR this
-        # face's fragment (changelog.d/965.md is at the tree root today, and
-        # scripts/changelog_assemble.py is exactly the SOURCE_ONLY pair
-        # tests/test_package_source_only_756.py polices). A tree that ships
-        # BOTH without a .git is the guard-never shape — the mutant that went
-        # 0/0 silently at #965's head — and the fold face must REDDEN there,
-        # not vanish behind a printed SKIP.
-        shipped = ((ROOT / "scripts" / "changelog_assemble.py").exists()
-                   and (ROOT / "changelog.d" / "965.md").exists())
-        check("(xv) est-sy342.149 FU-D: the fold face skipped OUTSIDE a checkout only — an unpacked package ships neither the assembler nor changelog.d/965.md; a tree that ships BOTH while .git reads missing is the guard-never shape and must fail, not SKIP silently (reversal: force the else inside a checkout and THIS check reddens; at #965's head the same mutant stayed 0/0)",
+        # est-sy342.149 FU-D: the skip is legitimate only OUTSIDE a checkout.
+        # The predicate keys on the checkout guard's own shape — (ROOT / ".git")
+        # present (the #956/#965 guard class) — plus the assembler, NOT on
+        # changelog.d/965.md: this file's fragment dies at the next release
+        # fold, so a fragment-keyed tooth expires there (FU-R2, HOLD
+        # 7583646865); the assembler lives the life of the source tree. When
+        # THIS branch fires on a tree that has .git AND
+        # scripts/changelog_assemble.py, the guard above misfired — the
+        # guard-never shape that went 0/0 silently at #965's head — and the
+        # fold face must REDDEN, not vanish behind a printed SKIP. The scripts
+        # join sits behind the guard operand so script_deps (B1) reads it as
+        # reachable only where a checkout is present, the est-sy342.87/#884
+        # shape — never by spelling the path non-literally to dodge the scan.
+        shipped = ((ROOT / ".git").exists()
+                   and (ROOT / "scripts" / "changelog_assemble.py").exists())
+        check("(xv) est-sy342.149 FU-D: the fold face skipped OUTSIDE a checkout only — a tree whose .git AND source-only assembler are both present yet took this SKIP has a misfired checkout guard (the guard-never shape) and must fail, not SKIP silently (reversal: force the else inside a checkout and THIS check reddens; the tooth survives every release fold that consumes changelog.d/965.md)",
               not shipped,
-              f"assembler+965.md shipped without .git: {shipped}")
+              f"fold face skipped while .git and the assembler were present: {shipped}")
         print("SKIP (xv) FU-1(b)-fold: no .git — unpacked-ZIP run, the source-only "
               "assembler is not shipped and the folded CHANGELOG is already read "
               "by the (xv) FU-1(b) claim above", flush=True)
