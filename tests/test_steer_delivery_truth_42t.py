@@ -136,5 +136,36 @@ check("S2 spawn env stamps HERMES_WF_PYTHON (the fake seat runs the runner's int
       "HERMES_WF_PYTHON=sys.executable" in (ROOT / "wf.py").read_text()
       and 'HERMES_WF_PYTHON:-' in (BUILD / "fake").read_text(), "")
 
+# ------------------------------------------------------------------ S3: E14 sibling
+# Index discipline on the bake seam (est-orcj9.606): the cue addresses ONE
+# (node,index). In a fan-out, a cue stamped to item 0 is a foreign generation
+# to item 1 — item 1's bake must DRAIN it, not carry it. The measured incident
+# (run 20261209-231423-zap-burn-w97-a): item 0 earned '5 turns left' and 4 of 4
+# later lanes spawned lied-to with that cue against their full max_turns=26.
+u3 = RUNS / "t42t-e14-sibling"
+(u3 / "steer").mkdir(parents=True)
+(u3 / "budget_cue").mkdir()
+(u3 / "budget_cue" / "h.0").write_text(json.dumps(
+    {"node": "h", "index": 0, "consumed": 21, "turns_left": 5,
+     "max_turns": 26, "spawn": 0, "at": "now"}))
+(u3 / "inbox.jsonl").write_text(
+    json.dumps({"node": "h", "text": "shared steer"}) + "\n"
+    + json.dumps({"node": "h", "index": 0, "budget_cue": True,
+                  "text": "turn budget: 5 turns left — persist your work now"}) + "\n")
+node3 = {"id": "h", "type": "agent", "goal": "h"}
+p3_0, _, _ = wf._steer_bake(u3, node3, 0, 0)
+bake_own = Path(p3_0).read_text()
+check("S3 item 0's same-generation bake carries its own cue",
+      "turn budget" in bake_own, bake_own)
+p3_1, _, _ = wf._steer_bake(u3, node3, 1, 0)
+bake_sib = Path(p3_1).read_text()
+check("S3 item 1's bake DRAINS item 0's cue (no foreign turns-left lie)",
+      "turn budget" not in bake_sib and "shared steer" in bake_sib, bake_sib)
+baked3 = [e for e in events(u3) if e.get("event") == "steer.baked"]
+check("S3 the sibling receipt counts the foreign cue as drained",
+      len(baked3) == 2 and baked3[0].get("drained_cues") == 0
+      and baked3[1].get("drained_cues") == 1 and baked3[1].get("n_lines") == 1,
+      json.dumps(baked3))
+
 print(("\nALL PASS" if ok else "\nFAILURES PRESENT") + " test_steer_delivery_truth_42t")
 sys.exit(0 if ok else 1)

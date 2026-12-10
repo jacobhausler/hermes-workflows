@@ -106,6 +106,12 @@ elif not wf._proc_targeted_supported():
 else:
     helper = subprocess.Popen([sys.executable, "-c", _HELPER], stdout=subprocess.PIPE,
                               text=True, cwd=str(ROOT))
+    # est-sy342.100: the finally clause reads ok_setup, and _read_two_pids only
+    # swallows TimeoutExpired — any other raise (an OSError reading the pipe, a
+    # ValueError on a closed stream) reached the finally with the name UNBOUND and
+    # the diagnostic came out as a NameError instead of the real one. Initialize
+    # it False so "setup did not complete" is the answer the finally acts on.
+    ok_setup = False
     try:
         l1, l2 = _read_two_pids(helper.stdout, 30)
         ok_setup = (l1 is not None and l2 is not None

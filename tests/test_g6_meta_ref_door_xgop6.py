@@ -91,6 +91,19 @@ check("inputs: key-less atom shape refused by name (not the old head-word compla
       any("meta.<node>.<key>" in m for m in i("meta.gen")), str(i("meta.gen")))
 check("inputs: a dotted continuation under a served key is not re-litigated",
       i("meta.gen.metrics.model") == [], str(i("meta.gen.metrics.model")))
+# est-sy342.104 (PR #923 re-fix, hold 7557515997): `route_challenge` is NOT served.
+# The commit-with-note key is written only when a challenge fires, while the served
+# set's contract is "stamped, null when there is no evidence" — an explicit
+# `inputs:` ref to it would hard-fail AFTER the producer spent its turn, where the
+# door refused at authoring time. F1 is a read-model ask, not a when/inputs ask.
+check("when: `route_challenge` refused as an unserved key (challenge rides the read model)",
+      any("served record key" in m and "route_challenge" in m
+          for m in w("meta.gen.route_challenge == None")),
+      str(w("meta.gen.route_challenge == None")))
+check("inputs: `route_challenge` refused as an unserved key (main's typed refusal, unchanged)",
+      any("served record key" in m and "route_challenge" in m
+          for m in i("meta.gen.route_challenge")),
+      str(i("meta.gen.route_challenge")))
 check("inputs: an ordinary ref keeps its pre-atom head rule (head `meta` with no such node)",
       any("head 'meta'" in m for m in i("meta.field.sub")), str(i("meta.field.sub")))
 

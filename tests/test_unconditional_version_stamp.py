@@ -31,8 +31,25 @@ if os.environ.get("WF_TEST_BUILD") and not (BUILD / "fake").exists():
 
 ROOT = BUILD.parent
 sys.path.insert(0, str(ROOT))
+# est-sy342.118 item 2 (v2.7.0 release review): hermetic to the CALLER. A workflow
+# child's shell carries HERMES_SESSION_ID naming a wf: session whose run lives in
+# ANOTHER runs root; the depth gate (this file launches through the real door) ranks
+# that proven row above everything and fails CLOSED when its record is not under the
+# scratch WF_RUNS_ROOT — caller-run-record-unreadable on every act_run. Scrub the
+# caller's nesting identity: suite.py strips HERMES_SESSION_* for every case, and the
+# nesting pins join them — a test launch is a FRESH top-level family, never a
+# continuation of the shell that runs the test.
+import wf_caller_scrub as _caller_scrub  # noqa: E402  # caller-scrub: est-sy342.133 FU-5 shared helper
+_caller_scrub.scrub_caller_identity()
+os.environ.setdefault("WF_OWNER_SESSION", "")
 HOME = BUILD / "home_uvs"
-env = dict(os.environ, HERMES_HOME=str(HOME), FAKE_LOG=str(BUILD / "fake_uvs.log"))
+# est-iftr3 (#763 ask a): declare this fixture's runs ephemeral test children.
+# WF_TEST_SCRATCH=1 in the launch env makes the door COMMIT `ephemeral_test` to
+# run.json and the runner's wake seam suppress the whole owner-wake class with
+# reason `test_scratch` (est-xfcps) — hermetic fixture runs must never page live
+# seats, independent of the ambient WF_OWNER_SESSION fence.
+env = dict(os.environ, HERMES_HOME=str(HOME), FAKE_LOG=str(BUILD / "fake_uvs.log"),
+           WF_TEST_SCRATCH="1")
 FAKE = str(BUILD / "fake")
 
 fails = 0
@@ -49,6 +66,10 @@ os.environ["HERMES_WF_HERMES_BIN"] = FAKE
 # test_plugin_asks_166_version_handshake.py): pin a blank owner so the armed
 # run's run.done never reaches a live chat.
 os.environ["WF_OWNER_SESSION"] = ""
+# est-iftr3: the door reads the scratch marker from ITS process env at launch
+# (act_run commits ephemeral_test) — the same opt-in the env dict carries to
+# the runner subprocess.
+os.environ["WF_TEST_SCRATCH"] = "1"
 
 spec = importlib.util.spec_from_file_location("uvs_door", ROOT / "__init__.py")
 door = importlib.util.module_from_spec(spec)

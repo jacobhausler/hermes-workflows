@@ -10,19 +10,46 @@ Every invocation appends one line to $FAKE_LOG so tests can count spawns.
 import sys, os, json, time
 
 args = sys.argv[1:]
-if args[:2] == ["chat", "--help"]:   # s20-label-child capability probe (wf.py
-    # _cli_display_title_capable): print the flag table and exit 0 like the real
-    # argparse; write no logs, no answers. FAKE_DT_CAP=1 advertises the flag.
+if args[:2] == ["chat", "--help"]:   # capability probes (wf.py): the s20
+    # display-title answer and the est-sy342.127 managed answer are BOTH derived
+    # from this one table (_cli_help_probe — one read per runner, shared by
+    # _cli_display_title_capable and _child_managed_requested). Print the flags and
+    # exit 0 like the real argparse; write no logs, no answers, so a probe never
+    # looks like a spawn to a spawn-counting pin.
+    # FAKE_DT_CAP=1 advertises --display-title; FAKE_MANAGED_CAP=1 advertises
+    # --managed; FAKE_MANAGED_NEARLINE=1 advertises a `--managed-x` lookalike and
+    # the bare word "managed" in prose but NOT the option (the exact-token law);
+    # FAKE_DT_PROBE_FAIL=1 prints the table then dies (rc=3 — an UNRELIABLE
+    # answer, not a silent one);
+    # FAKE_DT_PROBE_HANG=<sec> parks it before the table (for timeout legs);
+    # FAKE_DT_PROBE_MS=<ms> parks it a short beat — wide enough that unlocked
+    # parallel spawn threads would each start their own read.
+    # FAKE_DT_PROBE_LOG counts invocations — every help call, whichever probe
+    # fired it (spawn-contract pins that assert exact probe counts set the
+    # WORKFLOW_CHILD_MANAGED=0 off-switch for the legs they do not pin).
     _pl = os.environ.get("FAKE_DT_PROBE_LOG")
     if _pl:
         with open(_pl, "a") as _f:
             _f.write("probe" + chr(10))
-    if os.environ.get("FAKE_DT_PROBE_FAIL") == "1":
-        sys.exit(3)
+    if os.environ.get("FAKE_DT_PROBE_MS"):
+        time.sleep(float(os.environ["FAKE_DT_PROBE_MS"]) / 1000.0)
+    if os.environ.get("FAKE_DT_PROBE_HANG"):
+        time.sleep(float(os.environ["FAKE_DT_PROBE_HANG"]))
     print("usage: fake hermes chat [-h] [--query-file PATH] [--oneshot] [-Q]")
     if os.environ.get("FAKE_DT_CAP") == "1":
         print("  --display-title LABEL   display-only session label (creation metadata)")
-    sys.exit(0)
+    if os.environ.get("FAKE_MANAGED_CAP") == "1":
+        print("  --managed               run this turn in a managed out-of-process worker")
+    if os.environ.get("FAKE_MANAGED_NEARLINE") == "1":
+        # the near-miss table: a real option that LOOKS like the flag, and the word
+        # itself in prose. An exact-token check says NO; a substring check ships the
+        # flag onto a CLI that would refuse it at argparse.
+        print("  --managed-x             unrelated experimental switch")
+        print("  Notes: managed turns are tracked by the runner either way.")
+    if os.environ.get("FAKE_DT_PROBE_FAIL") == "1":
+        sys.exit(3)     # an UNRELIABLE table: it printed the list, THEN died. A
+    sys.exit(0)         # probe that trusts stdout without the exit code would
+                        # ride the flag into a broken seat.
 _FAKE_HOME = os.environ.get("HERMES_HOME") or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tmp-fake-home")
 os.makedirs(_FAKE_HOME, exist_ok=True)
 if "--query-file" in args:
@@ -37,6 +64,12 @@ if os.environ.get("FAKE_ARGV_LOG"):          # spawn-contract tests: full argv, 
 if os.environ.get("FAKE_PID_LOG"):            # spawn-record tests: child pid, one per spawn
     with open(os.environ["FAKE_PID_LOG"], "a") as f:
         f.write(str(os.getpid()) + "\n")
+if os.environ.get("FAKE_NESTING_LOG"):        # est-sy342.110 (#447): the runner-stamped nesting
+    with open(os.environ["FAKE_NESTING_LOG"], "a") as f:   # pins, one line per spawn
+        f.write(f"{os.environ.get('WF_RUN_DEPTH', '')} {os.environ.get('WF_RUN_ID', '')}\n")
+if os.environ.get("FAKE_SESSION_LOG"):        # est-sy342.118 B2 (PR #945): what an AGENT child
+    with open(os.environ["FAKE_SESSION_LOG"], "a") as f:   # sees for HERMES_SESSION_ID
+        f.write(os.environ.get("HERMES_SESSION_ID", "<ABSENT>") + "\n")   # ('<ABSENT>' when unset)
 if os.environ.get("FAKE_PROMPT_LOG"):         # prompt-content tests: FULL prompt per child,
     with open(os.environ["FAKE_PROMPT_LOG"], "a") as f:   # delimited (first line + full text)
         f.write("\n=====PROMPT=====\n" + q + "\n")
@@ -122,6 +155,23 @@ if os.environ.get("FAKE_GC"):
     if _gcp:
         with open(_gcp, "a") as _f:
             _f.write(str(_gc.pid) + "\n")
+# est-sy342.19: FAKE_HELPER_SLEEP=<seconds> + a HELPER-NETTING marker in the
+# prompt: the child CLI's own exit-helper shape — spawn one same-session helper
+# that outlives this child by the named seconds and exits ON ITS OWN (never
+# signaled), then take the default tool-free answer path (fenced json, exit 0).
+# With a short helper (drains inside the #61 hold window) a clean answer must
+# commit DONE; the #61 law keeps its teeth for trees that are live past the
+# window (FAKE_GC). Helper pid -> $FAKE_HELPER_PIDS (same wait family).
+# Inert without the env AND the prompt marker.
+if os.environ.get("FAKE_HELPER_SLEEP") and "HELPER-NETTING" in q:
+    import subprocess as _sph
+    _hlp = _sph.Popen([sys.executable, "-c",
+                      "import time; time.sleep(" + repr(float(os.environ["FAKE_HELPER_SLEEP"])) + ")"])
+    _hpp = os.environ.get("FAKE_HELPER_PIDS")
+    if _hpp:
+        with open(_hpp, "a") as _f:
+            _f.write(str(_hlp.pid) + "\n")
+    time.sleep(0.6)   # stay alive so the runner samples the helper as attached
 # est-2lcp8: FAKE_DETACH_WRITER=<path> + a DETACH-WRITER marker in the prompt:
 # background a DETACHED writer (start_new_session=True — its own session and
 # group, so killpg on the child's group cannot reach it: the #541 shape) that
@@ -267,6 +317,13 @@ if _FAKE_MODE == "effect_once":
     print("```json\n" + json.dumps({"result": "ok", "goal": q.splitlines()[0]}) + "\n```", flush=True)
     sys.exit(0)
 if _FAKE_MODE == "transport":      # stable marker oneline the runner can pin (oneshot escalation shape)
+    # est-sy342.122: FAKE_TRANSPORT_HOLD=<sec> keeps the child alive BEFORE the
+    # death line so a pin can land a SIGKILL between a ladder rung's respawn
+    # and the runner's next save (the lost-increment seam). Default 0 leaves
+    # every existing pin byte-identical.
+    _tth = float(os.environ.get("FAKE_TRANSPORT_HOLD") or 0)
+    if _tth:
+        time.sleep(_tth)
     print("Warning: Unknown toolsets: bogus")
     print("hermes -z: agent failed: openai.APIConnectionError. Connection error.")
     sys.exit(2)

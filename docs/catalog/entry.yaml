@@ -10,7 +10,7 @@ tier: community
 category: automation
 requires_hermes: ">=0.21.4"
 docs_url: https://github.com/jacobhausler/hermes-workflows#readme
-version: "2.0.1"
+version: "2.7.0"
 image: https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/dag-review.png
 screenshots:
   - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/dag-review.png
@@ -20,6 +20,17 @@ platforms: []
 capabilities:
   provides_tools:
     - workflow
-  provides_hooks: [post_tool_call, on_session_end, on_session_finalize, agent_loop_stopped, on_session_delete, post_api_request]
+  provides_hooks:
+    - post_tool_call           # spawn-env-gated (HERMES_WF_TELEMETRY): workflow children only
+    - pre_tool_call            # est-sy342.74 lane delete-fence for workflow children (guard, not sandbox)
+    - transform_tool_result    # est-i9bn0 H1: mid-turn notice digest (evidence, not instructions)
+    - pre_llm_call             # est-i9bn0 H3/H4: busy marker + interrupted-turn fold
+    - post_llm_call            # est-i9bn0 H4: turn-end leftovers fold into ONE wake
+    - on_session_end
+    - on_session_finalize      # two registrations on purpose: orphan observers + H6 /new-rotation lineage pair
+    - post_compaction          # est-i9bn0 H6: compression rotation pair — session lineage for the spool
+    - agent_loop_stopped
+    - on_session_delete
+    - post_api_request         # spawn-env-gated (HERMES_WF_TELEMETRY): workflow children only
   provides_middleware: []
   requires_env: []

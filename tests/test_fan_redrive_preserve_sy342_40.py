@@ -71,20 +71,28 @@ mirrored rules):
     (the failed verdict itself went stale with the graph), the resume boot
     re-launches ALL SIX legs, and the re-committed records carry the NEW efp:
     invalidated items must still re-run.
-  D dynamic-roster law (run 9, exact-head hold finding 2 on #835): the scan's
-    success/marker classification is STATIC-roster-only. An items_from leg has
-    no 1:1 mapping onto a graph index the efp can prove (its values ride an
-    upstream record's OUTPUT and can move under a byte-identical efp), so
-    dispatch re-launches a dynamic wave wholesale — and then the door's
-    preserved reply, the run.redriven event, the child ledger and the spawn
-    trace must ALL agree nothing item-level was preserved. A dynamic done row
-    advertised as preserved is a receipt the wave overwrites (main's false
-    claim, red at cf0a5b1b). Reply, ledger, events and canonical bytes are
-    tested together. D7-D9 (the exact-head review of #835) close this file's
-    two blind spots on that shape: the standing PRODUCER receipt must survive
-    the wholesale re-drive, every re-driven leg must leave its archive line,
-    and the start claims are checked against the ACTUAL spawns (the fake
-    child's invocation log and the runner's spawn ledger) — an
+  D dynamic-roster law (run 9, exact-head hold finding 2 on #835; RE-RULED by
+    est-sy342.137): the scan's success/marker claim is NOT static-only — a
+    dynamic leg is a claim when the run's own dispatch-input capture BINDS it:
+    the record's base execution key names a capture slot at that canonical
+    index whose value equals the roster value this wave would dispatch there.
+    The efp hashes the node DEF, so an items_from roster's values riding an
+    upstream OUTPUT can move under a byte-identical efp (the cj2 law) — the
+    BIND, not the fingerprint, is what makes a dynamic row's identity decidable.
+    Where it cannot bind (no artifact, a foreign key, a moved value, an
+    unresolvable roster) the leg re-launches as one fresh captured pair
+    (#692-F) and may not be claimed. Run 9 pins the bound shape (door reply,
+    run.redriven event, child ledger, spawn trace and canonical bytes ALL
+    agree); run 14 pins the crash → `wait` → resume face — the field incident
+    (rc11-p1, plugin 2.7.0, run 20261210-035701-hw-rc11-p1) relaunched six DONE
+    dynamic legs over a gateway restart and rewrote their receipts, and freed
+    slots went to committed work while the INTERRUPTED legs waited; run 15
+    drifts ONE producer value and shows the precision: exactly that leg
+    re-launches, its siblings keep their bytes. D7-D9 (the exact-head review of
+    #835) keep their force on the new set: the standing PRODUCER receipt must
+    survive the re-drive, every re-driven leg must leave its archive line, and
+    the start claims are checked against the ACTUAL spawns (the fake child's
+    invocation log and the runner's spawn ledger) — an
     `item.started`-only assertion can agree with a wave that never spawned.
   N ledger-name law (run 10, exact-head hold 1 on #835): a fan's item receipt
     is `<full node id>.<decimal index>.json`, and a node id may legally carry
@@ -116,6 +124,36 @@ mirrored rules):
     crash at the finalize boundary resumes by starting only the unfinished
     member, byte-frozen over the committed record.
 
+  G over-cap digest law (run 16, est-sy342.158 — #969 FU-2): the capture is
+    SIZE-BOUNDED (16 KB slot, 64 KB doc) and raising the caps is not the fix.
+    Six items whose every dispatch value exceeds the slot cap leave the
+    artifact with no slot at all, so main's bind can claim nothing and the
+    crash -> resume -> crash -> resume cycles relaunch and rewrite the done
+    legs. At head the commit stamps a fixed-width dispatch DIGEST on the item
+    record (never the payload — the frozen-record law holds) and a leg whose
+    slot the capture could not carry binds by digest: two crash/resume cycles
+    keep every done leg byte-exact, the SECOND cycle including a leg that was
+    only ever committed inside the first resume and never had a slot either.
+    A slot that exists and disagrees still unbinds (the digest never overrules
+    the capture), a moved roster value still unbinds the digest path, and a
+    foreign-key row cannot claim a sibling's slot lineage.
+  K dynamic replay-only cutoff law (run 17, est-sy342.159 FU-3): the grammar
+    says the bind carries a dynamic roster's `running` markers into the
+    recovery exemption — the V/Y faces run `quorum_mode:"all"`, so no dynamic
+    leg ever reached a replay-only cutoff with a bound marker (the S legs are
+    static). Run 17 is the S-C forcing over `items_from`: three dynamic legs at
+    width 3 (implicit majority, a running lane never SIGKILLed), the runner
+    killed at item 2's finalize, and the recovery boot SERIALIZED to width 1 so
+    the two standing receipts alone latch the cutoff before the marker leg is
+    dispatched — the bound marker RE-DRIVES and the replayed legs keep every
+    owned byte. In-process, a marker beyond the roster the wave would dispatch
+    is no longer an exempt marker (the roster-bound filter).
+  L interleaved-width crash law (run 18, est-sy342.159 FU-4): the V crash
+    face runs width 1 (one live leg); the field had width 9 with interleaved
+    done and live legs. Run 18 crashes a width-3 dynamic wave holding done
+    {0,2} and live {1,3} and pins the interleaved index shape: exactly {1,3}
+    re-drive and the standing {0,2} rows keep every owned byte.
+
 Style: PASS/FAIL lines + exit code (test_failures_0923 house style, as
 #692's). Children are tests/fake_hermes.py under FAKE_MODE=create_fail with
 FAKE_CREATE_FAIL_IF token-gating (marker-in-prompt discrimination, inert
@@ -123,7 +161,7 @@ without the env): items carrying 'DurableDone'/'DurableFail' in their rendered
 goal answer or die at create per phase. Event latches with bounds — no sleep
 decides pass or fail.
 """
-import hashlib, importlib.util, json, os, re, shutil, subprocess, sys, time
+import hashlib, importlib.util, json, os, re, shutil, signal, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -225,6 +263,21 @@ def rec_sha(r, stem):
         return hashlib.sha256((r / "nodes" / f"{stem}.json").read_bytes()).hexdigest()
     except FileNotFoundError:
         return "MISSING:" + stem
+
+def leg_bytes(r, stem):
+    """est-sy342.137: EVERY byte one leg owns in the run dir — its committed
+    record, its per-attempt prompt/log pair, and its child work dir (the
+    incident's `work/score.3/answer.json` family) — as {relpath: sha256}. A
+    resume that re-dispatches a standing receipt moves this map whatever the
+    child's own output happens to contain: a second attempt adds an `a<n>` log,
+    so the surface cannot be fooled by a deterministic stub that re-emits the
+    same artifact bytes, which is why a bare record-file hash is not enough."""
+    out = {}
+    for pat in (f"nodes/{stem}.json", f"logs/{stem}.a*", f"work/{stem}/**"):
+        for p in sorted(r.glob(pat)):
+            if p.is_file():
+                out[str(p.relative_to(r))] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return out
 
 def started_indices_since(r, mark, node="f"):
     return {e["index"] for e in events(r)[mark:]
@@ -781,16 +834,17 @@ for _tag, _done, _leg, _pfx, _label in (
           child_calls(_pfx + "3") == 1, str(child_calls(_pfx + "3")))
 
 # ============ run 9: DYNAMIC roster — the door advertises EXACTLY what the wave
-# reuses (exact-head hold finding 2) ============
+# reuses (exact-head hold finding 2; re-ruled by est-sy342.137) ============
 # Door and wave ride ONE scan, so one gate in that scan decides both sides at
-# once. At cf0a5b1b the scan gates its FINGERPRINT CHECK on `static_roster` —
-# and lets a dynamic roster's done rows through UNVERIFIED as `preserved`.
-# Dispatch replays only static rosters (an items_from roster's values ride an
-# upstream OUTPUT that can move under a byte-identical efp — the cj2 law), so
-# the reply named .0/.1/.3 preserved while the wave launched all six and every
-# claimed record gained a fresh session and output under the same efp. Main has
-# the same false claim; the grammar's law is the opposite: a DYNAMIC roster
-# preserves nothing. Reply, child ledger, events and canonical bytes, together.
+# once. At cf0a5b1b the scan gated its FINGERPRINT CHECK on `static_roster` —
+# and let a dynamic roster's done rows through UNVERIFIED as `preserved`: the
+# reply named .0/.1/.3 while the wave launched all six and every claimed record
+# gained a fresh session and output under the same efp (main's false claim).
+# est-sy342.40's cure was to refuse ALL dynamic claims; est-sy342.137 replaces
+# the refusal with the proof the refusal was missing: a dynamic leg is claimed
+# when the run's dispatch-input capture binds its record key to the value this
+# wave would dispatch at that index. The bound legs are the legs that do not
+# re-launch; the reply, the event, the ledger and the bytes say the same thing.
 def dyn_nodes():
     f = fan_nodes()[0]
     items = f["fanout"].pop("items")
@@ -831,31 +885,31 @@ calls9 = fake_index_calls(r"GOAL-FX40 alpha([0-5]) ", 6, since=lines9)
 led_children9 = sorted(ledger_child_indices(r9, "f", since=led9))
 claims9 = sorted(p["item"] for p in out9.get("preserved", [])
                  if p.get("node") == "f" and "item" in p)
-check("D1 (red at cf0a5b1b: claimed ['3','4','5']) the door claims NOTHING item-preserved on a "
-      "dynamic roster — every f item row it names is a byte the wave re-commits",
-      out9.get("ok") is True and out9.get("re_drive") == ["f"] and claims9 == [],
+check("D1 (red at cf0a5b1b; re-ruled est-sy342.137) the door claims the three BOUND DONE legs "
+      "item-preserved on a dynamic roster — the capture proves their bytes, so they are claims",
+      out9.get("ok") is True and out9.get("re_drive") == ["f"] and claims9 == ["3", "4", "5"],
       json.dumps(out9)[:260])
 _pres_ev9 = [e for e in events(r9)[mark:] if e.get("event") == "run.redriven"]
-check("D2 (red at cf0a5b1b) the durable run.redriven receipt names no item stem either — the "
-      "event, the reply and the ledger tell the same story",
+check("D2 (red at cf0a5b1b) the durable run.redriven receipt names those three item stems and "
+      "no others — the event, the reply and the ledger tell the same story",
       _pres_ev9
-      and not [s for s in next(iter(_pres_ev9), {}).get("preserved", []) if "." in str(s)],
+      and sorted(s for s in next(iter(_pres_ev9), {}).get("preserved", [])
+                 if "." in str(s)) == ["f.3", "f.4", "f.5"],
       json.dumps(next(iter(_pres_ev9), {}).get("preserved")))
-check("D3 dispatch re-launches EVERY dynamic leg: item.started covers all six (the fresh "
-      "captured-pair law #692-F, identical to main's trace)",
-      started9 == set(range(6)), f"started={sorted(started9)}")
+check("D3 (red at cf0a5b1b: all six relaunched) dispatch re-launches ONLY the unbound legs: "
+      "item.started covers the three failed legs 0,1,2 (the bound three are seeded rows; the "
+      "#692-F wholesale pair survives as the DRIFT law — run 15)",
+      started9 == {0, 1, 2}, f"started={sorted(started9)}")
 check("D4 (red at cf0a5b1b) P5's law generalized to both roster shapes: the claimed set is "
       "EXACTLY the legs that never restarted — reply == spawn trace",
       {p["item"] for p in out9.get("preserved", []) if "item" in p}
       == {str(i) for i in set(range(6)) - started9},
       f"claims={claims9} started={sorted(started9)}")
-check("D5 (red at cf0a5b1b: all three claimed bytes drifted) whatever the reply calls "
-      "preserved keeps its bytes — and the reply calls NOTHING preserved, so all three "
-      "standing legs land as fresh sessions under the SAME efp",
-      all(rec(r9, f"f.{i}")["efp"] == efp9[i] and rec(r9, f"f.{i}")["skey"] != skey9[i]
-          and (f"f.{i}" not in {f'f.{c}' for c in claims9}
-               or rec_sha(r9, f"f.{i}") == sha9[i]) for i in done9)
-      and (bool(claims9) or all(rec_sha(r9, f"f.{i}") != sha9[i] for i in done9)),
+check("D5 (red at cf0a5b1b: all three claimed bytes drifted) every leg the reply calls "
+      "preserved keeps its bytes: the three bound legs are sha- AND skey-identical across the "
+      "redrive, under the SAME efp",
+      all(rec(r9, f"f.{i}")["efp"] == efp9[i] and rec(r9, f"f.{i}")["skey"] == skey9[i]
+          and rec_sha(r9, f"f.{i}") == sha9[i] for i in done9),
       json.dumps({i: (rec(r9, f"f.{i}")["efp"] == efp9[i], rec(r9, f"f.{i}").get("skey"),
                       rec_sha(r9, f"f.{i}") == sha9[i]) for i in done9}))
 check("D6 the wave converges done over six outputs (a dynamic redrive pays for itself)",
@@ -870,7 +924,7 @@ check("D6 the wave converges done over six outputs (a dynamic redrive pays for i
 # spawn ledger and the fake child's own invocation log are the same fact at four
 # surfaces — check all four.
 _pro9 = [p for p in out9.get("preserved", []) if p.get("node") == "src"]
-check("D7 the wholesale re-drive keeps the ONE claim a dynamic fan may make: the standing "
+check("D7 the re-drive keeps the ONE claim a dynamic fan always made: the standing "
       "producer receipt rides the reply AND the run.redriven event, as its own node row",
       len(_pro9) == 1 and _pro9[0].get("status") == "done" and "item" not in _pro9[0]
       and _pro9[0].get("efp") == rec(r9, "src").get("efp")
@@ -881,10 +935,11 @@ check("D8 every re-driven leg archived the generation it replaced: the three cre
       all((r9 / "nodes" / f"f.{i}.redrive-history.jsonl").exists() for i in (0, 1, 2))
       and not any((r9 / "nodes" / f"f.{i}.redrive-history.jsonl").exists() for i in (3, 4, 5)),
       str({i: (r9 / "nodes" / f"f.{i}.redrive-history.jsonl").exists() for i in range(6)}))
-check("D9 the starts ride the ACTUAL spawns, not the event log: the fake child took six new "
-      "invocations (one per leg) and the runner's spawn ledger names exactly items 0-5",
-      sum(calls9.values()) == 6 and all(v == 1 for v in calls9.values())
-      and led_children9 == [0, 1, 2, 3, 4, 5] and led_children9 == sorted(started9),
+check("D9 the starts ride the ACTUAL spawns, not the event log: the fake child took three new "
+      "invocations (one per re-driven leg) and the runner's spawn ledger names exactly items "
+      "0,1,2 — the bound legs never re-spawned",
+      sum(calls9.values()) == 3 and all(calls9[i] == (1 if i < 3 else 0) for i in range(6))
+      and led_children9 == [0, 1, 2] and led_children9 == sorted(started9),
       json.dumps({"fake_calls": calls9, "ledger": led_children9,
                   "events": sorted(started9)}))
 
@@ -1186,11 +1241,509 @@ check("W3 (teeth: the resume that rewrites the committed record) the committed i
                   "rewrote": rec_sha(r13, "fan.0") != _sha13}))
 
 
+# ============ run 14: V — the bead's face: a crashed DYNAMIC wave resumed by ===
+# `wait` must not re-launch its committed legs -------------------------------
+# Field incident (plugin 2.7.0, run 20261210-035701-hw-rc11-p1, fan `score`,
+# fanout.items_from: capture.frames, width 9): the gateway restarted at 05:25Z,
+# the runner was reaped `crashed (no exit record)`, and `workflow action=wait`
+# resumed the run at 05:33:16Z. item.started then fired for items 3,4,5,6,7 and
+# 8 — every one of them a committed DONE receipt — and those node records came
+# back `status: running` with no output: the verdicts were gone, the work was
+# re-paid. The INTERRUPTED legs (1, 2, 11, 15-20) were not relaunched first: the
+# freed slots went to finished work. This is run 13's crash face over an
+# items_from roster, where the scan's static-only claim scope let it happen.
+def dyn_crash_nodes():
+    # No EFFECT-EMIT here even though it is the sanctioned way to make a leg
+    # publish a work-dir artifact: the fake echoes the RENDERED goal into the
+    # aggregate's `output.goal`, so a downstream prompt would re-parse the token
+    # (and its JSON-quoted `BYTES=40",` twin dies in the stub's int()). The leg's
+    # owned bytes are pinned from the runner's own artifacts instead — record,
+    # prompt and per-attempt log — which is the surface a re-dispatch cannot
+    # leave unmoved (see `leg_bytes`).
+    return [{"id": "src", "type": "echo",
+             "output": {"items": [{"q": f"dyn{i} DYNMARK{i}"} for i in range(6)]}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 dyn base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}",
+                        "quorum_mode": "all"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK V-REPORT"}]
+
+
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"   # nothing fails at create: honest
+for _k in ("FAKE_CREATE_FAILS", "FAKE_CREATE_SHARED", "FAKE_ATTEMPT_DIR"):
+    os.environ.pop(_k, None)                            # no counter may gate this run
+r14 = mk("fx40-dyn-crash", dyn_crash_nodes(), item_concurrency=1)
+_p14 = boot("fx40-dyn-crash", want_proc=True, timeout=90,
+            extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "2"})
+_st0_14 = call(action="status", run_id="fx40-dyn-crash")
+_legs14 = {i: rec_opt(r14, f"f.{i}") for i in range(6)}
+check("V1 the crash lands mid-wave on a dynamic roster: items 0,1 are committed done facts, "
+      "item 2 stands at the spawn-time running marker, items 3-5 never started, the fan has no "
+      "aggregate, the run reads interrupted, and the dispatch-input carrier exists",
+      _p14.returncode is not None and _p14.returncode < 0
+      and [_legs14[i].get("status") for i in range(6)]
+      == ["done", "done", "running", None, None, None]
+      and _st0_14.get("status") == "interrupted" and not (r14 / "nodes" / "f.json").exists()
+      and (r14 / "fanout-inputs" / "f.json").is_file(),
+      json.dumps({"rc": _p14.returncode,
+                  "legs": {i: _legs14[i].get("status") for i in range(6)},
+                  "run": _st0_14.get("status"),
+                  "carrier": (r14 / "fanout-inputs" / "f.json").is_file()}))
+_sha14 = {i: rec_sha(r14, f"f.{i}") for i in (0, 1)}
+_bytes14 = {i: leg_bytes(r14, f"f.{i}") for i in (0, 1)}
+_skey14 = {i: _legs14[i].get("skey") for i in range(6)}
+_mark14 = n_events(r14)
+_led14 = len(ledger_rows(r14))
+_lines14 = len(FAKELOG.read_text().splitlines())
+call(action="wait", run_id="fx40-dyn-crash", timeout=30)
+_st14 = settle("fx40-dyn-crash", {"done", "failed"}, timeout=90)
+_started14 = started_indices_since(r14, _mark14, node="f")
+_led14b = ledger_child_indices(r14, "f", since=_led14)
+_calls14 = fake_index_calls(r"GOAL-FX40 dyn([0-5]) ", 6, since=_lines14)
+check("V2 (RED at the incident: item.started for six already-done legs) the resumed wave "
+      "starts ONLY the unfinished legs — items 2,3,4,5 — and the two committed receipts never "
+      "restart: event rows, the spawn ledger and the fake's own invocations all agree",
+      _started14 == {2, 3, 4, 5} and _led14b == [2, 3, 4, 5]
+      and all(_calls14[i] == (1 if i >= 2 else 0) for i in range(6)),
+      json.dumps({"starts": sorted(_started14), "ledger": _led14b, "invocations": _calls14}))
+check("V3 (RED at the incident: the done verdicts are gone) the two committed done legs are "
+      "BYTE-IDENTICAL across the crash and the resume at every surface the leg owns — the "
+      "record file's sha256 (which carries its committed `output`), the leg's prompt and "
+      "attempt-0 log, and NO second attempt artifact — same state key, still done",
+      all(rec_sha(r14, f"f.{i}") == _sha14[i] and rec(r14, f"f.{i}").get("status") == "done"
+          and rec(r14, f"f.{i}").get("skey") == _skey14[i]
+          and leg_bytes(r14, f"f.{i}") == _bytes14[i]
+          and {f"nodes/f.{i}.json", f"logs/f.{i}.a0.log",
+               f"logs/f.{i}.a0.prompt.md"} <= set(_bytes14[i])
+          and f"logs/f.{i}.a1.log" not in leg_bytes(r14, f"f.{i}")
+          for i in (0, 1)),
+      json.dumps({i: {"rec": rec_sha(r14, f"f.{i}")[:8] != _sha14[i][:8],
+                      "status": rec_opt(r14, f"f.{i}").get("status"),
+                      "moved": sorted(set(leg_bytes(r14, f"f.{i}").items())
+                                      ^ set(_bytes14[i].items()))[:6]} for i in (0, 1)}))
+check("V4 (the recovery face) the leg the crash interrupted RE-DRIVES rather than being "
+      "cancelled by the resume: exactly one more child on item 2, its marker record becomes a "
+      "committed done under a fresh state key, and no leg of this wave lands `failed/cancelled`",
+      rec(r14, "f.2")["status"] == "done" and rec(r14, "f.2").get("skey") != _skey14[2]
+      and _calls14[2] == 1
+      and all(rec(r14, f"f.{i}").get("error_class") != "cancelled" for i in range(6)),
+      json.dumps({f".{i}": rec_opt(r14, f"f.{i}").get("status") for i in range(6)}))
+check("V5 the run still converges: done over six item outputs, the aggregate certified once "
+      "over two standing receipts plus four landed legs, and the downstream node spawned once",
+      _st14.get("status") == "done" and rec(r14, "f")["status"] == "done"
+      and len(_items(rec(r14, "f"))) == 6 and rec(r14, "report")["status"] == "done"
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " V-REPORT" in ln) == 1,
+      json.dumps({"status": _st14.get("status"), "agg": rec_opt(r14, "f").get("status"),
+                  "items": len(_items(rec_opt(r14, "f") or {}))}))
+# V6 — teeth at the seam itself: the same ledger, the same records, and a roster
+# whose value MOVED. One leg unbinds, exactly that leg stops being a claim: the
+# #692-F wholesale law, narrowed to the drift it was always about.
+_byid14 = {n["id"]: n for n in json.loads((r14 / "graph.json").read_text())["nodes"]}
+_fnode14 = _byid14["f"]
+_roster14 = [{"q": f"dyn{i} DYNMARK{i}"} for i in range(6)]
+_claim_true = sorted(wfcommon.fan_item_replay_scan(
+    r14, _byid14, _fnode14, items=_roster14)[0])
+_claim_drift = sorted(wfcommon.fan_item_replay_scan(
+    r14, _byid14, _fnode14, items=[dict(_roster14[0], q="dyn0 DRIFTED")] + _roster14[1:])[0])
+_claim_disk = sorted(wfcommon.fan_item_replay_scan(r14, _byid14, _fnode14)[0])
+check("V6 (teeth: a claim reads the roster it is dispatching) the scan claims ALL SIX legs "
+      "over the true roster, FIVE over a roster whose item 0 moved, and answers the SAME set "
+      "with items=None — the door's shape, one computation, no plumbing",
+      _claim_true == [str(i) for i in range(6)]
+      and _claim_drift == [str(i) for i in range(1, 6)] and _claim_disk == _claim_true,
+      json.dumps({"true": _claim_true, "drift": _claim_drift, "disk": _claim_disk}))
+# V6b — the fail-closed half of the same law, inside ONE check so the contrast is
+# not a second, independently-green file: an UNRESOLVABLE roster claims nothing.
+# The producer's committed record is what `fan_replay_roster` reads; knock it off
+# `done` and every dynamic claim disappears while the ledger bytes are untouched —
+# the bind is a proof, never a default.
+_srcpath14 = r14 / "nodes" / "src.json"
+_srcbytes14 = _srcpath14.read_bytes()
+_srcdown14 = json.loads(_srcbytes14)
+_srcdown14["status"] = "interrupted"
+_srcpath14.write_text(json.dumps(_srcdown14))
+_claim_unbound = sorted(wfcommon.fan_item_replay_scan(r14, _byid14, _fnode14)[0])
+_claim_forced = sorted(wfcommon.fan_item_replay_scan(
+    r14, _byid14, _fnode14, items=_roster14)[0])
+_srcpath14.write_bytes(_srcbytes14)
+check("V6b (fail-closed) with the producer record off `done`, the disk-rebuilt roster claims "
+      "NOTHING (the door's shape has no roster to bind), while a caller that hands in a roster "
+      "still binds against the same capture — and the restored record answers six again",
+      _claim_unbound == [] and _claim_forced == [str(i) for i in range(6)]
+      and sorted(wfcommon.fan_item_replay_scan(r14, _byid14, _fnode14)[0]) == _claim_true,
+      json.dumps({"unbound": _claim_unbound, "forced": _claim_forced}))
+
+# ============ run 15: Y — the drift law on the live path: ONE moved producer ===
+# value unbinds exactly the leg that used to ride it. The field shape again, but
+# the producer's committed OUTPUT is edited between the crash and the resume —
+# the cj2 scenario (an `items_from` roster moving under a byte-identical efp)
+# expressed as bytes instead of as a refusal to claim anything at all.
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"
+r15 = mk("fx40-dyn-drift", dyn_crash_nodes(), item_concurrency=1)
+_p15 = boot("fx40-dyn-drift", want_proc=True, timeout=90,
+            extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "2"})
+check("Y1 the same crash fixture, re-cut: two done receipts, one running marker, three "
+      "never-started legs",
+      _p15.returncode is not None and _p15.returncode < 0
+      and [rec_opt(r15, f"f.{i}").get("status") for i in range(6)]
+      == ["done", "done", "running", None, None, None],
+      json.dumps({i: rec_opt(r15, f"f.{i}").get("status") for i in range(6)}))
+_src15 = json.loads((r15 / "nodes" / "src.json").read_text())
+# The drift is ONE value: item 0's roster entry moves while item 1's entry —
+# also a committed done — is untouched byte for byte. The def efp did not move,
+# which is exactly the cj2 shape the old refusal was standing in for.
+_src15["output"]["items"][0] = {"q": "dyn0 DRIFTED"}
+(r15 / "nodes" / "src.json").write_text(json.dumps(_src15))   # output moved, def efp untouched
+_sha15 = {i: rec_sha(r15, f"f.{i}") for i in (0, 1)}
+_bytes15 = {i: leg_bytes(r15, f"f.{i}") for i in (0, 1)}
+_mark15 = n_events(r15)
+_led15 = len(ledger_rows(r15))
+_lines15 = len(FAKELOG.read_text().splitlines())
+call(action="wait", run_id="fx40-dyn-drift", timeout=30)
+_st15 = settle("fx40-dyn-drift", {"done", "failed"}, timeout=90)
+_started15 = started_indices_since(r15, _mark15, node="f")
+_led15b = ledger_child_indices(r15, "f", since=_led15)
+_calls15 = fake_index_calls(r"GOAL-FX40 dyn([0-5]) ", 6, since=_lines15)
+check("Y2 (the drift law, and the precision of the bind) a producer value that moved unbinds "
+      "ITS leg and only its leg: item 0 re-launches alongside the interrupted 2 and the "
+      "never-started 3,4,5, while item 1 — bound, unchanged — keeps its bytes and spawns zero "
+      "times; the bytes that move are the re-launched leg's OWN (a new record generation and a "
+      "second attempt log) and leg 1's whole byte map is untouched",
+      _started15 == {0, 2, 3, 4, 5} and _led15b == [0, 2, 3, 4, 5]
+      and all(_calls15[i] == (0 if i == 1 else 1) for i in range(6))
+      and rec_sha(r15, "f.1") == _sha15[1] and rec(r15, "f.1")["status"] == "done"
+      and leg_bytes(r15, "f.1") == _bytes15[1]
+      and rec_sha(r15, "f.0") != _sha15[0]
+      and "logs/f.0.a1.log" in leg_bytes(r15, "f.0"),
+      json.dumps({"starts": sorted(_started15), "ledger": _led15b, "invocations": _calls15,
+                  "kept1": rec_sha(r15, "f.1") == _sha15[1],
+                  "bytes1": leg_bytes(r15, "f.1") == _bytes15[1],
+                  "a1_for_0": "logs/f.0.a1.log" in leg_bytes(r15, "f.0"),
+                  "rewrote0": rec_sha(r15, "f.0") != _sha15[0]}))
+check("Y3 the drifted run still converges done over six outputs",
+      _st15.get("status") == "done" and rec(r15, "f")["status"] == "done"
+      and len(_items(rec(r15, "f"))) == 6,
+      json.dumps({"status": _st15.get("status"), "agg": rec_opt(r15, "f").get("status")}))
+
+
+# ============ run 16: G — OVER-CAP dynamic legs preserved by the dispatch ====
+# digest across TWO crash/resume cycles (est-sy342.158, #969 FU-2) ----------
+# Every dispatch value here exceeds the 16 KB slot cap, so the bounded
+# capture holds NO slot for any leg (and the doc cap would refuse the image
+# even slot-by-slot): the bind has nothing to claim but the digest the commit
+# stamps. Raising or removing the caps is NOT the fix — the caps stay exactly
+# as shipped and the carrier stays empty through every settle; preservation
+# comes from the fixed-width pointer, not a bigger artifact.
+_specw = importlib.util.spec_from_file_location("hwfx40_wf", BUILD / "wf.py")
+assert _specw is not None and _specw.loader is not None
+wfmod = importlib.util.module_from_spec(_specw); _specw.loader.exec_module(wfmod)
+_CAPS_ITEMS = [{"q": f"dyn{i} DYNMARK{i}", "blob": f"CAP{i}-" + ("Z" * 24576)}
+               for i in range(6)]
+_slot_bytes = len(json.dumps({"skey": "x", "item": _CAPS_ITEMS[0]},
+                             separators=(",", ":")).encode("utf-8"))
+
+
+def dyn_caps_nodes():
+    return [{"id": "src", "type": "echo", "output": {"items": _CAPS_ITEMS}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 caps base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}",
+                        "quorum_mode": "all"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK G-REPORT"}]
+
+
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"   # nothing fails at create: honest
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+r16 = mk("fx40-dyn-caps", dyn_caps_nodes(), item_concurrency=1)
+_p16a = boot("fx40-dyn-caps", want_proc=True, timeout=120,
+             extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "2"})
+_st16a = call(action="status", run_id="fx40-dyn-caps")
+check("G0 (the premise, not an accident) every item serializes over the slot cap, and crash #1 "
+      "leaves items 0,1 committed done, item 2 at the running marker, 3-5 never started — with "
+      "NO capture artifact at all (the slot cap ate every leg; the doc cap would refuse the "
+      "image too) and no `item` payload smuggled into the frozen records",
+      _slot_bytes > wfmod._FANOUT_INPUTS_MAX_SLOT
+      and _slot_bytes * 6 > wfmod._FANOUT_INPUTS_MAX_DOC
+      and _p16a.returncode is not None and _p16a.returncode < 0
+      and [_legs16.get("status") for _legs16 in (rec_opt(r16, f"f.{i}") for i in range(6))]
+      == ["done", "done", "running", None, None, None]
+      and _st16a.get("status") == "interrupted"
+      and not (r16 / "fanout-inputs" / "f.json").exists()
+      and wfcommon.fanout_inputs_read(r16, "f") == {}
+      and "item" not in rec(r16, "f.0"),
+      json.dumps({"slot_bytes": _slot_bytes, "rc": _p16a.returncode, "run": _st16a.get("status"),
+                  "carrier": (r16 / "fanout-inputs" / "f.json").is_file()}))
+_sha16 = {i: rec_sha(r16, f"f.{i}") for i in (0, 1)}
+_bytes16 = {i: leg_bytes(r16, f"f.{i}") for i in (0, 1)}
+_mark16a = n_events(r16)
+_led16a = len(ledger_rows(r16))
+_lines16a = len(FAKELOG.read_text().splitlines())
+os.environ["WF_TEST_KILL_ITEM_AT_FINALIZE"] = "3"       # crash #2 rides the FIRST resume boot
+call(action="wait", run_id="fx40-dyn-caps", timeout=30)
+_st16b = settle("fx40-dyn-caps", {"interrupted"}, timeout=120)
+_started16a = started_indices_since(r16, _mark16a, node="f")
+_led16b = ledger_child_indices(r16, "f", since=_led16a)
+_calls16a = fake_index_calls(r"GOAL-FX40 dyn([0-5]) ", 6, since=_lines16a)
+check("G1 (RED at origin/main: no digest path exists, the capture holds no slot, resume #1 "
+      "re-launches the done legs) the first resume starts ONLY the unfinished legs — the "
+      "interrupted 2 and the never-started 3 — while the digest-bound 0,1 never restart "
+      "(events, spawn ledger and the fake's own invocations agree)",
+      _st16b.get("status") == "interrupted"
+      and _started16a == {2, 3} and _led16b == [2, 3]
+      and all(_calls16a[i] == (1 if i in (2, 3) else 0) for i in range(6)),
+      json.dumps({"run": _st16b.get("status"), "starts": sorted(_started16a),
+                  "ledger": _led16b, "invocations": _calls16a}))
+check("G1b the done legs 0,1 are byte-frozen across cycle #1 at every owned surface, and the leg "
+      "the resume completed (item 2, committed WITHOUT any capture slot) is itself a digest-"
+      "stamped done fact for the next crash to read",
+      all(rec_sha(r16, f"f.{i}") == _sha16[i]
+          and leg_bytes(r16, f"f.{i}") == _bytes16[i]
+          and f"logs/f.{i}.a1.log" not in leg_bytes(r16, f"f.{i}")
+          for i in (0, 1))
+      and rec(r16, "f.2")["status"] == "done"
+      and len(rec(r16, "f.2").get("idig") or "") == 64
+      and not (r16 / "fanout-inputs" / "f.json").exists(),
+      json.dumps({"moved01": {i: rec_sha(r16, f"f.{i}") != _sha16[i] for i in (0, 1)},
+                  "item2": rec_opt(r16, "f.2").get("status"),
+                  "carrier": (r16 / "fanout-inputs" / "f.json").is_file()}))
+_sha16_2 = rec_sha(r16, "f.2")
+_bytes16_2 = leg_bytes(r16, "f.2")
+_mark16b = n_events(r16)
+_led16c = len(ledger_rows(r16))
+_lines16b = len(FAKELOG.read_text().splitlines())
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+call(action="wait", run_id="fx40-dyn-caps", timeout=30)
+_st16c = settle("fx40-dyn-caps", {"done", "failed"}, timeout=120)
+_started16b = started_indices_since(r16, _mark16b, node="f")
+_led16d = ledger_child_indices(r16, "f", since=_led16c)
+_calls16b = fake_index_calls(r"GOAL-FX40 dyn([0-5]) ", 6, since=_lines16b)
+check("G2 (the SECOND cycle's teeth: item 2 was committed inside resume #1 and never had a slot "
+      "under any cap — at origin/main it is unbindable and relaunches here) the second resume "
+      "starts exactly the interrupted 3 and the never-started 4,5, and preserves every standing "
+      "receipt including the one born in the previous resume",
+      _started16b == {3, 4, 5} and _led16d == [3, 4, 5]
+      and all(_calls16b[i] == (1 if i in (3, 4, 5) else 0) for i in range(6)),
+      json.dumps({"starts": sorted(_started16b), "ledger": _led16d,
+                  "invocations": _calls16b}))
+check("G3 across BOTH crash/resume cycles every committed-done leg keeps every owned byte — "
+      "0,1 from crash #1 and 2 from crash #2 — and the run converges done over six outputs "
+      "with no cancelled leg, one downstream spawn, and the caps still unbent (carrier empty)",
+      all(rec_sha(r16, f"f.{i}") == _sha16[i] and leg_bytes(r16, f"f.{i}") == _bytes16[i]
+          for i in (0, 1))
+      and rec_sha(r16, "f.2") == _sha16_2 and leg_bytes(r16, "f.2") == _bytes16_2
+      and _st16c.get("status") == "done" and rec(r16, "f")["status"] == "done"
+      and len(_items(rec(r16, "f"))) == 6
+      and all(rec(r16, f"f.{i}").get("error_class") != "cancelled" for i in range(6))
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " G-REPORT" in ln) == 1
+      and not (r16 / "fanout-inputs" / "f.json").exists(),
+      json.dumps({"status": _st16c.get("status"),
+                  "moved": {i: rec_sha(r16, f"f.{i}") != (_sha16_2 if i == 2 else _sha16[i])
+                            for i in (0, 1, 2)}}))
+_byid16 = {n["id"]: n for n in json.loads((r16 / "graph.json").read_text())["nodes"]}
+_fnode16 = _byid16["f"]
+_claim_disk16 = sorted(wfcommon.fan_item_replay_scan(r16, _byid16, _fnode16)[0])
+_claim_drift16 = sorted(wfcommon.fan_item_replay_scan(
+    r16, _byid16, _fnode16,
+    items=[dict(v, blob="CAP4-DRIFTED") if i == 4 else v
+           for i, v in enumerate(_CAPS_ITEMS)])[0])
+check("G4 (teeth at the digest seam itself) the disk-rebuilt scan claims ALL SIX legs over an "
+      "artifact holding ZERO slots — the digest is the only evidence left — and a roster value "
+      "that moved still unbinds EXACTLY its leg on the digest path (the drift law does not "
+      "bend for a digest)",
+      _claim_disk16 == [str(i) for i in range(6)]
+      and _claim_drift16 == [str(i) for i in range(6) if i != 4],
+      json.dumps({"disk": _claim_disk16, "drift": _claim_drift16}))
+_rec0_16 = rec(r16, "f.0")
+_sk0_16 = _rec0_16["skey"].split("#a", 1)[0]
+_scope16 = (r16.name, "f")
+_bind_slot_match = wfcommon._dynamic_leg_is_bound(
+    _rec0_16, {"0": [{"skey": _sk0_16, "item": _CAPS_ITEMS[0]}]}, _CAPS_ITEMS, "0",
+    scope=_scope16)
+_bind_slot_conflict = wfcommon._dynamic_leg_is_bound(
+    _rec0_16, {"0": [{"skey": _sk0_16, "item": {"q": "dyn0 MOVED", "blob": "x"}}]},
+    _CAPS_ITEMS, "0", scope=_scope16)
+_check_digest16 = _rec0_16.get("idig")
+_bind_foreign = wfcommon._dynamic_leg_is_bound(
+    _rec0_16, {}, [dict(_CAPS_ITEMS[0])], "0", scope=(r16.name, "other"))
+check("G5 (the precedence and scope of the new branch) a slot that EXISTS and agrees binds; "
+      "a slot that exists but DISAGREES unbinds even though the record's own digest still "
+      "matches the roster (a digest never overrules a capture that disagrees); and a record "
+      "read under a foreign node's scope never claims by digest",
+      _bind_slot_match is True and _bind_slot_conflict is False
+      and isinstance(_check_digest16, str) and len(_check_digest16) == 64
+      and _bind_foreign is False,
+      json.dumps({"slot_match": _bind_slot_match, "slot_conflict": _bind_slot_conflict,
+                  "foreign": _bind_foreign}))
+
+
+# ============ run 17: K — a DYNAMIC wave whose standing receipts alone reach ==
+# the cutoff: the replay-only cancel may drop only a NEVER-STARTED leg, so the ==
+# bound `running` marker RE-DRIVES (est-sy342.159 FU-3) ======================
+# V and Y run `quorum_mode:"all"`, so no dynamic leg ever met a replay-only
+# quorum cutoff with a bound marker — the S-C face that did runs a STATIC
+# roster, and the grammar promises the bind carries a dynamic roster's
+# `running` markers into the same exemption. This is S-C over `items_from`:
+# three dynamic legs at width 3 (the auto-race shape: no `quorum` key, so the
+# implicit majority is 2 of 3 and a running lane is never SIGKILLed), the runner
+# SIGKILLed at item 2's finalize — so 0,1 stand as receipts and item 2 holds the
+# started marker. The recovery boot is SERIALIZED to width 1, the same forcing
+# S-C uses, so the two seeded receipts latch the cutoff BEFORE the marker leg is
+# dispatched: the cutoff's source is REPLAY, and the bound dynamic marker earns
+# the exemption its static twin already had. In-process, the same scan is read
+# over a roster shrunk below the marker: a marker beyond the roster the wave
+# would dispatch is not an exempt marker (the roster-bound filter).
+_ROSTER17 = [{"q": f"dyn{i} DYNMARK{i} QSLEEP {s}"}
+             for i, s in ((0, "0.6"), (1, "0.6"), (2, "2.0"))]
+
+
+def dyn_race_nodes():
+    return [{"id": "src", "type": "echo", "output": {"items": _ROSTER17}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 race base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK K-REPORT"}]
+
+
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"   # honest answers, one honest crash
+r17 = mk("fx40-dyn-race", dyn_race_nodes(), item_concurrency=3)
+_p17a = boot("fx40-dyn-race", want_proc=True, timeout=120,
+             extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "2"})
+_st17a = call(action="status", run_id="fx40-dyn-race")
+_byid17 = {n["id"]: n for n in json.loads((r17 / "graph.json").read_text())["nodes"]}
+_fnode17 = _byid17["f"]
+_p17, _f17, _s17 = wfcommon.fan_item_replay_scan(r17, _byid17, _fnode17, items=_ROSTER17)
+_p17c, _f17c, _s17c = wfcommon.fan_item_replay_scan(r17, _byid17, _fnode17,
+                                                    items=_ROSTER17[:2])
+check("K0 crash #1 leaves 0,1 committed done and item 2 at the running marker (the crash hook "
+      "killed the runner before its record swap; its child answered and died with the wave), and "
+      "the scan over the DYNAMIC roster classifies EXACTLY that — preserved 0,1, marker [2], no "
+      "failed rows — while over a roster shrunk below the marker the marker is no longer an exempt "
+      "marker (the roster-bound filter, the same predicate the wave applies to its own items list)",
+      _p17a.returncode is not None and _p17a.returncode < 0
+      and [_legs17.get("status") for _legs17 in (rec_opt(r17, f"f.{i}") for i in range(3))]
+      == ["done", "done", "running"]
+      and _st17a.get("status") == "interrupted" and not (r17 / "nodes" / "f.json").exists()
+      and sorted(_p17) == ["0", "1"] and _s17 == ["2"] and _f17 == []
+      and sorted(_p17c) == ["0", "1"] and _s17c == [],
+      json.dumps({"rc": _p17a.returncode,
+                  "legs": {i: rec_opt(r17, f"f.{i}").get("status") for i in range(3)},
+                  "run": _st17a.get("status"),
+                  "preserved": sorted(_p17), "started": _s17, "shrunk_started": _s17c}))
+_sha17 = {i: rec_sha(r17, f"f.{i}") for i in (0, 1)}
+_bytes17 = {i: leg_bytes(r17, f"f.{i}") for i in (0, 1)}
+_skey17 = {i: rec(r17, f"f.{i}").get("skey") for i in (0, 1)}
+_skey17m = rec(r17, "f.2").get("skey")
+_mark17 = n_events(r17)
+_led17a = len(ledger_rows(r17))
+_lines17a = len(FAKELOG.read_text().splitlines())
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+_meta17 = json.loads((r17 / "run.json").read_text())
+_meta17["item_concurrency"] = 1                # the recovery boot SERIALIZES the wave
+(r17 / "run.json").write_text(json.dumps(_meta17))
+call(action="wait", run_id="fx40-dyn-race", timeout=30)
+_st17b = settle("fx40-dyn-race", {"done", "failed"}, timeout=120)
+_started17 = started_indices_since(r17, _mark17, node="f")
+_led17b = sorted(ledger_child_indices(r17, "f", since=_led17a))
+_calls17 = fake_index_calls(r"GOAL-FX40 dyn([0-2]) ", 3, since=_lines17a)
+check("K1 (RED when the bind stops carrying a dynamic marker into the exemption: the cutoff is "
+      "REPLAY-ONLY — the two standing receipts alone reach the implicit majority — so the cancel "
+      "may drop nothing at all) the serialised resume starts EXACTLY the marker leg 2, with one "
+      "child on it and none on the replayed legs",
+      _started17 == {2} and _led17b == [2]
+      and all(_calls17[i] == (1 if i == 2 else 0) for i in range(3)),
+      json.dumps({"starts": sorted(_started17), "ledger": _led17b, "invocations": _calls17}))
+check("K2 the marker RE-DRIVES rather than cancels: item 2 commits done under a fresh state key "
+      "with exactly one child, and no leg of this wave lands failed+cancelled",
+      rec(r17, "f.2")["status"] == "done" and rec(r17, "f.2").get("output") is not None
+      and rec(r17, "f.2").get("skey") != _skey17m
+      and all(rec_opt(r17, f"f.{i}").get("error_class") != "cancelled" for i in range(3)),
+      json.dumps({i: [rec_opt(r17, f"f.{i}").get(k) for k in ("status", "error_class")]
+                  for i in range(3)}))
+check("K3 the two standing receipts are byte-frozen across the racing resume (same skey, no "
+      "second-attempt artifact) and the run converges done over three outputs, one downstream spawn",
+      all(rec_sha(r17, f"f.{i}") == _sha17[i] and leg_bytes(r17, f"f.{i}") == _bytes17[i]
+          and rec(r17, f"f.{i}").get("skey") == _skey17[i] for i in (0, 1))
+      and _st17b.get("status") == "done" and rec(r17, "f")["status"] == "done"
+      and len(_items(rec(r17, "f"))) == 3
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " K-REPORT" in ln) == 1,
+      json.dumps({"status": _st17b.get("status"),
+                  "moved": {i: rec_sha(r17, f"f.{i}") != _sha17[i] for i in (0, 1)}}))
+
+# ============ run 18: L — the crash face at width > 1 with INTERLEAVED done ===
+# and live legs (est-sy342.159 FU-4): the field incident had width 9 with done
+# and live legs alternating; V runs width 1. -------------------------------
+def dyn_w3_nodes():
+    return [{"id": "src", "type": "echo",
+             "output": {"items": [{"q": f"dyn{i} DYNMARK{i}" + (f" QSLEEP {s}" if s else "")}
+                                  for i, s in ((0, 0.1), (1, 10), (2, 0.2), (3, 0.6))]}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 w3 base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}",
+                        "quorum_mode": "all"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK L-REPORT"}]
+
+
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+r18 = mk("fx40-dyn-w3", dyn_w3_nodes(), item_concurrency=3)
+_p18a = boot("fx40-dyn-w3", want_proc=True, timeout=120,
+             extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "3"})
+_st18a = call(action="status", run_id="fx40-dyn-w3")
+check("L0 crash #1 lands on the interleaved shape the field had: width 3, items 0 and 2 "
+      "committed DONE, items 1 and 3 both at running markers (1 in flight when the runner died, "
+      "3 killed at its own finalize)",
+      _p18a.returncode is not None and _p18a.returncode < 0
+      and [_legs18.get("status") for _legs18 in (rec_opt(r18, f"f.{i}") for i in range(4))]
+      == ["done", "running", "done", "running"]
+      and _st18a.get("status") == "interrupted",
+      json.dumps({"legs": {i: rec_opt(r18, f"f.{i}").get("status") for i in range(4)}}))
+_pid18 = rec(r18, "f.1").get("pid")          # the in-flight orphan: reap it so the resume
+try:                                          # deterministically RE-DRIVES (not adopts)
+    os.kill(_pid18, signal.SIGKILL)
+except (OSError, TypeError):
+    pass
+_deadline18 = time.monotonic() + 10
+while time.monotonic() < _deadline18 and Path(f"/proc/{_pid18}").exists():
+    time.sleep(0.1)
+_sha18 = {i: rec_sha(r18, f"f.{i}") for i in (0, 2)}
+_bytes18 = {i: leg_bytes(r18, f"f.{i}") for i in (0, 2)}
+_mark18 = n_events(r18)
+_led18a = len(ledger_rows(r18))
+_lines18a = len(FAKELOG.read_text().splitlines())
+call(action="wait", run_id="fx40-dyn-w3", timeout=30)
+_st18b = settle("fx40-dyn-w3", {"done", "failed"}, timeout=120)
+_started18 = started_indices_since(r18, _mark18, node="f")
+_led18b = ledger_child_indices(r18, "f", since=_led18a)
+_calls18 = fake_index_calls(r"GOAL-FX40 dyn([0-3]) ", 4, since=_lines18a)
+check("L2 (teeth: the interleaved indices themselves — a bind that mis-pairs index to record "
+      "preserves the wrong legs) the resume starts EXACTLY {1,3} (both markers, the live one "
+      "included), the done legs 0 and 2 keep every owned byte, and the run converges done "
+      "over four outputs with nothing cancelled",
+      _started18 == {1, 3} and sorted(_led18b) == [1, 3]
+      and all(_calls18[i] == (1 if i in (1, 3) else 0) for i in range(4))
+      and all(rec_sha(r18, f"f.{i}") == _sha18[i] and leg_bytes(r18, f"f.{i}") == _bytes18[i]
+              and f"logs/f.{i}.a1.log" not in leg_bytes(r18, f"f.{i}") for i in (0, 2))
+      and rec(r18, "f.1")["status"] == "done" and rec(r18, "f.3")["status"] == "done"
+      and _st18b.get("status") == "done" and rec(r18, "f")["status"] == "done"
+      and all(rec(r18, f"f.{i}").get("error_class") != "cancelled" for i in range(4))
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " L-REPORT" in ln) == 1,
+      json.dumps({"starts": sorted(_started18), "ledger": _led18b, "invocations": _calls18,
+                  "moved": {i: rec_sha(r18, f"f.{i}") != _sha18[i] for i in (0, 2)}}))
+
+
 # teardown: stop anything still live so no daemon outlives the file
 for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash",
              "fx40-src-marker", "fx40-src-commit", "fx40-src-replay",
              "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn", "fx40-dotted",
-             "fx40-o9-fan", "fx40-crash-wait"):
+             "fx40-o9-fan", "fx40-crash-wait", "fx40-dyn-crash", "fx40-dyn-drift",
+             "fx40-dyn-caps", "fx40-dyn-race", "fx40-dyn-w3"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)

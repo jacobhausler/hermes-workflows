@@ -1256,7 +1256,14 @@ AGENT_KEYS = _NODE_SHARED_KEYS | {"goal", "context", "schema", "model", "provide
               # stragglers observation, this gate's own hold); run-terminal wakes
               # never consult it. Enforced in wf._wake_suppression; the law lives in
               # references/grammar.md.
-              "wake_tier"}
+              "wake_tier",
+              # est-orcj9.18.1 (adopted law, enforcement half): the skip ledger's
+              # two author keys. A false `when` pruned on an ancestor of a DONE
+              # node owes a justification at finalize: `alternate_validation` names
+              # the node whose in-run green commit covers the skipped arm, `skip_ok`
+              # is the explicit opt-out. Enforced in wfcommon.skip_ledger at
+              # wf.py run.finalize; shape-checked with `when` below.
+              "alternate_validation", "skip_ok"}
 RETRY_BOUNDS = {"transient": 8, "bounded": 8}   # hw-23c: author ceiling per half
 RETRY_DEFAULTS = {"transient": 2, "bounded": 1}  # today's hardcoded law
 
@@ -1307,7 +1314,9 @@ GATE_KEYS = _NODE_SHARED_KEYS | {"question", "options", "context", "when", "wait
              # WF-GRAFT-1: a gate's own tier governs whether ITS hold wakes the owner
              # (`silent` = the author owns polling it; `quiet` deliberately does NOT
              # silence a hold — a held gate asks for an action, not an observation).
-             "wake_tier"}
+             "wake_tier",
+             # est-orcj9.18.1: the skip ledger's author keys (see AGENT_KEYS).
+             "alternate_validation", "skip_ok"}
 ECHO_KEYS = _NODE_SHARED_KEYS | {"output",
              # est-bwv0h: door-time parameter seam (see GATE_KEYS).
              "where", "by",
@@ -2814,6 +2823,28 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "on_skip", f"on_skip {osk!r} invalid; allowed: ['pass', 'prune']")
             elif n.get("when") is None:
                 E(nid, "on_skip", "on_skip needs a `when` (nothing else can skip the node)")
+        # est-orcj9.18.1: skip-ledger author keys (gate|agent — the closed key sets
+        # above reject them elsewhere). Both ride a `when`: only a false predicate
+        # can produce the pruned arm they justify. An alternate that names nothing
+        # (or the node itself) can never have run green — refused at the door, not
+        # discovered at finalize.
+        _av = n.get("alternate_validation")
+        if _av is not None and n.get("type") in ("gate", "agent"):
+            if n.get("when") is None:
+                E(nid, "alternate_validation",
+                  "alternate_validation needs a `when` (only a false predicate can skip)")
+            elif not isinstance(_av, str) or _av not in idset:
+                E(nid, "alternate_validation",
+                  f"alternate_validation {_av!r} must name an existing node")
+            elif _av == nid:
+                E(nid, "alternate_validation",
+                  f"alternate_validation {_av!r} cannot name the node itself")
+        if "skip_ok" in n and n.get("type") in ("gate", "agent"):
+            if not isinstance(n["skip_ok"], bool):
+                E(nid, "skip_ok", "skip_ok must be a boolean "
+                                  "(true = explicit opt-out from the skip ledger)")
+            elif n.get("when") is None:
+                E(nid, "skip_ok", "skip_ok needs a `when` (only a false predicate can skip)")
         ofk = n.get("on_fail")   # jam-h23: agent-only (closed key set rejected others);
         if ofk is not None:      # non-'skip' value must name an existing, non-ancestor AGENT
             anc = _ancestor_closure(nid, n.get("after", []), parents, idset)
@@ -3224,6 +3255,16 @@ GRAPH_KEY_MIN_VERSION = {
     # release (never earlier than proven — a 1.3.x door genuinely refuses this
     # key, so the hint a stale door prints stays upgrade-sufficient).
     "wake_tier": "1.4.0",
+    # est-orcj9.18.1: the skip-ledger author keys. They live ON NODES (gate|agent,
+    # beside `when`/`on_skip` — enforced in the door's node validation); the row
+    # exists because the single-table law derives the accepted top-level set FROM
+    # this registry, so a row books the grammar's floor honestly (a 2.6.x door
+    # genuinely refuses both keys at every level — "never earlier than proven"
+    # floors them at the next feature) and costs top-level acceptance, which
+    # stays inert: a top-level `skip_ok`/`alternate_validation` is read by
+    # nobody. Enforcement: wfcommon.skip_ledger at wf.py run.finalize;
+    # references/grammar.md §The when-predicate carries the contract.
+    "alternate_validation": "2.7.0", "skip_ok": "2.7.0",
 }
 
 # THE single structural enumeration (one table, no drift possible): the closed
@@ -3236,7 +3277,7 @@ STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 # (newer files, older process) and the door must not silently pass file-truth
 # off as its own. Re-pinned at release in the SAME commit as plugin.yaml
 # (AGENTS 4d; a test gate compares them at HEAD).
-CODE_VERSION = "2.5.1"
+CODE_VERSION = "2.7.0"
 
 def _padded_eq_len(a, b):
     if a is None or b is None:
@@ -5223,21 +5264,27 @@ def is_external_kill(reason):
 # answers with and the wave consults at dispatch, so the door's reply and the
 # scheduler's behavior cannot drift out of each other. The reply:
 #   preserved {stem: rec} — committed done/partial/skipped facts under a
-#       CURRENT efp. Only static rosters: an `items_from` list rides an
-#       upstream record's OUTPUT, which can move under a byte-identical efp
-#       (bd_2026-11-13-cj2 leg D — efp hashes the node def, not the produced
-#       items), so a dynamic leg re-launches as one fresh captured pair
-#       (#692-F) and claiming preservation there overstates the evidence.
+#       CURRENT efp. A STATIC roster's identity is its 1:1 mapping onto an
+#       index of the graph itself. A DYNAMIC (`items_from`) roster's identity
+#       is the dispatch-input capture instead (est-sy342.137): the efp hashes
+#       the node def, not the produced items (bd_2026-11-13-cj2 leg D), so a
+#       dynamic leg is claimed only when its record's base execution key names
+#       a capture slot at that index whose value equals the roster value this
+#       wave would dispatch there (`_dynamic_leg_is_bound`). An unbound dynamic
+#       leg — or one under a roster that cannot be resolved from disk — still
+#       re-launches as one fresh captured pair (#692-F) and claiming it
+#       overstates the evidence.
 #   failed [paths]       — committed `failed` facts (a cancel straggler's
 #       failed+cancelled record is the same kind of fact: replaying it would
 #       erase a decision this ledger already made). Any roster: a failed
 #       record's bytes stand as the verdict whether or not the leg is
 #       re-drivable; the caller archives and unlinks before the re-drive.
-#   started [stems]      — `running` markers under a CURRENT efp (static
-#       rosters): the leg STARTED and its commit never finished. A marker is
-#       the only evidence a wave may be interrupted at, and the only kind
-#       that ENTAILS loss when destroyed — which is why the recovery
-#       exemption keys on it and never on an absence.
+#   started [stems]      — `running` markers under a CURRENT efp: the leg
+#       STARTED and its commit never finished. A marker is the only evidence a
+#       wave may be interrupted at, and the only kind that ENTAILS loss when
+#       destroyed — which is why the recovery exemption keys on it and never on
+#       an absence. Static rosters always; a dynamic roster's markers ride the
+#       same bind as its done rows.
 # THE LEDGER NAME LAW (exact-head holds 1 and 2 on #835). A fan's item record
 # is named `<full node id>.<decimal index>.json`, and a node id may legally
 # carry dots and digits (the validator's charset is [A-Za-z0-9_.-] with an
@@ -5281,16 +5328,140 @@ def fan_item_record_paths(r, node_id):
             out.append((_idx, p))
     return out
 
-def fan_item_replay_scan(r, byid, node, memo=None):
+def fan_replay_roster(r, byid, node, memo=None):
+    """The roster a re-launching wave would dispatch for one fan, rebuilt from
+    the bytes on disk, or None when it cannot be proven. A static def answers
+    from the graph itself. A dynamic (`items_from`) roster resolves through the
+    ONE reference law (`resolve_ref`) against its producer's committed record as
+    `node_rec` reads it, so a producer that is stale, absent, interrupted or
+    failed yields None, and a ref whose root is not a node the graph owns (a
+    gate answer, a malformed path) yields None the same way. None is the honest
+    absence: an unprovable roster claims nothing. est-sy342.137."""
+    fo = node.get("fanout") or {}
+    if isinstance(fo.get("items"), list):
+        return fo["items"]
+    ref = fo.get("items_from")
+    if not isinstance(ref, str) or not ref:
+        return None
+    root = ref.split(".", 1)[0]
+    nd = byid.get(root)
+    if not isinstance(nd, dict):
+        return None
+    st, rec = node_rec(r, nd, byid, memo=memo)
+    if st not in ("done", "partial"):
+        return None
+    try:
+        v = resolve_ref({root: (rec or {}).get("output")}, ref, byid=byid)
+    except Exception:
+        return None
+    return v if isinstance(v, list) else None
+
+
+def _item_bytes(value):
+    """Canonical JSON of one dispatch value — the comparison the carrier's own
+    bytes were written with (`json.dumps(..., separators=(",", ":"))` after the
+    persisted-item policy clip). Unrepresentable values fall back to `repr`, so
+    the compare is strict in both directions: an exotic object never 'equals'
+    its own absence."""
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                          ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return "\0repr\0" + repr(value)
+
+
+def item_dispatch_digest(value):
+    """est-sy342.158 (#969 FU-2): SHA-256 hex of one dispatch value's canonical
+    bytes — the SAME canonicalization the carrier compares with (`_item_bytes`,
+    post persisted-item policy). Fixed width at any size, so it fits the
+    committed item record even when the bounded capture artifact could not
+    carry the value itself: the commit stamps this digest, and a later resume
+    binds the leg by comparing it to the roster value rebuilt from disk."""
+    return hashlib.sha256(_item_bytes(value).encode("utf-8")).hexdigest()
+
+
+def _dynamic_leg_is_bound(irec, slots, roster, _idx, scope=None):
+    """est-sy342.137: the ONE proof that a DYNAMIC fan leg is the leg the run's
+    own dispatch-input capture holds: the record's base execution key names a
+    capture slot at that canonical index, and the value in that slot equals the
+    roster value this wave would dispatch there. That bind — not the efp — is
+    what makes the row's identity decidable: the efp hashes the NODE DEF, so a
+    producer whose OUTPUT moved under a byte-identical efp leaves the row's
+    meaning unproven (bd_2026-11-13-cj2 leg D), and the capture is the only
+    artifact that recorded the bytes the leg was actually launched on.
+
+    est-sy342.158 (FU-2): the capture is SIZE-BOUNDED (16 KB slot, 64 KB doc),
+    so it can legitimately hold no slot for a large leg — a missing slot no
+    longer unbinds a leg whose committed record carries its dispatch digest:
+    the record's stamped digest equal to the rebuilt roster value is the same
+    claim at fixed cost, and it is scoped to the record's own key family
+    (`scope`), so a copied row cannot claim a sibling's slot lineage. A slot
+    that EXISTS under this record's key but DISAGREES with the roster is the
+    drift law talking — the value moved, and no stale digest overrules it:
+    UNBOUND. A foreign key, a moved roster value, or a record with neither a
+    matching slot nor a matching digest all read UNBOUND, and an unbound leg
+    claims nothing."""
+    if roster is None:
+        return False
+    try:
+        i = int(_idx)
+    except (TypeError, ValueError):
+        return False
+    if not (0 <= i < len(roster)):
+        return False
+    sk = irec.get("skey")
+    if not (isinstance(sk, str) and sk):
+        return False
+    base_sk = sk.split("#a", 1)[0]
+    if slots is not None:
+        found, captured = fanout_input_value(slots, _idx, base_sk)
+        if found:
+            return _item_bytes(captured) == _item_bytes(roster[i])
+    dg = irec.get("idig")
+    if not (isinstance(dg, str) and dg):
+        return False
+    if scope is not None:
+        run_name, node_id = scope
+        if not base_sk.startswith(f"{skey_base_for(run_name, node_id, i)}:{i}:"):
+            return False                          # foreign key, never a claim
+    return dg == item_dispatch_digest(roster[i])
+
+
+def fan_item_replay_scan(r, byid, node, memo=None, items=None):
     n = byid[node["id"]]
     preserved, failed, started = {}, [], []
     # est-cj2-dyn-efp (static-scoping precedent): the FAILED delete-set is a
-    # ledger row for ANY fan, but a replay claim exists only where a record
-    # maps 1:1 onto an index of the graph itself — see the docstring. A
-    # dynamic roster therefore contributes only its failed legs; its done and
-    # `running` rows are not claims at all (exact-head hold 2: claiming them
-    # advertised item bytes the wholesale re-launch overwrites).
+    # ledger row for ANY fan, but a replay claim exists only where a record's
+    # identity is decidable — for a static roster, the 1:1 mapping onto an
+    # index of the graph itself (see the docstring); for a dynamic roster, the
+    # dispatch-input capture binding the row to the bytes it was launched on
+    # (`_dynamic_leg_is_bound`, est-sy342.137). Unbound dynamic legs contribute
+    # only their failed rows, exactly as before: claiming them advertised item
+    # bytes the wholesale re-launch overwrites (exact-head hold 2 on #820).
+    # `items` is the roster the CALLER would dispatch (the scheduler hands in
+    # its own resolved list — the dispatch value, the strongest evidence);
+    # None makes the scan rebuild it from disk, so the door and the wave read
+    # the same claim set from the same bytes. A roster that cannot be resolved
+    # yields no dynamic claim at all.
     static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
+    # The bind context — the roster this wave would dispatch plus the capture
+    # artifact — is read at the first DYNAMIC candidate, never up front: a fresh
+    # wave has no item rows at all, and the frozen read seams count every
+    # `jload`, so an eager read would bill two records to a dispatch that needs
+    # neither. `ctx["roster"]` starts as the CALLER's roster when it handed one
+    # in (the scheduler's dispatch values); None probes the disk.
+    ctx = {"roster": items, "slots": None, "probed": False}
+
+    def _bound(irec, _idx):
+        if not ctx["probed"]:
+            ctx["probed"] = True
+            if ctx["roster"] is None:
+                ctx["roster"] = fan_replay_roster(r, byid, node, memo=memo)
+            ctx["slots"] = (None if ctx["roster"] is None
+                            else fanout_inputs_read(r, n["id"]))
+        return _dynamic_leg_is_bound(irec, ctx["slots"], ctx["roster"], _idx,
+                                     scope=(r.name, n["id"]))
+
     for _idx, p in fan_item_record_paths(r, n["id"]):
         try:
             irec = json.loads(p.read_text(encoding="utf-8"))
@@ -5299,23 +5470,23 @@ def fan_item_replay_scan(r, byid, node, memo=None):
         if irec.get("status") == "failed":
             failed.append(p)            # Path: the caller archives and unlinks
             continue
-        if not static_roster:
-            continue                    # est-sy342.40 (exact-head hold 2): a
-                                        # dynamic leg is NEVER replayed, so it
-                                        # can be neither a preserved fact nor
-                                        # an exempt marker. The efp check
-                                        # below could not have proven such a
-                                        # row anyway (an items_from roster
-                                        # rides an upstream record's OUTPUT,
-                                        # which can move under a byte-
-                                        # identical efp) — gating only the
-                                        # CHECK let unverified done rows out
-                                        # as `preserved` while dispatch re-
-                                        # launched and re-committed exactly
-                                        # those bytes: the door advertised
-                                        # item bytes it overwrote (main's
-                                        # false claim). Only the delete-set
-                                        # above is shape-free.
+        if not static_roster and not _bound(irec, _idx):
+            continue                    # est-sy342.40 (exact-head hold 2): an
+                                        # unbound dynamic leg is NEVER replayed,
+                                        # so it can be neither a preserved fact
+                                        # nor an exempt marker. The efp check
+                                        # below cannot prove such a row (an
+                                        # items_from roster rides an upstream
+                                        # record's OUTPUT, which can move under
+                                        # a byte-identical efp) — gating only
+                                        # the CHECK let unverified done rows
+                                        # out as `preserved` while dispatch
+                                        # re-launched and re-committed exactly
+                                        # those bytes: the door advertised item
+                                        # bytes it overwrote (main's false
+                                        # claim). The bind above is what lets a
+                                        # dynamic row be claimed honestly; only
+                                        # the delete-set is shape-free.
         if not record_efp_valid(irec, byid, n, memo=memo):
             continue
         if irec.get("status") in ("done", "partial", "skipped"):
@@ -6163,6 +6334,84 @@ def dead_end_forks(nodes, states, rec_of=None):
     return [{"pruned": c, "decided_by": sorted(owners)}
             for c, owners in sorted(causes.items())]
 
+# ---------- est-orcj9.18.1: the run.done skip ledger (adopted law, enforcement half) ----
+# Bounded at every scale (owner law): the event line carries at most
+# SKIP_LEDGER_ROW_CAP rows and SKIP_LEDGER_CONSUMER_CAP consumer ids per row; the
+# true counts ride rows_total / consumers_total. The ledger has NO store of its
+# own — it is RECOMPUTED from the committed node records at every finalize and
+# at every cold read, so it can neither grow nor go stale (self-cleaning).
+SKIP_LEDGER_ROW_CAP = 16
+SKIP_LEDGER_CONSUMER_CAP = 8
+
+
+def skip_ledger(nodes, states, rec_of=None, *, row_cap=SKIP_LEDGER_ROW_CAP,
+                consumer_cap=SKIP_LEDGER_CONSUMER_CAP):
+    """The dead_end_forks precedent (one function, runner AND read model, no drift):
+    a when-pruned node — its OWN false-`when` skip committed on the prune arm (the
+    gate {gate:'skipped'} record or the marker-less agent skip; NEVER an
+    all-deps-pruned cascade, NEVER an on_fail catch, since neither evaluated the
+    predicate) — that is an ANCESTOR of any DONE node over after-edges owes a
+    justification: an `alternate_validation` naming a node that committed `done`
+    in this SAME run, or an explicit `skip_ok: true`. Rows list every such
+    ancestor with its green consumers; `ok` says the debt was paid, `alt_missing`
+    names an alternate that never ran green. Sorting is TOTAL (node ids are
+    unique): rows by pruned id, consumers by id — the collapse-to-one law.
+    Returns {"rows": [...capped...], "rows_total": N}. The RUNNER refuses the
+    done over any not-ok row (wf.py run.finalize, error_class skip_unvalidated);
+    the read model mirrors the refusal over the same bytes."""
+    byid = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}
+    consumers = {nid: [] for nid in byid}
+    for n in nodes:
+        if n.get("id") not in byid:
+            continue
+        for a in n.get("after") or []:
+            if a in consumers:
+                consumers[a].append(n["id"])
+
+    def rec(nid):
+        return (rec_of(nid) if rec_of else None) or {}
+
+    def when_pruned(nid):
+        n = byid[nid]
+        if n.get("when") is None or states.get(nid) != "skipped":
+            return False
+        r = rec(nid)
+        if r.get("status") != "skipped":
+            return False   # derived-pruned-but-uncommitted: no own skip record
+        out = r.get("output")
+        if isinstance(out, dict) and out.get("skipped") in ("all deps pruned", "on_fail"):
+            return False   # cascade / caught death — the predicate never fired
+        return True
+
+    rows = []
+    for nid in sorted(byid):   # node ids unique — TOTAL order
+        if not when_pruned(nid):
+            continue
+        greens, seen, stack = [], {nid}, [nid]
+        while stack:
+            for c in consumers.get(stack.pop()) or []:
+                if c in seen:
+                    continue
+                seen.add(c)
+                stack.append(c)
+                if states.get(c) == "done":
+                    greens.append(c)
+        if not greens:
+            continue   # the arm's whole subtree died — the prune default, no debt
+        greens.sort()   # node ids unique — TOTAL order
+        n = byid[nid]
+        av = n.get("alternate_validation")
+        alt_ran = isinstance(av, str) and av in byid and states.get(av) == "done"
+        so = n.get("skip_ok") is True
+        row = {"pruned": nid, "consumers": greens[:consumer_cap],
+               "consumers_total": len(greens),
+               "validated_by": av if alt_ran else None, "skip_ok": so,
+               "ok": alt_ran or so}
+        if isinstance(av, str) and not alt_ran:
+            row["alt_missing"] = av
+        rows.append(row)
+    return {"rows": rows[:row_cap], "rows_total": len(rows)}
+
 # ---------- the ONE read model ----------
 
 WAIT_KEYS = {"wait_s", "until_argv", "every_s", "timeout_s", "check_timeout_s"}
@@ -6445,6 +6694,71 @@ def agent_goal_placeholder_warnings(nodes):
                                   "braces, bind via run_context {run.KEY}, or move to "
                                   "fan-out; intentional literal braces stay legal; "
                                   "advisory, execution unchanged)"})
+    return rows
+
+
+_FAN_DEFAULT_RACE_OPTOUT = (
+    "author \"quorum_mode\":\"all\" to wait for every item (a sweep, census or "
+    "ledger must not drop a lane), or an explicit \"quorum\" to name the bar "
+    "(advisory, execution unchanged)"
+)
+
+
+def fan_default_race_warnings(nodes):
+    """est-orcj9.604: advisory {node, field, msg} rows for every fan-out that
+    takes the IMPLICIT race — no `quorum` and no `quorum_mode` authored. The
+    flipped 2.0 default (bd_2026-11-13-eh1) is a RACE, not a wait: a wave of
+    n>=3 commits at the majority (n//2+1) and cancels its UN-STARTED items the
+    moment that majority lands, so an author who wrote a sweep, census or
+    ledger wave silently loses its tail (measured: two 9-item crew sweeps lost
+    4 un-started items each to 'stopped before launch'). The row names the
+    node, the majority bar and the opt-out. A literal `items` list reports its
+    concrete count and stays silent at n<=2 (where the runner waits for every
+    item); an `items_from` fan warns on any size because the wave count is
+    unknown at admission. Warn, never refuse: the default race and every
+    cancel behaviour stand, and an intentional race stays legal — the row
+    simply says how to opt out. Accepts a node list or a graph object, like
+    agent_goal_placeholder_warnings."""
+    if isinstance(nodes, dict):
+        nodes = nodes.get("nodes")
+    rows = []
+    if not isinstance(nodes, list):
+        return rows
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        fo = n.get("fanout")
+        if not isinstance(fo, dict):
+            continue
+        if fo.get("quorum") is not None or fo.get("quorum_mode") is not None:
+            continue                                    # authored policy: silent
+        items = fo.get("items")
+        if isinstance(items, list):
+            n_wave = len(items)
+            if n_wave < FANOUT_DEFAULT_RACE_MIN_ITEMS:
+                continue                                # n<=2 waits for every item
+            wave = (f"the {n_wave}-item wave races at the implicit majority "
+                    f"({n_wave // 2 + 1} of {n_wave} = n//2+1)")
+        elif isinstance(fo.get("items_from"), str):
+            wave = (f"items_from sizes the wave at launch, so a wave of >="
+                    f"{FANOUT_DEFAULT_RACE_MIN_ITEMS} items races at the implicit "
+                    "majority (n//2+1)")
+        else:
+            continue
+        # est-sy342.166 FU-3 (operator ruling): a fan that authors ONLY
+        # `quorum_drain_s` is a race with a bounded drain — it keeps the row,
+        # and the row names what the zero-loss default omits: at the deadline
+        # wf.py runs the full cancel (est-06xk drain-with-deadline), so lanes
+        # still RUNNING when the window ends are stopped there too.
+        ds = fo.get("quorum_drain_s")
+        drain = ""
+        if isinstance(ds, (int, float)) and not isinstance(ds, bool) and ds >= 0:
+            drain = (f"lanes still RUNNING are stopped when the {ds:g}s "
+                     f"drain window ends; ")
+        rows.append({"node": n.get("id"), "field": "fanout",
+                     "msg": f"fan-out: {wave}: un-started items are cancelled "
+                            f"once that majority lands (stopped before launch, "
+                            f"excluded from failure math); " + drain + _FAN_DEFAULT_RACE_OPTOUT})
     return rows
 
 
@@ -6760,7 +7074,9 @@ def _launched_title(rec):
     no usable `spawn_cmd` (older run directories) falls back to the rebuild:
     `skey` itself when it already carries the `#a` suffix, else
     `<skey>#a<attempt>` — exactly the pre-829 line, and only reached there.
-    Callers have already proven `skey` a non-empty string."""
+    Callers prove `skey` TRUTHY, not its type: a truthy non-string `skey` is a
+    corrupt record with no title to read, answered "" (no title) rather than a
+    TypeError (est-sy342.119 FU-3)."""
     cmd = rec.get("spawn_cmd")
     if isinstance(cmd, str):
         try:
@@ -6773,6 +7089,13 @@ def _launched_title(rec):
             if t == "--continue" and i + 1 < len(toks) and toks[i + 1]:
                 return toks[i + 1]
     skey, attempt = rec.get("skey"), rec.get("attempt")
+    if not isinstance(skey, str):
+        # est-sy342.119 FU-3: a truthy NON-string skey with no usable `spawn_cmd`
+        # (a legacy/foreign raw record) has no launch title to read and none to
+        # rebuild — answer "" (no title). Callers only prove `skey` TRUTHY, and
+        # a falsy title already lands the honest no_title miss; the pre-guard
+        # shape raised TypeError from the `"#a" in skey` test instead.
+        return ""
     return skey if "#a" in skey or not isinstance(attempt, int) else f"{skey}#a{attempt}"
 
 
@@ -7448,6 +7771,12 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                           "disposition": disposition_of("running" if active else st,
                                                         (rec or {}).get("error_class")),
                           "stale_of_amend": bool(rec) and st == "pending" and rec.get("status") in ("done", "partial", "failed", "skipped") or None}
+        _rc = (rec or {}).get("route_challenge")
+        if st in ("done", "partial", "failed") and isinstance(_rc, str) and _rc:
+            # est-sy342.104 F1: the commit-with-note challenge rides the operator's
+            # node row — present only when the record is a current verdict (a stale
+            # record reads pending, never a fact; no key = byte-identical to main).
+            nodes[n["id"]]["route_challenge"] = _rc
         if st in ("done", "partial"):
             receipts = external_effect_receipts(n, rec)
             if receipts:
@@ -7491,12 +7820,23 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     status = "running" if live else "interrupted"
     held = None
     _dead_end = []
+    _skip_ledger = []
     if (last or {}).get("event") == "run.stopped":
         status = "stopped"
     elif (last or {}).get("event") == "run.partial":
         # est-3acn: a RunBudget-capped run that finalized gracefully (the event
         # is the fact; the runner_exit verdict below outranks it when present).
+        # est-sy342.123 F1: the partial close owes the same skip-ledger view —
+        # PAID rows surface on the read (honest absence keeps keyless bytes
+        # main's); an UNPAID row flips the read done->failed style, the same
+        # direction est-sy342.123 F2 pins for retained runs: the pre-law close
+        # wrote the graceful-partial line before the debt was priced, and the
+        # debt is a fact of the committed records, not of the clock.
         status = "partial"
+        _sl = skip_ledger(graph["nodes"], states, lambda c: recs.get(c) or {})
+        _skip_ledger = _sl["rows"]
+        if any(not q["ok"] for q in _skip_ledger):
+            status = "failed"
     elif run_abort_flag(r):
         # WF-GRAFT-4 (est-f1w4u): a persisted abort flag outranks every branch
         # verdict short of an explicit stop/partial close — aborted > (done).
@@ -7513,7 +7853,14 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         # rows can name the cause instead of `unknown`.
         _dead_end = dead_end_forks(graph["nodes"], states,
                                    lambda c: recs.get(c) or {})
-        status = "failed" if _dead_end else "done"
+        # est-orcj9.18.1: the same pre-finalize scan for the skip-ledger debt
+        # (a when-pruned ancestor of a done node owing no alternate_validation
+        # / skip_ok) — one truth between runner and reader over the same bytes.
+        _sl = skip_ledger(graph["nodes"], states, lambda c: recs.get(c) or {})
+        _skip_ledger = _sl["rows"]
+        status = ("failed" if (_dead_end
+                               or any(not r["ok"] for r in _skip_ledger))
+                  else "done")
     else:
         # est-1n7gx (collapse-to-one law): declaration-order contract (see wf.py
         # gate pick) — the read model shows the FIRST ready gate in graph.json node
@@ -7583,11 +7930,31 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         status = "stopped"
     elif verdict == "budget_exhausted":
         # est-3acn: the runner's own capped-out verdict — a graceful partial
-        # regardless of which node died the cap (failed and partial node records
-        # both stand as committed; the run is terminal, not blocked).
-        status = "partial"
+        # regardless of which node died the cap (failed and partial node
+        # records both stand as committed; the run is terminal, not blocked).
+        # est-sy342.123 F1: the grace is owed only over a settled ledger — a
+        # retained pre-law partial whose records show UNPAID skip debt reads
+        # failed (the same flip the run.partial event branch applies).
+        # est-sy342.131 FU-3: COMPUTE the ledger here, the way the
+        # skip_unvalidated arm below does. `_skip_ledger` is filled by the event
+        # branch ONLY when run.partial is the LAST event, so an arm reading the
+        # inherited list lost the flip (and the rows) the moment any event
+        # trailed the close line — a capped run with unpaid skip debt read as a
+        # graceful partial with no ledger on the view at all.
+        _skip_ledger = skip_ledger(graph["nodes"], states,
+                                   lambda c: recs.get(c) or {})["rows"]
+        status = "failed" if any(not q["ok"] for q in _skip_ledger) else "partial"
     elif verdict.startswith("blocked by failed"):
         status = "failed"
+    elif verdict.startswith("blocked by skip_unvalidated"):
+        # est-sy342.123 F1: a capped close the debt REFUSED — main() wrote no
+        # run.partial line, so the event branch above never ran. The reader
+        # recomputes the same rows the run.blocked line carries (one truth):
+        # pending never-launched lanes keep the all-settled branch out of
+        # reach, and this arm is the terminal failed reading for that shape.
+        status = "failed"
+        _skip_ledger = skip_ledger(graph["nodes"], states,
+                                   lambda c: recs.get(c) or {})["rows"]
     elif verdict.startswith("terminated:"):
         # terminal-record-or-completed: a kill verdict IS the completion truth —
         # it outranks node-commit done-ness (SIGTERM landing after run.done but
@@ -7686,6 +8053,10 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
            # est-sy342.56: the dead-end cause rows ride the failed close —
            # honest absence: no key unless this run closed dead_end.
            **({"dead_end": _dead_end} if _dead_end else {}),
+           # est-orcj9.18.1: honest absence again — the skip ledger rides the view
+           # only when a when-pruned node has a green descendant (rows carry the
+           # paid debts too, so a reader sees the justification, not just the gap).
+           **({"skip_ledger": _skip_ledger} if _skip_ledger else {}),
            "held_gate": held, "nodes": nodes, "graph": stored_graph,
            # 91b9a3de companion: publish the ONE liveness read this state was
            # derived from — a second runner_alive() call a few microseconds
@@ -9299,6 +9670,96 @@ def seat_max_seats(dotenv_reader=None, with_source=False):
     if raw is None:
         return _ret(SEATS_DEFAULT, "default")
     return _ret(_seat_cap_valid(raw, "config workflows.max_seats"), "config")
+
+
+# ---------------------------------------------------------------------------
+# est-sy342.110 (issue #447): nested-workflow depth. A workflow's nodes may
+# launch their own workflows; the owner ruling (2026-12-09) bounds that nesting
+# with ONE operator knob, default 3 ("node calls node calls node").
+#
+# Depth semantics (enforced by the DOOR — the door is the only run launcher;
+# the runner only exports the stamp): a run launched by a session that is not a
+# workflow child is depth 1; a run launched by a node of a depth-N run is depth
+# N+1. With the default 3, depth 1 -> 2 -> 3 is allowed and a node of a depth-3
+# run asking for a 4th level is refused with the typed error below.
+#
+# Parse is the WORKFLOW_OUTPUT_CLIP family (wf._int_knob): read fresh at every
+# use, integer >= 1, and an invalid value falls back to the shipped default
+# with a WORKFLOW_KNOB_WARN line on stderr — honest degradation, never a silent
+# adoption. Unlike the seat caps (SeatCapError refuses the launch), a typo at
+# the DEPTH cap must degrade nesting honestly, not refuse every workflow launch
+# on the seat; the fallback additionally surfaces in the door's knob report
+# (doctor_version / status `knobs`), because the stderr line lands in a gateway
+# log the operator is not reading at the moment the launch answers.
+WORKFLOW_MAX_DEPTH_ENV = "WORKFLOW_MAX_DEPTH"
+WORKFLOW_MAX_DEPTH_DEFAULT = 3
+
+# est-sy342.118 item 3 (FU3): the invalid-knob WARN prints ONCE per process.
+# The reader is fresh-per-call by law and every status/doctor read re-enters
+# it, so a WARN per read is log spam, not new truth — while the RETURNED
+# (default, raw) pair still rides every read, so no report surface goes quiet.
+# est-sy342.133 FU-3: the once-flag lives on the SHARED `sys` module, not on
+# this module's globals — the door loads a private copy under
+# `_hermes_workflows_wfcommon` while a direct `import wfcommon` is a second
+# instance of this file in the same process, and a per-instance flag printed
+# the WARN once PER INSTANCE. A `sys` attribute is one per process whichever
+# copy reads the knob; `_reset_depth_warn()` is the focused test's re-arm.
+_DEPTH_WARN_FLAG = "_hermes_workflows_depth_warn_shown"
+
+
+def _reset_depth_warn():
+    """Clear the once-per-process knob-WARN stamp (focused tests re-arm)."""
+    setattr(sys, _DEPTH_WARN_FLAG, False)
+
+
+def workflow_max_depth(environ=None):
+    """The effective nesting-depth cap plus the invalid raw value (None when the
+    read is clean). (cap, invalid_raw): cap is always an int >= 1; an unparsable
+    or sub-1 WORKFLOW_MAX_DEPTH returns WORKFLOW_MAX_DEPTH_DEFAULT with the raw
+    string so report surfaces can name what was ignored. Emits the family's
+    stderr WARN the FIRST time an invalid read happens in this process
+    (est-sy342.118 item 3: the knobs block re-reads on every status call —
+    a WARN per read was spam; the per-read truth is the `ignored` datum)."""
+    env = os.environ if environ is None else environ
+    raw = (env.get(WORKFLOW_MAX_DEPTH_ENV) or "").strip()
+    if not raw:
+        return WORKFLOW_MAX_DEPTH_DEFAULT, None
+    try:
+        v = int(raw)
+    except ValueError:
+        v = 0
+    if v < 1:
+        if not getattr(sys, _DEPTH_WARN_FLAG, False):
+            setattr(sys, _DEPTH_WARN_FLAG, True)
+            print(f"WORKFLOW_KNOB_WARN {WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive "
+                  f"integer; using {WORKFLOW_MAX_DEPTH_DEFAULT}", file=sys.stderr, flush=True)
+        return WORKFLOW_MAX_DEPTH_DEFAULT, raw
+    return v, None
+
+
+# The ONE typed refusal for a launch past the cap: it names the knob, the
+# caller's current depth and the cap (the row's acceptance #4), and it is
+# returned BEFORE any run dir, lane entry, or runner exists.
+WORKFLOW_DEPTH_REFUSAL = "workflow_depth_exceeded"
+
+
+def depth_refusal(caller_depth, cap, invalid_raw=None, parent_run_id=None):
+    """The launch-path refusal payload. `caller_depth` is the depth of the run
+    whose node asked (0 for a caller that is no workflow child — refused only
+    when the cap itself is malformed-below-its-own-default, which it cannot be);
+    the refused launch would have been depth caller_depth+1."""
+    msg = (f"workflow nesting cap: this launch would start depth {caller_depth + 1} "
+           f"from a depth-{caller_depth} workflow; {WORKFLOW_MAX_DEPTH_ENV}={cap}")
+    if invalid_raw is not None:
+        msg += (f" ({WORKFLOW_MAX_DEPTH_ENV}={invalid_raw!r} is not a positive integer; "
+                f"the default {cap} stands)")
+    msg += f"; raise {WORKFLOW_MAX_DEPTH_ENV} to allow deeper nesting"
+    out = {"error": msg, "error_type": WORKFLOW_DEPTH_REFUSAL,
+           "knob": WORKFLOW_MAX_DEPTH_ENV, "depth": caller_depth + 1,
+           "current_depth": caller_depth, "max_depth": cap}
+    if parent_run_id:
+        out["parent_run_id"] = parent_run_id
+    return out
 
 
 def seat_forbidden_models():

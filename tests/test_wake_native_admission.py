@@ -89,6 +89,23 @@ class GatewayRPCError(Exception):
     reason; this duck is what carries a real code."""
 
 
+CLIENTS = []
+
+
+def _resume_params(clients):
+    return [dict(p) for c in clients for m, p in c.calls if m == "session.resume"]
+
+
+def _resumes_snapshot_only(clients):
+    """est-sy342.115 FU-2: the pin runs over EVERY session.resume call, as the
+    stop-cancel test does — a second resume site inside wake_native._admit (a
+    redrive re-resume) must not dodge the calls[0]-only shape of the old pin."""
+    ps = _resume_params(clients)
+    return bool(ps) and all(p.get("omit_messages") is True
+                             and set(p) == {"session_id", "omit_messages"}
+                             for p in ps)
+
+
 class FakeClient:
     """Scripted native transport: method -> dict result, Exception, or fn(method,
     params) -> result (may raise). Records every call EXCEPT the never-wire
@@ -97,6 +114,7 @@ class FakeClient:
     def __init__(self, script):
         self.script = script
         self.calls = []
+        CLIENTS.append(self)  # est-sy342.115 FU-2: every client's calls face the aggregate pin
 
     async def rpc(self, method, **params):
         params.pop("_timeout", None)
@@ -176,6 +194,9 @@ try:
     check("prompt.submit carries exact owner SID + the stable input_id (=tid)",
           submit.get("session_id") == STORED_SID and submit.get("input_id") == rows[0].get("id"),
           str(submit))
+    check("EVERY session.resume call this flow dialed asks for the snapshot only, "
+          "with no key a stock core refuses",
+          _resumes_snapshot_only([client]), str(_resume_params([client])))
     check("prompt.submit is queued=True unattended=False (no bypass flags)",
           submit.get("queued") is True and submit.get("unattended") is False, str(submit))
     check("receipt readback asked for the returned admission_id",
@@ -617,6 +638,19 @@ try:
                 sys.modules.pop(_k, None)
             else:
                 sys.modules[_k] = _v
+
+    # est-sy342.115 FU-2 (PR #935 verdict follow-up): the snapshot-only pin must
+    # cover EVERY session.resume ever dialed — any site, any scripted scenario.
+    # The old pin read client.calls[0] only, so a second resume site in
+    # wake_native._admit firing on a retry path (a re-resume that drops
+    # omit_messages or adds a non-stock key) never faced it. Reversal proof:
+    # wrap the submit in `except Exception:` and re-resume WITHOUT
+    # SNAPSHOT_ONLY — the pre-extension file stays green (the dodge) and this
+    # leg reddens. The empty-list refusal is deliberate: a refactor that
+    # reaches no resume at all must be a decision, not a silent pass.
+    check("EVERY session.resume ever dialed (every site, every scenario) is "
+          "snapshot-only — no second _admit site dodges the pin",
+          _resumes_snapshot_only(CLIENTS), str(_resume_params(CLIENTS)))
 
 finally:
     with contextlib.suppress(Exception):

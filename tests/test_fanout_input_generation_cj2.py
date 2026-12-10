@@ -114,7 +114,9 @@ def raw_json(path):
 # ------------------------------------------------------------------ engine --
 # ONE spawn (attempt 0) per item except the corrupt leg, whose record names
 # `#a1` (a correction advanced the attempt INSIDE one skey) while both exact
-# rows exist — the capture law covers a key, not an attempt. Park markers are
+# rows exist — the capture law covers a key, not an attempt. The redriven
+# re-drive spawns ONE LESS (est-sy342.137): the bound done leg is a claim and
+# never re-launches. Park markers are
 # RUN-SCALED: <run>.<tag>.parked / <run>.<tag>.rel.
 if len(sys.argv) > 3 and sys.argv[2] == 'engine':
     out, runname, form, phase = Path(sys.argv[1]).resolve(), sys.argv[3], sys.argv[4], sys.argv[5]
@@ -148,6 +150,15 @@ if len(sys.argv) > 3 and sys.argv[2] == 'engine':
             return dict(skey=skey, spawn=0, ms=1, attempts=1, status='done',
                         output={'result': 'fallback handled'})
         assert node['id'] == 'review' and index in (0, 1)
+        if phase == 'redriven':
+            # est-sy342.159 (FU-1): an UNCONDITIONAL spawn marker for the redrive
+            # leg. The parked-marker form was inert — the park table names only
+            # item 1, so `<run>.redriven.item0.parked` could never exist whatever
+            # the engine did, and the leg printed ok while proving nothing. This
+            # marker lands on EVERY launch of this index, so its absence at item
+            # 0 is a claim with teeth: a re-dispatch of the bound done leg (the
+            # pre-bind law) leaves it behind.
+            (out / f'{runname}.redriven.item{index}.spawned').touch()
         if phase == 'failA':                      # the redrive fixture's death era
             if index == 1:
                 return dict(skey=skey, spawn=0, ms=1, attempts=1, status='failed',
@@ -169,7 +180,10 @@ if len(sys.argv) > 3 and sys.argv[2] == 'engine':
                         output={'result': f'{goal} ok'})
         if (phase, index) in (('old', 1), ('delA', 1), ('delB', 0),
                               ('restored', 0), ('restored', 1),
-                              ('redriven', 0), ('adopt-ev', 1), ('adopt-no', 1)):
+                              ('redriven', 1), ('adopt-ev', 1), ('adopt-no', 1)):
+            # est-sy342.137 re-rule: the redriven park moved from item 0 to item 1.
+            # Under the bind the DONE leg is a claim — it never relaunches, so the
+            # leg that restarts (the failed one) is the leg that can park.
             park(f'{phase}.item{index}')
         return dict(skey=skey, spawn=0, ms=1, attempts=1, status='done',
                     output={'result': f'{goal} ok'})
@@ -438,14 +452,25 @@ check(resp.get('ok') and resp.get('mode') == 'same-fingerprint-resume'
       f'leg R: the door re-drives only the failed lane ({resp.get("re_drive")})')
 check(prep_r.read_bytes() == prep_sha, 'leg R: act_redrive PRESERVES the partial producer receipt byte-identical')
 p = launch(r.name, 'dict', 'redriven')
-wait_for(lambda: (out / f'{r.name}.redriven.item0.parked').exists(), p)
+wait_for(lambda: (out / f'{r.name}.redriven.item1.parked').exists(), p)
 RV1 = api._view(r, full=True)
 check(row0(RV1).get('item') == 'Amber' and row0(RV1).get('session_current') == sid(r.name, 'failA', 'review', 0),
       'leg R: the ordinary re-drive rides the preserved roster — coherent old pair, no relabel')
 case('samedef/legR-redrive-preserved-coherent', RV1, 0,
      expect('Amber', 'done', 'review Amber', [], 'Finished', None, None, sid(r.name, 'failA', 'review', 0)))
-(out / f'{r.name}.redriven.item0.rel').touch()
+(out / f'{r.name}.redriven.item1.rel').touch()
 assert p.wait(timeout=25) == 0
+# est-sy342.159 (FU-1): the pair the claim needs. The `.parked` spelling was inert here —
+# the park table names only item 1, so a parked-marker at item 0 could never exist whatever
+# the engine did and this leg printed ok while proving nothing. `.spawned` lands on EVERY
+# launch of a redrive-phase leg, so the negative at item 0 has teeth — and item 1 is its
+# positive control: the re-drive DID launch the one leg that owed an answer.
+check((out / f'{r.name}.redriven.item1.spawned').exists(),
+      'leg R (est-sy342.159 FU-1): the spawn marker is live — the redriven leg really launched '
+      '(without this the negative below is unfalsifiable)')
+check(not (out / f'{r.name}.redriven.item0.spawned').exists(),
+      'leg R (est-sy342.137 re-rule): the BOUND done leg is a claim — the re-drive never relaunched it; '
+      'at origin/main this marker exists because the old law re-dispatched every dynamic member')
 check(not (out / f'{r.name}.prep-re-ran').exists(), 'leg R: the producer was never re-driven')
 
 # ==================================================== leg 4: injected _events timing negative

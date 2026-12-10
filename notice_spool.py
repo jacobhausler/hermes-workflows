@@ -13,6 +13,14 @@ turn per notice. This module holds the batching half of the fix at ONE seam:
   * the door's `transform_tool_result` appends the digest — at most once per
     window, urgent events (`run.failed`, `node.action_required`, `gate.held`)
     at the next tool boundary, `run.done` and friends aging first (H1/H2).
+    The settle point depends on the `transform_tool_result` registrant set AT
+    that boundary (est-sy342.117 item 2, HOLD 7571632201 shape (b)): a single-
+    registrant install — the default, this plugin the only registrant — keeps
+    main's settle-at-RETURN (returning a string IS placement: core has no
+    other string to adopt). Only where another registrant exists can core's
+    first-string-wins discard this placement, and only there the digest stays
+    claimed and re-offerable until a seam that cannot be outvoted (a second
+    boundary, the context fold, or the turn-end fold's POST) re-presents it.
   * the door's `post_llm_call` clears the marker and folds EVERYTHING still
     spooled for the owner into ONE coalesced wake — never one per run (H4).
   * nothing is lost: every spool entry is claimed by atomic rename and every
@@ -87,9 +95,12 @@ FOLD_WAKE_TIMEOUT_S = 10.0
 # most OFFER_FOLD_DEADLINE_S off-thread (a deadline-exceeded delivery is NOT
 # joined — the POST may still land under the fold's deterministic
 # Idempotency-Key, so the bounded return is fail-open, never a second owner
-# turn), and the legacy rung at most the same; a fold that outran the budget
-# stays pending and re-folds at the next door seam (turn-context, turn-end,
-# or the throttled sweep), which are the runner's own wake cadence anyway.
+# turn), and the legacy rung at most the same. est-sy342.96 item 1 bounds what
+# the caller may conclude from that timeout: a fold whose deadline expired
+# KEEPS its claim and takes its settle-or-requeue verdict from the landing's
+# done-callback, so a late admission still settles exactly once and the notice
+# is never re-presented at the next seam. Only a fold that never reports back
+# at all (a killed worker) requeues, under the CLAIM_STALE_S crash net.
 OFFER_FOLD_DEADLINE_S = 10.0
 
 # The digest header — evidence, not instructions, and NOT the OUT-OF-BAND shape.
@@ -424,6 +435,8 @@ def claim(root, key, name):
         except OSError:
             pass
         return None
+    _fold_stale_mark(entry)             # est-sy342.11 item 1: re-read the run's
+    # record AT THE FOLD CLAIM — a gate.held spooled live may be history now.
     try:                                  # when the claim happened (stale-claim law)
         entry["claimed_ts"] = _now()
         with open(dst, "w", encoding="utf-8") as f:
@@ -499,6 +512,92 @@ def _settle(entry, route, fold=None):
 
 
 # ---------- rendering (H1 marker + one line per run + "+N more") ----------
+
+def _exit_reason_terminal(reason):
+    """est-sy342.11 item 1 (HOLD 7577320839, B1): a runner_exit.json names a
+    TERMINAL close only when its `reason` is terminal under the SAME law as
+    wf.py's `_terminal_status` (done / stopped / 'crashed:' /
+    'blocked by failed ' / 'aborted by ' / 'graph stuck'). A plain hold gate
+    (no hold_timeout) parks and the runner exits 'held at <gate>' while the
+    gate is STILL pending, so the file's existence alone is not terminality
+    proof — the spool would mark a live hold run_terminal. Mirrored here, not
+    imported: the runner imports the spool, never the reverse. FU-d may fold
+    the render-point sibling (`wf._gate_hold_staleness`) onto this helper;
+    keep the closed set in lockstep with `_terminal_status`."""
+    r = str(reason or "")
+    return (r in ("done", "stopped") or r.startswith("crashed:")
+            or r.startswith("blocked by failed ") or r.startswith("aborted by ")
+            or r == "graph stuck")
+
+
+def _gate_held_history(entry):
+    """est-sy342.11 item 1 residual: a gate.held notice is a FACT AT OFFER
+    TIME; spooled behind a busy owner's turn it can reach the fold after its
+    gate was released or its run went terminal. The spool's render-point
+    sibling (`wf._gate_hold_staleness`, the #890 drop) sits at the RUNNER's
+    notify seam and never sees an already-spooled entry, so the fold re-reads
+    the run's own committed record — the same bytes and the same law: an
+    efp-valid answer under the CURRENT definition (`gate_answer_valid`; an
+    amend invalidates the old answer, a re-held gate stays live) names the
+    release; `runner_exit.json` (the durable close stamp) names the terminal
+    verdict only when its `reason` is terminal under `_exit_reason_terminal`
+    (a `held at <gate>` exit is a LIVE park, not a close — est-sy342.11 item
+    1 / B1); failing that, a terminal lifecycle line as the NEWEST fact in
+    the bounded events tail names it. Live or unprovable (unreadable store) -> None: fail
+    open exactly like the render point — a marked-live wake is harmless, a
+    silently dropped transition is the incident class. Returns
+    'superseded_at_<iso>' / 'run_terminal_at_<iso>' ('?' where the record
+    carries no time)."""
+    try:
+        common = _COMMON
+        if common is None or entry.get("event") != "gate.held":
+            return None
+        gate_id = entry.get("gate")
+        run = Path(str(entry.get("run_dir") or ""))
+        if not isinstance(gate_id, str) or not gate_id or not run.is_dir():
+            return None
+        g = _load_json(run / "graph.json", {})
+        nodes = g.get("nodes") if isinstance(g, dict) else None
+        if not isinstance(nodes, list) or not nodes:
+            return None                     # store unreadable: fail open
+        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
+        gdef = byid.get(gate_id)
+        if isinstance(gdef, dict) and gdef.get("type") == "gate":
+            ans = common.gate_answer_valid(run, gdef, byid)
+            if isinstance(ans, dict):
+                return f"superseded_at_{ans.get('at') or '?'}"
+        exit_doc = _load_json(run / "runner_exit.json", None)
+        if (isinstance(exit_doc, dict)
+                and _exit_reason_terminal(exit_doc.get("reason"))):
+            return f"run_terminal_at_{exit_doc.get('at') or '?'}"
+        for ev in reversed(common.tail_events(run, limit=400)):
+            e = ev.get("event") if isinstance(ev, dict) else None
+            if e in ("run.done", "run.failed", "run.partial"):
+                return f"run_terminal_at_{ev.get('ts') or '?'}"
+            if e in ("run.started", "run.resumed", "gate.released"):
+                break                       # live after the last lifecycle line
+        return None
+    except Exception:
+        return None
+
+
+def _fold_stale_mark(entry):
+    """Annotate a spooled gate.held whose hold is provably history at the
+    fold. The bead allows drop OR supersede-marked delivery; the mark keeps
+    the exactly-once settle semantics intact (the entry is still claimed and
+    settled once — a silent drop here would re-open the wake-vanished-with-
+    no-row class the est-mnd funnel laws close). Idempotent across re-claims
+    and re-offers: one marker, never stacked."""
+    try:
+        hist = _gate_held_history(entry)
+        if hist:
+            text = str(entry.get("text") or "")
+            if "gate_hold_stale=" not in text:
+                entry["text"] = f"{text} [gate_hold_stale={hist}]"
+    except Exception:
+        pass
+    return entry
+
 
 def render(entries):
     """The digest block. One line per RUN: a run with several notices gets one
@@ -628,7 +727,22 @@ def _post_legacy(sid, text, tid, timeout=None):
         return False
 
 
-def _run_off_loop(fn, deadline=None):
+# est-sy342.96 item 1: the third verdict a bounded fold can return. The deadline
+# bounded the WAIT, not the DELIVERY: the admission is still running off-thread,
+# so the caller must NOT conclude "not delivered" (requeueing there strands a
+# landed notice pending, and the next seam presents it a second time).
+_INFLIGHT = object()
+
+
+def _future_result(fut):
+    """A done future's value, or None on any fault (an exception, a cancel)."""
+    try:
+        return fut.result(timeout=0)
+    except Exception:
+        return None
+
+
+def _run_off_loop(fn, deadline=None, on_late=None):
     """wake_native.deliver owns an asyncio.run() — safe on plain threads (the
     runner, hook bridges). When the caller IS on a loop, run the adapter on a
     fresh thread (the to_thread idiom `_stopped_process_notification` used for
@@ -641,7 +755,15 @@ def _run_off_loop(fn, deadline=None):
     land — the fold's Idempotency-Key is deterministic over its member tids,
     so any re-drive collapses to one owner turn and the settle row rides
     whichever fold completes; the bounded return is fail-open, never a lost
-    or doubled wake."""
+    or doubled wake.
+
+    est-sy342.96 item 1: `on_late` makes that timeout a DEFERRED verdict instead
+    of a negative one. With it, a deadline expiry returns `_INFLIGHT` and the
+    future's done-callback calls `on_late(fn_result)` when the delivery reports
+    back, so the caller keeps its claim and settles or requeues from the real
+    outcome — exactly once. Without it the shipped fail-open stands (None = not
+    delivered, caller requeues), which is the shape that re-presented a notice
+    whose admission had already landed."""
     try:
         import asyncio
         try:
@@ -656,20 +778,35 @@ def _run_off_loop(fn, deadline=None):
                 return ex.submit(fn).result(timeout=FOLD_WAKE_TIMEOUT_S + 60.0)
         ex = concurrent.futures.ThreadPoolExecutor(1)
         try:
-            return ex.submit(fn).result(timeout=deadline)
+            fut = ex.submit(fn)
+            try:
+                return fut.result(timeout=deadline)
+            except concurrent.futures.TimeoutError:
+                if on_late is None:
+                    raise                    # shipped fail-open: None = not delivered
+                fut.add_done_callback(lambda f, cb=on_late: cb(_future_result(f)))
+                return _INFLIGHT
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
     except Exception:
         return None
 
 
-def _wake_deliver_spool(sid, text, tid, platform=None, deadline=None):
+def _wake_deliver_spool(sid, text, tid, platform=None, deadline=None, on_late=None):
     """Native admission first (the runner's own precedence), legacy below.
     The tri-state triage mirrors _wake_deliver: a platform-local owner with no
     adapter NEVER falls through to another transport; a refused native wake is
     final; "unavailable" keeps the legacy lane. Simplified to bool — the spool
     re-drives anything that did not land. `deadline` (est-sy342.92) bounds
-    BOTH rungs for an offer-seam fold; see OFFER_FOLD_DEADLINE_S."""
+    BOTH rungs for an offer-seam fold; see OFFER_FOLD_DEADLINE_S.
+
+    est-sy342.96 item 1: with `on_late` a native rung whose wait expired returns
+    `_INFLIGHT` rather than a verdict, and `on_late(delivered)` is called from the
+    landing's done-callback with the tri-state resolved EXACTLY as the synchronous
+    path resolves it (delivered = True; a local owner or a refusal = False;
+    otherwise the legacy lane decides). Deferring that legacy rung is also what
+    stops the bounded return from firing a SECOND concurrent admission for one
+    input_id while the abandoned native worker is still admitting it."""
     if platform in ("local", None):
         nw = _wake_transport()
         if nw is None:
@@ -681,7 +818,26 @@ def _wake_deliver_spool(sid, text, tid, platform=None, deadline=None):
                     return nw.deliver(sid, text, tid, _COMMON.hermes_home())
                 except Exception:
                     return {"outcome": "retry"}
-            out = _run_off_loop(_go, deadline=deadline) or {}
+
+            def _late(res, cb=on_late, plat=platform):
+                try:
+                    if cb is None:
+                        return
+                    oc = (res if isinstance(res, dict) else {}).get("outcome")
+                    if oc == "delivered":
+                        cb(True)
+                    elif plat == "local" or oc == "refused":
+                        cb(False)     # fail closed exactly like the runner seam
+                    else:
+                        cb(bool(_post_legacy(sid, text, tid)))
+                except Exception:
+                    pass
+
+            out = _run_off_loop(_go, deadline=deadline,
+                                on_late=(_late if on_late is not None else None))
+            if out is _INFLIGHT:
+                return _INFLIGHT
+            out = out or {}
             oc = out.get("outcome")
             if oc == "delivered":
                 return True
@@ -694,32 +850,53 @@ def _fold_tid(tids):
     return hashlib.sha256(",".join(sorted(tids)).encode()).hexdigest()[:32]
 
 
+def _consume_claims(entries, route, fold, delivered):
+    """Close out one fold's claims: settle + consume the claim on delivery,
+    requeue otherwise. ONE settle shape, shared by the synchronous verdict and
+    by the late done-callback (est-sy342.96 item 1) so whichever path reports
+    back writes the same row under the same tid — exactly once."""
+    for e in entries:
+        if delivered:
+            _settle(e, route, fold=fold)
+            try:                            # the claim is consumed with the delivery
+                Path(e.get("_claimed_path", "")).unlink()
+            except (OSError, ValueError):
+                continue
+        else:
+            try:
+                root, key = e["_root_key"]
+                requeue(Path(root), key, os.path.basename(e.get("_claimed_path", "")))
+            except Exception:
+                continue
+
+
 def _deliver_folded(entries, sid, platform=None, wake_deadline=None):
     """ONE wake for the whole fold (H4/H5). On success every member's settle row
     lands under its own tid; on failure nothing is settled and the entries go
     back pending for the sweep's bounded wait. `wake_deadline` (est-sy342.92)
-    bounds the synchronous block of the wake for offer-seam folds."""
+    bounds the synchronous block of the wake for offer-seam folds.
+
+    est-sy342.96 item 1: an offer-seam fold that returns past its deadline is
+    IN FLIGHT, not failed — the claims stay held and `_consume_claims` runs from
+    the landing's done-callback, so a late admission settles (or requeues) once
+    and the entry is never left pending behind a delivered notice."""
     if not entries:
         return True
     tids = [e.get("tid") for e in entries]
     fold = _fold_tid([t for t in tids if t])
     text = render(entries)
-    if _wake_deliver_spool(sid, text, fold, platform=platform,
-                           deadline=wake_deadline):
-        for e in entries:
-            _settle(e, "fold", fold=fold)
-            try:                            # the claim is consumed with the delivery
-                Path(e.get("_claimed_path", "")).unlink()
-            except (OSError, ValueError):
-                continue
-        return True
-    for e in entries:
-        try:
-            root, key = e["_root_key"]
-            requeue(Path(root), key, os.path.basename(e.get("_claimed_path", "")))
-        except Exception:
-            continue
-    return False
+
+    def _late(delivered, _es=entries, _fold=fold):
+        _consume_claims(_es, "fold", _fold, bool(delivered))
+
+    out = _wake_deliver_spool(sid, text, fold, platform=platform,
+                              deadline=wake_deadline,
+                              on_late=(_late if wake_deadline is not None else None))
+    if out is _INFLIGHT:
+        return True                          # the claim is held; the callback decides
+    delivered = bool(out)
+    _consume_claims(entries, "fold", fold, delivered)
+    return delivered
 
 
 def _settle_all(entries, route):
@@ -729,6 +906,106 @@ def _settle_all(entries, route):
             Path(e.get("_claimed_path", "")).unlink()
         except (OSError, ValueError):
             continue
+
+
+# est-sy342.117 item 2 (#893 FU3 bullet 2; HOLD 7571632201 shape (b)): core
+# runs EVERY transform_tool_result registrant and adopts the FIRST string it
+# gets back (tools/calls.py `next(r for r in hook_results if isinstance(r,
+# str))`), so a second registrant ordered ahead can discard our placement. A
+# settle before placement would then record delivered:true for a digest the
+# owner never saw. The cure is CONDITIONED on the registrant set at the
+# boundary: a SINGLE-registrant install (the default — this plugin the only
+# registrant, so our returned string IS the placed one) keeps origin/main's
+# settle-at-RETURN and the exactly-once presentation. Only when ANOTHER
+# registrant is present does the digest go RE-OFFERABLE: tool_boundary stamps
+# its claims with `digest_offered` and settles nothing; the NEXT seam decides:
+#   * the next tool boundary re-appends the pending digest to its own string
+#     (a second placement chance; that install shows the digest once more) and
+#     settles it there;
+#   * the next turn_start folds it into the turn's context (settle turn-context);
+#   * the turn_end fold re-claims it into the coalesced WAKE (a POST — placement
+#     cannot be outvoted there; settle fold);
+#   * a claimed-then-crashed offer requeues under CLAIM_STALE_S like any claim.
+# On a competing install, loss now requires the other registrant to win TWO
+# consecutive boundaries; the ledger never claims delivered for a digest that
+# only ever had the one discardable placement. An unreadable registrant set
+# fails toward main's behaviour (settle at return).
+_DIGEST_OFFER_FIELD = "digest_offered"
+
+
+_OWN_REGISTRANT = None           # this plugin's own transform_tool_result cb
+
+
+def bind_own_registrant(fn):
+    """Door registration seam (`register()` in __init__.py): the spool learns
+    WHICH callback this plugin placed in core's `transform_tool_result` set,
+    so the re-offer rule can key on registrant ORDER (est-sy342.132 FU-3).
+    Unbound (a floor core, a spec-load harness that never registers): the
+    reader falls back to the presence rule."""
+    global _OWN_REGISTRANT
+    _OWN_REGISTRANT = fn
+
+
+def _competitor_present():
+    """True only when core's LIVE `transform_tool_result` registrant set shows
+    a registrant that can DISCARD our placement. Core adopts the FIRST string
+    of all registrants, so a registrant ordered AFTER ours can never swallow
+    ours (est-sy342.132 FU-3: the presence rule `len >= 2` re-offered on that
+    shape too and presented each digest twice — probe `comp_after`: one
+    presentation on main, two at #943's head). With our own callback
+    identified in the snapshot, re-offer iff our index > 0. Our callback not
+    in the snapshot (a force-reload midpoint, the hook un-registered
+    mid-turn): False — nothing read as ahead of us can be settled. Unbound
+    (no registrant bound, a core without the accessor): the presence rule
+    `len >= 2` stands. An unreadable set → False: fail toward origin/main's
+    settle-at-return (est-sy342.117 item 2; private core read, allow-listed
+    in tests/test_private_core_imports.py)."""
+    try:
+        from hermes_cli.plugins import iter_hook_callbacks
+        snapshot = tuple(iter_hook_callbacks("transform_tool_result"))
+    except Exception:
+        return False
+    own = _OWN_REGISTRANT
+    if own is not None:
+        for _i, _cb in enumerate(snapshot):
+            if _cb is own:
+                return _i > 0
+        return False
+    return len(snapshot) >= 2
+
+
+def _digest_offers(root, key):
+    """Claimed entries a prior tool_boundary offered but has not settled."""
+    out = []
+    for name in _list_names(root, key, "c"):
+        e = _entry_load(root, key, name, "c")
+        if isinstance(e, dict) and e.get(_DIGEST_OFFER_FIELD):
+            _fold_stale_mark(e)         # est-sy342.11 item 1 at the re-offer seam
+            e["_claimed_path"] = str(_entry_path(root, key, name, "c"))
+            e["_root_key"] = (str(root), key)
+            out.append(e)
+    return out
+
+
+def _stamp_digest_offer(entry):
+    """Persist the offer marker into the CLAIMED file (claim() already rewrote
+    it once for claimed_ts; same shape, keys starting with `_` stay in-memory)."""
+    try:
+        entry[_DIGEST_OFFER_FIELD] = _now()
+        persisted = {k: v for k, v in entry.items() if not k.startswith("_")}
+        with open(entry["_claimed_path"], "w", encoding="utf-8") as f:
+            f.write(json.dumps(persisted, ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def _requeue_digest_offers(roots, session_id, conversation_id=None):
+    """turn_start / turn_end seam: hand every offered-but-unsettled digest claim
+    back to pending so the context fold / turn-end fold re-presents it through a
+    channel placement cannot outvote."""
+    for root, key in _owner_keys(roots, session_id, conversation_id):
+        for e in _digest_offers(root, key):
+            requeue(root, key, os.path.basename(e["_claimed_path"]))
 
 
 # ---------- the runner seam (called from wf._wake_deliver) ----------
@@ -751,6 +1028,27 @@ def window_s():
         return 0.0
 
 
+def _write_root(roots):
+    """est-sy342.117 item 3 (#893 FU2): the spool writes ONLY under a root the
+    door scans. offer()'s roots lead with `run.parent/.notice-spool` (runner
+    truth), but the door's hooks scan `_roots_for()` — the resolved runs root
+    and the launch root — and never a directory it has not been told about.
+    A run dir OUTSIDE both (a relocated/re-driven run whose new parent is
+    neither of this process's roots — est-sy342.132 FU-A: the runner fixes
+    its env at launch, so a `WF_RUNS_ROOT` edit after launch is NOT a shape
+    this process can produce; relocation is the live face) therefore used to
+    get entries the door could not digest: only that runner's later offers
+    swept them, and each one rode FU1's stranding. A run.parent root that IS
+    a scanned root still wins (the standard shape, zero change); otherwise
+    the first scanned root takes the write, and with no resolvable scanned
+    root the old behaviour stands."""
+    scanned = set(_roots_for())
+    for r in roots:
+        if r in scanned:
+            return r
+    return roots[0]
+
+
 def offer(owner_sid, rec, text, tid, run, platform=None):
     """Runner seam: hold this notice for mid-turn delivery while the owner is
     busy. Returns "spooled" (held), "already" (this tid is held — re-notices
@@ -770,6 +1068,10 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
         if not _is_busy(roots, owner_sid):
             return None
         entry = {"tid": tid, "event": rec.get("event"), "run_id": rec.get("run_id"),
+                 # est-sy342.11 item 1: the gate subject rides so the FOLD can
+                 # re-read the gate's answer face (gate.held is the only event
+                 # whose record lives under the gate id; others pass None).
+                 "gate": rec.get("gate") if isinstance(rec, dict) else None,
                  "run_dir": str(run), "owner": str(owner_sid), "platform": platform,
                  # F4 at the persistence point: the spool file is on disk, so the
                  # text lands bearer-redacted (the wake.jsonl settle row mirrors
@@ -792,7 +1094,7 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
                 return "already"
             if sum(_pending_count(root, key) for root in roots) >= ENTRY_CAP:
                 return None
-            _atomic_write(_entry_path(roots[0], key, name), entry)
+            _atomic_write(_entry_path(_write_root(roots), key, name), entry)
         return "spooled"
     except Exception:
         return None
@@ -822,9 +1124,14 @@ def sweep_owner(root, key, now_ts=None, fold_deadline=None):
     today's path) for entries whose busy marker is gone/stale after the bounded
     wait, force out age/cap overflow — every entry leaves delivered or named.
     `fold_deadline` (est-sy342.92) bounds the synchronous fold block for the
-    offer-seam sweep; folds that outrun it stay pending for the next door seam
-    (bounded, never lost — the Idempotency-Key law collapses a late landing
-    and a re-drive into one owner turn)."""
+    offer-seam sweep. A fold that outruns it stays CLAIMED, not pending, and its
+    settle-or-requeue verdict arrives from the landing's done-callback
+    (est-sy342.96 item 1) — so a late admission settles exactly once instead of
+    leaving the entry pending for a second presentation. The stale-claim requeue
+    above remains the crash net for a fold that never reports back at all, and it
+    stays sound: the transport's own per-call ceiling (wake_native DISCOVER 2 s
+    + ADMIT 60 s, or FOLD_WAKE_TIMEOUT_S on the legacy lane) is below
+    CLAIM_STALE_S, so a live worker is never requeued out from under its landing."""
     try:
         now_ts = now_ts if now_ts is not None else _now()
         for name in _list_names(root, key, "c"):
@@ -930,9 +1237,17 @@ def _take(root, key, take_all=False, now_ts=None):
 def tool_boundary(result, session_id, conversation_id=None):
     """`transform_tool_result` handler body: the mid-turn digest (H1). Returns
     the replacement string with the digest appended, or None (leave the result
-    byte-identical). The claim happens only once the digest will be returned;
-    this plugin is the only transform_tool_result registrant — an order
-    dependency on a future second one is documented in the PR."""
+    byte-identical). The claim happens only once the digest will be returned.
+    est-sy342.117 item 2 (HOLD 7571632201 shape (b)): the settle point is
+    CONDITIONED on core's live registrant set at this boundary. SINGLE
+    registrant (the default install): the fresh claims settle AT this return —
+    core has no other string to adopt, so returning the digest IS placement,
+    and it goes out exactly ONCE (origin/main's law). ANOTHER registrant
+    present: core adopts the first string of all registrants (tools/calls.py),
+    so this placement may be discarded — fresh claims carry `digest_offered`
+    and stay claimed, and the next seam (boundary / context fold / turn-end
+    fold) re-presents and settles them. A re-offered digest rides this string
+    too: a swallowed first placement is what that second ride cures."""
     try:
         if _COMMON is None or not session_id or not isinstance(result, str):
             return None
@@ -941,13 +1256,25 @@ def tool_boundary(result, session_id, conversation_id=None):
             for root in roots:
                 _note_alias(root, conversation_id, session_id)
         refresh_busy(session_id)
-        claimed = []
+        competing = _competitor_present()
+        prior, fresh = [], []
         for root, key in _owner_keys(roots, session_id, conversation_id):
-            claimed.extend(_take(root, key))
-        if not claimed:
+            prior.extend(_digest_offers(root, key))
+            fresh.extend(_take(root, key))
+        # A stale-requeue racing this scan can hand the SAME file back through
+        # _take; one presentation and one settle row must still cover it.
+        _seen_paths = {e["_claimed_path"] for e in prior}
+        fresh = [e for e in fresh if e["_claimed_path"] not in _seen_paths]
+        if not prior and not fresh:
             return None
-        _settle_all(claimed, "digest")
-        return result + _SPILL_SEP + render(claimed)
+        if prior:
+            _settle_all(prior, "digest")      # settles on its SECOND placement ride
+        if competing:
+            for e in fresh:
+                _stamp_digest_offer(e)        # re-offerable: this placement can be outvoted
+        else:
+            _settle_all(fresh, "digest")      # sole registrant: this return IS placement
+        return result + _SPILL_SEP + render(prior + fresh)
     except Exception:
         return None
 
@@ -955,13 +1282,16 @@ def tool_boundary(result, session_id, conversation_id=None):
 def turn_start(session_id, conversation_id=None):
     """`pre_llm_call` handler body: mark the owner busy (H3); leftovers of a
     turn that died without `post_llm_call` fold into THIS turn's context so
-    typed input carries them instead of paying a turn each (H4)."""
+    typed input carries them instead of paying a turn each (H4). A digest claim
+    a prior boundary offered but never settled re-queues first and rides this
+    context fold (est-sy342.117 item 2)."""
     try:
         if _COMMON is None or not session_id:
             return None
         stamp_busy(session_id)
         sweep_all(throttle=True)
         roots = _roots_for()
+        _requeue_digest_offers(roots, session_id, conversation_id)
         claimed = []
         for root, key in _owner_keys(roots, session_id, conversation_id):
             claimed.extend(_take(root, key, take_all=True))
@@ -975,16 +1305,19 @@ def turn_start(session_id, conversation_id=None):
 
 def turn_end(session_id, platform=None):
     """`post_llm_call` handler body: clear the marker FIRST (a notice spooling
-    after this point sees an idle owner and wakes now), then fold everything
+    after this point sees an idle owner and wakes now), then fold EVERYTHING
     still spooled for the owner into ONE wake (H4). The fold wake's platform
     prefers the caller's, falls back to the platform the RUNNER stamped on the
     entries (the hook wire sends None as "", which must not outvote a real
-    stamp and push a local fold onto the legacy lane)."""
+    stamp and push a local fold onto the legacy lane). A digest claim a prior
+    boundary offered but never settled re-queues first and rides this fold —
+    the wake is a POST, the channel placement cannot outvote (item 2)."""
     try:
         if _COMMON is None or not session_id:
             return None
         clear_busy(session_id)
         roots = _roots_for()
+        _requeue_digest_offers(roots, session_id)
         claimed = []
         for root, key in _owner_keys(roots, session_id):
             claimed.extend(_take(root, key, take_all=True))

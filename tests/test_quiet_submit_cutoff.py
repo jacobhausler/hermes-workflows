@@ -47,7 +47,13 @@ class QuietCutoff(unittest.TestCase):
         self.bin.write_text("#!" + sys.executable + "\n" + CHILD)
         self.bin.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_WF_", "HERMES_SESSION_"))}
+        # est-sy342.127 (H1): this stub counts ANY invocation as a child, so the
+        # `chat --help` capability probe lands as a phantom spawn (and the probe's
+        # own grandchild never gets the runner-pid pin). The operator off-switch
+        # keeps this file's ledger at the pre-managed contract; the probe's
+        # once-per-runner law is pinned by tests/test_child_managed_sy342_127.py.
         env.update({"HERMES_HOME": str(self.home), "WF_RUNS_ROOT": str(self.home / "runs"),
+                    "WORKFLOW_CHILD_MANAGED": "0",
                     "HERMES_WF_HERMES_BIN": str(self.bin), "WORKFLOW_MAX_SEATS": "0", "WORKFLOW_DOOR": "off",
                     "PYTHONDONTWRITEBYTECODE": "1", KEY: "1"})
         env_patch = patch.dict(os.environ, env, clear=True)

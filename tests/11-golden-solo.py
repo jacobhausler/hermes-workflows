@@ -168,6 +168,11 @@ def normalize(value, paths):
                                         # counters, billing joins); the PRESENCE + closed key set are
                                         # proven by tests/test_node_metrics_receipt_r4.py, not the
                                         # golden.
+                 'idig',                # est-sy342.158 sanctioned delta: the per-item dispatch digest (SHA-256 of
+                                        # the canonical dispatch bytes) stamped on dynamic item records at commit —
+                                        # fixed width, never the payload. The frozen v1.0.15 baseline predates the
+                                        # stamp; its presence and 64-hex shape are proven by leg G1b of
+                                        # tests/test_fan_redrive_preserve_sy342_40.py, not by the golden.
                  'plugin_version',      # ra-plan#125-1/2 (est-ciin): unconditional provenance stamp —
                                         # sanctioned delta like `started`: its VALUE is the repo's own
                                         # plugin.yaml version (bumps every release), so pinning it would
@@ -180,8 +185,49 @@ def normalize(value, paths):
                                         # the UNMARKED-launch absence law (a plain run keeps the golden
                                         # key set) and the stamped-launch law are proven by
                                         # tests/test_wake_test_scratch_xfcps.py T7, not by the golden.
+                 'depth',               # est-sy342.110 (#447) sanctioned delta: the nesting level
+                                        # every run.json/status row now carries (run.json ALWAYS,
+                                        # status when stamped). The frozen v1.0.15 baseline predates
+                                        # the knob; presence, stamping law and the refusal class are
+                                        # proven by tests/test_nested_depth_knob_sy342110.py, not by
+                                        # the golden.
+                 'parent_run_id',       # est-sy342.110: the parent stamp beside it — honest absence
+                                        # for a top-level run, same sanctioned-delta law as 'depth'.
+                 'knobs',               # est-sy342.110 sanctioned delta, RE-CUT by est-sy342.118
+                                        # item 3 (PR #916 HOLD B3): status carries the knobs block
+                                        # ONLY when the value is INVALID (a silent default would
+                                        # lie); doctor_version carries it always. The suite pins
+                                        # WORKFLOW_MAX_DEPTH (valid), so a golden status row
+                                        # normally has no knobs key at all — the key stays listed
+                                        # because a sibling test sharing the golden HOME could
+                                        # plant an invalid knob at read time, and presence must
+                                        # stay a contract, never a mystery diff.
+                 'managed',             # est-sy342.127 sanctioned delta: the spawn-time execution
+                                        # verdict (the --managed argv decision) rides spawn and
+                                        # committed records. The frozen v1.0.15 baseline predates the
+                                        # feature, and the golden's hermes_bin does not advertise the
+                                        # option — the probe MEASURES it off, so the child argv bytes
+                                        # are unchanged (legs B/D of the pin file). PRESENCE and the
+                                        # verdict law are proven by
+                                        # tests/test_child_managed_sy342_127.py, not by the golden.
                  'session_id','ui_session_id'}}   # harness session stamp = owner provenance, volatile
     if isinstance(value, list):
+        # est-sy342.127 sanctioned delta: the `chat --help` capability probes
+        # (display-title, managed) are MEASUREMENTS, not spawns — they earn no
+        # spawn-trace row (same law as the probe-branch log silence in
+        # fake_hermes). The argv shape is the fixed two-token list, and the
+        # filter is symmetric because the frozen baseline re-normalizes through
+        # this function too. Probe presence is pinned by
+        # tests/test_child_managed_sy342_127.py and tests/test_s20_label_child.py.
+        #
+        # est-sy342.127 (H2 rework): the matching `dispatch.managed_probe` EVENT
+        # (the FU-4 once-per-runner outcome receipt: capable|absent|timeout|error|
+        # off) is the same class of fact — the frozen v1.0.15 baseline predates it,
+        # and its PRESENCE, count and outcome are pinned by
+        # tests/test_child_managed_sy342_127.py leg J, not by the golden.
+        value = [v for v in value
+                 if not (isinstance(v, dict) and (v.get('argv') == ["chat", "--help"]
+                         or v.get('event') == 'dispatch.managed_probe'))]
         return [normalize(v, paths) for v in value]
     if isinstance(value, str):
         for prefix, replacement in paths:
@@ -345,7 +391,8 @@ def capture(root, after_save=None):
                     'spawn_argv_env_keys':spawns,
                     'verdict':verdict,
                     'run_json_keys':[k for k in sorted(files['run.json'])
-                                     if k != 'plugin_version'],     # est-ciin: same sanctioned delta —
+                                     if k not in ('plugin_version', 'depth',
+                                                  'parent_run_id')],  # est-ciin: same sanctioned delta —
                                                                      # the frozen baseline predates the
                                                                      # unconditional stamp; presence is
                                                                      # proven by the coarse test

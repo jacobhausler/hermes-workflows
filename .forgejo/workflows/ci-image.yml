@@ -5,8 +5,8 @@
 # docker socket: each is a Nomad batch alloc OF this image.
 # The pin comes from .github/workflows/ci.yml, the one place it is written.
 # After a push, the printed digest is the image the ops dispatcher pins
-# (ops/nomad/jobs/forgejo-dispatch.nomad.hcl, profile hwci); every CI job asserts the image's
-# baked pin still equals ci.yml's HERMES_PIN.
+# (ops/nomad/jobs/forgejo-dispatch.nomad.hcl, profile hwci); every job that runs
+# tests asserts the image's baked pin still equals ci.yml's HERMES_PIN.
 name: ci-image
 
 on:
@@ -25,7 +25,6 @@ jobs:
       image: docker@sha256:2357639ad1ea7d0194134bf3292622fd4e562483966ed674e5d7c945b5f3b28d
       options: --volume=/var/run/docker.sock:/var/run/docker.sock
     env:
-      REGISTRY_TOKEN: ${{ secrets.FJ_PACKAGES_TOKEN }}
       REGISTRY_USER: hwci-publish
     defaults:
       run:
@@ -45,6 +44,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Build and push
+        # The token, in the step that spends it: at job level the checkout step
+        # held it too, for no reason (est-mwm7b.3 F5).
+        env:
+          REGISTRY_TOKEN: ${{ secrets.FJ_PACKAGES_TOKEN }}
         run: |
           set -eu
           PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml)

@@ -108,6 +108,13 @@ ALLOW_LIST = {
     ("wf.py", "hermes_cli.process_identity.process_birth"):
         "_core_start_proof: except Exception -> None (unknown: the handoff row "
         "stays UNKNOWN, never killed, never a fake 'clean')",
+    # --- est-sy342.102 H1: the owner-turn proof window must exceed the core's
+    # own durable session-activity heartbeat cadence (the only witness that
+    # moves during one long tool call). No public plugin surface exposes it.
+    ("wf.py", "agent.session_activity.SESSION_ACTIVITY_HEARTBEAT_MIN_INTERVAL_SECONDS"):
+        "_heartbeat_cadence_s: except Exception -> OWNER_TURN_HEARTBEAT_FALLBACK_S "
+        "(60.0, the reviewed core's constant); a non-positive read also falls back; "
+        "pinned by test_wallkill_owner_turn_sy3425.row_R13_heartbeat_park",
     # --- cron.jobs: tick-job lifecycle (landed by #534 after #456's table).
     ("cron_bridge.py", "cron.jobs"):
         "_jobs: except Exception -> None + callable surface check, never a "
@@ -118,6 +125,15 @@ ALLOW_LIST = {
     ("wake_native.py", "hermes_cli.gateway_client.connect_gateway"):
         "_connect import failure is caught by deliver -> retry/transport_error, "
         "never another transport; missing module and symbol both exercised",
+    # --- est-sy342.117 item 2 (HOLD 7571632201 shape (b)): the digest settle
+    # rule needs core's live transform_tool_result registrant set at the tool
+    # boundary; no public plugin surface lists hook registrants
+    # (plugin_api.json exposes hermes_cli.plugins only as :PluginContext).
+    ("notice_spool.py", "hermes_cli.plugins.iter_hook_callbacks"):
+        "_competitor_present: lazy guarded import; except Exception -> False "
+        "(unreadable set fails toward origin/main's settle-at-return, never "
+        "the re-offerable path); pinned by test_notice_batch_i9bn0 13b + the "
+        "single-registrant ONCE legs in sections 2/3",
 }
 
 

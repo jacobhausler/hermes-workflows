@@ -58,6 +58,11 @@ the same refusals before inserting or consuming anything.
 
 BUMP LAW (the machine-checkable versioning law; gauntlet-2 w2N-01/-03). A
 fragment's FIRST line may be `bump: patch|minor|major`; absence means patch.
+A line that IS exactly that header shape but sits below line 1 is REFUSED by
+`check`/`fold` (est-sy342.97): the class is read from line 1 only, so a header
+under the title would fold into the entry as literal prose (`bump: patch` in
+the bullet) with its class silently read as patch. Prose that merely mentions a
+bump — any line with more text than the bare header — stays legal.
 Declare minor for any new feature — a new top-level graph key MUST be minor, per
 the GRAPH_KEY_MIN_VERSION floor precedent ("never earlier than proven") — and
 major for removal or rename of a published contract (references/operations.md
@@ -171,7 +176,10 @@ def split_bump(raw: str) -> tuple[str | None, str, str | None]:
     ONLY the first line is ever a header — `bump:` anywhere else is prose (the
     entry may legitimately talk about bumps). An unknown class keeps the line
     out of the body so the refusal names the file instead of publishing a bogus
-    bullet; the caller fails it via violations()."""
+    bullet; the caller fails it via violations(). A later line that matches the
+    header EXACTLY is prose to this function but a leak: violations() refuses it
+    (est-sy342.97), so the class cannot silently land on `patch` while the
+    literal `bump: <class>` rides into the bullet."""
     lines = raw.splitlines()
     if lines:
         m = BUMP_HEADER.match(lines[0])
@@ -234,6 +242,16 @@ def violations(dirn: Path) -> list[str]:
         _cls, body, bad_cls = split_bump(raw)
         if bad_cls is not None:
             bad.append(f"{path.name}: unknown bump class '{bad_cls}' (use bump: patch|minor|major)")
+        # est-sy342.97: a line that is EXACTLY the header shape below line 1 is a
+        # misplaced header, not prose — split_bump would read the class as patch and
+        # render the literal line into the bullet (nine leaked lines in the v2.5.1
+        # fold; four fragments needed a hand move at the v2.6.0 fold). Refuse it, so
+        # the author moves it to line 1 instead of the CHANGELOG shipping the token.
+        _mis = [i for i, ln in enumerate(raw.splitlines()) if i and BUMP_HEADER.match(ln)]
+        if _mis:
+            bad.append(f"{path.name}: bump header on line {_mis[0] + 1} — the class is read "
+                       "from line 1 only, so move it to line 1 (below the title it folds "
+                       "into the entry as literal prose)")
         if body.strip() == "":
             bad.append(f"{path.name}: empty fragment (an entry or nothing — never a blank file)")
         saw_conflict = saw_heading = False  # one scan, first match per category

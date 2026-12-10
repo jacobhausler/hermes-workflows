@@ -118,8 +118,13 @@ check("dead end: run FAILS, never a silent idle", out.startswith("WORKFLOW_FAILE
 # exact arm_a/arm_b (pruned, decided_by) pairing on both faces, as the .56
 # row-level test already does for the incident shape.
 _de_line = next((l for l in out.splitlines() if l.startswith("WORKFLOW_FAILED")), "")
-check("dead end: the failure line names both pruned arms and their deciding owner",
-      all(t in _de_line for t in ("arm_a", "arm_b", "prod")), _de_line)
+# est-sy342.100 item 2: the token-substring form stayed green on a line that
+# named all three tokens but paired them wrongly — `arm_a decided by prod_arm_b`
+# (a renamed owner, an arms-joined tail) carries every token and says nothing.
+# The shipped rendering is f"{pruned} decided by " + ",".join(decided_by) joined
+# on "; ", so pin the pair as the runner spells it.
+check("dead end: the failure line pairs each pruned arm with its deciding owner",
+      "arm_a decided by prod; arm_b decided by prod" in _de_line, _de_line)
 evs = events(r)
 blocked = [e for e in evs if e.get("event") == "run.blocked" and e.get("error_class") == "dead_end"]
 check("dead end: run.blocked dead_end rows pin the exact (pruned, decided_by) pairing",

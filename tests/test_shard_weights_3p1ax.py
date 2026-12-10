@@ -20,11 +20,15 @@ absent, junk, or stale manifest costs us the balance and says why, not the run.
      reports `unknown` rather than a fake zero for a lane predating the rows
   G  the empty-lane law (#112) survives the weighted split
   H  the shipped manifest is well-formed and covers this tree
+  I  every shipped row follows the TIERS law timeout_s == ceil(wall_s * 3)
+     (a hand edit reddens here; coverage is NOT pinned — a missing row is the
+     leg-E median-charge hint, never a red)
 
 House style (test_shard_merge_speed.py): drive scripts/suite.py as a subprocess —
 it executes a whole pass at import, so it is not importable as a library.
 """
 import json
+import math
 import os
 import re
 import subprocess
@@ -267,6 +271,24 @@ def test_shipped_manifest_is_usable_by_a_lane():
     assert len(covered) >= 0.6 * len(names), \
         f'the manifest covers {len(covered)} of {len(names)} — every CI lane would ' \
         'silently fall back to the position slice'
+
+
+def test_shipped_rows_follow_the_tiers_law():
+    """FU-3 (est-sy342.145): the generator's TIERS law is timeout_s ==
+    ceil(wall_s * 3). The #960 review pass showed a shipped manifest could
+    carry two rows outside that law (8.0/40 and 15.4/180) while every leg
+    stayed green — the law lives nowhere a cold reader can trust. This leg
+    asserts it on every shipped row so a hand edit reddens the focused file
+    and the governed refresh (scripts/timing_observe.py, cited run) stays the
+    only writer. It pins NO coverage: a test file without a row is the leg-E
+    shape — the split charges it the median — never a red here."""
+    raw = json.loads((REPO / 'tests' / 'timing.json').read_text())
+    for row in raw:
+        want = math.ceil(row['wall_s'] * 3)
+        assert row['timeout_s'] == want, \
+            f"{row['case']}: timeout_s {row['timeout_s']} breaks the TIERS law " \
+            f"ceil(wall_s * 3) = {want} — refresh with scripts/timing_observe.py " \
+            f"against a cited run; never hand edit a row"
 
 
 def test_hang_cap_clears_the_slowest_shipped_case():

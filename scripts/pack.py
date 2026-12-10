@@ -362,6 +362,7 @@ INCLUDE_FILES = (
     "tests/fake_hermes.py",
     "tests/wf_test_isolation.py",
     "tests/wf_test_markers.py",  # est-jue3: shared parseable-content marker waits, imported by the shipped tests (est-4vnq finding-4 shape: an unshipped helper kills the suite)
+    "tests/wf_caller_scrub.py",  # est-sy342.133 FU-5: shared caller-identity scrub imported at the top of every door-launching test file — same unshipped-helper shape as wf_test_markers above
     # est-fi21a (#538 peer miss): the est-z2heo autouse sandbox floor ships.
     # tests/test_*.py glob never matches it, so the ZIP carried a pytest-capable
     # suite WITHOUT the env floor: `pytest` at an unpacked root pinned no sandbox,
@@ -406,6 +407,9 @@ EXECUTABLE_FILES = {"scripts/pack.py", "tests/fake", "tests/fake-b1",
                     "wf.py"}
 # Checkout-only tests stay in repository CI, not the release's test glob.
 SOURCE_ONLY_TESTS = {
+    # est-mwm7b.5: drives the source-only timing generator over a loopback
+    # fake forge; the script does not exist at an unpacked root.
+    "tests/test_timing_observe_forge_mwm7b5.py": "executes source-only scripts/timing_observe.py",
     # est-mwm7b: checks the source-only .forgejo/ CI tree and executes
     # source-only scripts/make_public.py; neither exists at an unpacked root.
     "tests/test_forgejo_ci_mwm7b.py": "checks source-only .forgejo/ and imports scripts/make_public.py",
@@ -483,6 +487,36 @@ SOURCE_ONLY_TESTS = {
     "tests/test_ship20_tray_order.mjs": "compares ordering with the source-only desktop/src/components/runtray.mjs mirror",
     "tests/test_terminal_partial_w2n08.mjs": "reads the source-only desktop/src/components/runtray.mjs mirror (w2N-08 mirror parity)",
     "tests/test_refusal_render_zmpx8.mjs": "executes the source-only tests/fixtures/refusal_capture.py read-model fixture",
+    # est-sy342.152 (PR #974 re-review B1): the shard-rerun pin reads
+    # .github/workflows/ci.yml, which the ZIP does not ship — the exact
+    # test_forgejo_ci_mwm7b shape: shipped, it dies FileNotFoundError at an
+    # unpacked root and INSTALL.md's source-tree verification shows a false
+    # red. Mirrored in tests/test_package_source_only_756.py (equality pin).
+    "tests/test_ci_shard_rerun_sy342152.py": "reads source-only .github/workflows/ci.yml (shard rerun pin, est-sy342.152)",
+    # est-sy342.157 (FU-6 class guard): the sweep stopped following only
+    # scripts/ joins and now flags every tracked repo path a shipped test
+    # reads — the eighteen below are its harvest, each the B1 shape above one
+    # directory over (hosted gates green, crash at an unpacked root). The row
+    # names the read. Mirrored in the est-sy342.157 block of
+    # tests/test_package_source_only_756.py (equality pin).
+    "tests/test_docs_lint.py": "copies source-only docs/runtime/ and runs source-only tools/docs_lint.py",
+    "tests/test_examples_hw_gft.py": "reads source-only examples/build/rubric-repair.workflow.json",
+    "tests/test_mechanic_admission_gate_104.py": "reads source-only receipts/workflow-mechanic/admission-104.json and tests/fixtures/11-fake-hermes.py",
+    "tests/test_agent_experience_p01.py": "parses source-only tests/11-golden-solo.py (the golden-solo script is not release surface)",
+    "tests/test_golden_seat_no_inherited_identity_862.py": "executes and parses source-only tests/11-golden-solo.py and reads tests/golden_solo/v1.0.15.json",
+    "tests/test_bead_close_claim_13z1.py": "spawns source-only tests/fake_bd_close_13z1.py",
+    "tests/test_budget_fanout_gates_ps8i9.py": "spawns source-only tests/fake_bd_close_13z1.py",
+    "tests/test_skip_pass_bead_close_ikeon.py": "spawns source-only tests/fake_bd_close_13z1.py",
+    "tests/test_convoy_splice_ij0.py": "reads source-only tests/fixtures/convoy-wave1.json at module level",
+    "tests/test_quorum_flip_replay_eh1.py": "reads source-only tests/fixtures/replay/eh1_quorum_flip.json at module level",
+    "tests/test_examples_params_hw-nul.py": "walks source-only examples/diagrams/ (the rendered diagrams are not release surface)",
+    "tests/test_orphan_adopt_790c6ad.py": "executes source-only tests/stub_orphan_child.py",
+    "tests/test_11_integration_claim.py": "spawns source-only tests/fixtures/11-claim-wrapper.py and 11-fake-hermes.py",
+    "tests/test_11_integration_crash_resume.py": "spawns source-only tests/11-canary.py",
+    "tests/test_11_integration_golden.py": "spawns source-only tests/11-golden-solo.py and reads tests/golden_solo/v1.0.15.json",
+    "tests/test_11_integration_lane_supervisor.py": "spawns source-only tests/11-lane-supervisor.py",
+    "tests/test_11_integration_team.py": "spawns source-only tests/fixtures/11-fake-hermes.py",
+    "tests/test_harness_probe_and_park_races.py": "spawns source-only tests/fixtures/11-fake-hermes.py",
 }
 
 # Source-only SCRIPTS: repository/estate CI tooling that never travels in the
@@ -514,6 +548,10 @@ SOURCE_ONLY_SCRIPTS = {
     # make_public.py imports it at the refuse seam, so it travels with make_public.
     "scripts/gate_lint.py": "publish-door gate lint (#477); refuse seam of source-only make_public.py, not release surface",
     "scripts/admission_ledger.py": "estate consent/dissent ledger normalizer for receipts/workflow-mechanic/ (issue #104 item-3; not release surface)",
+    # est-orcj9.18.1 (PR #927): read-only blast-radius census for the run.done
+    # skip ledger — audits the shelf library, run-dir roots, and repo examples
+    # (estate vocabulary); the receipt carries its output, not the package.
+    "scripts/skip_ledger_census.py": "skip-ledger blast-radius census (shelf/run-dir/examples audit for the run.done ledger; not release surface)",
 }
 
 

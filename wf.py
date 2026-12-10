@@ -1989,7 +1989,9 @@ def _terminal_digest(run, graph=None):
     node disposition plus the failed/partial node ids with their error_class
     — the harvest death cause a repair/amend decision needs (counts carry
     the exact dispositions; `failed` names the nodes that are not done and
-    why).
+    why) — plus, when committed records carry a `route_challenge` note, the
+    challenged node ids under `route_challenged` (est-sy342.104 F1: the same
+    presence the `status` node row publishes).
 
     PARITY LAW (review M1/M2): the digest must never disagree with what
     `status` reports for the same final state — an agent acting on the wake
@@ -2029,7 +2031,7 @@ def _terminal_digest(run, graph=None):
             states[n["id"]] = st
             recs[n["id"]] = rec
         prune_states(verdict, states)   # the read model's derived view, shared
-        counts, failed = {}, []
+        counts, failed, challenged = {}, [], []
         for nid, st in states.items():
             counts[st] = counts.get(st, 0) + 1
             if st in ("failed", "partial"):
@@ -2038,14 +2040,28 @@ def _terminal_digest(run, graph=None):
                 if isinstance(ec, str) and ec:
                     ent["error_class"] = ec
                 failed.append(ent)
+            rc = (recs.get(nid) or {}).get("route_challenge")
+            if st in ("done", "partial", "failed") and isinstance(rc, str) and rc:
+                # est-sy342.104 F1: the commit-with-note challenge — the same
+                # presence the `status` node row publishes (PARITY LAW). Insertion
+                # order = graph declaration order, the same contract `failed` rides.
+                challenged.append(nid)
         digest = {"counts": counts}
         if failed:
             digest["failed"] = failed[:_TERMINAL_DIGEST_MAX_FAILED]
+        _chal_rows = challenged[:_TERMINAL_DIGEST_MAX_FAILED]
+        if challenged:
+            digest["route_challenged"] = _chal_rows
         while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
                and digest.get("failed")):
             digest["failed"].pop()
         if failed and len(digest.get("failed") or []) < len(failed):
             digest["failed_more"] = len(failed) - len(digest.get("failed") or [])
+        while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
+               and _chal_rows):
+            _chal_rows.pop()
+        if challenged and len(_chal_rows) < len(challenged):
+            digest["route_challenged_more"] = len(challenged) - len(_chal_rows)
         return digest
     except Exception:
         return None
@@ -3047,9 +3063,32 @@ def _notice_last_boundary_drain(run, graph, close_detail=None, close_verdict=Non
 
 _NOTICE_DRAIN_LOCK = threading.Lock()   # guards the slots below (never transport)
 _NOTICE_DRAINS = {}                     # str(run) -> one drain slot per run
-_NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * 62.0 + 7.5   # the join bound at the shipped
-                                        # defaults: attempts x per-attempt
-                                        # ceiling + the in-call delay ladder
+# The join bound at the shipped defaults: attempts x the per-attempt ceiling + the
+# in-call delay ladder (0.5/2/5 s) + a 5 s render margin. The per-attempt cost is
+# the native wake's own bound (wake_native.DISCOVER_TIMEOUT_S 2.0 +
+# ADMIT_DEADLINE_S 60.0 = 62.0) PLUS 2 x OFFER_FOLD_DEADLINE_S (10.0 each at the
+# shipped default): the seam sweeps the owner's spool inside the same attempt, and
+# one sweep can hold a fold on the native leg AND on the deferred legacy leg, so an
+# attempt legitimately costs 82 s and a scan sitting inside a legitimate fold must
+# not be join-timed-out — that timeout fail-opens into an inline re-send of a notice
+# whose fold may still land (est-sy342.96 item 2; the same double item 1 closes).
+# The render margin (est-sy342.117 item 4): the comment always claimed
+# it; the constant had only the ladder, so a scan that finishes its last attempt
+# on time and then renders/settles was join-timed-out with zero headroom. The
+# literals are the shipped defaults rather than an import: the spool loader
+# (wf._notice_spool) resolves the plugin directory at call time and returns None
+# before that, so a module-level cross-import would put a load-order dependency on
+# the spool's own presence in front of one number. Leg 12h of
+# tests/test_notice_batch_i9bn0.py reads the real knobs and goes RED on any drift; a
+# knob you widen without widening this bound turns that leg RED on purpose.
+# The ladder term is the SUM OF ALL THREE delays (7.5) although one in-call
+# attempt sleeps only the 2 inter-attempt gaps (0.5 + 2.0): the tail rung is
+# deliberate conservatism (est-sy342.132 FU-C, ruling recorded here) — a
+# deferred re-drive at the drain tail re-arms the ladder, so one notice
+# lifetime can legitimately burn the full 3-rung sequence across its attempts,
+# and a join bound that reserved only the in-call gaps would fail open into a
+# redundant inline re-send while a legitimate re-drive is still in flight.
+_NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * (62.0 + 2 * 10.0) + 7.5 + 5.0
 
 
 def _notice_drain_request(run, graph=None, announce=None):
@@ -3431,9 +3470,14 @@ def _gate_hold_staleness(run, key, node, graph):
         (wfcommon.gate_answer_valid — the door's release record, the gate's
         own liveness predicate; an amend invalidates a stale answer, so a
         re-held gate stays live);
-      * a committed terminal verdict: runner_exit.json on disk (the durable
-        close stamp; a resume boot deletes it), or the newest lifecycle fact
-        in the bounded events tail being run.done/run.failed/run.partial
+      * a committed terminal verdict: a runner_exit.json whose `reason` is
+        terminal under `_terminal_status` (the durable close stamp; est-
+        sy342.144 FU-d folded this arm off the bare existence predicate —
+        a `held at <gate>` park leaves the file beside a LIVE hold and an
+        unparseable record names no verdict, so both read live, in lockstep
+        with the spool fold's `_exit_reason_terminal` mirror; a resume boot
+        deletes the file), or the newest lifecycle fact in the bounded
+        events tail being run.done/run.failed/run.partial
         (a run.resumed or gate answer event after it means the run is live
         again — the tail adjudicates by the NEWEST fact, not by presence).
     """
@@ -3454,7 +3498,8 @@ def _gate_hold_staleness(run, key, node, graph):
             ans = wfcommon.gate_answer_valid(run, gdef, byid)
             if isinstance(ans, dict):
                 return (f"gate_hold_stale=superseded_at_{ans.get('at') or '?'}")
-        if (run / "runner_exit.json").exists():
+        _exit_doc = jload(run / "runner_exit.json", None)
+        if isinstance(_exit_doc, dict) and _terminal_status(_exit_doc.get("reason")):
             return "gate_hold_stale=run_terminal"
         for ev in reversed(wfcommon.tail_events(run, limit=400)):
             e = ev.get("event") if isinstance(ev, dict) else None
@@ -3470,8 +3515,10 @@ def _gate_hold_staleness(run, key, node, graph):
 def _gate_hold_pointers(run, event, key, node, graph, rows):
     """E13: a hold notice carries its payload instead of pointing at status
     — the gate id, a diff-first verdict over the fields a re-fire moved,
-    the dwell age since the hold (the park marker's clock, else the last
-    notice for this gate), then the rendered question/options/context. The
+    the hold's own entry timestamp (est-sy342.11 item 2: gate_held_at, ISO
+    UTC, from the park marker's clock else the last notice for this gate)
+    and the dwell age derived from it, then the rendered
+    question/options/context. The
     values are read at THIS point from the run's committed graph.json (the
     same fact source the identity already rides), JSON-quoted inert fields:
     AUTHORITY LAW r5 keeps its single author — the call site passes no text,
@@ -3531,9 +3578,20 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
         dwell = None
         hm = jload(run / "gates" / f"{gate_id}.held.json", {}) or {}
         since = hm.get("since") if isinstance(hm, dict) else None
+        held_at = None
         if isinstance(since, (int, float)):
+            # est-sy342.11 item 2: the hold's OWN entry timestamp, ISO UTC,
+            # straight from the run's park marker (epoch) — a dwell alone
+            # makes the owner re-derive the start from the row's ts, which
+            # stamps the NOTICE time, not the hold's.
+            try:
+                held_at = datetime.fromtimestamp(
+                    float(since), timezone.utc).isoformat(timespec="seconds")
+            except (OverflowError, OSError, ValueError):
+                held_at = None
             dwell = max(0, int(time.time() - float(since)))
         elif isinstance(prev_ts, str):
+            held_at = prev_ts          # no marker: the run's own last hold row
             try:
                 _p = datetime.fromisoformat(prev_ts.replace("Z", "+00:00"))
                 if _p.tzinfo is None:
@@ -3544,6 +3602,7 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
         pairs = [("gate_id", gate_id), ("gate_hold_diff", diff)]
         if isinstance(gdef, dict) and isinstance(gdef.get("hold_timeout"), (int, float)):
             pairs.append(("gate_hold_timeout_s", gdef["hold_timeout"]))
+        pairs.append(("gate_held_at", held_at))
         pairs.append(("gate_hold_dwell_s", dwell))
         pairs.append(("gate_question", q))
         pairs.append(("gate_options", o))
@@ -3821,7 +3880,11 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         # run_dir rides the partial close too: its body points at the budget
         # ledger, which lives under the run dir (the #501 omission law is
         # unchanged — str(run) is always resolvable here, the dir exists).
-        run_dir = str(run) if event in ("run.failed", "run.done", "run.partial") else None
+        # est-iftr3 (issue #763 ask b): node.action_required carries it like its
+        # run-terminal twins — a woken seat answers "foreign-run vs reaped-run"
+        # in one read instead of hunting every reachable runs root.
+        run_dir = str(run) if event in ("run.failed", "run.done", "run.partial",
+                                        "node.action_required") else None
         failed_logs = (_wake_failed_node_logs(run, graph)
                        if event == "run.failed" else None)
         text = _wake_owner_text(run.name, event, run_dir=run_dir,
@@ -4625,6 +4688,38 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 log(run, "node.rework_aborted", node=nid, to=tgt,
                     round=face["round"], why="rework target failed")
                 continue
+            if st_t == "skipped" and _h is not None:
+                # est-sy342.77 (B1, HOLDs 7561446440 + 7564106786): the fixer
+                # has COMMITTED a skip — whatever the face's anchor is. The
+                # anchor may sit on the fixer's EARLIER commit (the face
+                # anchored while the fixer was `done`, then a sibling carrier's
+                # re-drive flipped its `when` and the prune landed the skip):
+                # same board meaning, same settle. Neither anchor moves under a
+                # re-drive: the unlink lands the same false `when`, which
+                # re-commits a byte-identical skip (no output, efp unchanged),
+                # so a skip-anchored face matches again EVERY pass, no round
+                # advances, and the pass ends at the ready arm's `return
+                # "pass"` with nothing launchable (16,236 `agent.skipped` rows
+                # in one leg K trip; the same cap trip lands on origin/main's
+                # engine, so the face predates this PR), while a superseded-
+                # anchored face fell through to the waiting arm below and held
+                # the durably skipped fixer `running` forever — the run closed
+                # `graph stuck` and never reached `report` (the hosted leg-K
+                # red, run 48383010038 shard 7; legQ reproduces it). A standing
+                # HOLD whose fixer can no longer run is the iteration bound in
+                # all but name: settle EXHAUSTED (the stamp is what keeps the
+                # durable HOLD from reopening the loop) and restore the cone
+                # the branch froze above, so this pass's ready pick releases
+                # the downstream chain instead of falling through stuck over a
+                # frozen board. `_h is not None` is the COMMITTED guard: a
+                # `skipped` pass state whose record vanished after the pass-
+                # head derivation (a sibling's settle unlinked it this pass)
+                # stays on the waiting path and re-derives to its truth next
+                # pass.
+                face["snapshot"] = {"status": "skipped"}
+                _rework_settle(run, n, rs.byid, face, "exhausted", inter)
+                _rework_unfreeze(run, rs, states, cone, nid)
+                continue
             if _h == face.get("replaces"):   # the anchored commit is still the live
                 _rework_invalidate(run, states, {tgt})   # one: re-drive the fixer by
                 states[nid] = "running"      # unlinking (pending alone dies with
@@ -4640,10 +4735,12 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 _rework_invalidate(run, states, inter | {nid})
                 _rework_face_save(run, nid, face)
                 continue
-            # Target gone (a sibling carrier's re-drive unlinked it) or skipped:
-            # honest waiting — the unlink already pending re-drives it, and the
-            # next commit re-anchors every fixing face by hash mismatch, so no
-            # per-carrier re-drive race can strand it.
+            # Target gone (a sibling carrier's re-drive or settle unlinked it
+            # after the pass-head derivation) or re-pending: honest waiting —
+            # the unlink already pending re-drives it, and the next commit
+            # re-anchors every fixing face by hash mismatch, so no per-carrier
+            # re-drive race can strand it. A COMMITTED skipped fixer never
+            # reaches here (the settle arm above owns it; `_h is not None`).
             if states.get(tgt) != "pending":
                 states[tgt] = "running"
             states[nid] = "running"
@@ -5236,7 +5333,7 @@ def _node_file(node, index):
     return node["id"] + (f".{index}" if index is not None else "")
 
 def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, started=None,
-                       prompt_path=None, started_ns=None):
+                       prompt_path=None, started_ns=None, managed=None):
     """Q1 spawn-time record, written at TWO instants of every spawn (est-w95h7):
     BEFORE the exec with pid=None (the started marker: a crash anywhere after it
     settles from this file's own name) and again after the exec with the proven
@@ -5251,6 +5348,9 @@ def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, st
            "fp_rule_version": FP_RULE_VERSION}
     if started_ns is not None:                 # est-c4wx4 R4: ns spawn instant — the adopted-death
         rec["started_ns"] = started_ns         # mtime anchor `started` alone cannot prove
+    if managed is not None:                    # est-sy342.127: WHICH EXECUTION this spawn
+        rec["managed"] = bool(managed)         # asked for (the --managed argv verdict);
+                                               # None = pre-127 caller, field absent
     rec.update(_profile_evidence(node))
     if prompt_path:
         rec["prompt_path"] = str(prompt_path)   # A1: the prompt as sent, durable in logs/
@@ -5362,13 +5462,24 @@ def commit_item_record(run, node, byid, index, result):
     # evidence instead of widening the historical record format.
     for k in ("output", "error", "error_class", "ms", "attempts", "attempts_log",
               "skey", "log_path", "prompt_path", "pid", "started", "started_ns", "spawn",
-              "served_model", "served_billing_provider", "billed_models", "adopted",
+              "served_model", "served_billing_provider", "billed_models",
+              "route_challenge",   # est-sy342.104 F7: the commit-with-note challenge
+                                   # rides the canonical item record, not only the
+                                   # aggregate's output.all_results
+              "adopted",
               "tree_descendants", "tree_pids", "tree_proof",   # est-2lcp8: the kill-seam
                                                                  # descendant proof rides the
                                                                  # canonical item record
               "final", "banked", "telemetry",
-              "metrics"):   # ui2-round4: the durable metrics receipt rides the
-                            # commit like the other per-item facts
+              "metrics",   # ui2-round4: the durable metrics receipt rides the
+                           # commit like the other per-item facts
+              # est-sy342.158 (FU-2): `idig` is the fixed-width dispatch
+              # digest — a BOUNDED pointer, not the frozen-record payload the
+              # bd_2026-11-25-cj2 law refuses: the item itself still never
+              # enters the record, only its 64-hex digest, so an oversized
+              # leg keeps a resolvable identity for the resume's replay claim
+              # without rewriting history to feed a label.
+              "idig"):
         v = result.get(k)
         if v is not None:
             rec[k] = v
@@ -5794,7 +5905,21 @@ def _retry_window_load(run):
     v = jload(run / RETRY_WINDOW_FILE, {})
     return v if isinstance(v, dict) else {}
 
-def _retry_window_save(run, key, deadline, attempts, entries=None):
+def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
+    """Persist one node's window. est-sy342.122: the entry also carries
+    `base` — the SPAWN NUMBER of the attempt whose death opened this window,
+    which the caller knows at its first save for the key. The spawn-log floor
+    that outranks a SIGKILL-lost increment (`_window_proven_respawns`) is
+    measured FROM that base, so a spawn made outside the current window can
+    never be billed against this window's grants: the logs survive a `redrive`
+    and a watchdog reap (est-hls8y) while both drop the grant ledger (P40), and
+    a lifetime-wide floor would refuse the fresh ladder a re-drive exists to
+    hand out (hosted reds: `gates` shards 4/5 at 4d827d0c —
+    test_fan_redrive_preserve_sy342_40 X2/X3, test_fan_storm_recovery_scf34
+    ACCEPT(4c)). The base rides UNCHANGED on every later save of a live window,
+    the heal-saves included; an entry whose ledger reads attempts <= 0 is a
+    CLOSED generation (the P40 zeroing), so the next open re-stamps it. A
+    legacy entry with no `base` stays floorless — the pre-PR behavior."""
     if key is None or run is None:
         return
     with _WINDOW_LOCK:
@@ -5802,8 +5927,20 @@ def _retry_window_save(run, key, deadline, attempts, entries=None):
         # est-9qhpf (B1): the ledger rides the clock — the entries persisted
         # here are what a refusal boot commits as attempts_log, so the
         # record-vs-ledger agreement (est-ja41) survives the restart seam.
-        w[key] = {"deadline": float(deadline), "attempts": int(attempts),
-                  "log": list(entries or [])}
+        cur = w.get(key)
+        cur = cur if isinstance(cur, dict) else {}
+        cur_a, cur_b = cur.get("attempts"), cur.get("base")
+        # Carry the base only across a window that still holds the grant it was
+        # opened with; attempts <= 0 says a generation boundary zeroed the
+        # ledger, which is the P40 verdict that the old grants (and the logs
+        # they left) are no longer this window's debt.
+        live = type(cur_a) is int and cur_a > 0 and type(cur_b) is int
+        b = cur_b if live else (base if type(base) is int else None)
+        entry = {"deadline": float(deadline), "attempts": int(attempts),
+                 "log": list(entries or [])}
+        if b is not None:
+            entry["base"] = b
+        w[key] = entry
         tmp = run / (RETRY_WINDOW_FILE + ".tmp")
         tmp.write_text(json.dumps(w))
         os.replace(tmp, run / RETRY_WINDOW_FILE)
@@ -5825,6 +5962,200 @@ def _retry_window_clear(run, key):
                 (run / RETRY_WINDOW_FILE).unlink()
             except OSError:
                 pass
+
+def _park_pending_base(entry, hi):
+    """est-sy342.143 (H2, #963 re-review): the `base` a reader must USE. A
+    pre-respawn park stamp raises the base for a respawn that has not happened
+    yet and rides `park_pending` = {spawn: the number that respawn will take,
+    base: the value to fall back to}. Until that spawn's log exists on disk the
+    raise is unearned, so the fallback IS the base; once the log exists the
+    raise is exactly what the post-spawn re-base would have written."""
+    if not isinstance(entry, dict):
+        return None
+    base = entry.get("base")
+    pend = entry.get("park_pending")
+    if type(base) is not int or not isinstance(pend, dict):
+        return base
+    ps, pb = pend.get("spawn"), pend.get("base")
+    if type(ps) is not int or type(pb) is not int:
+        return base
+    return base if hi >= ps else pb
+
+
+def _retry_window_park_revert(run, key, entry, base):
+    """Persist the revert of an unearned park raise. It has to be DURABLE: a
+    resumed boot numbers its own first spawn exactly where the killed respawn
+    left off, so a reader that only lowered the value in memory would see the
+    raise re-earned by a spawn that is not the pre-billed one. Drops the marker
+    either way — one entry, one pending raise, no unbounded growth."""
+    if key is None or run is None:
+        return
+    with _WINDOW_LOCK:
+        w = _retry_window_load(run)
+        d = w.get(key)
+        if not isinstance(d, dict) or d.get("park_pending") != entry.get("park_pending") \
+                or d.get("base") != entry.get("base"):
+            return                      # a later writer already settled it
+        nd = {k: v for k, v in d.items() if k != "park_pending"}
+        nd["base"] = base
+        w[key] = nd
+        tmp = run / (RETRY_WINDOW_FILE + ".tmp")
+        tmp.write_text(json.dumps(w))
+        os.replace(tmp, run / RETRY_WINDOW_FILE)
+
+def _window_proven_respawns(run, node_id, index, entry):
+    """est-sy342.122: the respawn count a restart may TRUST — the spawns the
+    run's own log files prove UNDER THE CURRENT WINDOW: the highest spawn
+    number on disk, minus the window's `base` (the spawn number of the attempt
+    whose death opened it), never below 0. est-hls8y's floor is the same ground
+    truth the spawn-number allocator uses. The window file's `attempts` counts
+    respawns GRANTED and is persisted BEFORE the sleep that precedes the respawn
+    it grants; a SIGKILL between that respawn's Popen and the next rung's save
+    leaves disk state that undercounts actual spawns by one — on disk
+    indistinguishable from an unfilled grant. A boot seeding from the file
+    alone then fulfills the phantom-unfilled grant AND its ladder grants one
+    more: a 4th spawn against cap 3 (field: hosted run 48413931506 attempt 1;
+    measured 2/41 serial hermetic laps at main tip fa2b357e, attributed to the
+    resumed boot's post-grant re-spawn). A pre-exec denial that opened its log
+    counts as made — the seed never undercounts toward over-spawning; the bias
+    is under-grant, the same direction as the est-9qhpf refusal.
+    NO floor — 0 — when there is no entry, when the entry is legacy (no
+    `base`), or when it holds no live grant (`attempts` <= 0): the P40
+    generation reset zeroes the ledger while the previous drive's logs survive,
+    and those logs say nothing about how many respawns THIS window has spent.
+    Subtracting a base is what keeps the floor a WINDOW bound; a floor counted
+    over the node's whole lifetime is what made `redrive` refuse (hosted reds
+    at 4d827d0c: test_fan_redrive_preserve_sy342_40 X2/X3,
+    test_fan_storm_recovery_scf34 ACCEPT(4c))."""
+    if not isinstance(entry, dict):
+        return 0
+    base, attempts = entry.get("base"), entry.get("attempts")
+    if type(base) is not int or type(attempts) is not int or attempts <= 0:
+        return 0
+    hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
+    if hi < 0:
+        return 0
+    # est-sy342.143 (H2): a park raise whose respawn never landed is NOT a base
+    # yet. Read the fallback and make the revert durable, so the number cannot
+    # be re-earned by the next boot's own first spawn.
+    used = _park_pending_base(entry, hi)
+    if used != base:
+        # est-sy342.150 FU-B (#963 follow-up): fail OPEN. This is a READ path
+        # (the boot gate's floor) and the revert is a durable write; an ENOSPC
+        # or EROFS here must not crash the boot. The disk entry keeps its
+        # marker — one pending raise per entry. It is inert only while the
+        # ledger reads closed; on a live ledger this boot's first spawn takes
+        # the pre-billed number and re-earns the raise, and the next ladder
+        # save drops the marker while keeping that base: a lost revert
+        # under-bills at most one spawn (the over-grant side, at most one
+        # rung on a later boot). The in-memory floor below is already the
+        # reverted one, so this boot's answer is exact either way.
+        try:
+            _retry_window_park_revert(
+                run, _retry_window_key({"node": node_id, "index": index}), entry, used)
+        except OSError:
+            pass
+    return max(0, hi - used)
+
+def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
+    """est-sy342.128 (FU-1, #940 MERGE review): re-base a window that survived a
+    ratelimit park.
+
+    A transient rung whose respawn dies on a credential banner hands the node to
+    `_ratelimit_park`, whose OWN respawns raise the spawn-log high-water without
+    being transient grants. Left alone, the next boot's `_window_proven_respawns`
+    bills them to this window and heals `attempts` above the grants this ladder
+    made, so the boot-side gate refuses `lifetime_cap_spent` on a spawn count the
+    transient ladder never spent — and the refusal text over-states the grants
+    (probe P1: a transport death at a0, rung 1 (a1) dies ratelimit, the park's
+    respawn (a2) dies transport, leaving {attempts:1, base:0}; the next boot
+    healed to 2 and refused against cap 2, where main granted the remaining rung).
+    Re-stamping the base to `high-water minus the grants the entry already books`
+    keeps the floor window-relative AND counts only this ladder's currency,
+    because the entry's own ledger is the grant record (the park never writes it).
+
+    Only ever RAISES the base (never lowers it), so the error direction stays
+    under-grant, and a window whose grants already cover every spawn on disk is
+    left byte-identical. The ONE lowering is the revert of a provisional raise
+    whose respawn never landed (below): it returns the entry to the base it held
+    before that stamp, which raises the proven count — the same under-grant side.
+    Same no-floor laws as `_window_proven_respawns`: a
+    legacy entry with no `base`, a CLOSED generation (`attempts` <= 0, the P40
+    zeroing) and an unreadable log floor all stay as they are. Call it AFTER
+    `_retry_window_keep` — a verdict that cleared the window has nothing left to
+    re-base.
+
+    est-sy342.143 (FU-A, #957 MERGE review): `imminent` counts the spawns the
+    caller is about to make WITHOUT ever booking them as transient grants —
+    `_ratelimit_park` passes 1 for each of its own respawns. The hand-back call
+    only runs when the park RETURNS; a runner SIGKILLed while a parked child
+    runs leaves the park's already-opened log beside an UNRAISED base, and the
+    next boot's floor bills that spawn exactly like the P1 disk state this
+    helper was built to erase (review probe P1e). Pre-stamping with
+    `imminent=1` writes the same value the post-spawn re-base would (the
+    imminent spawn counted into the high-water), so the two call sites are
+    idempotent over each other and the kill face leaves the entry already
+    right.
+
+    est-sy342.143 re-review (#963 HOLD 7579381916) narrowed that pre-stamp in two
+    ways, both against the over-grant direction:
+      • H1 — at the pre-spawn site the excess of on-disk spawns over `base +
+        attempts` is the est-sy342.122 lost increment, i.e. a grant the ledger
+        has not booked YET, not park currency. `_drive_retry_ladders`' first
+        rung IS the park, so a resumed boot whose own first spawn dies on the
+        banner would otherwise re-base that spawn out of the window and spend a
+        second transient rung in the same boot. The raise is therefore computed
+        against the HEALED count (`max(attempts, hi - base)`), which is what the
+        ladder entry's own heal will book moments later. The hand-back site is
+        unchanged: after a park that RETURNED, the excess is provably the
+        park's respawns.
+      • H2 — the stamp runs before the respawn's log exists, and `respawn()`
+        waits behind the admission-door gate and the global seat wait first. A
+        SIGKILL inside that window would leave the base raised for a spawn that
+        never happened, and the next boot's first spawn takes exactly that
+        number — so the raise rides `park_pending` (the spawn number it
+        pre-billed plus the fallback base) and every reader honours it only once
+        that log exists, reverting it durably when it does not (a memory-only
+        revert would be re-earned by the later spawn)."""
+    if key is None or run is None:
+        return
+    with _WINDOW_LOCK:
+        w = _retry_window_load(run)
+        d = w.get(key)
+        if not isinstance(d, dict):
+            return
+        cur_b, cur_a = d.get("base"), d.get("attempts")
+        if type(cur_b) is not int or type(cur_a) is not int or cur_a <= 0:
+            return
+        hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
+        if hi < 0:
+            return
+        # H2 (#963 re-review): an earlier provisional raise settles against the
+        # disk truth FIRST, so a re-stamp can never compound onto a raise whose
+        # respawn never landed.
+        eff = _park_pending_base(d, hi)
+        # H1 (#963 re-review): the pre-spawn site must agree with the entry heal
+        # a resumed boot performs. Spawns on disk beyond `base` that the ledger
+        # has not booked are FILLED grants (est-sy342.122), not park currency,
+        # so booking them is what caps the raise; stamping `hi + 1 - attempts`
+        # over a stale count re-bases the resumed boot's own billable spawn into
+        # park currency and hands that boot one extra transient rung. The
+        # hand-back site (imminent=0) keeps the plain form: there the excess is
+        # provably THIS park's respawns (probe P1, #940 review FU-1).
+        booked = max(cur_a, hi - eff) if imminent > 0 else cur_a
+        nb = max(eff, hi + imminent - booked)
+        nd = {k: v for k, v in d.items() if k != "park_pending"}
+        nd["base"] = nb
+        if imminent > 0 and nb > eff:
+            # H2: the raise is PRECONDITIONAL on the spawn landing — the entry
+            # names the number it pre-billed and the base to fall back to.
+            nd["park_pending"] = {"spawn": hi + imminent, "base": eff}
+        if nd == d:
+            return
+        w[key] = nd
+        tmp = run / (RETRY_WINDOW_FILE + ".tmp")
+        tmp.write_text(json.dumps(w))
+        os.replace(tmp, run / RETRY_WINDOW_FILE)
 
 def _retry_window_keep(meta, wkey, r):
     """est-9ceqc: the window survives iff the node settled on the same
@@ -5863,9 +6194,45 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
     if not isinstance(d, dict):
         return None
     if first_sighting and node is not None:
-        seed = d.get("attempts")
+        raw = d.get("attempts")
+        # est-sy342.128 (FU-5): a corrupt ledger (a non-int, or a negative count
+        # no save can write) is not evidence the cap was SPENT. An unreadable
+        # count bills zero grants and cannot be floored (the floor below needs a
+        # positive-int ledger too), so it must fall through to the clock exactly
+        # as it did before the window was ever counted: refusing here instead
+        # would hand a junk field a terminal `transport_exhausted` that buries
+        # the death the node actually died of (and #164's fallback ladder trusts
+        # that class), which is a slower and less honest outcome than letting the
+        # deadline and this boot's own ladder decide. A READABLE count — including
+        # a legitimate 0 — spends the cap exactly as hard as before.
+        usable = type(raw) is int and raw >= 0
+        seed = raw if usable and raw > 0 else 0
         cap = _retry_caps(node)[0]
-        if type(seed) is int and seed >= cap:
+        # est-sy342.122: the spawn-log floor outranks the file when a SIGKILL
+        # lost an increment between a rung's respawn and the next save — heal
+        # the file and refuse on the proven count, so the boot neither fulfills
+        # a phantom-unfilled grant nor lets its ladder re-grant it. The floor
+        # counts only the spawns the logs prove UNDER this window (highest
+        # spawn number minus the entry's `base`), so a `redrive` — which drops
+        # the grant ledger and keeps the logs (est-hls8y/P40) — still gets its
+        # full fresh ladder. A legacy entry without `base` gets no floor.
+        proven = _window_proven_respawns(meta["_run"], node_id, index, d)
+        if proven > seed:
+            # est-sy342.150 FU-B (#963 follow-up): fail OPEN — this heal-save
+            # sits on the same boot-gate read path. A disk fault loses the
+            # heal for at most one boot (the next save re-derives it from the
+            # logs); the gate itself must still answer on the proven count it
+            # just computed, not crash a revival over a full or read-only
+            # filesystem.
+            try:
+                _retry_window_save(meta["_run"], wkey, d.get("deadline", 0.0),
+                                   proven, entries=d.get("log"),
+                                   base=d.get("base"))
+            except OSError:
+                pass
+            d = {**d, "attempts": proven}
+            seed = proven
+        if usable and seed >= cap:
             return d          # spent lifetime cap: the caller must not spawn
     deadline = d.get("deadline")
     if not isinstance(deadline, (int, float)) or isinstance(deadline, bool) \
@@ -6368,6 +6735,43 @@ def _typed_disconnect(low):
     return None
 
 
+# est-sy342.101 (carried from the #900 re-review): the core's resume-policy
+# refusal (hermes_cli/gateway_chat.py exit_on_resume_refusal) reaches the runner
+# as `Error: ` + the sentence at rc=2 and was typed `unknown`, so the death read
+# as an unexplained crash instead of the deterministic fact it is: the session
+# already froze its route, so the authored pin CANNOT ride this argv — the SAME
+# posture as the #483 CREATE-face refusal, hence the existing class. The refusal
+# does not change between attempts, so it must sit OUTSIDE both retry ladders
+# (route_inexpressible is in neither `_RETRYABLE_CLASSES` nor
+# `_BOUNDED_RETRY_CLASSES` — pinned in tests/test_resume_override_aryh.py).
+_RESUME_POLICY_REFUSAL = "resume retains gateway session policy"
+
+
+def _typed_trailing_death(lines, err_i):
+    """est-sy342.111 (N1) + est-sy342.101: the death WORDS type the class ONLY off
+    the capture's TRAILING DEATH BLOCK — the run of lines from the last `Error:`
+    line onward (the installed core prints its death as `Error: ` + message and
+    everything after it belongs to that print's trailer), or, when the capture
+    printed no `Error:` line at all, the final line. A mid-capture QUOTE of a death
+    sentence — a reply restating an earlier gateway error, a receipt echoing the
+    refusal — is prose, not a death: typing off every line let one such quote
+    outrank the real `Error: something else broke` beneath it and stamp a terminal
+    class plus a cancel dial on an unrelated crash. Returns (error_class,
+    line_index) or None; the caller compares the index against the marker's to rule
+    precedence (N4: the later LINE is the later FACT)."""
+    if not lines:
+        return None
+    tail = range(err_i, len(lines)) if err_i >= 0 else (len(lines) - 1,)
+    for i in reversed(list(tail)):
+        low = lines[i].lower()
+        dclass = _typed_disconnect(low)
+        if dclass:
+            return dclass, i
+        if _RESUME_POLICY_REFUSAL in low:
+            return "route_inexpressible", i
+    return None
+
+
 def _classify_rc_output(out):
     """(error_class, last-marker line) from the child's MERGED stdout/stderr
     capture. Pin on the LAST line that looks like a machine-readable marker line
@@ -6375,34 +6779,46 @@ def _classify_rc_output(out):
     exception str) — never grep prose. When no machine marker exists, the child's
     LAST `Error:` line is the cause (E19): the head of the capture is CLI startup
     banner, and quoting it as the verdict pointed 661/662 operators at a gateway
-    restart that never was the disease. `timeout` is a fact the runner knows (it
-    killed the child); `max_turns` comes ONLY from _typed_error_class() reading
-    the child's core -Q turn report — nothing on stdout can prove it (the
-    usage-file report is -z-only)."""
+    restart that never was the disease. The death WORDS (the disconnect pair,
+    the resume-policy refusal) type off the same trailing block the E19 rule
+    names, and a death line printed AFTER the last marker outranks that marker
+    (est-sy342.111 N4: the later line is the later fact — a 503 marker the core
+    recovered from cannot outrank the disconnect that killed the child, or the
+    transient ladder re-drives a turn the gateway still holds). `timeout` is a
+    fact the runner knows (it killed the child); `max_turns` comes ONLY from
+    _typed_error_class() reading the child's core -Q turn report — nothing on
+    stdout can prove it (the usage-file report is -z-only)."""
     lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
     marker = None
-    for l in reversed(lines):  # the LAST machine-readable marker line wins
+    marker_i = -1
+    for i in range(len(lines) - 1, -1, -1):  # the LAST machine marker wins
+        l = lines[i]
         if _is_session_create_line(l):   # est-sy342.2: the two-sided pin, hoisted
             return "session_create_failed", l
         low = l.lower()
         if low.startswith(_AGENT_FAIL_PREFIX) or low.startswith(_PROVIDER_SAID) or "error code: " in low \
                 or low.rstrip(".") in _TRANSPORT_EXACT or low.startswith(_TRANSPORT_EXACT):
             marker = l
+            marker_i = i
             break
-    err_line = next((l for l in reversed(lines) if l.lower().startswith("error:")), None)
+    err_i = next((i for i in range(len(lines) - 1, -1, -1)
+                  if lines[i].lower().startswith("error:")), -1)
+    err_line = lines[err_i] if err_i >= 0 else None
+    # est-orcj9.129 (B1): the installed core's real death print is `Error: ` +
+    # marker sentence (gateway_chat.py failed()) — an `Error:` line is never a
+    # marker line, so without this the rungs below are never reached and the
+    # field capture dies `unknown`. est-sy342.101 added the core's resume-policy
+    # refusal to that typing; est-sy342.111 (N1/N4) put BOTH sentences on the
+    # trailing death block and ranked them against the marker by POSITION, not by
+    # class preference. Every other no-marker death keeps the unknown/E19 rule
+    # untouched.
+    death = _typed_trailing_death(lines, err_i)
     if marker is None:
-        # est-orcj9.129 (B1): the installed core's real death print is
-        # `Error: ` + marker sentence (gateway_chat.py failed()) — an `Error:`
-        # line is never a marker line, so without this the rungs below are
-        # never reached and the field capture dies `unknown`. Type the core's
-        # two sentences wherever they sit in the merged capture (the LAST
-        # disconnect line wins — same law as the marker loop); every other
-        # no-marker death keeps the unknown/E19 rule untouched.
-        for l in reversed(lines):
-            dclass = _typed_disconnect(l.lower())
-            if dclass:
-                return dclass, l
+        if death is not None:
+            return death[0], lines[death[1]]
         return "unknown", err_line
+    if death is not None and death[1] > marker_i:
+        return death[0], lines[death[1]]
     low = marker.lower()
     if any(t in low for t in _UNRESOLVED_MODEL_TOKENS) or any(t in low for t in _MODEL404_TOKENS):
         return "unresolved_model", marker
@@ -6769,20 +7185,29 @@ def _attempt_counts(run, r, metrics=None):
     its own state.db row (each spawn has a fresh skey, so the row IS the attempt).
     Honest absence: no skey / no db / no row -> {} (never zeros), and an
     unknown api counter stays None. Lets a dead-letter reader tell "worked and
-    died" from "never started" without classifying on final:'' alone."""
+    died" from "never started" without classifying on final:'' alone.
+    est-sy342.101 (the #900 re-review's "the skip cause lives only in
+    events.jsonl"): a spawn whose resume-face strip fired forwards its
+    `resume_strip` probe result into the attempt's own attempts_log entry, so the
+    reason the creation pair vanished is readable on the node record and not only
+    in the event log."""
+    out = {}
+    rs = (r or {}).get("resume_strip")
+    if rs:
+        out["resume_strip"] = rs
     skey = (r or {}).get("skey")
     if not skey:
-        return {}
+        return out
     try:
         if metrics is None:
             metrics = (child_metrics(run.name, r["profile_home"]) if r.get("profile_home")
                        else child_metrics(run.name))
         m = metrics.get(skey)
     except Exception:
-        return {}
+        return out
     if not m:
-        return {}
-    return {"tool_calls": m.get("tool_calls"),
+        return out
+    return {**out, "tool_calls": m.get("tool_calls"),
             "api_calls": m.get("api_calls") if m.get("api_calls_known", True) else None}
 
 # #102 (measured 2026-10-01, three lanes burned 4-6h): the core CLI line a child
@@ -6880,34 +7305,45 @@ _RESUME_STRIPPED_FLAGS = ("--max-turns", "--run-budget", "--reasoning",
                           "-t", "-m", "--provider")
 
 
-def _titled_session_row_exists(title, home=None):
-    """Row-existence evidence for the resume-face strip (bd_2026-11-13-aryh):
-    True when the exact `--continue <title>` key already has a sessions row,
-    False when it has none, None when the evidence is unavailable (missing db,
-    unreadable db, query failure). A zero-message row COUNTS: the titled-create
-    convoy lands server-side after the client gave up (core branch
-    fix/titled-create-convoy-retry field data), and that is exactly the row the
-    next spawn re-enters. Three-state on purpose: the DECISION is the fold's, not
-    this probe's — _resume_face_strip_evidence reads every candidate home and
-    interprets (est-orcj9.596): a missing db is definitive no-row, a present-but-
-    unreadable one is unknown, and the caller fails CLOSED on unknown only where
-    its run's spawn-ledger proves a prior dispatch of the skey."""
+def _titled_session_row_read(title, home=None):
+    """(exists, transient_failure): the tri-state row-existence evidence of
+    the resume-face strip (bd_2026-11-13-aryh) PLUS the reason a None
+    happened, read from
+    THIS read's own exception. `transient_failure` is True only when the
+    raise is real lock contention (`_sqlite_error_is_final` law — the same
+    classifier every state.db ladder uses); every deterministic shape
+    (no such table/column, corrupt, unreadable) is final.
+    est-sy342.129 (HOLD FU-2): the fold used to re-classify a None through a
+    SECOND connect running the proxy query `select 1 from sessions limit 0`
+    — blind to the shape its own read hits: a `sessions` table without a
+    `title` column passes the proxy and paid the 0.2 s re-probe for a
+    deterministic `no such column`. One read, no second connect.
+    est-sy342.140 FU-3: the one-call wrapper `_titled_session_row_exists`
+    is deleted (zero production callers; the fold itself is the interpreter).
+    A zero-message row COUNTS: the titled-create convoy lands server-side
+    after the client gave up (core branch fix/titled-create-convoy-retry
+    field data), and that is exactly the row the next spawn re-enters — the
+    DECISION is the fold's, not this probe's (est-orcj9.596). The WHY behind
+    a None (final vs lock) is this tuple's second half."""
     if not title:
-        return None
+        return None, False
     import sqlite3
     home = Path(home) if home else hermes_home()
     db = home / "state.db"
     if not db.exists():
-        return None
+        return None, False
     try:
         c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
         try:
             return bool(c.execute(
-                "select 1 from sessions where title=? limit 1", (title,)).fetchone())
+                "select 1 from sessions where title=? limit 1",
+                (title,)).fetchone()), False
         finally:
             c.close()
+    except sqlite3.Error as e:
+        return None, not _sqlite_error_is_final(e)
     except Exception:
-        return None
+        return None, False
 
 
 # est-orcj9.596: one bounded re-read of a present-but-unreadable db. The filed
@@ -6956,10 +7392,21 @@ def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
     for h in homes:
         if not (h / "state.db").exists():
             continue                        # definitive absence at this home
-        r = _titled_session_row_exists(title, h)
+        r, transient = _titled_session_row_read(title, h)
         if r is None:
+            if not transient:
+                # est-sy342.119 item 1 / est-sy342.120 item 3 /
+                # est-sy342.129 HOLD FU-2: a deterministic error is final at
+                # the first read — THIS read's own exception says so (one
+                # read, no second connect, no proxy query blind to the
+                # failing shape; the re-probe only re-raised it after the
+                # sleep — this retry on every pinned spawn over durable
+                # corruption was the F1 tax). The verdict is unchanged:
+                # still `unknown`, still fail-closed below.
+                unknown = True
+                continue
             time.sleep(_RESUME_PROBE_RETRY_S)
-            r = _titled_session_row_exists(title, h)   # the lock is momentary
+            r, _ = _titled_session_row_read(title, h)   # the lock is momentary
         if r is True:
             return True                     # re-entry proven: strip
         if r is None:
@@ -7795,12 +8242,21 @@ def _spawn_space_gate(abort, rem):
     return int((time.monotonic() - t0) * 1000), False
 
 
-def _door_gate_wait(run, node, index, spawn_no, wall, abort):
+def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
     """The ONE gate point, before Popen and before the seat acquire (a door
     wait must never hold a global agent seat hostage). Returns a typed refusal
     dict, or None to let the spawn through. Never raises: a broker that
     cannot read is a broker that stays out of the way (fail-open), and an
     un-derivable signal reads `unknown` = green's behavior, verbatim today.
+    est-sy342.109 item 3 (operator ruling): `reserve=False` is the NO-RESERVE
+    ARM — every door law still applies (hold, red/amber parks, probe spacing,
+    typed refusals) except the titled-create reservation, for a caller that
+    answers an admission and spawns NOTHING. It exists for the dispatch gate
+    (`wf.py dispatch-gate`), whose parked admission used to book a pool slot
+    and pay up to the interval for a spawn that happens later, in the dispatched
+    runner, as a SECOND booking — the pool was charged twice per dispatched
+    item and the gate's own wait was the price. The runner's real child keeps
+    the one real reservation.
     est-sy342.34: the run's create-failure hold rides the same seam — a fresh
     create death in this run pauses every NEW spawn of this run for the backoff
     window (never a refusal; the wait is capped below the node wall so pacing
@@ -7837,6 +8293,12 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
         the paid wait answers exactly like the other door parks. A typed
         refusal below never books the pool a slot: the gate pays only for
         spawns that pass."""
+        if not reserve:
+            # est-sy342.109 item 3: the no-reserve arm — no booking, and no
+            # `door.spacing` row either (the row is the receipt OF the wait the
+            # pool charged; a gate that charges nothing must not print one, or
+            # the knob's data trail lies about who paid).
+            return None
         _spacing_ms, _sp_cancel = _spawn_space_gate(
             abort, max(0.25, _rem0 - (time.time() - _w0)))
         if _spacing_ms > 0:
@@ -8534,6 +8996,11 @@ def _kill_adopted(pid):
 # on that path, which is why it is pinned here.
 
 RUNNER_PID_ENV = "HERMES_WF_RUNNER_PID"      # spawn pin: the runner's own pid
+# est-sy342.110 (#447): the nesting pins the runner stamps at boot (WF_RUN_DEPTH,
+# its run id WF_RUN_ID). Non-HERMES names are what lets them travel a session's
+# client-env passthrough; they ride EVERY spawn env — the direct Popen copies
+# os.environ wholesale, the routed branch keeps them explicitly here.
+_NESTING_PIN_ENV = frozenset({"WF_RUN_DEPTH", "WF_RUN_ID"})
 _QUIET_DEADLINE_NS_ENV = "HERMES_QUIET_DEADLINE_MONOTONIC_NS"
 _QUIET_REPORT_HEADROOM_NS = 2_000_000_000
 # est-6226: the ONE reason string for an external signal death (see
@@ -8655,7 +9122,7 @@ def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
     proof, stuck = _tree_quiesce(known, group if group else -1, 0.0,
                                 _proctree_kill_proof_s(meta))
     ev = {"tree_descendants": sorted(known),
-          "tree_proof": ("dead" if proof in ("dead", "") else
+          "tree_proof": ("dead" if proof in ("dead", "", "settled") else       # est-sy342.19: 'settled' is dead-without-kill
                          "stuck" if proof == "stuck" else "unknown")}
     if stuck:
         ev["tree_pids"] = sorted(stuck)
@@ -8701,20 +9168,51 @@ def _lane_kill_sweep(run, meta):
 # cancel_attempts, #874); these are the runner's own kill sites, plus the
 # proof gate in front of every re-drive. The authority is the sessions row
 # read from the seat DB — never guessed, like the #102 message probe.
-OWNER_TURN_PROOF_S = 60.0    # the bead's bound: no accrual within it after the bank
 OWNER_TURN_CANCEL_S = 12.0   # same bound as the door's stop dial (GATEWAY_CANCEL_BUDGET_S)
 _TURN_SETTLED = ("settled", "revived_settled")   # wake-native-cancel/v1 —
 # NOT "stale": that verdict means "the turn had already moved past the fence,
 # we touched nothing" (est-orcj9.121), a claim about the fence, never an idle
 # readback of THIS row. A re-arming turn answers `stale` while still billing
 # (hold 7542353791 B1); such a dial falls through to the quiet window.
+# H1 (est-sy342.102, hold 7560026941): the installed core moves NEITHER
+# api_call_count NOR tool_call_count during one tool call — both ride message
+# inserts (persistence/sqlite/conversation/_store/messages.py
+#::_bump_session_counters). The only witness that moves while a tool runs is
+# the sessions.last_activity_at heartbeat, whose cadence the core pins at
+# agent/session_activity.py:SESSION_ACTIVITY_HEARTBEAT_MIN_INTERVAL_SECONDS
+# (contract >= 30 s; measured 60.5–64.5 s gaps on a live served turn). So the
+# UNSET proof window is at least twice the cadence plus a margin, floored at
+# 135 s — a shorter window can miss even the heartbeat. An explicit
+# owner_turn_proof_s knob is honoured un-floored (the bound stays
+# operator-shortenable and every test leg drives one).
+OWNER_TURN_HEARTBEAT_FALLBACK_S = 60.0
+OWNER_TURN_HEARTBEAT_MARGIN_S = 15.0
+OWNER_TURN_PROOF_MIN_S = 135.0
+
+
+def _heartbeat_cadence_s():
+    """The durable session-activity heartbeat cadence of the INSTALLED core —
+    the floor for the proof window. Guarded import, fallback 60.0 (the
+    reviewed core's constant); a private core import per AGENTS.md 4c rule 7,
+    allow-listed in tests/test_private_core_imports.py."""
+    try:
+        from agent.session_activity import (
+            SESSION_ACTIVITY_HEARTBEAT_MIN_INTERVAL_SECONDS as _cad)
+        _cad = float(_cad)
+    except Exception:
+        return OWNER_TURN_HEARTBEAT_FALLBACK_S
+    return _cad if _cad > 0 else OWNER_TURN_HEARTBEAT_FALLBACK_S
 
 
 def _owner_turn_proof_s(meta):
+    if meta.get("owner_turn_proof_s") is None:
+        return max(2.0 * _heartbeat_cadence_s() + OWNER_TURN_HEARTBEAT_MARGIN_S,
+                   OWNER_TURN_PROOF_MIN_S)
     try:
-        v = float(meta.get("owner_turn_proof_s", OWNER_TURN_PROOF_S))
+        v = float(meta.get("owner_turn_proof_s"))
     except (TypeError, ValueError):
-        v = OWNER_TURN_PROOF_S
+        return max(2.0 * _heartbeat_cadence_s() + OWNER_TURN_HEARTBEAT_MARGIN_S,
+                   OWNER_TURN_PROOF_MIN_S)
     return max(0.0, v)
 
 
@@ -8726,6 +9224,39 @@ def _owner_turn_cancel_s(meta):
     return max(0.0, v)
 
 
+# est-sy342.119 item 1 / est-sy342.120 item 3 (carries of #931 FU-3 and
+# #934 F1): ONE classifier for every retry ladder that reads state.db.
+# The DECIDER is the message, not the subclass (the est-sy342.113
+# `_store_unopenable` law: sqlite raises the permanent shapes as
+# OperationalError AND as the DatabaseError base, so type-filtering loses
+# them). ONLY real lock contention is retryable — "database is locked" /
+# "database is busy" (the ladder below keeps its full shape under that
+# contention). The hot-journal shape is NOT one of the lock shapes: a ro
+# reader over a crashed writer's HOT rollback journal (journal header magic
+# present — the writer synced it) raises `attempt to write a readonly
+# database` (SQLITE_READONLY_ROLLBACK, errorcode 776): rollback recovery
+# needs to write and a ro connection cannot, so the raise is deterministic
+# and final at the first read (pre-#944 paid the full 12; S12/S12c pin the
+# message and the shape). It is the documented SQLite case — the rescode
+# exists precisely for a hot journal that needs rollback while the
+# database reads read-only — so no per-build verification is owed; a
+# journal whose header was
+# never synced is NOT hot — invisible to every reader, it reads normally);
+# every other error — no such table, no such column, unable to open
+# database file (absent-permission or missing), file is not a database —
+# cannot heal by asking again, and asking twelve times turned one honest
+# `unreadable` into a per-spawn tax.
+_SQLITE_LOCK_SHAPES = ("database is locked", "database is busy")
+
+
+def _sqlite_error_is_final(exc):
+    """True when this sqlite read error is DETERMINISTIC: retrying the same
+    read cannot change the answer, so every state.db ladder must stop at the
+    first raise and degrade exactly as ladder exhaustion did."""
+    msg = str(exc).lower()
+    return not any(shape in msg for shape in _SQLITE_LOCK_SHAPES)
+
+
 def _lane_turn_rows(skey, home=None):
     """The dead attempt's OPEN sessions rows — the canonical turns still
     running in the owner process — read from the seat's authority. Returns
@@ -8735,19 +9266,32 @@ def _lane_turn_rows(skey, home=None):
     `--continue <title>`, so the title equals skey itself (one row per spawn)
     or carries the nested `<skey>#a<N>` attempt suffix (the attempt ladder
     under one skey) — the exact fold range child_metrics uses, and a NESTED
-    suffix match, never a prefix assumption across nodes."""
+    suffix match, never a prefix assumption across nodes. est-sy342.102 H2: a
+    skey ENDING IN ':' is the node-level FAMILY form (a prefix from
+    wfcommon.skey_node_prefixes, with the index segment for a fan-out item) —
+    the range then spans the whole family on the exact ':'+1==';' bound law
+    _end_run_turns uses (F6): every spawn key under that prefix and nothing
+    else, both for re-drive fronts and for any fold that wants the family."""
     import sqlite3
     if not (isinstance(skey, str) and skey):
         return [], "ok"
+    hi = skey[:-1] + ";" if skey.endswith(":") else skey + "#b"
     home = Path(home) if home else hermes_home()
     db = Path(home) / "state.db"
     if not db.exists():
         return None, "absent"
     rows = None
     for _try in range(12):
-        # A ro reader on a writer's hot journal raises INSTANTLY (the 0.5 s
-        # busy timeout does not cover it — the same law _session_has_messages
-        # degrades on). A momentary lock is NOT the absence of the authority:
+        # Only the LOCKED shapes are retryable below (the 0.5 s busy timeout
+        # is contention's bound, not a licence to ladder on anything): a
+        # deterministic raise — including a ro reader's failed hot-journal
+        # recovery, `attempt to write a readonly database`
+        # (SQLITE_READONLY_ROLLBACK; pre-#944 paid 12 sleeps on it; S12
+        # pins the message, S12c the real fixture — a documented
+        # SQLite case: a hot journal forces recovery, which a ro
+        # connection cannot write; a journal whose header was never synced
+        # is not hot and reads normally) — stops at the first read. A
+        # momentary lock is NOT the absence of the authority:
         # retry briefly, and only then report the honest `unreadable`. A
         # BILLING turn re-creates that hot journal every write (estate gateways
         # commit session rows every few seconds; the fake holder every 20 ms),
@@ -8758,14 +9302,38 @@ def _lane_turn_rows(skey, home=None):
         try:
             c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
             try:
-                rows = c.execute(
-                    "select id, title, api_call_count from sessions "
-                    "where ended_at is null and title >= ? and title < ?",
-                    (skey, skey + "#b")).fetchall()
+                # F1 (est-sy342.102): tool_call_count rides the row read — a
+                # turn parked in one long tool call shows no api delta and
+                # must not read quiet. A seat whose state.db predates the
+                # column keeps the api-only observation (None = never seen).
+                try:
+                    rows = c.execute(
+                        "select id, title, api_call_count, tool_call_count,"
+                        " last_activity_at from sessions "
+                        "where ended_at is null and title >= ? and title < ?",
+                        (skey, hi)).fetchall()
+                except sqlite3.OperationalError as e:
+                    if "no such column" not in str(e).lower():
+                        raise
+                    rows = [tuple(x) + (None, None) for x in c.execute(
+                        "select id, title, api_call_count from sessions "
+                        "where ended_at is null and title >= ? and title < ?",
+                        (skey, hi)).fetchall()]
             finally:
                 c.close()
             break
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as e:
+            if _sqlite_error_is_final(e):
+                # est-sy342.119 item 1 / est-sy342.120 item 3 (carry of #931
+                # FU-3, #934 F1): a deterministic error — no such table/column,
+                # unreadable or absent file, not-a-database — cannot heal
+                # inside the ladder, and paying 12 x 50 ms per read only made
+                # the SAME `unreadable` verdict cost 0.6 s per look (24 sleeps
+                # per refused re-drive prefix: this read, then the gate's own
+                # re-read). Final errors degrade now; real lock contention
+                # (locked/busy) keeps the ladder verbatim — a momentary lock
+                # is NOT the absence of the authority.
+                return None, "unreadable"
             time.sleep(0.05)
         except Exception:
             return None, "unreadable"       # ro open still raises on a corrupt DB
@@ -8773,29 +9341,77 @@ def _lane_turn_rows(skey, home=None):
         return None, "unreadable"
     out = [{"session_id": str(r[0]), "title": str(r[1]),
             "api_calls": (r[2] if isinstance(r[2], int) and not isinstance(r[2], bool)
-                          else None)}
+                          else None),
+            "tool_calls": (r[3] if isinstance(r[3], int) and not isinstance(r[3], bool)
+                           else None),
+            "last_activity_at": (float(r[4]) if isinstance(r[4], (int, float))
+                                 and not isinstance(r[4], bool) else None)}
            for r in rows if isinstance(r[0], str) and r[0]]
     return out, "ok"
+
+
+def _turn_last_activity_age(rows):
+    """F4 (est-sy342.102): seconds since the freshest write to any open row —
+    the fossil test that makes the absent-gateway skip sound. None (a row the
+    seat never stamped) reads FRESH: the window is paid, never skipped."""
+    vals = [x.get("last_activity_at") for x in rows]
+    if not vals or any(v is None for v in vals):
+        return None
+    return max(0.0, time.time() - max(vals))
 
 
 def _turn_dial(meta, rows, home):
     """Dial the merged cancel (#874) for the lane's open rows. Never raises:
     cancel_attempts is a contract-quiet reporter; a missing seam is a verdict
-    of None, not a swallowed error."""
+    of None, not a swallowed error. est-sy342.102 F4: wake_native's
+    `endpoint: False` is the discover() shape that PROVES no owner process
+    answers — the gate's absence short-circuit reads it off the reports it
+    returns directly. est-sy342.120 item 3: the old stamp of that proof onto
+    `meta["_wake_native_endpoint"]` was a DEAD WRITE — one write, zero reads
+    repo-wide (receipt grep), and every consumer of the proof holds the
+    reports dict itself. Removed; subtract, not annotate."""
     wn = _native_wake()
     cancel = getattr(wn, "cancel_attempts", None) if wn is not None else None
     if cancel is None or not rows:
         return None
     try:
-        return cancel([{"session_id": x["session_id"], "title": x["title"]}
-                       for x in rows], Path(home),
-                      budget_s=_owner_turn_cancel_s(meta)) or {}
+        res = cancel([{"session_id": x["session_id"], "title": x["title"]}
+                      for x in rows], Path(home),
+                     budget_s=_owner_turn_cancel_s(meta)) or {}
     except Exception:
         return None
+    return res
+
+
+def _stamp_kill_mirror(meta, reports, why):
+    """est-sy342.102 F7 (carry of hold 7542353791): a dial that SETTLED a row
+    is the WHY of the kill site's later re-drive pass — without the mirror the
+    gate finds the row already ended, passes with proof None, and node.retry /
+    the attempts_log entry carry no owner_turn at all (B probe
+    r2/logs/b2_nr_new_b1.json). Mirror each settled verdict by skey so the
+    gate can hand the proof to every carrier that says the re-drive was safe."""
+    if not isinstance(reports, dict):
+        return
+    for rep in reports.get("sessions") or []:
+        t = rep.get("title")
+        if rep.get("outcome") in _TURN_SETTLED and isinstance(t, str):
+            meta.setdefault("_owner_turn_kill", {})[t.rsplit("#a", 1)[0]] = {
+                "proof": "ended_at_kill", "why": why, "waited_s": 0.0,
+                "dialed": [t],
+                "sessions": [{"title": t, "outcome": rep.get("outcome")}]}
 
 
 def _turn_api_total(rows):
     vals = [x.get("api_calls") for x in rows]
+    if not vals or any(v is None for v in vals):
+        return None
+    return sum(vals)
+
+
+def _turn_tool_total(rows):
+    # F1 (est-sy342.102): the second witness of a live turn — a row parked in
+    # one long tool call moves this counter while api_call_count sits frozen.
+    vals = [x.get("tool_calls") for x in rows]
     if not vals or any(v is None for v in vals):
         return None
     return sum(vals)
@@ -8821,7 +9437,12 @@ def _owner_turn_gate(meta, r):
       {"pass": True, "proof": None|{...}}                 proceed (proof rides on)
       {"pass": False, "refused": code, "payload": {...}}  refuse typed
     Honest absence passes exactly as today: a gate that invented refusals where
-    no authority exists would strand every un-routed node (the #102 law)."""
+    no authority exists would strand every un-routed node (the #102 law).
+    est-sy342.102: F7 — a kill site in THIS runner that already dialled this
+    skey leaves its verdict as the proof of the otherwise-evidence-free pass
+    ("ended_at_kill"); F4 — a dial that PROVES the gateway absent (wake_native's
+    endpoint: False, the discover() found-no-endpoint shape) passes without
+    paying owner_turn_proof_s (no owner process, no live turn, fossil row)."""
     skey = r.get("skey")
     if not (isinstance(skey, str) and skey):
         return {"pass": True, "proof": None}
@@ -8833,18 +9454,62 @@ def _owner_turn_gate(meta, r):
         return {"pass": False, "refused": "evidence_unreadable",
                 "payload": {"refused": "evidence_unreadable"}}
     if not rows:
+        # F7: the row the kill site found OPEN has since ended. Without the
+        # mirror the pass is evidence-free (proof None) and node.retry / the
+        # attempts_log entry carry no owner_turn at all (hold 7542353791 B
+        # probe r2/logs/b2_nr_new_b1.json).
+        kill = (meta.get("_owner_turn_kill") or {}).get(skey)
+        if isinstance(kill, dict):
+            return {"pass": True, "proof": dict(kill)}
         return {"pass": True, "proof": None}          # no open turn: nothing to fence
     reports = _turn_dial(meta, rows, home)
     proof = _turn_settled_proof(reports)
     if proof:
         return {"pass": True, "proof": proof}
+    if isinstance(reports, dict) and reports.get("endpoint") is False:
+        # F4 (est-sy342.102): the dial PROVED no owner process answers
+        # (wake_native's discover() found nothing — the endpoint: False
+        # shape). But an absent endpoint alone is not a dead turn: est-
+        # sy342.5's own leg E bills its row with no discoverable gateway at
+        # all. The sound skip is absence PLUS staleness — a row last written
+        # further back than the window we would pay could not have been
+        # billing (nobody answers, nothing writes): a fossil, no second-
+        # writer race possible, and the default 60 s bound proves nothing
+        # (hold 7542353791 F4: the no-skip wait drove 150 s / 78 s walls).
+        age = _turn_last_activity_age(rows)
+        if age is not None and age >= _owner_turn_proof_s(meta):
+            # est-sy342.154 FU-D: `gateway_absent` names THIS proof alone —
+            # absent endpoint AND a stale row. The lane-kill record's weaker
+            # absence-only stamp is named `endpoint_absent`, so a reader
+            # grepping either key finds exactly one meaning.
+            return {"pass": True, "proof": {
+                "proof": "gateway_absent", "waited_s": 0.0,
+                "row_age_s": round(age, 1),
+                "dialed": [x["title"] for x in rows],
+                "sessions": [{"title": s.get("title"), "outcome": s.get("outcome"),
+                              "reason": s.get("reason")}
+                             for s in (reports.get("sessions") or [])]}}
     # The dial could not attest an end — observe the no-delta window.
-    before = {x["title"]: x["api_calls"] for x in rows}
+    # F1 (est-sy342.102): a turn parked INSIDE one long tool call shows no
+    # api delta and read quiet while demonstrably running (hold 7542353791
+    # F1) — the tool counter rides the observation; a moved tool counter is
+    # LIVE, not quiet. H1 (hold 7560026941): on the installed core NEITHER
+    # counter moves during a tool call — both ride message inserts — so the
+    # last_activity_at heartbeat is the THIRD witness; a turn parked in one
+    # long tool call beats it (cadence-gated, contract >= 30 s), and a moved
+    # heartbeat is LIVE too. The window is sized to exceed twice the cadence.
+    before = {x["title"]: (x["api_calls"], x.get("tool_calls"),
+                           x.get("last_activity_at")) for x in rows}
     at = _turn_api_total(rows)
+    tools_at = _turn_tool_total(rows)
+    hb_at = max((v for v in (x.get("last_activity_at") for x in rows)
+                 if isinstance(v, (int, float))), default=None)
     t0 = time.monotonic()
     deadline = t0 + _owner_turn_proof_s(meta)
+    stopped = False
     while time.monotonic() < deadline:
         if meta["_stop"].is_set():
+            stopped = True
             break
         time.sleep(0.05)
     waited = round(time.monotonic() - t0, 3)
@@ -8854,9 +9519,18 @@ def _owner_turn_gate(meta, r):
                 "payload": {"refused": "evidence_unreadable", "waited_s": waited,
                             "cancel": reports}}
     after = _turn_api_total(rows2)
+    tools_after = _turn_tool_total(rows2)
+    hb_after = max((v for v in (x.get("last_activity_at") for x in rows2)
+                    if isinstance(v, (int, float))), default=None)
     open_now = {x["title"] for x in rows2}
     still_open = [x for x in rows if x["title"] in open_now]
     observed = {"api_calls_at_dial": at, "api_calls_after": after}
+    if tools_at is not None or tools_after is not None:
+        observed["tool_calls_at_dial"] = tools_at
+        observed["tool_calls_after"] = tools_after
+    if hb_at is not None or hb_after is not None:
+        observed["heartbeat_at_dial"] = hb_at
+        observed["heartbeat_after"] = hb_after
     if not still_open:                               # ended during the window
         return {"pass": True, "proof": {"proof": "ended_readback",
                                         "waited_s": waited,
@@ -8864,14 +9538,30 @@ def _owner_turn_gate(meta, r):
                                         "sessions": [{"title": x["title"],
                                                       "outcome": "ended"} for x in rows],
                                         "observed": observed}}
-    grew = any(isinstance(before.get(x["title"]), int)
-               and isinstance(x["api_calls"], int)
-               and x["api_calls"] > before[x["title"]] for x in rows2)
+    grew = any(isinstance(b[0], int) and isinstance(x["api_calls"], int)
+               and x["api_calls"] > b[0]
+               or isinstance(b[1], int) and isinstance(x.get("tool_calls"), int)
+               and x["tool_calls"] > b[1]
+               or isinstance(b[2], (int, float)) and not isinstance(b[2], bool)
+               and isinstance(x.get("last_activity_at"), (int, float))
+               and not isinstance(x.get("last_activity_at"), bool)
+               and x["last_activity_at"] > b[2]
+               for x in rows2
+               for b in [before.get(x["title"], (None, None, None))])
     if grew:
         return {"pass": False, "refused": "owner_turn_live",
                 "payload": {"refused": "owner_turn_live", "observed": observed,
                             "waited_s": waited, "cancel": reports,
                             "live_sessions": [x["title"] for x in still_open]}}
+    if stopped:
+        # F5 (est-sy342.102): the stop-break truncated the window — the pass
+        # is true for the stop path (everything dies anyway) but the label
+        # must not claim an observation that never completed (hold
+        # 7542353791 F5: stop-break fell through to quiet_window).
+        return {"pass": True, "proof": {"proof": "stopped_before_bound",
+                                        "waited_s": waited,
+                                        "dialed": [x["title"] for x in rows],
+                                        "observed": observed, "cancel": reports}}
     return {"pass": True, "proof": {"proof": "quiet_window", "waited_s": waited,
                                     "dialed": [x["title"] for x in rows],
                                     "observed": observed, "cancel": reports,
@@ -8887,9 +9577,17 @@ def _owner_turn_refusal_text(ot, eclass):
                 "a blind re-drive would put a second writer into the lane "
                 "(owner_turn evidence_unreadable)")
     ob = p.get("observed") or {}
+    tools = ("; tool_call_count {} -> {}".format(ob.get("tool_calls_at_dial"),
+                                                 ob.get("tool_calls_after"))
+             if "tool_calls_at_dial" in ob else "")   # F1 (est-sy342.102)
+    hb = ("; heartbeat {} -> {}".format(
+              round(float(ob["heartbeat_at_dial"]), 1),
+              round(float(ob["heartbeat_after"]), 1))
+          if isinstance(ob.get("heartbeat_at_dial"), (int, float))
+          and isinstance(ob.get("heartbeat_after"), (int, float)) else "")
     return (f"{eclass or 'failed'} re-drive refused: the dead attempt's OWNER-SIDE turn is "
             f"still live in the owner process (api_call_count {ob.get('api_calls_at_dial')}"
-            f" -> {ob.get('api_calls_after')} across the {p.get('waited_s')} s proof "
+            f" -> {ob.get('api_calls_after')}{tools}{hb} across the {p.get('waited_s')} s proof "
             "window; the cancel dial's verdict rides the owner_turn payload). A blind "
             "re-drive would put a second writer into the same lane: the turn must end, "
             "or its row go quiet for owner_turn_proof_s, before attempt 2 enters.")
@@ -8932,6 +9630,8 @@ def _end_lane_turns(meta, node=None, index=None, why="kill"):
     if state != "ok" or not rows:
         return None
     reports = _turn_dial(meta, rows, home)
+    _stamp_kill_mirror(meta, reports, why)   # F7: the kill-site verdict is the
+                                             # gate's later proof for these skeys
     titles = [x["title"] for x in rows]
     log(run, ("item." if index is not None else "node.") + "turn_cancel",
         why=why, node=nid, index=index, dialed=titles, cancel=reports)
@@ -8942,8 +9642,11 @@ def _end_run_turns(meta, why="term"):
     """The runner-leaving half (est-sy342.5): every OPEN sessions row titled
     under this run's lanes gets the cancel before the runner goes — a turn
     that outlives `wf.py run` has nobody left to ever end it. The run segment
-    of the title is the join (the same LIKE scan _budget_refusal uses).
-    Best-effort on the term path: never raises."""
+    of the title is the join, as a prefix RANGE: the old `title LIKE
+    'wf:<run>:%'` form let LIKE's `_` match any byte (a sibling run
+    `wf:aaXbb:...` dialled by run `aa_bb`) and ignored case; the >= / <
+    bounds (the exact shape _lane_turn_rows uses; ':' + 1 == ';') admit this
+    prefix and nothing else. Best-effort on the term path: never raises."""
     run = meta.get("_run")
     if run is None:
         return
@@ -8951,17 +9654,25 @@ def _end_run_turns(meta, why="term"):
     if not db.exists():
         return
     import sqlite3
+    lo = f"wf:{Path(run).name}:"
     rows = None
     for _try in range(12):      # same hot-journal law as _lane_turn_rows
         try:
             c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
             try:
                 rows = c.execute("select id, title from sessions where ended_at is null "
-                                 "and title like ?", (f"wf:{Path(run).name}:%",)).fetchall()
+                                 "and title >= ? and title < ?",
+                                 (lo, lo[:-1] + ";")).fetchall()
             finally:
                 c.close()
             break
-        except Exception:
+        except Exception as e:
+            # est-sy342.119 item 1 / est-sy342.120 item 3: same ONE classifier
+            # as `_lane_turn_rows` — a deterministic read error breaks to the
+            # same silent-degradation exit that exhaustion took; only lock
+            # contention keeps the ladder.
+            if _sqlite_error_is_final(e):
+                break
             time.sleep(0.05)
     if rows is None:
         return
@@ -8970,8 +9681,220 @@ def _end_run_turns(meta, why="term"):
     if not rows:
         return
     reports = _turn_dial(meta, rows, db.parent)
+    _stamp_kill_mirror(meta, reports, why)   # F7: same mirror from the term path
     log(run, "runner.turn_cancel", why=why,
         dialed=[x["title"] for x in rows], cancel=reports)
+    # est-sy342.113 (cure b): the exit dial above REPORTS, it does not VERIFY,
+    # and it has no fallback channel — a row it fails to settle stays open
+    # with its gateway turn and its pending queue, and while the run is
+    # terminal nothing else ever touches it again: any boot can revive it and
+    # the stale notices replay as ownerless writers (the 2026-12-09 wave1
+    # zombies). Push every row the dial did not PROVE settled once through the
+    # ONE settle path (canonical #874 cancel, control-socket fallback, row
+    # readback as the only settlement proof; a dial-proven row costs zero
+    # dials, and an already-terminal row short-circuits at zero dial cost).
+    # A `stale` outcome is NOT in the proven set: it is a claim about the
+    # fence, never an idle readback of this row (the #931 law), so a re-arming
+    # row still owes the settle pass. Fail-open by law: the pass records and
+    # never blocks the terminal transition.
+    #
+    # est-sy342.113 B2: the pass settles rows so that NO BOOT CAN REVIVE them —
+    # that is owed exactly when the run itself has gone terminal. On a SIGTERM
+    # or crash exit the run is `interrupted` and `workflow wait` revives it, so
+    # its children must keep their turns and their pending notices (bead hard
+    # limit 1; the review HOLD's P1b shape). The decider is the run's OWN
+    # derived state (wfcommon.run_state → the one RUN_TERMINAL law over
+    # runner_exit.json / events / node records — a blocked close reads
+    # `failed` there), NEVER this cleanup's `why`: every exit path funnels
+    # through one hook, and only the run knows which exit is terminal. An
+    # underivable state reads non-terminal: the settle is re-owed at the next
+    # terminal close, the same fail-toward-life reading leg (iii) gives an
+    # unsettled row — and the est-sy342.5 exit DIAL above still ran on every
+    # exit, untouched.
+    _terminal = False
+    try:
+        # est-sy342.124 FU-C: telemetry=False — the gate reads ONLY `status`,
+        # which run_state derives BEFORE its telemetry branch; the fold would
+        # read the clock ledger and compute per-node clocks that nothing on
+        # this path ever touches, on every exit with open rows (SIGTERM
+        # included), before the first child signal. The lock probe run_state
+        # needs for `live` rides either way; the gate's decision is identical
+        # under both flags (pinned by leg (x)).
+        # est-sy342.138 FU-4 (perf, est-sy342.125 item 5): the lock PROBE is
+        # the one part of that ride this process can answer without asking.
+        # `_LOCK_FD` is the flock this runner took at admission, and
+        # `_release_terminal_lock` closes it and clears the global on every
+        # release, so while it is open THIS process holds the flock. The reach
+        # of that answer, stated exactly (FU-B, est-sy342.149): only exits that
+        # STILL hold the lock when atexit run. A `held at`, `blocked by`,
+        # `aborted by` or `graph stuck` close releases it at the
+        # terminal-handoff fence in the run loop (`_release_terminal_lock` at
+        # the fence that prints that line) BEFORE atexit, so those exits still
+        # pay the real probe unless the on_exit re-admission retook the lock —
+        # #965's PR body said "every terminal exit" and overstated this.
+        # The claim
+        # is INODE-pinned with the same dev/ino comparison `acquire_lock` uses
+        # against a heal-replaced path (#44's stranded-corpse law): a holder of
+        # a stranded corpse says nothing about the lock at this run's path, so
+        # it falls through to the real probe. When it does apply, a probe child
+        # can only ever read EWOULDBLOCK on that inode — the busy-family word
+        # `_classify_lock_word` itself returns for a denied probe (`ledger_pids`
+        # decorates only the published detail, which this gate discards with the
+        # rest of the read) — so the state goes in and the exit path spawns no
+        # probe child (measured on this seat: one probe is ~49 ms of interpreter
+        # start, and it sat on every terminal exit that owed a settle). The
+        # precompute never claims `free` without looking: `live` feeds the
+        # `crashed:` -> failed flip (wfcommon.run_state), so an unheld, released
+        # or renamed lock still gets the real probe.
+        _ls = None
+        if _LOCK_FD is not None:
+            try:
+                _path_ino, _ours = (os.stat(str(Path(run) / "runner.lock")),
+                                    os.fstat(_LOCK_FD))
+                if ((_path_ino.st_dev, _path_ino.st_ino)
+                        == (_ours.st_dev, _ours.st_ino)):
+                    _ls = ("busy", {"probe": "self-held"})
+            except OSError:
+                _ls = None
+        _terminal = wfcommon.run_is_terminal(
+            (wfcommon.run_state(Path(run), telemetry=False,
+                                lock_state=_ls) or {}).get("status"))
+    except Exception:
+        _terminal = False
+    if _terminal:
+        try:
+            proven = {rep.get("title")
+                      for rep in ((reports or {}).get("sessions") or [])
+                      if isinstance(rep, dict)
+                      and rep.get("outcome") in _TURN_SETTLED}
+            _settle_session_titles(
+                run, [db.parent],
+                [x["title"] for x in rows
+                 if x.get("title") and x["title"] not in proven],
+                why=f"terminal:{why}")
+        except Exception:
+            pass
+
+
+def _settle_session_titles(run, homes, titles, why):
+    """est-sy342.113: the ONE settle pass both cures share. Every title goes
+    through `_gateway_turn_settle`: the canonical #874 cancel first, the
+    control-socket fallback second, and the row readback as the only
+    settlement proof; a row already terminal costs zero dials (`already_
+    terminal`), and a title this home's store never knew or could not know
+    (`no_row`, `store_absent`, `store_unopenable:*` — the definite-absence
+    family, est-sy342.124 FU-B) is retried
+    against the next candidate home at most once per remaining home. A
+    SETTLED row has no running turn and no live queue row: wake_native reports
+    `settled` only on an affirmative idle readback whose post-action queue
+    holds no row outside terminal/cancelled (wake_native.py:492-509), so the
+    boot finds nothing to revive and nothing to replay. Never raises: each
+    failure mode is a bounded phase on the row, and the rows ride ONE
+    session.settle event — a settle that cannot prove itself is a recorded
+    fact, never a blocked terminal transition or spawn. The row records EVERY
+    home's phase (`phases`, in home order; `phase` is the final one) —
+    est-sy342.125 review 6: after a fall-through the FIRST home's absence fact
+    is on the record, not only the last answer — and the whole pass shares ONE
+    readback WINDOW (`wait_deadline` handed to each settle leg):
+    est-sy342.125 FU1, a runner exit with many unconfirmed rows costs ONE
+    bounded wait for the pass, not `_GATEWAY_SETTLE_WAIT_S` per row.
+    est-sy342.138 FU-2: that window ANCHORS AT THE FIRST DIAL — the shared
+    anchor rides as a one-slot list the settle fills when it computes its own
+    cap, so a row's bounded PRE-dial work (the store-read ladder, the #874
+    cancel budget) costs the pass its own time and not the first row's window
+    (the #951 hold's probe: a 1.2 s canonical cancel left the first row 0.8 s
+    of a 2.0 s window).
+    Returns the rows."""
+    out = []
+    pass_anchor = [None]
+    for t in titles:
+        rec = {"settled": False, "phase": "no_home"}
+        phases = []
+        for i, home in enumerate(homes):
+            try:
+                rec = _gateway_turn_settle(t, home,
+                                           wait_deadline=pass_anchor) or rec
+            except Exception as exc:    # belt: the settle path is
+                rec = {"settled": False,        # never-raises by contract and
+                       "phase": f"settle_fault:{type(exc).__name__}"}  # stays that way
+            phases.append(str(rec.get("phase")))
+            # est-sy342.124 FU-B: DEFINITE absence proves nothing about the
+            # next home's store — the prior attempt may have spawned under
+            # it — so the whole absence family (`no_row`, `store_absent`,
+            # `store_unopenable:*`, all answers that say "this store cannot
+            # hold the row at all") falls through. A phase that IS an answer
+            # (`read_failed:*` — a lock; `ambiguous_rows` — the store spoke
+            # and custody law stops) keeps the walk stopped, as on main.
+            _ph = str(rec.get("phase"))
+            if not (_ph in ("no_row", "store_absent")
+                    or _ph.startswith("store_unopenable")) \
+                    or i + 1 >= len(homes):
+                break
+        out.append({"title": t, "settled": bool(rec.get("settled")),
+                    "phase": str(rec.get("phase")), "phases": phases})
+    if run is not None and out:
+        try:
+            log(run, "session.settle", why=why, rows=out)
+        except Exception:
+            pass
+    return out
+
+
+def _settle_superseded_spawns(run, node, index, skey, attempt, route):
+    """est-sy342.113 (cure a): at EVERY attempt spawn, settle the prior
+    attempts of THIS (node,index) before the new writer enters the lane. The
+    evidence is the run's own spawn-ledger: a `child` row vouches for the
+    launched title `{skey}#a{attempt}` it recorded (the est-orcj9.596 exact-
+    title law; a row without the attempt field proves nothing, and a missing
+    or unreadable ledger proves nothing), so a first spawn never opens the
+    session store. Concurrent siblings (any other node or item index) are
+    never named, and the CURRENT title is excluded by the same expression the
+    argv builder used (the ledger's child row for it lands after Popen, but
+    the equality is the belt): a live run's current attempt survives this
+    pass, because the operator's post-restart `workflow wait` revive depends
+    on that session keeping its pending notice (bead hard limit 1). The DB is
+    the attempt's OWN resolved profile home with the runner's home as the
+    second base — a prior attempt may have spawned under the other one
+    (the whole definite-absence family retries once per remaining home,
+    bounded — the est-sy342.124 FU-B law in `_settle_session_titles`; the
+    prose here predated it and named `no_row` alone). Fail-open by law:
+    this pass records, never blocks the spawn, and runs OUTSIDE
+    `_procs_lock` so a slow settle never holds the stop watcher out of the
+    lock."""
+    try:
+        ledger = (Path(run) / "spawn-ledger.jsonl").read_text(encoding="utf-8")
+    except Exception:
+        return []
+    cur = f"{skey}#a{attempt}"
+    titles, seen = [], set()
+    for line in ledger.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (not isinstance(row, dict) or row.get("role") != "child"
+                or row.get("node") != node.get("id")
+                or row.get("index") != index):
+            continue
+        r_skey, r_attempt = row.get("skey"), row.get("attempt")
+        if not isinstance(r_skey, str) or not r_skey or r_attempt is None:
+            continue
+        t = f"{r_skey}#a{r_attempt}"
+        if t == cur or t in seen:
+            continue
+        seen.add(t)
+        titles.append(t)
+    if not titles:
+        return []
+    homes, seen_h = [], set()
+    for h in ((route or {}).get("profile_home"), str(hermes_home())):
+        if h and str(h) not in seen_h:
+            seen_h.add(str(h))
+            homes.append(Path(str(h)))
+    return _settle_session_titles(
+        run, homes, titles,
+        why="superseded node={} index={} attempt={}".format(
+            node.get("id"), index, attempt))
 
 
 def _kill_registered_children(meta, reason):
@@ -9308,6 +10231,25 @@ def _tree_verdict_error(node_id, spawn_no, pid, live, out):
             f"prose. Re-run the work in the foreground and return the fenced json verdict; "
             f"the prior tree was killed and proven dead first (#61). Last words: {tail}")
 
+def _proc_cmdline(pid):
+    """est-sy342.19: argv of a pid from /proc/<pid>/cmdline, capped like the
+    hw-32b killer_cmd field; '<exited>' when unreadable or empty (a reaped or
+    reaping pid's cmdline reads empty). The tree_kill attribution channel: the
+    20261206 door-canary incident carried seven bare numbers and could not say
+    whether they were the CLI's own exit helpers or leaked work."""
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except Exception:                                   # never fatal: a
+        return "<exited>"                               # diagnostic channel,
+                                                        # not a verdict path —
+                                                        # real /proc raises
+                                                        # OSError, test fakes
+                                                        # KeyError
+    parts = [p for p in raw.split(b"\0") if p]
+    if not parts:
+        return "<exited>"
+    return " ".join(p.decode("utf-8", "replace") for p in parts)[:200]
+
 def _left_live_record(pid, stuck, note, r=None):
     """The typed fail-closed record: the tree could not be PROVEN dead, so the
     node fails instead of committing (or re-spawning into) a contaminated tree.
@@ -9374,17 +10316,36 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     tracked |= known
     if not any(_proc_alive(p) for p in known):
         return None                              # dead-or-empty: verdict untouched
+    # est-sy342.19: name the ghosts BEFORE quiesce — /proc/<pid>/cmdline reads
+    # empty once a pid is reaping. The field incident's seven pids stayed
+    # unattributable because the event carried numbers only.
+    argv = {p: _proc_cmdline(p) for p in sorted(known)}
     proof, stuck = _tree_quiesce(known | {pid}, pid,
                                  _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
+    if proof == "settled":
+        # est-sy342.19: the tree drained on its own inside the hold window — no
+        # signal was ever sent. Same no-judgment contract as the mid-check '':
+        # the exit-0 verdict stands (a tool-free answer is not demoted by its
+        # CLI's own exit helpers), but the drain gets its diagnostic event.
+        log(run, ("item." if index is not None else "node.") + "tree_kill",
+            **{"node": node["id"], "spawn": spawn_no, "pid": pid,
+               "index": index, "pids": sorted(known), "proof": proof, "argv": argv})
+        return None
     if proof == "":
         return None                              # drained naturally mid-check
     ev = {"node": node["id"], "spawn": spawn_no, "pid": pid,
-          "index": index, "pids": sorted(known), "proof": proof}
+          "index": index, "pids": sorted(known), "proof": proof, "argv": argv}
     if proof != "dead":
         log(run, ("item." if index is not None else "node.") + "tree_kill", **ev)
         # est-sy342.5: the process kill is only half — dial this attempt's
         # owner-side turn through the merged cancel, by its own skey.
-        _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+        # est-sy342.154 FU-C: the same bare guard the lane-kill and wall-kill
+        # sites carry — a dial that dies never changes the tree verdict
+        # (leg K10 forces the seam to raise at both sites).
+        try:
+            _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+        except Exception:
+            pass
         if proof == "unknown":
             return ("fail", _proc_unreadable_record(pid, node["id"], spawn_no))
         rec = _left_live_record(pid, stuck,
@@ -9395,7 +10356,11 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     log(run, ("item." if index is not None else "node.") + "tree_kill", **ev)
     # est-sy342.5: same on the proven-dead leg — a dead tree says nothing about
     # the turn, which the gateway runs outside this process tree entirely.
-    _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+    # est-sy342.154 FU-C: guarded like the stuck leg above (leg K10).
+    try:
+        _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+    except Exception:
+        pass
     extras = {"tree_descendants": sorted(known), "tree_proof": "dead"}
     if has_answer:
         # the harvest law: the answer rode stdout while the real work outlived
@@ -10598,12 +11563,18 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
     spawn); known pids are killed INDIVIDUALLY because setsid detach escapees
     sit OUTSIDE the group (the 06f57ea9 shape). Returns (proof, still_live):
     ('', []) when there was nothing to account for — the dead-or-empty case the
-    healthy retry path must not touch; ('dead', []) once PROVEN; ('stuck', pids)
+    healthy retry path must not touch; ('settled', []) when every pid exited on
+    its own inside the hold window and NO signal was ever sent — the same
+    natural-drain contract as '', distinct only so the exit-0 gate can still
+    log the diagnostic (est-sy342.19: a tool-free answer's CLI exit helpers
+    drain there; judging that 'dead' demoted a correct answer to partial);
+    ('dead', []) once PROVEN over a signaled tree; ('stuck', pids)
     when the proof budget ran out (fail closed upstream, never blind-respawn);
     ('unknown', known_pids) when the table became unreadable (#61b B2). Known
     PIDs are attribution evidence, not proof they are still live: unreadability
     can never produce 'dead' or a readable still-live verdict."""
     known = set(known)
+    sent = False                      # est-sy342.19: any signal sent toward the tree?
     def _live():
         s = {p for p in known if _proc_alive(p)}
         members = _proc_pids_by_pgid(pgid)
@@ -10630,6 +11601,7 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
     if live:
         # SIGTERM first (B3 quarantine law): a polite exit gets a chance to
         # flush; the SIGKILL below is the fallback, not the opener. ESRCH fine.
+        sent = True
         for p in live:
             try: os.kill(p, signal.SIGTERM)
             except OSError: pass
@@ -10656,12 +11628,16 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
         if live is None:
             return "unknown", sorted(known)           # unreadable: never claim dead
         if not live:
-            return "dead", []
+            # est-sy342.19: drained without any signal from us — the hold window
+            # settled the tree (the CLI exit-helper shape). Same no-judgment
+            # contract as the entry dead-or-empty '', under a distinct label so
+            # the diagnostic still rides the event.
+            return ("settled" if not sent else "dead"), []
         if time.time() >= deadline:
             # #448: the stuck verdict rides a bounded reap settle — a pid caught
             # mid-reap (exited, wait() not yet landed) is reaped-class, not live.
             if not _reap_settle(live):
-                return "dead", []
+                return ("settled" if not sent else "dead"), []
             return "stuck", live
         time.sleep(0.1)
 
@@ -10730,8 +11706,8 @@ def _isolate_prior(meta, r, ev, ev_kw):
         return None
     proof, stuck = _tree_quiesce(known | set(live), pid,
                                  _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
-    if proof == "":
-        return None                              # drained naturally mid-check
+    if proof in ("", "settled"):
+        return None                    # drained naturally (mid-check or in-hold)
     kw = dict(ev_kw); kw["pids"] = live; kw["proof"] = proof
     log(run, f"{ev}.tree_kill", **kw)
     _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
@@ -10788,11 +11764,26 @@ _GATEWAY_SETTLE_WAIT_S = 30.0
 #: are the settle poll itself — a failed tick is just a tick.
 _GATEWAY_SETTLE_READ_TRIES = 3
 
+# est-sy342.113 B1(3): the PERMANENT store shapes — an OperationalError naming
+# one of these (lower-cased substring) says this store CANNOT answer the read,
+# so retrying it is pure stall on the (a) hook's hot path (the fan-storm red,
+# run 48409320597). A LOCKED store is the opposite shape (transient
+# contention) and keeps the bounded `_GATEWAY_SETTLE_READ_TRIES` retry that
+# `bd_2026-11-25-cj2` added — never fast-path it.
+_STORE_UNOPENABLE_SHAPES = ("unable to open database file", "no such file",
+                            "no such table", "file is not a database")
 
-def _gateway_turn_settle(title, home):
+
+def _store_unopenable(exc):
+    msg = str(exc).lower()
+    return any(shape in msg for shape in _STORE_UNOPENABLE_SHAPES)
+
+
+def _gateway_turn_settle(title, home, wait_deadline=None):
     """est-orcj9.129 (b)+(c): mediate the gateway-side turn whose viewer died.
 
-    The core's DISCONNECTED marker (`gateway_client.py:52-55`) proves a turn
+    The core's DISCONNECTED marker (`gateway_client.py:65-69`, the verbatim pair
+    `_typed_disconnect` pins) proves a turn
     is IN FLIGHT AT THE GATEWAY while the CLI viewer's socket is gone. The
     #61 quarantine walks only the reaped viewer's PROCESS TREE, and core's
     ws-orphan reaper ends only its own admission row ("never as a close that
@@ -10815,15 +11806,29 @@ def _gateway_turn_settle(title, home):
       * only when that channel cannot be used at all — the adapter or its
         endpoint is undiscoverable, the reaped-viewer shape — falls back to
         the control socket itself (the seat's `HERMES_WF_GATEWAY_SOCK`
-        override, else core's own `home/gateway.sock`, else the row's banked
-        fixture seam `STUB_GW_SOCK`), dialling core's OWN control envelope
-        (`{"protocol":1,"verb":"session.interrupt",…}`). The ack is RECORD,
-        never proof: today's control socket has no session verbs at all and
-        answers `unknown verb`, so settlement is verified ONLY by the row
+        override, else core's own `home/gateway.sock`), dialling core's OWN
+        control envelope, whose key set is exactly
+        `{"protocol","verb","id","params"}`: the socket's private-verb gate
+        (gateway/control_socket.py) REFUSES any request carrying an extra key,
+        so a fixture-shaped key here would be refused the day core grows the
+        verb — the envelope is pinned by tests (est-sy342.111 F2). The ack is
+        RECORD, never proof: today's control socket has no session verbs at all
+        and answers `unknown verb`, so settlement is verified ONLY by the row
         readback below, and the ack rides the record honestly;
-      * WAITS `_GATEWAY_SETTLE_WAIT_S`, bounded, for the row to read terminal
-        (ended_at non-null, or the row gone = archived = terminal). A re-drive
-        of the node therefore never races an unsettled turn.
+      * WAITS `_GATEWAY_SETTLE_WAIT_S` (30 s) for the row to read terminal
+        (ended_at non-null, or the row gone = archived = terminal). A settle
+        PASS may hand one shared `wait_deadline` down: the leg then waits to
+        `min(own window, deadline)`, so many unconfirmed rows cost one
+        bounded wait, not one window each (est-sy342.125 FU1); an expired
+        deadline is a zero wait, and the row reads honestly
+        `cancel_dialled`/settled:false. A re-drive
+        of the node therefore never races an unsettled turn. The leg's whole
+        worst case on the node worker is bounded: the #874 cancel budget
+        (12 s, the door's own bound) + the dial's 2 s socket timeout +
+        `_GATEWAY_SETTLE_WAIT_S` + `_GATEWAY_SETTLE_READ_TRIES` × the sqlite
+        busy timeout ⇒ ≤ ~47 s, and it runs ONLY on a death that is already
+        terminal by class (no ladder, so no repeated bill) (est-sy342.111 F4);
+    
 
     Returns {session_id, settled, phase, …} and NEVER raises: every failure
     mode is a bounded phase/reason on the record, so a broken settle is a
@@ -10834,6 +11839,18 @@ def _gateway_turn_settle(title, home):
     out = {"session_id": None, "settled": False, "phase": "unresolved"}
     if not title:
         out["phase"] = "no_title"
+        return out
+    import sqlite3    # the except-clause below names this function's binding:
+    #                 a module-level import does not exist (rule 7 keeps it
+    #                 lazy), so WITHOUT this line the clause itself raises
+    #                 NameError out of a never-raises function (2f967163's
+    #                 defect, est-sy342.113 B1(3)).
+
+    # est-sy342.113 B1(2): a MISSING state.db is DEFINITE absence — the same
+    # honest-absence law `_lane_turn_rows` applies (`absent` before any
+    # retry). Retrying it is what stalled every spawn of the fan-storm red.
+    if not (home / "state.db").exists():
+        out["phase"] = "store_absent"
         return out
 
     def _title_rows():
@@ -10856,6 +11873,21 @@ def _gateway_turn_settle(title, home):
         try:
             found = _title_rows()
             break
+        except sqlite3.DatabaseError as exc:
+            # est-sy342.113 B1(3): the DECIDER is the message, not the
+            # subclass (sqlite raises "file is not a database" as the
+            # DatabaseError BASE, "database is locked"/"no such table" as
+            # OperationalError). ONLY the named permanent shapes fast-fail
+            # (the race face: the file vanished between the existence check
+            # and the open, a store with no `sessions` table, a file sqlite
+            # cannot read as a database). "database is locked" and every
+            # other read error keep main's bounded retry verbatim — a
+            # momentary lock is NOT the absence of the authority.
+            if _store_unopenable(exc):
+                out["phase"] = f"store_unopenable:{exc}"[:160]
+                return out
+            out["phase"] = f"read_failed:{type(exc).__name__}"
+            time.sleep(0.15)
         except Exception as exc:
             out["phase"] = f"read_failed:{type(exc).__name__}"
             time.sleep(0.15)
@@ -10897,10 +11929,12 @@ def _gateway_turn_settle(title, home):
                 out["cancel_reason"] = str(s["reason"])[:200]
         except Exception as exc:
             out["cancel_reason"] = f"{type(exc).__name__}"[:200]
-    sock = None                             # fallback: the control socket itself
+    sock = None                             # fallback: the control socket itself.
+    # Only the documented seat knob and core's own default path: a second,
+    # fixture-only env name here would let production obey a test harness
+    # (est-sy342.111 F2).
     for cand in (os.environ.get("HERMES_WF_GATEWAY_SOCK"),
-                 str(home / "gateway.sock"),
-                 os.environ.get("STUB_GW_SOCK")):
+                 str(home / "gateway.sock")):
         if cand and os.path.lexists(cand):
             sock = cand
             break
@@ -10911,8 +11945,10 @@ def _gateway_turn_settle(title, home):
         c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         c.settimeout(2.0)
         c.connect(sock)
+        # Core's own envelope, and NOTHING else in it: the socket's
+        # private-verb gate refuses a request whose keys are not exactly
+        # {protocol, verb, id, params} (est-sy342.111 F2).
         c.sendall(json.dumps({"protocol": 1, "verb": "session.interrupt",
-                              "cmd": "session.cancel",
                               "id": 1, "params": {"session_id": sid}})
                   .encode("utf-8") + b"\n")
         try:
@@ -10928,7 +11964,26 @@ def _gateway_turn_settle(title, home):
         out["phase"] = f"cancel_dial_failed:{type(exc).__name__}"
         return out
     out["phase"] = "cancel_dialled"
-    deadline = time.monotonic() + _GATEWAY_SETTLE_WAIT_S
+    _cap = time.monotonic() + _GATEWAY_SETTLE_WAIT_S
+    # est-sy342.125 FU1: the pass-level shared deadline caps the row's own
+    # window (never extends it): a row that arrives late into a settle pass
+    # gets the REMAINING budget, and an absurd caller-side deadline still
+    # cannot resurrect the unbounded wait the bound exists to prevent.
+    # est-sy342.138 FU-2: the shared anchor may also arrive as a ONE-SLOT LIST
+    # (`[None]`): the leg that first reaches this line fills it with its own
+    # cap and waits its FULL window, so the pre-dial work cannot eat the window
+    # the pass exists to give the first row; every later leg is capped by that
+    # anchor exactly like a plain deadline — the pass pays ONE window of
+    # waiting, measured from the first dial. Both faces take the same `min`
+    # against `_cap` (leg (xvii) reddens if that floor is dropped).
+    if isinstance(wait_deadline, list):
+        if wait_deadline and wait_deadline[0] is not None:
+            deadline = min(float(wait_deadline[0]), _cap)
+        else:
+            deadline = _cap
+            wait_deadline[:] = [_cap]
+    else:
+        deadline = _cap if wait_deadline is None else min(float(wait_deadline), _cap)
     while time.monotonic() < deadline:
         time.sleep(0.5)
         try:
@@ -10936,12 +11991,52 @@ def _gateway_turn_settle(title, home):
         except Exception:
             continue                        # a locked tick is a lost tick
         if sid not in rows or rows[sid] is not None:
-            out["phase"], out["settled"] = "settled_after_cancel", True
+            # `after_dial`, not `after_cancel`: the ack is record only, so what
+            # this leg proves is the READBACK (the row ended after we dialled),
+            # not that our dial is what ended it — a row that finished on its
+            # own under a refused ack reads the same way, and the phase must not
+            # claim more than the evidence (est-sy342.111 F4).
+            out["phase"], out["settled"] = "settled_after_dial", True
             return out
     return out                              # settled:false, phase
                                             # cancel_dialled (+ `ack`,
                                             # `cancel_reason`) — the record
                                             # carries what a re-drive must read
+
+
+def _stamp_disconnect_settlement(rec, skey, attempt, route):
+    """est-orcj9.129 (b)+(c), ONE call for EVERY face of a viewer_disconnect
+    death (est-sy342.111 N2): the marker says a turn is in flight at the gateway
+    while its viewer died. Resolve that exact session through the title join,
+    dial the session-level cancel (the canonical #874 channel, or the direct
+    control-socket dial for the reaped-viewer shape), and wait bounded for
+    terminal settlement BEFORE this death commits — the record's
+    gateway_settlement then carries the truth a re-drive must read, and
+    `do not resend the work` is honoured by the class itself: viewer_disconnect
+    sits outside every retry ladder.
+
+    The join key is the SPAWN title — the SAME expression the argv builder passes
+    to `--continue` (`<skey>#a<attempt>`), not the bare skey: attempt N+1's row
+    must not be settled under attempt N's name (the #596 titled-row law). The DB
+    is the attempt's OWN resolved profile home (same authority as the
+    `_attempt_api_calls` join beside it), never the runner's env. Used to run
+    only on the generic rc!=0 face, so a harvest-ADOPTED disconnect death (the
+    answer rode stdout or the workdir while the turn died) committed terminal
+    with no cancel and no settlement fact at all — the same duty, the same leg,
+    whichever return the death reaches (pinned in
+    tests/test_viewer_disconnect_orcj9129.py)."""
+    _spawn_title = (f"{skey}#a{attempt}" if skey else None)
+    rec["gateway_settlement"] = _gateway_turn_settle(
+        _spawn_title, (route or {}).get("profile_home"))
+    rec["error"] = (f"{rec['error']} | gateway session "
+                    f"{_spawn_title}: "
+                    f"{rec['gateway_settlement']['phase']}"
+                    + (", settlement verified"
+                       if rec["gateway_settlement"]["settled"]
+                       else " — settlement NOT verified; re-drive only "
+                            "after the named session reads terminal")
+                    + f" (est-orcj9.129)")
+
 
 def _final_quiesce(meta, r, ev, ev_kw):
     """#61 quarantine law at the COMMIT edge: after both retry ladders are
@@ -10986,14 +12081,17 @@ def _final_quiesce(meta, r, ev, ev_kw):
         _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
                         f"{ev}.unprovable", live, "unreadable")
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)
-    if proof == "":
+    if proof in ("", "settled"):
         # #448: the tree drained between this guard's liveness sample and the
         # quiesce's first pass — REAPED, not live (the same dead-or-empty
         # contract _account_tree and _isolate_prior already honor). The record
         # keeps its own verdict: a banked-complete node commits through the
         # existing harvest-on-death law instead of dead-lettering under a
         # manufactured left_live_descendants (the #427 nightly shape, where
-        # the guard itself quoted the live tree as []).
+        # the guard itself quoted the live tree as []). est-sy342.19: 'settled'
+        # — drained inside the hold window with no signal sent — is the same
+        # natural-drain contract at a wider window: nothing was killed, so
+        # #61b B4 has nothing to demote over.
         return r
     if proof != "dead":
         _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
@@ -11292,6 +12390,15 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         try: os.unlink(report_path)
         except OSError: pass
         bk = _bank_the_corpse(run, node, index, child.get("attempt"), out)   # #131
+        # est-sy342.102 F8 (carry of est-sy342.5 F8): the boot/revive reaper's
+        # wall kill is a kill site like run_child's — the adopted CLI dies at
+        # its re-armed wall while its OWNER-SIDE turn keeps billing. Dial the
+        # merged cancel here, by the spawn record's own skey; like the bank, a
+        # failed dial never changes the timeout verdict.
+        try:
+            _end_lane_turns(meta, node=node, index=index, why="adopt_wall_kill")
+        except Exception:
+            pass
         if bk:
             evd["banked"] = bk
         # E24 (bd_2026-11-13-42t): the adopted death names the same account —
@@ -11357,6 +12464,38 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # retained together with (or instead of) done, BEFORE the harvest-ONCE
         # memo freezes the verdict (a memoized done must already be honest).
         return _final_quiesce(meta, rec, "item", {"node": nid, "index": index})
+
+    def _stamp_adopt_settlement(rec):
+        # est-sy342.111 B1 (the #934 re-review): the adopted-death face is the
+        # THIRD face of the same duty (after the generic rc!=0 and the
+        # harvest-adopted partial) — the orphan's turn is in flight at the
+        # gateway whatever the spawner's fate, and rc-unobservable is grounds
+        # for humility, not for owing no settlement. The join rides the
+        # ADOPTED CHILD's own spawn title and its own profile home, never the
+        # runner's env — and that title is the LAUNCHED one, resolved by the ONE
+        # launched-title law (`wfcommon._launched_title`, est-sy342.60), NOT
+        # re-derived from `child["attempt"]`: that field is the CUMULATIVE
+        # per-(node,index) spawn counter, while the title carries run_child's
+        # attempt PARAMETER, which restarts at 0 whenever a re-drive mints a
+        # fresh skey (the two disagree on 233/2163 field records). Re-deriving
+        # joins a title the live process never carried: the row never resolves,
+        # the turn is never dialled, and the error sends the operator to watch a
+        # session that will never settle. The active_child identity carries the
+        # launched title verbatim in `skey`; a raw node record (the on_exit
+        # adoption) carries it in its own `spawn_cmd` argv — the helper reads
+        # both, and only the pre-argv legacy shape falls back to the rebuild.
+        # Split back into base + attempt for the shared join key, on the LAST
+        # `#a` (a node id may itself carry one — the wfcommon convention).
+        # est-sy342.126 FU-B: the harvest-partial adopts (fenced and workdir
+        # twins) now ride this same leg — run_child's N2 face is the prior twin
+        # (wf.py:13779-13790): the answer surviving the death does not cancel
+        # the duty, it only makes the re-drive cheaper.
+        _title = wfcommon._launched_title(child) if child.get("skey") else ""
+        _head, _sep, _tail = _title.rpartition("#a")
+        if not (_sep and _tail.isdigit()):
+            _head, _tail = _title, "0"        # no attempt suffix to split
+        _stamp_disconnect_settlement(rec, _head or None, int(_tail),
+                                     _profile_evidence(node))
     # WF-GRAFT-2 (est-imp1z): the adopted path carries the SAME classifier law
     # (path-invariance, est-2ek.1.541 R8): rc is unobservable for an orphan, so
     # the capture is all we have — committing `done` on a capture whose sentinel
@@ -11373,6 +12512,101 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
                             "(deterministic: never re-driven)"),
                 "error_class": "transport" if _ov["kind"] == "transient" else "declared_failure",
                 "raw": (out or "")[-2000:], "ms": ms, "final": final_reply, **evd}
+    eclass, marker = _classify_rc_output(out)
+
+    def _f2_real_error_print(cap):
+        # est-sy342.126 FU-A (sibling classes per est-sy342.135 item 4): the
+        # rc-unobservable demotion needs core's REAL death print, not a quote
+        # of one, and it returns the death's OWN class. rc is unobservable
+        # here, so the capture is the only evidence — and _typed_trailing_death
+        # FALLS BACK to the last line when no `Error:` line exists, so a SUCCESS
+        # capture that quotes both disconnect clauses gets typed as a death
+        # under that fallback (the review's S5: a reply's closing line quoting
+        # the sentence; S6: a quote inside the node's own fenced answer, typed
+        # after an unrelated `Error:` banner). est-sy342.119 FU-4/#950 covered
+        # only viewer_disconnect, and the same done/schema coercion launders the
+        # sibling words the trailing block types — the NOT_SENT print and the
+        # resume-policy refusal — so the gate returns WHICHEVER class the print
+        # carries; the caller matches it against the classifier's own verdict
+        # before anything may demote, so an earlier quote can never outrank a
+        # later machine marker (N4 holds). The exact rules, est-sy342.135:
+        # (a) the capture must carry a real `Error: ` print — core's rc=1 face
+        #     always emits one and it is never inside the answer;
+        # (b) exact (item 1, probe s9): core prints its death as `Error: ` +
+        #     message on ONE line (gateway_chat.py failed()), so the typed line
+        #     IS that print — a quote of the death words on a LATER line under
+        #     the trailing-block rule is prose like S5's;
+        # (c) fence (item 2, probe s10 family; claim narrowed by est-sy342.148
+        #     item 3): the typed line must sit outside the fenced answer —
+        #     locate the fenced BLOCKS (a ``` line paired with a later ``` line)
+        #     instead of toggling parity from the capture start, so a stray
+        #     fence line can no longer flip parity and hide a real print that
+        #     follows it. The pairing has an edge, and it is accepted rather
+        #     than cured (review hold probe i2c, pinned by the `i2chide` legs):
+        #     a stray opener that acquires a closer further down still brackets
+        #     the print inside a paired block, so this face keeps its `done`
+        #     while the rc face commits the death. The rule that would dissolve
+        #     it — treating an unclosed-before-print opener as unpaired — is
+        #     the rule that stops a quoted log from staying quoted (s10inside),
+        #     measured: mutants/no-containment runs redden that counter-pin.
+        _ls = [l.strip() for l in (cap or "").splitlines() if l.strip()]
+        _ei = next((i for i in range(len(_ls) - 1, -1, -1)
+                    if _ls[i].lower().startswith("error:")), -1)
+        if _ei < 0:
+            return None
+        _d = _typed_trailing_death(_ls, _ei)
+        if not _d or _d[1] != _ei:
+            return None
+        _dfence = [i for i, _l in enumerate(_ls) if _l.startswith("```")]
+        for _j in range(0, len(_dfence) - 1, 2):
+            if _dfence[_j] < _d[1] < _dfence[_j + 1]:
+                return None
+        return _d[0]
+    # est-sy342.119 F2 (the #934 carry): a disconnect capture is NEVER a
+    # finished answer. With no node schema the prose coercion validated empty
+    # (errs == []) and the done branch below fired BEFORE any rc
+    # classification: the death whose own words forbid a resend committed as a
+    # completed answer, with no dial and no settlement fact. Drop the clean
+    # verdict so the death path classifies AND settles the gateway turn (the
+    # est-jam8 no-laundering law, one rung earlier). est-sy342.126 FU-A pins
+    # the gate to the real print: without it, an honest completion that merely
+    # QUOTES the sentence lost its verdict, its class went terminal, and the
+    # dial cancelled an open turn that had already completed. est-sy342.135
+    # item 4 widens the gate to every class the trailing block types, holding
+    # the class itself: `_death_print` is the one test every adopt face uses
+    # to decide the class and the leg — non-NULL only when the capture really
+    # prints a death, and the class it carries is the CLASSIFIER's answer.
+    # Settlement stays viewer_disconnect's alone: NOT_SENT proves nothing was
+    # sent and the refusal creates no in-flight turn, so neither owes a dial
+    # (the rc!=0 face's law, adopted-face twin).
+    _death_print = _f2_real_error_print(out)
+    _dead = _death_print is not None
+    if _dead and _death_print != eclass:
+        # est-sy342.148 item 5 (the #964 review's FU-5): the print's own class
+        # lost the position contest — a machine marker BELOW it is the later
+        # fact (N4), and that is exactly what `_classify_rc_output` just
+        # answered. Matching the classifier's verdict to the print instead of
+        # nulling the print laundered the death: the guard's `done` on this face
+        # is the divergence run_child does not have, because run_child can SEE
+        # rc and commits the marker's class (its rc!=0 harvest arm types
+        # `error_class: eclass`, unstamped). A real `Error: ` print is death
+        # evidence whatever rc says, so the demotion keeps the classifier's
+        # class — `transport` for the reviewer's probe n4a/n4b captures on both
+        # faces — and the stamp rule is untouched (viewer_disconnect's alone, so
+        # a marker-classed death owes no dial on either face). The quote law is
+        # intact: `_f2_real_error_print` still returns None unless the typed
+        # line IS the print, so an earlier quote never buys a class (item 1) and
+        # never dials a completed turn (the s9exact/s10inside legs). The demoted
+        # class is the classifier's answer only when it TYPED one: `unknown` is
+        # truthy but not a class, and promoting it would outrank the DECLINE rung
+        # below (B1, the re-review's U2: a declined fence + print + untyped
+        # marker must still answer `answer_schema_invalid`, run_child's own
+        # `eclass == "unknown"` rung, not launder the validate errors into
+        # `failed unknown`). The print stays DEATH EVIDENCE either way — `_dead`
+        # keeps the done-drop, only the CLASS is withheld.
+        _death_print = eclass if eclass != "unknown" else None
+    if _dead and errs is not None and not errs:
+        errs = None
     if errs is not None and not errs:
         try: os.unlink(report_path)
         except OSError: pass
@@ -11411,11 +12645,21 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             # answer; the higher-priority cancelled/config branches above are
             # untouched, and a fenced-but-declined stdout answer keeps its
             # schema/answer_schema_invalid typing exactly as before.
-            return {"status": "partial",
+            _rec = {"status": "partial",
                     "error": f"adopted child answer failed schema validation: {errs} "
                              "(answer harvested from workdir)",
-                    "error_class": tclass or "unknown",
+                    # est-sy342.126 FU-B (widened by est-sy342.135 item 4): the
+                    # death's class survives the harvest and, for
+                    # viewer_disconnect, the settlement leg fires — this return
+                    # is the same face as run_child's harvest-adopted partial
+                    # (its N2 arm keeps `eclass` and stamps only the disconnect
+                    # class). `unknown` here re-read as an ordinary re-drive
+                    # while the live turn stayed undialled behind the harvest.
+                    "error_class": _death_print or (tclass or "unknown"),
                     "ms": ms, "final": final_reply, **hv_wd, **evd}
+            if _death_print == "viewer_disconnect":
+                _stamp_adopt_settlement(_rec)
+            return _rec
         # est-fjac6 (#616 residual 2 — path-invariance, est-2ek.1.541 R8): the
         # sys-bknard branch on the rc!=0 path types a FENCED answer that parses
         # but misses the node schema `answer_schema_invalid`; the identical
@@ -11426,17 +12670,54 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # AUTHOR NOTE (the review's "defensible for partial captures"): a
         # prose-coerced miss (extract_json's {result} fallback, no valid last
         # fence) KEEPS `schema` — answer_schema_invalid names a DECLINED
-        # ANSWER, and a coercion is not one; the harvest law never sees it.
+        # ANSWER, and a coercion is not one. est-sy342.126 FU-C qualifies the
+        # note: the coercion may only outrank the DEATH when the capture does
+        # not print core's real disconnect death; when it does (the review's
+        # S4 — the commonest real capture: prose transcript, no fence, rc
+        # unobservable), the {result: prose} dict is a death transcript, not
+        # an answer miss, and the schema bucket laundered the class AND
+        # skipped the settlement leg. Type the death first: fall through to
+        # the death path below, which commits viewer_disconnect with the
+        # settlement (the schema'd twin of F2's no-schema disease).
+        # est-sy342.135 item 3 (the #950 review's FU-3, probe s11) extends the
+        # same law to the DECLINED fence: the decline may not outrank a real
+        # death print either. run_child's rc!=0 twin reaches its
+        # answer_schema_invalid rung only `if eclass == "unknown"` — a capture
+        # that prints core's disconnect commits viewer_disconnect there — so
+        # when the adopted capture prints one, the decline falls through too
+        # and the identical capture lands the identical class on both faces.
         _asi = _schema_failed_answer(out, harvest_schema)
-        return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
-                "error_class": "answer_schema_invalid" if _asi else "schema",
-                "output": parsed, "raw": (out or "")[-2000:],
-                "ms": ms, "final": final_reply, **evd}
+        # est-sy342.163 item 2 (the #972 MERGE follow-up's face split): the
+        # decline may not outrank a TYPED turn-budget verdict. run_child's
+        # rc!=0 path puts its `tclass == "cap_exhausted"` rung BEFORE every
+        # harvest/decline rung, so a declined (or coerced) answer under a
+        # cap_exhausted turn report commits cap_exhausted there; on this face
+        # the decline rung sat above the budget rung and answered the
+        # answer-quality class first (reviewer probes X1/X6; X7 is the same
+        # split on the `schema` bucket). The loop's own reason names the death
+        # and an unharvestable answer is expected collateral of a capped turn,
+        # so under tclass == "cap_exhausted" the decline falls through to the
+        # budget rung below — the two faces meet on the verdict the core
+        # itself typed. Untyped reports (tclass None) keep the decline rung
+        # exactly as U2 pinned it.
+        if not _death_print and (not _dead or _asi) and tclass != "cap_exhausted":
+            return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
+                    "error_class": "answer_schema_invalid" if _asi else "schema",
+                    "output": parsed, "raw": (out or "")[-2000:],
+                    "ms": ms, "final": final_reply, **evd}
     hv = hv or hv_wd
     if hv:
-        return {"status": "partial", "error": "adopted child died before exit was observable "
-                f"(answer harvested from {_harvest_source(hv)})", "error_class": tclass or "unknown",
+        _rec = {"status": "partial", "error": "adopted child died before exit was observable "
+                f"(answer harvested from {_harvest_source(hv)})",
+                # est-sy342.126 FU-B (widened by est-sy342.135 item 4): class
+                # kept, duty owed — the harvested answer does not cancel the
+                # settlement leg, exactly as run_child's N2 face keeps the
+                # class and stamps only viewer_disconnect.
+                "error_class": _death_print or (tclass or "unknown"),
                 "ms": ms, "final": final_reply, **hv, **evd}
+        if _death_print == "viewer_disconnect":
+            _stamp_adopt_settlement(_rec)
+        return _rec
     if tclass == "cap_exhausted":
         return {"status": "failed", "error": f"adopted child hit its turn budget: {treason}",
                 "error_class": "cap_exhausted", "raw": (out or "")[-2000:], "ms": ms,
@@ -11444,7 +12725,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     if not (out or "").strip():
         return {"status": "failed", "error": "adopted child died with an empty log (no messages)",
                 "error_class": "crashed", "raw": "", "ms": ms, **evd}
-    eclass, marker = _classify_rc_output(out)
+    # eclass/marker computed above (before the done gate — est-sy342.119 F2).
     if eclass == "quota_exhausted":   # #24/E21: adopted death caches the horizon too
         _quota_note(node.get("model") or node.get("provider") or "seat default", marker, node.get("provider"))
     if eclass == "unknown" and _tool_call_as_text(final_reply or out or ""):
@@ -11474,6 +12755,12 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             "ms": ms, "final": final_reply, **evd}
     if eclass == "ratelimit":   # est-t0vz: adopted deaths keep the banner too
         rec["ratelimit_banner"] = marker
+    if eclass == "viewer_disconnect":
+        # est-sy342.111 B1 (the #934 re-review): the adopted-death face owes
+        # settlement — the duty, the join keys and the launched-title rule are
+        # documented on _stamp_adopt_settlement above (est-sy342.126 FU-B made
+        # it the shared leg of every adopt face that commits the class).
+        _stamp_adopt_settlement(rec)
     return rec
 
 def _spawn_def_moved(run, node, byid):
@@ -11600,35 +12887,122 @@ def _wall_truth_phrase(acct):
     bits.append(f"died at effective {effective}s")
     return ", ".join(bits)
 
+#: est-sy342.127 (H2/FU-2/FU-3): the ONE `chat --help` wall for the whole runner,
+#: shared by both capability answers. It is the display-title probe's value: the
+#: real CLI on the seat this shipped from measured 3.2 s wall (2.6 s of it the
+#: interpreter's own import cost), so 30 s is ~9x headroom on a cold start while
+#: still bounding a wedged python so a probe can never eat a node's whole wall.
+_CLI_HELP_TIMEOUT_S = 30
+
+#: est-sy342.127 (H2): guards the help read AND the managed decision, so a fan-out
+#: of N parallel spawns costs ONE `chat --help` subprocess, not N probes. Re-entrant
+#: because the decision path takes the probe inside it.
+_CLI_HELP_LOCK = threading.RLock()
+_CLI_HELP = {}   # est-sy342.127 (H2): hermes_bin -> (rc, tokens, death); ONE read each
+
+
+def _cli_help_probe(_meta):
+    # est-sy342.127 (H2, hold FU-2): THE `chat --help` measurement of this runner —
+    # at most ONE per process (keyed by the bin it asks about), and every capability
+    # answer is derived from its text. The check, the probe and the set all happen
+    # inside _CLI_HELP_LOCK, so parallel spawn threads cannot each start their own
+    # read: a caller that arrives while a read is in flight waits on the lock and is
+    # handed the SAME text. Key membership, not truthiness: a dead read is an ANSWER
+    # and is never retried (est-sy342.12's once-not-retry-per-call law).
+    #
+    # Returns (rc, tokens, death): `death` is "" on a clean read, "timeout" when the
+    # wall fired, "error" for any other death (non-zero help, unreadable bin). Both
+    # answers below derive from this one read; they differ only in what a death
+    # MEANS to them, which stays caller-side (label = fail closed, execution shape =
+    # fail open).
+    bin_ = _meta["hermes_bin"]
+    with _CLI_HELP_LOCK:
+        if bin_ not in _CLI_HELP:
+            try:
+                r = subprocess.run([bin_, "chat", "--help"],
+                                   capture_output=True, text=True,
+                                   timeout=_CLI_HELP_TIMEOUT_S, input="")
+                if r.returncode == 0:
+                    # argparse help always exits 0, so a clean table with no flag is
+                    # a REAL negative — the pre-feature CLI, not a broken one.
+                    rec = (0, frozenset((r.stdout or "").split()), "")
+                else:
+                    # a non-zero help is a CLI that would die on every invocation:
+                    # undecidable, and it says nothing about any flag.
+                    rec = (r.returncode, frozenset(), "error")
+            except subprocess.TimeoutExpired:
+                rec = (None, frozenset(), "timeout")
+            except Exception:
+                rec = (None, frozenset(), "error")
+            _CLI_HELP[bin_] = rec
+        return _CLI_HELP[bin_]
+
+
 def _cli_display_title_capable(meta):
     # s20-label-child: MEASURED CLI capability, never a version guess — the same
     # law the gateway capability probe runs on. Probes `chat --help` on the
     # configured child CLI: argparse prints the flag table and exits before any
     # connection or gateway touch, so nothing launches. The check is an exact
-    # flag token in the help text. Any death (timeout, non-zero, unreadable
-    # output, weird bin) yields None = UNKNOWN — the caller fails closed instead
-    # of guessing. One probe per runner, cached in meta like the clamp cache.
-    # The cache distinguishes NEVER-PROBED from cached-UNKNOWN by key
-    # membership (est-sy342.12: a `meta.get(...) is None` read made the cached
-    # unknown indistinguishable from unset, so every refusal re-ran the bounded
-    # probe — the comment promised once, the code delivered a retry per call).
-    if "_dt_capable" in meta:
-        return meta["_dt_capable"]
-    try:
-        r = subprocess.run([meta["hermes_bin"], "chat", "--help"],
-                           capture_output=True, text=True, timeout=30, input="")
-        # rc==0 with the exact token = capable; rc==0 without it = a genuinely
-        # pre-feature CLI (argparse help always exits 0, so a clean table with
-        # no flag is a real negative). ANY other outcome (non-zero help = a
-        # broken CLI that would die on every invocation, timeout, unreadable
-        # bin) is undecidable — the caller refuses the spawn rather than
-        # guessing, and the answer is cached so the refusal is once, not a
-        # retry storm.
-        cap = ("--display-title" in set((r.stdout or "").split())) if r.returncode == 0 else None
-    except Exception:
-        cap = None
-    meta["_dt_capable"] = cap
-    return cap
+    # flag token in the help text (exact token, never a substring: a prose
+    # "managed" or a `--managed-x` lookalike must not read as the flag). Any death
+    # (timeout, non-zero, unreadable output, weird bin) yields None = UNKNOWN — the
+    # caller fails closed instead of guessing. The read is the runner's ONE shared
+    # help probe (`_cli_help_probe`, lock-guarded, once per process).
+    rc, tokens, death = _cli_help_probe(meta)
+    if rc != 0 or death:
+        return None
+    return "--display-title" in tokens
+
+
+def _cli_child_managed_outcome(meta):
+    # est-sy342.127: does THIS `hermes_bin`'s chat subcommand accept `--managed`?
+    # Derived from the runner's ONE shared help read (H2), so it rides the same
+    # once-per-process law as the display-title answer. Names the outcome instead of
+    # a bare bool so the decision site can log what it measured (FU-4):
+    # capable | absent | timeout | error.
+    #
+    # The failure direction is the opposite of display-title's, and it stays here at
+    # the consumer: a CLI without the option refuses the flag at argparse, so a blind
+    # append could kill every spawn on an old seat — hence the probe — and every
+    # probe DEATH means NO flag. In-process children are today's behaviour, so the
+    # unknown answer is the unchanged shape and the spawn is never refused for the
+    # probe (fail OPEN). The display-title pair fails CLOSED because its absence
+    # changes the LABEL; here absence changes nothing at all.
+    rc, tokens, death = _cli_help_probe(meta)
+    if death or rc != 0:
+        return death or "error"
+    return "capable" if "--managed" in tokens else "absent"
+
+
+_MANAGED_EVENT_KEY = "_managed_event_stamped"   # est-sy342.127 (FU-4): per-run memo
+
+
+def _child_managed_requested(meta):
+    # WORKFLOW_CHILD_MANAGED=0 is the operator off-switch (the ONLY off value):
+    # it turns the feature off WITHOUT spawning the probe subprocess — an operator
+    # disabling the feature must not keep paying for its measurement. Unset or
+    # any other value means auto: the measured capability decides.
+    #
+    # FU-4: whichever way the question is answered, the runner says so ONCE in
+    # events.jsonl. The latch rides the run's own meta (not a process global): a
+    # long-lived plugin process serving several runs answers for EACH of them, and
+    # the answer stays accurate when the runs pin different bins. One row per run,
+    # never one per spawn — and the row is written inside the same lock that guards
+    # the read, so three parallel roots cannot each stamp one.
+    if _MANAGED_EVENT_KEY not in meta:
+        with _CLI_HELP_LOCK:
+            if _MANAGED_EVENT_KEY not in meta:
+                if os.environ.get("WORKFLOW_CHILD_MANAGED", "") == "0":
+                    outcome = "off"
+                else:
+                    outcome = _cli_child_managed_outcome(meta)
+                meta["_managed_outcome"] = outcome
+                run = meta.get("_run")
+                if run is not None:
+                    log(run, "dispatch.managed_probe", probe="chat --help",
+                        flag="--managed", outcome=outcome)
+                meta[_MANAGED_EVENT_KEY] = True
+    return meta["_managed_outcome"] == "capable"
 
 
 def _apply_park_cap(meta, node, index, wall, t0, reasons):
@@ -11933,6 +13307,13 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # re-routes a create. A MISSING
     # db stays definitive absence, and an unreadable ledger proves nothing and
     # takes the same open face.
+    # est-orcj9.596 re-review carry (est-sy342.101): the strip's probe RESULT
+    # rides the spawn record from here (`resume_strip` below, and the attempts_log
+    # entries `_attempt_counts` folds from it). Before this the cause lived only
+    # in events.jsonl, so a node record whose creation pair had vanished said
+    # nothing about WHY the argv lost its pin — the fail-closed face was a
+    # one-channel fact.
+    _strip = None
     if skey and any(f in cmd for f in _RESUME_STRIPPED_FLAGS):
         _rt = f"{skey}#a{attempt}"
         _ev = _resume_face_strip_evidence(_rt,
@@ -11975,14 +13356,36 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
                 kind="resume_override_strip", dropped=_dropped, title=_rt,
                 reason=_why, detail=_det)
+            _strip = {"evidence": _why, "title": _rt, "dropped": _dropped}
     # s20-label-child fail-closed twin: whatever happened between plan and here,
     # a not-capable measurement must NEVER reach Popen with the pair in argv.
-    if (node.get("display_title") and meta.get("_dt_capable") is False
-            and "--display-title" in cmd):
+    # est-sy342.139 FU-A: the guard used to test `meta.get("_dt_capable")`, a key
+    # NOTHING writes since the capability read moved into the runner's ONE shared
+    # help probe — the twin could never fire, so the fail-closed law rode only the
+    # plan site above. It now reads the SAME shared probe result the plan site
+    # read (`_cli_display_title_capable` is a cache hit on `_CLI_HELP`; no second
+    # `chat --help`), which is also what #770's contract wants: the argv is planned
+    # from the cached probe result and never re-probed. An `is False` test keeps the
+    # death face (None = undecidable) out of the refusal — that face died typed
+    # above, and a re-drive must never see a refusal the measurement did not make.
+    if (node.get("display_title") and "--display-title" in cmd
+            and _cli_display_title_capable(meta) is False):
         # exec(x243): dispatch.fail twin folded into the typed record (see the
         # probe-death site above) — the node.failed commit is the one channel.
         return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): display-title pair "
                                        "reached the argv under a not-capable CLI measurement")
+    # est-sy342.127: run this child's turn OUT OF PROCESS (`--managed`, the M1
+    # step of the gateway layer-e ladder — issue #849 comment 7573250569: owner
+    # control p50 42-75 ms against 431 ms-3.7 s in process, zero create failures
+    # at 24 lanes) when, and only when, the configured CLI advertises the option
+    # (measured probe, cached once per runner). Any probe death means NO flag —
+    # the spawn rides today's in-process argv (fail open, never a refused
+    # spawn). WORKFLOW_CHILD_MANAGED=0 turns it off without probing. The
+    # decision is stamped on the spawn records below so forensics can tell which
+    # execution this spawn asked for; nothing else in argv moves.
+    _managed = _child_managed_requested(meta)
+    if _managed:
+        cmd += ["--managed"]
     lp = spawn_log_path(run, node, index, spawn_no)   # Q1: per-spawn stdout capture
     report_path = lp.with_name(lp.name.replace(".log", ".turn.json"))  # core -Q turn report
     # B1 cooperative steer (feedback #13/#40): bake this node's addressed inbox
@@ -12088,7 +13491,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "HERMES_QUIET_TURN_REPORT_FILE", "WF_RUNS_ROOT", "HERMES_WRITE_SAFE_ROOT",
                 "HERMES_WRITE_SAFE_ROOT_EXTRA", "TERMINAL_CWD"}
         env = {k: v for k, v in env.items()
-               if k in keep or k.startswith("LC_") or k.startswith("HERMES_WF_")}
+               if k in keep or k.startswith("LC_") or k.startswith("HERMES_WF_")
+               or k in _NESTING_PIN_ENV}
         env["HERMES_HOME"] = str(hermes_root())
     # est-g2xx (B): take a GLOBAL agent seat BEFORE the spawn clock starts (a seat
     # wait must never eat the silence window or the wall). Full = BLOCK, bounded
@@ -12264,6 +13668,15 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         _seat_release(seat)
         return _spawn_denial(spawn_no, f"spawn capture could not open ({lp}): {e}", route)
     log_created = time.time()   # the file's own creation stamp: never counts as activity
+    # est-sy342.113 (cure a): settle this (node,index)'s PRIOR attempts (the
+    # spawn-ledger's vouched titles) before the new writer enters the lane.
+    # First spawn = no ledger rows = no store open; fail-open, bounded, and
+    # deliberately OUTSIDE _procs_lock so a slow settle never holds the stop
+    # watcher out of the check->Popen->register section.
+    try:
+        _settle_superseded_spawns(run, node, index, skey, attempt, route)
+    except Exception:
+        pass
     try:
         try:
             with meta["_procs_lock"]:
@@ -12360,7 +13773,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # stamps the proven pid over the marker.
                 try:
                     write_spawn_record(run, node, byid, index, spawn_no, cmd, lp, None,
-                                       skey, prompt_path=str(pp))
+                                       skey, prompt_path=str(pp), managed=_managed)
                 except OSError as e:
                     logf.close()
                     return _spawn_denial(spawn_no, f"started marker could not be written: {e}",
@@ -12469,7 +13882,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                                              # stamps it; _adopt_harvest_anchor reads it)
         try:
             write_spawn_record(run, node, byid, index, spawn_no, spawn_cmd, lp, proc.pid, skey,
-                               started_iso, prompt_path=str(pp), started_ns=started_ns)
+                               started_iso, prompt_path=str(pp), started_ns=started_ns,
+                               managed=_managed)
         except Exception as e:
             log(run, "spawn.record.error", node=node["id"], error=f"{type(e).__name__}: {e}")
         # #8 spawn-ledger: the child is legible from the moment its spawn record is.
@@ -12477,7 +13891,11 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                    attempt=attempt)
         evd = {"log_path": str(lp), "prompt_path": str(pp), "pid": proc.pid,
                "spawn_cmd": spawn_cmd, "started": started_iso, "started_ns": started_ns,
-               "spawn": spawn_no, **route}
+               "managed": bool(_managed), "spawn": spawn_no, **route}
+        # (est-sy342.127: `managed` rides the spawn-evidence block so the
+        # COMMITTED record keeps the execution verdict, not just the marker)
+        if _strip:   # est-sy342.101: the strip's probe result rides every return
+            evd["resume_strip"] = _strip   # of this spawn, not only events.jsonl
         extended = False
         first_msg_s = _first_message_s(meta)
         # #24 (take-over graft): `wall` arrives ALREADY resolved — wall_s-aware
@@ -12751,9 +14169,75 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         if _kt:
             evd.pop("tree_pids", None)
             evd.update(_kt)
-        return {"status": "failed", "error": "killed by lane kill (action=kill)",
+        # est-sy342.139 FU-C: the quiesce above reaches the runner's OWN tree.
+        # A managed child's turn runs in a worker the GATEWAY owns, so no signal
+        # from here may touch it (gateway law: that lifecycle belongs to the
+        # gateway, and the runner holds no pid authority over it anyway — the
+        # #874 cancel receipt reports a generation, never a pid). The lane's
+        # owner-side half is the canonical #874 cancel verb for the node's
+        # admitted session: the SAME dial every other kill site already makes
+        # (the wall-kill site below, the adopt site, the completeness gate, the
+        # runner-exit pass), attributed by the dead attempt's own skey and
+        # bounded by the verb's own wait for the row to read terminal
+        # (`owner_turn_cancel_s`) — so a managed lane kill never reports a dead
+        # lane over a turn still acting (the #948 probe: `killed` committed
+        # 06:11:55Z, the worker and its `sleep 600` alive 45 s later). A dial
+        # that did not PROVE settlement is typed `turn_draining`, naming the
+        # sessions the verb could not settle and the pid the runner DID own;
+        # with no canonical authority the record keeps its exact pre-fix bytes.
+        # est-sy342.147 FU-4: the same guard the wall-kill site below carries —
+        # a dial that dies never changes the kill's verdict (today nothing in
+        # the owner-side half raises; the pin forces the seam anyway, leg K8).
+        # est-sy342.147 FU-2: an `endpoint: False` report PROVES no owner
+        # process answers (wake_native's discover() shape — the same proof the
+        # re-drive gate's F4 skips on), so a killed row under it is claimed as
+        # NOT PROVEN ENDED, never as a live drain: a fossil the dead CLI left
+        # open reads identical to a turn that is (leg K7).
+        try:
+            _tc = _end_lane_turns(meta, node=node, index=index, why="lane_kill")
+        except Exception:
+            _tc = None
+        _dr = None
+        if _tc:
+            _reps = [r for r in ((_tc.get("cancel") or {}).get("sessions") or [])
+                     if isinstance(r, dict)]
+            if not _reps or not all(r.get("outcome") in _TURN_SETTLED for r in _reps):
+                _dr = {"sessions": [r.get("session_id") for r in _reps],
+                       "dial": _tc.get("dialed"),
+                       # a dial with NO session report is the no-channel face: the
+                       # runner stamped nothing and proved nothing, so say which
+                       # receipt is missing rather than report an empty list
+                       "reasons": ([r.get("reason") for r in _reps]
+                                   or ["no_cancel_receipt"]),
+                       "viewer_pid": proc.pid}
+                if isinstance(_tc.get("cancel"), dict) \
+                        and _tc["cancel"].get("endpoint") is False:
+                    # est-sy342.154 FU-D: one meaning per key. The record
+                    # stamps the fact the dial actually PROVED (`endpoint:
+                    # False`), so it is named `endpoint_absent`; the re-drive
+                    # gate's `gateway_absent` stays the ONE name of the
+                    # stronger absence-PLUS-staleness PASS proof below.
+                    _dr["endpoint_absent"] = True  # honest absence: only the
+                                                   # proven-absent face stamps
+        return {"status": "failed",
+                "error": "killed by lane kill (action=kill)"
+                         + ("" if not _dr else
+                            # est-sy342.154 FU-B: the drain claim is honest only
+                            # where a report actually spoke — an unresolved
+                            # session receipt. With NO session report at all
+                            # (no channel, or a receipt carrying none) nothing
+                            # was dialled or proven, so that face claims NOT
+                            # PROVEN ENDED too, naming the missing receipt; the
+                            # proven-absent face keeps its endpoint wording.
+                            (" — owner-side turn not proven ended (no gateway endpoint answers; the open row may be a fossil)"
+                             if _dr.get("endpoint_absent")
+                             else " — owner-side turn not proven ended (no cancel receipt)"
+                             if not _dr.get("sessions")
+                             else " — gateway turn still draining")),
                 "error_class": "killed", "raw": (out or "")[-2000:], "ms": ms,
-                "final": final_reply, **sk, **evd}
+                "final": final_reply, **sk, **evd,
+                **({"turn_cancel": _tc} if _tc else {}),
+                **({"turn_draining": _dr} if _dr else {})}
     if ceiling_hit:
         # HW-CEIL: attempt end IS the child tree's end — prove it the way the
         # wall-kill quarantine demands (_wait_pids_dead re-walk), then commit
@@ -12900,7 +14384,13 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             # empty capture, so no config precedence moved.
             hv = _harvest_workdir(run, node, index, harvest_schema, t0_ns, out)
             if hv:
-                eclass, marker = _classify_rc_output(out)   # the same twin the non-empty shape lands
+                # The same twin the non-empty shape lands. NO settlement leg is
+                # owed here (est-sy342.111 N2, the documented alternative): an
+                # empty capture carries no death line, so `_classify_rc_output`
+                # can only answer `unknown` for it — viewer_disconnect is
+                # unreachable on this face by construction (pinned in
+                # tests/test_viewer_disconnect_orcj9129.py, leg A-empty).
+                eclass, marker = _classify_rc_output(out)
                 return {"status": "partial",
                         "error": f"child exited rc={rc} (answer harvested from "
                                  f"{_harvest_source(hv)}; log empty)",
@@ -12931,9 +14421,17 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # answer-first workdir adopt — the one funnel.
         hv = _harvest_on_death(run, node, index, harvest_schema, t0_ns, out)
         if hv:
-            return {"status": "partial",
-                    "error": f"child exited rc={rc} (answer harvested from {_harvest_source(hv)})",
-                    "error_class": eclass, "ms": ms, "final": final_reply, **hv, **sk, **evd}
+            rec = {"status": "partial",
+                   "error": f"child exited rc={rc} (answer harvested from {_harvest_source(hv)})",
+                   "error_class": eclass, "ms": ms, "final": final_reply, **hv, **sk, **evd}
+            if eclass == "viewer_disconnect":
+                # est-sy342.111 (N2): a harvest-ADOPTED disconnect death is the
+                # same duty as the generic one — the turn is still in flight at
+                # the gateway whether or not the answer made it out. Before this
+                # the partial face committed the terminal class with no cancel
+                # dial and no gateway_settlement fact for a re-drive to read.
+                _stamp_disconnect_settlement(rec, skey, attempt, route)
+            return rec
         if eclass == "quota_exhausted":
             # E21: the deterministic account-state 429. Its machine-readable form
             # is `quota_exhausted{identity, reset}`: identity is the subscription
@@ -13037,32 +14535,10 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         if eclass == "ratelimit":   # est-t0vz: keep the verbatim banner for the park's
             rec["ratelimit_banner"] = marker   # give-up text + model extraction
         if eclass == "viewer_disconnect":
-            # est-orcj9.129 (b)+(c): the marker says a turn is in flight at
-            # the gateway while its viewer died. Resolve that exact session
-            # through the title join, dial the session-level cancel (the
-            # canonical #874 channel, or the direct control-socket dial for
-            # the reaped-viewer shape), and wait bounded for terminal
-            # settlement BEFORE this death commits — the record's
-            # gateway_settlement then carries the truth a re-drive must
-            # read, and `do not resend the work` is honoured by the class
-            # itself: viewer_disconnect sits outside every retry ladder.
-            # The join key is the SPAWN title — the SAME expression the argv
-            # builder above passes to `--continue` (`<skey>#a<attempt>`), not
-            # the bare skey: attempt N+1's row must not be settled under
-            # attempt N's name (the #596 titled-row law). The DB is the
-            # attempt's OWN resolved profile home (same authority as the
-            # `_attempt_api_calls` join beside it), never the runner's env.
-            _spawn_title = (f"{skey}#a{attempt}" if skey else None)
-            rec["gateway_settlement"] = _gateway_turn_settle(
-                _spawn_title, (route or {}).get("profile_home"))
-            rec["error"] = (f"{rec['error']} | gateway session "
-                            f"{_spawn_title}: "
-                            f"{rec['gateway_settlement']['phase']}"
-                            + (", settlement verified"
-                               if rec["gateway_settlement"]["settled"]
-                               else " — settlement NOT verified; re-drive only "
-                                    "after the named session reads terminal")
-                            + f" (est-orcj9.129)")
+            # est-orcj9.129 (b)+(c), est-sy342.111 N2: the settlement leg is ONE
+            # helper, called by every face that commits this class — see
+            # `_stamp_disconnect_settlement`.
+            _stamp_disconnect_settlement(rec, skey, attempt, route)
         return rec
     detached = _poll_registered_job(meta, node, byid) if rc == 0 and index is None else None
     parsed, perr = extract_json(out)
@@ -13351,6 +14827,23 @@ def _ratelimit_park(meta, r, respawn, ev, ev_kw, node=None, cancel=None,
         # that law was bought separately and stays intact.
         meta.setdefault("_rl_timeout_cap", {})[key] = park_deadline
         hint = _resume_hint_block(run, node, ev_kw.get("index"), attempts_log)   # #130
+        # est-sy342.143 (FU-A, #957 MERGE review): stamp the park high-water
+        # BEFORE the parked respawn opens its log. The hand-back re-base at
+        # `_transient_retry`'s park return only runs if THIS runner lives to
+        # it; a kill while the parked child runs would otherwise leave the
+        # park's spawn billable to the transient window (probe P1e:
+        # {attempts:1, base:0} beside logs a0..a2 — the next boot heals to 2
+        # and refuses `lifetime_cap_spent` for a grant the ladder never
+        # spent). `imminent=1` writes what the post-spawn hand-back would once
+        # the spawn lands, so this pre-stamp and that call are idempotent over
+        # each other; the re-review's two narrowings keep the stamp on the
+        # under-grant side (the raise is computed against the HEALED grant
+        # count, and it rides `park_pending` so it binds only once that spawn's
+        # log exists — see `_retry_window_rebase_park`). No window / no live
+        # grant / partner-keyed site -> no-op (same laws as the helper).
+        _retry_window_rebase_park(run, _retry_window_key(ev_kw),
+                                  str(ev_kw.get("node")), ev_kw.get("index"),
+                                  imminent=1)
         r = respawn(resume_preamble=hint) if hint else respawn()
     _merge_attempts(r, attempts_log)
     if r.get("status") == "failed" and r.get("error_class") == "ratelimit" \
@@ -13386,6 +14879,10 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
     backoff = _retry_conf_params(meta)[0]
     cap = _retry_caps(node)[0]   # hw-23c: author-tunable (default 2 = today's law)
     attempts_log = list(r.get("attempts_log") or [])   # est-ja41: inherited park history
+    ot_proof = None   # est-sy342.102 F3: the last gate pass's proof — the
+                      # attempts_log entry and the merged record must carry it
+                      # like the bounded ladder's three carriers (hold
+                      # 7542353791 F3), not only the node.retrying event
     ladder_attempts = 0
     # est-9ceqc: seed the ladder's own counter from the persisted per-node count —
     # a boot that finds a spent cap re-spawns zero, so restarts cannot amplify
@@ -13395,6 +14892,37 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
     if isinstance(_seed, dict) and type(_seed.get("attempts")) is int \
             and _seed["attempts"] > 0:
         ladder_attempts = _seed["attempts"]
+    # est-sy342.122: the spawn-log floor outranks the file. A SIGKILL between a
+    # rung's respawn (already Popen'd, counted GRANTED by the pre-sleep save)
+    # and the next rung's save leaves the file one below the spawns that
+    # happened; seeding from the file alone lets a resumed boot grant the rung
+    # the dead boot already spent. Heal the file to the proven count so every
+    # later reader agrees. The floor counts ONLY the spawns made under the
+    # current window (highest spawn number minus the entry's `base`), so the
+    # previous drive's logs — which outlive a `redrive`, est-hls8y — never
+    # refuse a fresh ladder; a legacy entry without `base` gets no floor.
+    # `_win_base` is the spawn number of the attempt whose death opened THIS
+    # ladder: the base `_retry_window_save` stamps when this ladder opens the
+    # entry (and re-stamps when a P40 generation reset zeroed it); while the
+    # window is live the save carries the stamped value and ignores this one.
+    _win_base = r.get("spawn")
+    if type(_win_base) is not int:
+        # Only hand-built records lack the spawn stamp; there, the log floor AT
+        # LADDER ENTRY is the dying attempt's own number (the ladder has not
+        # respawned yet), which is what a base is. No logs at all -> no base,
+        # which is the floorless (pre-PR) shape.
+        _fb = _spawn_floor_from_logs(run, {"id": str(ev_kw.get("node"))},
+                                     ev_kw.get("index"))
+        _win_base = _fb if _fb >= 0 else None
+    if wkey:
+        _proven = _window_proven_respawns(run, str(ev_kw.get("node")),
+                                          ev_kw.get("index"), _seed)
+        if _proven > ladder_attempts:
+            _retry_window_save(run, wkey,
+                               (_seed or {}).get("deadline", time.time()),
+                               _proven, entries=(_seed or {}).get("log"),
+                               base=_win_base)
+            ladder_attempts = _proven
     while (r.get("status") == "failed" and r.get("error_class") in _RETRYABLE_CLASSES
            and ladder_attempts < cap):
         if meta["_stop"].is_set():
@@ -13424,7 +14952,11 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
         blocked = not _claim_retry_budget(meta)
         attempts_log.append({"attempt": len(attempts_log),
                              "error_class": r["error_class"], "at": now(),
-                             **_attempt_counts(run, r)})
+                             # est-sy342.102 F3: the proof rides the ledger entry
+                             # too — the same carrier the bounded ladder's retry
+                             # entry takes (est-sy342.5, hold 7542353791 F3).
+                             **_attempt_counts(run, r),
+                             **({"owner_turn": ot_proof} if ot_proof else {})})
         ladder_attempts += 1   # est-ja41: THIS ladder's own attempt counter —
                                # a spent budget still counts for the demote
                                # trigger, same as pre-fix
@@ -13448,7 +14980,8 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
             **({"owner_turn": ot_proof} if ot_proof else {}))
         deadline = time.time() + delay
         _retry_window_save(run, wkey, deadline, ladder_attempts,
-                           entries=attempts_log)   # est-9ceqc (+ est-9qhpf ledger)
+                           entries=attempts_log,      # est-9ceqc (+ est-9qhpf ledger)
+                           base=_win_base)            # est-sy342.122 (window floor base)
         while time.time() < deadline:
             if meta["_stop"].is_set():
                 break
@@ -13480,7 +15013,27 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
                                    node=node, cancel=cancel,
                                    prior_attempts_log=attempts_log)
             _retry_window_keep(meta, wkey, _ret)   # est-9ceqc: the banner ledger takes over
+            # est-sy342.128 (FU-1): the park's respawns raised the log
+            # high-water but are not transient grants — re-base a window the
+            # park left live, so the next boot's floor bills only the grants
+            # this ladder made. No-op when the verdict cleared the key.
+            _retry_window_rebase_park(run, wkey, str(ev_kw.get("node")),
+                                      ev_kw.get("index"))
             return _ret
+    if ot_proof:
+        r["owner_turn"] = ot_proof   # est-sy342.102 F3: the proof is true of the
+                                     # RUN — the merged record carries it, as the
+                                     # bounded ladder's winner record does
+    # est-sy342.122: a floor-seeded spent cap runs ZERO rungs here — the deaths
+    # this boot never laddered would leave the record `attempts` at the raw
+    # spawn count with an empty ledger (the disease est-9qhpf I2 named for the
+    # refusal shape, arriving through the ladder instead). Carry the persisted
+    # ledger — the healed count and the log entries agree with the run's own
+    # logs. A legacy entry without `log` stays honestly empty (same law as
+    # _window_spent_record's docstring).
+    if not attempts_log and ladder_attempts > 0 and isinstance(_seed, dict) \
+            and _seed.get("log"):
+        attempts_log = list(_seed["log"])
     _merge_attempts(r, attempts_log)
     # est-ja41: transport_exhausted is the LADDER's own verdict — "this
     # ladder spent its respawns on the same dead model". An inherited park
@@ -13539,7 +15092,10 @@ def _route_hold(result, node=None, final_served=None):
     route alive at submit (`route_verified`, door-baked — absent = never proved = no
     hold, every legacy run behaves byte-identically), a KNOWN served_model that is
     neither the verified route, an alias of it, nor the node's own resolved model
-    means the child billed someone else: failed, error_class=route_unavailable.
+    means the child billed someone else. The contradiction's family name is
+    `route_unavailable`; since est-orcj9.290 (below) its post-completion face is a
+    NOTE — `route_challenge` on the committed done/partial record — never a
+    terminalization.
     Unknown served (no state.db row) is NOT a mismatch — the runner never invents
     'known' from absence (R2 law).
     route-hold escalation (w56): the opt-out this hold's OWN error text advertises
@@ -13594,9 +15150,9 @@ def _route_hold(result, node=None, final_served=None):
     result["route_challenge"] = (
         f"route_unavailable: {lead} but the door proved "
         f"{verified!r} alive at submit — core answered from another route. "
-        f"The completed work is COMMITTED with this note; to make a re-drive die "
-        f"on the route again, delete the node record first, or amend to a route "
-        f"you accept falling back on (require_route: false).")
+        f"The completed work is COMMITTED with this note; the alive-proof stays "
+        f"on the def, so a re-drive re-fires the same note. If you accept "
+        f"falling back on this route, amend the node to require_route: false.")
     # est-orcj9.290 B2: the def is NOT popped — a fan-out commits every item
     # through ONE shared def (wf.py 14028), so popping it at the first challenge
     # voided the proof for all siblings (their contradictions committed silent).
@@ -13895,12 +15451,146 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
             return r
     return r
 
+
+def _front_gate_prior_attempt(run, nid, index):
+    """B1 (est-sy342.102, hold 7562226810): positive evidence that THIS run
+    holds a prior attempt for (node nid, fan index or None) — the ONLY thing
+    that lets the front gate fail closed on an UNREADABLE authority. An
+    unreadable state.db proves no OPEN row (its SELECTs raise), and a first
+    spawn has nothing to fence: refusing one strands a fresh node behind a
+    stub-seated or corrupt authority (the hosted ps8i9 / 3acn / sched_live
+    reds). B2 (hold 7563712027): this check gates the WHOLE front gate — the
+    caller evaluates it FIRST and never opens state.db without a prior
+    attempt, so a first spawn pays no lock-retry ladder even when the
+    authority deterministically raises (legI's stub schema). The carriers are
+    the ones the hold names, read off the run's own durable surface: a
+    committed node/item record, its redrive-history
+    archive (the persisted attempts_log lines), or a started event. Started
+    matching follows the writers' order: a fan item's own item.started lands
+    INSIDE spawn(), after the gate, so ANY matching item.started is a prior
+    generation; a solo node's node.started lands at 14511 BEFORE the ladder
+    chain, so only a SECOND row — a prior generation beside this drive's own —
+    proves a re-drive. A missing events.jsonl means nothing ever started; any
+    other read error fails closed (the ladder law keeps its teeth)."""
+    nodes = Path(run) / "nodes"
+    stem = nid if index is None else f"{nid}.{index}"
+    try:
+        if (nodes / f"{stem}.json").exists() or \
+                (nodes / f"{stem}.redrive-history.jsonl").exists():
+            return True
+    except OSError:
+        return True
+    started = "node.started" if index is None else "item.started"
+    starts = 0
+    try:
+        for row in wfcommon.iter_event_rows(run):
+            if row.get("event") == started and row.get("node") == nid and (
+                    index is None or row.get("index") == index):
+                starts += 1
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return starts >= (1 if index is not None else 2)
+
+
+def _redrive_front_gate(meta, kind, ident, node):
+    """H2 (est-sy342.102, hold 7560026941): boot, wait and amend re-drives all
+    enter the ladder chain through the plain spawn() at the head of
+    _drive_retry_ladders — the owner-turn gate inside the two ladders fences
+    only a LADDER's own respawn, so a re-drive's FIRST spawn entered the lane
+    ungated beside a still-billing owner-side turn from a PRIOR attempt (the
+    reviewer's f2_probe: one spawn, gate_calls [], cancel dials []). Before
+    the first spawn, probe the node's session-row family on BOTH skey bases
+    (the reader law: a re-drive's new spawn mints a fresh nonce, so the prior
+    attempt's rows sit on a DIFFERENT base under the same node prefix; a
+    fan-out re-drive spans bases) and take the SAME gate before the spawn.
+    An in-run re-drive is untouched: its kill-site dial already ended (or
+    mirrored) the prior row, so the probe finds nothing open and the chain
+    proceeds exactly as today. No prior open row, or no authority at all:
+    the spawn proceeds as today, no claim stamped (the R4/R5 law). B1 (hold
+    7562226810): an UNREADABLE authority alone refuses only a drive the run
+    positively holds a prior attempt for — _front_gate_prior_attempt — since
+    unreadable SELECTs prove no open row, and failing a FRESH spawn closed
+    over e.g. a schema-mismatched state.db strands nodes that never had an
+    attempt (the hosted ps8i9 / 3acn / sched_live reds). A turn that cannot be proven ended refuses typed as
+    `precondition` (the hw-sq1 never-spawned shape: attempts 0, never
+    retried) with node.retry_refused and the owner_turn payload; the retry
+    budget is never drawn. Returns the refusal record, or None to let the
+    ladder chain proceed."""
+    nid = (ident or {}).get("node")
+    if not (isinstance(nid, str) and nid):
+        return None
+    run = meta["_run"]
+    index = (ident or {}).get("index")
+    # B2 (hold 7563712027): the prior-attempt check gates the WHOLE front gate.
+    # Without positive evidence of a prior attempt the drive is origin/main's
+    # first-spawn path: state.db is NEVER opened, so an authority that raises
+    # deterministically (legI's stub schema) costs the fresh spawn nothing —
+    # no ro open, no 12 x 50 ms lock-retry ladder, no sleep.
+    if not _front_gate_prior_attempt(run, nid, index):
+        return None
+    home = Path(_node_route_home(node))
+    for prefix in wfcommon.skey_node_prefixes(Path(run).name, nid):
+        fam = prefix + (f"{index}:" if index is not None else "")
+        rows, state = _lane_turn_rows(fam, home)
+        if state == "absent":
+            return None                        # honest absence: today's path
+        if state != "ok" or rows:
+            # B1 (hold 7562226810): `unreadable` reaches here only when the
+            # run positively holds a prior attempt — the ladder law's
+            # fail-closed half.
+            ot = _owner_turn_gate(meta, {"skey": fam, "profile_home": str(home)})
+            if not ot["pass"]:
+                entry = _owner_turn_entry({"error_class": "precondition"}, ot)
+                # est-sy342.129 (MERGE FU-2, probe C5a/C5b): the refusal
+                # survives a failed events.jsonl append — the record is the
+                # verdict, the event is evidence. On this path the very file
+                # whose read error proved the prior attempt can also refuse
+                # the append (directory / chmod-000 -> IsADirectoryError /
+                # PermissionError); letting it escape handed the ladder
+                # caller an untyped exception instead of the typed
+                # `precondition` refusal. Bare Exception per the stream-fault
+                # law (a closed stream raises ValueError, not OSError).
+                try:
+                    log(run, kind + ".retry_refused", error_class="precondition",
+                        reason=_owner_turn_refusal_text(ot, "precondition"),
+                        owner_turn=dict(ot.get("payload") or {}, refused=ot["refused"]),
+                        **(ident or {}))
+                except Exception:
+                    pass                # evidence lost; the verdict stands
+                return {"status": "failed", "error_class": "precondition",
+                        "error": _owner_turn_refusal_text(ot, "precondition"),
+                        "retry_refused": ot["refused"],
+                        "owner_turn": dict(ot.get("payload") or {}),
+                        "attempts_log": [entry], "attempts": 0, "ms": 0}
+            # est-sy342.129 (MERGE FU-2) extends to the PASS path per
+            # est-sy342.140 FU-2: a fence that PASSED must not die on its
+            # own evidence append — the verdict stands, the event is
+            # evidence (same never-raises law and same bare-Exception
+            # reason: a stream fault raises ValueError, not OSError).
+            try:
+                log(run, kind + ".redrive_gated", owner_turn=ot.get("proof"),
+                    **(ident or {}))      # the fence ran and passed — evidence,
+            except Exception:
+                pass                      # not a silent spawn (R8's law for
+            # the in-ladder gate; S15 pins the guard, the reversal is
+            # removing it)
+    return None
+
+
 def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
     """The ONE four-rung ladder chain (est-t0vz park, transient, hw-23c
     bounded, #61 quiesce): the fan-out item worker and the solo branch
     hand-inlined identical copies. `ident` is every rung's ev_kw (read-only
     there) and feeds the bounded ladder's index (absent on a solo node);
-    `cancel` (wf159c finding 3) rides park/transient."""
+    `cancel` (wf159c finding 3) rides park/transient. est-sy342.102 H2: the
+    chain FRONT-gates the first spawn when the node's session-row family
+    still carries an OPEN row of a prior attempt — a re-drive is exactly as
+    fenced as a ladder respawn."""
+    refusal = _redrive_front_gate(meta, kind, ident, node)
+    if refusal is not None:
+        return refusal
     r = _ratelimit_park(meta, spawn(), spawn, kind, ident, node=node, cancel=cancel)
     r = _transient_retry(meta, r, spawn, kind, ident, node=node, cancel=cancel)
     r = _bounded_retry_tuned(meta, r, spawn, kind, ident, node=node, index=ident.get("index"))
@@ -13982,7 +15672,11 @@ def _steer_bake(run, node, index, spawn_no):
     LATER generation may still act on; the exception is the budget cue: a cue
     stamped to a prior spawn names THAT generation's remaining turns, so it is
     DRAINED, not re-baked (drained_cues counts the drain) — a respawn prompt
-    never carries a cue the prior spawn already saw."""
+    never carries a cue the prior spawn already saw. INDEX DISCIPLINE
+    (est-orcj9.606): the addressee is ONE (node,index), so a SIBLING fan-out
+    item's cue is a foreign generation too and is drained from every other
+    item's bake — the bake filter reads the cue's own index, never just the
+    node."""
     nf = _node_file(node, index)
     d = run / "steer"
     d.mkdir(parents=True, exist_ok=True)
@@ -14004,7 +15698,12 @@ def _steer_bake(run, node, index, spawn_no):
             continue
         if msg.get("cmd") == "kill" or msg.get("node") != node["id"] or msg.get("text") is None:
             continue
-        if msg.get("budget_cue") and cue_seen:
+        if msg.get("budget_cue") and (cue_seen or msg.get("index") != index):
+            # E14 (est-orcj9.606): the cue addresses ONE (node,index). A cue
+            # stamped to a prior spawn of this lane (cue_seen) or to a SIBLING
+            # fan-out item is a foreign generation's turns-left fact — drained,
+            # never baked, or the fresh lane spawns lied-to (measured: 4 of 4
+            # later lanes told '5 turns left' against max_turns=26).
             drained += 1
             continue
         recs.append({"i": i, "text": msg["text"]})
@@ -14745,6 +16444,21 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             #       and exempt from a cutoff this boot owes nothing to —
             #       cancelling it DESTROYS the one ledger row whose loss
             #       entails it, overwriting the evidence the recovery reads.
+            # A DYNAMIC roster is NOT exempt from this scan (est-sy342.137): the
+            # crash → `wait` → resume path relaunched and re-committed the DONE
+            # legs of an `items_from` fan (field incident rc11-p1, run
+            # 20261210-035701-hw-rc11-p1 items 3–8), because the scan scoped its
+            # claims to static defs. The claim gate is the dispatch-input
+            # capture, not the def: a dynamic leg is seeded only where the scan
+            # can bind its record to the captured bytes for the value this wave
+            # would dispatch at that index — so a roster that moved still
+            # re-launches wholesale (the #692-F law), and a roster that did not
+            # keeps its receipts byte-exact. The pool's SUBMISSION order is
+            # untouched on purpose: the seeding alone is what returns the freed
+            # slots to unfinished work, and promoting `running` markers ahead of
+            # never-started legs would change WHICH leg a live cutoff catches —
+            # the outcome the S law pins at M2/M3/M5 in
+            # tests/test_fan_redrive_preserve_sy342_40.py.
             # Why scan-time and not "the source of the crossing row" (the
             # exact-head hold on #820 at 5e77dbaf): seeding interleaves with
             # live work under the pool, so the LAST COUNTED receipt
@@ -14757,24 +16471,23 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             replayed_idx = set()
             started_marker = set()
             _never = threading.Event()          # wave-local: never set
-            if not dynamic_fanout:
-                _pres, _failed_legs, _started_legs = wfcommon.fan_item_replay_scan(
-                    run, byid, node)
-                for _stem, _irec in _pres.items():
-                    if not (0 <= int(_stem) < len(items)):
-                        continue            # roster shrank under a drifted def
-                    _i = int(_stem)
-                    results[_i] = {"status": _irec.get("status"), "item": items[_i],
-                                   "output": _irec.get("output"), "ms": _irec.get("ms") or 0,
-                                   "attempts": _irec.get("attempts") or 0,
-                                   "attempts_log": _irec.get("attempts_log") or [],
-                                   "skey": _irec.get("skey"),
-                                   "log_path": _irec.get("log_path"),
-                                   "replayed": True}
-                    replayed_idx.add(_i)
-                    if _irec.get("status") == "done":
-                        done_count[0] += 1
-                started_marker = {int(s) for s in _started_legs}
+            _pres, _failed_legs, _started_legs = wfcommon.fan_item_replay_scan(
+                run, byid, node, items=(items if dynamic_fanout else None))
+            for _stem, _irec in _pres.items():
+                if not (0 <= int(_stem) < len(items)):
+                    continue            # roster shrank under a drifted def
+                _i = int(_stem)
+                results[_i] = {"status": _irec.get("status"), "item": items[_i],
+                               "output": _irec.get("output"), "ms": _irec.get("ms") or 0,
+                               "attempts": _irec.get("attempts") or 0,
+                               "attempts_log": _irec.get("attempts_log") or [],
+                               "skey": _irec.get("skey"),
+                               "log_path": _irec.get("log_path"),
+                               "replayed": True}
+                replayed_idx.add(_i)
+                if _irec.get("status") == "done":
+                    done_count[0] += 1
+            started_marker = {int(s) for s in _started_legs if 0 <= int(s) < len(items)}
             # A cutoff whose quorum is satisfied by the standing receipts
             # ALONE fires the same cancel branch the first live completion
             # would fire: the replayed legs do NOT skip the transition, they
@@ -15002,6 +16715,18 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             row["item"] = val
                         else:
                             row.pop("item")
+                    if dynamic_fanout and "item" in row:
+                        # est-sy342.158 (#969 FU-2): stamp the SHA-256 of the
+                        # canonical dispatch bytes onto the record being
+                        # committed. Fixed width at any size: the bounded
+                        # capture (16 KB slot / 64 KB doc) can drop this leg's
+                        # slot, and the committed row still points at its own
+                        # dispatched value for a later resume's replay claim
+                        # (wfcommon._dynamic_leg_is_bound digest path). An
+                        # adopted row without a proven capture pops its item
+                        # above and stays unstamped — the adopted-merge law
+                        # (never stamp a newly enumerated value) is untouched.
+                        r["idig"] = wfcommon.item_dispatch_digest(row["item"])
                     results[i] = row
                     if r["status"] == "done":
                         done_count[0] += 1
@@ -15728,10 +17453,14 @@ def gate_owner_routing(run):
     _identity_stamps; the runner has no reason to re-derive them). Returns
     {owner, dispatched_by, env, conflicts}: env is the pin map to bake (empty
     strings for honest absence), conflicts lists every ambient identity that
-    DISAGREES with a run claim — an ambient HERMES_SESSION_ID against a
-    non-empty owner.session_id, or an inherited pin (ancestor runner, #243
-    shape) against the run value. An unbound run plus an ambient session id is
-    NOT a conflict: the empty pin is the honest answer, and the run claims
+    DISAGREES with a run claim — an inherited routing pin (ancestor runner,
+    #243 shape) against the run value. An ambient HERMES_SESSION_ID is NOT a
+    conflict voter (est-sy342.133 FU-2 removed the leg): the only production
+    caller is park_gate, which runs in the runner, and the runner pops that
+    name at boot (est-sy342.118 item 1), so no runner or in-process
+    production path reaches this function with the name still set. An
+    unbound run plus an ambient session id is NOT a conflict either: the
+    empty pin is the honest answer, and the run claims
     nothing for the ambient value to contradict."""
     m = jload(Path(run) / "run.json", {}) or {}
     own = m.get("owner")
@@ -15741,10 +17470,6 @@ def gate_owner_routing(run):
     dispatched = str(dispatched) if dispatched else None
     env = {WF_OWNER_PIN: owner or "", WF_DISPATCHED_BY_PIN: dispatched or ""}
     conflicts = []
-    _amb = str(os.environ.get("HERMES_SESSION_ID") or "").strip()
-    if _amb and owner and _amb != owner:
-        conflicts.append({"ambient_key": "HERMES_SESSION_ID", "ambient": _amb,
-                          "run_value": owner})
     for _k, _v in ((WF_OWNER_PIN, env[WF_OWNER_PIN]),
                    (WF_DISPATCHED_BY_PIN, env[WF_DISPATCHED_BY_PIN])):
         if _k in os.environ and os.environ[_k] != _v:
@@ -16029,6 +17754,16 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             _pv = pump()
             if _pv in ("stopped", "reloaded", "budget_exhausted"):
                 return _pv
+            if _pv == "serve_hold":
+                # est-sy342.77 B1 (HOLD 7580849902): a deferred SELF-SERVE hold
+                # became servable while THIS park polls, and a pump pass may not
+                # serve it (est-sy342.31: no service from pump mode, no nested
+                # park) — so unwind the park instead of burning the deadline.
+                # The gate stays `pending`: the caller's `continue` re-derives,
+                # the pass-head re-entry serves the hold, and this gate's next
+                # park takes the `_repark` anchor below — the unwind costs this
+                # park's own elapsed window, never a fresh one.
+                return "released"
             if node_rec(run, gate, byid)[0] != "pending":
                 return "released"   # settled out-of-band; top of loop re-derives
         if hold and ht is None and pump is None:
@@ -16156,8 +17891,16 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                     # claims nobody) ride every probe spawn, so a callback can bind
                     # to the run's native identity with ambient residue unable to
                     # vote; HERMES_HOME is not touched (routing, not privileges).
+                    # est-sy342.118 item 1 adds the ONE deletion to that law: a
+                    # probe is a non-agent runner descendant, so the ambient
+                    # HERMES_SESSION_ID is stripped from its env — an id it never
+                    # owns would outrank the run's depth pins in the door's gate
+                    # (the runner already dropped it at boot; stated explicitly
+                    # at the seam so the law survives any future env re-bake).
+                    _probe_env = {k: v for k, v in os.environ.items()
+                                  if k != "HERMES_SESSION_ID"}
                     cp = _aux_run(w["until_argv"], timeout=budget, cwd=str(run),
-                                  env={**os.environ, "HERMES_WF_RUN_DIR": str(run),
+                                  env={**_probe_env, "HERMES_WF_RUN_DIR": str(run),
                                        "HERMES_WF_RUN_ID": run.name, **_routing["env"]})
                     last = {"last_exit": cp.returncode, "check_budget_s": budget,
                             "stdout_tail": cp.stdout[-400:], "stderr_tail": cp.stderr[-400:]}
@@ -16493,6 +18236,35 @@ def main(run_id):
     # a direct CLI invocation — the owner-resume shape, always allowed to run.
     _spawned_by = os.environ.pop("HERMES_WF_SPAWNED_BY", None)
     meta = jload(run / "run.json", {}) or {}
+    # est-sy342.110 (#447): this process IS a run at its stamped level. Export
+    # the depth (and this run's id) into the runner's own environment at boot,
+    # and — below, at every spawn seam — into every child's env, so a `wf.py
+    # dispatch`/`run` CLI spec-loading the door inside a child sees the level it
+    # was launched at through the door's depth gate with no session join. The
+    # value comes from THIS run's record (a pre-knob run.json is honestly 1),
+    # so a WF_RUN_DEPTH inherited from some ancestor shell is replaced by the
+    # truth, never trusted as one. Non-HERMES names on purpose: core's
+    # client-env filter (agent/session_client_env.py `_travels`) drops HERMES_*
+    # before a session's tool env, and these pins are exactly the ones an
+    # operator may list under `terminal.client_env_passthrough` to let a
+    # served node's Bash-spawned `wf.py dispatch` carry its depth.
+    _meta_depth = meta.get("depth")
+    # est-sy342.118 item 1 (operator ruling on the #916 follow-up): the runner
+    # is NOT an agent. Drop core's last-bound HERMES_SESSION_ID from this
+    # process's environment at boot so every NON-AGENT child that copies it
+    # (machine-gate until_argv probes, helper commands) launches without an id
+    # the door's depth gate would rank ABOVE these pins: an inherited id joins
+    # whatever session it names, proves the caller NOT a child, and admits a
+    # past-cap level — the under-count this cure ends. A door-spawned boot gets
+    # the same drop from _spawn_runner's env build; a direct CLI boot carries
+    # the invoking shell's own id, which is exactly the residue a runner must
+    # not keep. Agent children rebind their own id as today.
+    os.environ.pop("HERMES_SESSION_ID", None)
+    os.environ["WF_RUN_DEPTH"] = str(_meta_depth
+                                     if isinstance(_meta_depth, int)
+                                     and not isinstance(_meta_depth, bool)
+                                     and _meta_depth >= 1 else 1)
+    os.environ["WF_RUN_ID"] = str(run_id)
     if not jload(run / "graph.json", {}):
         emit(f"WORKFLOW_FAILED {run_id} (no graph.json)")
         _notify_terminal(run, "run.failed", key="pre-start: no graph.json")
@@ -17124,7 +18896,40 @@ def main(run_id):
             # line above) and the runner_exit.json `budget_exhausted` verdict
             # riding main()'s write at exit. The event row had one writer and
             # zero readers in repo, docs, dashboard, desktop and tests.
-            finalize(run, rs.graph, "partial")
+            # est-sy342.123 F1: the SAME skip ledger the done close runs
+            # applies here — an unpaid debt refuses the graceful partial
+            # exactly like it refuses a done: no run.partial line is written
+            # (the close never happened), the run.blocked twin carries the
+            # rows AND the cap facts (exhausted/never_launched stay verbatim
+            # on the refusing line so the cap truth is never thrown
+            # overboard), and the WORKFLOW_FAILED line rides the shared
+            # last-boundary drain, same order as the done-close arm. A paid
+            # (or rowless) debt closes partial with the rows on the
+            # run.partial line.
+            _sl = wfcommon.skip_ledger(
+                rs.nodes, states,
+                lambda c: jload(run / "nodes" / f"{c}.json", {}) or {})
+            _sl_gaps = [g for g in _sl["rows"] if not g["ok"]]
+            if _sl_gaps:
+                _names = "; ".join(
+                    f"{g['pruned']} -> " + ",".join(g["consumers"])
+                    + (f" (named alternate `{g['alt_missing']}` never ran green)"
+                       if g.get("alt_missing")
+                       else " (no alternate_validation, no skip_ok)")
+                    for g in _sl_gaps[:8]) + (
+                    f"; +{len(_sl_gaps) - 8} more" if len(_sl_gaps) > 8 else "")
+                log(run, "run.blocked", failed=[], blocked=[],
+                    error_class="skip_unvalidated",
+                    skip_ledger=_sl["rows"], skip_ledger_rows_total=_sl["rows_total"],
+                    exhausted_nodes=list(_capped), never_launched=list(never))
+                _notify_terminal(run, "run.failed", key="skip unvalidated",
+                                 graph=rs.graph)
+                _v = _recheck_or("blocked by skip_unvalidated: " + _names)
+                if _v is _REPASS: continue
+                _notice_last_boundary_drain(
+                    run, rs.graph, f" (skip unvalidated: {_names})", _v)
+                return _v
+            finalize(run, rs.graph, "partial", skip_ledger=_sl)
             return "budget_exhausted"
         # prune propagation: derived skips become efp-stamped facts (replay-skip law)
         _prune_cascade_commit(run, rs.byid, rs.nodes, states)
@@ -17315,6 +19120,219 @@ def main(run_id):
         m = consume_markers()
         if m == "stopped": return "stopped"
         if m == "reloaded": continue
+        # est-sy342.57 + est-sy342.106 + est-sy342.77: a DEFERRED hold
+        # re-enters its park point at the TOP of the gate decision — ahead of
+        # any gate PICK, and ahead of this pass's terminal verdicts.
+        # est-sy342.77 (leg-G family): with the re-entry sitting at the
+        # terminal edge, a pass whose pick found a machine gate parked that
+        # gate SYNCHRONOUSLY — its pump predicate was empty because the
+        # deferred hold itself starves the only successor — and the deferred
+        # hold's deadline burned inside the park: `gate.wait_timeout` fired
+        # for the machine gate and the by-check release never came (hosted
+        # red 47966466657 @716815a5 and PR #901 run 48233120662 @40c64e10,
+        # shard 6). est-sy342.106 item 1: the same re-entry on a STALE pass
+        # parked over a retirement the fresh ledger shows runnable — the
+        # staleness gate leads the re-entry here exactly as the row named it
+        # (the bound argument is unchanged: every re-pass consumes a real
+        # retirement, est-sy342.29 cycle-2). The park keeps the SAME laws as
+        # the inline arm: an answer that landed meanwhile commits like any
+        # release; the efp-seeded held marker carries the dwell clock; the
+        # owner wake folds on its dedup key. (Machine gates never defer: they
+        # park inline with the pump.) The deferral predicate is the pick's own
+        # `_maybe` — "can work still move" — so a hold never parks ahead of
+        # siblings it must not bind (oaro ruling 3), and a pump pass keeps
+        # the hold deferred exactly as the inline arm defers it inside a pump
+        # (the pick's hold branch re-marks it every pass).
+        if _retired_after_sample():
+            continue
+        # est-sy342.77 B1 (HOLD 7580849902): the re-entry also runs on a PUMP
+        # pass, but only to UNWIND, never to serve — and only while the pump is
+        # inside a machine gate's park (`_parked_gates` non-empty, which is
+        # exactly "some wait gate is polling right now"). A machine gate that
+        # parks WITH the pump around a deferred hold re-enters this pass-head
+        # arm on every poll and never reaches the service point at all, so a
+        # hold that has become servable mid-park starves to the gate's deadline
+        # (the live-sibling interleaving: leg T). Inside a HOLD's own pump park
+        # the arm stays closed: that park serves itself at its own expiry, and
+        # unwinding it would re-park over the same hold (the pick re-adds it
+        # every pass) for churn, never for service.
+        # CHURN-ONLY, NOT LOAD-BEARING (FU-6 of HOLD 7583887816): deleting the
+        # `_parked_gates` clause changes no OUTCOME — inside a hold's own pump
+        # park the arm's dwell test either keeps pumping (identical to the
+        # closed arm) or sees the dwell landed, unwinds this park, and the
+        # outer re-entry commits the same auto-release one pass later on the
+        # `_repark` anchor (elapsed time, never a fresh window). It buys a
+        # bounded re-park cycle, so no leg reddens when it goes; the legs that
+        # pin the pump-park shape itself are V (the pump's work mid-dwell),
+        # W (the all-settled restriction) and Y (the degraded dwell face).
+        if _deferred_holds and (not pump_mode or _parked_gates):
+            _pre_maybe = [n for n in rs.nodes if kind(n).spawns is True
+                          and states[n["id"]] == "pending"
+                          and not _live_ids.get(n["id"])
+                          and not n.get("consolidate")
+                          and deps_ok(n) and deps_res(n)]
+            _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
+                        and states.get(n["id"]) == "pending"), None)
+            # est-sy342.106 item 2 (B2, HOLD 7561446440): the re-entry leads
+            # the pick ONLY where leading is owed. A ready non-deferred gate is
+            # pick-actionable without the operator — it releases on an answer,
+            # skips and prunes on a false `when`, or parks in its own arm — so
+            # parking the hold over it binds a SIBLING, which the shipped
+            # contract forbids (references/grammar.md, Continuous scheduling,
+            # bd_2026-11-13-oaro ruling 3: "a gate holds its DESCENDANTS, never
+            # its siblings … the runner returns the `held` verdict only when
+            # the rest of the graph can no longer progress"). Handing the pass
+            # to the pick costs the deferred hold one pass per sibling gate:
+            # the sibling leaves `pending` on that pass (answer, skip, or
+            # park), so the hold is never starved. The exception is a hold that
+            # resolves WITHOUT the operator — `hold_timeout` AND
+            # `default_option` — because its dwell clock is already burning and
+            # letting a machine gate park first is the exact starvation
+            # est-sy342.77 cures: the hold's own auto-release is what makes the
+            # sibling gate's pump predicate live (legG/legN).
+            _selfserve = (_dh is not None and _dh.get("hold_timeout")
+                          and _dh.get("default_option"))
+            _pick_gate = next((n for n in rs.nodes
+                               if kind(n).spawns is False
+                               and states[n["id"]] == "pending"
+                               and deps_ok(n)
+                               and (not n.get("requires") or deps_res(n))
+                               and n["id"] not in _deferred_holds), None)
+            # est-sy342.77 REOPEN (hosted main run 48499512346 @5d95dfef):
+            # `not _live()` is not quiescence. `_drive` commits the lane's
+            # done record inside `run_agent_node` and pops its live-id only
+            # when that call returns, so a pass head inside that gap reads
+            # the record SETTLED with the lane still LIVE: the staleness
+            # gate stays silent (a durable done is settled), the old
+            # conjunct handed the pass to the pick, and the pick parked the
+            # machine gate — which no pump pass can serve around a deferred
+            # hold (est-sy342.31) — so its deadline expired before the
+            # hold's service: the reopen's FAIL order (leg S pins the
+            # window). A SELF-SERVE hold therefore also leads when every
+            # ledger-live lane reads settled at this pass head: those lanes
+            # are retiring — there is nothing for this park to bind — and
+            # the park runs WITH THE PUMP, so reap and newly-ready spawns
+            # keep flowing while its own dwell lands. A plain hold's law is
+            # unchanged (B2 above; leg O still pins it).
+            # PINNED (FU-1/FU-2/FU-3 of HOLD 7580849902, measured on this
+            # head): leg V deletes the pump argument on this park (D1) and
+            # reddens because the sibling gate's `when`-false skip stops
+            # landing mid-dwell — and so does leg Z, whose reload marker is
+            # then consumed only after the dwell, not by the pump inside the
+            # park.  Leg W drops the all-settled restriction (D2) and reddens
+            # on the release face (the hold parks at the latch instant, the
+            # mirror records a pump-carrying entry, and the sibling's park
+            # and successor both wait out the dwell); T, U and Y fall to the
+            # same mutant — relaxing for UNSETTLED records poisons every
+            # shape that relies on the pump park being the only place a
+            # deferred hold is served mid-dwell.  D3 has TWO faces, pinned by
+            # TWO legs.  The review's LITERAL single-site mutant (the
+            # `_selfserve` protection gone from `_relax` only) is LIVE on a
+            # BARE plain-hold shape: with no second gate in the graph,
+            # `_pick_gate is None` holds by ABSENCE, the mutant's `_relax`
+            # reads True inside the commit→pop window, and the arm parks the
+            # plain hold WITH THE PUMP — park_gate's hold dwell test then dies
+            # on `if _hs >= ht` with ht None (TypeError).  Leg AA pins that
+            # face (red under the literal mutant; pump-less `held at H` at
+            # head).  The `_pick_gate is None` conjunct is a shield ONLY where
+            # a sibling gate is pickable in the window: leg X's graph carries
+            # the wait gate W and W IS the shield, so X reddens only when the
+            # protection is gone at both sites (widened D3b) and a PLAIN hold
+            # gets parked inside the commit→pop window WITH THE PUMP: no
+            # expiry, no answer, the runner stays resident there instead of
+            # exiting `held at H`.
+            _relax = (_selfserve and _live()
+                      and all(states.get(nid) in ("done", "skipped")
+                              for nid in list(_live_ids)))
+            if _dh is not None and (not _live() or _relax) \
+                    and not _pre_maybe \
+                    and (_selfserve or _pick_gate is None):
+                if pump_mode:
+                    # Same service predicate, pump scope, but the unwind is
+                    # gated on serving WITHOUT parking (HOLD 7582749989 R1).
+                    # Handing the run back is still the ONLY legal pump action
+                    # — park_gate unwinds on this verdict and the outer pass
+                    # serves — yet the outer re-entry parks with
+                    # `pump=(_pump if _live() else None)`: with no lane live it
+                    # parks SYNCHRONOUSLY until the dwell lands, and a pump
+                    # pass serves no wait gate either. Unwinding while the
+                    # dwell still runs therefore starves every OTHER parked
+                    # machine gate of polls for the rest of the dwell while
+                    # its anchored deadline keeps running — it dies on
+                    # re-park before its first probe where main released it by
+                    # check. Return the handback only when the outer serve
+                    # commits this pass: a valid answer (immediate commit), no
+                    # `hold_timeout` (a plain hold's pump-less park returns
+                    # `held` on its first iteration — no dwell to park over,
+                    # main's quiescent plain-hold exit, never a raise), or the
+                    # dwell landed by park_gate's own arithmetic
+                    # (`int(now - since) >= hold_timeout`) read from the
+                    # hold's announce-seeded face. A missing, unreadable or
+                    # since-less face is NOT servable from pump scope:
+                    # park_gate's since-less rule re-clocks a FRESH hold
+                    # (since at the serve pass), so its whole dwell would be
+                    # that synchronous park — the R1 shape re-anchored. Keep
+                    # pumping instead; service then falls to a later re-entry
+                    # once the pumping park unwinds, exactly how main serves
+                    # an aged deferred hold. A plain hold does not reach this
+                    # arm on an ordinary pump pass — `_pick_gate` counts the
+                    # very gate whose park is pumping, so the last conjunct
+                    # reads False unless the deferred hold resolves without the
+                    # operator.
+                    # DEFENSIVE, NOT A LIVE CASE (FU-9 of HOLD 7583887816): the
+                    # `_hht is None` disjunct below is the type guard for the
+                    # one face that still reaches it — the pumping gate's OWN
+                    # deps going unsettled mid-park (a rework re-pends its
+                    # parent) makes `_pick_gate` read None for that pass, and a
+                    # timeout-less hold then enters with `_hht` None. Without
+                    # the disjunct the dwell test is `int(...) >= None`, a
+                    # TypeError inside a pump pass. So the disjunct is kept as
+                    # a defensive arm, not as a described live case.
+                    _hmk = jload(run / "gates" / f"{_dh['id']}.held.json", {}) or {}
+                    _hsn = _hmk.get("since") if isinstance(_hmk, dict) else None
+                    _hht = _dh.get("hold_timeout")
+                    if (gate_answer_valid(run, _dh, rs.byid) is not None
+                            or _hht is None   # defensive: see the block above
+                            or (isinstance(_hsn, (int, float))
+                                and int(time.time() - _hsn) >= _hht)):
+                        return "serve_hold"
+                    _dh = None   # dwell running or face unreadable: keep pumping
+                if _dh is not None:
+                    _dhid = _dh["id"]
+                    _deferred_holds.discard(_dhid)
+                    _ans = gate_answer_valid(run, _dh, rs.byid)
+                    if _ans is not None:
+                        _gate_release_commit(run, _dh, rs.byid, _ans)
+                        continue
+                    # FU-4 of HOLD 7580849902: a pump pass inside this park
+                    # re-picks the hold (it is pending, and the pick's
+                    # pump-scope skip knows only `_parked_gates`) and re-adds
+                    # its id, so the id would outlive the release as a stale
+                    # member. It is inert TODAY — the only route that re-pends
+                    # a released gate is the reload, and the reload clears
+                    # `_deferred_holds` together with `_announced_holds`, which
+                    # is why a re-pended hold re-announces (leg Z pins that
+                    # re-announce) — but the pick SKIPS deferred ids, so a stale
+                    # member is exactly what would swallow the `gate.held`
+                    # announce (and the dwell re-seed, and the owner wake) if a
+                    # second re-pend route ever lands. Discard on every exit
+                    # path from the park: behaviour-neutral hygiene.
+                    try:
+                        _r = park_gate(run, _dh, rs.byid, consume_markers,
+                                       kind="hold",
+                                       # FU-1 (D1): the pump rides this park on
+                                       # purpose — the pump pass commits the
+                                       # sibling's `when`-false skip mid-dwell
+                                       # (leg V) and consumes the amended
+                                       # graph's reload here, not one outer
+                                       # pass after the dwell (leg Z dies with
+                                       # V under this mutant).
+                                       pump=(_pump if _live() else None))
+                    finally:
+                        _deferred_holds.discard(_dhid)
+                    if _r == "stopped": return "stopped"
+                    if _r == "held": return f"held at {_dhid}"
+                    continue
 
         # est-1n7gx (collapse-to-one law): declaration-order contract, named here —
         # when several gates are simultaneously ready (branch twins), the pick is the
@@ -17599,25 +19617,6 @@ def main(run_id):
             # unwinds. Finalizing here would fail a run whose only live node
             # is a gate polling inside its own park.
             return "pass"
-        if _deferred_holds:
-            # A hold that deferred for live lanes re-enters its park point the
-            # moment the run goes quiescent — SAME park, SAME laws: an answer
-            # that landed meanwhile commits like any release; the efp-seeded
-            # held marker carries the dwell clock; the owner wake folds on its
-            # dedup key. (Machine gates never defer: they park inline with the
-            # pump.)
-            _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
-                        and states.get(n["id"]) == "pending"), None)
-            if _dh is not None:
-                _deferred_holds.discard(_dh["id"])
-                _ans = gate_answer_valid(run, _dh, rs.byid)
-                if _ans is not None:
-                    _gate_release_commit(run, _dh, rs.byid, _ans)
-                    continue
-                _r = park_gate(run, _dh, rs.byid, consume_markers, kind="hold")
-                if _r == "stopped": return "stopped"
-                if _r == "held": return f"held at {_dh['id']}"
-                continue
         # est-sy342.57: the complementary stale-window on the terminal-verdict
         # side. A lane live at its own sample can retire AFTER this pass's
         # ready/re-pass check (the retirement the est-sy342.29 re-pass guard
@@ -17640,7 +19639,9 @@ def main(run_id):
         # bound — B1 at c2842edf. A crash-retire that never committed IS
         # was-live on the pass where it retires and re-passes once; on the
         # next pass it is no longer was-live and falls through to the
-        # ordinary verdict, exactly as before.
+        # ordinary verdict, exactly as before. (est-sy342.106/est-sy342.77:
+        # the deferred-hold re-entry, once a resident of this edge, now leads
+        # the gate decision above the pick with its own copy of this gate.)
         if _retired_after_sample():
             continue
         _ab = _abort_flag(run)
@@ -17729,6 +19730,39 @@ def main(run_id):
                 _notice_last_boundary_drain(
                     run, rs.graph, f" (dead end: {_names})", _v)
                 return _v
+            # est-orcj9.18.1 (adopted law, enforcement half): the run.done skip
+            # ledger. A when-pruned node that is an ancestor of a green-stamped
+            # node owes its proof at this boundary: an `alternate_validation`
+            # that ran (committed done) in THIS run, or an explicit
+            # `skip_ok: true`. An unpaid debt closes the run FAILED with the
+            # typed reason naming the pruned head and its green consumer(s) —
+            # never a silent done over a skipped validation arm. The prune
+            # default stands: an arm whose whole subtree died carries no debt
+            # (zero rows, no ledger key, byte-identical close). The ledger is
+            # recomputed from committed records here and on every cold read
+            # (wfcommon.skip_ledger) — no store, no append, self-cleaning.
+            _sl = wfcommon.skip_ledger(
+                rs.nodes, states,
+                lambda c: jload(run / "nodes" / f"{c}.json", {}) or {})
+            _sl_gaps = [g for g in _sl["rows"] if not g["ok"]]
+            if _sl_gaps:
+                _names = "; ".join(
+                    f"{g['pruned']} -> " + ",".join(g["consumers"])
+                    + (f" (named alternate `{g['alt_missing']}` never ran green)"
+                       if g.get("alt_missing")
+                       else " (no alternate_validation, no skip_ok)")
+                    for g in _sl_gaps[:8]) + (
+                    f"; +{len(_sl_gaps) - 8} more" if len(_sl_gaps) > 8 else "")
+                log(run, "run.blocked", failed=[], blocked=[],
+                    error_class="skip_unvalidated",
+                    skip_ledger=_sl["rows"], skip_ledger_rows_total=_sl["rows_total"])
+                _notify_terminal(run, "run.failed", key="skip unvalidated",
+                                 graph=rs.graph)
+                _v = _recheck_or("blocked by skip_unvalidated: " + _names)
+                if _v is _REPASS: continue
+                _notice_last_boundary_drain(
+                    run, rs.graph, f" (skip unvalidated: {_names})", _v)
+                return _v
             unreceipted = []
             for n in rs.nodes:
                 if states[n["id"]] == "skipped":
@@ -17751,7 +19785,7 @@ def main(run_id):
                 _notice_last_boundary_drain(
                     run, rs.graph, f" (effect receipt {','.join(unreceipted)})", _v)
                 return _v
-            finalize(run, rs.graph, "done")
+            finalize(run, rs.graph, "done", skip_ledger=_sl)
             return "done"
         _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
         _v = _recheck_or("graph stuck")
@@ -17884,7 +19918,7 @@ def main(run_id):
                 log(run, "on_exit.error", error=f"{type(exc).__name__}: {exc}")
     return reason
 
-def finalize(run, graph, status):
+def finalize(run, graph, status, skip_ledger=None):
     nodes = wfcommon.workflow_nodes(graph)
     lines = [f"# Workflow '{graph.get('name', 'workflow')}' — {status}"]
     # est-p318w: every node, graph order, status + output. Rendering only
@@ -17893,13 +19927,32 @@ def finalize(run, graph, status):
     # the node outputs are here. #4: harvested partial output stays in.
     for n in nodes:
         rec = jload(run / "nodes" / f"{n['id']}.json") or {}
-        lines.append(f"\n## {n['id']} — {rec.get('status') or 'no record'}")
+        _line = f"\n## {n['id']} — {rec.get('status') or 'no record'}"
+        _rc = rec.get("route_challenge")
+        if isinstance(_rc, str) and _rc:
+            # est-sy342.104 F1: a done that billed another route carries the
+            # commit-with-note challenge — name it on the status line, never a
+            # bare `done` (an unchallenged line stays main's bytes).
+            _line += " (route_challenge)"
+        lines.append(_line)
         if rec.get("output") is not None:
             lines.append("\n```json\n"
                          + json.dumps(rec.get("output"), ensure_ascii=False, indent=2, default=str)
                          + "\n```")
     (run / "summary.md").write_text("\n".join(lines) + "\n")
-    log(run, f"run.{status}")
+    # est-orcj9.18.1: the skip ledger rides the run.done line (the debt check ran
+    # before this call; every row here is PAID). Honest absence: no key without
+    # rows; bounded by wfcommon.SKIP_LEDGER_ROW_CAP with rows_total naming the
+    # truth — recomputed per finalize, never appended.
+    # est-sy342.123 F1: the PARTIAL close takes the same line — main()'s cap
+    # hook runs the identical debt check before calling finalize, so an
+    # unpaid debt never reaches this branch (the close rode run.blocked
+    # instead); rows that land here are PAID debt on a capped run.
+    if status in ("done", "partial") and skip_ledger and skip_ledger.get("rows"):
+        log(run, f"run.{status}", skip_ledger=skip_ledger["rows"],
+            skip_ledger_rows_total=skip_ledger["rows_total"])
+    else:
+        log(run, f"run.{status}")
     # est-mnd (E10/E11): the terminal boundary flushes deferred cascade
     # notices and trailing re-checks BEFORE the terminal wake, then the
     # lifecycle line names any recorded notice miss next to the verdict —
@@ -18365,9 +20418,17 @@ if __name__ == "__main__":
                 pass                  # no slot, unreadable slot: first probe ever
             _dg_deadline = time.monotonic() + _dg_wait
             _dg_w0 = time.monotonic()
+            # est-sy342.109 item 3 (operator ruling): the NO-RESERVE ARM. This
+            # child answers an admission and spawns nothing, so it books no
+            # titled-create slot; the dispatched runner's real child makes the
+            # one real reservation. Before this, a parked admission paid up to
+            # the whole spacing interval for a spawn that happens later in the
+            # runner as a SECOND booking — the pool was charged twice per
+            # dispatched item. Every other door law still applies verbatim.
             _dg_gate = _door_gate_wait(_GateDir(_dg_dir, _dg_name or "dispatch"),
                                        {"id": "dispatch"}, None, 0, _dg_wait,
-                                       lambda: time.monotonic() >= _dg_deadline)
+                                       lambda: time.monotonic() >= _dg_deadline,
+                                       reserve=False)
             _dg_park["waited_s"] = round(time.monotonic() - _dg_w0, 2)
             if isinstance(_dg_gate, dict):
                 _dg_park["detail"] = _dg_gate.get("error")

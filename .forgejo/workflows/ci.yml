@@ -15,9 +15,10 @@
 # - 16 shard lanes, not 8. The suite is serial within a lane and the lanes are
 #   its only parallelism (suite.py header), so wall clock ~ setup + suite/N.
 # - No setup-* or clone/install steps: hw-ci bakes python 3.14, node 22, uv, gh
-#   and the pinned core. Every job asserts the image's baked pin
+#   and the pinned core. Every job that runs tests asserts the image's baked pin
 #   (/etc/hwci-hermes-pin) equals the HERMES_PIN in .github/workflows/ci.yml, so
-#   a re-pin without a rebuild is red instead of testing a stale core.
+#   a re-pin without a rebuild is red instead of testing a stale core. (`gates`
+#   runs no tests, so it does not assert it.)
 # - No hosted actions at all: checkout is a plain exact-sha git fetch, and the
 #   shard ledgers travel through the forge's own generic package registry
 #   (hw-ci-ledgers/<run id>/shard-N.tgz), because a run's jobs can land on
@@ -107,7 +108,8 @@ jobs:
           FORGE_TOKEN: ${{ github.token }}
         run: |
           python3 .forgejo/scripts/ci_plan.py --event "$GITHUB_EVENT_NAME" \
-            --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --api "$GITHUB_SERVER_URL" \
+            --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
+            --api "$GITHUB_SERVER_URL/api/v1" --server "$GITHUB_SERVER_URL" \
             --token "$FORGE_TOKEN" --ref "$GITHUB_REF" \
             --pr "${{ github.event.pull_request.number }}" \
             --before "${{ github.event.before }}" \
@@ -257,8 +259,14 @@ jobs:
           python3 scripts/suite.py . ci-out --merge $dirs
 
       - name: Demand the plugin-contract leg
-        # A lanes-skipped pass has no plugin-contract result to demand.
-        if: needs.preflight.outputs.skip_lanes != 'true'
+        # A lanes-skipped pass has no plugin-contract result to demand, and a
+        # FAILED preflight has none either — there the Demand-the-preflight-leg
+        # step above owns the story, and this step must not add the misleading
+        # second line 'plugin-contract leg did not pass (result=skipped)'
+        # (est-mwm7b.17 item 2). On every pass that ran the fan-out the demand
+        # fires even when a lane is red (always()), so the fan-in names the
+        # failed leg by name.
+        if: always() && needs.preflight.result == 'success' && needs.preflight.outputs.skip_lanes != 'true'
         run: |
           test "${{ needs.plugin-contract.result }}" = "success" || {
             echo "plugin-contract leg did not pass (result=${{ needs.plugin-contract.result }})";
@@ -279,8 +287,13 @@ jobs:
         run: |
           set -u
           API="$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}"
-          curl -fsS -H "Authorization: token $FJ" "$API?type=generic&q=$LEDGERS&limit=50" > pkgs.json || exit 0
-          python3 .forgejo/scripts/ledger_sweep.py pkgs.json "$LEDGERS" \
+          # The helper pages the list itself until a page comes back empty: one
+          # page is the forge's page size, not the size of the store.
+          # The token is this step's env (its own $FJ), never argv: argv rides
+          # the helper's own procfs cmdline, readable by every same-uid process
+          # while it runs (est-mwm7b.13 MERGE-2). Which secret is here stays an
+          # owner call (est-mwm7b.14); only the channel changed.
+          python3 .forgejo/scripts/ledger_sweep.py --api "$API" --name "$LEDGERS" \
             | while read -r v; do
                 curl -s -o /dev/null -w "drop $v: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" "$API/generic/$LEDGERS/$v"
               done

@@ -42,7 +42,11 @@ discovers no cases is not a pass — the run writes exits.json == [] and
 admission.json green:false + zero_discovery:true and exits nonzero, so a
 suite that ran nothing can never report green. An invalid root (missing
 root or missing tests directory) fails closed as exit 2 BEFORE any out-dir
-side effects, leaving no ledger or admission behind.
+side effects, leaving no ledger or admission behind. A dash-token in the
+out-dir slot (est-sy342.116 — `suite.py . --list`) is likewise refused as
+exit 2 before any side effect: the resolved out-dir basename must not start
+with '-', so a forgotten flag can never mint a dash-named dir that gets
+committed and shipped.
 
 Agent-terminal hermeticity (sys-1w0hoy ask 1): the suite OWNS its child
 environment. An ambient PYTHONPATH (agent terminals, cron, hooks — anything
@@ -241,6 +245,17 @@ def admission(base_reds, reds, baseline_path=None, *, present):
 def parse_args(argv):
     root = Path(argv[1]).resolve()
     out = Path(argv[2]).resolve()
+    # est-sy342.116: a dash-token in the out-dir slot is a forgotten flag, not a
+    # directory. argv[2] is taken unconditionally, so `suite.py . --list` once
+    # resolved the literal token to a NEW dir `--list/` at the repo root and
+    # shipped exits.json into it; the stray got committed on main and rode into
+    # every install. Any resolved basename starting with '-' is refused here —
+    # before any out-dir side effect, matching the #112 validate-first law.
+    if out.name.startswith('-'):
+        print(f'suite: dash-named out-dir {out} is a flag token in the out-dir slot; '
+              'pass suite.py ROOT OUTDIR [flags] — refusing to create a dash-named dir',
+              flush=True)
+        raise SystemExit(2)
     baseline = None
     shard = None            # (i, n) for --shard i/n
     merge_dirs = None       # list of shard out-dirs for --merge
@@ -503,11 +518,18 @@ _NO_TEST_SCRATCH = {'WF_TEST_SCRATCH', 'WF_TEST_SUITE'}
 # lane-identity-key law as HERMES_SESSION_* above. Tests that want an env-carrying
 # seat set it in their own child env (the tool-bridge probes do).
 _NO_LAUNCHER_IDENTITY = {'HERMES_PROFILE'}
+# est-sy342.110 (#447): the nesting pins are per-launch identity — an ambient
+# WF_RUN_DEPTH/WF_RUN_ID in a lane shell would decide every door that reads a
+# pin (and a lane spawned BY a workflow would inherit its launcher's level).
+# Same determinism law as HERMES_SESSION_* above; tests that want a level set
+# it in their own env (the focused depth test).
+_NO_NESTING_PIN = {'WF_RUN_DEPTH', 'WF_RUN_ID'}
 _base_env = {k: v for k, v in os.environ.items()
              if (not k.startswith('HERMES_WF_') or k in _KEEP_WF_ENV)
              and k not in _NO_SESSION_IDENTITY
              and k not in _NO_TEST_SCRATCH
              and k not in _NO_LAUNCHER_IDENTITY
+             and k not in _NO_NESTING_PIN
              # sys-1w0hoy (ask 1, via #580): strip ambient PYTHONPATH so an
              # agent-terminal/cron leak can never decide suite outcomes.
              and k != 'PYTHONPATH'}
@@ -529,7 +551,28 @@ for argv in cases:
         with log.open('w') as fh:
             result = subprocess.run(argv, cwd=root, env={**_base_env, 'HERMES_HOME': str(root / 'tests' / '.suite-home'),
                                                          'WF_RUNS_ROOT': str(_suite_runs_root),
-                                                         'WORKFLOW_SPAWN_SPACING_S': '0'},
+                                                         'WORKFLOW_SPAWN_SPACING_S': '0',
+                                                         # est-sy342.127 (H1, operator ruling 2026-12-10):
+                                                         # the suite owns the child-execution default the
+                                                         # tests see, exactly like the spacing knob above.
+                                                         # A custom-stub `hermes_bin` counts ANY invocation
+                                                         # as a child, so the `chat --help` capability
+                                                         # probe is a phantom spawn in ~10 stub ledgers —
+                                                         # under load WHICH file surfaces is a lottery, so
+                                                         # the suite turns the feature off for every case.
+                                                         # A test that wants the shipped default pops it in
+                                                         # its own env (tests/test_child_managed_sy342_127.py
+                                                         # does); every file that counts stub invocations
+                                                         # ALSO pins it locally, so a solo run stays
+                                                         # deterministic without the harness.
+                                                         'WORKFLOW_CHILD_MANAGED': '0',
+                                                         # est-sy342.110: the suite owns the cap the
+                                                         # tests see — 64 is effectively unbounded for
+                                                         # every fixture (max fixture nesting is 3), and
+                                                         # tests that assert the knob set it in their own
+                                                         # env. An ambient WORKFLOW_MAX_DEPTH=1 in a lane
+                                                         # shell must never redden unrelated cases.
+                                                         'WORKFLOW_MAX_DEPTH': '64'},
                                     stdout=fh, stderr=subprocess.STDOUT, timeout=_per_file_timeout)
         rc = result.returncode
     except subprocess.TimeoutExpired:

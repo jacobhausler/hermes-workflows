@@ -39,6 +39,7 @@ Run: env -u WF_RUNS_ROOT -u HERMES_HOME PYTHONPATH=/opt/hermes
 import importlib.util
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -59,6 +60,12 @@ def check(label, cond, detail=""):
     ok = ok and bool(cond)
 
 TMP = Path(tempfile.mkdtemp(prefix="wf-3acn-"))
+# est-sy342.127 (H1): this stub counts ANY invocation as a child, so the
+# `chat --help` capability probe lands as a phantom spawn (and the probe's
+# own grandchild never gets the runner-pid pin). The operator off-switch
+# keeps this file's ledger at the pre-managed contract; the probe's
+# once-per-runner law is pinned by tests/test_child_managed_sy342_127.py.
+os.environ["WORKFLOW_CHILD_MANAGED"] = "0"
 os.environ["HERMES_HOME"] = str(TMP / "home")
 os.environ["WF_RUNS_ROOT"] = str(TMP / "home" / "workflows")
 # est-3acn re-roll 2026-10-16: main's #439 bounds WORKFLOW_MAX_SEATS to the [4,128] bracket
@@ -399,6 +406,16 @@ if callable(close_fn):
           ledL.get("cause") == "budget_exhausted" and ledL.get("at") == legacy["at"]
           and [o.get("exhausted_nodes") for o in ledL.get("occurrences") or []]
               == [["fo"], ["gate-x"]], ledL)
+
+# ---- est-sy342.142 item 1 (from #958's FU-6 face): the scratch this test makes,
+# this test un-makes. FU-6 fixed only the file it named, so a green run of this
+# one still left wf-3acn-* in TMPDIR forever, one tree per run, on every machine
+# that runs the suite. The leg runs AFTER the removal, so a file that stops
+# cleaning reds HERE - the fan42 pattern from that PR, at the acceptance the
+# bead asks for.
+shutil.rmtree(TMP, ignore_errors=True)
+check("FU-6 hygiene: the test's own wf-3acn-* scratch is gone at exit",
+      not TMP.exists(), str(TMP))
 
 print(("ALL PASS " if ok else "FAILURES PRESENT ") + "test_run_budget_3acn")
 raise SystemExit(0 if ok else 1)

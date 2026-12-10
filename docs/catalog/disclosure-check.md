@@ -5,7 +5,7 @@ Verification of the catalog submission disclosure for `hermes-workflows`
 against the source at this commit; `file:line` cites are exact at audit
 time; the last full re-pin was the v2.1.1 cut — between re-pins trust the
 clause, not the line number (AGENTS.md 4d requires re-pinning at every
-release cut; v2.2.0-v2.5.1 skipped it).
+release cut; v2.2.0-v2.7.0 skipped it).
 
 **Verdict: verified — with one correction.** An earlier draft disclosure said
 the plugin makes "no network calls of its own". Unqualified, that is
