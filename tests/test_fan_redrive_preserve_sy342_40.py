@@ -71,20 +71,28 @@ mirrored rules):
     (the failed verdict itself went stale with the graph), the resume boot
     re-launches ALL SIX legs, and the re-committed records carry the NEW efp:
     invalidated items must still re-run.
-  D dynamic-roster law (run 9, exact-head hold finding 2 on #835): the scan's
-    success/marker classification is STATIC-roster-only. An items_from leg has
-    no 1:1 mapping onto a graph index the efp can prove (its values ride an
-    upstream record's OUTPUT and can move under a byte-identical efp), so
-    dispatch re-launches a dynamic wave wholesale — and then the door's
-    preserved reply, the run.redriven event, the child ledger and the spawn
-    trace must ALL agree nothing item-level was preserved. A dynamic done row
-    advertised as preserved is a receipt the wave overwrites (main's false
-    claim, red at cf0a5b1b). Reply, ledger, events and canonical bytes are
-    tested together. D7-D9 (the exact-head review of #835) close this file's
-    two blind spots on that shape: the standing PRODUCER receipt must survive
-    the wholesale re-drive, every re-driven leg must leave its archive line,
-    and the start claims are checked against the ACTUAL spawns (the fake
-    child's invocation log and the runner's spawn ledger) — an
+  D dynamic-roster law (run 9, exact-head hold finding 2 on #835; RE-RULED by
+    est-sy342.137): the scan's success/marker claim is NOT static-only — a
+    dynamic leg is a claim when the run's own dispatch-input capture BINDS it:
+    the record's base execution key names a capture slot at that canonical
+    index whose value equals the roster value this wave would dispatch there.
+    The efp hashes the node DEF, so an items_from roster's values riding an
+    upstream OUTPUT can move under a byte-identical efp (the cj2 law) — the
+    BIND, not the fingerprint, is what makes a dynamic row's identity decidable.
+    Where it cannot bind (no artifact, a foreign key, a moved value, an
+    unresolvable roster) the leg re-launches as one fresh captured pair
+    (#692-F) and may not be claimed. Run 9 pins the bound shape (door reply,
+    run.redriven event, child ledger, spawn trace and canonical bytes ALL
+    agree); run 14 pins the crash → `wait` → resume face — the field incident
+    (rc11-p1, plugin 2.7.0, run 20261210-035701-hw-rc11-p1) relaunched six DONE
+    dynamic legs over a gateway restart and rewrote their receipts, and freed
+    slots went to committed work while the INTERRUPTED legs waited; run 15
+    drifts ONE producer value and shows the precision: exactly that leg
+    re-launches, its siblings keep their bytes. D7-D9 (the exact-head review of
+    #835) keep their force on the new set: the standing PRODUCER receipt must
+    survive the re-drive, every re-driven leg must leave its archive line, and
+    the start claims are checked against the ACTUAL spawns (the fake child's
+    invocation log and the runner's spawn ledger) — an
     `item.started`-only assertion can agree with a wave that never spawned.
   N ledger-name law (run 10, exact-head hold 1 on #835): a fan's item receipt
     is `<full node id>.<decimal index>.json`, and a node id may legally carry
@@ -781,16 +789,17 @@ for _tag, _done, _leg, _pfx, _label in (
           child_calls(_pfx + "3") == 1, str(child_calls(_pfx + "3")))
 
 # ============ run 9: DYNAMIC roster — the door advertises EXACTLY what the wave
-# reuses (exact-head hold finding 2) ============
+# reuses (exact-head hold finding 2; re-ruled by est-sy342.137) ============
 # Door and wave ride ONE scan, so one gate in that scan decides both sides at
-# once. At cf0a5b1b the scan gates its FINGERPRINT CHECK on `static_roster` —
-# and lets a dynamic roster's done rows through UNVERIFIED as `preserved`.
-# Dispatch replays only static rosters (an items_from roster's values ride an
-# upstream OUTPUT that can move under a byte-identical efp — the cj2 law), so
-# the reply named .0/.1/.3 preserved while the wave launched all six and every
-# claimed record gained a fresh session and output under the same efp. Main has
-# the same false claim; the grammar's law is the opposite: a DYNAMIC roster
-# preserves nothing. Reply, child ledger, events and canonical bytes, together.
+# once. At cf0a5b1b the scan gated its FINGERPRINT CHECK on `static_roster` —
+# and let a dynamic roster's done rows through UNVERIFIED as `preserved`: the
+# reply named .0/.1/.3 while the wave launched all six and every claimed record
+# gained a fresh session and output under the same efp (main's false claim).
+# est-sy342.40's cure was to refuse ALL dynamic claims; est-sy342.137 replaces
+# the refusal with the proof the refusal was missing: a dynamic leg is claimed
+# when the run's dispatch-input capture binds its record key to the value this
+# wave would dispatch at that index. The bound legs are the legs that do not
+# re-launch; the reply, the event, the ledger and the bytes say the same thing.
 def dyn_nodes():
     f = fan_nodes()[0]
     items = f["fanout"].pop("items")
@@ -831,31 +840,31 @@ calls9 = fake_index_calls(r"GOAL-FX40 alpha([0-5]) ", 6, since=lines9)
 led_children9 = sorted(ledger_child_indices(r9, "f", since=led9))
 claims9 = sorted(p["item"] for p in out9.get("preserved", [])
                  if p.get("node") == "f" and "item" in p)
-check("D1 (red at cf0a5b1b: claimed ['3','4','5']) the door claims NOTHING item-preserved on a "
-      "dynamic roster — every f item row it names is a byte the wave re-commits",
-      out9.get("ok") is True and out9.get("re_drive") == ["f"] and claims9 == [],
+check("D1 (red at cf0a5b1b; re-ruled est-sy342.137) the door claims the three BOUND DONE legs "
+      "item-preserved on a dynamic roster — the capture proves their bytes, so they are claims",
+      out9.get("ok") is True and out9.get("re_drive") == ["f"] and claims9 == ["3", "4", "5"],
       json.dumps(out9)[:260])
 _pres_ev9 = [e for e in events(r9)[mark:] if e.get("event") == "run.redriven"]
-check("D2 (red at cf0a5b1b) the durable run.redriven receipt names no item stem either — the "
-      "event, the reply and the ledger tell the same story",
+check("D2 (red at cf0a5b1b) the durable run.redriven receipt names those three item stems and "
+      "no others — the event, the reply and the ledger tell the same story",
       _pres_ev9
-      and not [s for s in next(iter(_pres_ev9), {}).get("preserved", []) if "." in str(s)],
+      and sorted(s for s in next(iter(_pres_ev9), {}).get("preserved", [])
+                 if "." in str(s)) == ["f.3", "f.4", "f.5"],
       json.dumps(next(iter(_pres_ev9), {}).get("preserved")))
-check("D3 dispatch re-launches EVERY dynamic leg: item.started covers all six (the fresh "
-      "captured-pair law #692-F, identical to main's trace)",
-      started9 == set(range(6)), f"started={sorted(started9)}")
+check("D3 (red at cf0a5b1b: all six relaunched) dispatch re-launches ONLY the unbound legs: "
+      "item.started covers the three failed legs 0,1,2 (the bound three are seeded rows; the "
+      "#692-F wholesale pair survives as the DRIFT law — run 15)",
+      started9 == {0, 1, 2}, f"started={sorted(started9)}")
 check("D4 (red at cf0a5b1b) P5's law generalized to both roster shapes: the claimed set is "
       "EXACTLY the legs that never restarted — reply == spawn trace",
       {p["item"] for p in out9.get("preserved", []) if "item" in p}
       == {str(i) for i in set(range(6)) - started9},
       f"claims={claims9} started={sorted(started9)}")
-check("D5 (red at cf0a5b1b: all three claimed bytes drifted) whatever the reply calls "
-      "preserved keeps its bytes — and the reply calls NOTHING preserved, so all three "
-      "standing legs land as fresh sessions under the SAME efp",
-      all(rec(r9, f"f.{i}")["efp"] == efp9[i] and rec(r9, f"f.{i}")["skey"] != skey9[i]
-          and (f"f.{i}" not in {f'f.{c}' for c in claims9}
-               or rec_sha(r9, f"f.{i}") == sha9[i]) for i in done9)
-      and (bool(claims9) or all(rec_sha(r9, f"f.{i}") != sha9[i] for i in done9)),
+check("D5 (red at cf0a5b1b: all three claimed bytes drifted) every leg the reply calls "
+      "preserved keeps its bytes: the three bound legs are sha- AND skey-identical across the "
+      "redrive, under the SAME efp",
+      all(rec(r9, f"f.{i}")["efp"] == efp9[i] and rec(r9, f"f.{i}")["skey"] == skey9[i]
+          and rec_sha(r9, f"f.{i}") == sha9[i] for i in done9),
       json.dumps({i: (rec(r9, f"f.{i}")["efp"] == efp9[i], rec(r9, f"f.{i}").get("skey"),
                       rec_sha(r9, f"f.{i}") == sha9[i]) for i in done9}))
 check("D6 the wave converges done over six outputs (a dynamic redrive pays for itself)",
@@ -870,7 +879,7 @@ check("D6 the wave converges done over six outputs (a dynamic redrive pays for i
 # spawn ledger and the fake child's own invocation log are the same fact at four
 # surfaces — check all four.
 _pro9 = [p for p in out9.get("preserved", []) if p.get("node") == "src"]
-check("D7 the wholesale re-drive keeps the ONE claim a dynamic fan may make: the standing "
+check("D7 the re-drive keeps the ONE claim a dynamic fan always made: the standing "
       "producer receipt rides the reply AND the run.redriven event, as its own node row",
       len(_pro9) == 1 and _pro9[0].get("status") == "done" and "item" not in _pro9[0]
       and _pro9[0].get("efp") == rec(r9, "src").get("efp")
@@ -881,10 +890,11 @@ check("D8 every re-driven leg archived the generation it replaced: the three cre
       all((r9 / "nodes" / f"f.{i}.redrive-history.jsonl").exists() for i in (0, 1, 2))
       and not any((r9 / "nodes" / f"f.{i}.redrive-history.jsonl").exists() for i in (3, 4, 5)),
       str({i: (r9 / "nodes" / f"f.{i}.redrive-history.jsonl").exists() for i in range(6)}))
-check("D9 the starts ride the ACTUAL spawns, not the event log: the fake child took six new "
-      "invocations (one per leg) and the runner's spawn ledger names exactly items 0-5",
-      sum(calls9.values()) == 6 and all(v == 1 for v in calls9.values())
-      and led_children9 == [0, 1, 2, 3, 4, 5] and led_children9 == sorted(started9),
+check("D9 the starts ride the ACTUAL spawns, not the event log: the fake child took three new "
+      "invocations (one per re-driven leg) and the runner's spawn ledger names exactly items "
+      "0,1,2 — the bound legs never re-spawned",
+      sum(calls9.values()) == 3 and all(calls9[i] == (1 if i < 3 else 0) for i in range(6))
+      and led_children9 == [0, 1, 2] and led_children9 == sorted(started9),
       json.dumps({"fake_calls": calls9, "ledger": led_children9,
                   "events": sorted(started9)}))
 
@@ -1186,11 +1196,154 @@ check("W3 (teeth: the resume that rewrites the committed record) the committed i
                   "rewrote": rec_sha(r13, "fan.0") != _sha13}))
 
 
+# ============ run 14: V — the bead's face: a crashed DYNAMIC wave resumed by ===
+# `wait` must not re-launch its committed legs -------------------------------
+# Field incident (plugin 2.7.0, run 20261210-035701-hw-rc11-p1, fan `score`,
+# fanout.items_from: capture.frames, width 9): the gateway restarted at 05:25Z,
+# the runner was reaped `crashed (no exit record)`, and `workflow action=wait`
+# resumed the run at 05:33:16Z. item.started then fired for items 3,4,5,6,7 and
+# 8 — every one of them a committed DONE receipt — and those node records came
+# back `status: running` with no output: the verdicts were gone, the work was
+# re-paid. The INTERRUPTED legs (1, 2, 11, 15-20) were not relaunched first: the
+# freed slots went to finished work. This is run 13's crash face over an
+# items_from roster, where the scan's static-only claim scope let it happen.
+def dyn_crash_nodes():
+    return [{"id": "src", "type": "echo",
+             "output": {"items": [{"q": f"dyn{i} DYNMARK{i}"} for i in range(6)]}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 dyn base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}",
+                        "quorum_mode": "all"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK V-REPORT"}]
+
+
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"   # nothing fails at create: honest
+for _k in ("FAKE_CREATE_FAILS", "FAKE_CREATE_SHARED", "FAKE_ATTEMPT_DIR"):
+    os.environ.pop(_k, None)                            # no counter may gate this run
+r14 = mk("fx40-dyn-crash", dyn_crash_nodes(), item_concurrency=1)
+_p14 = boot("fx40-dyn-crash", want_proc=True, timeout=90,
+            extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "2"})
+_st0_14 = call(action="status", run_id="fx40-dyn-crash")
+_legs14 = {i: rec_opt(r14, f"f.{i}") for i in range(6)}
+check("V1 the crash lands mid-wave on a dynamic roster: items 0,1 are committed done facts, "
+      "item 2 stands at the spawn-time running marker, items 3-5 never started, the fan has no "
+      "aggregate, the run reads interrupted, and the dispatch-input carrier exists",
+      _p14.returncode is not None and _p14.returncode < 0
+      and [_legs14[i].get("status") for i in range(6)]
+      == ["done", "done", "running", None, None, None]
+      and _st0_14.get("status") == "interrupted" and not (r14 / "nodes" / "f.json").exists()
+      and (r14 / "fanout-inputs" / "f.json").is_file(),
+      json.dumps({"rc": _p14.returncode,
+                  "legs": {i: _legs14[i].get("status") for i in range(6)},
+                  "run": _st0_14.get("status"),
+                  "carrier": (r14 / "fanout-inputs" / "f.json").is_file()}))
+_sha14 = {i: rec_sha(r14, f"f.{i}") for i in (0, 1)}
+_skey14 = {i: _legs14[i].get("skey") for i in range(6)}
+_mark14 = n_events(r14)
+_led14 = len(ledger_rows(r14))
+_lines14 = len(FAKELOG.read_text().splitlines())
+call(action="wait", run_id="fx40-dyn-crash", timeout=30)
+_st14 = settle("fx40-dyn-crash", {"done", "failed"}, timeout=90)
+_started14 = started_indices_since(r14, _mark14, node="f")
+_led14b = ledger_child_indices(r14, "f", since=_led14)
+_calls14 = fake_index_calls(r"GOAL-FX40 dyn([0-5]) ", 6, since=_lines14)
+check("V2 (RED at the incident: item.started for six already-done legs) the resumed wave "
+      "starts ONLY the unfinished legs — items 2,3,4,5 — and the two committed receipts never "
+      "restart: event rows, the spawn ledger and the fake's own invocations all agree",
+      _started14 == {2, 3, 4, 5} and _led14b == [2, 3, 4, 5]
+      and all(_calls14[i] == (1 if i >= 2 else 0) for i in range(6)),
+      json.dumps({"starts": sorted(_started14), "ledger": _led14b, "invocations": _calls14}))
+check("V3 (RED at the incident: the done verdicts are gone) the two committed done records "
+      "are byte-identical across the crash and the resume — same state key, same sha256, "
+      "still done",
+      all(rec_sha(r14, f"f.{i}") == _sha14[i] and rec(r14, f"f.{i}").get("status") == "done"
+          and rec(r14, f"f.{i}").get("skey") == _skey14[i] for i in (0, 1)),
+      json.dumps({i: (rec_sha(r14, f"f.{i}")[:8] != _sha14[i][:8],
+                      rec_opt(r14, f"f.{i}").get("status")) for i in (0, 1)}))
+check("V4 (the recovery face) the leg the crash interrupted RE-DRIVES rather than being "
+      "cancelled by the resume: exactly one more child on item 2, its marker record becomes a "
+      "committed done under a fresh state key, and no leg of this wave lands `failed/cancelled`",
+      rec(r14, "f.2")["status"] == "done" and rec(r14, "f.2").get("skey") != _skey14[2]
+      and _calls14[2] == 1
+      and all(rec(r14, f"f.{i}").get("error_class") != "cancelled" for i in range(6)),
+      json.dumps({f".{i}": rec_opt(r14, f"f.{i}").get("status") for i in range(6)}))
+check("V5 the run still converges: done over six item outputs, the aggregate certified once "
+      "over two standing receipts plus four landed legs, and the downstream node spawned once",
+      _st14.get("status") == "done" and rec(r14, "f")["status"] == "done"
+      and len(_items(rec(r14, "f"))) == 6 and rec(r14, "report")["status"] == "done"
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " V-REPORT" in ln) == 1,
+      json.dumps({"status": _st14.get("status"), "agg": rec_opt(r14, "f").get("status"),
+                  "items": len(_items(rec_opt(r14, "f") or {}))}))
+# V6 — teeth at the seam itself: the same ledger, the same records, and a roster
+# whose value MOVED. One leg unbinds, exactly that leg stops being a claim: the
+# #692-F wholesale law, narrowed to the drift it was always about.
+_byid14 = {n["id"]: n for n in json.loads((r14 / "graph.json").read_text())["nodes"]}
+_fnode14 = _byid14["f"]
+_roster14 = [{"q": f"dyn{i} DYNMARK{i}"} for i in range(6)]
+_claim_true = sorted(wfcommon.fan_item_replay_scan(
+    r14, _byid14, _fnode14, items=_roster14)[0])
+_claim_drift = sorted(wfcommon.fan_item_replay_scan(
+    r14, _byid14, _fnode14, items=[dict(_roster14[0], q="dyn0 DRIFTED")] + _roster14[1:])[0])
+_claim_disk = sorted(wfcommon.fan_item_replay_scan(r14, _byid14, _fnode14)[0])
+check("V6 (teeth: a claim reads the roster it is dispatching) the scan claims ALL SIX legs "
+      "over the true roster, FIVE over a roster whose item 0 moved, and answers the SAME set "
+      "with items=None — the door's shape, one computation, no plumbing",
+      _claim_true == [str(i) for i in range(6)]
+      and _claim_drift == [str(i) for i in range(1, 6)] and _claim_disk == _claim_true,
+      json.dumps({"true": _claim_true, "drift": _claim_drift, "disk": _claim_disk}))
+
+# ============ run 15: Y — the drift law on the live path: ONE moved producer ===
+# value unbinds exactly the leg that used to ride it. The field shape again, but
+# the producer's committed OUTPUT is edited between the crash and the resume —
+# the cj2 scenario (an `items_from` roster moving under a byte-identical efp)
+# expressed as bytes instead of as a refusal to claim anything at all.
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"
+r15 = mk("fx40-dyn-drift", dyn_crash_nodes(), item_concurrency=1)
+_p15 = boot("fx40-dyn-drift", want_proc=True, timeout=90,
+            extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "2"})
+check("Y1 the same crash fixture, re-cut: two done receipts, one running marker, three "
+      "never-started legs",
+      _p15.returncode is not None and _p15.returncode < 0
+      and [rec_opt(r15, f"f.{i}").get("status") for i in range(6)]
+      == ["done", "done", "running", None, None, None],
+      json.dumps({i: rec_opt(r15, f"f.{i}").get("status") for i in range(6)}))
+_src15 = json.loads((r15 / "nodes" / "src.json").read_text())
+_src15["output"]["items"][0] = {"q": "dyn0 DRIFTED"}
+(r15 / "nodes" / "src.json").write_text(json.dumps(_src15))   # output moved, def efp untouched
+_sha15 = {i: rec_sha(r15, f"f.{i}") for i in (0, 1)}
+_mark15 = n_events(r15)
+_led15 = len(ledger_rows(r15))
+_lines15 = len(FAKELOG.read_text().splitlines())
+call(action="wait", run_id="fx40-dyn-drift", timeout=30)
+_st15 = settle("fx40-dyn-drift", {"done", "failed"}, timeout=90)
+_started15 = started_indices_since(r15, _mark15, node="f")
+_led15b = ledger_child_indices(r15, "f", since=_led15)
+_calls15 = fake_index_calls(r"GOAL-FX40 dyn([0-5]) ", 6, since=_lines15)
+check("Y2 (the drift law, and the precision of the bind) a producer value that moved unbinds "
+      "ITS leg and only its leg: item 0 re-launches alongside the interrupted 2 and the "
+      "never-started 3,4,5, while item 1 — bound, unchanged — keeps its bytes and spawns zero "
+      "times",
+      _started15 == {0, 2, 3, 4, 5} and _led15b == [0, 2, 3, 4, 5]
+      and all(_calls15[i] == (0 if i == 1 else 1) for i in range(6))
+      and rec_sha(r15, "f.1") == _sha15[1] and rec(r15, "f.1")["status"] == "done"
+      and rec_sha(r15, "f.0") != _sha15[0],
+      json.dumps({"starts": sorted(_started15), "ledger": _led15b, "invocations": _calls15,
+                  "kept1": rec_sha(r15, "f.1") == _sha15[1],
+                  "rewrote0": rec_sha(r15, "f.0") != _sha15[0]}))
+check("Y3 the drifted run still converges done over six outputs",
+      _st15.get("status") == "done" and rec(r15, "f")["status"] == "done"
+      and len(_items(rec(r15, "f"))) == 6,
+      json.dumps({"status": _st15.get("status"), "agg": rec_opt(r15, "f").get("status")}))
+
+
 # teardown: stop anything still live so no daemon outlives the file
 for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash",
              "fx40-src-marker", "fx40-src-commit", "fx40-src-replay",
              "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn", "fx40-dotted",
-             "fx40-o9-fan", "fx40-crash-wait"):
+             "fx40-o9-fan", "fx40-crash-wait", "fx40-dyn-crash", "fx40-dyn-drift"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)
