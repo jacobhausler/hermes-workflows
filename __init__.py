@@ -7000,11 +7000,21 @@ def act_kill(args):
     # to `failed` (terminal) while those lanes are RUNNING — answering
     # already:failed there lied about a running lane and disabled the
     # operator's only sanctioned way to end a hung child for the rest of the
-    # run. The rollup still answers for a runner that is gone.
+    # run. est-sy342.160 F4: the deferral is for the FAILED rollup only, clause
+    # for clause in act_stop's carve-out shape. A run that already logged
+    # run.stopped while its runner exits reads every stop-cancelled lane as
+    # PENDING (node_rec demotes failed+cancelled), and a marker written there
+    # would last the whole run — a killed lane stays killed — against a verdict
+    # the rollup has already closed. The pending-stop and doomed-by-abort
+    # shapes keep the current answer at act_stop's door, so they keep it here
+    # too; the rollup still answers for a runner that is gone.
     _node_st = ((st or {}).get("nodes", {}).get(nid) or {}).get("status")
     if _node_st in ("done", "partial", "failed", "skipped"):   # committed lanes never re-spawn, and a kill there is a no-op (#4 vocabulary)
         return {"ok": True, "already": _node_st}
-    if st and _common.run_is_terminal(st["status"]) and not st.get("runner_live"):
+    _live_failure = (st and st["status"] == "failed" and st.get("runner_live")
+                     and not (r / "stop.request").exists()
+                     and not _common.run_abort_flag(r))
+    if st and _common.run_is_terminal(st["status"]) and not _live_failure:
         return {"ok": True, "already": st["status"]}
     custody = _stop_custody(r, node=nid)   # est-orcj9.121: capture at the seam, before the marker
     kd = r / "kill"
