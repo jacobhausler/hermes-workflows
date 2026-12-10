@@ -19190,14 +19190,22 @@ def main(run_id):
             # and successor both wait out the dwell); T, U and Y fall to the
             # same mutant — relaxing for UNSETTLED records poisons every
             # shape that relies on the pump park being the only place a
-            # deferred hold is served mid-dwell.  Leg X pins D3: removing
-            # `_selfserve` from `_relax` ALONE (the review's literal mutant)
-            # is inert — the `_pick_gate is None` conjunct is the second
-            # shield, and a plain-hold shape always has the sibling pickable
-            # in the window — so the leg reddens only when the protection is
-            # gone at both sites and a PLAIN hold gets parked inside the
-            # commit→pop window WITH THE PUMP: no expiry, no answer, the
-            # runner stays resident there instead of exiting `held at H`.
+            # deferred hold is served mid-dwell.  D3 has TWO faces, pinned by
+            # TWO legs.  The review's LITERAL single-site mutant (the
+            # `_selfserve` protection gone from `_relax` only) is LIVE on a
+            # BARE plain-hold shape: with no second gate in the graph,
+            # `_pick_gate is None` holds by ABSENCE, the mutant's `_relax`
+            # reads True inside the commit→pop window, and the arm parks the
+            # plain hold WITH THE PUMP — park_gate's hold dwell test then dies
+            # on `if _hs >= ht` with ht None (TypeError).  Leg AA pins that
+            # face (red under the literal mutant; pump-less `held at H` at
+            # head).  The `_pick_gate is None` conjunct is a shield ONLY where
+            # a sibling gate is pickable in the window: leg X's graph carries
+            # the wait gate W and W IS the shield, so X reddens only when the
+            # protection is gone at both sites (widened D3b) and a PLAIN hold
+            # gets parked inside the commit→pop window WITH THE PUMP: no
+            # expiry, no answer, the runner stays resident there instead of
+            # exiting `held at H`.
             _relax = (_selfserve and _live()
                       and all(states.get(nid) in ("done", "skipped")
                               for nid in list(_live_ids)))
