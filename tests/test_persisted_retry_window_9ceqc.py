@@ -43,6 +43,21 @@ spawn — the hosted reds at 4d827d0c (test_fan_redrive_preserve_sy342_40 X2/X3,
 test_fan_storm_recovery_scf34 ACCEPT(4c)). Case 4 pins the other side of that
 law: a node that spent its cap, redriven, gets its FULL fresh ladder.
 
+est-sy342.128 (PR #940's MERGE review follow-ups) added the legs that hold the
+lines the first cut left unguarded: U10/U11 (a ratelimit park's respawns are not
+transient grants — the kept entry re-bases so a later boot neither refuses nor
+over-states them), C0/C1b/C2 (a window's `base` is stamped ONCE, by the attempt
+whose death opened it, and every later boot carries it unchanged), U12 (a legacy
+entry with no `base` gets no floor at all), and U13 (a corrupt ledger is not
+evidence a cap was spent). FU-6 of that review asked the closeout to cite the
+rate rather than re-roll it: the 2-in-41 lottery is now replaced by L1 and L4b,
+which force the seam with `FAKE_TRANSPORT_HOLD` instead of waiting for it, and by
+C1b, which pins the anchor those legs depend on. The measurement itself (2 red
+serial hermetic laps in 41 at main tip fa2b357e, attributed to the resumed boot's
+post-grant re-spawn) is recorded in this docstring and in PR #940's body; the
+per-lap logs behind it were not preserved in the review kit, so the number is
+cited, not re-derivable from evidence on disk.
+
 Plain script, no pytest: exits non-zero on the first red.
 """
 import importlib.util
@@ -321,6 +336,101 @@ try:
 finally:
     wf.random = _orig_rand10
 
+# ---------- est-sy342.128 FU-3 (PR #940's MERGE review): a LEGACY entry — one
+# written before the `base` key existed, by a runner that has since been
+# replaced — gets NO floor. The review ruled this behaviour equal to origin/main
+# (its probe P2) and mutant M6 (a missing `base` read as 0, the shape a naive
+# `entry.get("base", 0)` gives) survived the whole focused file, so nothing here
+# held the line. U12 is the gate face: with the logs AHEAD of the file, a
+# base-less entry must neither heal nor refuse. U12b is the ladder face: the
+# remaining rungs still run, and the entry takes its base from THIS boot's dying
+# spawn (a late base can only under-count, which is the safe direction).
+r12 = fresh_run("u12-legacy")
+(r12 / "logs").mkdir()
+for _i12 in range(4):
+    (r12 / "logs" / f"a.a{_i12}.log").write_text("x")
+(r12 / "retry-window.json").write_text(json.dumps(
+    {"a": {"deadline": time.time() - 5.0, "attempts": 1,
+           "log": [{"attempt": 0, "error_class": "transport", "at": "t"}]}}))
+_before12 = json.loads((r12 / "retry-window.json").read_text())
+_after12 = None
+_orig_rand12 = wf.random
+try:
+    _spent12 = wf._honor_retry_window(unit_meta(r12), "a", None, node={"id": "a"})
+    _after12 = json.loads((r12 / "retry-window.json").read_text())
+    check("U12 a legacy entry (no `base`) whose spawn logs are AHEAD of the file gets "
+          "NO floor: no refusal at the gate and no heal of the file it read (the "
+          "pre-#940 behaviour, kept on purpose — a base is never guessed from logs)",
+          _spent12 is None and _after12 == _before12,
+          json.dumps({"spent": _spent12, "after": _after12}))
+
+    # U12b the same entry meeting the ladder: the spawn that died is a.a4, so
+    # the high-water is 3 and the file says 1 — with a floor derived from a
+    # missing base this boot would heal to 3 and run ZERO rungs. It must run
+    # its remaining rung instead, and the save may only then stamp the base at
+    # its own dying spawn (3), never lower.
+    (r12 / "logs" / "a.a3.log").write_text("x")
+    _calls12 = []
+    def _respawn12(**kw):
+        _calls12.append(len(_calls12) + 4)
+        (r12 / "logs" / f"a.a{len(_calls12) + 4}.log").write_text("x")
+        return {"status": "failed", "error": "boom", "error_class": "transport",
+                "raw": "conn", "ms": 5, "spawn": len(_calls12) + 4,
+                "skey": f"a#a{len(_calls12) + 4}", "profile_home": None}
+    _oc12 = wf._attempt_api_calls
+    wf._attempt_api_calls = lambda *a, **k: 0
+    wf.random = random.Random(0.5)
+    try:
+        _rec12 = wf._transient_retry(unit_meta(r12, retry_backoff=[0.01, 0.01]),
+                                     {"status": "failed", "error": "boom",
+                                      "error_class": "transport", "ms": 5, "spawn": 3,
+                                      "skey": "a#a3", "profile_home": None},
+                                     _respawn12, "node", {"node": "a"},
+                                     node={"id": "a"})
+    finally:
+        wf._attempt_api_calls = _oc12
+    _w12 = json.loads((r12 / "retry-window.json").read_text())["a"]
+    check("U12b a legacy entry still runs its remaining rung (the spawn numbers say "
+          "3 live and the file says 1: a guessed floor refuses them all) and takes its "
+          "base from the spawn whose death opened the ladder",
+          _calls12 == [4] and _w12.get("attempts") == 2 and _w12.get("base") == 3,
+          json.dumps({"calls": _calls12, "rec": {k: _rec12.get(k) for k in ("error_class", "attempts")},
+                      "window": _w12}))
+finally:
+    wf.random = _orig_rand12
+
+# ---------- est-sy342.128 FU-5 (PR #940's MERGE review, nit): the heal must not
+# turn a CORRUPT ledger into a refusal. The first cut normalized a non-int or
+# negative `attempts` to 0, which for a node with `retry: {transient: 0}` refuses
+# where the pre-#940 base did not: a junk field in one node's entry becomes a
+# terminal `transport_exhausted` that buries the death the node really died of.
+# U13 pins the corrupt shapes fall through to the clock, and U13b that a
+# READABLE zero ledger still refuses exactly as it did before (the cure is not
+# wider than the bug).
+for _tag13, _val13 in (("str", "x"), ("neg", -1)):
+    r13 = fresh_run(f"u13-corrupt-{_tag13}")
+    (r13 / "logs").mkdir()
+    (r13 / "logs" / "a.a0.log").write_text("x")
+    (r13 / "retry-window.json").write_text(json.dumps(
+        {"a": {"deadline": time.time() - 5.0, "attempts": _val13, "log": []}}))
+    _got13 = wf._honor_retry_window(unit_meta(r13), "a", None,
+                                    node={"id": "a", "retry": {"transient": 0}})
+    check(f"U13 a corrupt attempts ({_val13!r}) under `retry.transient: 0` is not "
+          "evidence the cap is spent: no refusal, no heal (the pre-#940 behaviour)",
+          _got13 is None
+          and json.loads((r13 / "retry-window.json").read_text())["a"]["attempts"] == _val13,
+          json.dumps(_got13))
+r13z = fresh_run("u13-zero")
+(r13z / "logs").mkdir()
+(r13z / "logs" / "a.a0.log").write_text("x")
+(r13z / "retry-window.json").write_text(json.dumps(
+    {"a": {"deadline": time.time() - 5.0, "attempts": 0, "log": []}}))
+_check13z = wf._honor_retry_window(unit_meta(r13z), "a", None,
+                                   node={"id": "a", "retry": {"transient": 0}})
+check("U13b a READABLE zero ledger under `retry.transient: 0` still refuses (a cap of "
+      "zero is spent on its face; the corrupt-ledger cure is not wider than the bug)",
+      isinstance(_check13z, dict) and _check13z.get("attempts") == 0, json.dumps(_check13z))
+
 # ---------- integration half: SIGKILL mid-backoff, resume, window honored ----------
 
 HOME = HERE / "home9y"
@@ -336,6 +446,15 @@ def runner_env():
 
 def spawn_logs(r):
     return sorted((r / "logs").glob("*.log"))
+
+def _ev_count(r, needle):
+    """Lines of <run>/events.jsonl containing `needle` — for legs whose claim is
+    that an event was NOT written (a count, not a substring test, so a second
+    write is caught)."""
+    p = Path(r) / "events.jsonl"
+    if not p.exists():
+        return 0
+    return sum(1 for x in p.read_text().splitlines() if needle in x)
 
 r = mk("est9c-restart",
        [{"id": "a", "type": "agent", "goal": "G"}],
@@ -410,6 +529,14 @@ while time.time() < t_end:
         break
     time.sleep(0.02)
 check("L0 the lost-increment seam was reached (respawn in flight at the kill)", seam)
+# est-sy342.128 FU-4: record what the KILLED boot persisted, so L3 can tell a
+# heal from a rung. `attempts >= 2` alone had no teeth against the pre-#940
+# base: there the resumed boot's own rung-2 save also writes 2 (review FU-4).
+# Only the heal leaves the killed boot's deadline in place and logs no
+# `node.retrying` for the resumed boot — a rung's save rewrites the deadline
+# with its own drawn delay.
+_deadline_at_kill = json.loads((r2 / "retry-window.json").read_text())["a"]["deadline"]
+_retrying_at_kill = _ev_count(r2, "node.retrying")
 time.sleep(2.2)                                  # the orphan dies OUTLIVED: no adoption
 subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", "est9c-lost"],
                env=env2, capture_output=True, text=True, timeout=120)
@@ -425,7 +552,16 @@ check("L2 the resumed boot settles transport_exhausted with the lifetime count 3
 w2 = (r2 / "retry-window.json")
 kept2 = json.loads(w2.read_text()) if w2.exists() else {}
 check("L3 the window file is healed to the proven spent count (restarts cannot "
-      "re-grant the fulfilled rung)", kept2.get("a", {}).get("attempts", 0) >= 2, kept2)
+      "re-grant the fulfilled rung), and that the writer WAS the heal: the deadline "
+      "the killed boot persisted rides unchanged and the resumed boot logged no "
+      "node.retrying of its own — on the pre-#940 base this leg went green on the "
+      "`>= 2` alone only because the 4th spawn's own rung save wrote that 2, and a "
+      "rung rewrites the deadline with its drawn delay",
+      kept2.get("a", {}).get("attempts", 0) >= 2
+      and kept2.get("a", {}).get("deadline") == _deadline_at_kill
+      and _ev_count(r2, "node.retrying") == _retrying_at_kill,
+      json.dumps({"kept": kept2, "deadline_at_kill": _deadline_at_kill,
+                  "retrying": [_retrying_at_kill, _ev_count(r2, "node.retrying")]}))
 
 # L4: the boot-side refusal face, one boot deeper. A SECOND boot also killed
 # mid-its-first-respawn (before it could ladder or commit) leaves the file at
@@ -532,6 +668,80 @@ check("R3 the re-driven window re-stamped its base at the spawn that opened the 
       "only its own spawns)",
       win4b.get("a", {}).get("base") == 3 and win4b.get("a", {}).get("attempts") == 2,
       json.dumps(win4b))
+
+# ---------- est-sy342.128 FU-2 (PR #940's MERGE review): the base a window opens
+# with is its OWN anchor, and every later boot must carry it UNCHANGED. The
+# review's mutant M5 (a live window re-anchored from the caller's `_win_base`,
+# which is this boot's dying spawn number) survived the whole pre-FU-2 file, so
+# nothing here held the carry across boots. This is the cap-3 two-kill leg the
+# review asked for: kill #1 in rung 1's sleep (the wide det-8 band of
+# `retry_backoff: [8.0, 0.2]` — the designed kill, no race), kill #2 the moment
+# the second boot's rung-2 respawn appears (the lost-increment seam, held open by
+# FAKE_TRANSPORT_HOLD). C1b is the FU-2 claim: the base the FIRST boot stamped is
+# what the SECOND boot's save writes, not its own spawn number. C2/C2b are the
+# bound the carry exists to protect: the run stops at cap+1 spawns.
+r5 = mk("est9c-basecarry",
+        [{"id": "a", "type": "agent", "goal": "G", "retry": {"transient": 3}}],
+        retry_backoff=[8.0, 0.2])
+env5 = dict(runner_env(), FAKE_TRANSPORT_HOLD="1.2")
+p5 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "est9c-basecarry"],
+                      env=env5, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+seam5 = False
+for _ in range(10000):
+    time.sleep(0.02)
+    try:
+        _e5 = json.loads((r5 / "retry-window.json").read_text())["a"]
+    except (OSError, ValueError, KeyError):
+        continue
+    if _e5.get("attempts") == 1 and _e5.get("base") == 0 \
+            and not (r5 / "logs" / "a.a1.log").exists():
+        p5.kill()
+        p5.wait(timeout=30)
+        seam5 = True
+        break
+check("C0 kill #1 landed inside rung 1's sleep, after its booking (base 0) and "
+      "before its respawn", seam5,
+      json.dumps({"win": json.loads((r5 / "retry-window.json").read_text())["a"],
+                  "logs": [x.name for x in spawn_logs(r5)]}))
+
+_w5 = json.loads((r5 / "retry-window.json").read_text())
+_w5["a"]["deadline"] = time.time() - 5.0      # the leg is about the LEDGER, not the clock
+(r5 / "retry-window.json").write_text(json.dumps(_w5))
+p5b = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "est9c-basecarry"],
+                       env=env5, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+seam5b = False
+for _ in range(10000):
+    time.sleep(0.02)
+    if (r5 / "logs" / "a.a2.log").exists():   # rung 2's save precedes its respawn
+        p5b.kill()
+        p5b.wait(timeout=30)
+        seam5b = True
+        break
+check("C0b kill #2 landed at the lost-increment seam (the second boot's rung-2 "
+      "respawn in flight, its death unbooked)", seam5b,
+      [x.name for x in spawn_logs(r5)])
+carried5 = json.loads((r5 / "retry-window.json").read_text())["a"]
+check("C1b the second boot's save carried the FIRST boot's base (0): `_win_base` is "
+      "that boot's own dying spawn (1), and a save that re-anchors on it — review "
+      "mutant M5, which the whole pre-FU-2 file let through — moves the window's "
+      "anchor a boot later and under-bills one spawn per boot",
+      carried5.get("attempts") == 2 and carried5.get("base") == 0,
+      json.dumps(carried5))
+
+_w5 = json.loads((r5 / "retry-window.json").read_text())
+_w5["a"]["deadline"] = time.time() - 5.0
+(r5 / "retry-window.json").write_text(json.dumps(_w5))
+time.sleep(2.2)                               # the orphan dies OUTLIVED: no adoption
+subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", "est9c-basecarry"],
+               env=env5, capture_output=True, text=True, timeout=120)
+logs5 = [x.name for x in spawn_logs(r5)]
+check("C2 the node stopped at cap+1 = 4 spawns: an anchor a later boot re-stamps is "
+      "one spawn too cheap for every boot after the first, and the bound is spent on "
+      "phantom grants",
+      logs5 == ["a.a0.log", "a.a1.log", "a.a2.log", "a.a3.log"], logs5)
+final5 = json.loads((r5 / "retry-window.json").read_text())["a"]
+check("C2b the window closed at the cap with the anchor still the first boot's 0",
+      final5.get("attempts") == 3 and final5.get("base") == 0, json.dumps(final5))
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)

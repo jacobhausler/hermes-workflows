@@ -6037,8 +6037,19 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
     if not isinstance(d, dict):
         return None
     if first_sighting and node is not None:
-        seed = d.get("attempts")
-        seed = seed if type(seed) is int and seed > 0 else 0
+        raw = d.get("attempts")
+        # est-sy342.128 (FU-5): a corrupt ledger (a non-int, or a negative count
+        # no save can write) is not evidence the cap was SPENT. An unreadable
+        # count bills zero grants and cannot be floored (the floor below needs a
+        # positive-int ledger too), so it must fall through to the clock exactly
+        # as it did before the window was ever counted: refusing here instead
+        # would hand a junk field a terminal `transport_exhausted` that buries
+        # the death the node actually died of (and #164's fallback ladder trusts
+        # that class), which is a slower and less honest outcome than letting the
+        # deadline and this boot's own ladder decide. A READABLE count — including
+        # a legitimate 0 — spends the cap exactly as hard as before.
+        usable = type(raw) is int and raw >= 0
+        seed = raw if usable and raw > 0 else 0
         cap = _retry_caps(node)[0]
         # est-sy342.122: the spawn-log floor outranks the file when a SIGKILL
         # lost an increment between a rung's respawn and the next save — heal
@@ -6055,7 +6066,7 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
                                base=d.get("base"))
             d = {**d, "attempts": proven}
             seed = proven
-        if seed >= cap:
+        if usable and seed >= cap:
             return d          # spent lifetime cap: the caller must not spawn
     deadline = d.get("deadline")
     if not isinstance(deadline, (int, float)) or isinstance(deadline, bool) \
