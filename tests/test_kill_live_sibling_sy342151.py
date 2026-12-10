@@ -29,7 +29,22 @@ the rollup (no markers, no SIGKILL), and killing the done lane reports the
 RUN's status, not the NODE's. All subprocess legs use the fake hermes; no
 live gateway. The spawn env is filtered (shelf-isolation S6: a new test that
 inherits the caller's env would raise the counted debt).
+
+RUN 4 (est-sy342.160, the #977 follow-ups): three windows a subprocess run
+cannot park a runner in deterministically are pinned as exact run-dir bytes
+instead — the test process holds `runner.lock` over a crafted dir (the ONE
+liveness law: a HELD flock => live), so the door answers over the same bytes
+an exiting runner leaves behind. The legs cover the act_stop carve-out's
+preservation clauses (F1: a present stop.request / abort.json keep answering
+`already: failed`), the node arm's full committed vocabulary (F3: partial and
+skipped answer from the NODE even with the runner live), and the kill/stop
+asymmetry (F4: a kill on the stop-cancelled lane of a run that already logged
+`run.stopped` while its runner exits answers `already: stopped` and writes NO
+marker — a marker there would last the whole run; red at forge/main), plus
+kill's clause-for-clause symmetry with act_stop on the pending-stop and
+doomed-by-abort shapes (also red at forge/main).
 """
+import fcntl
 import importlib.util
 import json, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -108,11 +123,13 @@ check("rollup shape reached: run failed, runner live, both siblings running",
       and (st.get("nodes", {}).get("sib2") or {}).get("status") == "running",
       json.dumps({k: st.get(k) for k in ("status", "runner_live")}))
 
+t_k1 = time.time()
 k1 = door.act_kill({"run_id": "sy342151-rollup", "node": "sib"})
 check("act_kill accepts the live sibling on a failed-rollup run (no `already`)",
       k1.get("ok") is True and "already" not in k1, json.dumps(k1))
 check("act_kill wrote the kill marker", (r1 / "kill" / "sib.json").exists())
 
+t_k2 = time.time()
 k2 = door.act_steer({"run_id": "sy342151-rollup", "node": "sib2", "cmd": "kill"})
 check("steer cmd=kill accepts the live sibling on a failed-rollup run (no `already`)",
       k2.get("ok") is True and "already" not in k2, json.dumps(k2))
@@ -133,11 +150,22 @@ rec_sib2 = json.loads((r1 / "nodes" / "sib2.json").read_text()) if (r1 / "nodes"
 check("killed sibling commits failed / error_class=killed",
       rec_sib.get("status") == "failed" and rec_sib.get("error_class") == "killed",
       json.dumps(rec_sib)[:300])
-check("killed sibling was cut short of its 12 s hold", 0 < (rec_sib.get("ms") or 0) < 9000,
-      f"ms={rec_sib.get('ms')}")
 check("steer-killed sibling commits failed / error_class=killed",
       rec_sib2.get("status") == "failed" and rec_sib2.get("error_class") == "killed",
       json.dumps(rec_sib2)[:300])
+# F2 (est-sy342.160): the bound rides the KILL CONTRACT — time from the kill
+# call to the record commit (measured 0.43 s direct / 2.27 s steer), not from
+# node start. 8 s is ~3.5x the measured worst and stays under the 12 s hold:
+# a no-op kill lands its commit ~10 s after the call and reddens the leg.
+def _commit_latency(r, nid, t_call):
+    f = r / "nodes" / f"{nid}.json"
+    return (f.stat().st_mtime - t_call) if f.exists() else None
+lat_sib = _commit_latency(r1, "sib", t_k1)
+lat_sib2 = _commit_latency(r1, "sib2", t_k2)
+check("SIGKILL bound: act_kill call -> killed-record commit < 8 s (kill contract ~2 s; a no-op kill commits at the lane's 12 s hold)",
+      lat_sib is not None and 0 < lat_sib < 8.0, f"lat={lat_sib}")
+check("SIGKILL bound: steer cmd=kill call -> killed-record commit < 8 s (the steer door keeps the same bound as the direct door)",
+      lat_sib2 is not None and 0 < lat_sib2 < 8.0, f"lat={lat_sib2}")
 check("lane kill did not globally stop the run (no stop.request)",
       not (r1 / "stop.request").exists())
 
