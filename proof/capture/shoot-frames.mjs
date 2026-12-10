@@ -53,8 +53,8 @@ export const FRAMES = [
     notes: 'toast action clicked: gateViewAction selects the run/gate and host.navigate records the hash' },
   { frame: '08-retry-before-inert.png', state: 'error', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'data-wins-over-error BEFORE half: cached census under a failed refetch, clickable — stale · retry chip. The bench tri-state specimen (malformed-id INERT column) is not one plugin state' },
-  { frame: '09-retry-after.png', state: 'error-retry', run: 'demo-hold', ...D, theme: 'dark',
-    notes: 'retry clicked: re-walk answers, cache retained on screen, no fabricated success' },
+  { frame: '09-retry-after.png', state: 'error-retry', run: 'demo-hold', open: true, ...D, theme: 'dark',
+    notes: 'retry clicked over the held record: re-walk answers the same cache, the stale chip clears — cache retained on screen, no fabricated success' },
   { frame: '10-fanstrip-24.png', state: 'fanstrip', run: 'demo-fan24', node: 'fan', ...D, theme: 'dark',
     notes: '::workflow directive card expanded, fan node pill clicked open: all 24 item rows (demo-fan24)' },
   { frame: '11-steer-queued.png', state: 'panel', run: 'demo-steer', node: 'tune', ...D, theme: 'dark',
@@ -77,10 +77,10 @@ export const FRAMES = [
     notes: 'CLOSEST STATIC STATE: the bench gallery is a multi-specimen sheet; rendered as the 12-node sweep whose nodes span the registered tone table on the live canvas' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', closest: true,
     notes: 'CLOSEST STATIC STATE: the ladder is a three-tier specimen; rendered as the NodePanel drawer (Complete tier) over the record' },
-  { frame: '21-motion-budget.png', state: 'fleet', ...D, theme: 'dark', closest: true,
-    notes: 'CLOSEST STATIC STATE: the motion-budget sheet is an instrument, not one state; rendered as the fleet with live rows (motion at default)' },
-  { frame: '22-reduced-motion.png', state: 'fleet', ...D, theme: 'dark', motion: 'reduce',
-    notes: 'fleet with prefers-reduced-motion: reduce emulated (keyframe guard never resolves)' },
+  { frame: '21-motion-budget.png', state: 'fleet', ...D, theme: 'dark',
+    unsupported: 'motion instrument, not one UI state: the budget is only observable over time, and at this head the hoisted admitted animation classes resolve to animation-name none under BOTH no-preference and reduce (measured per frame via the motion_probe this driver records) — a still cannot express it and the closest static render is a pixel-copy of 01 (the prior lap\'s lookalike). Needs the live app (SHOOT.md, Not proven by this fixture).' },
+  { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, ...D, theme: 'dark', motion: 'reduce',
+    notes: 'genuine reduced-motion rendering of the RUNNING scene (demo-steer record) under prefers-reduced-motion: reduce emulation: matchMedia true, admitted classes resolve to none — the calm render, pixels of its own; motion_probe carries the proof' },
   { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark',
     notes: 'no-wrap band at 640' },
   { frame: '24-fleet-720.png', state: 'fleet', w: 720, h: 1024, theme: 'dark',
@@ -131,13 +131,25 @@ const PROBE = `(() => {
   const pluginSheets = [...document.querySelectorAll('style[data-plugin]')].map(el => ({
     dataHref: el.dataset.href || null, hasHrefAttr: el.hasAttribute('href'), rules: ruleCount(el.sheet) }))
   const toasts = [...document.querySelectorAll('.wf-fixture-toast')].map(t => t.textContent.slice(0, 160))
+  const admitted = ['wf-attention', 'wf-pulse-fresh', 'wf-pulse-quiet', 'wf-route-draw', 'wf-settle-failed', 'wf-settle-done', 'wf-collection-fold']
+  const anims = {}
+  for (const c of admitted) {
+    const els = document.querySelectorAll('.' + c)
+    if (els.length) anims[c] = getComputedStyle(els[0]).animationName
+  }
   return JSON.stringify({ pluginRootFound: !!root,
     wf_canvas: pick('--wf-canvas'), wf_recessed: pick('--wf-recessed'), wf_hairline: pick('--wf-hairline'),
+    reduced: !!(globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches),
+    anims,
     styleSheetCount: sheets.length, sheets, pluginSheets, toasts })
 })()`
 
 // ---- head + plugin identity + browser ------------------------------------------
 const head = (await import('node:child_process')).execSync('git rev-parse HEAD', { cwd: ROOT }).toString().trim()
+// The capture-tree pin (RC11 p1 identity law): the fixture that RAN must be
+// named by its tree at the head, not just by the head. Recovered post-hoc at
+// the prior lap; pinned at the source from here.
+const captureTree = (await import('node:child_process')).execSync('git rev-parse HEAD:proof/capture', { cwd: ROOT }).toString().trim()
 const pluginSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'desktop/plugin.js'))).digest('hex')
 const ver = await send('Browser.getVersion')
 
@@ -163,6 +175,15 @@ fs.mkdirSync(OUT, { recursive: true })
 const rows = []
 for (const f of FRAMES) {
   if (ONLY && !ONLY.has(f.frame)) continue
+  if (f.unsupported) {
+    rows.push({
+      frame: f.frame, shot: null, state: f.state, viewport: { w: f.w, h: f.h },
+      theme: f.theme, motion: f.motion || 'no-preference', closest: !!f.closest,
+      unsupported: f.unsupported, browser_product: ver.product, notes: f.notes || ''
+    })
+    console.log('skip ' + f.frame + '  (unsupported)')
+    continue
+  }
   const qs = new URLSearchParams({ state: f.state })
   if (f.run) qs.set('run', f.run)
   // RC11 re-roll (cause 1): landing-owned fleet frames pass NO selection; a
@@ -200,14 +221,17 @@ for (const f of FRAMES) {
     theme: f.theme,
     motion: f.motion || 'no-preference',
     closest: !!f.closest,
+    browser_product: ver.product,
     notes: err ? `FAILED: ${err}` : f.notes,
-    frame_probe: probe && { toasts: probe.toasts, pluginSheetRules: probe.pluginSheets.map(s => s.rules) }
+    frame_probe: probe && { toasts: probe.toasts, pluginSheetRules: probe.pluginSheets.map(s => s.rules) },
+    motion_probe: probe && { reduced: probe.reduced, anims: probe.anims }
   })
   console.log((err ? 'FAIL ' : 'ok   ') + f.frame + (err ? `  ${err}` : ''))
 }
 
 const manifest = {
   head,
+  capture_tree: captureTree,
   plugin_sha256: pluginSha,
   browser: { product: ver.product, userAgent: ver.userAgent },
   tokens_live: tokensLive,
@@ -217,4 +241,4 @@ const manifest = {
 fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 1))
 console.log(`manifest: ${path.join(OUT, 'manifest.json')}  (tokens_live=${tokensLive})`)
 ws.close(); chrome.kill(); srv.close()
-process.exit(rows.some(r => r.frame && (ONLY ? ONLY.has(r.frame) : true) && !r.shot && !/skipped/.test(r.notes)) ? 1 : 0)
+process.exit(rows.some(r => r.frame && (ONLY ? ONLY.has(r.frame) : true) && !r.shot && !r.unsupported && !/skipped/.test(r.notes)) ? 1 : 0)

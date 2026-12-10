@@ -139,7 +139,17 @@ export const setBackend = b => Object.assign(backend, b)
 export const setRenderHook = fn => { renderers.clear(); renderers.add(fn) }
 
 class Qc {
-  invalidateQueries (o) { listeners.forEach(f => f(o)) }
+  invalidateQueries (o) {
+    // The retry law, fixture side: invalidating the census key RE-WALKS it.
+    // Under 'stale-error' the re-walk answers the same cached bytes and the
+    // error tier clears — the cache wins, so no fabricated success. Then the
+    // renderers repaint, which is the retry-after TRANSITION the 09 frame
+    // photographs. (The plugin's chip calls exactly this method; it used to
+    // notify nobody, so 08 and 09 collapsed to one screen.)
+    if (backend.mode === 'stale-error') backend.mode = 'live'
+    listeners.forEach(f => f(o))
+    schedule()
+  }
 }
 const qc = new Qc()
 

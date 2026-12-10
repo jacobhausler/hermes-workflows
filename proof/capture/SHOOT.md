@@ -108,10 +108,44 @@ symptom, fixture-side twin of the href poison; see stubs/react.mjs RAW_TEXT);
 carry `updated` values OLDER than the generated demo-hold — otherwise the
 modal opens on the wrong gate.
 
-Sheets that are not one UI state (21-motion-budget, fleet-filmstrip) render
-their labelled CLOSEST STATIC STATE (manifest `closest: true`); anything the
-fixture cannot stage gets `shot: null` + the reason — never a cropped or
-reused stand-in.
+Sheets that are not one UI state (21-motion-budget, fleet-filmstrip) render their labelled CLOSEST STATIC STATE (manifest `closest: true`); anything the fixture cannot stage gets `shot: null` + the reason — never a cropped or reused stand-in.
+
+## Identity lap (RC11 p1, 2026-12-10) — no frame is another frame's pixels
+
+The 612947e5 lap delivered 27 identities but 24 distinct images: 09 was a byte
+copy of 08 and 21/22 byte copies of 01. Three rules close that here; the manifest
+for every frame now carries `browser_product`, and a `motion_probe`
+(`reduced`, per-admitted-class `animationName`) measured before the screenshot.
+
+- **09-retry-after is its own scene.** The stub's `invalidateQueries` used to
+  notify nobody, so the chip click changed nothing (08≡09). It now performs the
+  re-walk the name promises: under `stale-error` the walk re-serves the cached
+  bytes, the error tier clears, and the renderers repaint — cache wins, no
+  fabricated success. Because a LIVE landing is pixel-equal to a fresh mount
+  (frame 01), the frame stages its row (`?open=1`): the retry transition is
+  photographed over the held record, where the chip's disappearance is visible.
+- **22-reduced-motion renders the RUNNING scene.** Fleet landing under `reduce`
+  was a byte copy of 01 (the animation layer is inert — see the finding below —
+  so emulation changed no pixels on the landing). The frame now rides the
+  demo-steer record (a running run) under `prefers-reduced-motion: reduce`
+  emulation, with DOM proof recorded: `motion_probe.reduced=true` and every
+  admitted class computing to `animation-name: none` — the calm render, pixels
+  of its own (no other frame photographs that record).
+- **21-motion-budget is `unsupported`, with the reason in the manifest.** A
+  budget is observable over time, not in a still; and the closest static render
+  would be the prior lap's lookalike (a byte copy of 01). The sheet needs the
+  live app.
+- Measured at this head: the ONE hoisted animation sheet (golden bytes) emits
+  its admitted CSS as one line with literal `\n` escapes, so CSS parses them as
+  the ident 'n' — every admitted selector becomes `n.wf-*` (matches nothing)
+  and every `@keyframes` after the first is swallowed. Result: `animation-name:
+  none` computed under BOTH preferences; no PNG at this head can show motion
+  anywhere. That is a UI-layer finding for the rollup, not a fixture bug; the
+  fixture renders plugin.js byte-identical and faithfully shows the still-state.
+
+Provenance pinned by the driver itself (not reconstructed after): manifest
+`head`, `capture_tree` (the `proof/capture` git tree at that head),
+`plugin_sha256`, `browser.product`, and per-frame viewport/theme/motion.
 
 ## Not proven by this fixture
 

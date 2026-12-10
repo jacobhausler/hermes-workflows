@@ -169,7 +169,12 @@ const nodeEl = id => app.querySelector(`[data-node="${id}"]`)
 const nodePill = id => app.querySelector(`[data-node="${id}"] button[data-graph-pill]`)
 
 // Census rows are the fleet half of every frame; these states carry no row.
-const NO_ROW = ['empty', 'skeleton', 'error', 'error-retry', 'directive', 'inchat-expanded', 'fanstrip']
+// 'error' stays a landing (the BEFORE half shows its chip wide). 'error-retry'
+// carries one: the retry AFTER half re-serves the same cache, so a landing-only
+// after renders pixel-equal to a fresh mount (frame 01) — a lookalike with no
+// pixels of its own. The retry transition rides the record (the driver sends
+// ?open=1 for that frame), where the chip's disappearance is a visible delta.
+const NO_ROW = ['empty', 'skeleton', 'error', 'directive', 'inchat-expanded', 'fanstrip']
 function stage () {
   if (NO_ROW.includes(state)) return
   // RC11 re-roll (cause 1): fleet-state frames capture the LANDING with no
