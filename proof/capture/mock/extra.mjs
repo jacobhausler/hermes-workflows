@@ -117,7 +117,22 @@ export const LIST_PATCH = {
     started: T - 3600, updated: T + 150,
     description: 'Closed at the budget cap — partial',
     metrics: { tokens_in: 7400000, tokens_out: 380000, api_calls: 121, tool_calls: 60,
-      cost: 24.00, last_activity: T - 600 }
+      cost: 24.00, last_activity: T - 600 },
+    // CG-8 (WORKLIST §4): the baked fixture launched every arm, so 'what the
+    // cap stopped' was inexpressible and the budget banner had no unlaunched
+    // count to print. This is the REAL RunBudget read view's shape (wfcommon.py
+    // :8044-8056): cap_tokens/spent_tokens always, the three ledger keys only
+    // when the ledger's cause is budget_exhausted, and `error` stamped on a
+    // partial run. Tokens, never dollars — USD is deliberately not a key.
+    error: 'budget_exhausted',
+    budget: {
+      cap_tokens: 12000000,
+      spent_tokens: 12000000,
+      per_node: { crawl: { spent_tokens: 11400000, cap_tokens: 12000000 } },
+      exhausted_nodes: ['crawl'],
+      never_launched: ['crawl:p3', 'crawl:p4'],
+      at: '2026-12-05T20:04:00+00:00'
+    }
   },
   'demo-scan': {
     started: T - 10800, updated: T + 30,
@@ -235,7 +250,11 @@ export const DETAILS_EXTRA = {
     events: [{ ts: '2026-12-05T20:00:00+00:00', event: 'run.started' },
       { ts: '2026-12-05T20:00:09+00:00', event: 'runner.gone', reason: 'lost' }],
     runner_exit: { reason: 'runner gone mid-run', at: '2026-12-05T20:00:10+00:00', graph_fingerprint: '0b514a1142c1e3a3' },
-    gate: null, metrics: {}
+    gate: null,
+    // ROUND-2 carry: a stale-status specimen the banner can actually read.
+    // last_activity 20 minutes back and the last thing the runner described —
+    // the two facts item 12's stale line prints.
+    metrics: { last_activity: T - 1200, last_desc: 'embed running' }
   },
   'demo-nograph': {
     id: 'demo-nograph', name: 'demo-nograph', status: 'done', terminal: true, runner_live: false,
@@ -246,5 +265,36 @@ export const DETAILS_EXTRA = {
     nodes: {},
     events: [{ ts: '2026-12-05T20:00:00+00:00', event: 'run.started' }],
     gate: null, metrics: {}
+  }
+}
+
+// CG-8 (WORKLIST §4): the budget specimen must be able to SAY that arms never
+// launched. The baked crawl record launched all four arms (2 done, 2 failed),
+// so 'never launched' was inexpressible and item 12's banner line had no
+// denominator to print against. This patch replaces THAT node's record at boot
+// (payloads.mjs stays byte-exact, same seam law as LIST_PATCH): two arms
+// finished, the cap closed before the other two were dispatched — statuses
+// 'pending' with no item record, the shape the runner leaves behind.
+export const NODE_PATCH = {
+  'demo-budge': {
+    crawl: {
+      type: 'agent', status: 'partial', after: ['open'], fanout: true, disposition: 'FAILED',
+      stale_of_amend: false, clocks: { phase: 'done' },
+      item_counts: { basis: 'literal fanout items', total: 4, done: 2, partial: 0, failed: 0, cancelled: 0, unknown: 2 },
+      error_class: 'budget_exhausted', refusal: 'budget_exhausted', error: 'budget_exhausted',
+      attempts: 1, attempts_log: null, final: null, harvest: null,
+      output: {
+        items: [
+          { index: 0, label: 'p1', status: 'done', goal: 'Crawl page 1 TELEMETRY-EMIT SLEEP 0' },
+          { index: 1, label: 'p2', status: 'done', goal: 'Crawl page 2 TELEMETRY-EMIT SLEEP 0.2' },
+          { index: 2, label: 'p3', status: 'pending', goal: 'Crawl page 3 TELEMETRY-EMIT SLEEP 40' },
+          { index: 3, label: 'p4', status: 'pending', goal: 'Crawl page 4 TELEMETRY-EMIT SLEEP 40' }
+        ],
+        failed_items: 0, cancelled_items: null
+      },
+      ms: 41000, started: 1764979200, log_path: null, prompt_path: null,
+      efp: 'budgew000000000000000000000000000000000000000000000000000000000002', skey: 'wf:demo-budge:crawl:0:beefcafe',
+      steer: null, metrics: {}
+    }
   }
 }

@@ -9,7 +9,7 @@ import { mount, schedule } from './stubs/react.mjs'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import plugin from '../../desktop/plugin.js'
 import { LIST as GEN_LIST, EMPTY_LIST, DETAILS as GEN_DETAILS, FOCUS } from './mock/payloads.mjs'
-import { LIST_EXTRA, DETAILS_EXTRA, LIST_PATCH } from './mock/extra.mjs'
+import { LIST_EXTRA, DETAILS_EXTRA, LIST_PATCH, NODE_PATCH } from './mock/extra.mjs'
 
 // Handwritten runs (mock/extra.mjs) ride beside the generated ones so the
 // frame states (24-item fanstrip, 12-node sweep, steer ledger, stale runner,
@@ -25,6 +25,12 @@ const DETAILS = {
   ...Object.fromEntries(Object.entries(GEN_DETAILS).map(([k, v]) => [k, patchRow(v)])),
   ...DETAILS_EXTRA
 }
+// CG-8: per-NODE patches (see mock/extra.mjs NODE_PATCH) — a budget specimen
+// that launched every arm cannot express 'never launched'.
+for (const [runId, nodes] of Object.entries(NODE_PATCH)) {
+  if (!DETAILS[runId]) continue
+  DETAILS[runId] = { ...DETAILS[runId], nodes: { ...(DETAILS[runId].nodes || {}), ...nodes } }
+}
 
 const q = new URLSearchParams(location.search)
 const state = q.get('state') || 'fleet'
@@ -36,6 +42,12 @@ const nodeSel = q.get('node') || ''
 const theme = q.get('theme') || ''
 if (theme) document.documentElement.setAttribute('data-theme', theme)
 const hang = q.get('hang') === '1'
+// Item 15: the motion instrument is debug chrome. The plugin may not read
+// browser storage (SDK-only law), so the fixture resolves its two channels
+// here — a persistent wf.debug=1 in storage, or ?wfdebug=1 on the shot URL —
+// and hands the plugin a single flag.
+try { if (localStorage.getItem('wf.debug') === '1') globalThis.__WF_DEBUG = '1' } catch { /* storage off */ }
+if (q.get('wfdebug') === '1') globalThis.__WF_DEBUG = '1'
 
 // ---- fake ctx (exactly the two members register() touches) ----------------
 async function rest (path, opts = {}) {
