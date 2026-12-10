@@ -9045,7 +9045,11 @@ def _turn_dial(meta, rows, home):
     cancel_attempts is a contract-quiet reporter; a missing seam is a verdict
     of None, not a swallowed error. est-sy342.102 F4: wake_native's
     `endpoint: False` is the discover() shape that PROVES no owner process
-    answers — stamped for the gate's absence short-circuit."""
+    answers — the gate's absence short-circuit reads it off the reports it
+    returns directly. est-sy342.120 item 3: the old stamp of that proof onto
+    `meta["_wake_native_endpoint"]` was a DEAD WRITE — one write, zero reads
+    repo-wide (receipt grep), and every consumer of the proof holds the
+    reports dict itself. Removed; subtract, not annotate."""
     wn = _native_wake()
     cancel = getattr(wn, "cancel_attempts", None) if wn is not None else None
     if cancel is None or not rows:
@@ -9056,8 +9060,6 @@ def _turn_dial(meta, rows, home):
                      budget_s=_owner_turn_cancel_s(meta)) or {}
     except Exception:
         return None
-    if isinstance(res, dict) and res.get("endpoint") is False:
-        meta["_wake_native_endpoint"] = False   # F4: proof of an absent gateway
     return res
 
 

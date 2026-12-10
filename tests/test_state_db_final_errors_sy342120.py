@@ -276,6 +276,54 @@ def row_S6_strip_fold(home):
           ev is None and len(sleeps) == 1, f"ev={ev} sleeps={len(sleeps)}")
 
 
+# ------------------------------------------------------------------ S7: F7 mirror consumed
+def row_S7_mirror_consumed(home):
+    db = make_db(home)     # readable authority, NO open row
+    meta = {"_stop": threading.Event(), "owner_turn_proof_s": 0.4}
+    wf._stamp_kill_mirror(meta, {"sessions": [
+        {"title": "wf:m:s7:n:cafe0001#a0", "outcome": "settled"}]}, "S7")
+    ot = wf._owner_turn_gate(meta, {"skey": "wf:m:s7:n:cafe0001",
+                                    "profile_home": str(home)})
+    check("S7 the F7 mirror IS consumed: a kill-site stamp turns the later "
+          "evidence-free pass into proof ended_at_kill (est-sy342.120 item 5: "
+          "no deletion owed; see row K5 in test_wallkill_owner_turn_sy3425.py)",
+          ot.get("pass") and (ot.get("proof") or {}).get("proof") == "ended_at_kill",
+          json.dumps(ot)[:200])
+
+
+# ------------------------------------------------------------------ S8: dead write gone
+class FakeDialNoEndpoint:
+    SCHEMA = "wake-native-admission/v1"
+
+    def __init__(self, res):
+        self.res = res
+        self.calls = []
+
+    def cancel_attempts(self, rows, home, budget_s=None):
+        self.calls.append([r["title"] for r in rows])
+        return self.res
+
+
+def row_S8_dead_write(home):
+    db = make_db(home)
+    put_row(db, "wf:m:s8:n:f00d0001#a0", api=3, ended=None, la=time.time() - 999)
+    fake = FakeDialNoEndpoint({"endpoint": False,
+                               "sessions": [{"title": "wf:m:s8:n:f00d0001#a0",
+                                             "outcome": "refused",
+                                             "reason": "no_endpoint"}]})
+    meta = {"_stop": threading.Event(), "owner_turn_proof_s": 0.4}
+    with patch.object(wf, "_WAKE_NATIVE", fake), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True):
+        ot = wf._owner_turn_gate(meta, {"skey": "wf:m:s8:n:f00d0001",
+                                        "profile_home": str(home)})
+    check("S8 the endpoint-absent dial still short-circuits the fossil row to "
+          "proof gateway_absent WITHOUT the dead meta stamp (red at "
+          "origin/main: meta carries _wake_native_endpoint)",
+          ot.get("pass") and (ot.get("proof") or {}).get("proof") == "gateway_absent"
+          and "_wake_native_endpoint" not in meta,
+          f"meta_keys={sorted(k for k in meta if k.startswith('_wake'))}")
+
+
 # ------------------------------------------------------------------ S9: carrier over readable row
 def row_S9_carrier_readable(home):
     db = make_db(home)
@@ -318,7 +366,8 @@ def row_S9_carrier_readable(home):
 
 def main():
     rows = (row_S1_schema, row_S2_unreadable_file, row_S3_locked_still_retries,
-            row_S4_end_run_turns, row_S5_old_schema_fallback, row_S6_strip_fold,
+            row_S4_end_run_turns,            row_S5_old_schema_fallback, row_S6_strip_fold,
+            row_S7_mirror_consumed, row_S8_dead_write,
             row_S9_carrier_readable)
     for fn in rows:
         home = Path(tempfile.mkdtemp(prefix="wf-sy342120-"))
