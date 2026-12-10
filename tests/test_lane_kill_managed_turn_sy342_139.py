@@ -65,7 +65,11 @@ Legs:
      the dial proved; `gateway_absent` stays the gate's absence-PLUS-staleness
      pass proof (one meaning per key);
   K8 (est-sy342.147 FU-4) a raising dial never uncommits the kill: the
-     lane-kill site carries the same guard the wall-kill site already has.
+     lane-kill site carries the same guard the wall-kill site already has;
+  K9 (est-sy342.154 FU-A) the proven-absent stamp's predicate width: an EMPTY
+     cancel receipt ({} or None, the shape _turn_dial's `res or {}` produces)
+     proves nothing and must stamp no absence and claim no drain — only the
+     endpoint field answering False earns endpoint_absent;
 """
 import json
 import os
@@ -84,6 +88,11 @@ sys.path.insert(0, str(ROOT))
 import wf  # noqa: E402
 
 FAILS = []
+
+# Sentinel for FakeGateway's `receipt` override (leg K9): absent means the
+# verb answers with its normal session report; a passed value is returned
+# verbatim after the dials are recorded — the empty-receipt face.
+_NO_RECEIPT_OVERRIDE = object()
 
 DDL = ("create table if not exists sessions (id text primary key,"
        " title text, model text, billing_provider text,"
@@ -188,12 +197,16 @@ class FakeGateway:
     SCHEMA = "wake-native-admission/v1"
     CANCEL_SCHEMA = "wake-native-cancel/v1"
 
-    def __init__(self, db, settle=True, reason="readback_idle", endpoint=True):
+    def __init__(self, db, settle=True, reason="readback_idle", endpoint=True,
+                 receipt=_NO_RECEIPT_OVERRIDE):
         self.db, self.settle, self.reason = Path(db), settle, reason
         # wake_native's absent-gateway shape: discover() found nothing, every
         # session comes back unresolved with reason no_endpoint, and the report
         # itself answers `endpoint: False` (K7).
         self.endpoint = endpoint
+        # K9 (est-sy342.154 FU-A): the empty-receipt face — the verb saw the
+        # entries and brought back {} (or None) and nothing else.
+        self.receipt = receipt
         self.dials, self.budgets = [], []
 
     def deliver(self, sid, text, tid, home):
@@ -201,9 +214,12 @@ class FakeGateway:
 
     def cancel_attempts(self, entries, home, budget_s=None):
         self.budgets.append(budget_s)
-        sess = []
         for e in entries:
             self.dials.append(e.get("session_id"))
+        if self.receipt is not _NO_RECEIPT_OVERRIDE:
+            return self.receipt
+        sess = []
+        for e in entries:
             if self.settle:
                 c = sqlite3.connect(str(self.db), timeout=2.0)
                 c.execute("update sessions set ended_at=? where id=? and ended_at is null",
@@ -224,9 +240,11 @@ def setup(home, with_db=True, extra_env=None):
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True)
     run = home / "workflows" / "k1"
-    (run / "nodes").mkdir(parents=True)
-    (run / "gates").mkdir()
-    (run / "kill").mkdir()
+    # exist_ok: K9/K10 re-setup inside one leg to get a fresh meta between
+    # sub-runs (the tracked-pid set lives in meta memory)
+    (run / "nodes").mkdir(parents=True, exist_ok=True)
+    (run / "gates").mkdir(exist_ok=True)
+    (run / "kill").mkdir(exist_ok=True)
     (run / "run.json").write_text(json.dumps({"name": "k1", "node_timeout": 30,
                                               "started": "2099-01-01T00:00:00+00:00"}))
     binp = home / "fake_cli.py"
@@ -576,11 +594,56 @@ def row_K8_dial_raise_never_uncommits(home):
               json.dumps({k: rec.get(k) for k in ("status", "error_class", "error")}))
 
 
+def row_K9_empty_receipt_is_not_proof(home):
+    """FU-A (est-sy342.154): width pin on the proven-absent predicate.
+    `_turn_dial` maps a None cancel to {} (`res or {}`), so an empty receipt
+    reaches the record's stamp check as {} — indistinguishable from a report
+    that carries no endpoint field at all. The stamp must key on the ENDPOINT
+    field ANSWERING `False`: an empty receipt proves nothing, so it claims
+    neither an absence (no endpoint_absent stamp) nor a drain (the FU-B
+    no-cancel-receipt wording), only that the receipt is missing. Both faces:
+    a cancel_attempts that returns {} and one that returns None. Without this
+    leg the `is False` predicate width is unpinned — a mutant reading "no
+    endpoint key" as "endpoint: False" stays green on every other leg."""
+    global _META
+    for receipt in ({}, None):
+        tag = "dict" if isinstance(receipt, dict) else "None"
+        home, run, db, meta = setup(home)
+        _META = meta
+        title, sid = "wf:k1:n1#a0", "s-wf:k1:n1#a0"
+        put_row(db, title, sid)
+        gw = FakeGateway(db, settle=False, reason="transport_error",
+                         receipt=receipt)
+        # clear the previous sub-run's kill marker: a marker standing at entry
+        # would take run_child's pre-spawn branch and never reach the site
+        (run / "kill" / "n1.json").unlink(missing_ok=True)
+        with patch.object(wf, "_WAKE_NATIVE", gw), patch.object(wf, "_WAKE_NATIVE_TRIED", True):
+            rec = drive_kill(run, home, "n1", "KILL-NOW", "wf:k1:n1")
+        dr = rec.get("turn_draining") or {}
+        err = rec.get("error") or ""
+        check(f"K9[{tag}] the dial reaches the verb and an empty receipt is reported as the missing proof it is",
+              gw.dials == [sid] and dr.get("reasons") == ["no_cancel_receipt"]
+              and dr.get("sessions") == [] and dr.get("dial") == [title],
+              json.dumps({"dials": gw.dials, "dr": dr}))
+        check(f"K9[{tag}] an empty receipt stamps NO absence claim (RED under an is-not-True / key-absence mutant: the stamp would read the missing endpoint field as proof it answered False)",
+              "endpoint_absent" not in dr and "gateway_absent" not in dr,
+              json.dumps(dr))
+        check(f"K9[{tag}] the wording on this face is the missing-receipt claim, not a drain and not the proven-absent claim",
+              "not proven ended" in err and "still draining" not in err
+              and "no gateway endpoint" not in err and "no cancel receipt" in err,
+              json.dumps(err))
+        check(f"K9[{tag}] an unsettled empty receipt leaves the row open and the death keeps its class",
+              get_row(db, title)[0] is None and rec.get("status") == "failed"
+              and rec.get("error_class") == "killed",
+              json.dumps({k: rec.get(k) for k in ("status", "error_class")}))
+
+
 def main():
     for fn in (row_K1_settling_dial, row_K2_unsetting_dial, row_K3_no_authority,
                row_K5_mirror_is_not_proof, row_K4_core_worker,
                row_K6_docs_truth, row_K7_endpoint_absent_wording,
-               row_K8_dial_raise_never_uncommits):
+               row_K8_dial_raise_never_uncommits,
+               row_K9_empty_receipt_is_not_proof):
         home = Path(tempfile.mkdtemp(prefix="wf-sy342-139-"))
         try:
             fn(home / "seat")
