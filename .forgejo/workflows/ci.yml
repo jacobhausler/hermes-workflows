@@ -206,8 +206,9 @@ jobs:
         run: |
           set -u
           API="$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}"
-          curl -fsS -H "Authorization: token $FJ" "$API?type=generic&q=$LEDGERS&limit=50" > pkgs.json || exit 0
-          python3 .forgejo/scripts/ledger_sweep.py pkgs.json "$LEDGERS" \
+          # The helper pages the list itself until a page comes back empty: one
+          # page is the forge's page size, not the size of the store.
+          python3 .forgejo/scripts/ledger_sweep.py --api "$API" --name "$LEDGERS" --token "$FJ" \
             | while read -r v; do
                 curl -s -o /dev/null -w "drop $v: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" "$API/generic/$LEDGERS/$v"
               done

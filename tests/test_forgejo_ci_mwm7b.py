@@ -20,6 +20,8 @@ Stdlib only; prints PASS/FAIL lines, exit 0 = green. In the publish tree
 line and exits 0 there instead of crashing on the missing workflows (est-mwm7b.1
 F1; c1134fe7 had this guard, the 3ddb3b1e rewrite dropped it).
 """
+import io
+import json
 import re
 import sys
 from pathlib import Path
@@ -218,7 +220,105 @@ check("ledger sweep picks only this package's day-old versions",
       ledger_sweep.stale(_rows, "hw-ci-ledgers", _now) == ["800"] and ledger_sweep.stale(None, "x", _now) == [])
 
 
-check("gates sweeps with the forge-only helper", "python3 .forgejo/scripts/ledger_sweep.py" in ci)
+def fake_store(pages, sink=None):
+    """the forge's package list, answered from memory: page numbers map to rows,
+    and any page the dict does not name is the empty page that ends the store."""
+    def fetch(page):
+        if sink is not None:
+            sink.append(page)
+        return pages.get(page, [])
+    return fetch
+
+
+def fake_unpaged(rows, sink):
+    """a forge that ignores the `page` parameter: every page answers `rows`."""
+    def fetch(page):
+        sink.append(page)
+        return rows
+    return fetch
+
+
+_page2 = [{"name": "hw-ci-ledgers", "version": "790", "created_at": "2026-12-01T00:00:00Z"},
+          {"name": "hw-ci-ledgers", "version": "800", "created_at": "2026-12-07T00:00:00Z"}]
+_calls = []
+
+
+def cli_sweep():
+    buf = io.StringIO()
+    rc = ledger_sweep.main(["--api", "http://forge.invalid/api/v1/packages/org",
+                            "--name", "hw-ci-ledgers"],
+                           fetcher=fake_store({1: _rows, 2: _page2}), now=_now, out=buf)
+    return rc == 0 and buf.getvalue().split() == ["800", "790"]
+
+
+def page_request():
+    """_fetch_page's request, captured on the wire (no forge involved): the
+    page number, the package path and the token all go out, and an unreadable
+    answer is the failed page the sweep stops on."""
+    import urllib.request as ur
+    real = ur.urlopen
+    seen = []
+
+    class _Resp:
+        def __init__(self, body):
+            self._body = body
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_open(url, data=None, timeout=None, **kw):
+        seen.append(url)
+        return _Resp(json.dumps(_page2).encode() if len(seen) == 1 else b"not json")
+
+    try:
+        ur.urlopen = fake_open
+        rows = ledger_sweep._fetch_page("http://forge.invalid/api/v1/packages/org",
+                                        "hw-ci-ledgers", 3, "TOK")
+        ok = rows == _page2
+        broken_raises = False
+        try:
+            ledger_sweep._fetch_page("http://forge.invalid/api/v1/packages/org", "hw-ci-ledgers", 1, "TOK")
+        except ValueError:
+            broken_raises = True
+    finally:
+        ur.urlopen = real
+    req = seen[0]
+    return (ok and broken_raises
+            and "/generic/hw-ci-ledgers" in req.full_url and "page=3" in req.full_url
+            and req.get_header("Authorization") == "token TOK")
+
+
+SWEEP_LEGS = [
+    ("the sweep pages until an empty page, and reports a version once",
+     lambda: (lambda sink: ledger_sweep.stale_versions(fake_store({1: _rows, 2: _page2}, sink),
+                                                       "hw-ci-ledgers", _now) == ["800", "790"]
+              and sink == [1, 2, 3])([])),
+    ("the sweep stops at the first empty page, without asking for another",
+     lambda: (lambda sink: ledger_sweep.stale_versions(fake_store({}, sink), "hw-ci-ledgers", _now) == []
+              and sink == [1])([])),
+    ("the sweep is bounded, and reports a repeated version once, when the forge "
+     "ignores the page parameter",
+     lambda: (ledger_sweep.stale_versions(fake_unpaged(_rows, _calls), "hw-ci-ledgers",
+                                          _now, max_pages=3) == ["800"] and _calls == [1, 2, 3])),
+    ("the sweep's page fetch names the package path, the page number and the forge token",
+     page_request),
+    ("the sweep's CLI takes the list endpoint and prints one stale version per line", cli_sweep),
+]
+if hasattr(ledger_sweep, "stale_versions") and hasattr(ledger_sweep, "main"):
+    for _name, _leg in SWEEP_LEGS:
+        check(_name, bool(_leg()))
+else:
+    for _name, _leg in SWEEP_LEGS:
+        check(_name, False, "ledger_sweep.py reads one page: no paged reader, no CLI entry point")
+check("gates sweeps with the forge-only helper and lets it page the list",
+      "python3 .forgejo/scripts/ledger_sweep.py --api" in ci
+      and '--token "$FJ"' in ci and "pkgs.json" not in ci)
 
 # Every step of a job can read whatever that job holds (host mode: one uid, one
 # container, steps in sequence), so the forge workflows name only narrow
