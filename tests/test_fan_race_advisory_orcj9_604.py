@@ -118,6 +118,21 @@ rows = F([fan(items=[str(i) for i in range(9)])])
 check("9-item fan warns at the 5-of-9 majority (the measured crew-sweep shape)",
       len(rows) == 1 and "5 of 9" in rows[0]["msg"], rows)
 
+# (2b) FU-2 (est-sy342.166, #981 review): the prefix stammered. The wave phrase
+# already names the wave ("the 9-item wave …", "items_from sizes the wave …"),
+# so composing "fan-out wave {wave}" read "fan-out wave the 9-item wave races".
+# Pin the fixed prefix on BOTH wave shapes — RED on the stuttering main, which
+# starts the msg with "fan-out wave ".
+_rows = F([fan(items=[str(i) for i in range(9)])])
+check("FU-2: the literal-wave row reads 'fan-out: the 9-item wave …' (no 'fan-out wave' stutter)",
+      len(_rows) == 1 and _rows[0]["msg"].startswith("fan-out: ")
+      and not _rows[0]["msg"].startswith("fan-out wave"), _rows)
+_rows = F([{"id": "crew", "type": "agent",
+            "fanout": {"items_from": "collect.items", "goal": "Sweep {item}"}}])
+check("FU-2: the items_from row reads 'fan-out: items_from sizes the wave …' (same stutter face)",
+      len(_rows) == 1 and _rows[0]["msg"].startswith("fan-out: ")
+      and not _rows[0]["msg"].startswith("fan-out wave"), _rows)
+
 # (3) LITERAL n<=2 is SILENT — the wave waits for every item, nothing can drop
 check("2-item fan stays silent (the runner waits for every item)",
       F([fan(items=["a", "b"])]) == [])
@@ -135,6 +150,25 @@ check("a numeric quorum below the item count keeps the ONE existing quorum row "
           if w.get("field") == "fanout.quorum"]) == 1
       and race_rows(door._common.validate_graph_warnings(
           graph_of(fan(items=["a", "b", "c"], extra={"quorum": 2})))) == [])
+
+# (4b) FU-3 (est-sy342.166, operator ruling): a fan that authors
+# `quorum_drain_s` ALONE is a race with a bounded drain — it KEEPS the row
+# (drain is not a wait/bar opt-out), and the row names what the zero-loss
+# default omits: lanes still RUNNING are stopped when the drain window ends.
+# Probe shape lit9_drain: exactly 1 row.
+_rows = F([fan(items=[str(i) for i in range(9)], extra={"quorum_drain_s": 30})])
+check("FU-3: a quorum_drain_s-only 9-item fan keeps the race row (probe lit9_drain: 1 row)",
+      len(_rows) == 1 and _rows[0]["node"] == "HA"
+      and "implicit majority" in _rows[0]["msg"], _rows)
+check("FU-3: the row says lanes still RUNNING are stopped when the 30s drain window ends",
+      _rows and "still RUNNING are stopped when the 30s drain window ends"
+      in _rows[0]["msg"], _rows)
+_rows = F([{"id": "crew", "type": "agent",
+            "fanout": {"items_from": "collect.items", "goal": "Sweep {item}",
+                       "quorum_drain_s": 0}}])
+check("FU-3: the drain clause rides the items_from face too (0 = the immediate window)",
+      _rows and "still RUNNING are stopped when the 0s drain window ends"
+      in _rows[0]["msg"], _rows)
 
 # (5) ITEMS_FROM WARNS — the wave size is unknown at admission
 rows = F([{"id": "crew", "type": "agent",
@@ -194,6 +228,47 @@ out = door.act_run({"graph": graph_of(fan(items=[str(i) for i in range(9)],
                     "dry_run": True})
 check("dry_run: a quorum_mode:\"all\" preview carries NO race row",
       out.get("ok") is True and race_rows(out.get("run_warnings")) == [], out)
+
+# (9b) FU-4 (est-sy342.166): amend and shelf save compose the advisory the
+# same way validate and run do. The amend dry_run preview and the applied
+# echo carry `amend_warnings` (one row per implicit-race fan in the
+# REPLACEMENT graph); a shelved racing wave carries a `save_warnings` row;
+# an authored-policy replacement grows no key (#475 no-empty-key law).
+door._respawn_runner = lambda r: None   # applied-amend handoff: stub the dead-runner respawn
+_r = door.act_run({"graph": graph_of({"id": "solo", "type": "agent", "goal": "do it"})})
+check("FU-4 setup: a plain launch gives a run to amend", "run_id" in _r, _r)
+am = door.act_amend({"run_id": _r["run_id"], "dry_run": True,
+                     "graph": graph_of(fan(items=[str(i) for i in range(9)]))})
+check("FU-4: amend dry_run previews the replacement graph's implicit race (one HA row)",
+      am.get("ok") is True and len(race_rows(am.get("amend_warnings"))) == 1
+      and race_rows(am["amend_warnings"])[0]["node"] == "HA", am)
+am = door.act_amend({"run_id": _r["run_id"],
+                     "graph": graph_of(fan(items=[str(i) for i in range(9)]))})
+check("FU-4: the APPLIED amend echo carries the same row",
+      am.get("ok") is True and len(race_rows(am.get("amend_warnings"))) == 1
+      and race_rows(am["amend_warnings"])[0]["node"] == "HA", am)
+am = door.act_amend({"run_id": _r["run_id"], "dry_run": True,
+                     "graph": graph_of(fan(items=[str(i) for i in range(9)],
+                                          extra={"quorum_mode": "all"}))})
+check("FU-4: an authored-policy replacement grows no amend_warnings key (no-empty-key law)",
+      am.get("ok") is True and "amend_warnings" not in am, am)
+res = json.loads(door.handle({"action": "save", "name": "orcj9604-sweep",
+                              "graph": graph_of(fan(items=[str(i) for i in range(9)]))}))
+check("FU-4: shelf save composes one HA row onto save_warnings",
+      "saved" in res and len(race_rows(res.get("save_warnings"))) == 1
+      and race_rows(res["save_warnings"])[0]["node"] == "HA", res)
+
+# (9c) FU-1 (est-sy342.166): pin the dry_run WARN DIRECTION. The dry_run legs
+# the #981 review measured only check silent shapes, so M16 (dry_run refuses
+# on a racing shape) and M17 (the dry_run site stops setting run_warnings)
+# both stayed 31/31. The preview of the VICTIM shape must answer ok:true with
+# exactly one race row for HA — warn, never refuse, on the launch path too.
+out = door.act_run({"graph": graph_of(fan(items=[str(i) for i in range(9)])),
+                    "dry_run": True})
+check("FU-1: dry_run of the 9-item no-policy fan previews ok:true with exactly one HA race row in run_warnings",
+      out.get("ok") is True and out.get("dry_run") is True
+      and len(race_rows(out.get("run_warnings"))) == 1
+      and race_rows(out["run_warnings"])[0]["node"] == "HA", out)
 
 # (10) the CLI carries it and exits 0 — advisory, never a failed validate
 with tempfile.TemporaryDirectory() as td:
