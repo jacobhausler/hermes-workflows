@@ -51,6 +51,16 @@ ordinary, so an aligned fixture cannot tell the joins apart); the empty-log twin
 documents why it owes none. N3 is the E2 leg: the runner-level LIVE-row shape,
 where the dial itself — not just a settled readback — is what the leg asserts.
 
+est-sy342.119 (the #934 follow-ups) rides the same file: N2 seeds the row LIVE
+so the harvest face asserts the DIAL, not just the join (F4); N2d pins the
+RAW-RECORD (on_exit) face of the launched-title join — launched #a1 at
+spawn_no=2, where the bare-`skey` mutant (M3) and a counter re-derivation both
+join the wrong row; FU-2 pins the strict-id refusal that keeps `#` out of a
+join base, which is what makes the last-#a split total; FU-3/N2f pin that a
+corrupt truthy non-string `skey` answers an empty title and an honest
+no_title settlement instead of raising TypeError; and N2e pins F2 — a
+schemaless adoption never commits `done` over a disconnect capture.
+
 Pure stdlib, hermetic temp homes only, no door verbs, no network.
 Run: python3 tests/test_viewer_disconnect_orcj9129.py
 """
@@ -609,7 +619,13 @@ with TemporaryDirectory(prefix="vd129n2-") as td3:
     c3.commit()
     c3.close()
     N2_SID = "local-" + "n2" * 24 + "00"
-    seed(db3, N2_SID, "wf:n2adopt:work#a1", ended=time.time())   # drained, no dial owed
+    # est-sy342.119 F4: the row is LIVE (was: seeded already-terminal — that
+    # proved the title join resolves but left the DIAL itself unpinned on this
+    # face, so lifting _stamp_disconnect_settlement off the harvest path
+    # changed nothing). A FakeGateway control channel is the named route, so
+    # the leg asserts the cancel frame itself, like E2 does for run_child.
+    seed(db3, N2_SID, "wf:n2adopt:work#a1", ended=None)          # LIVE turn
+    gwn2 = FakeGateway(h3 / "gw.sock", db3, settle_after_dial=True)
     stub3 = h3 / "hermes_viewer.py"
     stub3.write_text("#!/usr/bin/env python3\n"
                      "import json, os, sys\n"
@@ -634,26 +650,40 @@ with TemporaryDirectory(prefix="vd129n2-") as td3:
     meta3 = {"_run": run3, "hermes_bin": str(stub3), "_spawn_n": {},
              "_procs_lock": threading.Lock(), "_procs": {},
              "_stop": threading.Event(), "node_timeout": 15}
-    with _env({"HERMES_HOME": str(h3)}), patch.object(wf, "_native_wake", return_value=None):
+    with _env({"HERMES_HOME": str(h3), "HERMES_WF_GATEWAY_SOCK": str(h3 / "gw.sock")}), \
+            patch.object(wf, "_native_wake", return_value=None), \
+            patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):    # bounded, not the 30 s default
         rec3 = wf.run_child(meta3, node3, {"work": node3}, "answer then die", "",
                             node3["schema"], attempt=1, skey="wf:n2adopt:work")
     spawns3 = [l for l in led3.read_text().splitlines() if l.strip()]
     gs3 = rec3.get("gateway_settlement") or {}
+    for _ in range(50):                 # the FakeGateway records after its ack
+        if gwn2.frames:
+            break
+        time.sleep(0.02)
+    _f3 = gwn2.frames[0] if gwn2.frames else {}
     check("N2: the answer is still harvested on the adopted face (status partial, "
           "the fenced output rides)",
           rec3.get("status") == "partial"
           and (rec3.get("output") or {}).get("verdict") == "harvested", str(rec3)[:300])
-    check("N2: the adopted partial carries the class AND the settlement leg — "
-          "gateway_settlement for this attempt's row (RED at the #913 head: absent)",
+    check("N2 (F4): the adopted partial carries the class AND the settlement DIAL — "
+          "the LIVE row under this attempt's title is cancelled ONCE and reads "
+          "terminal (RED if _stamp_disconnect_settlement is lifted off the harvest "
+          "face; the old already-terminal seed could not see that mutation)",
           rec3.get("error_class") == "viewer_disconnect"
           and gs3.get("session_id") == N2_SID and gs3.get("settled") is True
-          and gs3.get("phase") == "already_terminal", str(gs3))
+          and gs3.get("phase") == "settled_after_dial"
+          and len(gwn2.frames) == 1
+          and _f3.get("verb") == "session.interrupt"
+          and (_f3.get("params") or {}).get("session_id") == N2_SID,
+          str((gs3, gwn2.frames[:1])))
     check("N2: one spawn, and the partial's error names the session and its "
           "settlement state like the generic face does",
           spawns3 == ["wf:n2adopt:work#a1"]
           and "wf:n2adopt:work#a1" in (rec3.get("error") or "")
           and "settlement verified" in (rec3.get("error") or ""),
           str((spawns3, rec3.get("error", "")))[:300])
+    gwn2.stop()
 
 # ---- N2b (est-sy342.111, the #934 re-review's B1): the ADOPTED-DEATH face ----
 # The third face of the same duty. A respawned runner ADOPTS a live orphan (its
@@ -664,8 +694,9 @@ with TemporaryDirectory(prefix="vd129n2-") as td3:
 # At the held head eee1ba8c this record committed `viewer_disconnect` with
 # `gateway_settlement` absent, 0 cancel frames and the row still live — the
 # reviewer's own fixture (hw-lanes/pr934/t/review/probe_adopt.py, ev/adopt-*.json).
-# Ported here as the committed leg. Unlike the N2 partial (a drained row), this
-# row is LIVE, so the leg asserts the DIAL itself, like E2: the leg goes red if
+# Ported here as the committed leg. Like the F4-reworked N2 partial (which now
+# seeds the row LIVE so the dial is asserted on that face too), this row is
+# LIVE, so the leg asserts the DIAL itself, like E2: the leg goes red if
 # the `_stamp_disconnect_settlement` call is removed from `_adopt_child`.
 with TemporaryDirectory(prefix="vd129n2b-") as td4:
     h4 = Path(td4)
@@ -830,6 +861,235 @@ with TemporaryDirectory(prefix="vd129n2c-") as td5:
           and l5.get(N2C_BASE + "#a0") is not None,
           str((str(rec5.get("error", ""))[:300], l5)))
     gwc.stop()
+
+# ---- N2d (est-sy342.119 item 2): the RAW-RECORD (on_exit) face of the ----------
+# launched-title join. N2c drives the ACTIVE-CHILD identity, whose `skey`
+# carries the launched title verbatim — so the mutant M3 (`str(child.get("skey")
+# or "")` in place of `_launched_title(child)`) survives it at 47/0. The on_exit
+# adoption hands _adopt_child the RAW nodes/<id>.json record, whose `skey` is
+# the bare base and whose launched title rides ONLY in `spawn_cmd`. Force the
+# shape the joins disagree on: launched #a1 at spawn_no=2, minted by the real
+# write_spawn_record. M3 falls back to attempt 0 (the #a0 decoy); a counter
+# re-derivation names #a2 (no row); only the argv read settles the LIVE #a1
+# turn (PR #934 r3 FU-1).
+with TemporaryDirectory(prefix="vd129n2d-") as td6:
+    h6 = Path(td6)
+    db6 = h6 / "state.db"
+    c6 = sqlite3.connect(db6)
+    c6.execute(SCHEMA)
+    c6.commit()
+    c6.close()
+    N2D_BASE = "wf:n2raw:work"
+    N2D_SID = "local-" + "n5" * 24 + "00"
+    seed(db6, N2D_SID, N2D_BASE + "#a1", ended=None)                    # LIVE turn
+    seed(db6, "local-n2d-prior", N2D_BASE + "#a0", ended=None)          # M3's target
+    seed(db6, "local-n2d-bare", N2D_BASE, ended=None)                   # bare-skey decoy
+    gwd = FakeGateway(h6 / "gw.sock", db6, settle_after_dial=True)
+    run6 = h6 / "runs" / "n2raw"
+    (run6 / "nodes").mkdir(parents=True)
+    (run6 / "gates").mkdir()
+    (run6 / "logs").mkdir()
+    node6 = {"id": "work", "type": "agent", "goal": "raw record",
+             "schema": {"type": "object", "required": ["verdict"]}}
+    (run6 / "graph.json").write_text(json.dumps({"name": "n2raw", "nodes": [node6]}))
+    lp6 = run6 / "logs" / "work.a1.log"
+    lp6.write_text("Working...\n```json\n{verdict: half-written\n```\n"
+                   + DISC_ERR + "\n\nsession_id: " + N2D_SID + "\n")
+    _argv6 = [sys.executable, "-c", "import time; time.sleep(30)",
+              "--continue", N2D_BASE + "#a1", "--create-if-missing"]
+    _orph6 = subprocess.Popen(_argv6)
+    time.sleep(0.3)                     # the exec lands before the record write
+    wf.write_spawn_record(run6, node6, {"work": node6}, None, 2, _argv6, lp6,
+                          _orph6.pid, N2D_BASE)
+    child6 = json.loads((run6 / "nodes" / "work.json").read_text())    # the RAW record
+    _orph6.kill(); _orph6.wait()        # the orphan dies on the disconnect print
+    check("N2d (FU-1): the raw record really drifts — bare base `skey`, cumulative "
+          "spawn_no 2, launched #a1 only in spawn_cmd (the shape N2c's identity "
+          "cannot express)",
+          child6.get("skey") == N2D_BASE and child6.get("attempt") == 2
+          and N2D_BASE + "#a1" in (child6.get("spawn_cmd") or []),
+          str({k: child6.get(k) for k in ("skey", "attempt", "spawn_cmd")})[:300])
+    meta6 = {"_run": run6, "hermes_bin": "/bin/false", "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 20}
+    with _env({"HERMES_HOME": str(h6), "HERMES_WF_GATEWAY_SOCK": str(h6 / "gw.sock")}), \
+            patch.object(wf, "_native_wake", return_value=None), \
+            patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+        rec6 = wf._adopt_child(meta6, node6, None, child6, node6["schema"])
+    gs6 = rec6.get("gateway_settlement") or {}
+    for _ in range(50):                 # the FakeGateway records after its ack
+        if gwd.frames:
+            break
+        time.sleep(0.02)
+    _f6 = gwd.frames[0] if gwd.frames else {}
+    check("N2d (FU-1): the raw-record adopted death settles the row under the "
+          "argv-read LAUNCHED title — RED under M3 (bare skey -> the #a0 decoy) "
+          "and under a counter re-derivation (-> #a2, no row)",
+          rec6.get("status") == "failed"
+          and rec6.get("error_class") == "viewer_disconnect"
+          and gs6.get("session_id") == N2D_SID and gs6.get("settled") is True
+          and gs6.get("phase") == "settled_after_dial",
+          str({k: rec6.get(k) for k in ("status", "error_class", "gateway_settlement")}))
+    check("N2d (FU-1): exactly ONE cancel frame, and it is the LIVE #a1 turn's SID "
+          "— never the #a0 decoy, never the bare skey",
+          len(gwd.frames) == 1
+          and _f6.get("verb") == "session.interrupt"
+          and (_f6.get("params") or {}).get("session_id") == N2D_SID,
+          str(gwd.frames[:2]))
+    c6b = sqlite3.connect(db6)
+    l6 = dict(c6b.execute("select title, ended_at from sessions").fetchall())
+    c6b.close()
+    check("N2d (FU-1): the operator error names the LAUNCHED #a1 title only; the "
+          "#a0 and bare decoys stay live and untouched",
+          N2D_BASE + "#a1" in (rec6.get("error") or "")
+          and N2D_BASE + "#a0" not in (rec6.get("error") or "")
+          and "settlement verified" in (rec6.get("error") or "")
+          and l6.get(N2D_BASE) is None and l6.get(N2D_BASE + "#a0") is None
+          and l6.get(N2D_BASE + "#a1") is not None,
+          str((str(rec6.get("error", ""))[:300], l6)))
+    gwd.stop()
+
+
+# ---- FU-2 (est-sy342.119 item 3): '#' cannot reach a node id — the last-#a ----
+# The last-#a split in _adopt_child (and every <skey>#a<attempt> join) differs
+# from a first-#a split only when the join base itself can carry "#a". The base
+# is <skey>, whose node segment is the node id — and the strict id validator
+# (wfcommon.ID_OK: alnum start, [A-Za-z0-9_.-], <=64) refuses '#' outright, so
+# the split is total and rpartition is defence-in-depth, never load-bearing on
+# an admitted graph. This leg pins the refusal the split's safety rides.
+# REVERSAL: widening ID_OK's class to include '#' makes the validator admit
+# "work#a1", the error row disappears, and this leg goes red alone.
+_f2errs = wf.wfcommon.validate_graph_errors(
+    [{"id": "work#a1", "type": "agent", "goal": "hash in the id"}])
+check("FU-2: a node id carrying '#a' is REFUSED by the id validator (no '#' in "
+      "ID_OK) — no admitted graph can put a second '#a' in a join base, so the "
+      "LAST-#a split cannot mis-slice",
+      any(e.get("field") == "id" and "invalid node id" in str(e.get("msg", ""))
+          for e in _f2errs), str(_f2errs)[:300])
+
+# ---- FU-3 (est-sy342.119 item 4): a truthy non-string skey never raises ----
+# A raw record whose `skey` is a truthy NON-string and which carries no usable
+# `spawn_cmd` (legacy/foreign record shapes) has no launch title to read and
+# none to rebuild. RED on origin/main: `"#a" in skey` dies TypeError.
+try:
+    _v3 = wf.wfcommon._launched_title({"skey": 123, "attempt": 2})
+    _r3 = None
+except TypeError as _e3:
+    _v3, _r3 = None, str(_e3)
+check("FU-3: _launched_title answers the empty title for a truthy non-string "
+      "skey with no argv (no TypeError; RED on origin/main: argument of type "
+      "'int' is not iterable)",
+      _r3 is None and _v3 == "", f"raised={_r3!r} val={_v3!r}")
+
+# ---- N2f (est-sy342.119 item 4 FU-3): the corrupt-skey caller face ----
+# The same schemaless adoption with the record's `skey` a truthy NON-string and
+# no spawn_cmd: the title is unreadable, so the settlement leg must answer the
+# honest no_title miss — never a TypeError, and never a done commit (F2's gate
+# is what lets this record reach the title block at all).
+with TemporaryDirectory(prefix="vd129n2f-") as td8:
+    h8 = Path(td8)
+    db8 = h8 / "state.db"
+    c8 = sqlite3.connect(db8)
+    c8.execute(SCHEMA)
+    c8.commit()
+    c8.close()
+    seed(db8, "local-n2f-any", "12345#a1", ended=None)   # no row under a bare number
+    run8 = h8 / "runs" / "n2corrupt"
+    (run8 / "nodes").mkdir(parents=True)
+    (run8 / "gates").mkdir()
+    (run8 / "logs").mkdir()
+    node8 = {"id": "work", "type": "agent", "goal": "corrupt skey"}
+    (run8 / "graph.json").write_text(json.dumps({"name": "n2corrupt", "nodes": [node8]}))
+    lp8 = run8 / "logs" / "work.a1.log"
+    lp8.write_text("Working on the task.\n" + DISC_ERR + "\n\nsession_id: local-n2f-x\n")
+    _orph8 = subprocess.Popen(["true"])
+    _orph8.wait()
+    child8 = {"pid": _orph8.pid, "log_path": str(lp8),
+              "skey": 12345, "attempt": 1,
+              "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    meta8 = {"_run": run8, "hermes_bin": "/bin/false", "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 20}
+    try:
+        with _env({"HERMES_HOME": str(h8)}), \
+                patch.object(wf, "_native_wake", return_value=None), \
+                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+            rec8 = wf._adopt_child(meta8, node8, None, child8, None)
+        _r8 = None
+    except TypeError as _e8:
+        rec8, _r8 = {}, str(_e8)
+    gs8 = rec8.get("gateway_settlement") or {}
+    check("N2f (FU-3): the adopted death over a corrupt truthy non-string skey "
+          "fails with the class and an honest no_title settlement — no TypeError "
+          "out of _launched_title (RED at origin/main without the guard: the "
+          "reached title block raised)",
+          _r8 is None and rec8.get("status") == "failed"
+          and rec8.get("error_class") == "viewer_disconnect"
+          and gs8.get("phase") == "no_title" and gs8.get("settled") is False,
+          str((rec8.get("status"), rec8.get("error_class"), gs8, _r8)))
+# ---- N2e (est-sy342.119 item 5 F2): a schemaless adoption never commits DONE ----
+# over a disconnect capture. With no node schema, extract_json's prose coercion
+# validates trivially (errs == []) and the done branch fired BEFORE any rc
+# classification: the viewer_disconnect death — the one class whose own words
+# forbid a resend — committed as a finished answer, with no dial and no
+# settlement fact (the shape the #934 verdict carried as F2, pre-existing on
+# main). RED at origin/main: status done, gateway_settlement absent, 0 frames,
+# the LIVE row untouched.
+with TemporaryDirectory(prefix="vd129n2e-") as td7:
+    h7 = Path(td7)
+    db7 = h7 / "state.db"
+    c7 = sqlite3.connect(db7)
+    c7.execute(SCHEMA)
+    c7.commit()
+    c7.close()
+    N2E_SID = "local-" + "n6" * 24 + "00"
+    seed(db7, N2E_SID, "wf:n2nosch:work#a1", ended=None)              # LIVE turn
+    gwe = FakeGateway(h7 / "gw.sock", db7, settle_after_dial=True)
+    run7 = h7 / "runs" / "n2nosch"
+    (run7 / "nodes").mkdir(parents=True)
+    (run7 / "gates").mkdir()
+    (run7 / "logs").mkdir()
+    node7 = {"id": "work", "type": "agent", "goal": "orphan, no schema"}
+    (run7 / "graph.json").write_text(json.dumps({"name": "n2nosch", "nodes": [node7]}))
+    lp7 = run7 / "logs" / "work.a1.log"
+    lp7.write_text("Working on the task.\n" + DISC_ERR + "\n\nsession_id: " + N2E_SID + "\n")
+    _orph7 = subprocess.Popen(["true"])
+    _orph7.wait()                       # a pid already dead: the orphan died
+    child7 = {"pid": _orph7.pid, "log_path": str(lp7),
+              "skey": "wf:n2nosch:work#a1", "attempt": 1,
+              "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    meta7 = {"_run": run7, "hermes_bin": "/bin/false", "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 20}
+    with _env({"HERMES_HOME": str(h7), "HERMES_WF_GATEWAY_SOCK": str(h7 / "gw.sock")}), \
+            patch.object(wf, "_native_wake", return_value=None), \
+            patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+        rec7 = wf._adopt_child(meta7, node7, None, child7, None)      # NO schema
+    gs7 = rec7.get("gateway_settlement") or {}
+    for _ in range(50):
+        if gwe.frames:
+            break
+        time.sleep(0.02)
+    _f7 = gwe.frames[0] if gwe.frames else {}
+    check("N2e (F2): a schemaless adopted disconnect capture does NOT commit done — "
+          "it fails with the class (RED at origin/main: status done, the coercion "
+          "laundered the death)",
+          rec7.get("status") == "failed"
+          and rec7.get("error_class") == "viewer_disconnect",
+          str({k: rec7.get(k) for k in ("status", "error_class", "gateway_settlement")}))
+    check("N2e (F2): and the death settles — ONE session.interrupt frame against "
+          "the LIVE row, settled_after_dial (no settlement at origin/main: the "
+          "done commit never reached the leg)",
+          gs7.get("session_id") == N2E_SID and gs7.get("settled") is True
+          and gs7.get("phase") == "settled_after_dial" and len(gwe.frames) == 1
+          and (_f7.get("params") or {}).get("session_id") == N2E_SID,
+          str((gs7, gwe.frames[:1])))
+    c7b = sqlite3.connect(db7)
+    e7 = c7b.execute("select ended_at from sessions where id=?", (N2E_SID,)).fetchone()[0]
+    c7b.close()
+    check("N2e (F2): the row reads terminal in the gateway DB after the leg",
+          e7 is not None, str(e7))
+    gwe.stop()
 
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
