@@ -1621,10 +1621,23 @@ def leg_xv():
     # The fragment has two shipped homes over its life: `changelog.d/951.md`
     # until the release fold consumes it, then the folded `CHANGELOG.md` entry.
     # Pinning the fragment path alone would make the NEXT release PR red on an
-    # introduced failure, so read whichever home exists.
+    # introduced failure, so read whichever home exists. FU-R5 (est-sy342.164):
+    # an UNPACKED RELEASE ZIP has neither home yet — pack.py ships no
+    # changelog.d/ and no release fold has run since the #951 merge, so the leg
+    # used to FAIL there (measured at forge/main 4970fcdb: the single red of
+    # the ZIP face, 1/79, while the checkout face was 0/79). The folded home is
+    # keyed on the entry's FIRST SENTENCE — a marker distinct from the two
+    # claim needles below, so a fold that dropped a claim sentence still
+    # reddens inside a checkout instead of laundering into a skip. Outside a
+    # checkout the leg prints its SKIP reason; inside one, a tree with no home
+    # is a FAIL, never a skip — the face under which the claim can expire.
     fp = ROOT / "changelog.d" / "951.md"
-    frag = (fp.read_text(encoding="utf-8") if fp.exists()
-            else (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    cl = ROOT / "CHANGELOG.md"
+    cl_txt = cl.read_text(encoding="utf-8") if cl.exists() else ""
+    in_tree = fp.exists()
+    folded_home = ("settle-lane follow-ups from the #941 review (est-sy342.125) land"
+                   in " ".join(cl_txt.split()))
+    frag = fp.read_text(encoding="utf-8") if in_tree else cl_txt
     # The CLAIM is the text, not its layout: flatten the wrapping, then close
     # the Python literal boundaries an adjacent-string claim is split by. And
     # the scanned text EXCLUDES this leg — a negative text pin that names its
@@ -1648,11 +1661,17 @@ def leg_xv():
           "(or lands after Popen) the child sees" not in flat
           and "That is the settle's OUTCOME at the seam, not its order against Popen" in flat,
           f"tail={flat[flat.index('(xiv) FU3'):][:420]!r}")
-    check("(xv) FU-1(b): the #951 release note — the in-tree fragment today, the folded CHANGELOG entry after a release — reads the ORDER at the `Popen` seam and states plainly that the child's marker cannot order the settle against the spawn; no shipped text still credits the ordering to 'independently by the child observing it'",
-          "independently by the child" not in ffrag
-          and "the ORDER is read at the `Popen` seam itself" in ffrag
-          and "cannot order the settle against the spawn" in ffrag,
-          f"tail={ffrag[-300:]!r}")
+    if in_tree or folded_home:
+        check("(xv) FU-1(b): the #951 release note — the in-tree fragment today, the folded CHANGELOG entry after a release — reads the ORDER at the `Popen` seam and states plainly that the child's marker cannot order the settle against the spawn; no shipped text still credits the ordering to 'independently by the child observing it'",
+              "independently by the child" not in ffrag
+              and "the ORDER is read at the `Popen` seam itself" in ffrag
+              and "cannot order the settle against the spawn" in ffrag,
+              f"tail={ffrag[-300:]!r}")
+    else:
+        check("(xv) est-sy342.164 FU-R5: FU-1(b) takes its SKIP only OUTSIDE a checkout — a tree with .git that finds neither home (no changelog.d/951.md fragment, no folded #951 bullet in CHANGELOG.md) has lost the claim outside a release fold and must FAIL, not skip (reversal: delete changelog.d/951.md from a checkout of this head — no fold has consumed it — and THIS check reddens while the ZIP face prints the SKIP below)",
+              not (ROOT / ".git").exists(),
+              f"no #951 home inside a checkout: {ROOT}")
+        print("SKIP (xv) FU-1(b): neither home — changelog.d/951.md is not shipped and the shipped CHANGELOG.md carries no folded #951 entry yet: this is an unpacked release ZIP. The claim stays pinned in every checkout and in every ZIP cut after the release fold.", flush=True)
     # The pin must also survive the fold: render the fragment exactly the way
     # the release assembler will, and read the same two claims out of the entry
     # it produces (once the fragment is gone the folded CHANGELOG is the source,
