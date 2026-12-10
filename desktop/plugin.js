@@ -4854,14 +4854,23 @@ function IncidentBanner({ detail }) {
     || (detail.runner_live === false && !runIsTerminal(detail) && String(detail.status || '') === 'interrupted')
   if (isStale) {
     const m = detail.metrics || {}
-    const idle = Number.isSafeInteger(m.last_activity) ? Math.max(0, Math.round(Date.now() / 1000) - m.last_activity) : null
-    const lastNode = m.last_known || Object.keys(detail.nodes || {}).find(k => String(detail.nodes[k]?.status || '') === 'running') || null
+    // r4:record — ago() takes a TIMESTAMP (parseTime reads any number under
+    // 1e12 as epoch seconds), so it gets the record's own last_activity stamp,
+    // never an elapsed delta: handing it 1200 idle seconds read as 1970-01-01
+    // and printed 'last activity 20798d ago' for a twenty-minute idle.
+    const since = parseTime(m.last_activity) ? ago(m.last_activity) : ''
+    // The node that stopped answering: the record's own last_known, else the
+    // node still marked running, else the first node the read model marked
+    // stale — a dead runner leaves its in-flight node 'stale', not 'running'.
+    const nodeIds = (detail.graph?.nodes || []).map(n => n.id).concat(Object.keys(detail.nodes || {}))
+    const byStatus = s => nodeIds.find(k => String(detail.nodes?.[k]?.status || '') === s) || null
+    const lastNode = m.last_known || byStatus('running') || byStatus('stale') || null
     // The clause the frame must contain is 'last activity'; the second half is
     // the record's own last-known description, prefixed with the words that
     // say what it is. Absent reads the honest phrase, never a dash.
     const lastKnown = m.last_desc || (lastNode ? `${lastNode} running` : null)
     const parts = ['Runner stale',
-      idle == null ? 'last activity unrecorded' : `last activity ${ago(idle)} ago`,
+      !since ? 'last activity unrecorded' : since === 'now' ? 'last activity just now' : `last activity ${since} ago`,
       lastKnown ? `last known: ${lastKnown}` : 'last known activity unrecorded']
     return jsxs('div', { className: 'wf-incident', role: 'status', children: [
       jsx('span', { className: 'wf-incident-mark', 'aria-hidden': true, children: '!' }),
