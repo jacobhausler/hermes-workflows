@@ -1641,14 +1641,17 @@ check("item 5 twin (rc observable, schemaless): the same capture exits 1 as fail
 # `done` while run_child, which does not consult the print gate at all (rc is
 # visible), commits `partial viewer_disconnect` WITH the settlement duty. The cure
 # that would close the divergence (stop pairing) is the cure that makes
-# s10inside's quoted log vanish — measured: containment mutants redden that
-# counter-pin alone (logs/n1_nocontain.log, logs/n2_i2cfix.log: 73/3 with exactly
-# s10inside red). So the matcher stays at origin/main's bytes, changelog.d/964.md's
-# claim narrows (it said any single stray fence line; true only for a stray BEFORE
-# the block), and BOTH faces of the residual are pinned here: the adopt leg is
-# green at origin/main (a change detector: it reddens under the NOCONTAIN mutant
-# too, logs/r8_nocontain_head.log) and the twin leg records what the rc face does
-# with the same bytes.
+# s10inside's quoted log vanish — measured, with this file's final legs against
+# origin/main's production bytes: both containment mutants (NOCONTAIN = drop the
+# containment scan; I2CFIX = pair fences locally) redden s10inside AND this leg,
+# nothing else (logs/r12_NOCONTAIN_mainfinal.log, logs/r12_I2CFIX_mainfinal.log:
+# 79/4, the two extra reds being the item-5 legs, which are red at main by
+# design). So the matcher stays at origin/main's bytes, changelog.d/964.md's
+# claim narrows (it said any single stray fence line; true only for a stray that
+# never gets a closer), and BOTH faces of the residual are pinned here: the adopt
+# leg is green at origin/main and at this head (a change detector — it reddens
+# under either containment mutant, and under nothing else), and the twin leg
+# records what the rc face does with the same bytes.
 I2C = "```\na\n```\n```\n" + DISC_ERR + "\n```\nmore\n```\n"
 _rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("i2chide", I2C, None)
 check("item 3 (probe i2c, adopt face): a stray opener that pairs with a later closer "
