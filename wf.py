@@ -12293,12 +12293,21 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # AUTHOR NOTE (the review's "defensible for partial captures"): a
         # prose-coerced miss (extract_json's {result} fallback, no valid last
         # fence) KEEPS `schema` — answer_schema_invalid names a DECLINED
-        # ANSWER, and a coercion is not one; the harvest law never sees it.
+        # ANSWER, and a coercion is not one. est-sy342.126 FU-C qualifies the
+        # note: the coercion may only outrank the DEATH when the capture does
+        # not print core's real disconnect death; when it does (the review's
+        # S4 — the commonest real capture: prose transcript, no fence, rc
+        # unobservable), the {result: prose} dict is a death transcript, not
+        # an answer miss, and the schema bucket laundered the class AND
+        # skipped the settlement leg. Type the death first: fall through to
+        # the death path below, which commits viewer_disconnect with the
+        # settlement (the schema'd twin of F2's no-schema disease).
         _asi = _schema_failed_answer(out, harvest_schema)
-        return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
-                "error_class": "answer_schema_invalid" if _asi else "schema",
-                "output": parsed, "raw": (out or "")[-2000:],
-                "ms": ms, "final": final_reply, **evd}
+        if _asi or not _disc_print:
+            return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
+                    "error_class": "answer_schema_invalid" if _asi else "schema",
+                    "output": parsed, "raw": (out or "")[-2000:],
+                    "ms": ms, "final": final_reply, **evd}
     hv = hv or hv_wd
     if hv:
         _rec = {"status": "partial", "error": "adopted child died before exit was observable "
