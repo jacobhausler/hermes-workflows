@@ -78,9 +78,8 @@ tmp = Path(tempfile.mkdtemp(prefix="wf-xfcps-"))
 # unreadable parent (caller-run-record-unreadable on every act_run). Scrub the
 # caller's nesting identity — the suite strips HERMES_SESSION_* per case; a test
 # launch is a FRESH top-level family, never a continuation of the shell.
-for _scrub_k in ("HERMES_SESSION_ID", "HERMES_UI_SESSION_ID", "HERMES_WF_RUN_ID",
-                 "HERMES_WF_RUN_DIR", "WF_RUN_ID", "WF_RUN_DEPTH"):
-    os.environ.pop(_scrub_k, None)
+import wf_caller_scrub as _caller_scrub  # noqa: E402  # caller-scrub: est-sy342.133 FU-5 shared helper
+_caller_scrub.scrub_caller_identity()
 OWNER = {"session_id": "xfcps-session", "ui_session_id": "xfcps-ui",
          "platform": "api_server"}
 

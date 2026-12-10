@@ -81,11 +81,11 @@ os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"
 # a solo run of this file must see the same law. est-sy342.118 item 2 extends the hermetic
 # scrub to the nesting pins: a workflow CHILD's shell can carry WF_RUN_ID/WF_RUN_DEPTH (and
 # the runner's HERMES_WF_RUN_DIR), and a launch from this file is a FRESH top-level family —
-# it must not inherit an ancestor's level.
-os.environ.pop("HERMES_SESSION_ID", None)
-os.environ.pop("WF_RUN_ID", None)
-os.environ.pop("WF_RUN_DEPTH", None)
-os.environ.pop("HERMES_WF_RUN_DIR", None)
+# it must not inherit an ancestor's level. est-sy342.133 FU-5: the copy became the shared
+# helper call (the helper also clears HERMES_UI_SESSION_ID and HERMES_WF_RUN_ID — honest
+# absence, same law as scripts/suite.py's per-case env).
+import wf_caller_scrub as _caller_scrub  # noqa: E402  # caller-scrub: est-sy342.133 FU-5 shared helper
+_caller_scrub.scrub_caller_identity()
 os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "fake")   # door-resolved hermes bin
 os.environ["WF_SEATS_DIR"] = str(SEATS)
 sys.path.insert(0, str(BUILD))

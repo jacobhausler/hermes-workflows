@@ -58,9 +58,8 @@ HOME = Path(tempfile.mkdtemp(prefix="home_166-", dir=_STATE_PARENT))
 # probe-verb call, and every launch are measured as FRESH top-level family.
 # (test_asks166_fixture_isolation_sy34286.py relies on this scrub riding into the
 # fixture subprocess it launches.)
-for _scrub_k in ("HERMES_SESSION_ID", "HERMES_UI_SESSION_ID", "HERMES_WF_RUN_ID",
-                 "HERMES_WF_RUN_DIR", "WF_RUN_ID", "WF_RUN_DEPTH"):
-    os.environ.pop(_scrub_k, None)
+import wf_caller_scrub as _caller_scrub  # noqa: E402  # caller-scrub: est-sy342.133 FU-5 shared helper
+_caller_scrub.scrub_caller_identity()
 # est-iftr3 (#763 ask a): declare this fixture's runs ephemeral test children.
 # WF_TEST_SCRATCH=1 in the launch env makes the door COMMIT `ephemeral_test` to
 # run.json and the runner's wake seam suppress the whole owner-wake class with
