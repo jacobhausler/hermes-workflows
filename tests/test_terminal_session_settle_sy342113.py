@@ -2006,6 +2006,18 @@ def leg_xix():
         check("(xix) est-sy342.149 FU-A: on that face the precomputed 'busy' would have lied — the probed status is failed, the forced-busy read is running — the same lie shape (xviii)'s run_d pins for the unlocked path, now pinned against the inode guard itself",
               probe_status == "failed" and pre_status == "running",
               f"probe={probe_status} pre={pre_status}")
+        # FU-B (est-sy342.149): the FU-4 comment must state its own REACH —
+        # the fence reasons that release the lock BEFORE atexit. Wording drift
+        # (or #965's "every terminal exit" phrasing creeping back) reddens THIS
+        # check while the two behavioural checks above stay green: they cannot
+        # see a comment lie.
+        wsrc = Path(wf.__file__).read_text(encoding="utf-8", errors="replace")
+        _i = wsrc.index("# est-sy342.138 FU-4")
+        blk = wsrc[_i:wsrc.index("_ls = None", _i)]
+        check("(xix) est-sy342.149 FU-B: the FU-4 comment names the terminal-handoff fence and the fence reasons (`held at`, `blocked by`, `aborted by`, `graph stuck`) that release the lock BEFORE atexit, and admits #965's 'every terminal exit' overstated the reach — the wording's own removal redds THIS check (RED on origin/main: the block carries no reach sentence)",
+              all(t in blk for t in ("terminal-handoff fence", "`held at`",
+                                     "`blocked by`", "`aborted by`",
+                                     "`graph stuck`", "overstated")))
         gw.stop_socket()
 
 
