@@ -1438,7 +1438,7 @@ export function readFailLine(subject, message, loadedAt, cached = !!loadedAt) {
   const when = loadedAt ? `last loaded ${at}` : cached ? 'showing the last good read' : 'nothing loaded yet'
   return {
     long: [`${subject} unreachable`, message ? String(message) : null, when].filter(Boolean).join(' · '),
-    short: loadedAt ? `Cached · ${at}` : cached ? 'Cached rows' : 'Offline'
+    short: loadedAt ? `Cached rows · ${at}` : cached ? 'Cached rows' : 'Offline'
   }
 }
 // Hook-free, so it is CALLED (not mounted): the element tree carries the
@@ -3520,6 +3520,12 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-readfail-short { display: none; }` +
   `[data-wf-width="narrow"] .wf-readfail-long { display: none; }` +
   `[data-wf-width="narrow"] .wf-readfail-short { display: inline; }` +
+  // The rail is ~235px: the short forms WRAP to a second line (the banner's
+  // 56px cap holds two lines beside the 44px control) instead of eliding the
+  // one fact they exist to state.
+  `[data-wf-width="narrow"] .wf-readfail { gap: 6px; padding: 0 6px 0 10px; }` +
+  `[data-wf-width="narrow"] .wf-readfail .wf-incident-act { padding: 0 12px; }` +
+  `[data-wf-width="narrow"] .wf-readfail .wf-incident-text, [data-wf-width="narrow"] .wf-readok-text { white-space: normal; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }` +
   `.wf-readok { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 4px 12px; font-size: var(--wf-micro-label); color: var(--wf-muted); }` +
   `[data-wf-width="wide"] .wf-readok, [data-wf-width="xwide"] .wf-readok, [data-wf-width="xxwide"] .wf-readok { margin: 8px 24px 4px; }` +
   `.wf-readok-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` +
