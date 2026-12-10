@@ -94,26 +94,27 @@ with tempfile.TemporaryDirectory(prefix="shelf71-") as td:
 # pinned door (wf_test_isolation.install → settings.runs_root resolves to the SAME
 # scratch root, context-locally) must leave the canary byte-for-byte EMPTY.
 # est-sy342.91 (from the #891 review): the positive control depends on the core
-# really parsing the profile config.yaml, and that parse needs PyYAML — without
+# really parsing the profile config.yaml, and that parse needs a YAML parser — without
 # the yaml module the settings read returns {} and the control writes to the
-# SCRATCH root instead of the configured canary. Name the missing parser in the
-# S4a/S4c failure detail so a cold reader sees an environment gap, not a leak.
+# SCRATCH root instead of the configured canary. est-mwm7b.17 item 3: with no parser
+# importable the two YAML-dependent legs (S4a, S4c) SKIP with a printed reason — a
+# cold reader sees an environment gap, not a leak and not a silent pass — so the
+# file is green on a parser-free interpreter and still checks YAML when one exists.
 try:
     from wfcommon import _yaml_load as _s4_yaml_load_probe  # noqa: F401
     try:
         _s4_yaml_load_probe("a: 1")
-        _S4_PARSER_NOTE = ""
+        _S4_NO_PARSER = ""
     except ImportError:
-        _S4_PARSER_NOTE = (
-            "  [env note: NO YAML parser on this tree (hermes_yaml, ruamel.yaml "
-            "and PyYAML all missing) — wfcommon._raw_owner_settings swallows the "
-            "ImportError and reads the owner settings as {}, so the "
-            "settings.runs_root canary above was never read and the positive "
-            "control wrote to the scratch root instead of the configured "
-            "canary. Install PyYAML to exercise S4; this is an environment "
-            "gap, not the r5 tripwire firing.]")
+        _S4_NO_PARSER = (
+            "NO YAML parser on this tree (hermes_yaml, ruamel.yaml and PyYAML all "
+            "missing) — wfcommon._raw_owner_settings swallows the ImportError and "
+            "reads the owner settings as {}, so the settings.runs_root canary "
+            "above is never read and the positive control writes to the scratch "
+            "root instead of the configured canary. Install PyYAML to exercise S4; "
+            "this is an environment gap, not the r5 tripwire firing.")
 except Exception:
-    _S4_PARSER_NOTE = ""
+    _S4_NO_PARSER = ""
 with tempfile.TemporaryDirectory(prefix="shelf71b-") as td2:
     sb = Path(td2)
     canary = sb / "canary"                      # what the owner configured
@@ -144,10 +145,14 @@ with tempfile.TemporaryDirectory(prefix="shelf71b-") as td2:
         # re-derived, not quietly deleted).
         d_un = fresh_door("unpinned")
         r = json.loads(d_un.handle({"action": "save", "graph": G, "name": "s4-leak"}))
-        check("S4a control: unpinned door leaks into the settings canary",
-              (canary / "library" / "s4-leak.json").exists()
-              and not (scratch / "library" / "s4-leak.json").exists(),
-              json.dumps(r) + _S4_PARSER_NOTE)
+        if _S4_NO_PARSER:
+            print("SKIP S4a control: unpinned door leaks into the settings canary — "
+                  + _S4_NO_PARSER)
+        else:
+            check("S4a control: unpinned door leaks into the settings canary",
+                  (canary / "library" / "s4-leak.json").exists()
+                  and not (scratch / "library" / "s4-leak.json").exists(),
+                  json.dumps(r))
         # (b) machine law: the pinned door — ZERO files in the owner canary.
         d_pin = fresh_door("pinned")
         import wf_test_isolation as _iso71
@@ -157,8 +162,12 @@ with tempfile.TemporaryDirectory(prefix="shelf71b-") as td2:
               r.get("saved") == "s4-pinned"
               and (scratch / "library" / "s4-pinned.json").exists(), json.dumps(r))
         leaked = sorted(p.relative_to(canary).as_posix() for p in canary.rglob("*") if p.is_file())
-        check("S4c owner canary STAYS EMPTY under the pinned mechanism",
-              leaked == ["library/s4-leak.json"], f"canary: {leaked}{_S4_PARSER_NOTE}")
+        if _S4_NO_PARSER:
+            print("SKIP S4c owner canary STAYS EMPTY under the pinned mechanism — "
+                  + _S4_NO_PARSER)
+        else:
+            check("S4c owner canary STAYS EMPTY under the pinned mechanism",
+                  leaked == ["library/s4-leak.json"], f"canary: {leaked}")
         # (c) the pinned door's own resolution proves the pin, not just the files
         check("S4d resolved runs_root == env pin despite settings.runs_root",
               str(d_pin.runs_root()) == str(scratch.resolve())
@@ -331,18 +340,30 @@ CALLER_SCRUB_LEDGER_HARNESS = {
     "test_fan_storm_recovery_scf34.py",
     "test_golden_seat_no_inherited_identity_862.py",
 }
-# FU-B: today's debt, frozen (55 in-process, 7 through a harness, 132 files with an
+# FU-B: today's debt, frozen (55 in-process, 7 through a harness, 131 counted files —
+# 130 predicate-counted + the 1 explicit ledger row below — with an
 # inheriting `wf.py run|dispatch` spawn). A new entry reddens the cap leg; paying debt
 # off lowers the cap in the SAME commit.
 CALLER_SCRUB_CAPS = {"in-process": 55, "harness": 7}
-# est-sy342.141 FU-C + est-sy342.153 FU-A/FU-D re-measure: 132, measured on fresh
-# origin/main 8c15127f (2026-12-10) with exactly this predicate — disjoint by first
-# match: 115 spawns whose env rides a variable bound to a counted spelling (copy
-# closure included: `e = dict(env)` carries what `env` carries; one of them hangs
-# off an argv-variable spawn call — test_native_live_fanout.py), 7 `env=dict(os.environ…)`,
-# 6 `env={**os.environ…}`, 2 `env=os.environ.copy()`, 0 bare `env=os.environ`, and 2
-# files whose spawn call names no `env=` at all (test_node_id_advisory.py:135,
-# test_quorum_cause_guard_6226.py:170). 115 -> 132 is a RE-MEASURE, not growth: the
+# est-sy342.141 FU-C + est-sy342.153 FU-A/FU-D re-measure; est-sy342.162 note 4 and B1
+# re-derive: 131 (130 predicate-counted + the one explicit ledger row), measured at this
+# head with exactly this predicate — disjoint by FIRST counted spawn, the category being
+# the counted spelling at that spawn, and every row read from the file's own spawn line,
+# env= value and binding lines with an independent depth-0 walk (per-file table in the
+# receipt): 113 spawns whose env rides a variable bound to a counted spelling (copy
+# closure included: `e = dict(env)` carries what `env` carries — five such chains walked
+# hop by hop), 7 `env=dict(os.environ…)`, 6 `env={**os.environ…}`, 2
+# `env=os.environ.copy()` (test_blocked_legibility_100.py:68, test_convoy_splice_ij0.py:80),
+# 0 bare `env=os.environ`, and 2 files whose spawn call names no `env=` at all
+# (test_node_id_advisory.py:135, test_quorum_cause_guard_6226.py:170). The merge note had
+# verified only the total; note 4 re-derived 115/7/6/2/0/2 at forge/main 4970fcdb, and
+# the B1 bracket-aware binders then move the census 132 -> 131 with the carrier bucket
+# 115 -> 113 and no other bucket changed: test_native_live_fanout.py LEFT the counted set
+# (its counted env sat on an unrelated call's keyword at :111 while the door spawn at :57
+# reads the filtered comprehension at :36 — the F1 false positive), and
+# test_lane_kill_parked_orcj9161.py moved out of the predicate (its old count rode the
+# keyword overcount at :363/:773) into the explicit row below.
+# 115 -> 132 (the note-4 headline) was a RE-MEASURE, not growth: the
 # widened predicate catches 18 files whose env-variable / argv-variable shapes the old
 # file-level literal regex never saw, and the per-spawn read drops 1 overcount
 # (test_seat_live_g2xx.py: its literal sits on an unrelated Popen; the door spawn env
@@ -351,7 +372,20 @@ CALLER_SCRUB_CAPS = {"in-process": 55, "harness": 7}
 # tar -x -C <dir>`), copy this file over <dir>/tests/test_shelf_isolation_71.py, and
 # run it — the S6d label prints the live count beside the cap on every run, PASS
 # included.
-SUBPROC_INHERIT_COUNT = 132
+SUBPROC_INHERIT_COUNT = 131
+# est-sy342.162 B1: one explicit census row, for the one real inheritor the binder rules
+# cannot see: test_lane_kill_parked_orcj9161.py spawns the door inside
+# `def start_runner(rid, env)` (:200, the Popen at :201 reads the parameter), and every
+# call site hands it an env derived from dict(os.environ, …) THROUGH THE PARAMETER
+# (envp at :449, env1 at :544, and the copies env2 :650 / env3 :708 of env1). The
+# bracket-aware binders stopped counting the file via the keyword overcount at :363/:773,
+# so the file is NAMED here — no general parameter-flow rule (operator ruling). When the
+# file adopts the helper or filters its spawn env, delete the row and lower
+# SUBPROC_INHERIT_COUNT in the same commit (FU-B law), pinned by the S6c ledger leg.
+SUBPROC_INHERIT_LEDGER = {
+    "test_lane_kill_parked_orcj9161.py":
+        "start_runner(rid, env) :200/:201 fed dict(os.environ, …) via envp :449 / env1 :544 / env2 :650 / env3 :708",
+}
 _INPROC_LAUNCH = ("act_run(", '"action": "run"', "'action': 'run'",
                   "act_dispatch(", '"action": "dispatch"', "'action': 'dispatch'")
 _SUBPROC_LAUNCH = re.compile(r"""/\s*["']wf\.py["']\s*\)?\s*,\s*["'](?:run|dispatch)["']""")
@@ -364,6 +398,19 @@ _ANY_ENV_KW = re.compile(r"\benv\s*=(?!=)")
 # FU-B: the old `_FILTERED_ENV` constant was decorative (the predicate never consulted
 # it; only a self-check did) and is deleted — the filtered clean shape is pinned by its
 # fixture, which the leg really skips.
+# est-sy342.162 F1 (B1 cure): a keyword argument `foo(..., env=dict(os.environ))` is a
+# VALUE at an unrelated call, not a binding — read unfiltered, it made the name `env` a
+# carrier for the whole file, so a door spawn fed by a filtered variable of the same
+# name was still counted, and the leak was LIVE in the tree (test_native_live_fanout.py
+# :111 poisoned its filtered door spawn at :57). The first cure anchored both binders to
+# line starts — that anchored the start of a LINE, not of a statement: a continuation
+# line of a multi-line call still matched (R2, the usual layout, leaked), while
+# `a = env = dict(os.environ)`, `x = 1; env = …` and `if True: env = …` stopped being
+# counted (R3-R5: false negatives, the unsafe direction). The binders are main's
+# unanchored bytes; the keyword shape is dropped instead by _in_brackets below: ONE
+# tokenize pass per text collects the top-level bracketed spans, and a binder match
+# inside one is an argument or a literal member, not a binding, wherever the newline
+# sits. Nothing else is inferred (no parameter-flow rule).
 _ENV_VAR_ASSIGN = re.compile(
     r"""\b([\w.]+)\s*=\s*(?:dict\(\s*os\.environ\b|\{\s*\*\*\s*os\.environ\b|os\.environ\b)""")
 # A copy of a carrier carries: `env = dict(os.environ, …)` then `e = dict(env)` then
@@ -405,16 +452,53 @@ def _spawn_call_region(text, launch_end, cap=1500):
     return None
 
 
+def _in_brackets(text):
+    """[start, end) offsets of every TOP-LEVEL bracketed span in the text, from ONE
+    tokenize pass (est-sy342.162 B1 cure, after the review prototype). A binder match
+    inside such a span is an argument or a literal member, not a binding. A tail the
+    tokenizer refuses (unterminated bracket at EOF, bad indent) keeps the spans found
+    before it — the same partial answer the prototype takes."""
+    import io as _io, tokenize as _tk
+    starts = [0]
+    for line in text.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+    spans, depth, open_at = [], 0, None
+    try:
+        for tok in _tk.generate_tokens(_io.StringIO(text).readline):
+            if tok.type == _tk.OP and tok.string in "([{":
+                if depth == 0:
+                    open_at = starts[tok.start[0] - 1] + tok.start[1]
+                depth += 1
+            elif tok.type == _tk.OP and tok.string in ")]}":
+                depth = max(0, depth - 1)
+                if depth == 0 and open_at is not None:
+                    spans.append((open_at, starts[tok.start[0] - 1] + tok.start[1]))
+                    open_at = None
+    except (_tk.TokenError, IndentationError, SyntaxError):
+        pass
+    return spans
+
+
+def _at_depth0(spans, pos):
+    return not any(a < pos < b for a, b in spans)
+
+
 def _env_carriers(text):
     """Every name that carries an env built from os.environ: single-hop bindings to a
     counted spelling (`e = dict(os.environ)`, `self.env = {**os.environ…}`) plus the
     copy closure — `e = dict(env)` / `e = {**env…}` / `e = env.copy()` carries what
     `env` carries — run to fixpoint. A comprehension filter or a helper call under its
-    own name is not a copy spelling, so scrubbed envs stay out (est-sy342.153 FU-A)."""
-    carriers = {m.group(1) for m in _ENV_VAR_ASSIGN.finditer(text)}
+    own name is not a copy spelling, so scrubbed envs stay out (est-sy342.153 FU-A).
+    A match inside an open bracket never binds (est-sy342.162 B1): it is a keyword
+    argument or a literal member, wherever the newline sits."""
+    _sp = _in_brackets(text)
+    carriers = {m.group(1) for m in _ENV_VAR_ASSIGN.finditer(text)
+                if _at_depth0(_sp, m.start(1))}
     for _ in range(10):
         grew = False
         for m in _ENV_COPY.finditer(text):
+            if not _at_depth0(_sp, m.start(1)):
+                continue
             src = m.group(2) or m.group(3) or m.group(4)
             if m.group(1) not in carriers and src in carriers:
                 carriers.add(m.group(1))
@@ -561,6 +645,12 @@ def _scrub_audit(files, ledgers=None, caps=None):
     subproc = sorted(n for n, t in files.items()
                      if n != "test_shelf_isolation_71.py" and not _scrubbed(t)
                      and _SUBPROC_LAUNCH.search(t) and _inherits_env(t))
+    # est-sy342.162 B1: the explicit census rows count for an existing, un-adopted file
+    # that spawns the door, exactly as a predicate count would; when the file adopts the
+    # helper the row stops counting and must be deleted (pinned by the S6c ledger leg).
+    subproc = sorted(set(subproc) | {
+        n for n, t in files.items()
+        if n in SUBPROC_INHERIT_LEDGER and _SUBPROC_LAUNCH.search(t) and not _scrubbed(t)})
     return offenders, problems, subproc
 
 
@@ -645,10 +735,13 @@ check("S6c …and the clean shapes stay clean: the helper call, the marker, and 
 # FU-C's subprocess teeth (est-sy342.141, HOLD 7580221659 cure (a)): a `<=` cap can
 # never go red at zero, so every counted spelling is pinned here instead of trusted.
 # One fixture per inheriting spelling must be COUNTED in the subprocess set; the
-# filtered-env fixture and the unrelated-counting-call fixture must NOT be (est-sy342.153
+# filtered-env fixture, the unrelated-counting-call fixture, and the keyword-re-bound
+# fixtures (same-line and continuation-line) must NOT be (est-sy342.153
 # FU-A widens the spellings, FU-D the clean shapes; FU-B deleted the decorative
 # `_FILTERED_ENV` constant — the leg's behaviour, not a regex echo, is what the
-# fixtures pin).
+# fixtures pin; est-sy342.162 F1 pinned the keyword shape, and B1 pins the shapes its
+# line-start anchor got wrong: R2 leaks, R3-R5 regress; B1 also pins that every
+# SUBPROC_INHERIT_LEDGER row lands in the live census).
 _SPAWN = 'subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", "g.json"]'
 _SUBPROC_TEETH = (
     ("env=dict(os.environ…)", "test_subproc_env_dict.py", _SPAWN + ", env=dict(os.environ))"),
@@ -660,6 +753,16 @@ _SUBPROC_TEETH = (
      "e = dict(os.environ)\n" + _SPAWN + ", env=e)"),
     ("argv held in a variable, spawned with no env=", "test_subproc_env_argvvar.py",
      'cmd = [sys.executable, str(BUILD / "wf.py"), "run", "g.json"]\nsubprocess.run(cmd)\n'),
+    # est-sy342.162 B1 R3-R5: real inheriting bindings that the line-start anchor stopped
+    # counting (it anchors the start of a LINE, not of a statement). A missed count is
+    # the unsafe direction, so each spelling must count again under the bracket filter.
+    ("chained binding a = env = dict(os.environ), spawn env=env", "test_subproc_env_chain.py",
+     "a = env = dict(os.environ)\n" + _SPAWN + ", env=env)"),
+    ("semicolon line x = 1; env = dict(os.environ), spawn env=env", "test_subproc_env_semi.py",
+     "x = 1; env = dict(os.environ)\n" + _SPAWN + ", env=env)"),
+    ("compound one-liner if True: env = dict(os.environ), spawn env=env",
+     "test_subproc_env_compound.py",
+     "if True: env = dict(os.environ)\n" + _SPAWN + ", env=env)"),
 )
 _FNAME, _FBODY = "test_subproc_env_filtered.py", (
     _SPAWN + ',\n    env={k: v for k, v in os.environ.items()'
@@ -668,6 +771,16 @@ _NNAME, _NBODY = "test_subproc_env_unrelated.py", (
     'subprocess.run(["echo", "hi"], env=dict(os.environ))\n'
     + _SPAWN + ', env={k: v for k, v in os.environ.items()'
     ' if not k.startswith(("HERMES_", "WF_"))})')
+# est-sy342.162 F1: the keyword argument env=dict(os.environ) on an UNRELATED call
+# re-bound to a filtered dict two lines later. Unanchored binders read the keyword
+# as a statement binding, the name `env` becomes a carrier for the whole file, and
+# the door spawn's `env=env` is counted though the value is filtered — so this
+# shape must stay clean.
+_ONNAME, _ONBODY = "test_subproc_env_kwnamed.py", (
+    'subprocess.run(["echo", "hi"], env=dict(os.environ))\n'
+    'env = {k: v for k, v in os.environ.items()'
+    ' if not k.startswith(("HERMES_", "WF_"))}\n'
+    + _SPAWN + ", env=env)")
 _subproc_blind, _filtered_wrong = [], []
 for _label, _n, _body in _SUBPROC_TEETH:
     if _n not in _scrub_audit({_n: _body})[2]:
@@ -677,19 +790,51 @@ if _FNAME in _scrub_audit({_FNAME: _FBODY})[2]:
 if _NNAME in _scrub_audit({_NNAME: _NBODY})[2]:
     _filtered_wrong.append("the file whose counted env sits on an UNRELATED subprocess "
                            "and whose door spawn env is filtered was counted (FU-D)")
+if _ONNAME in _scrub_audit({_ONNAME: _ONBODY})[2]:
+    _filtered_wrong.append("an unrelated call's KEYWORD env=dict(os.environ) was read "
+                           "as a binding, so the name env carried the whole file and the "
+                           "filtered door spawn `env=env` was counted (est-sy342.162 F1)")
+# est-sy342.162 B1 R2: the same keyword one layout step on — `env=dict(os.environ)` on a
+# CONTINUATION line of a multi-line call (the usual layout for a long call), then the
+# filtered rebind. The line-start anchor matched it, because it anchors the start of a
+# LINE, not of a statement; this is the shape that was live at
+# test_native_live_fanout.py:111 while the door spawn at :57 read the filtered value.
+_R2NAME, _R2BODY = "test_subproc_env_kwnamed_cont.py", (
+    'subprocess.run(["echo", "hi"],\n'
+    '                  env=dict(os.environ))\n'
+    'env = {k: v for k, v in os.environ.items()'
+    ' if not k.startswith(("HERMES_", "WF_"))}\n'
+    + _SPAWN + ", env=env)")
+if _R2NAME in _scrub_audit({_R2NAME: _R2BODY})[2]:
+    _filtered_wrong.append("a keyword env=dict(os.environ) on a CONTINUATION line was "
+                           "still read as a binding — the anchor matched the start of a "
+                           "line, not of a statement (est-sy342.162 B1 R2)")
+# est-sy342.162 B1: every explicit census row must land in the live counted set — the
+# `<=` cap can never go red at zero, so a silently dropped row would be invisible.
+_ledger_blind = sorted(n for n in SUBPROC_INHERIT_LEDGER if n not in _subproc)
+# The B1 row is also pinned BY NAME: deleting it entirely would free a real inheritor
+# under the `<=` cap, and the operator ruling says the file must stay counted.
+if "test_lane_kill_parked_orcj9161.py" not in _subproc:
+    _ledger_blind.append("test_lane_kill_parked_orcj9161.py (row deleted?)")
 _S6C_BITS = []
 if _subproc_blind:
     _S6C_BITS.append("not counted: " + ", ".join(_subproc_blind))
 if _filtered_wrong:
     _S6C_BITS.append("clean shape miscounted: " + "; ".join(_filtered_wrong))
+if _ledger_blind:
+    _S6C_BITS.append("explicit census row not counted: " + ", ".join(_ledger_blind))
 check("S6c …and the subprocess leg counts every inheriting spelling AT ITS OWN SPAWN — "
       "`dict(os.environ…)`, `{**os.environ…}`, bare `os.environ`, `os.environ.copy()`, a "
       "spawn call naming no `env=` keyword, an env carried in a variable bound to a "
-      "counted spelling, and an argv variable spawned with no env= — while a filtered "
-      "spawn env and an unrelated subprocess's counted env stay clean, so the predicate "
+      "counted spelling (chained, semicolon and compound-statement bindings included), and "
+      "an argv variable spawned with no env= — while a filtered "
+      "spawn env, an unrelated subprocess's counted env, and an unrelated call's keyword "
+      "`env=` re-bound to a filtered dict (same-line or continuation-line) stay clean, and "
+      "every explicit ledger row lands in the census, so the predicate "
       "cannot silently go blind (est-sy342.141 FU-C, HOLD 7580221659 cure (a); "
-      "est-sy342.153 FU-A/FU-B/FU-C/FU-D)",
-      not _subproc_blind and not _filtered_wrong, " / ".join(_S6C_BITS))
+      "est-sy342.153 FU-A/FU-B/FU-C/FU-D; est-sy342.162 F1/B1)",
+      not _subproc_blind and not _filtered_wrong and not _ledger_blind,
+      " / ".join(_S6C_BITS))
 
 # FU-B's own teeth: the three ledger assertions must each fire on the mutation they claim
 # to catch. Driven through the same function over a one-entry fixture ledger, so the law
