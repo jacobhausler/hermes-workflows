@@ -12423,8 +12423,15 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # skipped the settlement leg. Type the death first: fall through to
         # the death path below, which commits viewer_disconnect with the
         # settlement (the schema'd twin of F2's no-schema disease).
+        # est-sy342.135 item 3 (the #950 review's FU-3, probe s11) extends the
+        # same law to the DECLINED fence: the decline may not outrank a real
+        # death print either. run_child's rc!=0 twin reaches its
+        # answer_schema_invalid rung only `if eclass == "unknown"` — a capture
+        # that prints core's disconnect commits viewer_disconnect there — so
+        # when the adopted capture prints one, the decline falls through too
+        # and the identical capture lands the identical class on both faces.
         _asi = _schema_failed_answer(out, harvest_schema)
-        if _asi or not _disc_print:
+        if not _disc_print:
             return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
                     "error_class": "answer_schema_invalid" if _asi else "schema",
                     "output": parsed, "raw": (out or "")[-2000:],

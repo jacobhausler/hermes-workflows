@@ -1286,5 +1286,30 @@ check("FU-C (S4): a schema'd adopted prose disconnect capture commits viewer_dis
       and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
       str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})[:300])
 
+# ---- est-sy342.135 item 3 (the #950 review's FU-3/probe s11): path-invariance ----
+# on the DECLINED-fence face. A schema'd adopted capture whose fenced answer
+# parses but misses the node schema, followed by core's real disconnect print,
+# commits viewer_disconnect WITH the settlement — exactly what run_child's
+# rc!=0 twin does for the same capture (its answer_schema_invalid rung sits
+# behind `if eclass == "unknown"`, so a typed death outranks the decline).
+# RED at origin/main: failed answer_schema_invalid, gateway_settlement absent,
+# 0 frames, the LIVE row never dialled (the decline returned before the death
+# path could classify). REVERSAL: restoring `if _asi or not _disc_print:`
+# reddens this leg alone.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s11decline", '```json\n{"x": 1}\n```\n' + DISC_ERR + "\n\nsession_id: @SID@\n", REQ)
+check("item 3: an adopted DECLINED fence over core's real print commits "
+      "viewer_disconnect with the settlement, not answer_schema_invalid (RED at "
+      "origin/main: answer_schema_invalid, no settlement, 0 frames, row live)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and str(_rec.get("error", "")).startswith("adopted child died (rc unobservable")
+      and _gs_of(_rec).get("phase") == "settled_after_dial"
+      and _gs_of(_rec).get("settled") is True
+      and _gs_of(_rec).get("session_id") == _sid
+      and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
