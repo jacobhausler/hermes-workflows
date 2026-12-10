@@ -14131,8 +14131,17 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         return {"status": "failed",
                 "error": "killed by lane kill (action=kill)"
                          + ("" if not _dr else
+                            # est-sy342.154 FU-B: the drain claim is honest only
+                            # where a report actually spoke — an unresolved
+                            # session receipt. With NO session report at all
+                            # (no channel, or a receipt carrying none) nothing
+                            # was dialled or proven, so that face claims NOT
+                            # PROVEN ENDED too, naming the missing receipt; the
+                            # proven-absent face keeps its endpoint wording.
                             (" — owner-side turn not proven ended (no gateway endpoint answers; the open row may be a fossil)"
                              if _dr.get("endpoint_absent")
+                             else " — owner-side turn not proven ended (no cancel receipt)"
+                             if not _dr.get("sessions")
                              else " — gateway turn still draining")),
                 "error_class": "killed", "raw": (out or "")[-2000:], "ms": ms,
                 "final": final_reply, **sk, **evd,

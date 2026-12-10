@@ -358,8 +358,11 @@ def row_K3_no_authority(home):
 def row_K5_mirror_is_not_proof(home):
     """The no-channel face: the authority is there (state.db) but the cancel
     channel is not. Nothing is dialled and nothing is stamped — the row stays
-    open — so the record has to say the turn is DRAINING and name the missing
-    receipt, instead of the pre-fix `killed` that implied the lane had ended."""
+    open. Est-sy342.147 stopped the pre-fix `killed` from implying the lane had
+    ended; est-sy342.154 FU-B corrects the claim IT makes: nothing was dialled
+    or proven here, so the honest statement is NOT PROVEN ENDED, naming the
+    missing receipt — never a live drain (the drain wording belongs to a face
+    whose report spoke, leg K2)."""
     home, run, db, meta = setup(home)
     global _META
     _META = meta
@@ -374,8 +377,11 @@ def row_K5_mirror_is_not_proof(home):
     check("K5 with no channel the row is NOT stamped by the runner (no proof, no "
           "stamp — the honest shape of a turn nobody settled)",
           get_row(db, title)[0] is None, repr(get_row(db, title)))
-    check("K5 the error text still says the turn is draining",
-          "still draining" in (rec.get("error") or ""), json.dumps(rec.get("error")))
+    err5 = rec.get("error") or ""
+    check("K5 the error text claims the end NOT PROVEN, never a drain (est-sy342.154 FU-B: RED at origin/main — this face said 'gateway turn still draining' although nothing was dialled or proven)",
+          "not proven ended" in err5 and "still draining" not in err5
+          and "no gateway endpoint" not in err5 and "no cancel receipt" in err5,
+          json.dumps(err5))
 
 
 def row_K4_core_worker(home):
