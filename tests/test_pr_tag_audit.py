@@ -26,7 +26,12 @@ Numbered checks map to the reconcile findings (est-4vnq):
          that the live read, the shipped-row inverse law, and the committed
          snapshot's own hygiene survive the mechanism. G9's unpacked-root face
          was a vacuous `check(..., True)` until est-mwm7b.11 FU-4 — it now
-         exercises the live-fallback behavior the branch labels.
+         exercises the live-fallback behavior the branch labels. G9b
+         (est-mwm7b.12 FU-B) pins the COMMITTED snapshot's `note` to the
+         post-#971 law — a listed tag resolves only under --forge, only
+         against the forge's affirmative 404, a two-forge collision is
+         refused, and the GitHub path never consults the snapshot; red on
+         origin/main's pre-#971 wording.
   H1-H7  est-mwm7b.11 — the #956 follow-ups, run offline against the same fake
          gh / fake forge: H1/H2 (FU-1) the snapshot answers ONLY under --forge,
          so a live gh read outranks an as-of-date entry in both directions;
@@ -519,6 +524,17 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
                           and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v.get("checked", "")))
                           for v in raw["tags"].values()),
                   raw)
+            # G9b (est-mwm7b.12 FU-B): the note must state the LAW the snapshot
+            # actually operates under post-#971, not the pre-#971 membership
+            # story. Reverse the wording (restore the old sentence) and this
+            # leg reddens on all four conjuncts' absence; mutate the leg to
+            # pass on any note and the docs drift free again.
+            _note = str(raw.get("note", ""))
+            check("G9b committed snapshot note matches the module docstring: --forge-only, affirmative 404, collision refused, GitHub path never consults",
+                  "--forge" in _note and "404" in _note
+                  and re.search(r"refus|ambiguous", _note, re.I) is not None
+                  and re.search(r"GitHub path.*never consult", _note, re.I | re.S) is not None,
+                  _note)
         else:
             # FU-4 (est-mwm7b.11): this face used to be `check(..., True)` — a leg
             # that passes whatever the code does — and it is the face EVERY
