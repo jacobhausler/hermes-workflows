@@ -1685,6 +1685,76 @@ def leg_xvi():
 
 
 # ============================================================================
+# (xvii) est-sy342.138 FU-3 — the `_cap` FLOOR on the shared deadline. origin/main
+# already wrote `min(wait_deadline, _cap)`, but no leg pinned it: the hold's
+# mutation UNCAPPED (drop the `min`) stayed green, so the guard that stops a
+# caller-side deadline from resurrecting the unbounded wait was unprotected.
+# These faces pin the floor on BOTH deadline shapes (an absolute float, and the
+# lazily anchored one-slot list from (xvi)) plus the zero-wait face. Green on
+# origin/main BY CONSTRUCTION (the behaviour is unchanged — this closes a
+# coverage gap); red under UNCAPPED, and red under IGNORE-CALLER.
+# ============================================================================
+def leg_xvii():
+    global GW
+    with TemporaryDirectory(prefix="sy342-138-xvii-") as td:
+        home = Path(td) / "home"
+        home.mkdir()
+        gw = GW = FakeGateway(home, answer_socket=False)
+        gw.start_socket()
+        t = "wf:xvii:nid:C1#a0"
+        gw.seed("c1", t, running=False,
+                pending=[{"admission_id": "a-c", "status": "queued"}])
+        st = {"now": 1000.0, "ticks": 0}
+
+        def mono():
+            return st["now"]
+
+        def adv(s):
+            st["ticks"] += 1
+            st["now"] += s
+            if st["ticks"] > 40:            # an uncapped mutant would otherwise
+                raise RuntimeError("UNCAPPED")   # spin the fake clock forever
+        for label, wd, want_ticks in (
+                ("absolute far-future deadline", st["now"] + 3600.0, 4),
+                ("lazily anchored slot seeded 1000 s ahead", [2000.0], 4)):
+            st.update(now=1000.0, ticks=0)
+            st["err"] = None
+            with _env({"HERMES_HOME": str(home),
+                       "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                    wake_env(gw, home, wake=None, wait=2.0), \
+                    patch.object(wf.time, "monotonic", mono), \
+                    patch.object(wf.time, "sleep", adv):
+                try:
+                    rec = wf._gateway_turn_settle(t, home, wait_deadline=wd)
+                except RuntimeError as exc:               # the UNCAPPED guard
+                    st["err"], rec = str(exc), {}
+            check(f"(xvii) FU-3: the row's own `_GATEWAY_SETTLE_WAIT_S` is the CAP on the {label}: the wait is 4 ticks / 2.0 s, never the caller's horizon (reversal UNCAPPED drops the `min` and pays 3600 s of exit path)",
+                  st["err"] is None and st["ticks"] == want_ticks
+                  and rec.get("phase") == "cancel_dialled"
+                  and rec.get("settled") is False,
+                  f"err={st['err']} ticks={st['ticks']} now={st['now']:.1f} rec={rec}")
+            if isinstance(wd, list):
+                check("(xvii) FU-3: a leg that could NOT use the shared anchor (its own window ended first) leaves the anchor as it found it — the pass keeps the earliest deadline, not the latest",
+                      wd == [2000.0], f"anchor={wd}")
+        # An expired deadline is a ZERO wait on both shapes — the row is still
+        # dialled (the deadline shortens waits, never attempts) and the shared
+        # anchor is not overwritten by a leg that could not use it.
+        for label, wd in (("absolute", 999.0), ("lazily anchored slot", [999.0])):
+            st.update(now=1000.0, ticks=0)
+            with _env({"HERMES_HOME": str(home),
+                       "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                    wake_env(gw, home, wake=None, wait=2.0), \
+                    patch.object(wf.time, "monotonic", mono), \
+                    patch.object(wf.time, "sleep", adv):
+                rec = wf._gateway_turn_settle(t, home, wait_deadline=wd)
+            check(f"(xvii) FU-3: an expired {label} deadline reads a zero wait with the honest dialled-but-unproven record (reversal IGNORE-CALLER waits the row's whole window and re-inflates the pass bound)",
+                  st["ticks"] == 0 and rec["phase"] == "cancel_dialled"
+                  and rec["settled"] is False,
+                  f"ticks={st['ticks']} rec={rec}")
+        gw.stop_socket()
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -1708,7 +1778,7 @@ def leg_wiring():
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
                 leg_viii, leg_ix, leg_x, leg_xi, leg_xii, leg_xiii,
-                leg_xiv, leg_xv, leg_xvi, leg_wiring):
+                leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
