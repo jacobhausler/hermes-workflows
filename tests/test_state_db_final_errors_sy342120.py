@@ -37,8 +37,8 @@ Legs and their reversals (receipt shows each reversal run):
      fold's OWN read classifies — a `sessions` table without a `title`
      column answers `unknown` with ZERO sleeps (RED at origin/main: the
      second-connect proxy passes and pays the 0.2 s re-probe).
-  (S7/S8 — item 3's mirror-consumed proof and dead-write removal — land in
-   the next commit on this branch, appended below this file's S9 section.)
+  (S7/S8 — item 5's mirror-consumed proof and item 7's dead-write removal —
+   shipped in the same #944 merge, above this file's S9 section.)
   S9 (item 4 pin): carrier-only prior-attempt evidence (a redrive-history
      row, no node record) over a READABLE billing row that accrues across
      the window refuses typed `owner_turn_live` — the pin #931 FU-4 named
