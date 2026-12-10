@@ -1147,8 +1147,12 @@ while time.time() < _end7:
     time.sleep(0.1)
 check("I2 the watchdog revival of a killed park ran its fresh generation: the P40 "
       "boundary zeroed the ONE booked grant, the respawn made its spawn (a3), and "
-      "the run settled with NO `lifetime_cap_spent` anywhere (a stamped base that "
-      "over-billed would refuse the fresh generation at its first spawn). The tick "
+      "the run settled with NO `lifetime_cap_spent` anywhere (this is the pin of "
+      "the crash -> tick-revival interleave of the park path: the revived boot "
+      "reads the killed park's disk state through the ledger zeroing, so any "
+      "misread of that state surfaces here first as a refusal of the fresh "
+      "generation's first spawn — the over-bill counterfactual belongs to the "
+      "U14 faces, not to this label). The tick "
       "may exit 1 AFTER its revival work on the cron-shim bake — this harness is a "
       "linked git worktree, which the bake fence calls volatile by construction; "
       "the revival events and the settled record are the claim, and they stand.",
