@@ -914,22 +914,45 @@ def _settle_all(entries, route):
 _DIGEST_OFFER_FIELD = "digest_offered"
 
 
+_OWN_REGISTRANT = None           # this plugin's own transform_tool_result cb
+
+
+def bind_own_registrant(fn):
+    """Door registration seam (`register()` in __init__.py): the spool learns
+    WHICH callback this plugin placed in core's `transform_tool_result` set,
+    so the re-offer rule can key on registrant ORDER (est-sy342.132 FU-3).
+    Unbound (a floor core, a spec-load harness that never registers): the
+    reader falls back to the presence rule."""
+    global _OWN_REGISTRANT
+    _OWN_REGISTRANT = fn
+
+
 def _competitor_present():
     """True only when core's LIVE `transform_tool_result` registrant set shows
-    ANOTHER registrant besides this plugin. Read at the boundary — never cached
-    at import: a plugin (un)load changes the set mid-session and both settle
-    rules must follow it. `tool_boundary` runs inside this plugin's own
-    registrant, so the snapshot contains it: ``len >= 2`` is exactly "another
-    registrant is present at this boundary". Unreadable (no hermes_cli in this
-    process, a floor core without the accessor, a force-reload midpoint that
-    shows no registrations) → False: fail toward origin/main's settle-at-return
-    (est-sy342.117 item 2; private core read, allow-listed in
-    tests/test_private_core_imports.py)."""
+    a registrant that can DISCARD our placement. Core adopts the FIRST string
+    of all registrants, so a registrant ordered AFTER ours can never swallow
+    ours (est-sy342.132 FU-3: the presence rule `len >= 2` re-offered on that
+    shape too and presented each digest twice — probe `comp_after`: one
+    presentation on main, two at #943's head). With our own callback
+    identified in the snapshot, re-offer iff our index > 0. Our callback not
+    in the snapshot (a force-reload midpoint, the hook un-registered
+    mid-turn): False — nothing read as ahead of us can be settled. Unbound
+    (no registrant bound, a core without the accessor): the presence rule
+    `len >= 2` stands. An unreadable set → False: fail toward origin/main's
+    settle-at-return (est-sy342.117 item 2; private core read, allow-listed
+    in tests/test_private_core_imports.py)."""
     try:
         from hermes_cli.plugins import iter_hook_callbacks
-        return len(tuple(iter_hook_callbacks("transform_tool_result"))) >= 2
+        snapshot = tuple(iter_hook_callbacks("transform_tool_result"))
     except Exception:
         return False
+    own = _OWN_REGISTRANT
+    if own is not None:
+        for _i, _cb in enumerate(snapshot):
+            if _cb is own:
+                return _i > 0
+        return False
+    return len(snapshot) >= 2
 
 
 def _digest_offers(root, key):

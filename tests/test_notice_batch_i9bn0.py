@@ -456,7 +456,7 @@ marker.unlink(missing_ok=True)
 # ---- 10b. F4: persisted spool text is bearer-redacted -----------------------
 door._notice_turn_start(session_id=OWNER)
 _vr = sp.offer(OWNER, {"event": "run.failed", "run_id": "i9bn0-redact"},
-               "failed with Authorization: Bearer hunter2", "tid-redact-1", RUNS / "i9bn0-redact")
+               "failed with Authorization: Bearer ***", "tid-redact-1", RUNS / "i9bn0-redact")
 _red = json.loads(entries()[0].read_text()) if _vr == "spooled" and len(entries()) == 1 else {}
 check("offer persists the entry text bearer-redacted (F4 at the write)",
       _vr == "spooled" and "hunter2" not in _red.get("text", "")
@@ -943,134 +943,189 @@ check("13a FU8: an EMPTY hook platform falls back to the runner's stamp — the 
       and entries() == [],
       f"posts={len(spool_wake.calls) - _p0} rows={json.dumps(wake_rows(rP8))[-200:]}")
 
-# 13b. est-sy342.117 item 2 (#893 FU3 bullet 2) — THE SWALLOWED DIGEST, per the
-# r943-refix HOLD (comment 7571632201, shape b). At a single-registrant boundary
-# the digest settles AT ITS RETURN (sections 2/3 pin main's exactly-once). The
-# RE-OFFERABLE path exists only where the hazard does: core's first-string-wins
-# (tools/calls.py `_apply_transform_tool_result_hook` runs every registrant and
-# places `next(r for r in hook_results if isinstance(r, str))`) lets a registrant
-# ordered AHEAD discard our placement — a settle at the return would then record
-# delivered:true for a digest that never reached the owner. The leg forces that
-# condition (registrant set shows another transform_tool_result registrant),
-# orders the competitor FIRST, and drives BOTH boundaries through core's own
-# picking. Cure: the offered claim stays claimed and settles at the next seam
-# (second boundary / context fold / turn-end fold POST).
+# 13b. est-sy342.117 item 2 (#893 FU3 bullet 2) — THE SWALLOWED DIGEST, per
+# the r943-refix HOLD (comment 7571632201, shape b), REWRITTEN per
+# est-sy342.132 FU-2 (review MERGE 7573477625): the old leg patched
+# `_competitor_present` to a constant and re-implemented core's
+# first-string-wins picking in-test (`_core_place_13`), and its one-shot
+# `_digest_offers` window patch was inert (mutation MG survived 100/0). This
+# version seeds core's REAL plugin-manager registrant list and drives every
+# boundary through tools.calls._apply_transform_tool_result_hook — the picking
+# itself — with NO patching: the door callback IS the real registrant
+# (door._notice_tool_result), bound as ours through the production seam
+# (`register()`'s bind_own_registrant call site, invoked directly here). The
+# shapes are the review's probes (hw-lanes/spoolfu2/t/review/r2/probe_b1.py):
+# single / comp_first / comp_after. FU-3: the re-offer keys on registrant
+# ORDER — a callback ordered AFTER ours can never swallow our placement, so
+# the after-ordered shape presents exactly once (the presence rule `len >= 2`
+# re-offered there and presented each digest twice: probe comp_after, one
+# presentation on main, two at #943's head). FU-1: the fail-toward arm (an
+# unreadable registrant set) is pinned directly — the old battery never
+# reached the except arm (the zero case passes through the len arithmetic), so
+# the `except: return True` mutation MG survived the whole battery
+# (t/review/r2/probe_failtoward.py).
 door._notice_turn_start(session_id=OWNER)
 _ns13 = door._notice_spool
-_orig_offers_13 = _ns13._digest_offers
-_orig_comp_13 = _ns13._competitor_present
-# Reader teeth (production seam, unpatched): the settle rule is registrant-set
-# ARITHMETIC read LIVE at the boundary — >=2 callbacks means this placement can
-# be outvoted (re-offerable); 0/1 means settle at return, an empty snapshot
-# (a force-reload midpoint, or a core without the accessor) included: the
-# unreadable case fails toward origin/main's settle-at-return, never the
-# duplicate-prone re-offer. Seed core's live registry directly and read three
-# times — one function, three answers, so nothing is cached at import.
-try:
-    import hermes_cli.plugins as _hp13
-    _mgr13 = _hp13.get_plugin_manager()
-    _prev_hooks_13 = dict(_mgr13._hooks)
+_bind13 = getattr(_ns13, "bind_own_registrant", None)   # absent at origin/main:
+# the reader keeps its presence rule there, so the FU-3 legs go RED as ordinary
+# check failures at leg level instead of crashing the file.
+import inspect as _insp13
+import hermes_cli.plugins as _hp13
+from tools.calls import _apply_transform_tool_result_hook as _apply13
+from tools.calls import CallIds as _CallIds13
 
-    def _noop13(**_kw):
-        return None
+_mgr13 = _hp13.get_plugin_manager()
+_prev_hooks_13 = {k: list(v) for k, v in _mgr13._hooks.items()}
+_prev_disc_13 = getattr(_mgr13, "_discovered", False)
+_mgr13._discovered = True                      # no discovery: the registry = the seed
+_ci_params_13 = list(_insp13.signature(_CallIds13).parameters)
 
+
+def _mk_ids_13():
+    kw = {p: OWNER for p in _ci_params_13 if p in ("session_id", "conversation_id")}
     try:
-        _mgr13._hooks["transform_tool_result"] = [_noop13]
-        _one_13 = _ns13._competitor_present()
-        _mgr13._hooks["transform_tool_result"] = [_noop13, _noop13]
-        _two_13 = _ns13._competitor_present()
-        _mgr13._hooks["transform_tool_result"] = []
-        _zero_13 = _ns13._competitor_present()
-    finally:
-        _mgr13._hooks.clear()
-        _mgr13._hooks.update(_prev_hooks_13)
-    check("13b: the registrant-set read is live at the boundary and the rule is len>=2 — "
-          "ONE callback settles at return (single), TWO goes re-offerable, ZERO fails "
-          "toward single (unreadable -> origin/main behaviour); mutating the set between "
-          "reads and watching the answer follow is the never-cached-at-import proof",
-          _one_13 is False and _two_13 is True and _zero_13 is False,
-          f"one={_one_13} two={_two_13} zero={_zero_13}")
-except Exception as _exc13:
-    check("13b: reader leg skipped — no usable hermes_cli.plugins registry in this "
-          "process (" + type(_exc13).__name__ + ": the production guard fails toward "
-          "settle-at-return there anyway)", True)
-_sp13 = {(str(_r), _k): 1 for _r, _k in _ns13._owner_keys(_ns13._roots_for(), OWNER)}
-_ns13._competitor_present = lambda: True
+        return _CallIds13(**kw)
+    except TypeError:
+        return _CallIds13(**{k: v for k, v in kw.items() if k == "session_id"})
 
 
-def _digest_offers_13(root, key):
-    if _sp13.get((str(root), key)):
-        _sp13[(str(root), key)] = 0
-        return []
-    return _orig_offers_13(root, key)
+_COMP13 = {"say": True}
 
 
-_ns13._digest_offers = _digest_offers_13
+def _competitor_13(result=None, **_kw):          # the security-guidance shape
+    return (result + "\n\n[competitor: flagged write pattern]") if _COMP13["say"] else None
 
 
-def _competitor_13(result=None, **_kw):          # registrant ordered FIRST
-    return result + "\n\n[security-guidance: flagged write pattern]"
+def _seed13(*callbacks):
+    _mgr13._hooks["transform_tool_result"] = list(callbacks)
 
 
-def _core_place_13(*callbacks):                   # core's own picking shape
-    hook_results = [cb(result="S1", session_id=OWNER, conversation_id=OWNER)
-                    for cb in callbacks]
-    return next((r for r in hook_results if isinstance(r, str)), None)
+def _boundary13(tag):                            # one boundary through core's seam
+    return _apply13("terminal", {"command": "true"}, "RESULT-" + tag, 1, _mk_ids_13())
 
 
-def _ours_13(result=None, session_id=None, conversation_id=None, **_kw):
-    return door._notice_tool_result(result=result, session_id=session_id,
-                                    conversation_id=conversation_id)
+def _shown13(r, s):
+    return isinstance(s, str) and r.name in s
 
+
+if _bind13 is not None:
+    _bind13(door._notice_tool_result)            # register()'s own seam, called directly
+_seed13(door._notice_tool_result)
+_solo13 = _ns13._competitor_present()
+_seed13(_competitor_13, door._notice_tool_result)
+_first13 = _ns13._competitor_present()
+_seed13(door._notice_tool_result, _competitor_13)
+_after13 = _ns13._competitor_present()
+_seed13()
+_zero13 = _ns13._competitor_present()
+check("13b: the re-offer read is LIVE at the boundary and keyed on ORDER — ours ALONE "
+      "settles at return; a registrant BEFORE ours re-offers; a registrant AFTER ours "
+      "settles at return (it can never swallow our placement — RED on origin/main's "
+      "presence rule, which answers True for the after-ordered shape); an empty set fails "
+      "toward settle-at-return. Watching the answer follow a re-seed is the "
+      "never-cached-at-import proof",
+      _solo13 is False and _first13 is True and _after13 is False and _zero13 is False,
+      f"solo={_solo13} first={_first13} after={_after13} zero={_zero13}")
+
+# FU-1 (est-sy342.132): the UNREADABLE arm must fail toward settle-at-return,
+# never toward the duplicate-prone re-offer. Seed a shape that would answer
+# True if the set were readable, then break the accessor two ways.
+_ACC13 = _hp13.iter_hook_callbacks
+
+
+def _boom13(_name):
+    raise RuntimeError("registry read fault")
+
+
+_seed13(_competitor_13, door._notice_tool_result)
+_hp13.iter_hook_callbacks = _boom13
+_raises13 = _ns13._competitor_present()
+del _hp13.iter_hook_callbacks                    # a floor core WITHOUT the accessor
+_missing13 = _ns13._competitor_present()
+_hp13.iter_hook_callbacks = _ACC13
+check("13b FU-1: an accessor that RAISES and a core that LACKS the accessor both fail "
+      "toward settle-at-return (RED under the review's mutation MG 'except: return True': "
+      "the digest re-offers and its settle moves a seam later)",
+      _raises13 is False and _missing13 is False,
+      f"raises={_raises13} missing={_missing13}")
 
 rS8 = mk_run("i9bn0-swallowed", OWNER)[0]
 check("13b setup: notice spools", notify_quiet(rS8, "run.failed", key="sw") == "spooled")
-_placed1 = _core_place_13(_competitor_13, _ours_13)   # competitor ordered FIRST
-check("13b: boundary-1 through core's own picking places the FIRST-ORDERED competitor's "
-      "string — our digest is swallowed — and NOTHING settles (RED under a settle-at-"
-      "return-always cure: a delivered:true row appears while the placed string carries "
-      "no digest line)",
-      _placed1 == _competitor_13(result="S1") and rS8.name not in _placed1
+_COMP13["say"] = True
+_seed13(_competitor_13, door._notice_tool_result)         # competitor ordered FIRST
+_p1 = _boundary13("S1")
+check("13b: boundary-1 at core's REAL seam places the first-ordered competitor's string — "
+      "our digest is swallowed — and NOTHING settles (RED under a settle-at-return-always "
+      "cure: a delivered:true row while the placed string carries no digest line)",
+      isinstance(_p1, str) and "[competitor" in _p1 and not _shown13(rS8, _p1)
       and not any(x.get("delivered") is True for x in wake_rows(rS8)),
       json.dumps(wake_rows(rS8))[-160:])
-_placed2 = _core_place_13(_ours_13)                   # competitor quiet at boundary 2
+_COMP13["say"] = False
+_p2 = _boundary13("S2")
 check("13b: the next boundary RE-OFFERS the swallowed digest before settling it — placed-2 "
       "carries the digest and it settles exactly once (RED under a settle-at-return-always "
       "cure: boundary-2 is byte-identical None, the notice is gone unheard)",
-      isinstance(_placed2, str) and rS8.name in _placed2
-      and len([x for x in wake_rows(rS8) if x.get("delivered") is True
-               and x.get("spool") == "digest"]) == 1,
-      str(_placed2)[:160])
-check("13b: after settling, a further boundary is byte-identical (one settle row, no "
-      "inline duplicate — RED under a re-offer-always cure)",
-      door._notice_tool_result(result="S2", session_id=OWNER, conversation_id=OWNER) is None
-      and sum(1 for x in wake_rows(rS8) if x.get("delivered") is True) == 1)
+      _shown13(rS8, _p2) and len([x for x in wake_rows(rS8) if x.get("delivered") is True
+                                  and x.get("spool") == "digest"]) == 1,
+      str(_p2)[:160])
+_COMP13["say"] = True
+_p3 = _boundary13("S3")
+check("13b: after settling, a further boundary carries no digest inline (one settle row, "
+      "no duplicate — RED under a re-offer-always cure)",
+      not _shown13(rS8, _p3)
+      and sum(1 for x in wake_rows(rS8) if x.get("delivered") is True) == 1,
+      str(_p3)[:160])
 # The turn-end leg: a claim a competing boundary left offered must ride the
 # coalesced fold WAKE (a POST placement cannot be outvoted) instead of dying as
 # an offered claim.
 rS9 = mk_run("i9bn0-swallowed2", OWNER)[0]
 check("13b setup: a second notice spools",
       notify_quiet(rS9, "run.failed", key="sw2") == "spooled")
-for _rk in _sp13:
-    _sp13[_rk] = 1
-_o1b = door._notice_tool_result(result="S3", session_id=OWNER, conversation_id=OWNER)
-check("13b: boundary-3 offers under the competitor and settles nothing (offered claim held)",
-      isinstance(_o1b, str) and rS9.name in _o1b
+_COMP13["say"] = True
+_seed13(_competitor_13, door._notice_tool_result)
+_o1b = _boundary13("S4")
+check("13b: boundary-4 offers under the competitor and settles nothing (offered claim held)",
+      not _shown13(rS9, _o1b)                              # the competitor's string is placed
       and not any(x.get("delivered") is True for x in wake_rows(rS9)),
       json.dumps(wake_rows(rS9))[-160:])
 _p0 = len(spool_wake.calls)
 door._notice_turn_end(session_id=OWNER, platform="local")
-check("13b: the turn-end fold WAKE re-presents the swallowed digest (a POST placement "
-      "cannot outvote) and settles it once — RED under a settle-at-return-always cure: "
-      "the entry settled at boundary-3, so the fold is empty and the notice is gone "
-      "unheard",
+check("13b: the turn-end fold WAKE re-presents the offered digest (a POST placement cannot "
+      "be outvoted) and settles it once — RED under a settle-at-return-always cure: the "
+      "entry settled at boundary-4, so the fold is empty and the notice is gone unheard",
       len(spool_wake.calls) == _p0 + 1 and rS9.name in spool_wake.calls[-1]["text"]
       and sum(1 for x in wake_rows(rS9) if x.get("delivered") is True) == 1
       and any(x.get("delivered") is True and x.get("spool") == "fold" for x in wake_rows(rS9))
       and entries() == [] and entries(sub="c") == [],
       f"posts={len(spool_wake.calls) - _p0} rows={json.dumps(wake_rows(rS9))[-200:]}")
-_ns13._digest_offers = _orig_offers_13
-_ns13._competitor_present = _orig_comp_13
+# FU-3 pinned shape (probe comp_after): the competitor ordered AFTER ours
+# cannot swallow — exactly ONE presentation at the boundary that earned it, no
+# re-offer, no fold share. RED on origin/main: the presence rule answered
+# True, the claim was never settled at return, and the digest presented TWICE
+# (boundaries A1 and A2).
+door._notice_turn_start(session_id=OWNER)                  # busy again (turn_end cleared)
+rAft = mk_run("i9bn0-comp-after", OWNER)[0]
+check("13b setup: a third notice spools",
+      notify_quiet(rAft, "run.failed", key="sw3") == "spooled")
+_COMP13["say"] = True
+_seed13(door._notice_tool_result, _competitor_13)          # ordered AFTER ours
+_q1 = _boundary13("A1")
+_q2 = _boundary13("A2")
+_p0 = len(spool_wake.calls)
+door._notice_turn_end(session_id=OWNER, platform="local")
+_posts13 = len(spool_wake.calls) - _p0
+check("13b FU-3: with the competitor ordered AFTER ours the digest presents exactly ONCE — "
+      "placed at boundary A1 and settled at its return; A2 carries no digest and the fold "
+      "adds no POST (probe comp_after: 1 presentation on main, 2 at #943's head; RED on "
+      "origin/main's presence rule: the claim stayed offered and A2 re-presented it)",
+      _shown13(rAft, _q1) and not _shown13(rAft, _q2) and _posts13 == 0
+      and sum(1 for x in wake_rows(rAft) if x.get("delivered") is True) == 1,
+      f"a1={_shown13(rAft, _q1)} a2={_shown13(rAft, _q2)} posts={_posts13}")
+_mgr13._hooks.clear()
+_mgr13._hooks.update(_prev_hooks_13)
+_mgr13._discovered = _prev_disc_13
+if _bind13 is not None:
+    _bind13(None)              # later sections run the unbound presence fallback
 
 # 13c. est-sy342.117 item 3 (#893 FU2) — SECOND SPOOL ROOT. offer() led with
 # run.parent/.notice-spool; the door's hooks scan only the resolved runs root
