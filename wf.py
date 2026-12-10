@@ -13892,9 +13892,43 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         if _kt:
             evd.pop("tree_pids", None)
             evd.update(_kt)
-        return {"status": "failed", "error": "killed by lane kill (action=kill)",
+        # est-sy342.139 FU-C: the quiesce above reaches the runner's OWN tree.
+        # A managed child's turn runs in a worker the GATEWAY owns, so no signal
+        # from here may touch it (gateway law: that lifecycle belongs to the
+        # gateway, and the runner holds no pid authority over it anyway — the
+        # #874 cancel receipt reports a generation, never a pid). The lane's
+        # owner-side half is the canonical #874 cancel verb for the node's
+        # admitted session: the SAME dial every other kill site already makes
+        # (the wall-kill site below, the adopt site, the completeness gate, the
+        # runner-exit pass), attributed by the dead attempt's own skey and
+        # bounded by the verb's own wait for the row to read terminal
+        # (`owner_turn_cancel_s`) — so a managed lane kill never reports a dead
+        # lane over a turn still acting (the #948 probe: `killed` committed
+        # 06:11:55Z, the worker and its `sleep 600` alive 45 s later). A dial
+        # that did not PROVE settlement is typed `turn_draining`, naming the
+        # sessions the verb could not settle and the pid the runner DID own; with
+        # no canonical authority the record keeps its exact pre-fix bytes.
+        _tc = _end_lane_turns(meta, node=node, index=index, why="lane_kill")
+        _dr = None
+        if _tc:
+            _reps = [r for r in ((_tc.get("cancel") or {}).get("sessions") or [])
+                     if isinstance(r, dict)]
+            if not _reps or not all(r.get("outcome") in _TURN_SETTLED for r in _reps):
+                _dr = {"sessions": [r.get("session_id") for r in _reps],
+                       "dial": _tc.get("dialed"),
+                       # a dial with NO session report is the no-channel face: the
+                       # runner stamped nothing and proved nothing, so say which
+                       # receipt is missing rather than report an empty list
+                       "reasons": ([r.get("reason") for r in _reps]
+                                   or ["no_cancel_receipt"]),
+                       "viewer_pid": proc.pid}
+        return {"status": "failed",
+                "error": "killed by lane kill (action=kill)"
+                         + (" — gateway turn still draining" if _dr else ""),
                 "error_class": "killed", "raw": (out or "")[-2000:], "ms": ms,
-                "final": final_reply, **sk, **evd}
+                "final": final_reply, **sk, **evd,
+                **({"turn_cancel": _tc} if _tc else {}),
+                **({"turn_draining": _dr} if _dr else {})}
     if ceiling_hit:
         # HW-CEIL: attempt end IS the child tree's end — prove it the way the
         # wall-kill quarantine demands (_wait_pids_dead re-walk), then commit
