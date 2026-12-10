@@ -1210,6 +1210,33 @@ check("U15b a re-stamp that DOES raise starts the raise from the fallback base: 
       and _w15b.get("park_pending") == {"spawn": 3, "base": 1},
       json.dumps(_w15b))
 
+# ---------- est-sy342.161 item 3 (#978 follow-up FU-3): the same
+# `eff = _park_pending_base(d, hi)` line also serves the HAND-BACK call
+# (imminent=0), which U15/U15b did not pin. The reviewer read this branch
+# unprobed ("I did not probe it"); probed before shipping (t/probes/
+# probe_u15c.py): the U15 seed at imminent=0 settles to {base: 1} marker-less
+# at head, and MH2d keeps base 2 with the marker dropped — an unearned raise
+# made permanent. The natural reachable shape is a park respawn refused
+# before its log opens (door, seat or budget refusal) followed by the
+# hand-back; the pin is at the settled-entry face, so it holds whatever the
+# arrival route.
+r15c = fresh_run("u15-handback-settle")
+(r15c / "logs").mkdir()
+for _i15c in (0, 1):
+    (r15c / "logs" / f"a.a{_i15c}.log").write_text("x")
+(r15c / "retry-window.json").write_text(json.dumps({"a": {
+    "deadline": time.time() + 60.0, "attempts": 1, "base": 2,
+    "park_pending": {"spawn": 2, "base": 1}, "log": []}}))
+wf._retry_window_rebase_park(r15c, "a", "a", None, imminent=0)
+_w15c = json.loads((r15c / "retry-window.json").read_text())["a"]
+check("U15c (est-sy342.161 FU-3) the HAND-BACK call (imminent=0) settles an "
+      "UNEARNED raise on the same eff line: the U15 seed with hi 1 (a2 never "
+      "opened its log) gives eff 1, booked 1, nb max(1, 1+0-1)=1 → {base: 1} "
+      "and NO marker — the unearned raise forfeits at the hand-back face too "
+      "(MH2d: eff = cur_b keeps base 2, marker dropped — the unearned raise "
+      "becomes permanent; red under that mutation, shown in the receipt)",
+      _w15c.get("base") == 1 and "park_pending" not in _w15c, json.dumps(_w15c))
+
 # ---------- est-sy342.150 FU-B (#963 re-review follow-up): the boot gate is a
 # read path that writes, and BOTH writes must fail open (owner law: new
 # durable writes fail open). `_window_proven_respawns` persists the durable
