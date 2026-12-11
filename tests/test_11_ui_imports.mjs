@@ -117,7 +117,7 @@ const sharedConsts = [
   constGrab('EDGE_TONE'), constGrab('FACT_TONE'), constGrab('UNKNOWN'), constGrab('TAIL_BYTES'),
   constGrab('defaultTabFor'), constGrab('unk'), constGrab('factText'), constGrab('logBase'), constGrab('attemptNo'),
   constGrab('idleS'), grab('activityOf'),
-  constGrab('CARD_W'), constGrab('modelTag'),
+  constGrab('CARD_W'), grab('modelOf'), grab('modelChip'),
   grab('fmtDur'), grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
   constGrab('fanCounts'), constGrab('fanSummary'),
   grab('useNodeLogTail')
@@ -126,12 +126,13 @@ const sharedConsts = [
 function makeNodeCard(srcCode) {
   return new Function(
     'useTick', 'box', 'label', 'Dot', 'Codicon', 'Vitals', 'GateActions', 'cn',
-    'statusLabel', 'fmtDur', 'modelTag', 'fanItems', 'fanCounts', 'fanSummary',
+    'statusLabel', 'fmtDur', 'fanItems', 'fanCounts', 'fanSummary',
     'CARD_W', 'Fragment', 'jsx', 'jsxs', 'NODE_TONE', 'cardMotion', 'activityOf', 'HELD_GLYPH',
     // 2.1 (D10/D12/P18): the card's motion/glyph deps joined the harness —
     // the allocator-backed cardMotion and the fresh/quiet activityOf ride as
     // inert stubs here; the SOLO-EQUALITY and badge laws below are untouched.
-    srcCode + '; return NodeCard'
+    // RC11 O-3: the card's model word rides the two module helpers.
+    grab('modelOf') + '\n' + grab('modelChip') + '\n' + srcCode + '; return NodeCard'
   )(
     () => {},
     (className, ...kids) => kids.length === 1 ? jsx('div', { className, children: kids[0] }) : jsxs('div', { className, children: kids }),
@@ -140,7 +141,6 @@ function makeNodeCard(srcCode) {
     (...parts) => parts.filter(Boolean).join(' '),
     s => s || 'unknown',
     ms => `${Math.round(ms / 1000)}s`,
-    (d, t) => d.tier || (d.model ? String(d.model).split('/').pop() : ''),
     (def, st, events) => null, // fanItems: no fanout under test
     rows => ({ total: 0, terminal: 0, skipped: 0, stopped: 0, running: 0, failed: 0 }),
     c => '',

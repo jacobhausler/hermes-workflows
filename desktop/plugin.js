@@ -954,11 +954,11 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
           textDecoration: r.status === 'skipped' ? 'line-through' : 'none'
         },
         children: [jsx(Dot, { status: r.status, act: r.status === 'running' && m ? { ...activityOf(m), id: `chip:${runId}:${nodeId}:${r.index}` } : null }), jsx('span', { children: r.label }),
-          // RC11 O-3: the arm's OWN observed model (never the parent's pin).
-          modelChip(modelOf({ id: nodeId }, m, { item: true }), 'pill'),
           r.status === 'running' && m
             ? jsx('span', { style: { color: idleTone(idle), opacity: 0.9 }, children: `${countCell(calls, '?')}⚡${idle != null ? ` ${idle}s` : ''}` })
-            : outTok != null ? jsx('span', { style: { opacity: 0.6 }, children: kfmt(outTok) }) : null]
+            : outTok != null ? jsx('span', { style: { opacity: 0.6 }, children: kfmt(outTok) }) : null,
+          // RC11 O-3: the arm's OWN observed model (never the parent's pin).
+          modelChip(modelOf({ id: nodeId }, m, { item: true }), 'pill')]
       }, r.index)
     })
   })
@@ -4274,6 +4274,12 @@ const timelineTone = sp => sp.status === 'pending' ? NODE_TONE.pending.color
       : sp.status === 'done' ? NODE_TONE.done.color
         : NODE_TONE.running.color
 
+function nodeState(def, states, gate) {
+  const isGate = def.type === 'gate'
+  const liveGate = gate && gate.id === def.id ? gate : null
+  return isGate && liveGate ? 'held' : states[def.id]?.status || 'pending'
+}
+
 /** RC11 O-3 — the ONE model projection for a node or fan-arm execution.
  *  Observed = the read model's per-attempt route (`metrics.route`, built by
  *  wfcommon.attempt_route: the LIVE attempt's own session row, else the
@@ -4285,7 +4291,7 @@ const timelineTone = sp => sp.status === 'pending' ? NODE_TONE.pending.color
  *  (`configured`) and then always as configured, never as observed. */
 export function modelOf(def, m, opts = {}) {
   if (!def || (def.type != null && def.type !== 'agent')) return null
-  const s = v => (typeof v === 'string' && v.trim() ? v.trim() : null)
+  const s = v => (typeof v === 'string' && v.trim() && v.trim() !== 'unknown' ? v.trim() : null)
   const short = id => id.split('/').filter(Boolean).pop() || id
   const cfg = s(def.model) || s(def.tier)
   const r = m && typeof m === 'object' && m.route && typeof m.route === 'object' ? m.route : null
@@ -4337,12 +4343,6 @@ export function modelChip(view, mode = 'card') {
       jsx('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }, children: view.short })
     ]
   })
-}
-
-function nodeState(def, states, gate) {
-  const isGate = def.type === 'gate'
-  const liveGate = gate && gate.id === def.id ? gate : null
-  return isGate && liveGate ? 'held' : states[def.id]?.status || 'pending'
 }
 
 /** Measure every [data-node] card relative to the canvas; re-run on resize. */

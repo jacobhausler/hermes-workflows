@@ -148,13 +148,20 @@ try {
   assert.ok(collectText(tree).includes('1/5 results'), collectText(tree).join(' | '))
   assert.ok(!collectText(tree).includes('Enough results to continue'), 'below threshold: no acknowledgement copy')
 
+  // RC11 O-3: ItemChips renders the arm's model word through two module helpers.
+  const sliceFn = name => {
+    const at = plugin.indexOf(`function ${name}(`)
+    let j = plugin.indexOf(') {', at) + 2, d = 0
+    for (; j < plugin.length; j++) { if (plugin[j] === '{') d++; else if (plugin[j] === '}' && --d === 0) break }
+    return plugin.slice(at, j + 1)
+  }
   const itemStart = plugin.indexOf('function ItemChips(')
   let ibrace = plugin.indexOf(') {', itemStart) + 2, idepth = 0, iend = ibrace
   for (; iend < plugin.length; iend++) {
     if (plugin[iend] === '{') idepth++
     else if (plugin[iend] === '}' && --idepth === 0) break
   }
-  const ItemChipsFn = new Function('jsxs', 'jsx', '$fanItem', 'Dot', 'EDGE_TONE', 'idleTone', 'idleS', 'kfmt', `${plugin.slice(itemStart, iend + 1)}; return ItemChips`)(
+  const ItemChipsFn = new Function('jsxs', 'jsx', '$fanItem', 'Dot', 'EDGE_TONE', 'idleTone', 'idleS', 'kfmt', `${sliceFn('modelOf')}\n${sliceFn('modelChip')}\n${plugin.slice(itemStart, iend + 1)}; return ItemChips`)(
     jsxs, jsx, { set() {} }, Symbol('Dot'), { done: 'done', failed: 'failed', running: 'running', skipped: 'skipped', pending: 'pending' }, () => '', () => null, String
   )
   const skippedChip = ItemChipsFn({ runId: 'wf-123', nodeId: 'f', rows: [{ index: 2, status: 'skipped', label: 'pruned' }], picked: null, size: 'sm' }).props.children[0]
@@ -162,7 +169,9 @@ try {
   assert.equal(skippedChip.props.style.textDecoration, 'line-through')
 
   const timelineStart = plugin.indexOf('const timelineTone =')
-  const timelineEnd = plugin.indexOf('\n\n// Tier name', timelineStart)
+  // RC11 O-3: the deleted modelTag's comment was the old end marker; the
+  // model projection's doc block that replaced it is the new one.
+  const timelineEnd = plugin.indexOf('\n\n/** RC11 O-3', timelineStart)
   // #48: timelineTone reads the ONE tone table; derive NODE_TONE from the
   // same stub palette (same shim pattern as test_canvas_wrap).
   const timelineTone = new Function('EDGE_TONE', 'NODE_TONE', `${plugin.slice(timelineStart, timelineEnd)}; return timelineTone`)(

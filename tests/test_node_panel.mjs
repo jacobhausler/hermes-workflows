@@ -63,7 +63,7 @@ const code = [
   constGrab('idleS'), grab('activityOf'),
   grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
   constGrab('fanCounts'), constGrab('fanSummary'),
-  grab('useNodeLogTail'), grab('NodePanel')
+  grab('useNodeLogTail'), grab('modelOf'), grab('modelChip'), grab('NodePanel')
 ].join('\n')
 
 let queries = [] // every useQuery config the panel builds, in build order
@@ -430,7 +430,10 @@ const activeTabOf = tree => {
     'steer ledger renders with a real zero — recorded zeros are facts, not fabrications')
   assert.ok(ledger.length === 4 && ledger[0][0] === 'Stage', 'one header row above three stage rows')
   assert.ok(t.includes('"reason": "ratelimit"') && t.includes('"backoff_s": 300'), 'parked renders its recorded reason and backoff')
-  assert.ok(t.includes('m · p · medium'), 'model·provider·reasoning badges retained')
+  // RC11 O-3: a pin with no observed route reads as CONFIGURED — never as the
+  // model that ran; the reasoning knob rides the same line.
+  assert.ok(t.includes('configured m · p · not observed') && t.includes('reasoning medium') && !t.includes('m · p · medium'),
+    'O-3: the unobserved pin is labelled configured on the model line')
   const secTitles = walk(tree).filter(n => n.type === 'div' && typeof n.props?.children === 'string').map(n => n.props.children)
   assert.ok(secTitles.includes('parked') && secTitles.includes('steer'), 'parked and steer are separate labeled sections, never one merged chip')
   // An absent parked hides (no zero, no empty chip); the model line shows only
@@ -438,7 +441,8 @@ const activeTabOf = tree => {
   const bare = render({ detail: detailFor(graphNode({ provider: 'unknown', reasoning: 'unknown' }), { ...shown, parked: undefined }), sel: { runId: 'r1', nodeId: 'a' }, tab: ['a:failed', 'Output'] })
   const tb = texts(bare).join('|')
   assert.ok(!/\bparked\b/.test(tb), 'no parked section when the record names none')
-  assert.ok(/(^|\|)m(\||$)/.test(tb), 'a def with only a model prints only the model — unknowns are dropped, never printed')
+  assert.ok(tb.includes('configured m · not observed') && !tb.includes('reasoning unknown') && !tb.includes('· unknown'),
+    `a def with only a model prints only the (configured) model — unknowns are dropped, never printed: ${tb}`)
 }
 
 console.log('ALL PASS: NodePanel — one node truth, closed facts, unknown-not-zero, tabs by status, one tail, no second assembler')
