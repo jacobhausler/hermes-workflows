@@ -6214,12 +6214,13 @@ function NodePanel({ detail }) {
   // stacked lines and the stage cell carried the count inside itself
   // ('prepared/queued 2 | 2 | …'). The columns now live in the ONE emitted
   // sheet as .wf-steer, the count has its own cell, and the stage word is the
-  // stage word. The read model ships counts only (no receipt IDs), so the ID
-  // half of the header's promise is answered once, as a footnote — not three
-  // times as a fake dash.
-  const steerCell = (txt, cls) => jsx('span', { className: cls, children: txt })
-  const steerRow = (stage, n, ev, head = false) => jsxs('div', { className: 'wf-steer' + (head ? ' is-head' : ''), children: [
-    steerCell(stage), steerCell(n, 'wf-steer-num'), steerCell(ev)
+  // stage word. RC11 CG-10: the read model now projects the node's RECORDED
+  // steer receipts (facts.steer.receipts: {id, stage, at, n, spawn}, newest
+  // first, bounded); a steer fact without them (an older backend, a fan item,
+  // a log with no steer rows) keeps the counts-only ledger and says so once.
+  const steerCell = (txt, cls, title) => jsx('span', { className: cls, title, children: txt })
+  const steerRow = (stage, n, ev, head = false, title) => jsxs('div', { className: 'wf-steer' + (head ? ' is-head' : ''), children: [
+    steerCell(stage), steerCell(n, 'wf-steer-num'), steerCell(ev, undefined, title)
   ] })
   // r4:record (11 delta 1-2): the user words follow the stage, one per row —
   // queued keeps its own word, 'prepared' is the BAKED fact (rendered into a
@@ -6230,19 +6231,51 @@ function NodePanel({ detail }) {
   const steerN = k => facts.steer[k]
   const steerHas = k => Number.isSafeInteger(steerN(k)) && steerN(k) > 0
   const steerZero = k => steerN(k) === 0
-  const steerTrip = facts?.steer
-    ? box('flex flex-col',
-        steerRow('Stage', 'Exact count · ID', 'Evidence and consequence', true),
-        steerRow('queued', String(unk(steerN('queued'))),
-          steerHas('queued') ? 'not received or acted on yet' : steerZero('queued') ? 'nothing queued' : 'queue count not recorded'),
-        steerRow('prepared', String(unk(steerN('baked'))),
-          steerHas('baked') ? 'baked into a prompt · consumption unknown' : steerZero('baked') ? 'nothing baked into a prompt yet' : 'bake count not recorded'),
-        steerRow('consumed', String(unk(steerN('consumed'))),
-          steerHas('consumed') ? 'read by a child turn · intended result not established' : steerZero('consumed') ? 'not consumed · no turn has read it' : 'consumption not recorded'),
-        // Honest absence for the header's second half, stated ONCE for the
-        // whole ledger rather than as three dashes in three cells.
-        box('wf-steer-note', 'no steer receipt IDs in this build — counts only'))
-    : null
+  // CG-10 receipts mode (frame 11: 'recency is position'). One row per
+  // recorded receipt — stage word | 'n · id' | 'HH:MM:SSZ · clause' — with the
+  // id the backend recorded (e<line> of the run's event log) and the time it
+  // recorded (UTC, the full stamp on hover). Only a row with an id and a stage
+  // the backend names paints (nothing invented, no body field is ever read);
+  // at most six paint, and the footnote keeps the exact counts and the total.
+  const STEER_WORD = { queued: 'queued', baked: 'prepared', consumed: 'consumed', delivered: 'delivered' }
+  const steerRc = (Array.isArray(facts?.steer?.receipts) ? facts.steer.receipts : [])
+    .filter(x => x && typeof x.id === 'string' && x.id && Object.hasOwn(STEER_WORD, x.stage))
+  const steerShown = steerRc.slice(0, 6)
+  const steerTotal = Number.isSafeInteger(facts?.steer?.receipts_total) && facts.steer.receipts_total >= steerRc.length
+    ? facts.steer.receipts_total : steerRc.length
+  const steerAt = v => {
+    const t = typeof v === 'string' ? Date.parse(v) : NaN
+    if (Number.isNaN(t)) return 'time not recorded'
+    const d = new Date(t), p = x => String(x).padStart(2, '0')
+    return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}Z`
+  }
+  const steerSpawn = x => Number.isSafeInteger(x.spawn) ? `spawn ${x.spawn}` : 'a spawn'
+  const steerClause = x => x.stage === 'queued' ? 'not received or acted on yet'
+    : x.stage === 'baked' ? `baked into ${steerSpawn(x)} · consumption unknown`
+      : x.stage === 'consumed' ? `read by ${steerSpawn(x)} · intended result not established`
+        : 'pushed to the live turn · reading unknown'
+  const steerTrip = !facts?.steer ? null
+    : steerShown.length
+      ? box('flex flex-col',
+          steerRow('Stage', 'Exact count · ID', 'Evidence and consequence', true),
+          ...steerShown.map(x => steerRow(STEER_WORD[x.stage],
+            `${Number.isSafeInteger(x.n) ? x.n : UNKNOWN} · ${x.id}`,
+            `${steerAt(x.at)} · ${steerClause(x)}`, false, typeof x.at === 'string' ? x.at : undefined)),
+          box('wf-steer-note', `Counts now · queued ${unk(steerN('queued'))} · prepared ${unk(steerN('baked'))} · consumed ${unk(steerN('consumed'))}`),
+          box('wf-steer-note', steerTotal > steerShown.length
+            ? `newest ${steerShown.length} of ${steerTotal} receipts · ID = run event-log line`
+            : `${steerTotal} receipt${steerTotal === 1 ? '' : 's'}, newest first · ID = run event-log line`))
+      : box('flex flex-col',
+          steerRow('Stage', 'Exact count · ID', 'Evidence and consequence', true),
+          steerRow('queued', String(unk(steerN('queued'))),
+            steerHas('queued') ? 'not received or acted on yet' : steerZero('queued') ? 'nothing queued' : 'queue count not recorded'),
+          steerRow('prepared', String(unk(steerN('baked'))),
+            steerHas('baked') ? 'baked into a prompt · consumption unknown' : steerZero('baked') ? 'nothing baked into a prompt yet' : 'bake count not recorded'),
+          steerRow('consumed', String(unk(steerN('consumed'))),
+            steerHas('consumed') ? 'read by a child turn · intended result not established' : steerZero('consumed') ? 'not consumed · no turn has read it' : 'consumption not recorded'),
+          // Honest absence for the header's second half, stated ONCE for the
+          // whole ledger rather than as three dashes in three cells.
+          box('wf-steer-note', 'no steer receipts recorded — counts only'))
   // TABS (right column): no remembered state across node switches (keyed below).
   const logHead = activeTab === 'Log'
     ? box('wf-micro text-(--ui-text-tertiary)', `attempt ${attemptNo(facts)} · ${logBase(facts?.log_path)}`)
