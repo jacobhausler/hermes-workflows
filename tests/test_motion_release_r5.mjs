@@ -218,5 +218,48 @@ test('the per-card status memory is bounded by MEMORY_CAP', () => {
   unmount(h1)
 })
 
+// ---- 6. route draw-in is an entry effect too ----------------------------------
+// Measured on frame 21 at f2e03f8a: opening the held record drew in every
+// route at once — 11 one-shot draw-ins over the 12-slot cap, which preempted
+// the fleet glyph and refused the held card's own pull at mount (all 11 of
+// the record's '11 spilled' were edges). A route draws in when its upstream
+// state CHANGES under observation; first sight is the static route.
+const { MiniGraph } = mod
+const findAdmitted = tree => {
+  const stack = [tree]
+  while (stack.length) {
+    const n = stack.pop()
+    if (!n || typeof n !== 'object') continue
+    if (Array.isArray(n)) { stack.push(...n); continue }
+    if (n.props && n.props.admitted instanceof Set) return n.props.admitted
+    if (n.props) stack.push(n.props.children)
+  }
+  return null
+}
+const fanDetail = up => ({
+  id: 'r-routes', status: 'running', events: [], gate: null,
+  graph: { name: 'r-routes', nodes: [{ id: 'src', type: 'agent' }, ...['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n']
+    .map(id => ({ id, type: 'agent', after: ['src'] }))] },
+  nodes: { src: { status: up }, ...Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n'].map(id => [id, { status: 'pending' }])) }
+})
+test('opening a record draws no route in: fourteen routes cost the budget nothing', () => {
+  const before = ledger()
+  const h = instance()
+  const admitted = findAdmitted(render(h, () => MiniGraph({ detail: fanDetail('done') })))
+  assert.ok(admitted instanceof Set, 'MiniGraph hands its Edges the admitted set')
+  assert.equal(admitted.size, 0, 'first sight of fourteen settled routes: static, no draw-in')
+  const after = ledger()
+  assert.deepEqual([after.active, after.static, after.spilled], [before.active, before.static, before.spilled],
+    'no burst: nothing admitted, nothing spilled')
+  unmount(h)
+})
+test('a route whose upstream state changes under observation draws in', () => {
+  const h = instance()
+  render(h, () => MiniGraph({ detail: { ...fanDetail('running'), id: 'r-routes-live' } }))
+  const admitted = findAdmitted(render(h, () => MiniGraph({ detail: { ...fanDetail('done'), id: 'r-routes-live' } })))
+  assert.ok(admitted.size > 0 && admitted.size <= 12, `src running -> done draws its routes in, inside the cap (got ${admitted.size})`)
+  unmount(h)
+})
+
 if (failed.length) { console.log(`tests/test_motion_release_r5.mjs: ${failed.length} FAILED, ${cases} passed`); process.exit(1) }
 console.log(`tests/test_motion_release_r5.mjs: ${cases} behavior groups, all passed`)
