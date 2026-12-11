@@ -629,8 +629,16 @@ const labelsIn = tree => texts(tree)
   const axis = spans.find(s => s.props.title === 'run wall span (first → last event)')
   assert.ok(axis, 'the axis duration is labelled a RUN wall')
   const rowTitles = spans.filter(s => s !== axis).map(s => s.props.title)
-  assert.ok(rowTitles.length >= 4 && rowTitles.every(t => /^(child wall|gate wall|skipped|cancelled) \([^)]*\) · \d\d:\d\d:\d\d/.test(t)),
-    'every closed row duration is labelled with the span THAT ROW recorded, clock pair included')
+  const dButton = btns.find(b => texts(b).includes('d'))
+  const dTitle = walk(dButton).find(n => n.type === 'span' && n.props.title)?.props.title
+  const dClock = new Date(T(35)).toTimeString().slice(0, 8)
+  const expectedDCloseOnlyTitle = `node.cancelled · closed ${dClock} · start and duration unavailable`
+  const isDCloseOnlyTitle = title => title === expectedDCloseOnlyTitle
+  assert.equal(isDCloseOnlyTitle(dTitle), true, 'd is a truthful complete close-only cancellation, not a fabricated span')
+  const fabricatedDStartTitle = `cancelled (node.started → node.cancelled) · ${dClock} → ${dClock}`
+  assert.equal(isDCloseOnlyTitle(fabricatedDStartTitle), false, 'negative control rejects a fabricated node.started for d')
+  assert.ok(rowTitles.length >= 4 && rowTitles.filter(t => t !== dTitle).every(t => /^(child wall|gate wall|skipped|cancelled) \([^)]*\) · \d\d:\d\d:\d\d/.test(t)),
+    'every other row duration keeps its typed span label and recorded clock pair')
   assert.ok(rowTitles.some(t => t.startsWith('child wall (node.started → node.finished)')), 'the done row keeps honest child-wall words')
   assert.ok(rowTitles.some(t => t.startsWith('child wall (node.started → node.failed · error_class=provider_400)')), 'the failure names node.failed, not node.finished')
   assert.ok(rowTitles.some(t => t.startsWith('gate wall (gate.held → awaiting release)')), 'the held gate says gate wall, never child wall')
