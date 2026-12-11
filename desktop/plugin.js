@@ -3808,6 +3808,17 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // its own list with a bottom fade and contained overscroll.
   `[data-wf-width="narrow"] .wf-fleet-list { overflow-y: auto; overscroll-behavior: contain; -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent); }\n` +
   `[data-wf-width="narrow"] .wf-fleet-band { height: 32px; }\n` +
+  // r5:layout (R4-1, the filmstrip's 300px strip): on a SHORT window the
+  // landing chrome ate the fold — chips, census and a 40px band took 108 of
+  // the list's 148px, and the first row's second baseline sat under the
+  // composer band, clipped to a 3px sliver. Below 420px tall the chip counts
+  // ARE the census (item 9), the band takes the rail's 32px bar and the chip
+  // row its 2px inset, so the first row lands whole.
+  `@media (max-height: 420px) {\n` +
+  `  .wf-fleet-match { display: none; }\n` +
+  `  .wf-fleet-band { height: 32px; }\n` +
+  `  .wf-fleet-pills { padding: 2px 0; }\n` +
+  `}\n` +
   `[data-wf-width="narrow"] .wf-fleet-head { display: none; }\n` +
   // Item 9: the census sentence belongs to the wide landing; at the rail and
   // the tablet band the chip counts (or the 32px count line) are the census.
@@ -6527,17 +6538,26 @@ export function PaneRow({ run, thisChat, onAsk }) {
   const glyph = jsx('span', { className: 'wf-fleet-glyph' + (pulse.cls ? ` ${pulse.cls}` : ''),
     style: pulse.delay ? { animationDelay: pulse.delay } : undefined, children: statusGlyph(run.status) }, 'glyph')
   let fact
+  // r5:layout (R4-1, REVISIONS item 18): a running row states liveness ONCE,
+  // as a number in the idle tone — '14s idle', 'just now' (<=5 s), 'idle —'
+  // (unknown) — the only coloured number on the row. The activity adjective
+  // ('Running · quiet, alive') and the trailing CAPS 'IDLE 14s' cell were two
+  // spellings of that one fact; the number rides beside the word so the rail's
+  // ellipsis can never cut it.
+  let idleFact = null
   if (run.status === 'held') fact = run.held_gate?.question || `gate · ${run.held_gate?.id || 'unknown'}`
   else if (run.status === 'failed') fact = run.runner_exit?.reason || ''
   else if (run.status === 'interrupted') fact = pillProgress(run)
   else if (run.status === 'running') {
     const idle = run.metrics ? idleS(run.metrics) : null
-    fact = [`${pillProgress(run)} ended nodes`, runClock(run).label && `run ${runClock(run).label}`, idleCell(idle)].filter(Boolean).join(' · ')
+    idleFact = jsx('span', { className: 'wf-fleet-idle', style: { color: idleTone(idle) },
+      children: idle == null ? 'idle —' : idle <= FRESH_ACTIVITY_S ? 'just now' : `${fmtDur(idle * 1000)} idle` }, 'idle')
+    fact = [`${pillProgress(run)} ended nodes`, runClock(run).label && `run ${runClock(run).label}`].filter(Boolean).join(' · ')
   } else fact = ago(run.updated) || ''
   // r4:tone (RC-06, 02 delta 2): the row speaks the REGISTERED run word —
-  // runStatusLabel already carries the activity law ('Running · quiet, alive')
-  // and the verdict classes; the bare 'Running' was a second, poorer spelling.
-  const word = runStatusLabel(run)
+  // the verdict classes included. A running row's word is the bare 'Running':
+  // its liveness is the idle number above, not an adjective (item 18).
+  const word = run.status === 'running' ? 'Running' : runStatusLabel(run)
   // Item 19 names the fleet row as LINE-INITIAL status, so it is sentence-cased
   // (the after-glyph lowercase law is the card corner's, not the row's).
   // The frame paints the row status word sentence-cased ('◇ Held — awaiting
@@ -6665,7 +6685,8 @@ export function PaneRow({ run, thisChat, onAsk }) {
               className: 'wf-fleet-fact',
               style: { whiteSpace: 'normal', fontSize: 'var(--wf-body-text)', lineHeight: 1.35 },
               children: [
-                jsxs('span', { className: 'wf-fleet-prefix', style: { color: tone.color, fontWeight: 600 }, children: [glyph, ` ${shownWord}`] }),
+                jsxs('span', { className: 'wf-fleet-prefix', style: { color: tone.color, fontWeight: 600 },
+                  children: idleFact ? [glyph, ` ${shownWord} · `, idleFact, ' ·'] : [glyph, ` ${shownWord}`] }),
                 shownFact ? jsx('span', { className: 'wf-fleet-run' + (quietFact ? ' is-quiet' : ''), style: { color: 'var(--ui-text-secondary)' }, children: fact }) : null
               ]
             }),
