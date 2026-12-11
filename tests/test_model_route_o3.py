@@ -129,12 +129,26 @@ class AttemptRoute(unittest.TestCase):
         facts = {"status": "done", "served_model": "m/earlier", "attempts": 1}
         self.assertEqual(WFC.attempt_route(cm, [{"skey": f"{SK}#a1", "attempt": 1}], facts), {})
 
+    def test_live_row_lag_does_not_promote_an_earlier_attempt(self):
+        cm = self.cm([(f"{SK}#a0", "m/earlier", "p0")])
+        self.assertEqual(WFC.attempt_route(cm, [{"skey": f"{SK}#a0", "attempt": 0},
+                                               {"skey": f"{SK}#a1", "attempt": 1}]), {})
+
     def test_settled_stamp(self):
         facts = {"status": "failed", "served_model": LONG, "served_billing_provider": "openrouter",
-                 "attempts": 3}
+                 "attempts": 1, "skey": SK}
         self.assertEqual(WFC.attempt_route({}, [], facts), {"route": {
-            "model": LONG, "provider": "openrouter", "attempt": 2, "phase": "settled"}})
+            "model": LONG, "provider": "openrouter", "attempt": 0, "phase": "settled"}})
         self.assertEqual(WFC.attempt_route({}, [], dict(facts, status="partial"))["route"]["phase"], "settled")
+
+    def test_settled_retry_requires_the_exact_row(self):
+        facts = {"status": "failed", "skey": SK, "attempts": 2, "served_model": "m/earlier",
+                 "served_billing_provider": "earlier-provider"}
+        cm = self.cm([(f"{SK}#a0", "m/earlier", "earlier-provider")])
+        self.assertEqual(WFC.attempt_route(cm, [], facts), {})
+        cm[SK]["sessions"][f"{SK}#a1"] = {"model": LONG}
+        self.assertEqual(WFC.attempt_route(cm, [], facts), {"route": {
+            "model": LONG, "provider": None, "attempt": 1, "phase": "settled"}})
 
     def test_absence_is_empty_never_guessed(self):
         self.assertEqual(WFC.attempt_route({}, [], None), {})
@@ -143,8 +157,8 @@ class AttemptRoute(unittest.TestCase):
         self.assertEqual(WFC.attempt_route({}, [], {"status": "done"}), {}, "pre-stamp record")
         self.assertEqual(WFC.attempt_route({}, [], {"status": "done", "served_model": ""}), {})
         self.assertEqual(WFC.attempt_route({}, [], {"status": "done", "served_model": None}), {})
-        r = WFC.attempt_route({}, [], {"status": "done", "served_model": "m", "attempts": True})
-        self.assertIsNone(r["route"]["attempt"], "a non-int attempts count stays unknown")
+        self.assertEqual(WFC.attempt_route({}, [], {"status": "done", "served_model": "m", "attempts": True}), {})
+        r = WFC.attempt_route({}, [], {"status": "done", "served_model": "m", "attempts": 1})
         self.assertIsNone(r["route"]["provider"])
 
 
@@ -253,6 +267,17 @@ class DashboardView(unittest.TestCase):
         im = n["fan"]["item_metrics"]
         self.assertEqual(im[0]["route"]["model"], "anthropic/claude-opus-5-5")
         self.assertEqual(im[1]["route"], {"model": LONG, "provider": "openrouter", "attempt": 0, "phase": "live"})
+
+    def test_records_keep_single_attempt_routes_after_session_expiry(self):
+        st = self.state({"set": {"type": "agent", "status": "done"},
+                         "fan": {"type": "agent", "status": "partial", "fanout": True}})
+        stamp = {"status": "done", "attempts": 1, "served_model": LONG,
+                 "served_billing_provider": "openrouter"}
+        view = self.drive({}, st, {("set", None): stamp, ("fan", 0): stamp})
+        expected = {"model": LONG, "provider": "openrouter", "attempt": 0, "phase": "settled"}
+        self.assertEqual(view["nodes"]["set"]["metrics"]["route"], expected)
+        self.assertEqual(view["nodes"]["fan"]["item_metrics"][0]["route"], expected)
+        self.assertNotIn("route", view["nodes"]["fan"].get("metrics", {}))
 
 
 if __name__ == "__main__":
