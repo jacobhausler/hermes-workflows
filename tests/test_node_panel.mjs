@@ -638,9 +638,9 @@ const labelsIn = tree => texts(tree)
   const route = (model, extra = {}) => ({ route: { model, provider: 'anthropic', attempt: 1, phase: 'live', ...extra } })
   const modelLine = tree => walk(tree).find(n => n.props?.className?.startsWith?.('wf-node-model'))
   // served != configured: the full served id, provider and attempt; the pin as a labelled aside.
-  const live = render({ detail: detailFor(graphNode(), { status: 'running', type: 'agent', attempts: 2, metrics: route('anthropic/claude-opus-5-5') }), sel: { runId: 'r1', nodeId: 'a' } })
+  const live = render({ detail: detailFor(graphNode(), { status: 'running', type: 'agent', attempts: 2, metrics: route('anthropic/meridian-reasoner-5-5') }), sel: { runId: 'r1', nodeId: 'a' } })
   const lt = texts(modelLine(live)).join('|')
-  assert.ok(lt.includes('anthropic/claude-opus-5-5 · anthropic · attempt 2 · configured m'), `O-3: served route on the model line: ${lt}`)
+  assert.ok(lt.includes('anthropic/meridian-reasoner-5-5 · anthropic · attempt 2 · configured m'), `O-3: served route on the model line: ${lt}`)
   assert.ok(lt.includes('reasoning medium'))
   // settled stamp reads as served (title), same line.
   const done = render({ detail: detailFor(graphNode(), { status: 'done', type: 'agent', metrics: route('m', { phase: 'settled', attempt: 0 }) }), sel: { runId: 'r1', nodeId: 'a' } })

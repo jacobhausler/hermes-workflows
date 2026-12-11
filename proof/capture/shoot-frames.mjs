@@ -658,15 +658,15 @@ for (const f of TABLE) {
     probe = JSON.parse(await evalJson(PROBE))
     if (f.models) {
       models = JSON.parse(await evalJson(MODEL_PROBE))
-      const long = 'claude-opus-5-5-20261201-preview-extended-context'
+      const long = 'meridian-reasoner-5-5-20261201-preview-extended-context'
       const retry = models.models.filter(m => m.kind === 'served' && m.title.includes(long))
-      const full = retry.some(m => m.text.includes(`${long} · openrouter · attempt 2 · configured haus/qwen38-next`))
+      const full = retry.some(m => m.text.includes(`${long} · openrouter · attempt 2 · configured local-demo/worker-next`))
       const proved = {
         compact: retry.some(m => m.text === long && /\btune\b/.test(m.context) && /\brunning\b/i.test(m.context))
-          && models.models.some(m => m.text === 'claude-fable-5-2' && /\bplan\b/.test(m.context) && /finished/i.test(m.context)),
+          && models.models.some(m => m.text === 'cedar-reviewer-5-2' && /\bplan\b/.test(m.context) && /finished/i.test(m.context)),
         detail: full,
         fan: full && models.picked?.includes('Evidence 14')
-          && models.arms.map(a => a.model).join('|') === `qwen38-next|${long}|claude-opus-5-5|`,
+          && models.arms.map(a => a.model).join('|') === `worker-next|${long}|meridian-reasoner-5-5|`,
         tray: retry.some(m => /\btune\b/.test(m.tray?.text || '') && m.tray?.label?.includes(long) && m.tray.height >= 44)
       }[f.models]
       if (!proved || probe.toasts.some(t => /fixture error/i.test(t))) throw new Error(`O-3 witness absent: ${f.models}`)

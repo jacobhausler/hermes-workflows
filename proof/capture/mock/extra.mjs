@@ -15,10 +15,10 @@ import { FOCUS } from './payloads.mjs'
 const T = Math.floor(Date.now() / 1000)
 
 // O-3: the pin is intentionally not the model that served the retry.
-const configuredModel = 'haus/qwen38-next'
-const longModel = 'openrouter/anthropic/claude-opus-5-5-20261201-preview-extended-context'
+const configuredModel = 'local-demo/worker-next'
+const longModel = 'openrouter/anthropic/meridian-reasoner-5-5-20261201-preview-extended-context'
 const route = (model, provider, phase, attempt = 0) => ({ model, provider, phase, attempt })
-const briefRoute = route('anthropic/claude-fable-5-2', 'anthropic', 'settled')
+const briefRoute = route('anthropic/cedar-reviewer-5-2', 'anthropic', 'settled')
 const retryRoute = route(longModel, 'openrouter', 'live', 1)
 
 // CG-10: the dashboard read model's bounded projection, not steer bodies.
@@ -220,9 +220,9 @@ export const DETAILS_EXTRA = {
       fan: { type: 'agent', status: 'running', after: ['brief'], fanout: true, output: null,
         item_metrics: {
           0: { route: briefRoute },
-          12: { live: 1, route: route(configuredModel, 'haus', 'live') },
+          12: { live: 1, route: route(configuredModel, 'local-demo', 'live') },
           13: { live: 1, route: retryRoute },
-          14: { live: 1, route: route('openrouter/anthropic/claude-opus-5-5', 'openrouter', 'live') },
+          14: { live: 1, route: route('openrouter/anthropic/meridian-reasoner-5-5', 'openrouter', 'live') },
           15: { live: 1 }
         } },
       close: node('close', 'pending', ['fan'])

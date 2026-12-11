@@ -38,9 +38,9 @@ const chipText = c => texts(c).join(' ')
 const { modelOf, modelChip } = new Function('jsx', 'jsxs',
   `${grab('modelOf')}\n${grab('modelChip')}\nreturn { modelOf, modelChip }`)(jsx, jsxs)
 
-const LONG = 'openrouter/anthropic/claude-opus-5-5-20261201-preview-extended-context'
+const LONG = 'openrouter/anthropic/meridian-reasoner-5-5-20261201-preview-extended-context'
 const route = (model, extra = {}) => ({ route: { model, provider: 'anthropic', attempt: 0, phase: 'live', ...extra } })
-const agent = extra => ({ id: 'a', type: 'agent', model: 'qwen38-next', provider: 'haus', ...extra })
+const agent = extra => ({ id: 'a', type: 'agent', model: 'worker-next', provider: 'local-demo', ...extra })
 
 // The transcript's dependency strip is separate from MiniGraph. The same
 // run's tray chain keeps the node's full identity in its accessible name.
@@ -67,29 +67,29 @@ const agent = extra => ({ id: 'a', type: 'agent', model: 'qwen38-next', provider
 // ---- 1. the projection ------------------------------------------------------
 {
   // served != configured: the observed id wins; the pin rides as a labelled aside.
-  const v = modelOf(agent(), route('anthropic/claude-opus-5-5'))
+  const v = modelOf(agent(), route('anthropic/meridian-reasoner-5-5'))
   assert.equal(v.kind, 'served')
-  assert.equal(v.full, 'anthropic/claude-opus-5-5')
-  assert.equal(v.short, 'claude-opus-5-5')
+  assert.equal(v.full, 'anthropic/meridian-reasoner-5-5')
+  assert.equal(v.short, 'meridian-reasoner-5-5')
   assert.equal(v.provider, 'anthropic')
-  assert.equal(v.configured, 'qwen38-next', 'the differing pin is kept, labelled — never as the served id')
+  assert.equal(v.configured, 'worker-next', 'the differing pin is kept, labelled — never as the served id')
   assert.equal(v.live, true)
   const c = modelChip(v, 'card')
   assert.equal(c.props['data-model'], 'served')
-  assert.ok(chipText(c).includes('claude-opus-5-5') && !chipText(c).includes('qwen38-next'),
+  assert.ok(chipText(c).includes('meridian-reasoner-5-5') && !chipText(c).includes('worker-next'),
     'the compact word is the served model, not the pin')
-  assert.match(c.props.title, /^serving anthropic\/claude-opus-5-5 · anthropic · configured qwen38-next$/)
+  assert.match(c.props.title, /^serving anthropic\/meridian-reasoner-5-5 · anthropic · configured worker-next$/)
 
   // same model served as pinned: no redundant configured aside.
-  assert.equal(modelOf(agent({ model: 'anthropic/claude-opus-5-5' }), route('anthropic/claude-opus-5-5')).configured, null)
+  assert.equal(modelOf(agent({ model: 'anthropic/meridian-reasoner-5-5' }), route('anthropic/meridian-reasoner-5-5')).configured, null)
 
   // settled: the stamp reads `served`, with its attempt (1-based in words).
-  const s = modelOf(agent(), route('anthropic/claude-opus-5-5', { phase: 'settled', attempt: 2 }))
+  const s = modelOf(agent(), route('anthropic/meridian-reasoner-5-5', { phase: 'settled', attempt: 2 }))
   assert.equal(s.live, false)
   assert.equal(s.attempt, 2)
   const sd = modelChip(s, 'detail')
-  assert.equal(sd.props.children, 'anthropic/claude-opus-5-5 · anthropic · attempt 3 · configured qwen38-next')
-  assert.match(sd.props.title, /^served anthropic\/claude-opus-5-5 · anthropic · attempt 3/)
+  assert.equal(sd.props.children, 'anthropic/meridian-reasoner-5-5 · anthropic · attempt 3 · configured worker-next')
+  assert.match(sd.props.title, /^served anthropic\/meridian-reasoner-5-5 · anthropic · attempt 3/)
   // first attempt: no attempt word (attempt 1 is the default, not news).
   assert.ok(!modelChip(modelOf(agent(), route('m/x', { phase: 'settled' })), 'detail').props.children.includes('attempt'))
 
@@ -97,9 +97,9 @@ const agent = extra => ({ id: 'a', type: 'agent', model: 'qwen38-next', provider
   const k = modelOf(agent(), null)
   assert.equal(k.kind, 'configured')
   const kc = modelChip(k, 'card')
-  assert.ok(chipText(kc).startsWith('configured qwen38-next'), `configured label precedes the pin: ${chipText(kc)}`)
-  assert.equal(chipText(modelChip(k, 'pill')), 'cfg qwen38-next')
-  assert.equal(modelChip(k, 'detail').props.children, 'configured qwen38-next · haus · not observed')
+  assert.ok(chipText(kc).startsWith('configured worker-next'), `configured label precedes the pin: ${chipText(kc)}`)
+  assert.equal(chipText(modelChip(k, 'pill')), 'cfg worker-next')
+  assert.equal(modelChip(k, 'detail').props.children, 'configured worker-next · local-demo · not observed')
   assert.match(kc.props.title, /not observed running$/)
   // a tier pin is still a pin.
   assert.equal(modelOf({ id: 'a', type: 'agent', tier: 'fast' }, {}).kind, 'configured')
@@ -115,7 +115,7 @@ const agent = extra => ({ id: 'a', type: 'agent', model: 'qwen38-next', provider
   assert.equal(modelChip(null), null)
 
   // fan parent: its fold spans every arm — a route there is never observed identity.
-  const fp = modelOf(agent({ fanout: { items_from: 'x' } }), route('anthropic/claude-opus-5-5'))
+  const fp = modelOf(agent({ fanout: { items_from: 'x' } }), route('anthropic/meridian-reasoner-5-5'))
   assert.equal(fp.kind, 'configured', 'a fan parent shows only its labelled pin')
   // an arm: its OWN route, or nothing (the parent pin only when asked, labelled).
   assert.equal(modelOf({ id: 'f' }, {}, { item: true }), null)
@@ -125,7 +125,7 @@ const agent = extra => ({ id: 'a', type: 'agent', model: 'qwen38-next', provider
 
   // long ids: compact = last segment, ellipsised, yielding first; full on title + detail.
   const lv = modelOf(agent(), route(LONG))
-  assert.equal(lv.short, 'claude-opus-5-5-20261201-preview-extended-context')
+  assert.equal(lv.short, 'meridian-reasoner-5-5-20261201-preview-extended-context')
   for (const mode of ['card', 'pill', 'cell']) {
     const ch = modelChip(lv, mode)
     assert.equal(ch.props.style.minWidth, 0, `${mode}: the chip may shrink to nothing`)
@@ -154,13 +154,13 @@ const Vitals = () => null
     jsx, jsxs, { set() {} }, 'Dot', { done: 'd', running: 'r', pending: 'p' }, () => '', () => null, String,
     () => ({ idle: null }), (v, d) => (v == null ? d : String(v)))
   const tree = ItemChips({ runId: 'r', nodeId: 'f', picked: null, rows: [
-    { index: 0, status: 'running', label: 'arm-0', metrics: route('anthropic/claude-opus-5-5') },
-    { index: 1, status: 'done', label: 'arm-1', metrics: route('haus/qwen38-next', { phase: 'settled', provider: 'haus' }) },
+    { index: 0, status: 'running', label: 'arm-0', metrics: route('anthropic/meridian-reasoner-5-5') },
+    { index: 1, status: 'done', label: 'arm-1', metrics: route('local-demo/worker-next', { phase: 'settled', provider: 'local-demo' }) },
     { index: 2, status: 'pending', label: 'arm-2' }
   ] })
   const cs = chips(tree)
   assert.equal(cs.length, 2, 'two arms with routes -> two model words; the pending arm shows none')
-  assert.deepEqual(cs.map(chipText), ['claude-opus-5-5', 'qwen38-next'], 'each arm reads its OWN route')
+  assert.deepEqual(cs.map(chipText), ['meridian-reasoner-5-5', 'worker-next'], 'each arm reads its OWN route')
   assert.ok(texts(tree).includes('arm-2'), 'the arm without a route keeps its name')
 }
 
@@ -176,7 +176,7 @@ const Vitals = () => null
   const words = walk(tree).filter(n => n.props?.className === 'wf-fan-cell-word')
   assert.equal(words.length, 3)
   assert.equal(texts(words[0])[0], 'running', 'status word first — the model never displaces it')
-  assert.equal(chipText(chips(words[0])[0]), 'claude-opus-5-5-20261201-preview-extended-context')
+  assert.equal(chipText(chips(words[0])[0]), 'meridian-reasoner-5-5-20261201-preview-extended-context')
   assert.equal(chipText(chips(words[1])[0]), 'other')
   assert.equal(words[2].props.children, 'done', 'no route -> the exact pre-O-3 word span (no model)')
 }
@@ -188,10 +188,10 @@ const Vitals = () => null
     jsx, jsxs, (className, ...kids) => jsx('div', { className, children: kids }), fmtDur, Vitals, s => s || 'unknown',
     { done: 'd' }, 'Dot', o => (o == null ? '' : String(o)))
   const def = agent({ id: 'f', fanout: {} })
-  const seen = ItemDetail({ row: { index: 3, status: 'done', label: 'x', metrics: route('anthropic/claude-opus-5-5', { phase: 'settled', attempt: 1 }) }, compact: true, runId: 'r', nodeId: 'f', def })
-  assert.equal(chipText(chips(seen)[0]), 'anthropic/claude-opus-5-5 · anthropic · attempt 2 · configured qwen38-next')
+  const seen = ItemDetail({ row: { index: 3, status: 'done', label: 'x', metrics: route('anthropic/meridian-reasoner-5-5', { phase: 'settled', attempt: 1 }) }, compact: true, runId: 'r', nodeId: 'f', def })
+  assert.equal(chipText(chips(seen)[0]), 'anthropic/meridian-reasoner-5-5 · anthropic · attempt 2 · configured worker-next')
   const none = ItemDetail({ row: { index: 4, status: 'done', label: 'y', metrics: {} }, compact: true, runId: 'r', nodeId: 'f', def })
-  assert.equal(chipText(chips(none)[0]), 'configured qwen38-next · haus · not observed', 'the pin never poses as the arm\'s observed model')
+  assert.equal(chipText(chips(none)[0]), 'configured worker-next · local-demo · not observed', 'the pin never poses as the arm\'s observed model')
 }
 
 // ItemCard (expanded fan on the canvas) — the arm's own route on its vitals line.
@@ -237,17 +237,17 @@ const Vitals = () => null
     new Function(`${constGrab('fanCardCounts')}\nreturn fanCardCounts`)(),
     new Function(`${constGrab('hasRecordedActivity')}\nreturn hasRecordedActivity`)())
   const render = (def, st) => NodeCard({ runId: 'r', def, st, gate: null, owner: {}, events: [], selected: false })
-  const live = render(agent({ id: 'score' }), { status: 'running', metrics: route('anthropic/claude-opus-5-5') })
+  const live = render(agent({ id: 'score' }), { status: 'running', metrics: route('anthropic/meridian-reasoner-5-5') })
   const cs = chips(live)
   assert.equal(cs.length, 1)
   assert.equal(cs[0].props['data-model'], 'served')
-  assert.equal(chipText(cs[0]), 'claude-opus-5-5', 'served != configured: the card names the served model')
-  assert.ok(!texts(live).some(t => t.includes('qwen38-next')), 'the pin is not painted as the model that ran')
+  assert.equal(chipText(cs[0]), 'meridian-reasoner-5-5', 'served != configured: the card names the served model')
+  assert.ok(!texts(live).some(t => t.includes('worker-next')), 'the pin is not painted as the model that ran')
   assert.ok(texts(live).includes('score'), 'the node name stays')
   const pend = render(agent({ id: 'score' }), { status: 'pending' })
   assert.equal(chips(pend)[0].props['data-model'], 'configured', 'no attempt yet -> the pin, labelled')
   assert.ok(chipText(chips(pend)[0]).startsWith('configured '))
-  const fan = render(agent({ id: 'gen', fanout: { items_from: 'x' } }), { status: 'running', metrics: route('anthropic/claude-opus-5-5') })
+  const fan = render(agent({ id: 'gen', fanout: { items_from: 'x' } }), { status: 'running', metrics: route('anthropic/meridian-reasoner-5-5') })
   assert.ok(chips(fan).every(c => c.props['data-model'] === 'configured'), 'a fan parent is never promoted to an observed identity')
   const gateCard = render({ id: 'ok', type: 'gate', model: 'x' }, { status: 'pending' })
   assert.equal(chips(gateCard).length, 0, 'a gate carries no model')

@@ -44,7 +44,7 @@ COLS = ("id TEXT, title TEXT, model TEXT, billing_provider TEXT, input_tokens IN
         "output_tokens INTEGER, cache_read_tokens INTEGER, reasoning_tokens INTEGER, "
         "api_call_count INTEGER, tool_call_count INTEGER, estimated_cost_usd REAL, "
         "last_activity_at TEXT, last_activity_description TEXT, ended_at TEXT, started_at TEXT")
-LONG = "openrouter/anthropic/claude-opus-5-5-20261201-preview-extended-context"
+LONG = "openrouter/anthropic/meridian-reasoner-5-5-20261201-preview-extended-context"
 
 
 def _load(name, path):
@@ -82,25 +82,25 @@ class ChildMetricsPerRowModel(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(dir=_tmp.name)) / "h"
         seed(self.home, [
-            (f"{SK}#a0", "anthropic/claude-opus-5-5", "anthropic", "2026-12-11T01:00:00"),
-            (f"{SK}#a1", "haus/qwen38-next", "haus", "2026-12-11T01:05:00"),
-            (f"{SK}#a2", "anthropic/claude-opus-5-5", "anthropic", "2026-12-11T01:10:00"),
+            (f"{SK}#a0", "anthropic/meridian-reasoner-5-5", "anthropic", "2026-12-11T01:00:00"),
+            (f"{SK}#a1", "local-demo/worker-next", "local-demo", "2026-12-11T01:05:00"),
+            (f"{SK}#a2", "anthropic/meridian-reasoner-5-5", "anthropic", "2026-12-11T01:10:00"),
         ])
         self.cm = WFC.child_metrics(RUN, home=self.home)
 
     def test_sessions_rows_carry_their_own_model(self):
         rows = self.cm[SK]["sessions"]
-        self.assertEqual(rows[f"{SK}#a0"]["model"], "anthropic/claude-opus-5-5")
-        self.assertEqual(rows[f"{SK}#a1"]["model"], "haus/qwen38-next")
-        self.assertEqual(rows[f"{SK}#a1"]["billing_provider"], "haus")
-        self.assertEqual(rows[f"{SK}#a2"]["model"], "anthropic/claude-opus-5-5")
+        self.assertEqual(rows[f"{SK}#a0"]["model"], "anthropic/meridian-reasoner-5-5")
+        self.assertEqual(rows[f"{SK}#a1"]["model"], "local-demo/worker-next")
+        self.assertEqual(rows[f"{SK}#a1"]["billing_provider"], "local-demo")
+        self.assertEqual(rows[f"{SK}#a2"]["model"], "anthropic/meridian-reasoner-5-5")
 
     def test_live_attempt_reads_its_own_row_not_a_sibling(self):
         r1 = WFC.attempt_route(self.cm, [{"skey": f"{SK}#a1", "attempt": 1}])
-        self.assertEqual(r1, {"route": {"model": "haus/qwen38-next", "provider": "haus",
+        self.assertEqual(r1, {"route": {"model": "local-demo/worker-next", "provider": "local-demo",
                                         "attempt": 1, "phase": "live"}})
         r2 = WFC.attempt_route(self.cm, [{"skey": f"{SK}#a2", "attempt": 2}])
-        self.assertEqual(r2["route"]["model"], "anthropic/claude-opus-5-5")
+        self.assertEqual(r2["route"]["model"], "anthropic/meridian-reasoner-5-5")
 
     def test_folded_payload_never_serializes_sessions(self):
         folded = WFC.fold_child_metrics([self.cm[SK]])
@@ -173,12 +173,12 @@ class NodeFactsStamp(unittest.TestCase):
     def test_stamp_rides_and_absence_keeps_shape(self):
         r = Path(os.environ["WF_RUNS_ROOT"]) / "o3-facts"
         (r / "nodes").mkdir(parents=True)
-        graph = {"name": "o3", "nodes": [{"id": "a", "type": "agent", "goal": "g", "model": "haus/qwen38-next"},
+        graph = {"name": "o3", "nodes": [{"id": "a", "type": "agent", "goal": "g", "model": "local-demo/worker-next"},
                                          {"id": "b", "type": "agent", "goal": "g"}]}
         byid = {n["id"]: n for n in graph["nodes"]}
         (r / "graph.json").write_text(json.dumps(graph))
         (r / "run.json").write_text(json.dumps({"name": "o3", "hermes_bin": "/bin/true"}))
-        for nid, extra in (("a", {"served_model": "anthropic/claude-opus-5-5",
+        for nid, extra in (("a", {"served_model": "anthropic/meridian-reasoner-5-5",
                                   "served_billing_provider": "anthropic", "skey": SK,
                                   "spawn_cmd": ["hermes", "--continue", f"{SK}#a0"]}),
                            ("b", {"served_model": None})):
@@ -186,13 +186,13 @@ class NodeFactsStamp(unittest.TestCase):
                 "status": "done", "output": {"ok": True}, "ms": 5, "attempts": 1,
                 "efp": WFC.efp(byid, byid[nid]), "fp_rule_version": WFC.FP_RULE_VERSION, **extra}))
         fa = WFC.node_facts(r, "a")
-        self.assertEqual(fa["served_model"], "anthropic/claude-opus-5-5")
+        self.assertEqual(fa["served_model"], "anthropic/meridian-reasoner-5-5")
         self.assertEqual(fa["served_billing_provider"], "anthropic")
         self.assertEqual(fa["served_title"], f"{SK}#a0")
         fb = WFC.node_facts(r, "b")
         self.assertNotIn("served_model", fb)
         self.assertNotIn("served_billing_provider", fb)
-        self.assertEqual(WFC.attempt_route({}, [], dict(fa))["route"]["model"], "anthropic/claude-opus-5-5")
+        self.assertEqual(WFC.attempt_route({}, [], dict(fa))["route"]["model"], "anthropic/meridian-reasoner-5-5")
 
 
 class DashboardView(unittest.TestCase):
@@ -231,20 +231,20 @@ class DashboardView(unittest.TestCase):
                 "failed_nodes": [], "nodes": nodes, "done": 0, "skipped": 0, "total": len(nodes),
                 "held_gate": None, "started": None, "owner": None,
                 "graph": {"name": "o3", "nodes": [
-                    {"id": "solo", "type": "agent", "goal": "g", "model": "haus/qwen38-next"},
-                    {"id": "fan", "type": "agent", "goal": "g", "model": "haus/qwen38-next",
+                    {"id": "solo", "type": "agent", "goal": "g", "model": "local-demo/worker-next"},
+                    {"id": "fan", "type": "agent", "goal": "g", "model": "local-demo/worker-next",
                      "fanout": {"items": ["x", "y"]}},
-                    {"id": "set", "type": "agent", "goal": "g", "model": "haus/qwen38-next"}]}}
+                    {"id": "set", "type": "agent", "goal": "g", "model": "local-demo/worker-next"}]}}
 
     def test_routes_per_execution(self):
         home = Path(tempfile.mkdtemp(dir=_tmp.name)) / "h"
         SK_S = f"wf:{RUN}:set:abcd1234.000004"
         seed(home, [
-            (f"{SK}#a0", "haus/qwen38-next", "haus", "2026-12-11T01:00:00"),
-            (f"{SK}#a1", "anthropic/claude-opus-5-5", "anthropic", "2026-12-11T01:05:00"),
-            (f"{SK_F0}#a0", "anthropic/claude-opus-5-5", "anthropic", "2026-12-11T01:06:00"),
+            (f"{SK}#a0", "local-demo/worker-next", "local-demo", "2026-12-11T01:00:00"),
+            (f"{SK}#a1", "anthropic/meridian-reasoner-5-5", "anthropic", "2026-12-11T01:05:00"),
+            (f"{SK_F0}#a0", "anthropic/meridian-reasoner-5-5", "anthropic", "2026-12-11T01:06:00"),
             (f"{SK_F1}#a0", LONG, "openrouter", "2026-12-11T01:07:00"),
-            (f"{SK_S}#a0", "anthropic/claude-fable-5-2", "anthropic", "2026-12-11T00:50:00"),
+            (f"{SK_S}#a0", "anthropic/cedar-reviewer-5-2", "anthropic", "2026-12-11T00:50:00"),
         ])
         cm = WFC.child_metrics(RUN, home=home)
         node = lambda status, spawns=(), fan=False: {  # noqa: E731
@@ -259,21 +259,21 @@ class DashboardView(unittest.TestCase):
         facts = {("solo", None): {"status": "running", "attempts": 2},
                  ("fan", None): {"status": "running"},
                  ("fan", 0): {"status": "running"}, ("fan", 1): {"status": "running"},
-                 ("set", None): {"status": "done", "attempts": 1, "served_model": "anthropic/claude-fable-5-2",
+                 ("set", None): {"status": "done", "attempts": 1, "served_model": "anthropic/cedar-reviewer-5-2",
                                  "served_billing_provider": "anthropic"}}
         view = self.drive(cm, st, facts)
         n = view["nodes"]
         # served != configured: the LIVE attempt 1 row, not the pin and not attempt 0.
-        self.assertEqual(n["solo"]["metrics"]["route"], {"model": "anthropic/claude-opus-5-5",
+        self.assertEqual(n["solo"]["metrics"]["route"], {"model": "anthropic/meridian-reasoner-5-5",
                          "provider": "anthropic", "attempt": 1, "phase": "live"})
         # settled: the record's stamp.
-        self.assertEqual(n["set"]["metrics"]["route"], {"model": "anthropic/claude-fable-5-2",
+        self.assertEqual(n["set"]["metrics"]["route"], {"model": "anthropic/cedar-reviewer-5-2",
                          "provider": "anthropic", "attempt": 0, "phase": "settled"})
         # fan parent: no route — its rows span every arm.
         self.assertNotIn("route", n["fan"]["metrics"])
         # separate fan items: each its own route (the long id verbatim).
         im = n["fan"]["item_metrics"]
-        self.assertEqual(im[0]["route"]["model"], "anthropic/claude-opus-5-5")
+        self.assertEqual(im[0]["route"]["model"], "anthropic/meridian-reasoner-5-5")
         self.assertEqual(im[1]["route"], {"model": LONG, "provider": "openrouter", "attempt": 0, "phase": "live"})
 
     def test_records_keep_single_attempt_routes_after_session_expiry(self):
