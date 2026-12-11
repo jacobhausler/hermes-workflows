@@ -90,8 +90,8 @@ export const FRAMES = [
     notes: 'r4: three ::workflow cards in a chat beside the docked pane — the held run expanded in place (flat card, amber Held — awaiting @owner, filled Collapse + outlined Open full view, sunken dependency chips with plain arrows) above two collapsed baselines (running, finished) carrying the same head and meta line' },
   { frame: '19-lifecycle-gallery.png', state: 'fleet', run: 'demo-sparse12', open: true, ...D, theme: 'dark',
     notes: 'O-2 product record: visible status words and tones on the 12-node sweep and fleet rail. Not a bench gallery or a full status-token census.' },
-  { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark',
-    notes: 'O-2 product record: selected lanes panel at 1440px. This still does not exercise a tier switch or establish panel placement at other widths.' },
+  { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', ladder: true,
+    notes: 'O-2 product record: selected lanes panel at 1440px, captured at the position the page opened at (no forced scroll): the ladder read-back asserts cold-mount focus ownership, scroll, row geometry vs the graph viewport and drawer placement BEFORE the answer click, then the same still carries the interaction — the held sign gate answered through its real handler — and the saved ship+sign receipts and toast. This still does not exercise a tier switch or establish panel placement at other widths.' },
   { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark',
     notes: 'O-1 product route: the held record under no-preference. motion_probe names the admitted wf-attention animation. The main shot does not scroll the header away (R4-4); instrument_text and the separately hashed instrument shot come from the same record. The timed glyph pair is r5-pulse-pair in --set battle.' },
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark', motion: 'reduce',
@@ -541,15 +541,76 @@ const INSTR = `(() => { ${PAGE_LIB}
 const RECORD_TOP = `(() => {
   const back = document.querySelector('.fx-page button[aria-label="Back"]')
   if (!back) return null
-  const before = back.getBoundingClientRect().top
-  // The existing answer receipt can take focus on mount and scroll the record.
-  // Start the main still at the top; do not change focus or scroll the rail.
-  for (let el = back.parentElement; el; el = el.parentElement) {
-    if (el.scrollTop) el.scrollTop = 0
-  }
+  // est-iryzk r5:gate-focus: this probe used to zero every ancestor scrollTop
+  // before measuring — the shipped answer receipt claimed focus on mount and
+  // dragged the record down, and the driver hid it (the comment said so).
+  // The claim is transition-owned now, so the still is captured at the
+  // position the page actually opened at: scroll is only READ, never forced.
   const r = back.getBoundingClientRect()
-  return { before_y: Math.round(before), y: Math.round(r.top), visible: r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }
+  return { y: Math.round(r.top), visible: r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }
 })()`
+// est-iryzk r5:gate-focus — the 20-ladder still is judged WITH its interaction
+// and geometry, and with no forced scroll anywhere: focus ownership, scroll
+// positions (read, never written), row geometry against the graph viewport,
+// drawer placement and the saved receipts are all read back and asserted
+// before the exposure lands.
+const LADDER_PROBE = `(() => {
+  const graph = document.querySelector('.wf-rec-canvas')
+  const gr = graph.getBoundingClientRect()
+  const cam = graph.querySelector('[style*="translate"]')
+  const rows = {}
+  for (const n of document.querySelectorAll('[data-node]')) {
+    const r = n.getBoundingClientRect()
+    const k = n.getAttribute('data-node')
+    rows[k] = { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
+      in_graph_viewport: r.bottom > gr.y && r.top < gr.bottom && r.right > gr.x && r.left < gr.right }
+  }
+  const drawer = document.querySelector('.wf-rec-drawer')
+  const dr = drawer && drawer.getBoundingClientRect()
+  const a = document.activeElement
+  const scrollables = []
+  for (let n = a === document.body ? document.documentElement : a; n; n = n.parentElement) {
+    const s = getComputedStyle(n)
+    if (s.overflowY === 'auto' || s.overflowY === 'scroll') {
+      scrollables.push({ cls: String(n.className).split(' ').slice(0, 3).join(' '), scrollTop: n.scrollTop })
+    }
+  }
+  return JSON.stringify({
+    active_tag: a ? a.tagName : null,
+    active_gate_receipt: a && a.closest ? (a.closest('[data-gate-receipt]')?.getAttribute('data-gate-receipt') ?? null) : null,
+    cam_transform: cam ? cam.style.transform : null,
+    scrollables, rows,
+    receipts: [...document.querySelectorAll('[data-gate-receipt]')].map(e => e.getAttribute('data-gate-receipt')),
+    drawer_overlaps_canvas: !!(dr && dr.x < gr.right - 1 && gr.x < dr.right - 1),
+    toasts: [...document.querySelectorAll('.wf-fixture-toast')].map(t => (t.textContent || '').trim().slice(0, 170))
+  })
+})()`
+async function ladderScene() {
+  const fail = m => { throw new Error('ladder: ' + m) }
+  const g = JSON.parse(await evalJson(LADDER_PROBE))
+  if (g.active_tag !== 'BODY') fail(`open focus owner is ${g.active_tag}/${g.active_gate_receipt} — a settled receipt took focus on mount`)
+  if (g.cam_transform !== 'translate(0px, 0px) scale(1)') fail('camera moved: ' + g.cam_transform)
+  if (g.scrollables.some(s => s.scrollTop !== 0)) fail('open scroll nonzero: ' + JSON.stringify(g.scrollables))
+  if (g.drawer_overlaps_canvas) fail('drawer overlays the canvas')
+  const need = ['plan', 'lanes', 'lanes.0', 'lanes.1', 'lanes.2', 'lanes.3', 'lanes.4', 'lanes.5']
+  const clipped = need.filter(k => !g.rows[k] || !g.rows[k].in_graph_viewport)
+  if (clipped.length) fail('clipped above/behind the graph viewport: ' + clipped.join(','))
+  // The interaction: answer the held sign gate through its real handler.
+  const clicked = await evalJson(`(() => {
+    const b = [...document.querySelectorAll('button')].find(x => (x.textContent || '').trim() === 'approve')
+    if (!b) return 'no approve option painted'
+    b.click(); return 'clicked' })()`)
+  if (clicked !== 'clicked') fail(String(clicked))
+  await new Promise(r => setTimeout(r, 600))
+  const post = JSON.parse(await evalJson(LADDER_PROBE))
+  if (!post.receipts.includes('ship')) fail('seeded ship receipt vanished')
+  if (!post.receipts.includes('sign')) fail('answered sign gate rendered no receipt')
+  if (!post.toasts.some(t => /Answer saved · Approve/.test(t))) fail('no save toast: ' + JSON.stringify(post.toasts))
+  if (post.active_gate_receipt !== 'sign') fail(`answer transition did not focus the new receipt (active ${post.active_tag}/${post.active_gate_receipt})`)
+  const back = await evalJson(RECORD_TOP)
+  if (!back || !back.visible) fail('back button not visible without forced scroll')
+  return { at_open: g, after_answer: post, back_button: back }
+}
 fs.mkdirSync(OUT, { recursive: true })
 const rows = []
 const manifestBody = () => ({
@@ -610,7 +671,7 @@ for (const f of TABLE) {
   await send('Page.navigate', { url })
   let ready = null, probe = null, err = null, png = null, instrumentScrolled = null, shotSha = null
   // r5:motion: per-scene evidence (all null unless the row asks for it).
-  let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null, models = null
+  let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null, models = null, ladder = null
   const companions = []
   try {
     for (let i = 0; i < 60 && !ready; i++) {
@@ -652,6 +713,10 @@ for (const f of TABLE) {
     // r5:motion: the keyboard-only flow runs BEFORE the probe and the shot —
     // the frame is the state the keys left behind.
     if (f.keys === 'gate') keyboard = await keyboardGate()
+    // est-iryzk r5:gate-focus: the ladder assertions (and its answer
+    // interaction) run before the probe and the shot — the frame is the
+    // state the interaction left behind, at the position the page opened at.
+    if (f.ladder) ladder = await ladderScene()
     if (f.instrument === 'companion') {
       recordHeader = await evalJson(RECORD_TOP)
       if (!recordHeader?.visible) throw new Error('instrument scene: record header not visible before main shot')
@@ -715,7 +780,8 @@ for (const f of TABLE) {
     motion_probe: probe && { reduced: probe.reduced, anims: probe.anims, declared: probe.declared, keyframes: probe.keyframes },
     ...(SET === 'battle' ? { glyph_census: glyphCensus, fleet_geometry: probe && probe.fleet } : {}),
     ...(pulseRecord ? { pulse_pair: pulseRecord } : {}),
-    ...(keyboard ? { keyboard } : {})
+    ...(keyboard ? { keyboard } : {}),
+    ...(ladder ? { ladder } : {})
   })
   writeManifest()
   console.log((err ? 'FAIL ' : 'ok   ') + f.frame + (err ? `  ${err}` : ''))
