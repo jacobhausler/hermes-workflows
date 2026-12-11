@@ -22,6 +22,8 @@ steering bodies are canary strings:
   R9  the door's status payload stays counts-only (payload law unchanged)
   R10 one events read per response: the projection's cost does not grow with
       the number of steered nodes
+  R11 malformed steer rows (unhashable node/event, bool spawn) are skipped,
+      never a crash and never a receipt
 """
 import atexit, builtins, importlib.util, json, os, shutil, sys, tempfile
 from pathlib import Path
@@ -134,7 +136,11 @@ EVENTS = [
     ev("23:21:30", "node.failed", node="quiet", error="quoted \"steer.queued\" text"),  # e13
     ev("23:22:00", "steer.delivered", node="pushed", chars=5, session_id="SECRET-SESSION",
        ack="queued"),                                                                # e14
-] + [ev(f"23:3{k}:00", "steer.queued", node="busy", chars=20) for k in range(9)]     # e15..e23
+] + [ev(f"23:3{k}:00", "steer.queued", node="busy", chars=20) for k in range(9)] + [  # e15..e23
+    ev("23:40:00", "steer.queued", node=["tune"], chars=1),                          # e24 junk: unhashable node
+    ev("23:41:00", {"steer.queued": 1}, node="tune"),                                # e25 junk: unhashable event
+    ev("23:42:00", "steer.baked", node="tune", spawn_no=True, n_lines=2),            # e26 junk: bool spawn
+]
 jl(r / "events.jsonl", EVENTS)
 
 view = api._view(r, full=True)

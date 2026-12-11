@@ -9095,9 +9095,9 @@ def steer_receipt_index(r, names):
                     ev = json.loads(line)
                 except ValueError:
                     continue
-                if not isinstance(ev, dict) or ev.get("node") not in want:
+                if not isinstance(ev, dict) or not isinstance(ev.get("node"), str) or ev["node"] not in want:
                     continue
-                stage = _STEER_RECEIPT_STAGE.get(ev.get("event"))
+                stage = _STEER_RECEIPT_STAGE.get(ev["event"]) if isinstance(ev.get("event"), str) else None
                 if stage is None:
                     continue
                 name = ev["node"]
@@ -9108,11 +9108,11 @@ def steer_receipt_index(r, names):
                 else:
                     count = ev.get("n_lines" if stage == "baked" else "pulled")
                     spawn = ev.get("spawn_no" if stage == "baked" else "spawn")
-                    spawn = int(spawn) if isinstance(spawn, int) or (
+                    spawn = spawn if type(spawn) is int else int(spawn) if (
                         isinstance(spawn, str) and spawn.isdecimal()) else None
                     if count == 0 or spawn is None or f"{name}.a{spawn}.jsonl" not in bakes:
                         continue
-                    row["n"] = count if isinstance(count, int) else None
+                    row["n"] = count if type(count) is int else None
                     row["spawn"] = spawn
                 slot = out.setdefault(name, {"rows": [], "total": 0})
                 slot["total"] += 1
