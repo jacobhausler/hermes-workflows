@@ -40,14 +40,15 @@ a successful skip runs 2 jobs (preflight + gates); a full pass runs 19
 to `main` creates no `ci` run at all (`paths-ignore` on the push
 trigger); a docs-only PR pays the 2-job skip.
 
-Eager rows are not allocations: a run's whole job-row set exists
-in the DB before any of it has a runner (PR run index 22,
-forgejo.db census, est-mwm7b.8 PROGRESS note) — while dispatch is
-lazy: a lane gets an allocation only when its guards open. On a
-successful skip the 17 gated rows (16 shards + plugin-contract)
-never dispatch; [`gates`](workflows/ci.yml) is not one of the 17 —
-`if: always()` runs it even on a preflight failure, where it fails
-explicitly. Rows cost DB bytes, allocs cost compute.
+Eager rows are not allocations: Forgejo creates the job rows before
+assigning runners (PR run index 22, forgejo.db census, est-mwm7b.8).
+On a successful skip, the 17 gated rows (16 shards + plugin-contract)
+receive no tasks, as in [run 134](https://git.hausler.cc/haus/hermes-workflows/actions/runs/134).
+A failed preflight is different: in [run 37](https://git.hausler.cc/haus/hermes-workflows/actions/runs/37),
+all 17 gated jobs received runner tasks and immediately skipped their steps.
+Preflight stopped the tests, not those allocations.
+[`gates`](workflows/ci.yml) runs on either path (`if: always()`)
+and explicitly fails if preflight failed.
 
 ## Fail-open law
 
