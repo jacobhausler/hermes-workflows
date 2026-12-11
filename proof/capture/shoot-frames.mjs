@@ -27,7 +27,17 @@ const OUT = (() => {
 })()
 const ONLY = (() => {
   const i = process.argv.indexOf('--only')
-  return i < 0 ? null : new Set(process.argv.slice(i + 1))
+  if (i < 0) return null
+  // --only takes every following arg up to the next --flag
+  const names = []
+  for (const a of process.argv.slice(i + 1)) { if (a.startsWith('--')) break; names.push(a) }
+  return new Set(names)
+})()
+// r5:motion: `--set battle` shoots the round-5 BATTLE scenes instead of the 27
+// FINALPACK counterparts (one manifest per lap, `set` names which table ran).
+const SET = (() => {
+  const i = process.argv.indexOf('--set')
+  return i < 0 ? 'frames' : process.argv[i + 1]
 })()
 const CH = process.env.CHROME || '/opt/hermes/tools/chromium-1254/chrome-linux64/chrome'
 
@@ -82,10 +92,10 @@ export const FRAMES = [
     notes: 'CLOSEST STATIC STATE: the bench gallery is a multi-specimen sheet; rendered as the 12-node sweep whose nodes span the registered tone table on the live canvas' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', closest: true,
     notes: 'CLOSEST STATIC STATE: the ladder is a three-tier specimen; rendered as the NodePanel drawer (Complete tier) over the record' },
-  { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: true, debug: true, ...D, theme: 'dark',
-    notes: 'O-1 product route: the HELD record under no-preference — the held card pulls its border on the admitted wf-attention cycle (motion_probe.anims names it), and the debug instrument footer (?wfdebug=1, item 15) is scrolled into view stating the budget in census voice: N active · N reserved · N static · N spilled · cap 12 · reduced false (system). What a still cannot show is the budget NUMBER moving over time — round 5\u2019s timed two-frame pair.' },
-  { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, instrument: true, debug: true, ...D, theme: 'dark', motion: 'reduce',
-    notes: 'O-1 product route: the RUNNING record (demo-steer) under prefers-reduced-motion: reduce emulation — matchMedia true, admitted classes resolve to none (motion_probe), and the debug instrument footer reads 0 active · 0 reserved · reduced true (system): the calm render with identical words' },
+  { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark',
+    notes: 'O-1 product route: the HELD record under no-preference — the held card pulls its border on the admitted wf-attention cycle (motion_probe.anims names it), header chrome intact (R4-4: the frame is NOT scrolled). The debug instrument footer (?wfdebug=1, item 15) sits below the fold of this layout (the record body overflows its column under the composer band), so its pixels ride the companion shot 21-motion-budget.instrument.png and its words ride instrument_text, both from the same page: N active · N reserved · N static · N spilled · cap 12 · reduced false (system). The timed two-frame pair is the round-5 battle scene r5-pulse-pair (--set battle).' },
+  { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark', motion: 'reduce',
+    notes: 'O-1 product route: the RUNNING record (demo-steer) under prefers-reduced-motion: reduce emulation — matchMedia true, admitted classes resolve to none (motion_probe), header chrome intact (not scrolled); the debug instrument footer reads 0 active · 0 reserved · reduced true (system) in instrument_text and on the companion shot 22-reduced-motion.instrument.png: the calm render with identical words' },
   { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark', scrollbars: true,
     notes: 'no-wrap band at 640: rail tier — 13px two-line rows, no ledger, no provenance, count line instead of chips' },
   { frame: '24-fleet-720.png', state: 'fleet', w: 720, h: 1024, theme: 'dark', scrollbars: true,
@@ -98,6 +108,36 @@ export const FRAMES = [
     notes: 'CLOSEST STATIC STATE: the filmstrip is five frames of the running-row pulse; rendered as the fleet band at 2400x300 with the Running chip pressed (the subject rows of the strip), still' }
 ]
 
+// r5:motion — the round-5 BATTLE scenes (WORKLIST §5 round 5: saturated-
+// allocator fleet with the debug instrument, a timed two-frame pulse pair,
+// a keyboard-only flow to the first gate option, the 640/720/792/2560 band
+// set and a light set). Product routes only (O-1/O-2): every scene is the
+// landing, the record or the gate door the operator has — no bench page.
+// `fleet: 'battle'` loads mock/battle.mjs (14 running rows against a 12-slot
+// budget); the rest ride the frame census. A scene whose distinction the
+// fixture cannot stage says so in `unsupported`, never with a stand-in.
+const B = { fleet: 'battle', scrollbars: true }
+export const BATTLE = [
+  { frame: 'r5-alloc-saturated-landing.png', state: 'fleet', ...B, ...D, theme: 'dark',
+    notes: 'battle census on the LANDING: 14 running rows ask the shared allocator for a glyph pulse each (rail + landing copies share one slot per run); glyph_census counts askers, pulsing and static — the cap (12) holds and the overflow renders its static truth' },
+  { frame: 'r5-alloc-saturated-record.png', state: 'fleet', run: 'b5-ingest-alpha', open: true, ...B, ...D, theme: 'dark', debug: true, instrument: 'companion',
+    notes: 'battle census with the first running row OPEN under ?wfdebug=1: the rail keeps the 14 running rows, the record adds two running node glyphs; the debug instrument states the saturated budget (12 active · … static · … spilled · cap 12) in instrument_text and on the companion shot; glyph_census is the DOM cross-check' },
+  { frame: 'r5-pulse-pair.png', state: 'fleet', ...B, ...D, theme: 'dark', pair: 700,
+    notes: 'TIMED TWO-FRAME PAIR (REVISIONS item 18 acceptance): shot A, then shot B 700 ms later on the same page, timed off the subject glyph\u2019s own animation clock so the pair straddles its step; pulse_pair.diff names every changed pixel and how many fall OUTSIDE the admitted glyph boxes (law: changed > 0, outside = 0)' },
+  { frame: 'r5-pulse-pair-reduce.png', state: 'fleet', ...B, ...D, theme: 'dark', pair: 700, motion: 'reduce',
+    notes: 'the same pair under prefers-reduced-motion: reduce — no admitted animation (motion_probe.anims empty), and the 700 ms pair must be pixel-identical (law: changed = 0)' },
+  { frame: 'r5-keyboard-gate.png', state: 'fleet', ...D, theme: 'dark', keys: 'gate',
+    notes: 'KEYBOARD-ONLY flow over the landing: real Tab key events (CDP Input) from a cold page to the held row\u2019s Answer control, Enter opens the door, then Tab walks the door\u2019s focus trap until focus is back on the FIRST option; the shot holds that focus ring; keyboard.trail is every stop' },
+  ...[640, 720, 792, 2560].flatMap(w => ['dark', 'light'].map(theme => ({
+    frame: `r5-band-${w}${theme === 'light' ? '-light' : ''}.png`, state: 'fleet', ...B, w, h: w === 2560 ? 1440 : 1024, theme,
+    notes: `battle census landing at ${w}px, ${theme}: the band tier with 14 running rows, long/unicode names and one row of every other group`
+  }))),
+  { frame: 'r5-gate-held-light.png', state: 'gate-held', run: 'demo-hold', ...D, theme: 'light',
+    notes: 'light set: the held row\u2019s Answer door over the landing, light context (frame 03\u2019s scene)' },
+  { frame: 'r5-record-held-light.png', state: 'fleet', run: 'demo-hold', open: true, ...D, theme: 'light', debug: true, instrument: 'companion',
+    notes: 'light set: the held record (frame 21\u2019s scene) in the light context — the held pull\u2019s animation-name under no-preference, the instrument on the companion shot' }
+]
+
 const MIME = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' }
 const srv = http.createServer((req, res) => {
   const f = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]))
@@ -108,13 +148,25 @@ const port = srv.address().port
 
 // r4:tone (measured collision): with a fixed 9333 two lanes shooting at once
 // share ONE Chrome — the second instance cannot bind, its driver drives the
-// first one's tab, and both lanes photograph each other's pixels. CDP_PORT
-// gives each lane its own browser; 9333 stays the default.
-const CDP_PORT = process.env.CDP_PORT || '9333'
+// first one's tab, and both lanes photograph each other's pixels.
+// r5:motion (ROUND-4 §6 pack/harness 3): the port is EPHEMERAL by default —
+// Chrome binds port 0 and announces the one it got on stderr, so concurrent
+// lanes can never share a browser. CDP_PORT still pins one when asked.
+const CDP_PORT = process.env.CDP_PORT || '0'
 const chrome = spawn(CH, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
   '--force-device-scale-factor=1', `--remote-debugging-port=${CDP_PORT}`, '--window-size=1440,1000', 'about:blank'])
-await new Promise(r => setTimeout(r, 1500))
-const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json()
+const browserWs = await new Promise((resolve, reject) => {
+  let buf = ''
+  const t = setTimeout(() => reject(new Error('chrome never announced its DevTools endpoint')), 15000)
+  chrome.stderr.on('data', d => {
+    buf += d
+    const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf)
+    if (m) { clearTimeout(t); resolve(m[1]) }
+  })
+  chrome.on('exit', c => reject(new Error('chrome exited before DevTools came up: ' + c)))
+})
+const cdpPort = new URL(browserWs).port
+const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json()
 const page = targets.find(t => t.type === 'page')
 const ws = new WebSocket(page.webSocketDebuggerUrl)
 await new Promise(r => { ws.onopen = r })
@@ -275,13 +327,192 @@ const tokensLive = !!(tokenProbe.pluginRootFound && tokenProbe.wf_canvas && toke
   tokenProbe.wf_hairline && tokenProbe.pluginSheets.some(s => typeof s.rules === 'number' && s.rules > 0 && !s.hasHrefAttr))
 
 // ---- frame loop -------------------------------------------------------------------
+// r5:motion helpers. Every number below is read from the page or the PNG
+// bytes the same pass wrote — the manifest never carries an argued value.
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const evalAsync = async expr => {
+  const out = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
+  if (out.exceptionDetails) throw new Error('probe threw: ' + JSON.stringify(out.exceptionDetails.exception?.description || out.exceptionDetails.text))
+  return out.result?.value
+}
+const shotTo = async file => {
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  fs.writeFileSync(file, Buffer.from(shot.data, 'base64'))
+  if (fs.statSync(file).size < 1000) throw new Error('screenshot too small: ' + path.basename(file))
+  return { file, sha256: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'), b64: shot.data }
+}
+const companionName = (frame, tag) => frame.replace(/\.png$/, `.${tag}.png`)
+// Shared page-side predicates (no regex: the template-literal layer would eat
+// the escapes — the PROBE's own rule).
+const PAGE_LIB = `const painted = el => { const r = el.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false; for (let n = el; n; n = n.parentElement) if (getComputedStyle(n).display === 'none') return false; return true };
+  const inView = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth };
+  const isPulse = el => el.classList.contains('wf-pulse-fresh') || el.classList.contains('wf-pulse-quiet');`
+// The allocator cross-check: who ASKS for a running-glyph pulse on the fleet
+// (rail + landing copies of a run share ONE slot, so the unit is the run),
+// who got one, and what the debug instrument says the budget holds.
+const GLYPHS = `(() => { ${PAGE_LIB}
+  const running = [...document.querySelectorAll('.wf-fleet-glyph')].filter(e => (e.textContent || '').trim() === '\u203a')
+  const runOf = e => { const r = e.closest('[data-row-key]'); return r ? r.getAttribute('data-row-key') : null }
+  const runs = new Set(running.map(runOf).filter(Boolean))
+  const pulsingRuns = new Set(running.filter(isPulse).map(runOf).filter(Boolean))
+  const containers = {}
+  for (const g of running) {
+    const root = g.closest('[data-wf-width]')
+    const k = root ? root.getAttribute('data-wf-width') + '@x' + Math.round(root.getBoundingClientRect().x) : 'none'
+    const c = containers[k] || (containers[k] = { glyphs: 0, pulsing: 0, painted_in_view: 0 })
+    c.glyphs++; if (isPulse(g)) c.pulsing++; if (painted(g) && inView(g)) c.painted_in_view++
+  }
+  const pulses = [...document.querySelectorAll('.wf-pulse-fresh, .wf-pulse-quiet')]
+  return JSON.stringify({
+    fleet_running_runs: runs.size, fleet_running_runs_pulsing: pulsingRuns.size,
+    fleet_running_runs_static: runs.size - pulsingRuns.size,
+    fleet_static_runs: [...runs].filter(r => !pulsingRuns.has(r)),
+    containers,
+    pulse_elements: pulses.length, pulse_elements_painted: pulses.filter(painted).length,
+    pulse_fresh: document.querySelectorAll('.wf-pulse-fresh').length, pulse_quiet: document.querySelectorAll('.wf-pulse-quiet').length,
+    attention_elements: document.querySelectorAll('.wf-attention').length,
+    instrument_lines: [...document.querySelectorAll('.wf-instrument-line')].filter(painted).map(e => (e.textContent || '').trim())
+  })
+})()`
+const GLYPH_RECTS = `(() => { ${PAGE_LIB}
+  return JSON.stringify([...document.querySelectorAll('.wf-pulse-fresh, .wf-pulse-quiet')].filter(e => painted(e) && inView(e))
+    .map(e => { const r = e.getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), w: Math.ceil(r.width), h: Math.ceil(r.height) } }))
+})()`
+// The pair's clock: the FIRST in-view admitted glyph's own CSS animation
+// (Web Animations view of it) — its period, and where in the period it is.
+const SUBJECT = `(() => { ${PAGE_LIB}
+  const e = [...document.querySelectorAll('.wf-pulse-fresh, .wf-pulse-quiet')].find(x => painted(x) && inView(x))
+  if (!e) return 'null'
+  const an = e.getAnimations()[0]
+  if (!an) return JSON.stringify({ cls: e.className, animation: null })
+  const ct = an.effect.getComputedTiming(), delay = Number(an.effect.getTiming().delay) || 0, dur = Number(ct.duration)
+  const r = e.getBoundingClientRect()
+  return JSON.stringify({ cls: e.className, animationName: an.animationName, duration: dur, delay,
+    phase: Math.round((((Number(ct.localTime) - delay) % dur) + dur) % dur), opacity: getComputedStyle(e).opacity,
+    rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } })
+})()`
+const diffExpr = (a, b, rects) => `(async () => {
+  const load = s => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('png decode')); im.src = 'data:image/png;base64,' + s })
+  const [A, B] = await Promise.all([load(${JSON.stringify(a)}), load(${JSON.stringify(b)})])
+  const w = A.naturalWidth, h = A.naturalHeight
+  const px = im => { const c = new OffscreenCanvas(w, h); const x = c.getContext('2d'); x.drawImage(im, 0, 0); return x.getImageData(0, 0, w, h).data }
+  const da = px(A), db = px(B)
+  const rects = ${JSON.stringify(rects)}
+  const PAD = 2
+  const inGlyph = (x, y) => rects.some(r => x >= r.x - PAD && x < r.x + r.w + PAD && y >= r.y - PAD && y < r.y + r.h + PAD)
+  const grow = (bb, x, y) => bb ? { x0: Math.min(bb.x0, x), y0: Math.min(bb.y0, y), x1: Math.max(bb.x1, x), y1: Math.max(bb.y1, y) } : { x0: x, y0: y, x1: x, y1: y }
+  const differs = i => da[i] !== db[i] || da[i + 1] !== db[i + 1] || da[i + 2] !== db[i + 2]
+  let changed = 0, outside = 0, bbox = null, outsideBbox = null
+  const touched = new Set()
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!differs((y * w + x) * 4)) continue
+    changed++; bbox = grow(bbox, x, y)
+    const k = rects.findIndex(r => x >= r.x - PAD && x < r.x + r.w + PAD && y >= r.y - PAD && y < r.y + r.h + PAD)
+    if (k < 0) { outside++; outsideBbox = grow(outsideBbox, x, y) } else touched.add(k)
+  }
+  return JSON.stringify({ w, h, changed, bbox, outside, outside_bbox: outsideBbox, glyph_boxes: rects.length, glyph_boxes_changed: touched.size, pad_px: PAD })
+})()`
+async function pulsePair (f, mainFile) {
+  const s0 = JSON.parse(await evalJson(SUBJECT))
+  // Aim shot A at (period/2 - gap/2): A and B then straddle the step at the
+  // middle of the subject's period (wf-pulse is steps(1,end) at 50%).
+  let waited = 0
+  if (s0 && s0.duration > 0) {
+    const target = s0.duration / 2 - f.pair / 2
+    waited = Math.round(((target - s0.phase) % s0.duration + s0.duration) % s0.duration)
+    await sleep(waited)
+  }
+  const rectsA = JSON.parse(await evalJson(GLYPH_RECTS))
+  const subjA = JSON.parse(await evalJson(SUBJECT))
+  const tA = Date.now()
+  const A = await shotTo(mainFile)
+  await sleep(Math.max(0, f.pair - (Date.now() - tA)))
+  const subjB = JSON.parse(await evalJson(SUBJECT))
+  const tB = Date.now()
+  const Bshot = await shotTo(path.join(OUT, companionName(f.frame, 'b')))
+  const rectsB = JSON.parse(await evalJson(GLYPH_RECTS))
+  const seen = new Set()
+  const rects = [...rectsA, ...rectsB].filter(r => { const k = `${r.x},${r.y},${r.w},${r.h}`; if (seen.has(k)) return false; seen.add(k); return true })
+  const diff = JSON.parse(await evalAsync(diffExpr(A.b64, Bshot.b64, rects)))
+  const animated = !!(s0 && s0.duration > 0)
+  return {
+    A, B: Bshot,
+    record: {
+      gap_ms_requested: f.pair, gap_ms_measured: tB - tA, waited_ms_for_phase: waited,
+      subject_before: s0, subject_at_A: subjA, subject_at_B: subjB,
+      diff,
+      law: animated ? 'changed > 0 and outside = 0 (only admitted glyph boxes move)' : 'changed = 0 (nothing animates)',
+      law_met: animated ? (diff.changed > 0 && diff.outside === 0) : diff.changed === 0
+    }
+  }
+}
+// Real key events (CDP Input → Blink's own keyboard path: default actions,
+// :focus-visible heuristics and the door's onKeyDown all run as for a human).
+const KEYS = { Tab: 9, Enter: 13 }
+const press = async k => {
+  const base = { key: k, code: k, windowsVirtualKeyCode: KEYS[k], nativeVirtualKeyCode: KEYS[k] }
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(k === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}) })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
+  await sleep(40)
+}
+const ACTIVE = `(() => {
+  const a = document.activeElement
+  if (!a || a === document.body) return JSON.stringify({ tag: a ? a.tagName : null })
+  const door = a.closest('[data-wf-modal="gate"]')
+  const s = getComputedStyle(a), r = a.getBoundingClientRect()
+  return JSON.stringify({ tag: a.tagName, text: (a.textContent || '').trim().slice(0, 48), aria: a.getAttribute('aria-label'),
+    gateOpt: a.hasAttribute('data-gate-opt'), dataKey: a.getAttribute('data-key'), inDoor: !!door,
+    firstOpt: !!door && a === door.querySelector('[data-gate-opt]'),
+    focusVisible: a.matches(':focus-visible'), outline: s.outlineStyle + ' ' + s.outlineWidth + ' ' + s.outlineColor + ' offset ' + s.outlineOffset,
+    boxShadow: s.boxShadow, rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } })
+})()`
+const brief = a => ({ tag: a.tag, text: (a.text || a.aria || '').slice(0, 28), door: a.inDoor || undefined })
+async function keyboardGate () {
+  const stop = async () => JSON.parse(await evalJson(ACTIVE))
+  const toDoor = []
+  let a = null
+  for (let i = 0; i < 160; i++) {
+    await press('Tab')
+    a = await stop(); toDoor.push(brief(a))
+    if (!a.inDoor && /^Answer/.test(a.text || '')) break
+  }
+  if (!a || !/^Answer/.test(a.text || '')) return { ok: false, reason: 'no Answer control reached in 160 Tab presses', trail_to_answer: toDoor }
+  const atAnswer = a
+  await press('Enter')
+  await sleep(400)
+  const afterEnter = await stop()
+  const doorOpen = await evalJson(`!!document.querySelector('[data-wf-modal="gate"]')`)
+  const inDoorTrail = []
+  let leftDoor = false, final = null
+  for (let i = 0; i < 24; i++) {
+    await press('Tab')
+    const s = await stop(); inDoorTrail.push(brief(s))
+    if (!s.inDoor) leftDoor = true
+    if (s.firstOpt) { final = s; break }
+  }
+  return {
+    ok: !!(doorOpen && final && final.firstOpt && !leftDoor),
+    tabs_to_answer: toDoor.length, trail_to_answer: toDoor, answer_control: atAnswer,
+    enter_opened_door: doorOpen, focus_after_enter: afterEnter,
+    door_tabs_to_first_option: inDoorTrail.length, door_trail: inDoorTrail, focus_left_door: leftDoor,
+    first_option: final
+  }
+}
+const INSTR = `(() => { ${PAGE_LIB}
+  const el = [...document.querySelectorAll('.wf-instrument')].find(painted)
+  if (!el) return 'null'
+  const r = el.getBoundingClientRect()
+  return JSON.stringify({ text: (el.textContent || '').trim().slice(0, 240), y: Math.round(r.y), inView: r.y >= 0 && r.bottom <= innerHeight })
+})()`
 fs.mkdirSync(OUT, { recursive: true })
 const rows = []
 const manifestBody = () => ({
+  set: SET,
   head,
   capture_tree: captureTree,
   plugin_sha256: pluginSha,
   browser: { product: ver.product, userAgent: ver.userAgent },
+  cdp: { port: Number(cdpPort), ephemeral: CDP_PORT === '0' },
   tokens_live: tokensLive,
   token_probe: tokenProbe,
   frames: rows
@@ -293,7 +524,9 @@ const writeManifest = () => {
   fs.writeFileSync(tmp, JSON.stringify(manifestBody(), null, 1))
   fs.renameSync(tmp, path.join(OUT, 'manifest.json'))
 }
-for (const f of FRAMES) {
+if (!['frames', 'battle'].includes(SET)) throw new Error('--set must be frames or battle, got ' + SET)
+const TABLE = SET === 'battle' ? BATTLE : FRAMES
+for (const f of TABLE) {
   if (ONLY && !ONLY.has(f.frame)) continue
   if (f.unsupported) {
     rows.push({
@@ -316,6 +549,7 @@ for (const f of FRAMES) {
   // r4:motion (frames 21/22, O-1): the budget line is debug chrome (item 15),
   // so the two motion frames light it the way an operator would — ?wfdebug=1.
   if (f.debug) qs.set('wfdebug', '1')
+  if (f.fleet) qs.set('fleet', f.fleet)
   const url = `http://127.0.0.1:${port}/proof/capture/index.html?${qs}`
   await send('Emulation.setDeviceMetricsOverride', { width: f.w, height: f.h, deviceScaleFactor: 1, mobile: false })
   await send('Emulation.setEmulatedMedia', { features: [
@@ -330,6 +564,9 @@ for (const f of FRAMES) {
   await send('Emulation.setScrollbarsHidden', { hidden: !f.scrollbars })
   await send('Page.navigate', { url })
   let ready = null, probe = null, err = null, png = null, instrumentScrolled = null, shotSha = null
+  // r5:motion: per-scene evidence (all null unless the row asks for it).
+  let instrumentText = null, glyphCensus = null, pulseRecord = null, keyboard = null
+  const companions = []
   try {
     for (let i = 0; i < 60 && !ready; i++) {
       ready = await evalJson('window.__fxReady || null')
@@ -344,14 +581,16 @@ for (const f of FRAMES) {
     // whole lap honest. One settle beat aligns the probe with the screenshot.
     await new Promise(r => setTimeout(r, 1200))
     // Frames flagged `instrument` document the canvas motion instrument,
-    // whose sticky footer row sits below the fold of a record taller than
-    // the viewport (measured at y1183 in a 1000 viewport). Scrolling it into
-    // view is part of the scene, the same as a row click: the shot then
-    // carries what its notes claim — the instrument row and the live admitted
-    // animation together. The pick must be a PAINTED copy (the drawer keeps a
-    // hidden span with the same words at rect 0,0 — finding the first match
-    // scrolled nothing); the manifest records where the row landed.
-    if (f.instrument) {
+    // whose footer row sits below the fold of a record taller than its
+    // column. `instrument: true` (legacy) scrolls the PAINTED copy into view
+    // before the shot. r5:motion (ROUND-4 R4-4): that scroll moves the OUTER
+    // page column (the record body overflows it under the composer band —
+    // measured at 113e6cbb: column 882 px, content 1001 px, instrument y976),
+    // so the header chrome left the frame. `instrument: 'companion'` keeps the
+    // frame unscrolled (header + canvas as the operator opens it), records the
+    // instrument's words from the same page, and photographs the scrolled
+    // instrument as a SECOND, separately hashed shot — never a crop or splice.
+    if (f.instrument === true) {
       instrumentScrolled = await evalJson(`(() => { const els = [...document.querySelectorAll('.wf-instrument')]; const el = els.find(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 }); if (!el) return null; el.scrollIntoView({ block: 'end' }); const r = el.getBoundingClientRect(); return { y: Math.round(r.y), inView: r.y >= 0 && r.bottom <= window.innerHeight, text: (el.textContent || '').trim().slice(0, 240) } })()`)
       await new Promise(r => setTimeout(r, 150))
     }
@@ -365,15 +604,31 @@ for (const f of FRAMES) {
       await evalJson(`(() => { const bs = [...document.querySelectorAll('.wf-fleet-pills button')].filter(e => (e.textContent || '').startsWith(${JSON.stringify(f.chip)} + ' ')); bs.forEach(b => b.click()); return JSON.stringify(bs.length) })()`)
       await new Promise(r => setTimeout(r, 300))
     }
+    // r5:motion: the keyboard-only flow runs BEFORE the probe and the shot —
+    // the frame is the state the keys left behind.
+    if (f.keys === 'gate') keyboard = await keyboardGate()
+    if (f.instrument === 'companion') instrumentText = JSON.parse(await evalJson(INSTR))
     probe = JSON.parse(await evalJson(PROBE))
-    const shot = await send('Page.captureScreenshot', { format: 'png' })
+    glyphCensus = JSON.parse(await evalJson(GLYPHS))
     png = path.join(OUT, f.frame)
-    fs.writeFileSync(png, Buffer.from(shot.data, 'base64'))
-    if (!fs.statSync(png).isFile() || fs.statSync(png).size < 1000) throw new Error('screenshot too small')
-    // ROUND-2 §0 (identity cure): the hash rides the row the moment the PNG
-    // lands, computed from the bytes on disk — the scorer's identity gate has
-    // something to compare that the driver could not have invented.
-    if (!shotSha) shotSha = crypto.createHash('sha256').update(fs.readFileSync(png)).digest('hex')
+    if (f.pair) {
+      const pp = await pulsePair(f, png)
+      shotSha = pp.A.sha256
+      pulseRecord = pp.record
+      companions.push({ role: 'pair-b', shot: pp.B.file, shot_sha256: pp.B.sha256, after_ms: pp.record.gap_ms_measured })
+    } else {
+      // ROUND-2 §0 (identity cure): the hash rides the row the moment the PNG
+      // lands, computed from the bytes on disk — the scorer's identity gate has
+      // something to compare that the driver could not have invented.
+      shotSha = (await shotTo(png)).sha256
+    }
+    if (f.instrument === 'companion') {
+      instrumentScrolled = await evalJson(`(() => { const els = [...document.querySelectorAll('.wf-instrument')]; const el = els.find(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 }); if (!el) return null; el.scrollIntoView({ block: 'end' }); const r = el.getBoundingClientRect(); return { y: Math.round(r.y), inView: r.y >= 0 && r.bottom <= window.innerHeight, text: (el.textContent || '').trim().slice(0, 240) } })()`)
+      await new Promise(r => setTimeout(r, 150))
+      if (!instrumentScrolled) throw new Error('instrument companion: no painted .wf-instrument (debug flag not honoured?)')
+      const c = await shotTo(path.join(OUT, companionName(f.frame, 'instrument')))
+      companions.push({ role: 'instrument', shot: c.file, shot_sha256: c.sha256, instrument_scrolled: instrumentScrolled })
+    }
   } catch (e) { err = String(e.message || e) }
   rows.push({
     frame: f.frame,
@@ -388,8 +643,13 @@ for (const f of FRAMES) {
     browser_product: ver.product,
     notes: err ? `FAILED: ${err}` : f.notes,
     frame_probe: probe && { toasts: probe.toasts, pluginSheetRules: probe.pluginSheets.map(s => s.rules) },
-    instrument_scrolled: instrumentScrolled,
-    motion_probe: probe && { reduced: probe.reduced, anims: probe.anims, declared: probe.declared, keyframes: probe.keyframes }
+    instrument_scrolled: f.instrument === true ? instrumentScrolled : null,
+    instrument_text: instrumentText,
+    companions,
+    motion_probe: probe && { reduced: probe.reduced, anims: probe.anims, declared: probe.declared, keyframes: probe.keyframes },
+    ...(SET === 'battle' ? { glyph_census: glyphCensus, fleet_geometry: probe && probe.fleet } : {}),
+    ...(pulseRecord ? { pulse_pair: pulseRecord } : {}),
+    ...(keyboard ? { keyboard } : {})
   })
   writeManifest()
   console.log((err ? 'FAIL ' : 'ok   ') + f.frame + (err ? `  ${err}` : ''))
