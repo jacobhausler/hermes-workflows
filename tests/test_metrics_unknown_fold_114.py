@@ -97,6 +97,7 @@ class MetricsUnknownFold114(unittest.TestCase):
             # graph to the seam — the forged read accepts (and ignores) it.
             run_child_metrics=lambda r, graph=None, **_: dict(cm),
             current_attempt=WFC.current_attempt,        # the REAL heartbeat fn
+            attempt_route=WFC.attempt_route,            # RC11 O-3: the REAL route projection
             skey_node_prefixes=WFC.skey_node_prefixes,  # the REAL shared prefix reader
             tail_events=WFC.tail_events,                  # x222: the ONE tail reader (forge the real fn)
             # w2N-08 (d5a4f71): _view stamps the row's 'terminal' through the
