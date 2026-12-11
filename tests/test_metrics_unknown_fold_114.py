@@ -99,6 +99,9 @@ class MetricsUnknownFold114(unittest.TestCase):
             current_attempt=WFC.current_attempt,        # the REAL heartbeat fn
             skey_node_prefixes=WFC.skey_node_prefixes,  # the REAL shared prefix reader
             tail_events=WFC.tail_events,                  # x222: the ONE tail reader (forge the real fn)
+            # RC11 CG-10: the ONE steer-receipt read _view hands the facts
+            # join (forge the real fn; the forged facts read ignores it).
+            steer_receipt_index=WFC.steer_receipt_index,
             # w2N-08 (d5a4f71): _view stamps the row's 'terminal' through the
             # ONE shared verdict — the stub rides the REAL predicate, never a
             # re-declared word set (dashboard/plugin_api.py:124).
