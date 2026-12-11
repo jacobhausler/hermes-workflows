@@ -1640,11 +1640,13 @@ function FanGrid({ runId, nodeId, rows, picked, onPick }) {
           // the word (the ellipsis eats the model, never the status).
           (() => {
             const mv = modelOf({ id: nodeId }, r.metrics, { item: true })
-            return jsxs('span', {
-              className: 'wf-fan-cell-word',
-              style: mv ? { display: 'flex', gap: 6, minWidth: 0, overflow: 'hidden' } : undefined,
-              children: [st, mv ? modelChip(mv, 'cell') : null]
-            })
+            return mv
+              ? jsxs('span', {
+                className: 'wf-fan-cell-word',
+                style: { display: 'flex', gap: 6, minWidth: 0, overflow: 'hidden' },
+                children: [jsx('span', { style: { flexShrink: 0 }, children: st }), modelChip(mv, 'cell')]
+              })
+              : jsx('span', { className: 'wf-fan-cell-word', children: st })
           })()
         ]
       }, r.index)
@@ -4335,6 +4337,7 @@ export function modelChip(view, mode = 'card') {
     style: {
       display: 'inline-flex', alignItems: 'baseline', gap: 4, minWidth: 0, flex: '0 100 auto', overflow: 'hidden',
       maxWidth: mode === 'pill' ? 120 : '100%', whiteSpace: 'nowrap', textTransform: 'none',
+      ...(mode === 'pill' ? { fontSize: 'var(--wf-micro-label)' } : null),
       color: cfg ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)',
       ...(mode === 'card' ? { marginLeft: 'auto' } : null)
     },
