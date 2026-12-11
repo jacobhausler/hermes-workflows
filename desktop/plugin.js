@@ -3194,9 +3194,13 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // S2's one-glyph law, kept LOCAL to the card: the harnesses that mount
   // NodeCard by extraction pass a fixed dependency list, and a shared glyph map
   // would have to join it. Same words as the fleet row's STATUS_GLYPH table.
+  // r5:layout: a dead runner leaves its in-flight node 'stale' (an interrupted
+  // card is the same ending), so both read the fleet table's '!' — the lookup
+  // used to miss and paint the pending '⋯' on frame 13's stalled card.
   const CARD_GLYPH = {
     running: '›', held: HELD_GLYPH, failed: '!', done: '✓', partial: '!',
-    stopped: '□', skipped: '□', cancelled: '□', pending: '⋯', waiting: '⋯'
+    stopped: '□', skipped: '□', cancelled: '□', pending: '⋯', waiting: '⋯',
+    interrupted: '!', stale: '!'
   }
   const isGate = def.type === 'gate'
   const liveGate = gate && gate.id === def.id ? gate : null
@@ -4100,14 +4104,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-rec-body[data-wf-drawer="column"] > .wf-rec-canvas { grid-column: 1; grid-row: 1; min-width: 0; }` +
   // The drawer column sticks to the top of the scroll box and scrolls on its
   // own, so a long node panel never drags the graph out of the fold with it.
-  `.wf-rec-body[data-wf-drawer="column"] > .wf-rec-drawer, .wf-rec-body[data-wf-drawer="overlay"] > .wf-rec-drawer { grid-column: 2; grid-row: 1; position: sticky; top: 0; align-self: start; min-width: 0; max-height: calc(100vh - 96px); overflow-y: auto; border-left: 1px solid var(--wf-rule); }` +
-  // Wide tier (900-1499) with a node picked: the drawer is 460px (above the
-  // Complete tier's 420 floor) laid OVER the canvas's right edge. The canvas
-  // spans both tracks, so the graph keeps its packing; the drawer carries the
-  // canvas ground and a hairline, never a scrim.
-  `.wf-rec-body[data-wf-drawer="overlay"] { display: grid; grid-template-columns: minmax(0,1fr) 460px; gap: 0; align-items: start; }` +
-  `.wf-rec-body[data-wf-drawer="overlay"] > .wf-rec-canvas { grid-column: 1 / -1; grid-row: 1; min-width: 0; }` +
-  `.wf-rec-body[data-wf-drawer="overlay"] > .wf-rec-drawer { z-index: 4; max-height: calc(100vh - 136px); background: var(--wf-canvas); }` +
+  `.wf-rec-body[data-wf-drawer="column"] > .wf-rec-drawer { grid-column: 2; grid-row: 1; position: sticky; top: 0; align-self: start; min-width: 0; max-height: calc(100vh - 96px); overflow-y: auto; border-left: 1px solid var(--wf-rule); }` +
   // ---- r4:record: drawer summary, empty graph --------------------------------
   `.wf-rec-summary.is-drawer { flex-direction: column; align-items: stretch; height: auto; gap: 14px; padding: 16px; border-bottom: none; }` +
   `.wf-rec-summary.is-drawer .wf-rec-cell, .wf-rec-summary.is-drawer .wf-rec-cell.is-now { flex: 0 0 auto; gap: 3px; }` +
@@ -4481,15 +4478,35 @@ function routeEdge(x1, y1, x2, y2, rects, skip) {
     // only the band leg can be dirty — and the band scan always outruns it.
     return detour(x1 + 16, Math.max(8, x2 - 16))
   }
-  // Band wrap: right gutter, clear band, descent in the target's left gutter.
+  // Band wrap (x runs backwards). r5:layout: leave through the source's OWN
+  // right gutter first — x1+16, 8px clear of both column edges — and fall
+  // back to the far-right gutter past every card only when that lane cannot
+  // clear every leg. The far-right sweep ran each return across the whole
+  // grid (frames 16/20's full-width return wires), and its first leg, drawn
+  // at the port's height, pierced any card right of a middle-column source.
+  // The return row is the first clear row under the SOURCE card — a row no
+  // card spans first (a true gutter), else one only the route's own span
+  // clears — so every wrap leaving one card shares ONE trunk (a fan's six
+  // returns no longer ladder down at six per-port midpoints).
+  const near = detour(x1 + 16, Math.max(8, x2 - 16), { trunk: true, strict: true })
+  if (near) return near
   const maxRight = entries.length ? Math.max(x1, x2, ...entries.map(([, r]) => r.x + r.w)) : Math.max(x1, x2)
-  return detour(maxRight + 24, Math.max(8, x2 - 16))
+  return detour(maxRight + 24, Math.max(8, x2 - 16), { trunk: true })
 
-  function detour(gx, lx) {
+  function detour(gx, lx, { trunk = false, strict = false } = {}) {
     const firstBlocked = ry => {
       const segs = [[x1, y1, gx, y1], [gx, y1, gx, ry], [gx, ry, lx, ry], [lx, ry, lx, y2], [lx, y2, x2, y2]]
       for (const [ax, ay, bx, by] of segs) { const b = segBlocked(ax, ay, bx, by); if (b) return b }
       return null
+    }
+    if (trunk) {
+      const all = Object.values(rects)
+      const src = all.find(r => Math.abs(r.x + r.w - x1) < 1 && y1 >= r.y && y1 <= r.y + r.h)
+      const floor = src ? src.y + src.h : y1
+      const rows = [...new Set(all.map(r => r.y + r.h + 12))].filter(y => y > floor && y < y2).sort((a, b) => a - b)
+      const gutter = y => !all.some(r => y > r.y && y < r.y + r.h)
+      const row = rows.find(y => gutter(y) && !firstBlocked(y)) ?? rows.find(y => !firstBlocked(y))
+      if (row != null) return `M ${x1} ${y1} H ${gx} V ${row} H ${lx} V ${y2} H ${x2}`
     }
     let ry = Math.max(8, (y1 + y2) / 2)
     let first = firstBlocked(ry)
@@ -4498,6 +4515,7 @@ function routeEdge(x1, y1, x2, y2, rects, skip) {
       ry = Math.abs(down - ry) <= Math.abs(ry - up) ? Math.max(8, down) : up
       first = firstBlocked(ry)
     }
+    if (first && strict) return null
     return `M ${x1} ${y1} H ${gx} V ${ry} H ${lx} V ${y2} H ${x2}`
   }
 }
@@ -4871,7 +4889,11 @@ export function GraphView({ detail }) {
   // ResizeObserver-measured rects the edges use (card width until first
   // measure). Edges/routeEdge consume the post-wrap rects, so cubics
   // re-route to the new geometry automatically, band-to-band included.
-  const availW = canvasW ? Math.max(1, canvasW - 48 * 2) : Infinity
+  // r5:layout (R4-3): a canvas narrowed by the drawer column keeps TWO card
+  // columns — below two cards + one gutter + 48px insets (744px) the side
+  // inset drops to 24px, still wider than the 16px lanes the wires turn in.
+  const padX = canvasW && canvasW < 2 * CARD_W + 48 * 3 ? 24 : 48
+  const availW = canvasW ? Math.max(1, canvasW - padX * 2) : Infinity
   const bands = bandRows(cols, availW, def => rects[def.id]?.w || CARD_W, 48)
   const column = (d, defs) =>
     jsxs('div', {
@@ -4976,7 +4998,7 @@ export function GraphView({ detail }) {
         ref: canvasRef,
         className: 'relative flex items-start flex-col',
         style: {
-          gap: 24, padding: '20px 48px 48px',
+          gap: 24, padding: `20px ${padX}px 48px`,
           transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.scale})`,
           transformOrigin: '0 0'
         },
@@ -5870,11 +5892,13 @@ function RecordSurface({ detail }) {
   const rootRef = useRef(null)
   const tier = useWidthTier(rootRef)
   const wide = tier === 'xwide' || tier === 'xxwide'
-  // r4:record (item 7, REVISIONS O-2 on frame 20): at the wide tier a picked
-  // node opens as a right drawer OVER the canvas — the graph keeps its packing
-  // (no re-flow on a click) and the panel lands inside the fold instead of
-  // under the last band, where round 3 parked it below the viewport.
-  const overlay = tier === 'wide' && !!pickedNode
+  // r5:layout (R4-3, frame 20): at the wide tier a picked node opens in the
+  // drawer COLUMN beside the canvas, never over it. Round 4's overlay kept the
+  // graph's packing and laid 460px of panel on its right edge — at 1440 that
+  // hid the fan's six arms, their wires and the archive card. The band-wrap
+  // route instead: the canvas narrows, GraphView re-packs its bands to the
+  // width it really has, and every branch stays readable beside the panel.
+  const column = wide || (tier === 'wide' && !!pickedNode)
   useEffect(() => { setView('Graph') }, [detail.id])
   // r4:record (RC-22 on frame 26): a run with no published graph says so as a
   // centred statement on the canvas axis — title tier over a primary-ink
@@ -5905,7 +5929,7 @@ function RecordSurface({ detail }) {
       ref: rootRef,
       className: 'wf-rec-body',
       'data-wf-width': tier,
-      'data-wf-drawer': wide ? 'column' : overlay ? 'overlay' : 'stack',
+      'data-wf-drawer': column ? 'column' : 'stack',
       children: [
         // r4:record: no in-record fleet rail. The host docks the fleet pane at
         // the window's left edge, so a second WorkflowsPane here painted the
@@ -5917,17 +5941,17 @@ function RecordSurface({ detail }) {
           // facts land inside the fold instead of under the last band (O-2's
           // 'selected-node panel inside the fold' at every tier). Exactly one
           // panel and exactly one summary exist at every tier.
-          wide || overlay ? null : jsx(Drawer, { detail: detail }),
+          column ? null : jsx(Drawer, { detail: detail }),
           canvas
         ] }, 'rec-canvas'),
         // At the three-region tier the right column is never empty: a selected
         // node reads its facts, and with nothing selected the run summary is
         // its content (item 7's accept: 'node facts or the run summary').
-        wide ? jsxs('div', { className: 'wf-rec-drawer', children: [
-          pickedNode ? jsx(Drawer, { detail: detail }) : jsx(RunSummary, { detail: detail, variant: 'drawer' }, 'drawer-summary')
-        ] }, 'rec-drawer')
-          : overlay ? jsxs('div', { className: 'wf-rec-drawer is-overlay', role: 'complementary', 'aria-label': 'Node detail', children: [
-            jsx(Drawer, { detail: detail })
+        column ? jsxs('div', {
+          className: 'wf-rec-drawer',
+          role: 'complementary', 'aria-label': pickedNode ? 'Node detail' : 'Run summary',
+          children: [
+            pickedNode ? jsx(Drawer, { detail: detail }) : jsx(RunSummary, { detail: detail, variant: 'drawer' }, 'drawer-summary')
           ] }, 'rec-drawer')
           : null
       ]

@@ -111,7 +111,8 @@ check('running row: no banned adjective, no CAPS idle cell', () => {
   }
 })
 check('running row: exactly one idle fact, item 18 wording', () => {
-  const cases = [[14, /^14s idle$/], [400, /^6m 40s idle$/], [2, /^just now$/], [null, /^idle —$/]]
+  // The row reads its own clock, so a second may pass between stamp and render.
+  const cases = [[14, /^1[45]s idle$/], [400, /^6m 4[01]s idle$/], [2, /^just now$/], [null, /^idle —$/]]
   for (const [ago, re] of cases) {
     const row = runningRow(ago)
     const spans = idleSpan(row)
@@ -150,7 +151,7 @@ check('wide tier + picked node: drawer column beside the canvas, one panel', () 
   assert.ok(body, 'record body present')
   assert.equal(body.props['data-wf-width'], 'wide', 'the harness measures the wide tier (900-1499)')
   assert.equal(body.props['data-wf-drawer'], 'column', 'a pick at the wide tier takes the drawer COLUMN (canvas re-packs beside it)')
-  const isDrawer = e => typeof e.type === 'function' && e.type.name === 'Drawer'
+  const isDrawer = e => typeof e.type === 'function' && e.type.name === 'NodePanel' // const Drawer = NodePanel
   assert.equal(find(surface, isDrawer).length, 1, 'exactly one node panel')
   const [canvas] = find(surface, e => e.props?.className === 'wf-rec-canvas')
   assert.equal(find(canvas, isDrawer).length, 0, 'the panel is not stacked inside the canvas column')
