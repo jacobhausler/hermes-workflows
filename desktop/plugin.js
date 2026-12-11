@@ -280,7 +280,12 @@ const fanCounts = rows => {
   return counts
 }
 
-const fanSummary = c => `${c.terminal}/${c.total} ended nodes${c.skipped ? ` ·${c.skipped} skipped` : ''}${c.stopped ? ` ·${c.stopped} stopped` : ''}${c.cancelled ? ` ·${c.cancelled} cancelled` : ''}${c.partial ? ` ·${c.partial} partial` : ''}${c.running ? ` ·${c.running}>` : ''}${c.failed ? `, ${c.failed} failed` : ''}`
+// r5:repair (defect B): the running bucket rides the WORD 'running', never a
+// bare 'N>' shorthand, and every bucket clause joins with the same ' · ' the
+// card-face sentence below already uses — the census and the card read as one
+// copy law. The fraction stays the exact ended (terminal) count; 'ended' is
+// not 'completed' because each terminal bucket keeps its own word.
+const fanSummary = c => `${c.terminal}/${c.total} ended nodes${c.skipped ? ` · ${c.skipped} skipped` : ''}${c.stopped ? ` · ${c.stopped} stopped` : ''}${c.cancelled ? ` · ${c.cancelled} cancelled` : ''}${c.partial ? ` · ${c.partial} partial` : ''}${c.running ? ` · ${c.running} running` : ''}${c.failed ? ` · ${c.failed} failed` : ''}`
 
 // Item 5 (RC-16): the fan's counts as a SENTENCE of words, for the one collapsed
 // fan card and the grid header: `20 done · 2 failed · 2 running`. fanSummary's
@@ -4157,11 +4162,21 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // evidence column takes the width — it is the sentence. Each row is its own
   // grid, so the stage and count tracks are FIXED (a word never breaks
   // mid-letter in the 420px drawer) and the evidence track takes the rest.
+  // r5:repair (defect A): the header's nowrap now rides only the mounted
+  // drawer (.wf-rec-drawer), where the evidence track fits the line — the
+  // accepted 1440 treatment is untouched, one line at the 209px track. At
+  // 640 the drawer is unmounted and the panel's ~130px track cannot hold
+  // the nowrap header (it overran the painted box and clipped after
+  // 'Evidence and consec'); there the third header cell now takes the
+  // body's word-boundary wrap law and rides its full words on a clean
+  // break. An inline-mounted drawer (≥1094) keeps the panel's full width,
+  // so its one-line header fits as it always did.
   `.wf-steer { display: grid; grid-template-columns: 84px 124px minmax(0,1fr); }` +
   `.wf-steer > * { padding: 14px 8px; border-bottom: 1px solid var(--wf-rule); font-size: var(--wf-body-text); color: var(--ui-text-primary); min-width: 0; overflow-wrap: break-word; }` +
   `.wf-steer > :nth-child(-n+2) { white-space: nowrap; }` +
   `.wf-steer > :first-child { font-weight: 600; }` +
-  `.wf-steer.is-head > * { padding-top: 8px; padding-bottom: 8px; font-weight: 600; white-space: nowrap; }` +
+  `.wf-steer.is-head > * { padding-top: 8px; padding-bottom: 8px; font-weight: 600; }` +
+  `.wf-rec-drawer .wf-steer.is-head > * { white-space: nowrap; }` +
   `.wf-steer-num { font-variant-numeric: var(--wf-numerals); }` +
   `.wf-steer-note { padding-top: 8px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); }` +
   // ---- item 15 (RC-25): the tab strip is a view switch, not a telemetry readout
