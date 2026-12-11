@@ -4712,14 +4712,26 @@ function admitEdgeFlow(runId, nodes, states, gate, dataEdges = [], events = []) 
   // (transition class, registered --dur-insert) keyed by the route plus the
   // upstream state — a redrawn graph replays only what actually moved, and
   // F5 spill falls back to static routes.
+  // r5:motion (RC-19): "what actually moved" is now literal — a route draws in
+  // only when its upstream state CHANGED under this bridge's observation.
+  // Opening a record used to draw every route in at once (frame 21: 11
+  // draw-ins over the cap preempted the fleet glyph and refused the held
+  // card's pull at mount). Bridge ids and consume keys carry the run, so two
+  // runs that share node names no longer share a slot or eat each other's
+  // draw; Edges still reads the route-local `edge:from>to` ids it always did.
   const rels = new Map()
   for (const n of nodes) for (const a of n.after || []) rels.set(`${a}>${n.id}`, [a, n.id])
   for (const e of dataEdges) rels.set(`${e.from}>${e.to}`, [e.from, e.to])
-  const cands = [...rels].map(([k, [from, to]]) => ({
-    id: `edge:${k}`, cls: 'transition', token: '--dur-insert',
-    oneShot: true, key: `draw:${k}:${states[from]?.status || 'pending'}`
-  }))
-  return motionBridge.pass(`edges:${runId}`, cands)
+  const local = new Map()
+  const cands = []
+  for (const [k, [from]] of rels) {
+    const up = states[from]?.status || 'pending'
+    const id = `edge:${runId}:${k}`
+    if (!motionBridge.observe(id, up)) continue
+    local.set(id, `edge:${k}`)
+    cands.push({ id, cls: 'transition', token: '--dur-insert', oneShot: true, key: `draw:${runId}:${k}:${up}` })
+  }
+  return new Set([...motionBridge.pass(`edges:${runId}`, cands)].map(id => local.get(id)))
 }
 
 /** Fan-out: the real card in front + the numeric items badge.
