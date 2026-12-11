@@ -10,7 +10,29 @@
 // magnitudes stay deterministic frame to frame while the wall times stay
 // plausible; LIST_PATCH pins demo-hold as the freshest held row, so the row's
 // answer door opens on the same gate in every frame.
+import { FOCUS } from './payloads.mjs'
+
 const T = Math.floor(Date.now() / 1000)
+
+// O-3: the pin is intentionally not the model that served the retry.
+const configuredModel = 'haus/qwen38-next'
+const longModel = 'openrouter/anthropic/claude-opus-5-5-20261201-preview-extended-context'
+const route = (model, provider, phase, attempt = 0) => ({ model, provider, phase, attempt })
+const briefRoute = route('anthropic/claude-fable-5-2', 'anthropic', 'settled')
+const retryRoute = route(longModel, 'openrouter', 'live', 1)
+
+// CG-10: the dashboard read model's bounded projection, not steer bodies.
+const steer = {
+  queued: 4, baked: 3, consumed: 1, receipts_total: 7,
+  receipts: [
+    { id: 'e26', stage: 'delivered', at: '2026-12-10T23:20:00+00:00', n: 1 },
+    { id: 'e24', stage: 'queued', at: '2026-12-10T23:19:00+00:00', n: 1 },
+    { id: 'e21', stage: 'consumed', at: '2026-12-10T23:18:00+00:00', n: 1, spawn: 1 },
+    { id: 'e18', stage: 'baked', at: '2026-12-10T23:16:00+00:00', n: 3, spawn: 1 },
+    { id: 'e14', stage: 'queued', at: '2026-12-10T23:15:00+00:00', n: 1 },
+    { id: 'e11', stage: 'queued', at: '2026-12-10T23:12:00+00:00', n: 1 }
+  ]
+}
 
 const fan24Results = []
 const fan24Items = []
@@ -95,7 +117,7 @@ export const LIST_EXTRA = {
     },
     {
       id: 'demo-steer', name: 'demo-steer', status: 'running', terminal: false,
-      runner_live: true, started: T - 1800, owner: { session_id: 'chat:demo-steer-owner' },
+      runner_live: true, started: T - 1800, owner: { session_id: FOCUS.sessionId },
       nodes_done: 1, nodes_skipped: 0, nodes_total: 2, updated: T + 3,
       description: 'Composer steer ledger — tune pass running',
       owner_profile: 'nynaeve',
@@ -189,13 +211,20 @@ export const DETAILS_EXTRA = {
     graph: { name: 'demo-fan24', description: 'Evidence fan-out — 24 lanes in flight',
       nodes: [
         { id: 'brief', type: 'agent', goal: 'Brief the board TELEMETRY-EMIT' },
-        { id: 'fan', type: 'agent', after: ['brief'], goal: 'Gather evidence per lane',
+        { id: 'fan', type: 'agent', after: ['brief'], goal: 'Gather evidence per lane', model: configuredModel,
           fanout: { items: fanLiveItems, goal: 'Gather evidence for lane {lane}' } },
         { id: 'close', type: 'agent', after: ['fan'], goal: 'Close the review TELEMETRY-EMIT' }
       ] },
     nodes: {
-      brief: node('brief', 'done'),
-      fan: { type: 'agent', status: 'running', after: ['brief'], fanout: true, output: null },
+      brief: { ...node('brief', 'done'), metrics: { route: briefRoute } },
+      fan: { type: 'agent', status: 'running', after: ['brief'], fanout: true, output: null,
+        item_metrics: {
+          0: { route: briefRoute },
+          12: { live: 1, route: route(configuredModel, 'haus', 'live') },
+          13: { live: 1, route: retryRoute },
+          14: { live: 1, route: route('openrouter/anthropic/claude-opus-5-5', 'openrouter', 'live') },
+          15: { live: 1 }
+        } },
       close: node('close', 'pending', ['fan'])
     },
     events: fanLiveEvents,
@@ -297,18 +326,18 @@ export const DETAILS_EXTRA = {
   },
   'demo-steer': {
     id: 'demo-steer', name: 'demo-steer', status: 'running', terminal: false, runner_live: true,
-    started: T - 1800, owner: { session_id: 'chat:demo-steer-owner' }, nodes_done: 1, nodes_skipped: 0,
+    started: T - 1800, owner: { session_id: FOCUS.sessionId }, nodes_done: 1, nodes_skipped: 0,
     nodes_total: 2, updated: T + 3, description: 'Composer steer ledger — tune pass running',
     owner_profile: 'nynaeve',
     graph: { name: 'demo-steer', description: 'Composer steer ledger — tune pass running',
       nodes: [
-        { id: 'plan', type: 'agent', goal: 'Plan the pass TELEMETRY-EMIT' },
-        { id: 'tune', type: 'agent', after: ['plan'], goal: 'Tune the deck TELEMETRY-EMIT' }
+        { id: 'plan', type: 'agent', goal: 'Plan the pass TELEMETRY-EMIT', model: configuredModel },
+        { id: 'tune', type: 'agent', after: ['plan'], goal: 'Tune the deck TELEMETRY-EMIT', model: configuredModel }
       ] },
     nodes: {
-      plan: node('plan', 'done'),
-      tune: { type: 'agent', status: 'running', after: ['plan'],
-        steer: { queued: 2, baked: 1, consumed: 0 } }
+      plan: { ...node('plan', 'done'), ms: 71000, metrics: { route: briefRoute } },
+      tune: { type: 'agent', status: 'running', after: ['plan'], started: T - 75, attempts: 2,
+        metrics: { live: 1, last_activity: T - 2, route: retryRoute }, steer }
     },
     events: [{ ts: '2026-12-05T20:00:00+00:00', event: 'run.started' },
       { ts: '2026-12-05T20:00:01+00:00', event: 'node.started', node: 'tune' }],

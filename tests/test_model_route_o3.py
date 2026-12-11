@@ -211,6 +211,7 @@ class DashboardView(unittest.TestCase):
             attempt_route=WFC.attempt_route,          # the REAL projection under test
             skey_node_prefixes=WFC.skey_node_prefixes,
             tail_events=WFC.tail_events,
+            steer_receipt_index=WFC.steer_receipt_index,
             run_is_terminal=WFC.run_is_terminal,
             node_metrics_group=WFC.node_metrics_group,
             node_facts=lambda r, nid, index=None, **_: (dict(facts[(nid, index)])

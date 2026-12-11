@@ -47,7 +47,7 @@ const code = [
   constGrab('idleS'), grab('activityOf'),
   grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
   constGrab('fanCounts'), constGrab('fanSummary'),
-  grab('useNodeLogTail'), grab('NodePanel')
+  grab('useNodeLogTail'), grab('modelOf'), grab('modelChip'), grab('NodePanel')
 ].join('\n')
 
 const EDGE_TONE = { done: 'D', running: 'R', held: 'H', failed: 'F', skipped: 'S', pending: 'P' }

@@ -137,7 +137,15 @@ export const BATTLE = [
   { frame: 'r5-record-held-light.png', state: 'fleet', run: 'demo-hold', open: true, ...D, theme: 'light', debug: true, instrument: 'companion',
     notes: 'light set: the held record (frame 21\u2019s scene) in the light context — the held pull\u2019s animation-name under no-preference, the instrument on the companion shot' },
   { frame: 'r5-record-held-reduce.png', state: 'fleet', run: 'demo-hold', open: true, ...D, theme: 'dark', debug: true, motion: 'reduce', instrument: 'companion',
-    notes: 'Same held product record as frame 21 with only prefers-reduced-motion changed. Checks that attention and glyph animations are absent without changing the fixture.' }
+    notes: 'Same held product record as frame 21 with only prefers-reduced-motion changed. Checks that attention and glyph animations are absent without changing the fixture.' },
+  ...[640, 792].map(w => ({ frame: `r5-o3-record-${w}.png`, state: 'record', run: 'demo-steer', w, h: 900,
+    theme: 'light', models: 'compact', notes: 'O-3: observed model beside readable node name and status at compact width' })),
+  ...[640, 1440].map(w => ({ frame: `r5-o3-panel-${w}.png`, state: 'panel', run: 'demo-steer', node: 'tune', w,
+    h: w < 1000 ? 900 : 1000, theme: 'light', models: 'detail', notes: 'O-3: expanded retry shows the full served model, provider, and a different configured pin' })),
+  { frame: 'r5-o3-fanstrip-1440.png', state: 'fanstrip', run: 'demo-fan24-live', node: 'fan', item: 13, ...D,
+    theme: 'light', models: 'fan', notes: 'O-3: Evidence 14 shows its own retry route; frame 10 still picks the cancelled arm' },
+  { frame: 'r5-o3-tray-640.png', state: 'tray-expanded', run: 'demo-steer', w: 640, h: 900,
+    theme: 'light', models: 'tray', notes: 'O-3: execution model in the 44px tray target' }
 ]
 
 if (!['frames', 'battle'].includes(SET)) throw new Error('--set must be frames or battle, got ' + SET)
@@ -308,6 +316,20 @@ const PROBE = `(() => {
     anims, declared, keyframes,
     styleSheetCount: sheets.length, sheets, pluginSheets, toasts,
     selection: { chips, accentBorders }, fleet })
+})()`
+
+const MODEL_PROBE = `(() => {
+  const models = [...document.querySelectorAll('[data-model]')].flatMap(e => {
+    const r = e.getBoundingClientRect()
+    if (!r.width || !r.height || r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return []
+    const tray = e.closest('.wf-tray-node')
+    return [{ kind: e.dataset.model, text: e.innerText, title: e.title, width: Math.round(r.width),
+      context: e.parentElement.innerText, tray: tray ? { text: tray.innerText, label: tray.getAttribute('aria-label'),
+        height: tray.getBoundingClientRect().height } : null }]
+  })
+  const arms = [...document.querySelectorAll('.wf-fan-grid [role="option"]')]
+  return JSON.stringify({ models, picked: arms.find(e => e.getAttribute('aria-selected') === 'true')?.innerText || null,
+    arms: arms.slice(12, 16).map(e => ({ text: e.innerText, model: e.querySelector('[data-model]')?.innerText || null })) })
 })()`
 
 // ---- head + plugin identity + browser ------------------------------------------
@@ -564,6 +586,7 @@ for (const f of TABLE) {
   // record-on-purpose frame opts in with open: true.
   if (f.open) qs.set('open', '1')
   if (f.node) qs.set('node', f.node)
+  if (f.item != null) qs.set('item', String(f.item))
   if (f.theme === 'light') qs.set('theme', 'light')
   if (f.hang) qs.set('hang', '1')
   // r4:motion (frames 21/22, O-1): the budget line is debug chrome (item 15),
@@ -585,7 +608,7 @@ for (const f of TABLE) {
   await send('Page.navigate', { url })
   let ready = null, probe = null, err = null, png = null, instrumentScrolled = null, shotSha = null
   // r5:motion: per-scene evidence (all null unless the row asks for it).
-  let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null
+  let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null, models = null
   const companions = []
   try {
     for (let i = 0; i < 60 && !ready; i++) {
@@ -633,6 +656,21 @@ for (const f of TABLE) {
       instrumentText = JSON.parse(await evalJson(INSTR))
     }
     probe = JSON.parse(await evalJson(PROBE))
+    if (f.models) {
+      models = JSON.parse(await evalJson(MODEL_PROBE))
+      const long = 'claude-opus-5-5-20261201-preview-extended-context'
+      const retry = models.models.filter(m => m.kind === 'served' && m.title.includes(long))
+      const full = retry.some(m => m.text.includes(`${long} · openrouter · attempt 2 · configured haus/qwen38-next`))
+      const proved = {
+        compact: retry.some(m => m.text === long && /\btune\b/.test(m.context) && /\brunning\b/i.test(m.context))
+          && models.models.some(m => m.text === 'claude-fable-5-2' && /\bplan\b/.test(m.context) && /finished/i.test(m.context)),
+        detail: full,
+        fan: full && models.picked?.includes('Evidence 14')
+          && models.arms.map(a => a.model).join('|') === `qwen38-next|${long}|claude-opus-5-5|`,
+        tray: retry.some(m => /\btune\b/.test(m.tray?.text || '') && m.tray?.label?.includes(long) && m.tray.height >= 44)
+      }[f.models]
+      if (!proved || probe.toasts.some(t => /fixture error/i.test(t))) throw new Error(`O-3 witness absent: ${f.models}`)
+    }
     glyphCensus = JSON.parse(await evalJson(GLYPHS))
     png = path.join(OUT, f.frame)
     if (f.pair) {
@@ -669,6 +707,7 @@ for (const f of TABLE) {
     frame_probe: probe && { toasts: probe.toasts, pluginSheetRules: probe.pluginSheets.map(s => s.rules) },
     instrument_scrolled: f.instrument === true ? instrumentScrolled : null,
     instrument_text: instrumentText,
+    ...(f.models ? { model_probe: models } : {}),
     ...(f.instrument === 'companion' ? { record_header: recordHeader } : {}),
     companions,
     motion_probe: probe && { reduced: probe.reduced, anims: probe.anims, declared: probe.declared, keyframes: probe.keyframes },
