@@ -2210,7 +2210,16 @@ export function Pill({ run, sid, open, onToggle }) {
   const st = String(run?.status || '').toLowerCase()
   const tone = NODE_TONE[st] || NODE_TONE.pending
   const name = displayTitle(run)
-  const short = name.length > 28 ? `${name.slice(0, 27)}…` : name
+  // A cut label ends on a whole word and never on the dash that introduced
+  // the dropped clause: a 27-char slice of 'workflow — held at…' painted a
+  // dangling 'workflow — …' (REVISIONS item 14, pill truncation).
+  let short = name
+  if (name.length > 28) {
+    let cut = name.slice(0, 27).replace(/\s+$/, '')
+    if (cut.includes(' ')) cut = cut.slice(0, cut.lastIndexOf(' '))
+    cut = cut.replace(/\s*[—–-]+\s*$/, '')
+    short = (cut || name.slice(0, 27)) + '…'
+  }
   const { word, bits } = pillFacts(run)
   return jsx('div', {
     role: 'group', className: 'wf-pill',
@@ -2220,7 +2229,7 @@ export function Pill({ run, sid, open, onToggle }) {
       ? `${name} (template ${run.name}) — node strip above the rail`
       : `${name} — node strip above the rail`,
     style: {
-      display: 'inline-flex', alignItems: 'stretch', maxWidth: 360, minHeight: 'var(--wf-touch)',
+      display: 'inline-flex', alignItems: 'stretch', maxWidth: 'min(360px, 100%)', minHeight: 'var(--wf-touch)',
       borderRadius: 'var(--wf-radius-control)',
       // RC11: an OPEN pill is a pressed surface, not an inset shadow ring;
       // the closed interior is the measured recess #020408.
@@ -2242,7 +2251,7 @@ export function Pill({ run, sid, open, onToggle }) {
         children: [
           jsx('span', { 'aria-hidden': true, style: { color: trayInk(st) }, children: statusGlyph(st) }, 'glyph'),
           jsx('span', { className: 'wf-pill-name', children: short }, 'name'),
-          jsx('span', { style: { color: trayInk(st) }, children: `· ${word}` }, 'word'),
+          jsx('span', { className: 'wf-pill-word', style: { color: trayInk(st) }, children: `· ${word}` }, 'word'),
           jsx('span', { className: 'wf-pill-facts', children: `· ${bits.join(' · ')}` }, 'facts')
         ]
       }, 'disclose'),
@@ -2728,7 +2737,7 @@ export function SessionStrip() {
     // is what makes 'narrow container → full container width, never over the
     // rail' true at every width, harness and host alike (fixture witness:
     // proof/capture/tray-geom.mjs `laws`).
-    className: 'wf-rc11-root flex min-w-0 flex-col gap-0.5 border-b border-(--ui-stroke-secondary) px-3 py-1',
+    className: 'wf-rc11-root w-full flex min-w-0 flex-col gap-0.5 border-b border-(--ui-stroke-secondary) py-1',
     // Esc collapse (item 4): scoped to the rail via onKeyDown — the ⌘K law
     // forbids global keydown listeners (test_fanout_expand). The pill label is
     // tabIndex:0 (F7), so a pill click/Tab moves focus into the strip and
@@ -3682,7 +3691,8 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-toast-btn:focus-visible, .wf-tray-open:focus-visible, .wf-tray-node:focus-visible, .wf-tray-name:focus-visible, .wf-pill-btn:focus-visible, .wf-pill-more:focus-visible, .wf-tray-fold:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: 2px; }\n` +
   `.wf-rc11-root:has([data-wf-toast]) .wf-fleet-list { padding-bottom: 150px; }\n` +
   `.wf-tray { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--wf-rule); border-radius: 8px;\n` +
-  `  background: var(--wf-canvas); font-size: var(--wf-body-text); line-height: 18px; color: var(--ui-text-primary); }\n` +
+  `  background: var(--wf-canvas); font-size: var(--wf-body-text); line-height: 18px; color: var(--ui-text-primary);\n` +
+  `  --wf-micro-label: var(--wf-body-text); }\n` +
   `.wf-tray-head { display: flex; align-items: center; gap: 8px; min-height: var(--wf-touch); padding: 0 14px; cursor: pointer;\n` +
   `  border-radius: 8px; font-variant-numeric: tabular-nums; }\n` +
   `.wf-tray-head:hover { background: var(--wf-tertiary-fill); }\n` +
@@ -3692,11 +3702,11 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-tray-row { display: flex; flex-direction: column; gap: 4px; margin: 0 14px; padding: 4px 0; border-top: 1px solid var(--wf-row-rule); cursor: pointer; min-width: 0; }\n` +
   `.wf-tray-line { display: flex; align-items: center; gap: 8px; min-height: var(--wf-touch); min-width: 0; }\n` +
   `.wf-tray-name { font: inherit; font-weight: 600; color: var(--ui-text-primary); background: none; border: none; padding: 0; cursor: pointer;\n` +
-  `  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; text-align: left; }\n` +
+  `  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 5ch; flex: 0 10 auto; text-align: left; }\n` +
   `.wf-tray-glyph, .wf-tray-status, .wf-tray-meta { white-space: nowrap; flex: 0 0 auto; }\n` +
   `.wf-tray-glyph { margin-right: -4px; }\n` +
-  `.wf-tray-facts { color: var(--ui-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; font-variant-numeric: tabular-nums; }\n` +
-  `.wf-tray-meta { color: var(--ui-text-tertiary); }\n` +
+  `.wf-tray-facts { color: var(--ui-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 3 auto; font-variant-numeric: tabular-nums; }\n` +
+  `.wf-tray-meta { color: var(--ui-text-tertiary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 2 auto; }\n` +
   `.wf-tray-open { margin-left: auto; height: var(--wf-touch); padding: 0 16px; border-radius: var(--wf-radius-control); border: 1px solid var(--wf-hairline);\n` +
   `  background: var(--wf-recessed); color: var(--wf-accent); font: inherit; font-weight: 500; cursor: pointer; flex: 0 0 auto; }\n` +
   `.wf-tray-open:hover, .wf-tray-node:hover { background: var(--wf-tertiary-fill); }\n` +
@@ -3711,11 +3721,14 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-tray-foldrows { max-height: 360px; overflow-y: auto; }\n` +
   `.wf-tray-fold { align-self: flex-start; min-height: var(--wf-touch); margin: 0 14px; padding: 0; background: none; border: none;\n` +
   `  font: inherit; color: var(--ui-text-secondary); cursor: pointer; text-align: left; }\n` +
-  `.wf-pill-btn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0 12px; background: none; border: none;\n` +
+  `.wf-pill-btn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: var(--wf-touch); padding: 0 12px; background: none; border: none;\n` +
   `  font: inherit; font-size: var(--wf-body-text); line-height: 18px; color: var(--ui-text-primary); cursor: pointer; white-space: nowrap;\n` +
   `  font-variant-numeric: tabular-nums; }\n` +
-  `.wf-pill-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }\n` +
-  `.wf-pill-facts { color: var(--ui-text-secondary); }\n` +
+  // REVISIONS item 14: the line yields space right-to-left in importance
+  // order — the name gives up first (weight 10), facts and the demoted
+  // template ride 3/2, the status word, glyph and Open never yield.
+  `.wf-pill-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 10 auto; }\n` +
+  `.wf-pill-facts { color: var(--ui-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
   `.wf-pill-more { min-height: var(--wf-touch); padding: 0 8px; background: none; border: none; font: inherit; font-size: var(--wf-body-text);\n` +
   `  color: var(--ui-text-secondary); cursor: pointer; }\n` +
   // RC11 round 1 (RC-01 + REVISIONS items 1/13): the row's right side is
