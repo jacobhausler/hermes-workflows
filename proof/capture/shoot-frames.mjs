@@ -16,8 +16,10 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
+import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { TRAY_GEOM } from './tray-geom.mjs'
 
 const ROOT = process.cwd()
 const OUT = (() => {
@@ -84,8 +86,8 @@ export const FRAMES = [
     notes: 'cold mount: census pending — landing header Loading workflows… + census-unavailable line + ONE set of five empty plates; the docked rail keeps only its counting… line' },
   { frame: '16-sparse-canvas-fixed-12-at-2560.png', state: 'fleet', run: 'demo-sparse12', open: true, w: 2560, h: 1200, theme: 'dark',
     notes: '12-node graph at 2560 viewport (demo-sparse12), whole graph inside the band' },
-  { frame: '17-tray-expanded.png', state: 'tray-expanded', run: 'demo-hold', ...D, theme: 'dark',
-    notes: 'composer tray expanded through its header (CG-9), then the held row opened by its name disclosure: one bordered panel, honest caption, one-line rows, text-only node chain' },
+  { frame: '17-tray-expanded.png', state: 'tray-expanded', run: 'demo-hold', ...D, theme: 'dark', reflowTo: [640, 900],
+    notes: 'composer tray expanded through its header (CG-9), then the held row opened by its name disclosure: one bordered panel, honest caption, one-line rows, text-only node chain. reflowTo: SL-01 — after the shot the SAME page is resized to 640x900 and the tray witness re-measured (companion shot, separate hash): the dock must follow the content column, not window math' },
   { frame: '18-inchat-expanded.png', state: 'inchat-expanded', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'r4: three ::workflow cards in a chat beside the docked pane — the held run expanded in place (flat card, amber Held — awaiting @owner, filled Collapse + outlined Open full view, sunken dependency chips with plain arrows) above two collapsed baselines (running, finished) carrying the same head and meta line' },
   { frame: '19-lifecycle-gallery.png', state: 'fleet', run: 'demo-sparse12', open: true, ...D, theme: 'dark',
@@ -144,8 +146,8 @@ export const BATTLE = [
     h: w < 1000 ? 900 : 1000, theme: 'light', models: 'detail', notes: 'O-3: expanded retry shows the full served model, provider, and a different configured pin' })),
   { frame: 'r5-o3-fanstrip-1440.png', state: 'fanstrip', run: 'demo-fan24-live', node: 'fan', item: 13, ...D,
     theme: 'light', models: 'fan', notes: 'O-3: Evidence 14 shows its own retry route; frame 10 still picks the cancelled arm' },
-  { frame: 'r5-o3-tray-640.png', state: 'tray-expanded', run: 'demo-steer', w: 640, h: 900,
-    theme: 'light', models: 'tray', notes: 'O-3: execution model in the 44px tray target' }
+  { frame: 'r5-o3-tray-640.png', state: 'tray-expanded', run: 'demo-steer', w: 640, h: 900, reflowTo: [1440, 1000],
+    theme: 'light', models: 'tray', notes: 'O-3: execution model in the 44px tray target. reflowTo: SL-01 — the same page resized to 1440 re-measures the dock witness (reflow with the column, both directions)' }
 ]
 
 if (!['frames', 'battle'].includes(SET)) throw new Error('--set must be frames or battle, got ' + SET)
@@ -171,8 +173,14 @@ const port = srv.address().port
 // Chrome binds port 0 and announces the one it got on stderr, so concurrent
 // lanes can never share a browser. CDP_PORT still pins one when asked.
 const CDP_PORT = process.env.CDP_PORT || '0'
+// r5:tray (SL-01 lane): the browser runs on an EPHEMERAL isolated profile —
+// the proof must never read or write a user's real Chrome state, and a lane
+// that shares a profile inherits its cache/flags (measured: layout-neutral,
+// state-not). The dir is named in the manifest so the lap is re-runnable.
+const PROFILE = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-shoot-'))
 const chrome = spawn(CH, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-  '--force-device-scale-factor=1', `--remote-debugging-port=${CDP_PORT}`, '--window-size=1440,1000', 'about:blank'])
+  '--force-device-scale-factor=1', `--user-data-dir=${PROFILE}`,
+  `--remote-debugging-port=${CDP_PORT}`, '--window-size=1440,1000', 'about:blank'])
 const browserWs = await new Promise((resolve, reject) => {
   let buf = ''
   const t = setTimeout(() => reject(new Error('chrome never announced its DevTools endpoint')), 15000)
@@ -559,6 +567,7 @@ const manifestBody = () => ({
   plugin_sha256: pluginSha,
   browser: { product: ver.product, userAgent: ver.userAgent },
   cdp: { port: Number(cdpPort), ephemeral: CDP_PORT === '0' },
+  chrome_profile: PROFILE,
   tokens_live: tokensLive,
   token_probe: tokenProbe,
   frames: rows
@@ -609,6 +618,8 @@ for (const f of TABLE) {
   await send('Emulation.setScrollbarsHidden', { hidden: !f.scrollbars })
   await send('Page.navigate', { url })
   let ready = null, probe = null, err = null, png = null, instrumentScrolled = null, shotSha = null
+  // r5:tray (SL-01): the dock witness and the same-page resize leg.
+  let trayGeom = null, reflow = null
   // r5:motion: per-scene evidence (all null unless the row asks for it).
   let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null, models = null
   const companions = []
@@ -658,6 +669,7 @@ for (const f of TABLE) {
       instrumentText = JSON.parse(await evalJson(INSTR))
     }
     probe = JSON.parse(await evalJson(PROBE))
+    trayGeom = JSON.parse(await evalJson(TRAY_GEOM))
     if (f.models) {
       models = JSON.parse(await evalJson(MODEL_PROBE))
       const long = 'meridian-reasoner-5-5-20261201-preview-extended-context'
@@ -693,6 +705,22 @@ for (const f of TABLE) {
       const c = await shotTo(path.join(OUT, companionName(f.frame, 'instrument')))
       companions.push({ role: 'instrument', shot: c.file, shot_sha256: c.sha256, instrument_scrolled: instrumentScrolled })
     }
+    // r5:tray (SL-01): the resize leg runs LAST — every original-viewport
+    // shot (main, instrument companion) has landed. The same live page is
+    // resized, the witness re-measured, and the reflowed page photographed
+    // as a separately hashed companion (never a crop, never a reload).
+    if (f.reflowTo) {
+      const geomBefore = JSON.parse(await evalJson(TRAY_GEOM))
+      await send('Emulation.setDeviceMetricsOverride', { width: f.reflowTo[0], height: f.reflowTo[1], deviceScaleFactor: 1, mobile: false })
+      await sleep(350)
+      const geomAfter = JSON.parse(await evalJson(TRAY_GEOM))
+      const c = await shotTo(path.join(OUT, companionName(f.frame, 'reflow-' + f.reflowTo[0])))
+      reflow = {
+        viewport_from: { w: f.w, h: f.h }, viewport_to: { w: f.reflowTo[0], h: f.reflowTo[1] },
+        geom_before: geomBefore, geom_after: geomAfter,
+        companion: { role: 'reflow', shot: c.file, shot_sha256: c.sha256 }
+      }
+    }
   } catch (e) { err = String(e.message || e) }
   rows.push({
     frame: f.frame,
@@ -707,6 +735,8 @@ for (const f of TABLE) {
     browser_product: ver.product,
     notes: err ? `FAILED: ${err}` : f.notes,
     frame_probe: probe && { toasts: probe.toasts, pluginSheetRules: probe.pluginSheets.map(s => s.rules) },
+    tray_geom: trayGeom,
+    ...(reflow ? { tray_reflow: reflow } : {}),
     instrument_scrolled: f.instrument === true ? instrumentScrolled : null,
     instrument_text: instrumentText,
     ...(f.models ? { model_probe: models } : {}),
