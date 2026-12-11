@@ -56,7 +56,7 @@ const detail = { id: 'old', status: 'interrupted', nodes: { a: { status: 'pendin
 ] }
 const walk = node => Array.isArray(node) ? node.flatMap(walk) : node && typeof node === 'object' ? [node, ...Object.values(node.props || {}).flatMap(walk)] : []
 const { ItemDetail } = new Function('jsx', 'box', 'label', 'Dot', 'Badge', 'Vitals', 'fmtDur', 'fmtOutput', 'EDGE_TONE', 'activityOf',
-  `${grab('ItemDetail')}; return { ItemDetail }`)(jsx, box, x => x, 'Dot', 'Badge', 'Vitals', () => '1s', x => x, { failed: 'red' },
+  `${grab('modelOf')}\n${grab('modelChip')}\n${grab('ItemDetail')}; return { ItemDetail }`)(jsx, box, x => x, 'Dot', 'Badge', 'Vitals', () => '1s', x => x, { failed: 'red' },
   // 2.1: the pulse-gate dep rides as an inert stub; live/absence laws unchanged.
   m => ({ idle: null, ts: undefined, m }))
 const vitals = row => walk(ItemDetail({ row })).filter(x => x.type === 'Vitals')

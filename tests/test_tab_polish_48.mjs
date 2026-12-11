@@ -675,7 +675,8 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   // through fanOpenFor, run-keyed) — the harness feeds the already-resolved
   // openDef for the same run the pill strip belongs to.
   const openPillFn = new Function('jsx', 'jsxs', 'nodeState', 'states', 'gate', 'detail', 'fanOpen', 'openDef', 'Dot', 'MINI', 'NODE_TONE', 'FanStack',
-    `${grabFn('nodeState')}\n${constArrow('const pill = def =>')}\nreturn pill`)(
+    // RC11 O-3: the pill's model word rides the two module helpers.
+    `${grabFn('nodeState')}\n${grabFn('modelOf')}\n${grabFn('modelChip')}\n${constArrow('const pill = def =>')}\nreturn pill`)(
     jsx, jsxs, (def, st, g) => (st[def.id] || {}).status || 'pending', { gen: { status: 'running' } }, null, { id: 'r' },
     { runId: 'r', nodeId: 'gen' }, { id: 'gen', fanout: {} }, () => jsx('i', {}), { pillH: 22 }, C, props => props.children)
   const openLabel = openPillFn({ id: 'gen', type: 'agent', fanout: { items: [1] } })

@@ -9037,8 +9037,8 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         rec.update(row)
     facts = {k: (rec[k] if k in rec and rec[k] is not None else "unknown")
              for k in FACT_KEYS}
-    if byid_pub is not None and not superseded and not _record_current(
-            r, byid_pub, name, rec, fp_memo, legacy_memo):
+    current = byid_pub is None or superseded or _record_current(r, byid_pub, name, rec, fp_memo, legacy_memo)
+    if not current:
         # The published revision does not honor this commit: its outcome is
         # history, never layout (node_rec's law, applied to the facts join).
         # `output` rides the established `unknown` and the renderer paints
@@ -9064,6 +9064,18 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
     # fabricated). A committed all-null block rides as-is: the em-dash path.
     if isinstance(rec.get("metrics"), dict) and rec["metrics"]:
         facts["metrics"] = rec["metrics"]
+    # The observed stamp is valid only for a current, non-rescued commit.
+    if current and not superseded:
+        for k in ("served_model", "served_billing_provider"):
+            if isinstance(rec.get(k), str) and rec[k].strip():
+                facts[k] = rec[k]
+        if facts.get("served_model") and rec.get("spawn_cmd"):
+            # The launch title's #a suffix can restart at zero on a fresh
+            # key; `attempts` is a lifetime count, not this title's suffix.
+            title = _launched_title({"spawn_cmd": rec["spawn_cmd"]})
+            key, sep, suffix = title.rpartition("#a")
+            if sep and suffix.isdecimal() and key == str(rec.get("skey")).split("#a", 1)[0]:
+                facts["served_title"] = title
     pf = precondition_facts(rec)
     if pf:
         facts["fact"] = pf
@@ -10134,6 +10146,14 @@ def child_metrics(run_id, home=None, skey=None):
         # the binding respects; a title whose suffix is not a pure decimal
         # (a node id carrying "#a") stays unstamped, never guessed.
         _entry = {"last_activity": last or started, "last_desc": desc or None}
+        # RC11 O-3: the route THIS attempt's own row recorded (attempt_route
+        # reads it for the live title). Per-row, never the per-skey `model`
+        # below, which falls back across attempts; in-memory only — the fold
+        # never serializes the sessions map.
+        if model:
+            _entry["model"] = model
+            if billing_provider:
+                _entry["billing_provider"] = billing_provider
         if isinstance(_sid, str) and _sid:
             _entry["id"] = _sid
             _tail = title.rsplit("#a", 1)
@@ -10268,6 +10288,57 @@ def current_attempt(cm, spawns):
     # title, never to live-dict insertion order. Pinned by tests/test_tiebreak_law_1n7gx.py S10.
     last, _, desc = max(recent) if recent else (None, None, None)
     return {"live": len(live), "last_activity": last, "last_desc": desc}
+
+ROUTE_SETTLED = ("done", "failed", "partial")
+
+def attempt_route(cm, spawns, facts=None):
+    """Project one execution's route, never an alias or another attempt's row.
+
+    Live binds the verified spawn title. Settle's historical stamp folds a
+    whole skey (wf.py commit), so it proves identity alone only for a single
+    attempt. On retries, bind the settling attempt's exact session title.
+    """
+    def route(model, provider, attempt, phase):
+        if not isinstance(model, str) or not model.strip() or model.strip().lower() == "unknown":
+            return {}
+        return {"route": {"model": model, "provider": provider or None,
+                          "attempt": attempt, "phase": phase}}
+
+    def session(title):
+        return cm.get(title.split("#a", 1)[0], {}).get("sessions", {}).get(title, {})
+
+    if spawns:
+        # Pick identity BEFORE looking at its row: telemetry can lag a retry.
+        # Equal attempt numbers on different titles cannot establish recency.
+        ids = {}
+        for s in spawns:
+            title = s.get("skey")
+            if not title:
+                continue
+            attempt = s.get("attempt")
+            ids[title] = attempt if type(attempt) is int and attempt >= 0 else -1
+        if not ids:
+            return {}
+        newest = max(ids.values())
+        titles = [title for title, attempt in ids.items() if attempt == newest]
+        if len(titles) != 1 or (len(ids) > 1 and -1 in ids.values()):
+            return {}
+        row = session(titles[0])
+        return route(row.get("model"), row.get("billing_provider"),
+                     newest if newest >= 0 else None, "live")
+
+    f = facts or {}
+    n = f.get("attempts")
+    if f.get("status") not in ROUTE_SETTLED or type(n) is not int or n < 1 or not f.get("served_model"):
+        return {}
+    title = f.get("served_title")
+    skey = f.get("skey")
+    if not title and isinstance(skey, str) and skey != "unknown":
+        title = skey if "#a" in skey else f"{skey}#a0" if n == 1 else None
+    row = session(title) if title else {}
+    if row or n > 1:
+        return route(row.get("model"), row.get("billing_provider"), n - 1, "settled")
+    return route(f.get("served_model"), f.get("served_billing_provider"), 0, "settled")
 
 # R8 (graphify @ 2d97807): the complete fold call set is __init__.py act_status
 # (node lines + run total; act_status itself reached only from act_wait and

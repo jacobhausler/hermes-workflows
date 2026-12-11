@@ -385,8 +385,13 @@ def _view(r, full=False, lock_state=None):
             except (OSError, RuntimeError, ValueError):
                 return
 
+        route_sources = {"served_model", "served_billing_provider", "served_title"}
         for nid, v in st["nodes"].items():
             nodes[nid] = dict(v)
+            irec = {}
+            definition = byid_pub.get(nid, {})
+            fan = bool(definition.get("fanout"))
+            agent = definition.get("type", v.get("type")) == "agent"
             # O2: ONE node truth — every node WITH a record gets the closed fact set
             # verbatim (was: done|failed only, which dropped `partial` output even
             # though the read model treats partial as output, wfcommon.run_state).
@@ -394,7 +399,8 @@ def _view(r, full=False, lock_state=None):
                                       fp_memo=fp_memo, legacy_memo=legacy_memo)
             if facts is not None:
                 facts = {k: x for k, x in facts.items() if k != "status"}
-                nodes[nid].update(facts)
+                nodes[nid].update({k: x for k, x in facts.items() if k not in route_sources})
+            if facts is not None or fan:
                 # 2.0 (bd_2026-11-13-jtf): a fan-out node's per-ITEM records
                 # (nodes/<nid>.<index>.json, the runner's own committed child
                 # files) ride the SAME closed fact set, keyed by index — the
@@ -407,13 +413,17 @@ def _view(r, full=False, lock_state=None):
                         stem = p.name[:-5]
                         idx = stem[len(nid) + 1:] if stem.startswith(nid + ".") else ""
                         if idx.isdecimal():
-                            ifr = common.node_facts(r, nid, index=int(idx))
+                            ifr = common.node_facts(r, nid, index=int(idx), graph=st["graph"],
+                                                    byid=byid_pub, fp_memo=fp_memo, legacy_memo=legacy_memo)
                             if isinstance(ifr, dict):
                                 irec[int(idx)] = ifr
                 except OSError:
                     pass
                 if irec:
-                    nodes[nid]["item_records"] = irec
+                    nodes[nid]["item_records"] = {
+                        i: {k: x for k, x in row.items() if k not in route_sources}
+                        for i, row in irec.items()
+                    }
             # metrics: node-level = the node's own child, or the fold of its items' children.
 
             # metrics: node-level = the fold of its prefix-attributed child
@@ -424,6 +434,9 @@ def _view(r, full=False, lock_state=None):
             active = v.get("active_spawns", [])
             grp = common.node_metrics_group(cm, st["run_id"], nid, active)
             prefixes, mine = grp["prefixes"], grp["mine"]
+            route = common.attempt_route(
+                mine, active, dict(facts or {}, status=v.get("status"))) if agent and not fan else {}
+            items = {}
             if mine or active:
                 groups = {}
                 def item_index(key):
@@ -439,13 +452,16 @@ def _view(r, full=False, lock_state=None):
                 nodes[nid]["metrics"] = grp["folded"] or {}
                 nodes[nid]["metrics"].update(grp["heartbeat"])
                 nodes[nid]["metrics"]["scope"] = "cumulative"
-                items = {}
+                # Item routes use only their own session rows and records.
                 for i, ms in groups.items():
                     if i is not None:
                         items[i] = common.fold_child_metrics(ms.values()) or {}
-                        items[i].update(common.current_attempt(ms, [s for s in active
+                        _spawns_i = [s for s in active
                             if s["skey"].split("#a", 1)[0].startswith(
-                                tuple(f"{p}{i}:" for p in prefixes))]))
+                                tuple(f"{p}{i}:" for p in prefixes))]
+                        items[i].update(common.current_attempt(ms, _spawns_i))
+                        if agent and fan:
+                            items[i].update(common.attempt_route(ms, _spawns_i, irec.get(i)))
                 if items:
                     common.resolve_item_chat(
                         r, nid, facts.get("output") if isinstance(facts, dict) else None,
@@ -454,9 +470,17 @@ def _view(r, full=False, lock_state=None):
                 if items:
                     for i, metric in items.items():
                         apply_thinking(nid, i, metric)
-                    nodes[nid]["item_metrics"] = items
-                elif not byid_pub.get(nid, {}).get("fanout"):
+                elif not fan:
                     apply_thinking(nid, None, nodes[nid]["metrics"])
+            if route:
+                nodes[nid].setdefault("metrics", {}).update(route)
+            if agent and fan:
+                for i in irec.keys() - items.keys():
+                    item_route = common.attempt_route({}, [], irec[i])
+                    if item_route:
+                        items[i] = item_route
+            if items:
+                nodes[nid]["item_metrics"] = items
         active = [s for v in st["nodes"].values() for s in v.get("active_spawns", [])]
         # #114: every level (node line, fanout item, rollup) folds through
         # wfcommon.fold_child_metrics — the ONE numeric/unknown policy; no

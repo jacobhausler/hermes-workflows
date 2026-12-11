@@ -178,7 +178,7 @@ const resolver = [
   // child clocks stay unlabeled-by-run: ItemDetail renders fmtDur(row.ms) only.
   const itemGrab = grab('ItemDetail')
   const { ItemDetail } = new Function('jsx', 'box', 'label', 'Dot', 'Badge', 'Vitals', 'fmtDur', 'fmtOutput', 'EDGE_TONE',
-    `${itemGrab}; return { ItemDetail }`)(jsx, (cls, ...k) => jsx('div', { children: k }), x => x, 'Dot', 'Badge', 'Vitals',
+    `${grab('modelOf')}\n${grab('modelChip')}\n${itemGrab}; return { ItemDetail }`)(jsx, (cls, ...k) => jsx('div', { children: k }), x => x, 'Dot', 'Badge', 'Vitals',
     ms => `${ms}ms`, x => String(x), EDGE_TONE)
   const it = texts(ItemDetail({ row: { index: 0, status: 'done', label: 'a', ms: 5000, goal: 'g' } }))
   assert.ok(it.includes('5000ms'), 'the child duration renders without the run label')

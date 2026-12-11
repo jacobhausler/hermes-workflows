@@ -239,7 +239,7 @@ const { MiniGraph } = new Function(
   `${[grab('fanItems'), grab('itemLabel'), grab('renderGoal'), constGrab('fanCounts'),
     grab('fanRowPartition'), grab('fanProjection'), grab('fanOpenFor'), grab('nodeState'),
     grab('depthMap'), grab('columnGroups'), grab('bandRows'),
-    constGrab('ATTEMPT_TICK'), grab('attemptTicks'), grab('FanStack'), grab('MiniGraph'),
+    constGrab('ATTEMPT_TICK'), grab('attemptTicks'), grab('FanStack'), grab('MiniGraph'), grab('modelOf'), grab('modelChip'),
     grab('admitEdgeFlow'), grab('activityOf'), constGrab('idleS'), MB_SHIM].join('\n')}
    return { MiniGraph }`
 )(jsx, jsxs, () => ({ current: null }), () => null, { set: () => {} }, 'Dot', NODE_TONE,
@@ -390,7 +390,7 @@ const { FanStack, attemptTicks } = new Function(
     'useValue', 'useRef', 'useState', 'useCardRects', 'Edges', 'EmptyState', 'NodeCard',
     'fanItems', 'fanCounts', 'fanRowPartition', 'depthMap', '$selNode', '$fanItem', '$fanExpanded',
     'useCanvasWidth', 'columnGroups', 'bandRows', 'CARD_W', 'NODE_TONE', 'edgeFlowPolicy', 'gateAnswerFor',
-    `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection'].map(grab).join('\n')}
+    `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection', 'modelOf', 'modelChip'].map(grab).join('\n')}
     const useEffect = () => {}, navRestore = () => null
     ${grab('useGraphCamera')}
      ${grab('fanPageProjection')}

@@ -200,7 +200,7 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   const panel = new Function(
     'useValue', 'useState', 'useTick', 'useQuery', 'api', 'ID_OK', 'Q', '$selNode', '$fanItem',
     'ItemChips', 'box', 'label', 'statusLabel', 'fmtOutput', 'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', 'jsx', 'jsxs',
-    code + '\n' + grab('NodePanel') + '; return NodePanel'
+    code + '\n' + grab('modelOf') + '\n' + grab('modelChip') + '\n' + grab('NodePanel') + '; return NodePanel'
   )(
     a => (a && a.sel ? { runId: 'r1', nodeId: 'a' } : null),
     () => [null, () => {}],
