@@ -95,7 +95,9 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
 // -- Timeline rail: node row present with NO metrics row ----------------------
 {
   const { Timeline } = new Function('useValue', 'useTick', 'parseTime', 'jsx', 'jsxs', 'box', 'timelineTone', 'fmtDur', 'cn',
-    '$selNode', '$fanItem', 'Vitals', `${grab('Timeline')}; return { Timeline }`)(
+    '$selNode', '$fanItem', 'Vitals',
+    `const useState = v => [v, () => {}], useRef = () => ({}), useId = () => 'test', useEffect = () => {}, TimelineAxis = () => null;
+    ${grab('formatTimelineOffset')}\n${grab('Timeline')}; return { Timeline }`)(
     () => null, () => {}, x => Date.parse(x), jsx, jsxs, (t, ...k) => jsx('div', { children: k }),
     () => 'TONE', () => '1s', (...xs) => xs.join(' '), {}, { set() {} }, 'Vitals')
   const render = nodes => Timeline({

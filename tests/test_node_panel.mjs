@@ -568,11 +568,11 @@ const labelsIn = tree => texts(tree)
   const sets = []
   const atom = name => ({ get: () => null, set: v => sets.push([name, v]) })
   const $selNode = atom('$selNode'), $fanItem = atom('$fanItem'), $fanExpanded = atom('$fanExpanded')
-  const tcode = [constGrab('timelineTone'), grab('parseTime'), grab('fmtDur'), grab('Timeline')].join('\n')
+  const tcode = [constGrab('timelineTone'), grab('parseTime'), grab('fmtDur'), grab('formatTimelineOffset'), grab('Timeline')].join('\n')
   const Timeline = new Function(
     'useValue', 'useTick', '$selNode', '$fanItem', '$fanExpanded', 'NODE_TONE',
     'box', 'label', 'Vitals', 'cn', 'Fragment', 'jsx', 'jsxs',
-    tcode + '; return Timeline'
+    'const useState = v => [v, () => {}], useRef = () => ({}), useId = () => "test", useEffect = () => {}, TimelineAxis = () => null; ' + tcode + '; return Timeline'
   )(
     a => (a === $selNode ? null : null),
     () => {},

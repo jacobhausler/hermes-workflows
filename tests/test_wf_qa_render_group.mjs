@@ -292,8 +292,8 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   assert.ok(!first.some(x => /^\d+s$/.test(x)), `WF-06: no unlabeled clock remains: ${first}`)
   assert.match(src, /children: `run \$\{runClock\(detail\)\.label \|\| '—'\}`/, 'WF-06: the record header clock is labeled run (item 6 moved the row; the word stayed)')
   assert.match(src, /`node \$\{dur\}`/, 'WF-06: the node-card clock is labeled node')
-  assert.match(src, /title: 'child wall \(node\.started → node\.finished\)'/, 'WF-06: the timeline row names the child-wall source')
-  assert.match(src, /title: 'run wall span \(first → last event\)'/, 'WF-06: the timeline axis total names the run-wall source')
+  // The Timeline leg of WF-06 is exercised through its rendered clocks in
+  // test_rc11_item16_axis_tooltip.mjs: settled/live run range versus row evidence.
 }
 
 // ============================ WF-07 census reads data.total =====================

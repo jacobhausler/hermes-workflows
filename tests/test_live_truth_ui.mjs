@@ -48,7 +48,8 @@ const jsx = (type, props) => ({ type, props })
 const jsxs = jsx
 const box = (_, ...children) => ({ type: 'box', props: { children } })
 const { Timeline } = new Function('useValue', 'useTick', 'parseTime', 'jsx', 'jsxs', 'box', 'timelineTone', 'fmtDur', 'cn', '$selNode', '$fanItem',
-  `${grab('Timeline')}; return { Timeline }`)(() => null, () => {}, x => Date.parse(x), jsx, jsxs, box,
+  `const useState = v => [v, () => {}], useRef = () => ({}), useId = () => 'test', useEffect = () => {}, TimelineAxis = () => null;
+  ${grab('formatTimelineOffset')}\n${grab('Timeline')}; return { Timeline }`)(() => null, () => {}, x => Date.parse(x), jsx, jsxs, box,
   sp => sp.status === 'running' ? 'LIVE' : 'NOT-LIVE', () => '1s', (...xs) => xs.join(' '), {}, { set() {} })
 const detail = { id: 'old', status: 'interrupted', nodes: { a: { status: 'pending' } }, events: [
   { event: 'run.started', ts: '2026-01-01T00:00:00Z' },

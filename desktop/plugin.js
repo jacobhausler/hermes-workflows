@@ -5298,30 +5298,108 @@ export function GraphView({ detail }) {
   })
 }
 
-// Wave timeline: one bar per node from node.started -> node.finished/failed on a
-// shared run-relative axis. Held gates render as an amber span from gate.held to
-// gate.released. Where the time went, at a glance.
-// item 16 (A4 residual, 2026-12-11): the axis carries >=3 readable, correctly
-// placed time ticks (position IS the claim — ticks ride the same (t − t0)/total
-// mapping as the bars), and every row tooltip names the span THAT ROW recorded
-// (gate rows say gate.held → gate.released; a failure names its close event and
-// error_class; open spans say so) with the real clock pair.
+function formatTimelineOffset(ms) {
+  if (ms === 0) return '0'
+  if (ms < 1000) return `${ms}ms`
+  const hours = Math.floor(ms / 3600000)
+  const minutes = Math.floor(ms / 60000) % 60
+  const seconds = (ms % 60000) / 1000
+  return [hours && `${hours}h`, minutes && `${minutes}m`, seconds && `${seconds}s`].filter(Boolean).join(' ')
+}
+
+function TimelineAxis({ total }) {
+  const track = useRef(null)
+  const [layout, setLayout] = useState(null)
+  const steps = [500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 10800000, 21600000, 43200000, 86400000, 604800000]
+  const week = steps[steps.length - 1]
+  const step = steps.find(s => total / s <= 6) ?? Math.ceil(total / (5 * week)) * week
+  const offsets = [0]
+  for (let off = step; off < total; off += step) offsets.push(off)
+  if (offsets.length === 1 && total > 1) offsets.push(Math.floor(total / 2))
+  if (total > 0) offsets.push(total)
+
+  const x = off => off / (total || 1)
+  useEffect(() => {
+    const el = track.current
+    if (!el) return
+    const labels = [...el.querySelectorAll('[data-wf-tick-candidate]')]
+    const measure = () => {
+      const width = el.getBoundingClientRect().width
+      const bounds = labels.map((label, i) => {
+        const w = label.getBoundingClientRect().width
+        const left = x(offsets[i]) * width - w * (i === 0 ? 0 : i === labels.length - 1 ? 1 : 0.5)
+        return { left, right: left + w }
+      })
+      const placed = []
+      // Keep the true endpoints if they fit, then admit interiors only when their
+      // measured label clears both edges and every retained label by 4px.
+      const order = offsets.map((_, i) => i)
+      if (order.length > 1) order.splice(1, 0, order.pop())
+      for (const i of order) {
+        const { left, right } = bounds[i]
+        if (width > 0 && left >= 0 && right <= width && placed.every(j => right + 4 <= bounds[j].left || left >= bounds[j].right + 4)) placed.push(i)
+      }
+      setLayout(prev => prev?.total === total && prev.placed.join() === placed.join() ? prev : { total, placed })
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    for (const label of labels) ro.observe(label)
+    return () => ro.disconnect()
+  }, [total])
+
+  const placed = layout?.total === total ? layout.placed : []
+  return jsx('div', {
+    'data-wf-ticks': String(placed.length),
+    className: 'relative shrink-0 border border-transparent px-1.5',
+    style: { height: 16 },
+    children: jsx('div', {
+      ref: track, className: 'relative h-full w-full',
+      children: offsets.flatMap((off, i) => {
+        const show = placed.includes(i)
+        const left = `${x(off) * 100}%`
+        return [
+          jsx('span', { 'data-wf-tick-candidate': '', 'data-wf-tick-label': show ? String(off) : undefined,
+            'aria-hidden': show ? undefined : 'true', className: 'absolute wf-micro tabular-nums text-(--ui-text-tertiary)',
+            style: { left, bottom: 5, width: 'max-content', whiteSpace: 'nowrap', visibility: show ? undefined : 'hidden',
+              transform: i === 0 ? undefined : i === offsets.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)' },
+            children: formatTimelineOffset(off) }, `label-${i}`),
+          show ? jsx('div', { 'data-wf-tick': String(off), className: 'absolute',
+            style: { left, bottom: 0, width: 1, height: 4, background: 'var(--ui-stroke-secondary)' } }, `mark-${i}`) : null
+        ]
+      })
+    })
+  })
+}
+
+// One recorded span per node on the run-relative event axis. A close with no
+// start is a point, not a duration.
 function Timeline({ detail }) {
   const sel = useValue($selNode) // hooks first — early returns follow
+  const [focused, setFocused] = useState(null)
+  const clockId = useId()
+  const focusedClock = useRef(null)
+  useEffect(() => {
+    // Tab scrolls to the compact button before its detail expands.
+    if (focused != null) focusedClock.current?.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [focused])
   useTick(detail.status === 'running') // only a verified runner advances the clock
   const ev = detail.events || []
   const t0 = ev.length ? parseTime(ev[0].ts) : null
   if (!t0) return null
   const spans = new Map()
-  // item 16: each span remembers the EVENTS it was built from — the tooltip
-  // quotes them verbatim, so no row can claim a span it did not record.
+  let last = t0
+  // Each span remembers the events it was built from for the clock disclosure.
   const startOf = (id, ts, from) => { if (!spans.has(id)) spans.set(id, { id, start: ts, end: null, kind: 'node', status: 'running', startEvent: from }) }
   for (const e of ev) {
     const ts = parseTime(e.ts)
-    if (!e.node || !ts) continue
+    if (!ts) continue
+    last = Math.max(last, ts)
+    if (!e.node) continue
     if (e.event === 'node.started') { spans.delete(e.node); startOf(e.node, ts, e.event) }
     else if (e.event === 'node.finished' || e.event === 'node.failed') {
-      const sp = spans.get(e.node) || { id: e.node, start: ts, end: null, kind: 'node' }
+      const sp = spans.get(e.node) || { id: e.node, start: null, kind: 'node' }
       sp.end = ts
       sp.endEvent = e.event
       if (e.error_class) sp.errorClass = e.error_class
@@ -5342,8 +5420,10 @@ function Timeline({ detail }) {
       spans.set(e.node, { id: e.node, start: ts, end: ts, kind: 'node', status: 'skipped', startEvent: e.event, endEvent: e.event })
     }
   }
-  const last = parseTime(ev[ev.length - 1].ts) || Date.now()
   const live = detail.status === 'running'
+  const now = live ? Date.now() : last
+  const endsAtNow = live && now >= last
+  const total = Math.max(last, now) - t0
   for (const sp of spans.values()) {
     if (!sp.end) sp.status = detail.held_gate?.id === sp.id ? 'held'
       : live && detail.nodes?.[sp.id]?.status === 'running' ? 'running' : 'pending'
@@ -5353,64 +5433,23 @@ function Timeline({ detail }) {
     const rec = detail.nodes?.[sp.id]
     if (rec && rec.status === 'failed' && rec.error_class === 'cancelled') sp.status = 'cancelled'
   }
-  const tEnd = Math.max(live ? Date.now() : last, ...[...spans.values()].map(s => s.end || last))
-  const total = Math.max(tEnd - t0, 1)
   const rows = [...spans.values()]
   if (!rows.length) return null
-  const pctN = v => Math.max(0, Math.min(100, ((v - t0) / total) * 100))
-  const pct = v => `${pctN(v)}%`
-  // item 16: the time axis. >=3 ticks, chosen from a ladder of stock time
-  // steps so every label lands on a round offset (a wall-clock column earns
-  // round marks, not arbitrary fractions); the true axis end is always the
-  // last mark; a trailing sliver closer than a quarter-step folds INTO the
-  // end mark instead of crowding it. Each tick is placed at (t − t0)/total of
-  // the track — the same mapping the bars use, inside a strip wearing the
-  // row's own border + px-1.5 inset, so a tick's x is the x its bars share.
-  const AX_STEPS = [500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 10800000, 21600000, 43200000, 86400000, 604800000]
-  let step = AX_STEPS[AX_STEPS.length - 1]
-  for (const s of AX_STEPS) { if (Math.floor(total / s) + 1 <= 6) { step = s; break } }
-  const nTicks = Math.floor(total / step)
-  const ticks = []
-  for (let k = 0; k <= nTicks; k++) ticks.push(k * step)
-  const tRest = total - nTicks * step
-  if (tRest > 0) { if (nTicks === 0 || tRest >= step * 0.25) ticks.push(total); else ticks[ticks.length - 1] = total }
-  while (ticks.length < 3) ticks.splice(1, 0, (ticks[0] + (ticks[1] != null ? ticks[1] : total)) / 2)
-  const thin = Math.ceil((ticks.length - 2) / 5) // past the ladder (6-week walls): keep first, last, <=5 mids
-  const marks = ticks.filter((t, i) => i === 0 || i === ticks.length - 1 || thin <= 1 || i % thin === 0)
-  const fmtTick = ms => ms <= 0 ? '0' : ms < 1000 ? `${Math.round(ms)}ms`
-    : ms < 60000 ? `${Math.round(ms / 1000)}s`
-    : ms < 3600000 ? `${Math.floor(ms / 60000)}m${ms % 60000 ? ` ${Math.round(ms % 60000 / 1000)}s` : ''}`
-    : `${Math.floor(ms / 3600000)}h${ms % 3600000 ? ` ${Math.round(ms % 3600000 / 60000)}m` : ''}`
-  // item 16: the truthful row tooltip. The kind phrase names the span CLASS,
-  // the pair names the RECORDED events (close event, its error_class when it
-  // carried one, the prune fact when a gate pruned), and the clock pair is the
-  // real wall. An open span says which word stands for its end and what the
-  // shown duration is measured TO.
+  const pct = v => `${Math.max(0, Math.min(100, ((v - t0) / (total || 1)) * 100))}%`
   const HHMMSS = ts => { const d = new Date(ts); const p = n => String(n).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` }
   const tip = sp => {
     const open = sp.end == null
     const closeE = open
       ? (sp.status === 'held' ? 'awaiting release' : 'unclosed')
-      : (sp.endEvent || 'end not recorded') + (sp.errorClass ? ` · error_class=${sp.errorClass}` : '') + (sp.onSkip === 'prune' ? ' · pruned' : '')
+      : sp.endEvent + (sp.errorClass ? ` · error_class=${sp.errorClass}` : '') + (sp.onSkip === 'prune' ? ' · pruned' : '')
+    if (sp.start == null) return `${closeE} · closed ${HHMMSS(sp.end)} · start and duration unavailable`
     const head = sp.kind === 'gate' ? 'gate wall'
       : sp.status === 'skipped' || sp.status === 'cancelled' ? sp.status : 'child wall'
-    const from = sp.startEvent || 'start not recorded'
     const clock = open
       ? `${HHMMSS(sp.start)} → (open span; duration shown to ${live ? 'now' : 'last event'})`
       : `${HHMMSS(sp.start)} → ${HHMMSS(sp.end)}`
-    return `${head} (${from} → ${closeE}) · ${clock}`
+    return `${head} (${sp.startEvent} → ${closeE}) · ${clock}`
   }
-  const axis = jsx('div', {
-    'data-wf-ticks': String(marks.length),
-    className: 'relative border border-transparent px-1.5',
-    style: { height: 16 },
-    children: jsx('div', { className: 'relative h-full w-full', children: marks.flatMap((off, i) => [
-      jsx('div', { 'data-wf-tick': String(off), className: 'absolute', style: { left: pct(t0 + off), bottom: 0, width: 1, height: 4, background: 'var(--ui-stroke-secondary)' } }),
-      jsx('span', { 'data-wf-tick-label': String(off), className: 'absolute wf-micro tabular-nums text-(--ui-text-tertiary)',
-        style: { left: pct(t0 + off), bottom: 5, transform: i === 0 ? undefined : i === marks.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)' },
-        children: fmtTick(off) })
-    ]) })
-  }, 'axis')
   // Right rail: one stacked row per node (id + duration over a full-width bar) — clicking
   // a row selects the node so the wide Report panel shows it.
   return box(
@@ -5418,10 +5457,16 @@ function Timeline({ detail }) {
     // The axis total is the RUN wall measured on the
     // event spine — named so it can't be confused with the header's clock.
     box('mb-1 flex items-center justify-between wf-micro text-(--ui-text-tertiary)',
-      jsx('span', { children: 'timeline' }), jsx('span', { title: 'run wall span (first → last event)', children: fmtDur(total) })),
-    axis,
-    ...rows.map(sp => {
-      const end = sp.end || (live ? Date.now() : last)
+      jsx('span', { children: 'timeline' }), jsx('span', {
+        title: endsAtNow ? 'run wall span (first event → now)' : 'run wall span (first → last event)',
+        children: `${total === 0 ? '0s' : formatTimelineOffset(total)}${endsAtNow ? ' live' : ''}`
+      })),
+    jsx(TimelineAxis, { total }, 'axis'),
+    ...rows.map((sp, i) => {
+      const end = sp.end ?? now
+      const closeOnly = sp.start == null
+      const descriptionId = `${clockId}-clock-${i}`
+      const description = tip(sp)
       const tone = timelineTone(sp)
       const active = sel && sel.runId === detail.id && sel.nodeId === sp.id
       // read-once: the node row can vanish between the guard and the Vitals deref
@@ -5429,17 +5474,17 @@ function Timeline({ detail }) {
       const nmetrics = nstate?.metrics || null
       return jsxs('button', {
         type: 'button',
+        'aria-describedby': descriptionId,
+        onFocus: () => setFocused(sp.id),
+        onBlur: () => setFocused(null),
         onClick: () => { $selNode.set(active ? null : { runId: detail.id, nodeId: sp.id }); $fanItem.set(null); $fanExpanded.set(null) },
         className: cn('flex w-full flex-col gap-0.5 rounded border bg-transparent px-1.5 py-1 text-left wf-micro hover:bg-(--chrome-action-hover)',
           active ? 'border-(--ui-stroke-secondary)' : 'border-transparent'),
         children: [
           box('flex items-center justify-between gap-2',
             box('min-w-0 flex-1 truncate text-(--ui-text-secondary)', sp.id),
-            // item 16: the number shown is the span's own wall and the tooltip
-            // names the events THAT ROW recorded — gate rows say gate wall,
-            // failures name their close event, open spans say so — never a
-            // blanket child-wall phrase.
-            jsx('span', { className: 'shrink-0 text-(--ui-text-tertiary)', title: tip(sp), children: fmtDur(end - sp.start) })),
+            jsx('span', { className: 'shrink-0 text-(--ui-text-tertiary)', title: description,
+              'aria-hidden': closeOnly ? 'true' : undefined, children: closeOnly ? HHMMSS(end) : fmtDur(end - sp.start) })),
           jsx('div', {
             // 2.1 (D9/G8-075): an open live bar is STATIC + the words — the
             // unregistered animate-pulse is gone; the child wall duration and
@@ -5447,12 +5492,17 @@ function Timeline({ detail }) {
             className: 'relative h-2 w-full rounded-sm bg-(--ui-stroke-secondary)/40',
             children: jsx('div', {
               className: 'absolute top-0 h-2 rounded-sm',
-              style: { left: pct(sp.start), width: `calc(${pct(end)} - ${pct(sp.start)})`, minWidth: 2, background: tone, opacity: sp.kind === 'gate' ? 0.7 : 0.9 }
+              style: { left: closeOnly ? `min(${pct(end)}, calc(100% - 2px))` : pct(sp.start),
+                width: closeOnly ? 2 : `calc(${pct(end)} - ${pct(sp.start)})`, minWidth: 2, background: tone, opacity: sp.kind === 'gate' ? 0.7 : 0.9 }
             })
           }),
           nmetrics
             ? jsx('div', { style: { display: 'flex', justifyContent: 'flex-end' }, children: jsx(Vitals, { m: nmetrics, live: !sp.end && live, size: 'xs', wall: !sp.end && live ? nstate?.wall : null }) })
-            : null
+            : null,
+          // Referenced even when hidden; excluded from the button's name when visible.
+          jsx('span', { id: descriptionId, 'aria-hidden': 'true', hidden: focused !== sp.id,
+            ref: focused === sp.id ? focusedClock : undefined,
+            className: 'text-(--ui-text-secondary)', style: { overflowWrap: 'anywhere' }, children: description })
         ]
       }, sp.id)
     })

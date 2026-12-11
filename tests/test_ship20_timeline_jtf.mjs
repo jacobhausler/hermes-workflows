@@ -33,7 +33,7 @@ const walk = node => Array.isArray(node)
 
 const code = [
   constGrab('EDGE_TONE'), constGrab('NODE_TONE'), constGrab('timelineTone'),
-  grab('fmtDur'), grab('parseTime'), grab('Timeline')
+  grab('fmtDur'), grab('parseTime'), grab('formatTimelineOffset'), grab('Timeline')
 ].join('\n')
 
 function render(detail, sel = null) {
@@ -45,7 +45,7 @@ function render(detail, sel = null) {
     'useValue', 'useTick', 'cn', 'box', 'label', 'Vitals', 'jsx', 'jsxs',
     '$selNode', '$fanItem', '$fanExpanded', 'ItemChips', 'Fragment',
     'function box(c,...k){return k.length===1?jsx("div",{className:c,children:k[0]}):jsxs("div",{className:c,children:k})} ' +
-    'function label(s){return jsx("div",{children:s})} ' +
+    'const useState = v => [v, () => {}], useRef = () => ({}), useId = () => "test", useEffect = () => {}, TimelineAxis = () => null; ' +
     code + '; return Timeline'
   )(
     () => sel, () => {},
