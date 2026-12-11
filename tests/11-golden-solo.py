@@ -168,6 +168,11 @@ def normalize(value, paths):
                                         # counters, billing joins); the PRESENCE + closed key set are
                                         # proven by tests/test_node_metrics_receipt_r4.py, not the
                                         # golden.
+                 'idig',                # est-sy342.158 sanctioned delta: the per-item dispatch digest (SHA-256 of
+                                        # the canonical dispatch bytes) stamped on dynamic item records at commit —
+                                        # fixed width, never the payload. The frozen v1.0.15 baseline predates the
+                                        # stamp; its presence and 64-hex shape are proven by leg G1b of
+                                        # tests/test_fan_redrive_preserve_sy342_40.py, not by the golden.
                  'plugin_version',      # ra-plan#125-1/2 (est-ciin): unconditional provenance stamp —
                                         # sanctioned delta like `started`: its VALUE is the repo's own
                                         # plugin.yaml version (bumps every release), so pinning it would

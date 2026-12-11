@@ -44,10 +44,14 @@ scripts/pr_tag_inventory.json: GitHub-era tag numbers with the GitHub state
 read at commit time via `gh pr view N --repo <owner>/<name> --json
 state,mergedAt` and the read date. A tag listed there resolves from the
 snapshot (no GitHub credential in forge CI — owner ruling); a tag not listed
-keeps the live read above. The snapshot is consulted ONLY under --forge: the
-missing GitHub credential is the fact it encodes, and on the GitHub path a live
-`gh pr view` outranks an as-of-date entry — a snapshot OPEN cannot launder a
-merge, a snapshot MERGED cannot age a live PR (est-mwm7b.11 FU-1). Under
+keeps the live read above. The snapshot answers ONLY under --forge: the missing
+GitHub credential is the fact it encodes, and on the GitHub path the live read
+is available and fresher, so the audit never answers from the snapshot there —
+a live `gh pr view` outranks an as-of-date entry, a snapshot OPEN cannot launder
+a merge, a snapshot MERGED cannot age a live PR (est-mwm7b.11 FU-1). The
+snapshot is still READ on that path: a malformed file or an unusable entry still
+fails closed on both paths (exit 2, naming the entry), so what the GitHub path
+takes from it is validity, never state (est-mwm7b.15 FU-2). Under
 --forge the snapshot answers only against the forge's affirmative 404 ("not this
 forge's PR"), so the repo must resolve on that path: any other forge failure is
 an unread state, and an unread state has never proven the entry's number absent
