@@ -681,8 +681,46 @@ const motionBridge = (() => {
     }
     const prev = owners.get(owner)
     if (prev) for (const id of prev) if (!ids.has(id)) a.cancel(id)
-    owners.set(owner, ids)
+    // r5:motion: an owner that asks for nothing holds nothing — no empty row
+    // per id ever seen (the owner map stays bounded by the live askers).
+    if (ids.size) owners.set(owner, ids)
+    else owners.delete(owner)
     return admitted
+  }
+  // r5:motion (RC-19 GHOST SLOTS): the bridge cannot observe unmount, so a
+  // mounted animator RETAINS its owner and the release fires when the LAST
+  // copy drops it — twin mounts of one target (a page card and its drawer
+  // copy) share one slot, and neither strips the other's motion. A row exists
+  // only while a copy is mounted, so the map is bounded by what is on screen.
+  // No TTL: an idle mounted animator keeps its slot however long it sits.
+  const mounts = new Map()
+  function retain (owner) {
+    mounts.set(owner, (mounts.get(owner) || 0) + 1)
+    let dropped = false
+    return () => {
+      if (dropped) return
+      dropped = true
+      const n = (mounts.get(owner) || 1) - 1
+      if (n > 0) { mounts.set(owner, n); return }
+      mounts.delete(owner)
+      pass(owner, [])
+    }
+  }
+  // r5:motion (ROUND-4 §6 motion 2): a terminal settle is an ENTRY effect.
+  // `observe` remembers the last status each card showed this bridge and
+  // reports whether its CURRENT status was entered under observation; first
+  // sight of a finished card is its static truth (opening a finished record
+  // asked a settle per done card at once — '15 spilled' at rest on frame 21).
+  // LRU-capped at MEMORY_CAP and refreshed on touch, like the allocator's
+  // own per-id memories.
+  const seen = new Map()
+  function observe (id, status) {
+    const was = seen.get(id)
+    const entered = was ? (was.status !== status ? true : was.entered) : false
+    seen.delete(id)
+    seen.set(id, { status, entered })
+    if (seen.size > MEMORY_CAP) seen.delete(seen.keys().next().value)
+    return entered
   }
   // Phase alignment (G8-075): the pulse continues from the ORIGINAL activity
   // anchor across redraws and remounts — a negative delay starts the CSS
@@ -704,8 +742,16 @@ const motionBridge = (() => {
     a.advance(Date.now())
     return a.stats()
   }
-  return { pass, phaseDelay, setManual, stats, alloc: () => alloc }
+  return { pass, retain, observe, phaseDelay, setManual, stats, alloc: () => alloc }
 })()
+
+/** r5:motion (RC-19 ghost slots): hold `owner`'s motion slot for as long as
+ *  this component is mounted ON that owner; unmount, or a change of owner
+ *  (null = left the animated branch), drops it — the last copy releases the
+ *  slot. Call unconditionally at the top of a render, like any hook. */
+function useMotionRelease(owner) {
+  useEffect(() => (owner ? motionBridge.retain(owner) : undefined), [owner])
+}
 
 /** Admit one running-glyph pulse under the registered fresh/quiet gate
  *  (<=5 s fresh, >5 s quiet, unknown never pulses — the view-model block's
@@ -772,11 +818,15 @@ export function MotionLedger({ level, scale }) {
  *  the incumbent 1600ms whole-border nag and the pending breathe are gone. */
 export function cardMotion(runId, def, status, st, gate) {
   const id = `card:${runId}:${def.id}`
+  // r5:motion: called unconditionally at the top of NodeCard's render, so it
+  // carries the card's slot release (unmount = navigating off the record).
+  useMotionRelease(id)
+  const entered = motionBridge.observe(id, status)
   const cands = []
   if (status === 'held') {
     const heldTs = gate && gate.id === def.id && gate.held_at ? parseTime(gate.held_at) : undefined
     cands.push({ id, cls: 'attention', token: '--dur-attention', ts: heldTs })
-  } else if (status === 'done' || status === 'failed') {
+  } else if ((status === 'done' || status === 'failed') && entered) {
     cands.push({ id, cls: 'transition', token: status === 'failed' ? '--dur-failed' : '--dur-done',
       oneShot: true, key: `settle:${runId}:${def.id}:${status}:${st?.updated ?? st?.ms ?? 'x'}` })
   }
@@ -1113,6 +1163,10 @@ function bandRows(cols, availW, widthOf, colGap) {
 }
 
 export function Dot({ status, act }) {
+  // r5:motion (RC-19 ghost slots): the running glyph holds its slot only while
+  // this Dot is mounted on the running branch — leaving it (owner -> null) or
+  // unmounting releases it.
+  useMotionRelease(status === 'running' && act ? `glyph:${act.id || 'anon'}` : null)
   if (status === 'running') {
     // The running branch consults the ONE table BEFORE its early return:
     // the accent rides an inline style read from NODE_TONE.running.color at
@@ -4797,14 +4851,26 @@ function admitEdgeFlow(runId, nodes, states, gate, dataEdges = [], events = []) 
   // (transition class, registered --dur-insert) keyed by the route plus the
   // upstream state — a redrawn graph replays only what actually moved, and
   // F5 spill falls back to static routes.
+  // r5:motion (RC-19): "what actually moved" is now literal — a route draws in
+  // only when its upstream state CHANGED under this bridge's observation.
+  // Opening a record used to draw every route in at once (frame 21: 11
+  // draw-ins over the cap preempted the fleet glyph and refused the held
+  // card's pull at mount). Bridge ids and consume keys carry the run, so two
+  // runs that share node names no longer share a slot or eat each other's
+  // draw; Edges still reads the route-local `edge:from>to` ids it always did.
   const rels = new Map()
   for (const n of nodes) for (const a of n.after || []) rels.set(`${a}>${n.id}`, [a, n.id])
   for (const e of dataEdges) rels.set(`${e.from}>${e.to}`, [e.from, e.to])
-  const cands = [...rels].map(([k, [from, to]]) => ({
-    id: `edge:${k}`, cls: 'transition', token: '--dur-insert',
-    oneShot: true, key: `draw:${k}:${states[from]?.status || 'pending'}`
-  }))
-  return motionBridge.pass(`edges:${runId}`, cands)
+  const local = new Map()
+  const cands = []
+  for (const [k, [from]] of rels) {
+    const up = states[from]?.status || 'pending'
+    const id = `edge:${runId}:${k}`
+    if (!motionBridge.observe(id, up)) continue
+    local.set(id, `edge:${k}`)
+    cands.push({ id, cls: 'transition', token: '--dur-insert', oneShot: true, key: `draw:${runId}:${k}:${up}` })
+  }
+  return new Set([...motionBridge.pass(`edges:${runId}`, cands)].map(id => local.get(id)))
 }
 
 /** Fan-out: the real card in front + the numeric items badge.

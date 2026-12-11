@@ -10,6 +10,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 import plugin from '../../desktop/plugin.js'
 import { LIST as GEN_LIST, EMPTY_LIST, DETAILS as GEN_DETAILS, FOCUS } from './mock/payloads.mjs'
 import { LIST_EXTRA, DETAILS_EXTRA, LIST_PATCH, NODE_PATCH } from './mock/extra.mjs'
+import { BATTLE_LIST, BATTLE_DETAILS } from './mock/battle.mjs'
 
 // Handwritten runs (mock/extra.mjs) ride beside the generated ones so the
 // frame states (24-item fanstrip, 12-node sweep, steer ledger, stale runner,
@@ -19,11 +20,18 @@ import { LIST_EXTRA, DETAILS_EXTRA, LIST_PATCH, NODE_PATCH } from './mock/extra.
 // value tier never renders. LIST_PATCH overlays seeded magnitudes onto the
 // generated rows by id — payloads.mjs is a baked artifact and stays byte-exact;
 // the patch is the fixture's own seam.
+//
+// r5:motion (round-5 battle scenes): ?fleet=battle swaps the census for the
+// synthetic BATTLE census (mock/battle.mjs — 14 running rows that saturate
+// the 12-slot motion budget, long and unicode names, one row per other
+// group). Opt-in per URL, so the 27 frame states keep their census.
+const BATTLE = new URLSearchParams(location.search).get('fleet') === 'battle'
 const patchRow = r => (r && LIST_PATCH[r.id] ? { ...r, ...LIST_PATCH[r.id] } : r)
-const LIST = { runs: [...GEN_LIST.runs.map(patchRow), ...LIST_EXTRA.runs] }
+const LIST = BATTLE ? BATTLE_LIST : { runs: [...GEN_LIST.runs.map(patchRow), ...LIST_EXTRA.runs] }
 const DETAILS = {
   ...Object.fromEntries(Object.entries(GEN_DETAILS).map(([k, v]) => [k, patchRow(v)])),
-  ...DETAILS_EXTRA
+  ...DETAILS_EXTRA,
+  ...(BATTLE ? BATTLE_DETAILS : {})
 }
 // CG-8: per-NODE patches (see mock/extra.mjs NODE_PATCH) — a budget specimen
 // that launched every arm cannot express 'never launched'.

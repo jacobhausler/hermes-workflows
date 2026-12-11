@@ -278,7 +278,17 @@ function renderChildren (parent, nodes, path) {
     built.push(node)
   }
   for (const s of slots) if (!s.used && s.el.parentNode === parent) s.el.remove()
-  for (const b of built) parent.appendChild(b) // append reorders in place
+  // r5:motion (keyboard proof): place a child only when it is OUT of
+  // position. Re-appending every node on every render MOVED the focused
+  // element (Chrome blurs a node that leaves the tree, even for an instant),
+  // so focus fell back to <body> on each 1 s tick and real Tab traversal
+  // never reached the landing (measured: the rail's 4th-7th row, then BODY).
+  // Real React leaves settled nodes where they are; the final order is the
+  // same, so no frame's pixels move.
+  for (let i = 0; i < built.length; i++) {
+    const b = built[i]
+    if (parent.childNodes[i] !== b) parent.insertBefore(b, parent.childNodes[i] || null)
+  }
   return built
 }
 
