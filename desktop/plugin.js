@@ -4351,7 +4351,7 @@ export function modelChip(view, mode = 'card') {
     style: {
       display: 'inline-flex', alignItems: 'baseline', gap: 4, minWidth: 0, flex: '0 100 auto', overflow: 'hidden',
       maxWidth: mode === 'pill' ? 120 : '100%', whiteSpace: 'nowrap', textTransform: 'none',
-      ...(mode === 'pill' ? { fontSize: 'var(--wf-micro-label)' } : null),
+      ...(mode === 'pill' || mode === 'cell' ? { fontSize: 'var(--wf-micro-label)' } : null),
       color: cfg ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)',
       ...(mode === 'card' ? { marginLeft: 'auto' } : null)
     },
