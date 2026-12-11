@@ -174,11 +174,31 @@ function repairClasses (root) {
 }
 
 // ---- mount ------------------------------------------------------------------
+// r5:tray (SL-01): the session strip mounts where the HOST mounts it — the
+// composer's UNDERSIDE slot inside the composer dock column, which lives in
+// the chat content column (right of the rail), never as a full-window footer.
+// Modeled from the live contract, one source per clause (see shell.css for the
+// CSS anchors; contrib.ts COMPOSER_AREAS.underside; plugin.js:1968
+// sessionStripArea → underside ?? top; plugin.js:7424 registers 'session-strip'
+// with that area). The fixture has no input engine, so the composer card is a
+// documented MODELED chrome bar; the strip renders the REAL plugin surface,
+// so the real triplet of tray data still paints.
+function composerDock () {
+  return jsx('div', {
+    className: 'fx-composer-dock', 'data-slot': 'composer-dock',
+    children: [
+      jsx('div', { className: 'fx-composer-surface', 'data-slot': 'composer-root',
+        'aria-hidden': true, title: 'fixture-modeled composer card (no input engine)' }),
+      jsx('div', { className: 'fx-strip', children: regs['session-strip'].render() }, 'underside')
+    ]
+  })
+}
 function tree () {
   // r4:chat (08/09/18): the screen an operator actually has in a chat — the
   // WORKFLOWS pane docked left, the transcript's ::workflow cards in the main
-  // column, the composer strip below. Several cards, so the expanded and the
-  // collapsed baselines (and the tri-state retry words) share one image.
+  // column, the composer dock at the foot of that column. Several cards, so
+  // the expanded and the collapsed baselines (and the tri-state retry words)
+  // share one image.
   if (CHAT_STATES[state]) {
     const directive = regs.directive.data
     return jsx('div', {
@@ -190,11 +210,16 @@ function tree () {
             jsx('div', { className: 'fx-pane', children: regs.pane.render() }),
             jsx('div', {
               className: 'fx-chat',
-              children: CHAT_STATES[state].map(id => jsx('div', { className: 'fx-chat-turn', children: directive.render({ attrs: { id } }) }, id))
+              children: [
+                jsx('div', {
+                  className: 'fx-chat-scroll',
+                  children: CHAT_STATES[state].map(id => jsx('div', { className: 'fx-chat-turn', children: directive.render({ attrs: { id } }) }, id))
+                }, 'scroll'),
+                composerDock()
+              ]
             })
           ]
-        }),
-        jsx('div', { className: 'fx-strip', children: regs['session-strip'].render() })
+        })
       ]
     })
   }
@@ -219,10 +244,15 @@ function tree () {
         className: 'fx-row',
         children: [
           jsx('div', { className: 'fx-pane', children: regs.pane.render() }),
-          jsx('div', { className: 'fx-page', children: regs.page.render() })
+          jsx('div', {
+            className: 'fx-page',
+            children: [
+              jsx('div', { className: 'fx-col-main', children: regs.page.render() }, 'main'),
+              composerDock()
+            ]
+          }, 'page')
         ]
-      }),
-      jsx('div', { className: 'fx-strip', children: regs['session-strip'].render() })
+      })
     ]
   })
 }

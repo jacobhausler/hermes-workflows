@@ -2720,7 +2720,15 @@ export function SessionStrip() {
     // painted themselves into the LIGHT composer dock. The strip is plugin
     // surface, so it mounts the tokens like every other plugin surface; the
     // light context then re-points them the same way the page's do.
-    className: 'wf-rc11-root flex flex-col gap-0.5 border-b border-(--ui-stroke-secondary) px-3 py-1',
+    // SL-01 (r5): min-w-0 is the flex-item clamp for the composer slot. The
+    // host mounts this row INSIDE [data-slot='composer-dock'] (flex-wrap), so
+    // WITHOUT the clamp the strip's min-content (one full pill ≈ 358px + the
+    // tray's nowrap ledger) can spill the docked width at narrow columns —
+    // the window was never the container; the composer column is. The clamp
+    // is what makes 'narrow container → full container width, never over the
+    // rail' true at every width, harness and host alike (fixture witness:
+    // proof/capture/tray-geom.mjs `laws`).
+    className: 'wf-rc11-root flex min-w-0 flex-col gap-0.5 border-b border-(--ui-stroke-secondary) px-3 py-1',
     // Esc collapse (item 4): scoped to the rail via onKeyDown — the ⌘K law
     // forbids global keydown listeners (test_fanout_expand). The pill label is
     // tabIndex:0 (F7), so a pill click/Tab moves focus into the strip and
