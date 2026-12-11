@@ -2477,17 +2477,22 @@ export function TrayChain({ runId, detail }) {
   const kids = []
   defs.forEach((def, i) => {
     const st = nodeState(def, states, detail.gate)
+    const model = modelOf(def, states[def.id]?.metrics)
     if (i) kids.push(jsx('span', { 'aria-hidden': true, className: 'wf-tray-arrow', children: '→' }, `a-${def.id}`))
     kids.push(jsx('button', {
       type: 'button', className: 'wf-tray-node', style: { color: trayInk(st) },
       title: `${def.id} · ${statusLabel(st)} — open this node`,
+      'aria-label': model ? `${def.id} · ${statusLabel(st)} · ${model.kind} ${model.full}` : undefined,
       onClick: e => {
         e?.stopPropagation?.()
         $selRun.set(runId)
         $selNode.set({ runId, nodeId: def.id })
         host.navigate('/workflows')
       },
-      children: def.id
+      children: model ? jsxs('span', {
+        style: { display: 'inline-flex', alignItems: 'baseline', gap: 6 },
+        children: [jsx('span', { style: { flexShrink: 0 }, children: def.id }), modelChip(model, 'pill')]
+      }) : def.id
     }, `n-${def.id}`))
   })
   return jsx('div', { className: 'wf-tray-chain', children: kids })
@@ -3226,6 +3231,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   const fc = rows && rows.length ? fanCounts(rows) : null
   const dur = st?.ms ? fmtDur(st.ms) : ''
   const m = st?.metrics || null
+  const model = modelOf(def, m)
   // Item 4 (RC-15): the card body is a THREE-LINE anatomy with a hard 96px
   // ceiling, and each line holds one kind of fact:
   //   1  ONE glyph + node name at 13/600 (+ ×N when it is a fan)
@@ -3333,7 +3339,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 }) : null
               ),
                 box(
-                'mt-1 flex items-center gap-1.5 wf-micro text-(--ui-text-tertiary)',
+                `mt-1 flex items-center gap-1.5 wf-micro text-(--ui-text-tertiary)${model ? ' flex-wrap' : ''}`,
                 // The word alone: the leading cluster already carries the mark
                 // (S2), and a second ◇ on the same card is the same fact twice.
                 // Item 19: after that glyph the word is lowercase and tinted per
@@ -3355,7 +3361,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 // RC11 O-3: the model beside status/time — the attempt's OWN
                 // observed route, else the labelled pin; it yields first when
                 // the line is tight, never the word or the fact.
-                modelChip(modelOf(def, m), 'card')
+                modelChip(model, 'card')
               ),
               // Line 3 is the node's OWN vitals, in words, and only when the
               // node recorded something: an unrecorded node shows no vitals
@@ -4285,8 +4291,9 @@ function nodeState(def, states, gate) {
 /** RC11 O-3 — the ONE model projection for a node or fan-arm execution.
  *  Observed = the read model's per-attempt route (`metrics.route`, built by
  *  wfcommon.attempt_route: the LIVE attempt's own session row, else the
- *  SETTLED record's served stamp). Never def.model/tier, never an earlier
- *  attempt, never a fan parent's fold. Configured = the def's own pin,
+ *  SETTLED attempt's exact row or single-attempt served stamp). Never
+ *  def.model/tier, never an earlier attempt, never a fan parent's fold.
+ *  Configured = the def's own pin,
  *  labelled (a pin is what was asked for, not what ran). A non-agent def or an
  *  unknown route returns null — no model is fabricated. `item` = a fan arm:
  *  its OWN route only; the parent's pin is offered only when the caller asks
