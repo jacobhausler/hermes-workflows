@@ -142,13 +142,18 @@ class AttemptRoute(unittest.TestCase):
         self.assertEqual(WFC.attempt_route({}, [], dict(facts, status="partial"))["route"]["phase"], "settled")
 
     def test_settled_retry_requires_the_exact_row(self):
-        facts = {"status": "failed", "skey": SK, "attempts": 2, "served_model": "m/earlier",
+        facts = {"status": "failed", "skey": SK, "served_title": f"{SK}#a1", "attempts": 2, "served_model": "m/earlier",
                  "served_billing_provider": "earlier-provider"}
         cm = self.cm([(f"{SK}#a0", "m/earlier", "earlier-provider")])
         self.assertEqual(WFC.attempt_route(cm, [], facts), {})
         cm[SK]["sessions"][f"{SK}#a1"] = {"model": LONG}
         self.assertEqual(WFC.attempt_route(cm, [], facts), {"route": {
             "model": LONG, "provider": None, "attempt": 1, "phase": "settled"}})
+        # A fresh skey restarts the title at a0, even on the third lifetime attempt.
+        redrive = dict(facts, attempts=3, served_title=f"{SK}#a0")
+        self.assertEqual(WFC.attempt_route(cm, [], redrive)["route"]["model"], "m/earlier")
+        self.assertEqual(WFC.attempt_route(cm, [], redrive)["route"]["attempt"], 2)
+        self.assertEqual(WFC.attempt_route(cm, [], dict(redrive, served_title=None)), {})
 
     def test_absence_is_empty_never_guessed(self):
         self.assertEqual(WFC.attempt_route({}, [], None), {})
@@ -174,7 +179,8 @@ class NodeFactsStamp(unittest.TestCase):
         (r / "graph.json").write_text(json.dumps(graph))
         (r / "run.json").write_text(json.dumps({"name": "o3", "hermes_bin": "/bin/true"}))
         for nid, extra in (("a", {"served_model": "anthropic/claude-opus-5-5",
-                                  "served_billing_provider": "anthropic"}),
+                                  "served_billing_provider": "anthropic", "skey": SK,
+                                  "spawn_cmd": ["hermes", "--continue", f"{SK}#a0"]}),
                            ("b", {"served_model": None})):
             (r / "nodes" / f"{nid}.json").write_text(json.dumps({
                 "status": "done", "output": {"ok": True}, "ms": 5, "attempts": 1,
@@ -182,6 +188,7 @@ class NodeFactsStamp(unittest.TestCase):
         fa = WFC.node_facts(r, "a")
         self.assertEqual(fa["served_model"], "anthropic/claude-opus-5-5")
         self.assertEqual(fa["served_billing_provider"], "anthropic")
+        self.assertEqual(fa["served_title"], f"{SK}#a0")
         fb = WFC.node_facts(r, "b")
         self.assertNotIn("served_model", fb)
         self.assertNotIn("served_billing_provider", fb)
