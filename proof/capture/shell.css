@@ -84,9 +84,18 @@ html, body {
 }
 .fx-page { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 /* page/turns region: the plugin root carries h-full, so it needs a definite
-   flex base ABOVE the dock band, not the column's whole height */
+   flex base ABOVE the dock band, not the column's whole height.
+   RC11 r5 (fixture replay): the page region mounts through a display:contents
+   component holder (stubs/react.mjs host()) — that span generates no box, so
+   `> *` alone clamps nothing and the real flex item (the plugin root) kept its
+   automatic min-content size. This is a ROW flex container: at 640 the record
+   pill row carries min-content 930 and inflated the root to 1026, pushing the
+   O-3 compact/detail witnesses off-viewport (r5-o3-record-640 /
+   r5-o3-panel-640 FAIL). The clamp therefore must reach one level past the
+   holder; the host clamps its chat column the same way (min-w-0 across
+   components/chat/). */
 .fx-col-main { flex: 1 1 auto; min-height: 0; display: flex; }
-.fx-col-main > * { flex: 1 1 auto; min-width: 0; }
+.fx-col-main > *, .fx-col-main > * > * { flex: 1 1 auto; min-width: 0; }
 /* ============================================================================
  * r5:tray (SL-01) — MODELED composer dock: the fixture's mirror of the host
  * contract the session strip mounts under. One source per clause:
