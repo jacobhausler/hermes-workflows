@@ -9032,6 +9032,13 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
     # fabricated). A committed all-null block rides as-is: the em-dash path.
     if isinstance(rec.get("metrics"), dict) and rec["metrics"]:
         facts["metrics"] = rec["metrics"]
+    # RC11 O-3: the runner's OBSERVED route stamp for this record's attempt
+    # (wf.py settle: state.db sessions.model / billing_provider), appended like
+    # the profile pair — a null stamp or a pre-stamp record keeps the shape.
+    # Distinct from metrics.served_model, which names a node pin first.
+    for k in ("served_model", "served_billing_provider"):
+        if isinstance(rec.get(k), str) and rec[k].strip():
+            facts[k] = rec[k]
     pf = precondition_facts(rec)
     if pf:
         facts["fact"] = pf
@@ -10102,6 +10109,14 @@ def child_metrics(run_id, home=None, skey=None):
         # the binding respects; a title whose suffix is not a pure decimal
         # (a node id carrying "#a") stays unstamped, never guessed.
         _entry = {"last_activity": last or started, "last_desc": desc or None}
+        # RC11 O-3: the route THIS attempt's own row recorded (attempt_route
+        # reads it for the live title). Per-row, never the per-skey `model`
+        # below, which falls back across attempts; in-memory only — the fold
+        # never serializes the sessions map.
+        if model:
+            _entry["model"] = model
+            if billing_provider:
+                _entry["billing_provider"] = billing_provider
         if isinstance(_sid, str) and _sid:
             _entry["id"] = _sid
             _tail = title.rsplit("#a", 1)
@@ -10236,6 +10251,48 @@ def current_attempt(cm, spawns):
     # title, never to live-dict insertion order. Pinned by tests/test_tiebreak_law_1n7gx.py S10.
     last, _, desc = max(recent) if recent else (None, None, None)
     return {"live": len(live), "last_activity": last, "last_desc": desc}
+
+ROUTE_SETTLED = ("done", "failed", "partial")
+
+def attempt_route(cm, spawns, facts=None):
+    """RC11 O-3: the OBSERVED route of ONE execution (a node, or one fan item),
+    as {"route": {model, provider, attempt, phase}} or {} — never a guess.
+      live    = a live spawn's OWN session row (title `<skey>#a<n>`): the newest
+                live attempt whose row names a model. A live execution never
+                borrows a settled stamp — an earlier attempt is not this one.
+      settled = no live spawn and the committed record (node_facts, status
+                given by the caller) is a settled verdict carrying the runner's
+                served_model stamp (wf.py settle: state.db sessions.model).
+    The configured route (def.model / tier) is never read here: a pin is what
+    was asked for, not what ran. Callers pass one execution's rows and spawns,
+    so a fan parent never answers for its children. `attempt` is 0-based."""
+    best = None
+    live = [s for s in (spawns or ()) if isinstance((s or {}).get("skey"), str) and s["skey"]]
+    for spawn in live:
+        title = spawn["skey"]
+        row = (cm.get(title.split("#a", 1)[0]) or {}).get("sessions", {}).get(title) or {}
+        model = row.get("model")
+        if not (isinstance(model, str) and model.strip()):
+            continue
+        att = spawn.get("attempt")
+        att = att if isinstance(att, int) and not isinstance(att, bool) else None
+        # TOTAL order (collapse-to-one, AGENTS 4c.12): attempt number, then the
+        # unique title — the newest attempt wins, never iteration order.
+        key = (-1 if att is None else att, title)
+        if best is None or key > best[0]:
+            best = (key, {"model": model, "provider": row.get("billing_provider") or None,
+                          "attempt": att, "phase": "live"})
+    if live:
+        return {"route": best[1]} if best else {}
+    f = facts if isinstance(facts, dict) else {}
+    model = f.get("served_model")
+    if f.get("status") in ROUTE_SETTLED and isinstance(model, str) and model.strip():
+        n = f.get("attempts")
+        n = n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None
+        prov = f.get("served_billing_provider")
+        return {"route": {"model": model, "provider": prov if isinstance(prov, str) and prov else None,
+                          "attempt": None if n is None else n - 1, "phase": "settled"}}
+    return {}
 
 # R8 (graphify @ 2d97807): the complete fold call set is __init__.py act_status
 # (node lines + run total; act_status itself reached only from act_wait and

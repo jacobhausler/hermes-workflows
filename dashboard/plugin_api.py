@@ -387,6 +387,7 @@ def _view(r, full=False, lock_state=None):
 
         for nid, v in st["nodes"].items():
             nodes[nid] = dict(v)
+            irec = {}
             # O2: ONE node truth — every node WITH a record gets the closed fact set
             # verbatim (was: done|failed only, which dropped `partial` output even
             # though the read model treats partial as output, wfcommon.run_state).
@@ -439,13 +440,21 @@ def _view(r, full=False, lock_state=None):
                 nodes[nid]["metrics"] = grp["folded"] or {}
                 nodes[nid]["metrics"].update(grp["heartbeat"])
                 nodes[nid]["metrics"]["scope"] = "cumulative"
+                # RC11 O-3: the node's OWN observed route (live attempt row, else
+                # its settled record's stamp). A fan parent gets none — its rows
+                # span every child; each item answers below for itself.
+                if not byid_pub.get(nid, {}).get("fanout"):
+                    nodes[nid]["metrics"].update(common.attempt_route(
+                        mine, active, dict(facts or {}, status=v.get("status"))))
                 items = {}
                 for i, ms in groups.items():
                     if i is not None:
                         items[i] = common.fold_child_metrics(ms.values()) or {}
-                        items[i].update(common.current_attempt(ms, [s for s in active
+                        _spawns_i = [s for s in active
                             if s["skey"].split("#a", 1)[0].startswith(
-                                tuple(f"{p}{i}:" for p in prefixes))]))
+                                tuple(f"{p}{i}:" for p in prefixes))]
+                        items[i].update(common.current_attempt(ms, _spawns_i))
+                        items[i].update(common.attempt_route(ms, _spawns_i, irec.get(i)))
                 if items:
                     common.resolve_item_chat(
                         r, nid, facts.get("output") if isinstance(facts, dict) else None,

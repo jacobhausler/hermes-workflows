@@ -881,7 +881,7 @@ function useTick(on) {
  *  `— <word>` in the arm's own tone (no Badge pill, no Dot), then what the
  *  record holds. Absence is ONE sentence, said once; a field that exists is
  *  shown verbatim, never summarised. */
-function ItemDetail({ row, compact, runId, nodeId }) {
+function ItemDetail({ row, compact, runId, nodeId, def }) {
   const pre = (name, text, tone) => text
     ? box('wf-fan-detail-block', label(name), jsx('pre', {
         style: { maxHeight: compact ? 160 : '35vh', color: tone || undefined },
@@ -906,7 +906,10 @@ function ItemDetail({ row, compact, runId, nodeId }) {
     box('wf-fan-detail-meta',
       jsx('span', { className: 'wf-fan-detail-word', 'data-fan-st': st, children: `— ${st}` }),
       row.ms ? jsx('span', { className: 'wf-fan-detail-num', children: fmtDur(row.ms) }) : null,
-      m ? jsx(Vitals, { m, live: st === 'running', cost: true, mid: `${runId || 'x'}:${nodeId || 'x'}.${row.index}` }) : null),
+      m ? jsx(Vitals, { m, live: st === 'running', cost: true, mid: `${runId || 'x'}:${nodeId || 'x'}.${row.index}` }) : null,
+      // RC11 O-3: the arm's OWN route in full (id · provider · attempt); with
+      // none recorded, the fan's pin only as `configured … · not observed`.
+      modelChip(modelOf(def || { id: nodeId }, m, { item: true, configured: true }), 'detail')),
     lastDesc ? box('wf-micro text-(--ui-text-tertiary)', `last: ${lastDesc}`) : null,
     row.goal ? box('wf-fan-detail-goal', row.goal) : null,
     // A cancelled child is not a failure — its reason line rides the
@@ -951,6 +954,8 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
           textDecoration: r.status === 'skipped' ? 'line-through' : 'none'
         },
         children: [jsx(Dot, { status: r.status, act: r.status === 'running' && m ? { ...activityOf(m), id: `chip:${runId}:${nodeId}:${r.index}` } : null }), jsx('span', { children: r.label }),
+          // RC11 O-3: the arm's OWN observed model (never the parent's pin).
+          modelChip(modelOf({ id: nodeId }, m, { item: true }), 'pill'),
           r.status === 'running' && m
             ? jsx('span', { style: { color: idleTone(idle), opacity: 0.9 }, children: `${countCell(calls, '?')}⚡${idle != null ? ` ${idle}s` : ''}` })
             : outTok != null ? jsx('span', { style: { opacity: 0.6 }, children: kfmt(outTok) }) : null]
@@ -1595,7 +1600,7 @@ function FanStrip({ runId, def, rows, picked }) {
       rows.length > 6
         ? jsx(FanGrid, { runId, nodeId: def.id, rows, picked: picked?.index })
         : jsx(ItemChips, { runId, nodeId: def.id, rows, picked: picked?.index, size: 'sm' }),
-      picked ? jsx(ItemDetail, { row: picked, compact: true, runId, nodeId: def.id }) : null
+      picked ? jsx(ItemDetail, { row: picked, compact: true, runId, nodeId: def.id, def }) : null
     ]
   })
 }
@@ -1631,7 +1636,16 @@ function FanGrid({ runId, nodeId, rows, picked, onPick }) {
         'data-fan-st': st,
         children: [
           jsx('span', { className: 'wf-fan-cell-name', children: r.label }),
-          jsx('span', { className: 'wf-fan-cell-word', children: st })
+          // RC11 O-3: the arm's OWN observed model rides its word line, after
+          // the word (the ellipsis eats the model, never the status).
+          (() => {
+            const mv = modelOf({ id: nodeId }, r.metrics, { item: true })
+            return jsxs('span', {
+              className: 'wf-fan-cell-word',
+              style: mv ? { display: 'flex', gap: 6, minWidth: 0, overflow: 'hidden' } : undefined,
+              children: [st, mv ? modelChip(mv, 'cell') : null]
+            })
+          })()
         ]
       }, r.index)
     })
@@ -1764,7 +1778,10 @@ export function MiniGraph({ detail }) {
         st === 'running' && apiCalls != null
           ? jsx('span', { title: 'api calls', style: { fontSize: 'var(--wf-micro-label)', color: EDGE_TONE.running }, children: `${apiCalls}⚡` })
           : null,
-        def.tier ? jsx('span', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)' }, children: def.tier }) : null,
+        // RC11 O-3: the deleted `def.tier` word painted the PIN as if it ran.
+        // A projected arm reads its OWN route; a node its own; a fan parent
+        // (and any pin) only ever as the labelled configured word.
+        modelChip(modelOf(def, def._fanChild ? def._fanChild.row?.metrics : nmetrics, { item: !!def._fanChild }), 'pill'),
         fo ? jsx('span', { style: { fontSize: 'var(--wf-micro-label)' }, children: `${isOpen ? '▾' : '×'}${items ?? '?'}` }) : null
       ]
     })
@@ -3333,7 +3350,10 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 // def carries `profile` (read model passes def through verbatim;
                 // a no-team graph never has the key, so the card is byte-identical).
                 def.profile ? jsx('span', { title: `as @${def.profile}`, children: `as @${def.profile}` }) : null,
-                modelTag(def) ? jsx('span', { title: def.model, style: { marginLeft: 'auto', opacity: 0.85 }, children: modelTag(def) }) : null
+                // RC11 O-3: the model beside status/time — the attempt's OWN
+                // observed route, else the labelled pin; it yields first when
+                // the line is tight, never the word or the fact.
+                modelChip(modelOf(def, m), 'card')
               ),
               // Line 3 is the node's OWN vitals, in words, and only when the
               // node recorded something: an unrecorded node shows no vitals
@@ -4254,8 +4274,70 @@ const timelineTone = sp => sp.status === 'pending' ? NODE_TONE.pending.color
       : sp.status === 'done' ? NODE_TONE.done.color
         : NODE_TONE.running.color
 
-// Tier name if the owner's vocabulary was used, else the model id's last segment.
-const modelTag = def => def.tier || (def.model ? String(def.model).split('/').pop() : '')
+/** RC11 O-3 — the ONE model projection for a node or fan-arm execution.
+ *  Observed = the read model's per-attempt route (`metrics.route`, built by
+ *  wfcommon.attempt_route: the LIVE attempt's own session row, else the
+ *  SETTLED record's served stamp). Never def.model/tier, never an earlier
+ *  attempt, never a fan parent's fold. Configured = the def's own pin,
+ *  labelled (a pin is what was asked for, not what ran). A non-agent def or an
+ *  unknown route returns null — no model is fabricated. `item` = a fan arm:
+ *  its OWN route only; the parent's pin is offered only when the caller asks
+ *  (`configured`) and then always as configured, never as observed. */
+export function modelOf(def, m, opts = {}) {
+  if (!def || (def.type != null && def.type !== 'agent')) return null
+  const s = v => (typeof v === 'string' && v.trim() ? v.trim() : null)
+  const short = id => id.split('/').filter(Boolean).pop() || id
+  const cfg = s(def.model) || s(def.tier)
+  const r = m && typeof m === 'object' && m.route && typeof m.route === 'object' ? m.route : null
+  if ((opts.item || !def.fanout) && r && s(r.model)) {
+    const full = s(r.model)
+    return {
+      kind: 'served', full, short: short(full), provider: s(r.provider),
+      attempt: Number.isInteger(r.attempt) && r.attempt >= 0 ? r.attempt : null,
+      live: r.phase === 'live',
+      configured: cfg && cfg !== full && short(cfg) !== short(full) ? cfg : null
+    }
+  }
+  if (opts.item && !opts.configured) return null
+  return cfg ? { kind: 'configured', full: cfg, short: short(cfg), provider: s(def.provider) } : null
+}
+
+/** The model word for a modelOf view. Compact modes ('card', 'pill', 'cell')
+ *  print the short name — a configured pin always carries its label, which
+ *  never shrinks — and give way FIRST when the row is tight (minWidth 0, high
+ *  shrink, ellipsis), so the name and status beside it are never the ones
+ *  hidden. 'detail' prints the full id, provider and attempt, wrapping. The
+ *  full identity always rides the title. */
+export function modelChip(view, mode = 'card') {
+  if (!view) return null
+  const cfg = view.kind === 'configured'
+  const attempt = view.attempt != null && view.attempt > 0 ? `attempt ${view.attempt + 1}` : null
+  const title = cfg
+    ? `configured ${view.full}${view.provider ? ` · ${view.provider}` : ''} — not observed running`
+    : [`${view.live ? 'serving' : 'served'} ${view.full}`, view.provider, attempt,
+        view.configured ? `configured ${view.configured}` : null].filter(Boolean).join(' · ')
+  if (mode === 'detail') {
+    return jsx('span', {
+      className: 'wf-model', 'data-model': view.kind, title,
+      style: { minWidth: 0, overflowWrap: 'anywhere', color: cfg ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)' },
+      children: (cfg ? [`configured ${view.full}`, view.provider, 'not observed']
+        : [view.full, view.provider, attempt, view.configured ? `configured ${view.configured}` : null]).filter(Boolean).join(' · ')
+    })
+  }
+  return jsxs('span', {
+    className: 'wf-model', 'data-model': view.kind, title,
+    style: {
+      display: 'inline-flex', alignItems: 'baseline', gap: 4, minWidth: 0, flex: '0 100 auto', overflow: 'hidden',
+      maxWidth: mode === 'pill' ? 120 : '100%', whiteSpace: 'nowrap', textTransform: 'none',
+      color: cfg ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)',
+      ...(mode === 'card' ? { marginLeft: 'auto' } : null)
+    },
+    children: [
+      cfg ? jsx('span', { style: { flexShrink: 0, fontStyle: 'italic' }, children: mode === 'pill' ? 'cfg' : 'configured' }) : null,
+      jsx('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }, children: view.short })
+    ]
+  })
+}
 
 function nodeState(def, states, gate) {
   const isGate = def.type === 'gate'
@@ -4796,13 +4878,22 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
         jsx('span', { className: 'shrink-0 wf-micro', style: { color: never ? 'var(--ui-text-tertiary)' : itemTone },
           children: never ? 'never launched' : String(statusLabel(row.status)).toLowerCase() })
       ),
-      box(
-        'mt-1 flex items-center gap-1.5 wf-micro text-(--ui-text-tertiary)',
-        // A pending arm has not run, so it has no duration to show: the clock
-        // a row inherits from its node is not the arm's own time.
-        ms && itemSt !== 'pending' && itemSt !== 'waiting' ? jsx('span', { children: ms }) : null,
-        row.metrics ? jsx(Vitals, { m: row.metrics, live: row.status === 'running', size: 'xs', mid: `${runId}:${def.id}.${row.index}` }) : null
-      )
+      jsxs('div', {
+        className: 'mt-1 flex items-center gap-1.5 wf-micro text-(--ui-text-tertiary)',
+        // RC11 O-3: the line wraps rather than clip — the arm's model joins
+        // its clock and vitals and takes the next line when the 182px card is
+        // full, so neither the model nor the vitals is cut away.
+        style: { flexWrap: 'wrap', rowGap: 2 },
+        children: [
+          // A pending arm has not run, so it has no duration to show: the clock
+          // a row inherits from its node is not the arm's own time.
+          ms && itemSt !== 'pending' && itemSt !== 'waiting' ? jsx('span', { children: ms }) : null,
+          row.metrics ? jsx(Vitals, { m: row.metrics, live: row.status === 'running', size: 'xs', mid: `${runId}:${def.id}.${row.index}` }) : null,
+          // The arm's OWN route only — the parent's pin never poses as an
+          // arm's observed model (O-3); an arm with no route shows none.
+          modelChip(modelOf(def, row.metrics, { item: true }), 'cell')
+        ]
+      })
     ]
   }, row.index)
 }
@@ -6239,10 +6330,6 @@ function NodePanel({ detail }) {
             ? jsx('span', { className: 'wf-micro text-(--ui-text-tertiary)', children: unk(facts.error_class) })
             : null,
           (facts?.attempts ?? 0) > 1 ? jsx('span', { className: 'wf-micro text-(--ui-text-tertiary) wf-num', children: `↻${facts.attempts}` }) : null,
-          factKnown(def.model) || factKnown(def.provider) || factKnown(def.reasoning)
-            ? box('min-w-0 truncate wf-micro text-(--ui-text-tertiary)',
-                [def.model, def.provider, def.reasoning].filter(factKnown).join(' · '))
-            : null,
           // 2.0 (bd_2026-11-13-jtf, coverage row 126): the vitals line renders the
           // FACTS owner's row — vitalsM (item_metrics[i] on a fan pick, else the
           // node's own metrics). A picked item never borrows the parent's fan
@@ -6253,6 +6340,24 @@ function NodePanel({ detail }) {
           jsx(Button, { size: 'xs', variant: 'ghost', 'aria-label': 'Close', onClick: () => { $selNode.set(null); $fanItem.set(null) }, children: '×' })
         ]
       }),
+      // RC11 O-3: the model line — the execution's OWN observed route in full
+      // (id · provider · attempt; the pin beside it only when it differs);
+      // with none observed, the pin labelled `configured … · not observed`. A
+      // non-agent node or an unknown route prints no model at all. A fan pick
+      // reads the ARM's route (vitalsM is item_metrics[i]), never the parent's.
+      (() => {
+        const mv = picked ? modelOf(def, vitalsM, { item: true, configured: true }) : modelOf(def, vitalsM)
+        const reasoning = def.type === 'agent' && factKnown(def.reasoning) ? `reasoning ${def.reasoning}` : null
+        return mv || reasoning ? jsxs('div', {
+          className: 'wf-node-model wf-micro text-(--ui-text-tertiary)',
+          style: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 },
+          children: [
+            mv ? jsx('span', { style: { flexShrink: 0 }, children: 'model' }) : null,
+            modelChip(mv, 'detail'),
+            reasoning ? jsx('span', { style: { flexShrink: 0 }, children: reasoning }) : null
+          ]
+        }) : null
+      })(),
       // Strip row 2: the goal (clamped to two lines) and the input chips. The
       // goal is one line of prose; a 400-char prompt does not belong in a
       // record header, and its full text is one tab away.
