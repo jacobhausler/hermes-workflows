@@ -1,0 +1,271 @@
+// RC11 round 5 (layout lane, est-iryzk): the four ROUND-4 layout readbacks as
+// behavior. The real module loads against SDK/react stubs (test_title_resolver
+// precedent): JSX atoms are recorded calls, no DOM. Pixel geometry (the
+// filmstrip row's second baseline inside the fold, frame 20's drawer beside —
+// never over — the graph) is proved in a browser by the lane's probe; this file
+// pins the decisions a node harness can observe.
+//   R4-1  a running fleet row speaks ONE idle fact (REVISIONS item 18), never
+//         the banned adjective plus a second CAPS idle cell.
+//   R4-3  a picked node at the wide record tier opens in the drawer COLUMN
+//         beside the canvas, not over it (the band-wrap route).
+//   wires a band-wrap return leaves through the source's own gutter when that
+//         lane is clear — it does not sweep to the far right of the grid.
+//   glyph a stale/interrupted node card leads with '!', not the pending '⋯'.
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const here = dirname(new URL(import.meta.url).pathname)
+const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
+
+const stubSdk = `
+const atom = v => { let x = v; return { get: () => x, set: n => { x = n } } }
+export { atom }
+export const Badge = 'Badge', Button = 'Button', cn = (...a) => a.filter(Boolean).join(' ')
+export const Codicon = 'Codicon', EmptyState = 'EmptyState', ScrollArea = 'ScrollArea'
+export const StatusDot = 'StatusDot', PanelListRow = 'PanelListRow', PanelPill = 'PanelPill'
+export const PanelSectionLabel = 'PanelSectionLabel'
+export const atoms = { focusedSessionId: atom(''), focusedStoredSessionId: atom('') }
+export const host = { state: atoms, navigate: () => {}, notify: () => {} }
+export const ROUTES_AREA = 'routes', PANES_AREA = 'panes', TRANSCRIPT_DIRECTIVE_AREA = 'transcript.directives'
+export const COMPOSER_AREAS = { top: 'composer.top' }
+export const Tip = 'Tip'
+export const SIDEBAR_NAV_AREA = 'sidebar.nav', STATUSBAR_AREAS = { left: 'statusBar.left', right: 'statusBar.right' }
+export const queries = { list: { runs: [] }, run: null }
+export const useMutation = () => ({ isPending: false, mutate: () => {} })
+export const useQuery = q => (Array.isArray(q.queryKey) && q.queryKey[1] === 'run'
+  ? { data: queries.run, error: null }
+  : { data: queries.list, error: null })
+export const useQueryClient = () => ({ invalidateQueries: () => {} })
+export const useValue = a => (a && typeof a.get === 'function' ? a.get() : null)
+export const ctxRestStub = () => Promise.reject(new Error('no backend in test'))
+`
+const stubReact = `
+export const useEffect = () => {}, useId = () => 't-0', useRef = () => ({ current: null }), useState = i => [typeof i === 'function' ? i() : i, () => {}]
+export const useMemo = f => f(), useCallback = f => f, useLayoutEffect = () => {}
+export default { useEffect, useId, useRef, useState, useMemo, useCallback, useLayoutEffect }
+`
+const stubJsx = `
+export const jsx = (type, props, key) => ({ type, props: props || {}, key })
+export const jsxs = jsx
+export const Fragment = 'Fragment'
+`
+const tmp = mkdtempSync(join(tmpdir(), 'wf-r5-layout-'))
+const sdkPath = join(tmp, 'sdk-stub.mjs')
+writeFileSync(sdkPath, stubSdk)
+const reactPath = join(tmp, 'react-stub.mjs')
+writeFileSync(reactPath, stubReact)
+const jsxPath = join(tmp, 'jsx-stub.mjs')
+writeFileSync(jsxPath, stubJsx)
+const modPath = join(tmp, 'plugin-under-test.mjs')
+writeFileSync(modPath, src
+  .replaceAll("'@hermes/plugin-sdk'", JSON.stringify(pathToFileURL(sdkPath).href))
+  .replaceAll("'react'", JSON.stringify(pathToFileURL(reactPath).href))
+  .replaceAll("'react/jsx-runtime'", JSON.stringify(pathToFileURL(jsxPath).href)))
+const mod = await import(pathToFileURL(modPath).href)
+const sdk = await import(pathToFileURL(sdkPath).href)
+
+// Painted text: children plus every object-valued named slot (PanelListRow
+// paints title/meta/lead); primitive props (tooltips, classes) are not text.
+const texts = n => {
+  if (n == null || n === false) return []
+  if (typeof n === 'string' || typeof n === 'number') return [String(n)]
+  if (Array.isArray(n)) return n.flatMap(texts)
+  if (typeof n === 'object') {
+    const p = n.props ?? {}
+    return [p.children, ...Object.entries(p).filter(([k, v]) => k !== 'children' && typeof v === 'object').map(([, v]) => v)]
+      .flatMap(texts)
+  }
+  return []
+}
+const walk = (n, f) => {
+  if (n == null || typeof n !== 'object') return
+  if (Array.isArray(n)) return n.forEach(c => walk(c, f))
+  f(n)
+  const p = n.props ?? {}
+  for (const [k, v] of Object.entries(p)) if (k === 'children' || (typeof v === 'object' && v && v.props)) walk(v, f)
+}
+const find = (n, pred) => { const out = []; walk(n, e => { if (pred(e)) out.push(e) }); return out }
+
+let failures = 0
+const check = (name, fn) => {
+  try { fn(); console.log(`PASS ${name}`) } catch (e) { failures++; console.log(`FAIL ${name}: ${e.message}`) }
+}
+
+// -- R4-1 / item 18: one idle fact on a running fleet row ---------------------
+const now = Math.floor(Date.now() / 1000)
+const runningRow = idleAgo => mod.PaneRow({ run: {
+  id: 'r-live', name: 'tpl', status: 'running', updated: '2026-11-24T00:00:00Z', started: '2026-11-24T00:00:00Z',
+  nodes_done: 1, nodes_total: 2,
+  metrics: idleAgo == null ? { api_calls: 3 } : { last_activity: now - idleAgo, api_calls: 3 } }, thisChat: false })
+const idleSpan = row => find(row, e => typeof e.props?.children === 'string' && /(\bidle\b|^just now$)/.test(e.props.children))
+
+check('running row: no banned adjective, no CAPS idle cell', () => {
+  for (const ago of [2, 14, 60, 400, null]) {
+    const said = texts(runningRow(ago)).join(' ')
+    assert.ok(!/quiet, alive|fresh activity|activity unknown/.test(said), `adjective lane still painted (idle ${ago}): ${said}`)
+    assert.ok(!/IDLE/.test(said), `CAPS idle cell still painted (idle ${ago}): ${said}`)
+    assert.ok(/Running/.test(said), `the status word survives (idle ${ago}): ${said}`)
+  }
+})
+check('running row: exactly one idle fact, item 18 wording', () => {
+  // The row reads its own clock, so a second may pass between stamp and render.
+  const cases = [[14, /^1[45]s idle$/], [400, /^6m 4[01]s idle$/], [2, /^just now$/], [null, /^idle —$/]]
+  for (const [ago, re] of cases) {
+    const row = runningRow(ago)
+    const spans = idleSpan(row)
+    assert.equal(spans.length, 1, `one idle fact (idle ${ago}): ${texts(row).join(' ')}`)
+    assert.match(spans[0].props.children, re, `idle ${ago} reads as item 18 says`)
+    const said = texts(row).join(' ')
+    assert.equal(said.split(/\bidle\b|just now/).length - 1, 1, `idle speaks once (idle ${ago}): ${said}`)
+    assert.ok(/ended nodes/.test(said), `the progress fact still rides (idle ${ago}): ${said}`)
+  }
+})
+check('running row: the idle number is the coloured number and follows the idle tone', () => {
+  const ink = ago => idleSpan(runningRow(ago))[0].props.style?.color
+  const [a, b, c] = [ink(14), ink(60), ink(400)]
+  assert.ok(a && b && c, `idle ink set: ${a} / ${b} / ${c}`)
+  assert.ok(a !== b && b !== c && a !== c, `cooking / watch / stalled read three tones: ${a} / ${b} / ${c}`)
+})
+check('held row keeps its single dwell fact', () => {
+  const said = texts(mod.PaneRow({ run: { id: 'h', name: 'tpl', status: 'held', updated: '2026-11-24T00:00:00Z',
+    held_gate: { id: 'sign', question: 'Sign off?' } }, thisChat: false })).join(' ')
+  assert.ok(/Held/.test(said) && /Sign off\?/.test(said), `held row: ${said}`)
+  assert.ok(!/\bidle\b/.test(said), `a held row never grows an idle fact: ${said}`)
+})
+
+// -- R4-3: the wide-tier pick opens beside the canvas, never over it ----------
+check('wide tier + picked node: drawer column beside the canvas, one panel', () => {
+  const detail = { id: 'demo-hold', status: 'held', graph: { nodes: [{ id: 'plan' }, { id: 'lanes', after: ['plan'] }] },
+    nodes: { plan: { status: 'done' }, lanes: { status: 'done' } }, events: [] }
+  sdk.queries.run = detail
+  mod.$selRun.set('demo-hold')
+  mod.$selNode.set({ runId: 'demo-hold', nodeId: 'lanes' })
+  const page = mod.WorkflowsPage()
+  const [rec] = find(page, e => typeof e.type === 'function' && e.type.name === 'RecordSurface')
+  assert.ok(rec, 'the record route renders RecordSurface')
+  const surface = rec.type(rec.props)
+  const [body] = find(surface, e => e.props?.className === 'wf-rec-body')
+  assert.ok(body, 'record body present')
+  assert.equal(body.props['data-wf-width'], 'wide', 'the harness measures the wide tier (900-1499)')
+  assert.equal(body.props['data-wf-drawer'], 'column', 'a pick at the wide tier takes the drawer COLUMN (canvas re-packs beside it)')
+  const isDrawer = e => typeof e.type === 'function' && e.type.name === 'NodePanel' // const Drawer = NodePanel
+  assert.equal(find(surface, isDrawer).length, 1, 'exactly one node panel')
+  const [canvas] = find(surface, e => e.props?.className === 'wf-rec-canvas')
+  assert.equal(find(canvas, isDrawer).length, 0, 'the panel is not stacked inside the canvas column')
+  const drawers = find(surface, e => /\bwf-rec-drawer\b/.test(e.props?.className || ''))
+  assert.equal(drawers.length, 1, 'one drawer region')
+  assert.ok(!/is-overlay/.test(drawers[0].props.className), 'no overlay drawer: it never sits on the graph')
+  mod.$selNode.set(null); mod.$selRun.set(null); sdk.queries.run = null
+})
+check('no overlay geometry left in the sheet', () => {
+  assert.ok(!/data-wf-drawer="overlay"/.test(src), 'the overlay drawer mode is deleted with its rules')
+})
+
+// -- band-wrap return wires take the source's own gutter ----------------------
+const grab = name => {
+  const i = src.indexOf(`function ${name}(`)
+  if (i < 0) throw new Error(`no ${name}`)
+  let depth = 0, j = src.indexOf(') {', i) + 2
+  for (; j < src.length; j++) if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break
+  return src.slice(i, j + 1)
+}
+const routeEdge = new Function(`${grab('routeEdge')}; return routeEdge`)()
+const legs = d => {
+  const t = d.match(/[MHV]|-?\d+(?:\.\d+)?/g); const out = []; let x = 0, y = 0, i = 0
+  while (i < t.length) {
+    const op = t[i++]
+    if (op === 'M') { x = +t[i++]; y = +t[i++] } else if (op === 'H') { const nx = +t[i++]; out.push({ k: 'H', y, a: Math.min(x, nx), b: Math.max(x, nx) }); x = nx } else if (op === 'V') { const ny = +t[i++]; out.push({ k: 'V', x, a: Math.min(y, ny), b: Math.max(y, ny) }); y = ny }
+  }
+  return out
+}
+const pierces = (d, rects, skip) => legs(d).some(s => Object.entries(rects).some(([id, r]) => !skip.includes(id) && (s.k === 'H'
+  ? s.y > r.y && s.y < r.y + r.h && s.b > r.x && s.a < r.x + r.w
+  : s.x > r.x && s.x < r.x + r.w && s.b > r.y && s.a < r.y + r.h)))
+// Two bands at the 20-ladder's 1440 geometry: band 1 = plan | lanes | arms;
+// band 2 = summarize | ship | archive. A wrap from the MIDDLE column (lanes)
+// back to band 2's first column must not run out past the arms column.
+const R = {
+  plan: { x: 48, y: 20, w: 300, h: 62 }, lanes: { x: 396, y: 20, w: 300, h: 62 },
+  arm0: { x: 744, y: 20, w: 182, h: 66 }, arm1: { x: 744, y: 112, w: 182, h: 66 },
+  summarize: { x: 48, y: 260, w: 300, h: 80 }, ship: { x: 396, y: 260, w: 300, h: 62 }, archive: { x: 744, y: 260, w: 300, h: 80 }
+}
+check('band wrap from a middle column leaves through its own gutter', () => {
+  const r = R.lanes, t = R.summarize
+  const d = routeEdge(r.x + r.w, r.y + 31, t.x, t.y + 40, R, ['lanes', 'summarize'])
+  const maxX = Math.max(...legs(d).map(s => s.k === 'H' ? s.b : s.x))
+  assert.ok(maxX <= r.x + r.w + 24, `the return stays in lanes' right gutter (max x ${maxX} <= ${r.x + r.w + 24}): ${d}`)
+  assert.ok(!pierces(d, R, ['lanes', 'summarize']), `no unrelated card is pierced: ${d}`)
+})
+check('band wrap from the last column is no longer than before (16 non-regression)', () => {
+  const r = R.archive, t = { x: 48, y: 420, w: 300, h: 62 }
+  const rects = { ...R, next: t }
+  const d = routeEdge(r.x + r.w, r.y + 40, t.x, t.y + 31, rects, ['archive', 'next'])
+  const maxH = Math.max(...legs(d).filter(s => s.k === 'H').map(s => s.b - s.a))
+  const gridRight = Math.max(...Object.values(rects).map(q => q.x + q.w))
+  assert.ok(maxH <= gridRight + 24 - (t.x - 16), `longest leg ${maxH} never exceeds the old right-gutter sweep: ${d}`)
+  assert.ok(!pierces(d, rects, ['archive', 'next']), `no unrelated card is pierced: ${d}`)
+})
+check('band wrap with a walled gutter still pierces nothing', () => {
+  // a card straddling lanes' right gutter below band 1 walls the short lane
+  const rects = { ...R, wall: { x: 690, y: 150, w: 60, h: 90 } }
+  const r = R.lanes, t = R.summarize
+  const d = routeEdge(r.x + r.w, r.y + 31, t.x, t.y + 40, rects, ['lanes', 'summarize'])
+  assert.ok(!pierces(d, rects, ['lanes', 'summarize']), `the route pierces nothing: ${d}`)
+})
+
+// -- stale glyph lookup -------------------------------------------------------
+check('stale and interrupted node cards lead with !, not the pending ⋯', () => {
+  for (const status of ['stale', 'interrupted']) {
+    const card = mod.NodeCard({ runId: 'r', def: { id: 'embed' }, st: { status }, gate: null, events: [] })
+    const glyphs = find(card, e => e.props?.['aria-hidden'] === true && typeof e.props.children === 'string')
+      .map(e => e.props.children)
+    assert.ok(glyphs.includes('!'), `${status} card glyphs: ${JSON.stringify(glyphs)}`)
+    assert.ok(!glyphs.includes('⋯'), `${status} card never reads pending: ${JSON.stringify(glyphs)}`)
+  }
+  const pending = mod.NodeCard({ runId: 'r', def: { id: 'later' }, st: { status: 'pending' }, gate: null, events: [] })
+  assert.ok(find(pending, e => e.props?.['aria-hidden'] === true && e.props.children === '⋯').length === 1, 'positive control: pending stays ⋯')
+})
+
+// -- 26 med: the rail row backing the open record is marked -------------------
+check('the open run\'s fleet row carries aria-current (selection plate)', () => {
+  const runs = [{ id: 'a', name: 'A', status: 'done', updated: '2026-11-24T00:00:00Z' },
+    { id: 'b', name: 'B', status: 'done', updated: '2026-11-24T00:00:00Z' }]
+  sdk.queries.list = { runs, total: 2 }
+  mod.$selRun.set('b')
+  const pane = mod.WorkflowsPane({})
+  const rows = find(pane, e => e.props?.className === 'wf-fleet-row')
+  assert.equal(rows.length, 2, 'two fleet rows')
+  const cur = rows.filter(e => e.props['aria-current'] === 'true').map(e => e.props.children.props.run.id)
+  assert.deepEqual(cur, ['b'], 'exactly the open run is current')
+  mod.$selRun.set(null)
+  const none = find(mod.WorkflowsPane({}), e => e.props?.className === 'wf-fleet-row' && e.props['aria-current'] === 'true')
+  assert.equal(none.length, 0, 'no record open, no current row')
+  sdk.queries.list = { runs: [] }
+})
+
+// -- 20 ladder: a gate card's body (question, ledger line, options) hangs
+// below its measured box; a return trunk must not run through it.
+check('band wrap clears a gate card\'s overflowing body (hb), ports still on h', () => {
+  // the 1440 rig geometry, plane-relative: summarize -> ship wraps band 1 -> 2;
+  // sign's box is 96px but its body ink reaches 283px below its top
+  const G = {
+    'lanes.0': { x: 24, y: 125, w: 182, h: 44 }, 'lanes.1': { x: 24, y: 217, w: 182, h: 44 },
+    'lanes.2': { x: 24, y: 309, w: 182, h: 45 },
+    'lanes.3': { x: 24, y: 402, w: 182, h: 44 }, 'lanes.4': { x: 24, y: 494, w: 182, h: 44 },
+    'lanes.5': { x: 24, y: 586, w: 182, h: 44 },
+    summarize: { x: 254, y: 125, w: 300, h: 81 }, sign: { x: 254, y: 254, w: 300, h: 96, hb: 283 },
+    ship: { x: 24, y: 654, w: 300, h: 96 }
+  }
+  const s = G.summarize, t = G.ship
+  const d = routeEdge(s.x + s.w, s.y + 40, t.x, t.y + 48, G, ['summarize', 'ship'])
+  const body = { sign: { ...G.sign, h: G.sign.hb } }
+  assert.ok(!pierces(d, body, []), `the trunk runs under sign's options, not through them: ${d}`)
+  assert.ok(!pierces(d, G, ['summarize', 'ship']), `no unrelated box is pierced: ${d}`)
+  assert.match(d, /^M 554 165 /, 'the source port stays at the box mid-height')
+})
+
+console.log(failures ? `r5 layout FAIL (${failures})` : 'r5 layout ALL PASS')
+process.exit(failures ? 1 : 0)
