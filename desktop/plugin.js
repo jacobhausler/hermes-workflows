@@ -3722,6 +3722,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // the control the keyboard reached (item 3's Tab capture shows it on the
   // first option), and the row keeps one while any descendant holds focus.
   `.wf-fleet-row:hover { background: var(--wf-tertiary-fill); }\n` +
+  `.wf-fleet-row[aria-current="true"] { background: var(--wf-selected); box-shadow: inset 0 0 0 1px var(--wf-selected-border); }\n` +
   `.wf-fleet-row:focus-within { outline: 2px solid var(--wf-accent); outline-offset: -2px; }\n` +
   `.wf-rc11-root :is(button,[role="button"]):focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; border-radius: var(--wf-radius-control); }\n` +
   // Item 3's held anatomy grows a third line (the option row), so the item-1
@@ -6745,6 +6746,10 @@ export function WorkflowsPane({ landing = false } = {}) {
   const { data, error, isFetching, dataUpdatedAt } = useQuery(listQuery())
   const qc = useQueryClient()
   const [filter, setFilter] = useState('All')
+  // r5:layout (26 med): the row backing the open record wears the selection
+  // plate (--wf-selected under --wf-selected-border, the active chip's pair),
+  // so the rail says which run the record beside it is.
+  const openRun = useValue($selRun)
   // REVISIONS item 2 (RC-02): the rail and the landing are ONE component in
   // two containers, so the anatomy keys to the CONTAINER. One ResizeObserver
   // on the pane root publishes data-wf-width and the ONE sheet carries every
@@ -6981,7 +6986,7 @@ export function WorkflowsPane({ landing = false } = {}) {
         // React's jsx(type, props, key) takes NO positional children — the
         // row element rides props.children or the wrapper renders empty.
         ...list.map(r => jsx('div', {
-          className: 'wf-fleet-row', tabIndex: 0,
+          className: 'wf-fleet-row', tabIndex: 0, 'aria-current': openRun === r.id ? 'true' : undefined,
           children: jsx(PaneRow, { run: r, thisChat: owned.has(r.id), onAsk: openAskDoor }, r.id)
         }, `row-${title}-${r.id}`))
       ]

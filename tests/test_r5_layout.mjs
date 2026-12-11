@@ -229,5 +229,22 @@ check('stale and interrupted node cards lead with !, not the pending ⋯', () =>
   assert.ok(find(pending, e => e.props?.['aria-hidden'] === true && e.props.children === '⋯').length === 1, 'positive control: pending stays ⋯')
 })
 
+// -- 26 med: the rail row backing the open record is marked -------------------
+check('the open run\'s fleet row carries aria-current (selection plate)', () => {
+  const runs = [{ id: 'a', name: 'A', status: 'done', updated: '2026-11-24T00:00:00Z' },
+    { id: 'b', name: 'B', status: 'done', updated: '2026-11-24T00:00:00Z' }]
+  sdk.queries.list = { runs, total: 2 }
+  mod.$selRun.set('b')
+  const pane = mod.WorkflowsPane({})
+  const rows = find(pane, e => e.props?.className === 'wf-fleet-row')
+  assert.equal(rows.length, 2, 'two fleet rows')
+  const cur = rows.filter(e => e.props['aria-current'] === 'true').map(e => e.props.children.props.run.id)
+  assert.deepEqual(cur, ['b'], 'exactly the open run is current')
+  mod.$selRun.set(null)
+  const none = find(mod.WorkflowsPane({}), e => e.props?.className === 'wf-fleet-row' && e.props['aria-current'] === 'true')
+  assert.equal(none.length, 0, 'no record open, no current row')
+  sdk.queries.list = { runs: [] }
+})
+
 console.log(failures ? `r5 layout FAIL (${failures})` : 'r5 layout ALL PASS')
 process.exit(failures ? 1 : 0)
