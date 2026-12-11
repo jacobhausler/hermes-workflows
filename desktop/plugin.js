@@ -4287,8 +4287,15 @@ function useCardRects(canvasRef, deps, scaleRef) {
       const out = {}
       for (const c of el.querySelectorAll('[data-node]')) {
         const r = c.getBoundingClientRect()
+        // r5:layout: hb is the card's INK height — a held gate's question,
+        // ledger line and options overflow its box, and routeEdge must treat
+        // that ink as an obstacle (frame 20's trunk ran along sign's ledger
+        // line). Ports stay on h, the box, so wire anchors never move.
+        let bottom = r.bottom
+        for (const d of c.querySelectorAll('*')) { const b = d.getBoundingClientRect(); if (b.height && b.bottom > bottom) bottom = b.bottom }
         out[c.dataset.node] = {
-          x: (r.left - base.left) / k, y: (r.top - base.top) / k, w: r.width / k, h: r.height / k
+          x: (r.left - base.left) / k, y: (r.top - base.top) / k, w: r.width / k, h: r.height / k,
+          hb: (bottom - r.top) / k
         }
       }
       setRects(out)
@@ -4451,7 +4458,10 @@ function routeEdge(x1, y1, x2, y2, rects, skip) {
   // sampled-collision law moved onto orthogonal segments. Deterministic;
   // no junction semantics claimed.
   const entries = Object.entries(rects).filter(([id]) => !skip.includes(id))
-  const pierce = (r, x, y) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h
+  // r5:layout: a card's obstacle runs to its INK bottom (hb, measured by
+  // useCardRects: a held gate's options hang below its box); ports use h.
+  const inkB = r => r.y + (r.hb ?? r.h)
+  const pierce = (r, x, y) => x > r.x && x < r.x + r.w && y > r.y && y < inkB(r)
   const segBlocked = (ax, ay, bx, by) => {
     for (let i = 0; i <= 24; i++) {
       const x = ax + (bx - ax) * (i / 24), y = ay + (by - ay) * (i / 24)
@@ -4503,16 +4513,16 @@ function routeEdge(x1, y1, x2, y2, rects, skip) {
     if (trunk) {
       const all = Object.values(rects)
       const src = all.find(r => Math.abs(r.x + r.w - x1) < 1 && y1 >= r.y && y1 <= r.y + r.h)
-      const floor = src ? src.y + src.h : y1
-      const rows = [...new Set(all.map(r => r.y + r.h + 12))].filter(y => y > floor && y < y2).sort((a, b) => a - b)
-      const gutter = y => !all.some(r => y > r.y && y < r.y + r.h)
+      const floor = src ? inkB(src) : y1
+      const rows = [...new Set(all.map(r => inkB(r) + 12))].filter(y => y > floor && y < y2).sort((a, b) => a - b)
+      const gutter = y => !all.some(r => y > r.y && y < inkB(r))
       const row = rows.find(y => gutter(y) && !firstBlocked(y)) ?? rows.find(y => !firstBlocked(y))
       if (row != null) return `M ${x1} ${y1} H ${gx} V ${row} H ${lx} V ${y2} H ${x2}`
     }
     let ry = Math.max(8, (y1 + y2) / 2)
     let first = firstBlocked(ry)
     for (let i = 0; first && i < 96; i++) {
-      const down = first.y + first.h + 18, up = Math.max(8, first.y - 18)
+      const down = inkB(first) + 18, up = Math.max(8, first.y - 18)
       ry = Math.abs(down - ry) <= Math.abs(ry - up) ? Math.max(8, down) : up
       first = firstBlocked(ry)
     }
