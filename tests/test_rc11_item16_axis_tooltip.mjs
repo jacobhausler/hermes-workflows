@@ -103,7 +103,8 @@ const closed = ms => ({ status: 'done', events: [event(0, 'node.started', 'a'), 
     event(1000, 'node.failed', 'refusal', { error_class: 'inputs' }),
     event(10000, 'node.started', 'a'), event(20000, 'node.failed', 'a', { error_class: 'timeout' }),
     event(20000, 'gate.held', 'g'), event(40000, 'gate.skipped', 'g', { on_skip: 'prune' }),
-    event(50000, 'node.cancelled', 'c'), event(60000, 'node.skipped', 's')] })
+    event(48000, 'node.started', 'c'), event(50000, 'node.cancelled', 'c'),
+    event(55000, 'node.cancelled', 'close-only'), event(60000, 'node.skipped', 's')] })
   const peek = draw()
   const refusal = row(peek, 'refusal')
   const expected = `node.failed · error_class=inputs · closed ${localClock(1000)} · start and duration unavailable`
@@ -119,7 +120,23 @@ const closed = ms => ({ status: 'done', events: [event(0, 'node.started', 'a'), 
   assert.equal(desc(row(draw(), 'refusal')).hidden, true)
   assert.equal(clock(row(peek, 'a')).title, `child wall (node.started → node.failed · error_class=timeout) · ${localClock(10000)} → ${localClock(20000)}`)
   assert.equal(clock(row(peek, 'g')).title, `gate wall (gate.held → gate.skipped · pruned) · ${localClock(20000)} → ${localClock(40000)}`)
-  assert.match(clock(row(peek, 'c')).title, /^cancelled \(node\.cancelled → node\.cancelled\)/)
+  const startedCancel = row(peek, 'c')
+  const startedCancelDescription = `cancelled (node.started → node.cancelled) · ${localClock(48000)} → ${localClock(50000)}`
+  assert.equal(clock(startedCancel).children, '2s')
+  assert.equal(clock(startedCancel).title, startedCancelDescription)
+  assert.equal(desc(startedCancel).children, startedCancelDescription)
+  const closeOnlyCancel = row(peek, 'close-only')
+  const closeOnlyDescription = `node.cancelled · closed ${localClock(55000)} · start and duration unavailable`
+  assert.equal(clock(closeOnlyCancel).children, localClock(55000))
+  assert.equal(clock(closeOnlyCancel).title, closeOnlyDescription)
+  assert.equal(desc(closeOnlyCancel).children, closeOnlyDescription)
+  assert.equal(desc(closeOnlyCancel).hidden, true)
+  closeOnlyCancel.props.onFocus()
+  const focusedCloseOnlyCancel = row(draw(), 'close-only')
+  assert.equal(desc(focusedCloseOnlyCancel).hidden, false)
+  assert.equal(desc(focusedCloseOnlyCancel).children, closeOnlyDescription)
+  focusedCloseOnlyCancel.props.onBlur()
+  assert.equal(desc(row(draw(), 'close-only')).hidden, true)
   assert.match(clock(row(peek, 's')).title, /^skipped \(node\.skipped → node\.skipped\)/)
 }
 console.log('ALL PASS: WF-06/item 16 — rendered run and row clock sources, truthful fitted ticks, focus disclosure')

@@ -5411,8 +5411,15 @@ function Timeline({ detail }) {
       spans.set(e.node, sp)
     } else if (e.event === 'node.cancelled') {
       // A fan-out stop folds all items to cancelled and journals this typed
-      // event (wf.py); its row is neutral, and it closes the span.
-      spans.set(e.node, { id: e.node, start: ts, end: ts, kind: 'node', status: 'cancelled', startEvent: e.event, endEvent: e.event })
+      // event (wf.py); its row is neutral, and it closes the span. Keep an
+      // observed node.started; without one, this is a close-only point.
+      const prior = spans.get(e.node)
+      const sp = prior?.startEvent === 'node.started'
+        ? prior : { id: e.node, start: null, kind: 'node' }
+      sp.end = ts
+      sp.endEvent = e.event
+      sp.status = 'cancelled'
+      spans.set(e.node, sp)
     } else if (e.event === 'gate.held') { spans.delete(e.node); spans.set(e.node, { id: e.node, start: ts, end: null, kind: 'gate', status: 'held', startEvent: e.event }) }
     else if (e.event === 'gate.released' || e.event === 'gate.skipped' || e.event === 'gate.answered') {
       const sp = spans.get(e.node); if (sp) { sp.end = ts; sp.endEvent = e.event; sp.onSkip = e.on_skip; sp.status = e.on_skip === 'prune' ? 'skipped' : 'done' }
