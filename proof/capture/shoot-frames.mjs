@@ -514,6 +514,18 @@ const INSTR = `(() => { ${PAGE_LIB}
   const r = el.getBoundingClientRect()
   return JSON.stringify({ text: (el.textContent || '').trim().slice(0, 240), y: Math.round(r.y), inView: r.y >= 0 && r.bottom <= innerHeight })
 })()`
+const RECORD_TOP = `(() => {
+  const back = document.querySelector('.fx-page button[aria-label="Back"]')
+  if (!back) return null
+  const before = back.getBoundingClientRect().top
+  // The existing answer receipt can take focus on mount and scroll the record.
+  // Start the main still at the top; do not change focus or scroll the rail.
+  for (let el = back.parentElement; el; el = el.parentElement) {
+    if (el.scrollTop) el.scrollTop = 0
+  }
+  const r = back.getBoundingClientRect()
+  return { before_y: Math.round(before), y: Math.round(r.top), visible: r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }
+})()`
 fs.mkdirSync(OUT, { recursive: true })
 const rows = []
 const manifestBody = () => ({
@@ -573,7 +585,7 @@ for (const f of TABLE) {
   await send('Page.navigate', { url })
   let ready = null, probe = null, err = null, png = null, instrumentScrolled = null, shotSha = null
   // r5:motion: per-scene evidence (all null unless the row asks for it).
-  let instrumentText = null, glyphCensus = null, pulseRecord = null, keyboard = null
+  let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null
   const companions = []
   try {
     for (let i = 0; i < 60 && !ready; i++) {
@@ -615,7 +627,11 @@ for (const f of TABLE) {
     // r5:motion: the keyboard-only flow runs BEFORE the probe and the shot —
     // the frame is the state the keys left behind.
     if (f.keys === 'gate') keyboard = await keyboardGate()
-    if (f.instrument === 'companion') instrumentText = JSON.parse(await evalJson(INSTR))
+    if (f.instrument === 'companion') {
+      recordHeader = await evalJson(RECORD_TOP)
+      if (!recordHeader?.visible) throw new Error('instrument scene: record header not visible before main shot')
+      instrumentText = JSON.parse(await evalJson(INSTR))
+    }
     probe = JSON.parse(await evalJson(PROBE))
     glyphCensus = JSON.parse(await evalJson(GLYPHS))
     png = path.join(OUT, f.frame)
@@ -653,6 +669,7 @@ for (const f of TABLE) {
     frame_probe: probe && { toasts: probe.toasts, pluginSheetRules: probe.pluginSheets.map(s => s.rules) },
     instrument_scrolled: f.instrument === true ? instrumentScrolled : null,
     instrument_text: instrumentText,
+    ...(f.instrument === 'companion' ? { record_header: recordHeader } : {}),
     companions,
     motion_probe: probe && { reduced: probe.reduced, anims: probe.anims, declared: probe.declared, keyframes: probe.keyframes },
     ...(SET === 'battle' ? { glyph_census: glyphCensus, fleet_geometry: probe && probe.fleet } : {}),
