@@ -633,4 +633,36 @@ const labelsIn = tree => texts(tree)
   assert.ok(bBtnTexts.includes('20s'), 'the b row shows its CHILD wall (20s), not the run wall')
 }
 
+// ---- RC11 O-3: the model line names the execution's OWN observed route --------
+{
+  const route = (model, extra = {}) => ({ route: { model, provider: 'anthropic', attempt: 1, phase: 'live', ...extra } })
+  const modelLine = tree => walk(tree).find(n => n.props?.className?.startsWith?.('wf-node-model'))
+  // served != configured: the full served id, provider and attempt; the pin as a labelled aside.
+  const live = render({ detail: detailFor(graphNode(), { status: 'running', type: 'agent', attempts: 2, metrics: route('anthropic/claude-opus-5-5') }), sel: { runId: 'r1', nodeId: 'a' } })
+  const lt = texts(modelLine(live)).join('|')
+  assert.ok(lt.includes('anthropic/claude-opus-5-5 · anthropic · attempt 2 · configured m'), `O-3: served route on the model line: ${lt}`)
+  assert.ok(lt.includes('reasoning medium'))
+  // settled stamp reads as served (title), same line.
+  const done = render({ detail: detailFor(graphNode(), { status: 'done', type: 'agent', metrics: route('m', { phase: 'settled', attempt: 0 }) }), sel: { runId: 'r1', nodeId: 'a' } })
+  const dChip = walk(modelLine(done)).find(n => n.props?.className === 'wf-model')
+  assert.equal(dChip.props.children, 'm · anthropic', 'served == configured: no redundant configured aside, no attempt-1 word')
+  assert.match(dChip.props.title, /^served m · anthropic$/)
+  // a non-agent node prints no model line at all.
+  const shell = render({ detail: detailFor({ id: 'a', type: 'shell', cmd: 'true', model: 'm' }, { status: 'done', type: 'shell' }), sel: { runId: 'r1', nodeId: 'a' } })
+  assert.equal(modelLine(shell), undefined, 'O-3: a non-agent node has no model line')
+  // a fan pick reads the ARM's route (item_metrics[i]); the parent's fold never answers for it.
+  const fo = { id: 'f', type: 'agent', model: 'pinned/fan', fanout: { items: ['alpha', 'beta'], goal: 'do {item}' } }
+  const shown = { status: 'running', type: 'agent', fanout: true, metrics: route('parent/fold'),
+    item_metrics: { 0: route('arm/zero', { attempt: 0 }), 1: {} } }
+  const pick = index => render({ detail: { id: 'r1', status: 'running', graph: { nodes: [fo] }, nodes: { f: shown }, events: [] },
+    sel: { runId: 'r1', nodeId: 'f' }, fanItem: { runId: 'r1', nodeId: 'f', index } })
+  const p0 = texts(modelLine(pick(0))).join('|')
+  assert.ok(p0.includes('arm/zero · anthropic · configured pinned/fan') && !p0.includes('parent/fold'), `O-3: arm 0 reads its own route: ${p0}`)
+  const p1 = texts(modelLine(pick(1))).join('|')
+  assert.ok(p1.includes('configured pinned/fan · not observed') && !p1.includes('parent/fold') && !p1.includes('arm/zero'),
+    `O-3: an arm with no route never borrows a sibling's or the parent's: ${p1}`)
+  const whole = texts(modelLine(render({ detail: { id: 'r1', status: 'running', graph: { nodes: [fo] }, nodes: { f: shown }, events: [] }, sel: { runId: 'r1', nodeId: 'f' } }))).join('|')
+  assert.ok(whole.includes('configured pinned/fan') && !whole.includes('parent/fold'), `O-3: the fan parent shows only its labelled pin: ${whole}`)
+}
+
 console.log('ALL PASS: NodePanel — one node truth, closed facts, unknown-not-zero, tabs by status, one tail, no second assembler, 2.0 cancelled-neutral + item-owned facts + timeline grammar')
