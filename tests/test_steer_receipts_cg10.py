@@ -219,6 +219,18 @@ jl(r2 / "inbox.jsonl", [{"node": "w", "text": CANARY}])
 check(api._view(r2, full=True)["nodes"]["w"]["steer"] == {"queued": 1, "baked": 0, "consumed": 0},
       "R7 no events.jsonl: counts only, nothing invented")
 
+# ---- R8b live push only, in a run that never queued (no inbox.jsonl) ----
+r3 = mkrun("cg10-liveonly", {"name": "cg10c", "nodes": [{"id": "w", "type": "agent", "goal": "w"}]},
+           {"w": RUNNING})
+jl(r3 / "events.jsonl", [ev("23:00:00", "run.started"),
+                         ev("23:05:00", "steer.delivered", node="w", chars=40, session_id="SECRET", ack="queued")])
+lv = api._view(r3, full=True)["nodes"]["w"].get("steer")
+check(lv == {"receipts": [{"id": "e2", "stage": "delivered", "at": "2026-12-10T23:05:00+00:00", "n": 1}],
+             "receipts_total": 1},
+      f"R8 no inbox at all: the live-push receipt still shows, the counts stay absent (unknown), never zeros: {json.dumps(lv)}")
+check(door.act_status({"run_id": r3.name})["nodes"]["w"].get("steer") is None,
+      "R9 status keeps the absent-inbox law (no steer fact)")
+
 # ---- R10 one events read per response, independent of the steered-node count ----
 def events_opens(run):
     seen = []

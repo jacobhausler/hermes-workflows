@@ -358,6 +358,11 @@ def _view(r, full=False, lock_state=None):
         # rewrites them.
         events = _events(r)
         nodes = {}
+        # RC11 CG-10: the steer receipts of every node in this response ride
+        # ONE bounded events.jsonl read (wfcommon.steer_receipt_index), never
+        # one per node. Fan-out items stay counts-only (the log names the
+        # parent, never the item), so the item join below takes no index.
+        steer_receipts = common.steer_receipt_index(r, st["nodes"])
         # Read at most eight exact bindings per detail response; never in the
         # fleet census. Reuse results for the same run/session, not across views.
         thinking_cache = {}
@@ -391,7 +396,8 @@ def _view(r, full=False, lock_state=None):
             # verbatim (was: done|failed only, which dropped `partial` output even
             # though the read model treats partial as output, wfcommon.run_state).
             facts = common.node_facts(r, nid, graph=st["graph"], byid=byid_pub,
-                                      fp_memo=fp_memo, legacy_memo=legacy_memo)
+                                      fp_memo=fp_memo, legacy_memo=legacy_memo,
+                                      steer_receipts=steer_receipts)
             if facts is not None:
                 facts = {k: x for k, x in facts.items() if k != "status"}
                 nodes[nid].update(facts)

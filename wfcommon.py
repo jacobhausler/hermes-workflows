@@ -8958,7 +8958,7 @@ def _aggregate_item_fact(r, nid, index, graph=None, byid=None, fp_memo=None, leg
 
 
 def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legacy_memo=None,
-               inbox_msgs=None):
+               inbox_msgs=None, steer_receipts=None):
     """Record facts for one node (fan-out item via `index`), plus its steer truth.
     A current done aggregate supersedes leftover running item spawn facts.
     None when the node has no record at all (never fabricate a record).
@@ -8980,7 +8980,9 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
     per-node map or an unmemoized ancestor re-walk. `inbox_msgs` is the same
     reuse for the steer fact: the caller's ONE read AND parse of inbox.jsonl
     per response (`_INBOX_ABSENT` = that probe found no inbox); None keeps
-    the standalone per-call read byte-identical."""
+    the standalone per-call read byte-identical. `steer_receipts` (RC11
+    CG-10) is the response's ONE steer_receipt_index, handed to the steer
+    fact; None keeps the counts-only steer shape."""
     name = str(nid) + (f".{index}" if index is not None else "")
     rec = jload(Path(r) / "nodes" / f"{name}.json")
     if not isinstance(rec, dict):
@@ -9017,7 +9019,7 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["output"] = "unknown"
     if superseded:
         facts["superseded_by_aggregate"] = source
-    facts["steer"] = _steer_state(Path(r), name, inbox_msgs=inbox_msgs)
+    facts["steer"] = _steer_state(Path(r), name, inbox_msgs=inbox_msgs, receipts=steer_receipts)
     if rec.get("profile"):
         facts["profile"] = rec["profile"]
         facts["profile_home"] = rec.get("profile_home") or "unknown"
@@ -9049,7 +9051,81 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
 # absent inbox instead of the ONE probe.
 _INBOX_ABSENT = object()
 
-def _steer_state(r, name, inbox_msgs=None):
+#: RC11 CG-10: the most steer receipts one node record projects. A receipt
+#: ledger is read by position (newest first), so the projection keeps the
+#: newest rows and `receipts_total` keeps the exact count of the rest.
+STEER_RECEIPTS_MAX = 6
+#: The recorded steer events and the stage each one is a receipt of (the
+#: door's queue/push, the runner's bake-at-spawn, the child's inbox pull).
+_STEER_RECEIPT_STAGE = {"steer.queued": "queued", "steer.delivered": "delivered",
+                        "steer.baked": "baked", "steer.consumed": "consumed"}
+
+
+def steer_receipt_index(r, names):
+    """RC11 CG-10: the ONE events.jsonl read behind every node's steer
+    receipts in a response — {name: {"rows": [...], "total": n}} for the
+    requested node names only (memory is bounded by len(names) x
+    STEER_RECEIPTS_MAX, whatever the log's size). A receipt is a recorded
+    `steer.*` row addressed to the node; its id is `e<line>`, the row's
+    1-based PHYSICAL line in the append-only log (its one writer only
+    appends, so the line never moves; a torn or corrupt line still owns its
+    number). Only identity/time/stage ride — {id, stage, at, n, spawn} —
+    never the text, its length, the session id, the ack or the push reason.
+    Total order: newest first = descending line number, because the line IS
+    the receipt's identity and the writer appends in recording order (ts has
+    one-second resolution and ties). Not receipts: a zero-line bake (the
+    runner logs one per spawn whether or not anything was steered), and a
+    bake/pull row whose spawn has no bake file of THIS name — the runner logs
+    a fan-out item's bake and pull under the parent id with no index, so
+    they can be attributed to neither the parent nor an item (items stay
+    counts-only). An unreadable log answers {} (counts only, nothing
+    invented)."""
+    want = {str(n) for n in names}
+    out = {}
+    try:
+        bakes = {p.name for p in (Path(r) / "steer").glob("*.a*.jsonl")}
+    except OSError:
+        bakes = set()
+    try:
+        with open(Path(r) / "events.jsonl", encoding="utf-8") as f:
+            for line_no, line in enumerate(f, 1):
+                if '"steer.' not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(ev, dict) or ev.get("node") not in want:
+                    continue
+                stage = _STEER_RECEIPT_STAGE.get(ev.get("event"))
+                if stage is None:
+                    continue
+                name = ev["node"]
+                row = {"id": f"e{line_no}", "stage": stage,
+                       "at": ev["ts"] if isinstance(ev.get("ts"), str) else None}
+                if stage in ("queued", "delivered"):
+                    row["n"] = 1   # the door writes exactly one line per steer call
+                else:
+                    count = ev.get("n_lines" if stage == "baked" else "pulled")
+                    spawn = ev.get("spawn_no" if stage == "baked" else "spawn")
+                    spawn = int(spawn) if isinstance(spawn, int) or (
+                        isinstance(spawn, str) and spawn.isdecimal()) else None
+                    if count == 0 or spawn is None or f"{name}.a{spawn}.jsonl" not in bakes:
+                        continue
+                    row["n"] = count if isinstance(count, int) else None
+                    row["spawn"] = spawn
+                slot = out.setdefault(name, {"rows": [], "total": 0})
+                slot["total"] += 1
+                slot["rows"].append(row)
+                del slot["rows"][:-STEER_RECEIPTS_MAX]
+    except OSError:
+        return {}
+    for slot in out.values():
+        slot["rows"].reverse()
+    return out
+
+
+def _steer_state(r, name, inbox_msgs=None, receipts=None):
     """B1 + #17 evidence read model for one node/item record, keyed by the
     COMPOSED item name (`node` or `node.<index>` — exactly what `_node_file`
     names the per-spawn bake files): queued = lines addressed to the node in
@@ -9064,14 +9140,28 @@ def _steer_state(r, name, inbox_msgs=None):
     parsed once, not per node); `_INBOX_ABSENT` is that law already answered
     by the caller's probe (None, no re-read); None keeps the standalone
     per-call read byte-identical — including the absent-inbox law (an
-    unreadable inbox answers None, bake files included)."""
+    unreadable inbox answers None, bake files included).
+    RC11 CG-10: `receipts` is the response's ONE steer_receipt_index; when
+    given and it holds rows for `name`, the counts gain `receipts` (bounded,
+    newest first) and `receipts_total` — and a node whose only steer is a
+    recorded live push shows it (beside honest zero counts, or with the
+    counts absent when no inbox is readable). None (the door's
+    status payload, every standalone caller) keeps the counts-only shape."""
+    rc = (receipts or {}).get(name)
+    # RC11 CG-10: the absent-inbox law answers the COUNTS (None — no count is
+    # established); a recorded receipt is still a recorded receipt. A live
+    # push never touches the inbox, so a node steered only live in a run that
+    # never queued shows its receipts with the counts absent (the panel reads
+    # them unknown), never invented zeros.
+    only_receipts = ({"receipts": [dict(x) for x in rc["rows"]], "receipts_total": rc["total"]}
+                     if rc else None)
     if inbox_msgs is _INBOX_ABSENT:
-        return None
+        return only_receipts
     if inbox_msgs is None:
         try:
             raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
         except OSError:
-            return None
+            return only_receipts
         msgs = []
         for l in raw:
             try:
@@ -9101,9 +9191,9 @@ def _steer_state(r, name, inbox_msgs=None):
             delivered = min(int(cur.read_text().strip() or "0"), baked)
         except (OSError, ValueError):
             delivered = 0
-    if not addressed and not baked:
+    if not addressed and not baked and not rc:
         return None
-    return {"queued": addressed, "baked": baked, "consumed": delivered}
+    return {"queued": addressed, "baked": baked, "consumed": delivered, **(only_receipts or {})}
 
 
 def run_summary(runs, executed=None, live=None):
