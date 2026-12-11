@@ -42,6 +42,28 @@ const LONG = 'openrouter/anthropic/claude-opus-5-5-20261201-preview-extended-con
 const route = (model, extra = {}) => ({ route: { model, provider: 'anthropic', attempt: 0, phase: 'live', ...extra } })
 const agent = extra => ({ id: 'a', type: 'agent', model: 'qwen38-next', provider: 'haus', ...extra })
 
+// The transcript's dependency strip is separate from MiniGraph. The same
+// run's tray chain keeps the node's full identity in its accessible name.
+{
+  const names = ['jsx', 'jsxs', 'modelOf', 'modelChip', 'nodeState', 'fanOpenFor', 'useValue', '$fanOpen',
+    'DIRECTIVE_INK', 'capLabel', 'columnGroups', 'depthMap', 'trayInk', 'statusLabel']
+  const { DirectiveStrip, TrayChain } = new Function(...names,
+    `${grab('DirectiveStrip')}\n${grab('TrayChain')}\nreturn { DirectiveStrip, TrayChain }`)(
+    jsx, jsxs, modelOf, modelChip, (def, states) => states[def.id]?.status || 'pending',
+    () => null, () => null, {}, {}, s => s, nodes => [[0, nodes]], () => null, () => null, s => s)
+  const detail = { graph: { nodes: [agent(), { id: 'b', type: 'gate', model: 'bad-pin' }] },
+    nodes: { a: { status: 'running', metrics: route(LONG) }, b: { status: 'held', metrics: route('bad-model') } } }
+  const transcript = DirectiveStrip({ detail })
+  assert.equal(chips(transcript).length, 1)
+  assert.equal(chipText(chips(transcript)[0]), LONG.split('/').at(-1))
+  assert.ok(texts(transcript).includes('a') && texts(transcript).includes('b'))
+  const tray = TrayChain({ runId: 'r', detail })
+  const buttons = walk(tray).filter(n => n.type === 'button')
+  assert.equal(buttons[0].props['aria-label'], `a · running · serving ${LONG}`)
+  assert.equal(buttons[1].props.children, 'b')
+  assert.equal(chips(tray).length, 1)
+}
+
 // ---- 1. the projection ------------------------------------------------------
 {
   // served != configured: the observed id wins; the pin rides as a labelled aside.
