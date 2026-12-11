@@ -2907,7 +2907,17 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
   useEffect(() => {
     // Focus restoration: when the option buttons are replaced by the receipt,
     // keyboard focus lands ON the receipt instead of falling to the body.
-    if (saved !== undefined && receiptRef.current && typeof receiptRef.current.focus === 'function') {
+    // RC11 r5:gate-focus (est-iryzk): the claim is TRANSITION-owned — it fires
+    // for an answer this surface submitted (`recorded`, written by onSuccess),
+    // never for a receipt that merely exists at cold mount or arrives by
+    // refetch. focus() implicitly scrolls every scrollable ancestor, so a
+    // historical seed inside a graph card was yanking the record page and the
+    // graph viewport on open (measured at 6c5cc55b on the ladder scene: outer
+    // 70 / graph 156 at 1440 and 120 / 156 at 1024, before any interaction).
+    // The keyboard law is unchanged: answer here, the receipt takes focus
+    // instead of the body.
+    if (saved === undefined || recorded == null) return
+    if (receiptRef.current && typeof receiptRef.current.focus === 'function') {
       receiptRef.current.focus()
     }
   }, [saved !== undefined])

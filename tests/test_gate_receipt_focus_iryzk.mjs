@@ -176,7 +176,7 @@ const isQuestion = n => n && n.props && n.props.tabIndex === -1 && typeof n.prop
   const tree = render({ runId: 'R1', gate: GATE, owner: OWNER, answered: ANSWERED, events: [], row: true })
   const rec = attach(tree, isReceiptRoot)
   assert.ok(rec, '(C) row-tier receipt root located')
-  assert.ok('wf-fleet-receipt' in JSON.stringify(tree.props.className || ''), '(C) row tier renders its receipt line')
+  assert.ok(String(tree.props.className || '').includes('wf-fleet-receipt'), '(C) row tier renders its receipt line')
   flush()
   assert.equal(rec.focusCount, 0, '(C) a cold row-tier receipt takes NO focus')
 }
