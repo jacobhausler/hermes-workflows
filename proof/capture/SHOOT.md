@@ -17,7 +17,7 @@ mock-up.
 | `stubs/react.mjs`, `stubs/jsx-runtime.mjs` | Micro-React: path-keyed hook cells + an in-place RECONCILING renderer (replace-the-world detaches the observed nodes and the app's measure→setState loop never converges). Fixture-grade: no memo/context, no unmount teardown. |
 | `make-mock.py` | Generator. Runs the REAL engine (wf.py + fake children) under `.gen/` until each demo reaches its designed state, then bakes `dashboard/plugin_api._view/_list_runs` bytes into `mock/payloads.mjs`. `.gen/` is disposable; `payloads.mjs` is the committed artifact. |
 | `mock/payloads.mjs` | The fleet: demo-hold (held gate + answered receipt + 6-item fan-out), demo-incident (failed node + blocked downstream), demo-budge (capped partial), demo-archive (clean finished, cron-owned), demo-scan (finished, unowned). All ids are invented fixture vocabulary. |
-| `shell.css` | Fixture shell (the app chrome the stub areas stand in for). |
+| `shell.css` | Fixture shell (the app chrome the stub areas stand in for): host tokens + the curated Tailwind subset the plugin references by class name, restated at the shipped bundle's values (item 16 added `.h-2`, `.px-1\.5`, `.bg-transparent`, `.border-transparent` from the installed dist-webapp CSS — Timeline rows/axis need them; no shoot-time injection). |
 | `shoot.py` | Driver: serves the REPO ROOT over one-shot http.server (ES modules are CORS-blocked on file://), runs the headless Chrome binary, writes one PNG per (state, width) + `manifest.json`. |
 | `probe-cdp.mjs` | CDP diagnostic: dumps svg presence, edge `d` paths, fixture toasts, `__fxlog` flush counts for one URL — use when a shot looks wrong and the PNG doesn't say why. |
 
@@ -185,6 +185,8 @@ Provenance pinned by the driver itself (not reconstructed after): manifest
 ## Not proven by this fixture
 
 Motion (screenshots are stills; the motion sheet needs the live app), real keyboard
-traversal, the app's own Tailwind build for the ~30 non-arbitrary utility classes the
-shell re-declares in `shell.css`, and anything behind host.navigate routing (the stub
-records the hash only).
+traversal, the app's own Tailwind build for the non-arbitrary utility classes the
+shell re-declares in `shell.css` (the four Timeline classes — `.h-2`, `.px-1\.5`,
+`.bg-transparent`, `.border-transparent` — are now witnessed painting at host values
+by the item-16 lane captures, `t/timeline-item16/capture/`), and anything behind
+host.navigate routing (the stub records the hash only).

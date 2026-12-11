@@ -157,12 +157,23 @@ html, body {
 .gap-2 { gap: 8px; } .gap-3 { gap: 12px; } .gap-x-3 { column-gap: 12px; } .gap-y-1 { row-gap: 4px; }
 .p-2 { padding: 8px; } .p-4 { padding: 16px; }
 .px-1 { padding-left: 4px; padding-right: 4px; } .px-3 { padding-left: 12px; padding-right: 12px; }
+/* item 16 (2026-12-11): stock utilities the Timeline rows/axis use, restated at
+   the values the SHIPPED host bundle carries (source: installed
+   dist-webapp/assets/main-mSnV_9x1.css, where --spacing:.25rem,
+   .px-1\.5{padding-inline:calc(var(--spacing)*1.5)} → 6px,
+   .h-2{height:calc(var(--spacing)*2)} → 8px, .bg-transparent /
+   .border-transparent → #0000). The lane previously supplied these from a
+   shoot-time stylesheet (t/a4-witnesses/fixture-gaps.css), which masked a
+   fixture gap; the rig now ships them itself, so a capture paints the same
+   boxes the real host paints with no injection at shoot time. */
+.px-1\.5 { padding-left: 6px; padding-right: 6px; }
 .px-4 { padding-left: 16px; padding-right: 16px; }
 .py-1 { padding-top: 4px; padding-bottom: 4px; } .py-2 { padding-top: 8px; padding-bottom: 8px; }
 .py-6 { padding-top: 24px; padding-bottom: 24px; } .pb-2 { padding-bottom: 8px; }
 .mt-1 { margin-top: 4px; } .mb-1 { margin-bottom: 4px; }
 .relative { position: relative; } .absolute { position: absolute; } .inset-0 { inset: 0; } .top-0 { top: 0; }
 .h-full { height: 100%; } .w-full { width: 100%; } .w-60 { width: 240px; }
+.h-2 { height: 8px; } /* = host .h-2 = calc(var(--spacing) * 2), --spacing .25rem */
 .min-h-0 { min-height: 0; } .min-w-0 { min-width: 0; }
 .overflow-auto { overflow: auto; } .overflow-y-auto { overflow-y: auto; } .overflow-visible { overflow: visible; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -181,6 +192,12 @@ html, body {
 .border-b { border-bottom: 1px solid var(--ui-stroke-secondary); }
 .border-t { border-top: 1px solid var(--ui-stroke-secondary); }
 .border-l { border-left: 1px solid var(--ui-stroke-secondary); }
+/* Transparent border/bg paints (see the provenance note at .px-1\.5): last in
+   the border group so they win the cascade against .border, exactly as the
+   host bundle orders them. This is what kills the UA button plate under
+   Timeline rows. */
+.border-transparent { border-color: transparent; }
+.bg-transparent { background-color: transparent; }
 .text-left { text-align: left; }
 .hover\:text-foreground:hover { color: var(--ui-fg); }
 .grid-cols-\[minmax\(0\2c 1\.2fr\)_minmax\(0\2c 1fr\)_minmax\(0\2c 1\.4fr\)\] { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr); }

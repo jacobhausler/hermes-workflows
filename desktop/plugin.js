@@ -5022,6 +5022,11 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
     // UA's own button plate painted through it (the grey plates in the 13-pack).
     // The reset is INLINE — appearance:none plus a background the sheet owns —
     // so the plate cannot come back by way of a missing utility class.
+    // 2026-12-11 (item 16 lap): the bundle installed at /opt/hermes/apps/desktop
+    // NOW ships .bg-transparent (main-mSnV_9x1.css, background-color:#0000) —
+    // RC-25 was true of the bundle at diagnosis time; the inline reset stays
+    // regardless (item 22's purge law says layout facts never lean on a scanned
+    // utility class, and appearance:none is not something the utility provides).
     style: {
       width: 182, background: picked === row.index ? 'var(--wf-btn-fill, var(--wf-card-lift))' : 'var(--wf-card-lift)', opacity: 1,
       appearance: 'none', WebkitAppearance: 'none', color: 'inherit', font: 'inherit',
@@ -5296,6 +5301,11 @@ export function GraphView({ detail }) {
 // Wave timeline: one bar per node from node.started -> node.finished/failed on a
 // shared run-relative axis. Held gates render as an amber span from gate.held to
 // gate.released. Where the time went, at a glance.
+// item 16 (A4 residual, 2026-12-11): the axis carries >=3 readable, correctly
+// placed time ticks (position IS the claim — ticks ride the same (t − t0)/total
+// mapping as the bars), and every row tooltip names the span THAT ROW recorded
+// (gate rows say gate.held → gate.released; a failure names its close event and
+// error_class; open spans say so) with the real clock pair.
 function Timeline({ detail }) {
   const sel = useValue($selNode) // hooks first — early returns follow
   useTick(detail.status === 'running') // only a verified runner advances the clock
@@ -5303,14 +5313,18 @@ function Timeline({ detail }) {
   const t0 = ev.length ? parseTime(ev[0].ts) : null
   if (!t0) return null
   const spans = new Map()
-  const startOf = (id, ts) => { if (!spans.has(id)) spans.set(id, { id, start: ts, end: null, kind: 'node', status: 'running' }) }
+  // item 16: each span remembers the EVENTS it was built from — the tooltip
+  // quotes them verbatim, so no row can claim a span it did not record.
+  const startOf = (id, ts, from) => { if (!spans.has(id)) spans.set(id, { id, start: ts, end: null, kind: 'node', status: 'running', startEvent: from }) }
   for (const e of ev) {
     const ts = parseTime(e.ts)
     if (!e.node || !ts) continue
-    if (e.event === 'node.started') { spans.delete(e.node); startOf(e.node, ts) }
+    if (e.event === 'node.started') { spans.delete(e.node); startOf(e.node, ts, e.event) }
     else if (e.event === 'node.finished' || e.event === 'node.failed') {
       const sp = spans.get(e.node) || { id: e.node, start: ts, end: null, kind: 'node' }
       sp.end = ts
+      sp.endEvent = e.event
+      if (e.error_class) sp.errorClass = e.error_class
       // 2.0 (bd_2026-11-13-jtf, coverage row 136 / fold F3): cancelled is never
       // a failure — a stop/straggler death journals node.failed with
       // error_class=cancelled, and the row reads NEUTRAL like skipped/stopped,
@@ -5320,12 +5334,12 @@ function Timeline({ detail }) {
     } else if (e.event === 'node.cancelled') {
       // A fan-out stop folds all items to cancelled and journals this typed
       // event (wf.py); its row is neutral, and it closes the span.
-      spans.set(e.node, { id: e.node, start: ts, end: ts, kind: 'node', status: 'cancelled' })
-    } else if (e.event === 'gate.held') { spans.delete(e.node); spans.set(e.node, { id: e.node, start: ts, end: null, kind: 'gate', status: 'held' }) }
+      spans.set(e.node, { id: e.node, start: ts, end: ts, kind: 'node', status: 'cancelled', startEvent: e.event, endEvent: e.event })
+    } else if (e.event === 'gate.held') { spans.delete(e.node); spans.set(e.node, { id: e.node, start: ts, end: null, kind: 'gate', status: 'held', startEvent: e.event }) }
     else if (e.event === 'gate.released' || e.event === 'gate.skipped' || e.event === 'gate.answered') {
-      const sp = spans.get(e.node); if (sp) { sp.end = ts; sp.status = e.on_skip === 'prune' ? 'skipped' : 'done' }
+      const sp = spans.get(e.node); if (sp) { sp.end = ts; sp.endEvent = e.event; sp.onSkip = e.on_skip; sp.status = e.on_skip === 'prune' ? 'skipped' : 'done' }
     } else if (e.event === 'node.skipped') {
-      spans.set(e.node, { id: e.node, start: ts, end: ts, kind: 'node', status: 'skipped' })
+      spans.set(e.node, { id: e.node, start: ts, end: ts, kind: 'node', status: 'skipped', startEvent: e.event, endEvent: e.event })
     }
   }
   const last = parseTime(ev[ev.length - 1].ts) || Date.now()
@@ -5343,7 +5357,60 @@ function Timeline({ detail }) {
   const total = Math.max(tEnd - t0, 1)
   const rows = [...spans.values()]
   if (!rows.length) return null
-  const pct = v => `${Math.max(0, Math.min(100, ((v - t0) / total) * 100))}%`
+  const pctN = v => Math.max(0, Math.min(100, ((v - t0) / total) * 100))
+  const pct = v => `${pctN(v)}%`
+  // item 16: the time axis. >=3 ticks, chosen from a ladder of stock time
+  // steps so every label lands on a round offset (a wall-clock column earns
+  // round marks, not arbitrary fractions); the true axis end is always the
+  // last mark; a trailing sliver closer than a quarter-step folds INTO the
+  // end mark instead of crowding it. Each tick is placed at (t − t0)/total of
+  // the track — the same mapping the bars use, inside a strip wearing the
+  // row's own border + px-1.5 inset, so a tick's x is the x its bars share.
+  const AX_STEPS = [500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 10800000, 21600000, 43200000, 86400000, 604800000]
+  let step = AX_STEPS[AX_STEPS.length - 1]
+  for (const s of AX_STEPS) { if (Math.floor(total / s) + 1 <= 6) { step = s; break } }
+  const nTicks = Math.floor(total / step)
+  const ticks = []
+  for (let k = 0; k <= nTicks; k++) ticks.push(k * step)
+  const tRest = total - nTicks * step
+  if (tRest > 0) { if (nTicks === 0 || tRest >= step * 0.25) ticks.push(total); else ticks[ticks.length - 1] = total }
+  while (ticks.length < 3) ticks.splice(1, 0, (ticks[0] + (ticks[1] != null ? ticks[1] : total)) / 2)
+  const thin = Math.ceil((ticks.length - 2) / 5) // past the ladder (6-week walls): keep first, last, <=5 mids
+  const marks = ticks.filter((t, i) => i === 0 || i === ticks.length - 1 || thin <= 1 || i % thin === 0)
+  const fmtTick = ms => ms <= 0 ? '0' : ms < 1000 ? `${Math.round(ms)}ms`
+    : ms < 60000 ? `${Math.round(ms / 1000)}s`
+    : ms < 3600000 ? `${Math.floor(ms / 60000)}m${ms % 60000 ? ` ${Math.round(ms % 60000 / 1000)}s` : ''}`
+    : `${Math.floor(ms / 3600000)}h${ms % 3600000 ? ` ${Math.round(ms % 3600000 / 60000)}m` : ''}`
+  // item 16: the truthful row tooltip. The kind phrase names the span CLASS,
+  // the pair names the RECORDED events (close event, its error_class when it
+  // carried one, the prune fact when a gate pruned), and the clock pair is the
+  // real wall. An open span says which word stands for its end and what the
+  // shown duration is measured TO.
+  const HHMMSS = ts => { const d = new Date(ts); const p = n => String(n).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` }
+  const tip = sp => {
+    const open = sp.end == null
+    const closeE = open
+      ? (sp.status === 'held' ? 'awaiting release' : 'unclosed')
+      : (sp.endEvent || 'end not recorded') + (sp.errorClass ? ` · error_class=${sp.errorClass}` : '') + (sp.onSkip === 'prune' ? ' · pruned' : '')
+    const head = sp.kind === 'gate' ? 'gate wall'
+      : sp.status === 'skipped' || sp.status === 'cancelled' ? sp.status : 'child wall'
+    const from = sp.startEvent || 'start not recorded'
+    const clock = open
+      ? `${HHMMSS(sp.start)} → (open span; duration shown to ${live ? 'now' : 'last event'})`
+      : `${HHMMSS(sp.start)} → ${HHMMSS(sp.end)}`
+    return `${head} (${from} → ${closeE}) · ${clock}`
+  }
+  const axis = jsx('div', {
+    'data-wf-ticks': String(marks.length),
+    className: 'relative border border-transparent px-1.5',
+    style: { height: 16 },
+    children: jsx('div', { className: 'relative h-full w-full', children: marks.flatMap((off, i) => [
+      jsx('div', { 'data-wf-tick': String(off), className: 'absolute', style: { left: pct(t0 + off), bottom: 0, width: 1, height: 4, background: 'var(--ui-stroke-secondary)' } }),
+      jsx('span', { 'data-wf-tick-label': String(off), className: 'absolute wf-micro tabular-nums text-(--ui-text-tertiary)',
+        style: { left: pct(t0 + off), bottom: 5, transform: i === 0 ? undefined : i === marks.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)' },
+        children: fmtTick(off) })
+    ]) })
+  }, 'axis')
   // Right rail: one stacked row per node (id + duration over a full-width bar) — clicking
   // a row selects the node so the wide Report panel shows it.
   return box(
@@ -5352,6 +5419,7 @@ function Timeline({ detail }) {
     // event spine — named so it can't be confused with the header's clock.
     box('mb-1 flex items-center justify-between wf-micro text-(--ui-text-tertiary)',
       jsx('span', { children: 'timeline' }), jsx('span', { title: 'run wall span (first → last event)', children: fmtDur(total) })),
+    axis,
     ...rows.map(sp => {
       const end = sp.end || (live ? Date.now() : last)
       const tone = timelineTone(sp)
@@ -5367,9 +5435,11 @@ function Timeline({ detail }) {
         children: [
           box('flex items-center justify-between gap-2',
             box('min-w-0 flex-1 truncate text-(--ui-text-secondary)', sp.id),
-            // Each row duration is the CHILD wall for that node
-            // (node.started → node.finished on the event spine).
-            jsx('span', { className: 'shrink-0 text-(--ui-text-tertiary)', title: 'child wall (node.started → node.finished)', children: fmtDur(end - sp.start) })),
+            // item 16: the number shown is the span's own wall and the tooltip
+            // names the events THAT ROW recorded — gate rows say gate wall,
+            // failures name their close event, open spans say so — never a
+            // blanket child-wall phrase.
+            jsx('span', { className: 'shrink-0 text-(--ui-text-tertiary)', title: tip(sp), children: fmtDur(end - sp.start) })),
           jsx('div', {
             // 2.1 (D9/G8-075): an open live bar is STATIC + the words — the
             // unregistered animate-pulse is gone; the child wall duration and

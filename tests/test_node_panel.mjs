@@ -622,12 +622,18 @@ const labelsIn = tree => texts(tree)
   assert.deepEqual(sets[0][1], { runId: 'r1', nodeId: 'b' }, 'a timeline row click selects that node -> NodePanel shows it')
   assert.deepEqual(sets.slice(1).map(s => s[0]).sort(), ['$fanExpanded', '$fanItem'], 'the pick atoms are cleared with the selection')
   // Separate clocks: the axis is the named RUN wall; every row duration is the
-  // named CHILD wall — the two titles exist and the two numbers differ.
+  // named span THAT ROW recorded (item 16, 2026-12-11: no blanket phrase — a
+  // gate row says gate wall, a failure names its close event, each carries the
+  // real clock pair) — and the two numbers differ.
   const spans = walk(tree).filter(n => n.type === 'span' && n.props.title)
   const axis = spans.find(s => s.props.title === 'run wall span (first → last event)')
-  const child = spans.filter(s => s.props.title === 'child wall (node.started → node.finished)')
   assert.ok(axis, 'the axis duration is labelled a RUN wall')
-  assert.ok(child.length >= 4, 'every closed row duration is labelled a CHILD wall')
+  const rowTitles = spans.filter(s => s !== axis).map(s => s.props.title)
+  assert.ok(rowTitles.length >= 4 && rowTitles.every(t => /^(child wall|gate wall|skipped|cancelled) \([^)]*\) · \d\d:\d\d:\d\d/.test(t)),
+    'every closed row duration is labelled with the span THAT ROW recorded, clock pair included')
+  assert.ok(rowTitles.some(t => t.startsWith('child wall (node.started → node.finished)')), 'the done row keeps honest child-wall words')
+  assert.ok(rowTitles.some(t => t.startsWith('child wall (node.started → node.failed · error_class=provider_400)')), 'the failure names node.failed, not node.finished')
+  assert.ok(rowTitles.some(t => t.startsWith('gate wall (gate.held → awaiting release)')), 'the held gate says gate wall, never child wall')
   assert.equal(axis.props.children, '45s', 'run wall = first→last event')
   const bBtnTexts = texts(btns.find(b => texts(b).includes('b')))
   assert.ok(bBtnTexts.includes('20s'), 'the b row shows its CHILD wall (20s), not the run wall')
