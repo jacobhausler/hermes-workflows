@@ -145,7 +145,7 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   assert.equal(c.cancelled, 2, 'WF-02: fanCounts has a cancelled bucket')
   assert.equal(c.terminal, 3, 'WF-02: cancelled IS terminal')
   const s = fanSummary(c)
-  assert.ok(s.includes('·2 cancelled'), `WF-02: the summary names cancelled: ${s}`)
+  assert.equal(s, '3/3 ended nodes · 2 cancelled', 'WF-02: the summary counts cancelled items as terminal and names them separately')
   assert.ok(!s.includes('failed'), `WF-02: no 'failed' word without a real failure: ${s}`)
   // the ratified no-cancelled shape is untouched (the contract test's exact keys)
   assert.deepEqual(fanCounts([{ status: 'done' }, { status: 'failed' }, { status: 'skipped' }, { status: 'running' }, { status: 'pending' }]),
