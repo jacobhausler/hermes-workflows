@@ -120,7 +120,7 @@ const RECEIPTS = [
   pass('every evidence line opens with the receipt time (HH:MM:SSZ)')
   assert.ok(/not received or acted on/.test(body[3][2]) && /spawn 1/.test(body[2][2]) && /consumption unknown/.test(body[2][2])
     && /spawn 1/.test(body[1][2]) && /intended result not established/.test(body[1][2])
-    && /live turn/.test(body[0][2]) && /not established/.test(body[0][2]),
+    && /live turn/.test(body[0][2]) && /reading unknown/.test(body[0][2]),
     `each stage keeps its honest clause: ${JSON.stringify(body.map(r => r[2]))}`)
   pass('queued/prepared/consumed/delivered each keep an honest clause')
   assert.ok(!body.some(r => /\d{4}-\d{2}-\d{2}T/.test(r.join(' '))), 'no raw ISO stamp is painted')

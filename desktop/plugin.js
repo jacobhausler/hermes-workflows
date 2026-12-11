@@ -6145,7 +6145,7 @@ function NodePanel({ detail }) {
   const steerClause = x => x.stage === 'queued' ? 'not received or acted on yet'
     : x.stage === 'baked' ? `baked into ${steerSpawn(x)} · consumption unknown`
       : x.stage === 'consumed' ? `read by ${steerSpawn(x)} · intended result not established`
-        : 'accepted for the live turn · reading not established'
+        : 'pushed to the live turn · reading unknown'
   const steerTrip = !facts?.steer ? null
     : steerShown.length
       ? box('flex flex-col',
