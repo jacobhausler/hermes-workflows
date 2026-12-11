@@ -114,7 +114,7 @@ const council = childStatuses => ({
   check('mf1 page mount: partial is terminal in its OWN bucket',
     c.terminal === 6 && c.partial === 1 && c.done === 5 && c.failed === 0, JSON.stringify(c))
   check('mf1 page mount: the exact ended census spells the partial out',
-    fanSummary(c) === '6/6 ended nodes ·1 partial', fanSummary(c))
+    fanSummary(c) === '6/6 ended nodes · 1 partial', fanSummary(c))
 }
 
 // 4. unchanged historical files: the frozen shelf fixture is pinned by SHA and
@@ -204,7 +204,7 @@ const council = childStatuses => ({
   const stoppedRows = fanItems(def, { status: 'stopped', output: { all_results:
     [{ status: 'done' }, { status: 'done' }, { status: 'failed', error_class: 'cancelled', error: 'cancelled: stop' }] } }, [])
   check('ladder honesty: the ended census stays a separate sentence',
-    fanSummary(fanCounts(stoppedRows)) === '3/3 ended nodes ·1 cancelled', fanSummary(fanCounts(stoppedRows)))
+    fanSummary(fanCounts(stoppedRows)) === '3/3 ended nodes · 1 cancelled', fanSummary(fanCounts(stoppedRows)))
 }
 
 // ---- stub-JSX DOM section -----------------------------------------------------
