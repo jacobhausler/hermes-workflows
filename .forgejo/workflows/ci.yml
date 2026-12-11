@@ -30,16 +30,21 @@
 # informational, and `gates` demands both the merged ledger and the
 # plugin-contract leg by name.
 #
-# Why a preflight gates the fan-out (est-mwm7b.8): this build has no cancel
-# API, so cancel-in-progress is inert and every superseded amend used to pay
-# the full 18-alloc pass. `preflight` runs the cheap doomed-tree checks
-# (pack provenance, scrub, PR-tag audit — the classes that reddened whole
-# passes on 2026-12-08) and asks the forge whether this SHA is still worth a
-# pass (see .forgejo/scripts/ci_plan.py). The matrix and plugin-contract are
-# needs-gated on it, so `skip_lanes=true` costs 2 allocs (preflight + gates)
-# instead of 18, and a doomed tree dies at 1. Docs-only pushes to main are
-# additionally filtered at the trigger, because a merged docs push gates
-# nothing downstream.
+# Why a preflight gates the fan-out (est-mwm7b.8): cancel is not a lever
+# to rely on — the user-facing run-cancel route answers 404 on this build,
+# and no in-flight auto-cancel firing has been banked here — so every
+# superseded amend used to pay the full pass. `preflight` runs the cheap
+# doomed-tree checks (pack provenance, scrub, PR-tag audit — the classes
+# that reddened whole passes on 2026-12-08) and asks the forge whether
+# this SHA is still worth a pass (see .forgejo/scripts/ci_plan.py). The
+# matrix and plugin-contract are needs-gated on it, so a skip verdict
+# (`skip_lanes=true`) runs preflight + gates only. A failed preflight
+# stops the tests, not the gated dispatch: in run 37 all 17 gated jobs
+# received runner tasks and skipped their steps. Measured per-shape job
+# and allocation counts live in .forgejo/README.md ("Pass shape"); do
+# not restate them here. Docs-only pushes to main are additionally
+# filtered at the trigger, because a merged docs push gates nothing
+# downstream.
 name: ci
 
 on:
@@ -86,7 +91,7 @@ jobs:
           echo "image pin=$IMG  ci.yml HERMES_PIN=$PIN  host=$(uname -n) uid=$(id -u)"
           test -n "$PIN" && test "$IMG" = "$PIN"
 
-      - name: Release ZIP provenance (a doomed tree dies here for 1 alloc)
+      - name: Release ZIP provenance (cheap doomed-tree check)
         run: |
           Z="$(mktemp -d)/preflight.zip"
           python3 scripts/pack.py --output "$Z"
