@@ -1348,7 +1348,14 @@ function DirectiveStrip({ detail }) {
     const style = { color: quiet ? 'var(--wf-neutral)' : (DIRECTIVE_INK[st] || 'var(--wf-status-neutral)'),
       textDecoration: st === 'skipped' ? 'line-through' : undefined }
     const cls = `wf-dcard-node${quiet ? ' is-quiet' : ''}`
-    if (!def.fanout) return jsx('span', { 'data-node': def.id, className: cls, style, title: `${def.id} · ${capLabel(st)}`, children: def.id }, def.id)
+    if (!def.fanout) {
+      const model = modelOf(def, states[def.id]?.metrics)
+      const statusTitle = `${def.id} · ${capLabel(st)}`
+      return jsx('span', { 'data-node': def.id, className: cls,
+        style: model ? { ...style, gap: 6 } : style, title: statusTitle,
+        children: model ? [jsx('span', { style: { flexShrink: 0 }, children: def.id }, 'name'), modelChip(model, 'pill')] : def.id
+      }, def.id)
+    }
     const n = fanItems(def, states[def.id] || null, detail.events)?.length || null
     const isOpen = openDef?.id === def.id
     return jsx('button', {
@@ -2482,7 +2489,7 @@ export function TrayChain({ runId, detail }) {
     kids.push(jsx('button', {
       type: 'button', className: 'wf-tray-node', style: { color: trayInk(st) },
       title: `${def.id} · ${statusLabel(st)} — open this node`,
-      'aria-label': model ? `${def.id} · ${statusLabel(st)} · ${model.kind} ${model.full}` : undefined,
+      'aria-label': model ? `${def.id} · ${statusLabel(st)} · ${model.kind === 'served' && model.live ? 'serving' : model.kind} ${model.full}` : undefined,
       onClick: e => {
         e?.stopPropagation?.()
         $selRun.set(runId)
