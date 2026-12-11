@@ -246,5 +246,26 @@ check('the open run\'s fleet row carries aria-current (selection plate)', () => 
   sdk.queries.list = { runs: [] }
 })
 
+// -- 20 ladder: a gate card's body (question, ledger line, options) hangs
+// below its measured box; a return trunk must not run through it.
+check('band wrap clears a gate card\'s overflowing body (hb), ports still on h', () => {
+  // the 1440 rig geometry, plane-relative: summarize -> ship wraps band 1 -> 2;
+  // sign's box is 96px but its body ink reaches 283px below its top
+  const G = {
+    'lanes.0': { x: 24, y: 125, w: 182, h: 44 }, 'lanes.1': { x: 24, y: 217, w: 182, h: 44 },
+    'lanes.2': { x: 24, y: 309, w: 182, h: 45 },
+    'lanes.3': { x: 24, y: 402, w: 182, h: 44 }, 'lanes.4': { x: 24, y: 494, w: 182, h: 44 },
+    'lanes.5': { x: 24, y: 586, w: 182, h: 44 },
+    summarize: { x: 254, y: 125, w: 300, h: 81 }, sign: { x: 254, y: 254, w: 300, h: 96, hb: 283 },
+    ship: { x: 24, y: 654, w: 300, h: 96 }
+  }
+  const s = G.summarize, t = G.ship
+  const d = routeEdge(s.x + s.w, s.y + 40, t.x, t.y + 48, G, ['summarize', 'ship'])
+  const body = { sign: { ...G.sign, h: G.sign.hb } }
+  assert.ok(!pierces(d, body, []), `the trunk runs under sign's options, not through them: ${d}`)
+  assert.ok(!pierces(d, G, ['summarize', 'ship']), `no unrelated box is pierced: ${d}`)
+  assert.match(d, /^M 554 165 /, 'the source port stays at the box mid-height')
+})
+
 console.log(failures ? `r5 layout FAIL (${failures})` : 'r5 layout ALL PASS')
 process.exit(failures ? 1 : 0)
