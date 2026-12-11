@@ -75,7 +75,20 @@ export const FRAMES = [
       + '(24-segment bar, one wire out) clicked open: the 6x4 arm grid in five tones (10 done, 2 failed, '
       + '6 running, 1 cancelled, 5 pending) with the cancelled arm picked (demo-fan24-live, CG-8)' },
   { frame: '11-steer-queued.png', state: 'panel', run: 'demo-steer', node: 'tune', ...D, theme: 'dark',
-    notes: 'NodePanel dive on the running node: steer ledger rows (queued/baked/consumed)' },
+    notes: 'NodePanel dive on the running node: steer ledger rows (queued/baked/consumed). '
+      + 'r5 reconcile (r5 score-bind delta 2): the ledger covers three populations and each line is '
+      + 'true for its own — the rows are event-log RECEIPT ROWS (footnote 6 of 7 = rows; the window '
+      + 'keeps the newest 6 and hides one older row whose stage the arithmetic forces to queued '
+      + '(its id is not projected), the Exact-count column is MESSAGES '
+      + 'that row carried (the bake row e18 carries 3, so visible rows sum 8 while the ledger holds '
+      + '7 rows / 9 ever-carried messages), and \u201cCounts now\u201d is the read model\u2019s CURRENT-STAGE '
+      + 'counts: queued 4 = inbox lines addressed (shown 3 + the 1 outside the window), prepared 3 = the latest '
+      + 'bake file\u2019s lines (e18), consumed 1 = its cursor (e21). The delivered row (e26) is a live '
+      + 'push that never entered the inbox, and the read model records no delivered count (the stage\u2019s '
+      + 'own clause: reading unknown), so its absence from \u201cCounts now\u201d is honest absence, not an '
+      + 'omission. Verified against wfcommon._steer_state + steer_receipt_index (receipts_total is a '
+      + 'row count; queued/delivered rows carry n=1 by the door\u2019s one-line-per-call law) — no '
+      + 'arithmetic defect; documented, no product change' },
   { frame: '12-budget-death.png', state: 'budge', run: 'demo-budge', ...D, theme: 'dark',
     notes: 'partial run closed at the budget cap, INERT · budget badge' },
   { frame: '13-stale-runner.png', state: 'fleet', run: 'demo-stale', open: true, ...D, theme: 'dark',
@@ -106,8 +119,8 @@ export const FRAMES = [
     notes: 'ding-width band at 792: compact tier at the dock width' },
   { frame: '26-graph-empty.png', state: 'fleet', run: 'demo-nograph', open: true, ...D, theme: 'dark',
     notes: 'record page for a run with no published graph: No graph yet' },
-  { frame: 'fleet-filmstrip.png', state: 'fleet', w: 2400, h: 300, theme: 'dark', closest: true, chip: 'Running',
-    notes: 'CLOSEST STATIC STATE: the filmstrip is five frames of the running-row pulse; rendered as the fleet band at 2400x300 with the Running chip pressed (the subject rows of the strip), still' }
+  { frame: 'fleet-filmstrip.png', state: 'fleet', w: 2400, h: 300, theme: 'dark', closest: true, chip: 'Running', tray: false,
+    notes: 'CLOSEST STATIC STATE: the filmstrip is five frames of the running-row pulse; rendered as the fleet band at 2400x300 with the Running chip pressed (the subject rows of the strip), still. r5 filmstrip repair (VERDICT §4 delta 1, capture_gap): the band carries the settings-gated Run Tray at its DEFAULT-OFF SETTING (tray=off scene setting) — with the tray mounted the composer dock costs 171 px of this 300 px band and clips the 62 px two-baseline subject row at the dock line, while at the default the dock is the composer card + the always-on PillRail strip (117 px) and the row paints whole: status word, pulse glyph and vitals. The composer is never hidden and no scroll is forced; the tray-ON states remain frames 17/20/24/25.' }
 ]
 
 // r5:motion — the round-5 BATTLE scenes (WORKLIST §5 round 5: saturated-
@@ -661,6 +674,12 @@ for (const f of TABLE) {
   if (f.item != null) qs.set('item', String(f.item))
   if (f.theme === 'light') qs.set('theme', 'light')
   if (f.hang) qs.set('hang', '1')
+  // RC11 r5:filmstrip — a row may opt OUT of the settings-gated Run Tray
+  // (tray: false) to capture the product's default-off setting; boot.mjs
+  // answers GET /settings accordingly. The composer card and the always-on
+  // PillRail strip stay mounted either way (no hidden composer, no forced
+  // scroll, viewport unchanged).
+  if (f.tray === false) qs.set('tray', 'off')
   // r4:motion (frames 21/22, O-1): the budget line is debug chrome (item 15),
   // so the two motion frames light it the way an operator would — ?wfdebug=1.
   if (f.debug) qs.set('wfdebug', '1')

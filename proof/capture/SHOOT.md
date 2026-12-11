@@ -86,7 +86,10 @@ Chrome over raw CDP (WebSocket, no deps) because the frames need per-shot
 viewport, light-context and reduced-motion EMULATION plus an in-page token
 probe before any screenshot — all CDP-only. Fixture-side additions it relies
 on: `?theme=light` (RC11 light host vars in shell.css), `?hang=1` (the gate
-door never answers → the pending tier is photographable), and `mock/extra.mjs`
+door never answers → the pending tier is photographable), `?tray=off` (GET
+/settings answers the Run Tray setting at its real default — OFF — so a short
+band photographs the fleet rows under a dock carrying only the always-on
+PillRail; the composer card itself never leaves the scene), and `mock/extra.mjs`
 (handwritten runs — 24-item fanstrip, 12-node tone sweep, steer ledger, stale
 runner, no-graph specimen — merged over the generated payloads). The stub
 toast renders the plugin's notify action row, so the click-through tier is real.

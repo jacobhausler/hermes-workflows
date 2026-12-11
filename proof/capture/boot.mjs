@@ -50,6 +50,13 @@ const nodeSel = q.get('node') || ''
 const theme = q.get('theme') || ''
 if (theme) document.documentElement.setAttribute('data-theme', theme)
 const hang = q.get('hang') === '1'
+// RC11 r5 filmstrip (VERDICT §4 delta 1, capture_gap): the Run Tray is a
+// product SETTING (default OFF — plugin.js F2 law: trayEnabled is literal
+// true only). tray=off captures that default so a short band can photograph
+// the fleet rows under a dock that carries only the always-on PillRail;
+// the composer card stays visible and the dock stays in-flow (SL-01/CG-14
+// untouched). Tray-on remains the subject of frames 17/20/24/25.
+const traySetting = q.get('tray') !== 'off'
 // Item 15: the motion instrument is debug chrome. The plugin may not read
 // browser storage (SDK-only law), so the fixture resolves its two channels
 // here — a persistent wf.debug=1 in storage, or ?wfdebug=1 on the shot URL —
@@ -59,7 +66,7 @@ if (q.get('wfdebug') === '1') globalThis.__WF_DEBUG = '1'
 
 // ---- fake ctx (exactly the two members register() touches) ----------------
 async function rest (path, opts = {}) {
-  if (path.startsWith('/settings')) return { tray: true }
+  if (path.startsWith('/settings')) return { tray: traySetting }
   if ((opts.method || '').toUpperCase() === 'POST' && /^\/runs\/[\w.-]+\/gate$/.test(path)) {
     sdk.backend.posts.push({ path, body: opts.body })
     if (hang) return new Promise(() => {}) // the pending tier: the door has not answered
