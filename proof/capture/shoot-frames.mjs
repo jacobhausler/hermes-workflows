@@ -324,11 +324,13 @@ const MODEL_PROBE = `(() => {
     if (!r.width || !r.height || r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return []
     const tray = e.closest('.wf-tray-node')
     return [{ kind: e.dataset.model, text: e.innerText, title: e.title, width: Math.round(r.width),
-      context: e.parentElement.innerText, tray: tray ? { text: tray.innerText, label: tray.getAttribute('aria-label'),
+      context: (e.closest('[data-graph-pill], .wf-node-strip') || e.parentElement).innerText,
+      tray: tray ? { text: tray.innerText, label: tray.getAttribute('aria-label'),
         height: tray.getBoundingClientRect().height } : null }]
   })
   const arms = [...document.querySelectorAll('.wf-fan-grid [role="option"]')]
-  return JSON.stringify({ models, picked: arms.find(e => e.getAttribute('aria-selected') === 'true')?.innerText || null,
+  // The capture JSX stub uses a presence attribute for true, absent for false.
+  return JSON.stringify({ models, picked: arms.find(e => e.hasAttribute('aria-selected'))?.innerText || null,
     arms: arms.slice(12, 16).map(e => ({ text: e.innerText, model: e.querySelector('[data-model]')?.innerText || null })) })
 })()`
 
