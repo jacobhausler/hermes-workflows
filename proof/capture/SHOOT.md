@@ -98,6 +98,20 @@ frames 13/16/19/26 show a record on purpose). The landing itself is the
 plugin's `WorkflowsPane` rendered wide by `WorkflowsPage` when nothing is
 selected (rail and landing share one grammar).
 
+r5:tray fix lap (SL-01): the session strip no longer mounts as a full-window
+footer. The live host renders it in `composer.underside` — a chrome-free strip
+BELOW the composer card, inside the composer dock column, inside the chat
+content column (right of the rail). The fixture mirrors that contract:
+`composerDock()` mounts a modeled composer card (52px bar, `rounded-2xl`) +
+the `.fx-strip` underside inside `.fx-page` / `.fx-chat`, and `shell.css`
+carries the host width rule (`min(--composer-width, 100% - 2rem) + 10px`,
+`--composer-width: 100%`) with the file:line sources for every clause. The
+driver embeds a geometry witness per frame (`tray_geom`: rail / column / dock /
+tray / caption / rows / pills rects, the font floor, and the over-rail overlap)
+and a `reflowTo` leg re-measures the SAME page after a resize. Frame 17 and the
+640 battle tray carry `reflowTo`; the manifest's `chrome_profile` names the
+isolated ephemeral Chromium profile the whole lap ran on.
+
 ```sh
 node proof/capture/shoot-frames.mjs --out <dir>          # all 27 frames
 node proof/capture/shoot-frames.mjs --out <dir> --only 22-reduced-motion.png
