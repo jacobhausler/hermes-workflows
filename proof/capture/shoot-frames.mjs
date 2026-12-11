@@ -88,12 +88,12 @@ export const FRAMES = [
     notes: 'composer tray expanded through its header (CG-9), then the held row opened by its name disclosure: one bordered panel, honest caption, one-line rows, text-only node chain' },
   { frame: '18-inchat-expanded.png', state: 'inchat-expanded', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'r4: three ::workflow cards in a chat beside the docked pane — the held run expanded in place (flat card, amber Held — awaiting @owner, filled Collapse + outlined Open full view, sunken dependency chips with plain arrows) above two collapsed baselines (running, finished) carrying the same head and meta line' },
-  { frame: '19-lifecycle-gallery.png', state: 'fleet', run: 'demo-sparse12', open: true, ...D, theme: 'dark', closest: true,
-    notes: 'CLOSEST STATIC STATE: the bench gallery is a multi-specimen sheet; rendered as the 12-node sweep whose nodes span the registered tone table on the live canvas' },
-  { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', closest: true,
-    notes: 'CLOSEST STATIC STATE: the ladder is a three-tier specimen; rendered as the NodePanel drawer (Complete tier) over the record' },
+  { frame: '19-lifecycle-gallery.png', state: 'fleet', run: 'demo-sparse12', open: true, ...D, theme: 'dark',
+    notes: 'O-2 product record: visible status words and tones on the 12-node sweep and fleet rail. Not a bench gallery or a full status-token census.' },
+  { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark',
+    notes: 'O-2 product record: selected lanes panel at 1440px. This still does not exercise a tier switch or establish panel placement at other widths.' },
   { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark',
-    notes: 'O-1 product route: the HELD record under no-preference — the held card pulls its border on the admitted wf-attention cycle (motion_probe.anims names it), header chrome intact (R4-4: the frame is NOT scrolled). The debug instrument footer (?wfdebug=1, item 15) sits below the fold of this layout (the record body overflows its column under the composer band), so its pixels ride the companion shot 21-motion-budget.instrument.png and its words ride instrument_text, both from the same page: N active · N reserved · N static · N spilled · cap 12 · reduced false (system). The timed two-frame pair is the round-5 battle scene r5-pulse-pair (--set battle).' },
+    notes: 'O-1 product route: the held record under no-preference. motion_probe names the admitted wf-attention animation. The main shot does not scroll the header away (R4-4); instrument_text and the separately hashed instrument shot come from the same record. The timed glyph pair is r5-pulse-pair in --set battle.' },
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark', motion: 'reduce',
     notes: 'O-1 product route: the RUNNING record (demo-steer) under prefers-reduced-motion: reduce emulation — matchMedia true, admitted classes resolve to none (motion_probe), header chrome intact (not scrolled); the debug instrument footer reads 0 active · 0 reserved · reduced true (system) in instrument_text and on the companion shot 22-reduced-motion.instrument.png: the calm render with identical words' },
   { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark', scrollbars: true,
@@ -135,8 +135,18 @@ export const BATTLE = [
   { frame: 'r5-gate-held-light.png', state: 'gate-held', run: 'demo-hold', ...D, theme: 'light',
     notes: 'light set: the held row\u2019s Answer door over the landing, light context (frame 03\u2019s scene)' },
   { frame: 'r5-record-held-light.png', state: 'fleet', run: 'demo-hold', open: true, ...D, theme: 'light', debug: true, instrument: 'companion',
-    notes: 'light set: the held record (frame 21\u2019s scene) in the light context — the held pull\u2019s animation-name under no-preference, the instrument on the companion shot' }
+    notes: 'light set: the held record (frame 21\u2019s scene) in the light context — the held pull\u2019s animation-name under no-preference, the instrument on the companion shot' },
+  { frame: 'r5-record-held-reduce.png', state: 'fleet', run: 'demo-hold', open: true, ...D, theme: 'dark', debug: true, motion: 'reduce', instrument: 'companion',
+    notes: 'Same held product record as frame 21 with only prefers-reduced-motion changed. Checks that attention and glyph animations are absent without changing the fixture.' }
 ]
+
+if (!['frames', 'battle'].includes(SET)) throw new Error('--set must be frames or battle, got ' + SET)
+const TABLE = SET === 'battle' ? BATTLE : FRAMES
+if (ONLY) {
+  if (!ONLY.size) throw new Error('--only requires at least one frame name')
+  const unknown = [...ONLY].filter(name => !TABLE.some(f => f.frame === name))
+  if (unknown.length) throw new Error(`Unknown --only frame(s) in --set ${SET}: ${unknown.join(', ')}`)
+}
 
 const MIME = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' }
 const srv = http.createServer((req, res) => {
@@ -524,8 +534,6 @@ const writeManifest = () => {
   fs.writeFileSync(tmp, JSON.stringify(manifestBody(), null, 1))
   fs.renameSync(tmp, path.join(OUT, 'manifest.json'))
 }
-if (!['frames', 'battle'].includes(SET)) throw new Error('--set must be frames or battle, got ' + SET)
-const TABLE = SET === 'battle' ? BATTLE : FRAMES
 for (const f of TABLE) {
   if (ONLY && !ONLY.has(f.frame)) continue
   if (f.unsupported) {
