@@ -172,7 +172,7 @@ try {
   const liveRows = fanItems(fanDef, live.nodes.fan, live.events)
   const expectedMix = [...Array(10).fill('done'), 'failed', 'failed', ...Array(6).fill('running'),
     'cancelled', ...Array(5).fill('pending')]
-  assert.deepEqual(liveRows.map(r => r.status), expectedMix, 'real fixture status mix is preserved')
+  assert.deepEqual(liveRows.map(r => r.status), expectedMix, 'synthetic fixture status mix is preserved')
   const liveCounts = fanCounts(liveRows)
   assert.deepEqual(liveCounts, { total: 24, done: 10, failed: 2, running: 6, skipped: 0,
     stopped: 0, pending: 5, terminal: 13, cancelled: 1 })

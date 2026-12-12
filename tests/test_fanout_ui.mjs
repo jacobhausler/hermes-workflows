@@ -175,7 +175,7 @@ const load = run => {
     rows.length === 24 && rows.map(r => r.status).join(',') === expected.join(','),
     JSON.stringify(rows.map(r => r.status)))
   const c = fanCounts(rows)
-  check('real 24-arm read model: exact success, terminal, cancelled and pending census',
+  check('synthetic 24-arm specimen: exact success, terminal, cancelled and pending census',
     c.total === 24 && c.done === 10 && c.failed === 2 && c.running === 6 &&
       c.cancelled === 1 && c.pending === 5 && c.terminal === 13,
     JSON.stringify(c))
