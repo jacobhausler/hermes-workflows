@@ -345,6 +345,19 @@ const MODEL_PROBE = `(() => {
     arms: arms.slice(12, 16).map(e => ({ text: e.innerText, model: e.querySelector('[data-model]')?.innerText || null })) })
 })()`
 
+const FAN_PROBE = `(() => {
+  const arms = [...document.querySelectorAll('.wf-fan-grid [role="option"]')]
+  const counts = {}
+  for (const arm of arms) {
+    const status = arm.dataset.fanSt || 'missing'
+    counts[status] = (counts[status] || 0) + 1
+  }
+  const picked = arms.flatMap((arm, index) => arm.hasAttribute('aria-selected')
+    ? [{ index, status: arm.dataset.fanSt || 'missing', text: (arm.innerText || '').trim() }]
+    : [])
+  return JSON.stringify({ total: arms.length, counts, picked })
+})()`
+
 // Scene-identity receipt for the three r6 capture gaps. All ids and settings
 // below are fixture inputs; the page deliberately reports that it is not the
 // installed application host.
@@ -728,7 +741,7 @@ for (const f of TABLE) {
   // r5:tray (SL-01): the dock witness and the same-page resize leg.
   let trayGeom = null, reflow = null, sceneProbe = null, settingsGateProbe = null
   // r5:motion: per-scene evidence (all null unless the row asks for it).
-  let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null, models = null, ladder = null
+  let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null, models = null, ladder = null, fanProbe = null
   const companions = []
   try {
     for (let i = 0; i < 60 && !ready; i++) {
@@ -780,6 +793,14 @@ for (const f of TABLE) {
       instrumentText = JSON.parse(await evalJson(INSTR))
     }
     probe = JSON.parse(await evalJson(PROBE))
+    if (f.frame === '10-fanstrip-24.png') {
+      fanProbe = JSON.parse(await evalJson(FAN_PROBE))
+      const sixLive = fanProbe.total === 24 && fanProbe.counts.done === 10 && fanProbe.counts.failed === 2 &&
+        fanProbe.counts.running === 6 && fanProbe.counts.cancelled === 1 && fanProbe.counts.pending === 5 &&
+        fanProbe.picked.length === 1 && fanProbe.picked[0].index === 18 &&
+        fanProbe.picked[0].status === 'cancelled' && fanProbe.picked[0].text.includes('Evidence 19')
+      if (!sixLive) throw new Error('frame 10 fan census/pick mismatch: ' + JSON.stringify(fanProbe))
+    }
     trayGeom = JSON.parse(await evalJson(TRAY_GEOM))
     if (f.scene) {
       sceneProbe = JSON.parse(await evalJson(SCENE_PROBE))
@@ -912,6 +933,7 @@ for (const f of TABLE) {
     instrument_text: instrumentText,
     ...(f.models ? { model_probe: models } : {}),
     ...(f.instrument === 'companion' ? { record_header: recordHeader } : {}),
+    ...(fanProbe ? { fan_probe: fanProbe } : {}),
     companions,
     motion_probe: probe && { reduced: probe.reduced, anims: probe.anims, declared: probe.declared, keyframes: probe.keyframes },
     ...(SET === 'battle' ? { glyph_census: glyphCensus, fleet_geometry: probe && probe.fleet } : {}),

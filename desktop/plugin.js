@@ -205,7 +205,7 @@ function fanItems(def, st, events) {
     const rf0 = src ? (src.refusal || null) : (rec?.refusal || ev?.refusal || null)
     const er0 = src ? (src.error || null) : (rec?.error || ev?.error || null)
     const rawStatus = (src && src.status) || rec?.status || (verified
-      ? (nodeLive && metrics?.live > 0 ? 'running' : ev?.status || 'pending')
+      ? (ev?.status || (nodeLive && metrics?.live > 0 ? 'running' : 'pending'))
       : ev?.status || (legacyDone ? 'done' : nodeLive ? (hasStarts ? (startedIdx.has(i) ? 'running' : 'pending') : 'running') : 'pending'))
     const status = rawStatus === 'failed' && ec0 === 'cancelled' ? 'cancelled' : rawStatus
     const goal = item && typeof item === 'object' && typeof item.goal === 'string' ? item.goal : fo.goal ? renderGoal(fo.goal, item, i) : ''

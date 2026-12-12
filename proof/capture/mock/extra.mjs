@@ -209,12 +209,15 @@ export const DETAILS_EXTRA = {
     nodes: {
       brief: { ...node('brief', 'done'), metrics: { route: briefRoute } },
       fan: { type: 'agent', status: 'running', after: ['brief'], fanout: true, output: null,
+        // Frame 10's six in-flight arms each have verified live metrics; starts alone are not liveness.
         item_metrics: {
           0: { route: briefRoute },
           12: { live: 1, route: route(configuredModel, 'local-demo', 'live') },
           13: { live: 1, route: retryRoute },
           14: { live: 1, route: route('openrouter/anthropic/meridian-reasoner-5-5', 'openrouter', 'live') },
-          15: { live: 1 }
+          15: { live: 1 },
+          16: { live: 1 },
+          17: { live: 1 }
         } },
       close: node('close', 'pending', ['fan'])
     },
