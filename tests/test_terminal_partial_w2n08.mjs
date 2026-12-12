@@ -119,11 +119,10 @@ for (const [name, f] of Object.entries({ trayRunModel, trayLiveModel, splitRuns,
   assert.notEqual(tree, null, 'RunTray with a partial-only ledger stays present — failure never leaves silently')
   const collapsedEl = tree?.props?.children?.[0]
   const rendered = collapsedEl && typeof collapsedEl.type === 'function' ? collapsedEl.type(collapsedEl.props) : collapsedEl
-  // RC11 r4 (RC-17, item 14): the caption counts the PILL set — the rail keeps
-  // the terminal partial explicit, so the caption names it too (the shipped
-  // '0 running workflows' over a visible partial pill was the count/contents
-  // disagreement item 14 retires).
-  assert.ok(JSON.stringify(rendered).includes('1 run needs you · 1 partial'), 'the collapsed caption counts and names the partial the rail shows')
+  // RC11 r4 (RC-17, item 14): the caption names the active PILL set — the
+  // rail keeps the terminal partial explicit, so only active runs are counted
+  // and its category remains named.
+  assert.ok(JSON.stringify(rendered).includes('1 active run needs you · 1 partial'), 'the collapsed caption scopes and names the partial pill')
 }
 
 // -- (2) ELAPSED FREEZE law -----------------------------------------------------
