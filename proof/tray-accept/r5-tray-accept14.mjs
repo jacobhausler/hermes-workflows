@@ -384,7 +384,7 @@ try {
       wheelAfter.row.open.bottom <= wheelAfter.list.bottom + 1,
       { steps: wheelSteps.length, before: wheelBefore, after: wheelAfter })
     check('native Tab reaches finished demo-steer Open from document start at 640',
-      tabStartIsBody && tabCount > 0 && tabTarget?.active.rowId === 'demo-steer' &&
+      tabStartIsBody && tabPath.length > 0 && tabTarget?.active.rowId === 'demo-steer' &&
       tabTarget.active.cls.includes('wf-tray-open') && tabTarget.row?.id === 'demo-steer' &&
       tabTarget.row.open.y >= tabTarget.list.y - 1 && tabTarget.row.open.bottom <= tabTarget.list.bottom + 1,
       { start: tabBefore.active, count: tabPath.length, target: tabTarget })
