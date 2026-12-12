@@ -12,6 +12,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { DETAILS_EXTRA } from '../proof/capture/mock/extra.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -159,6 +160,24 @@ const load = run => {
   check('metrics: no item_metrics ⇒ null rows, statuses intact',
     c.every(r => r.metrics === null) && c[0].status === 'failed' && c[1].status === 'done',
     JSON.stringify(c.map(r => [r.status, r.metrics])))
+}
+// RC11 real read-model regression: sparse item_metrics must not erase the
+// item.started evidence for dispatched arms 16–17. Explicit finished statuses
+// and the engine's cancelled-shaped failure remain authoritative.
+{
+  const live = DETAILS_EXTRA['demo-fan24-live']
+  const def = live.graph.nodes.find(n => n.id === 'fan')
+  const rows = fanItems(def, live.nodes.fan, live.events)
+  const expected = [...Array(10).fill('done'), 'failed', 'failed', ...Array(6).fill('running'),
+    'cancelled', ...Array(5).fill('pending')]
+  check('real 24-arm read model: sparse started indices are running; explicit statuses survive',
+    rows.length === 24 && rows.map(r => r.status).join(',') === expected.join(','),
+    JSON.stringify(rows.map(r => r.status)))
+  const c = fanCounts(rows)
+  check('real 24-arm read model: exact success, terminal, cancelled and pending census',
+    c.total === 24 && c.done === 10 && c.failed === 2 && c.running === 6 &&
+      c.cancelled === 1 && c.pending === 5 && c.terminal === 13,
+    JSON.stringify(c))
 }
 // 9. RC ch4 (bd_2026-11-13-33h) MF1 synthetic regression — CLEARLY SYNTHETIC:
 //    parent done + raw child 'partial', no borrowed metrics. The frozen shelf

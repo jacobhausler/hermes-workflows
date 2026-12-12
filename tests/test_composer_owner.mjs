@@ -15,6 +15,16 @@ import { pathToFileURL } from 'node:url'
 const tmp = mkdtempSync(join(tmpdir(), 'wf-gate-flows-'))
 try {
   const src = readFileSync(new URL('../desktop/plugin.js', import.meta.url), 'utf8')
+  const functionSource = name => {
+    const start = src.indexOf(`function ${name}(`)
+    assert.notEqual(start, -1, `missing ${name}`)
+    let brace = src.indexOf(') {', start) + 2, depth = 0, end = brace
+    for (; end < src.length; end++) {
+      if (src[end] === '{') depth++
+      else if (src[end] === '}' && --depth === 0) break
+    }
+    return src.slice(start, end + 1)
+  }
 
   // -- 0. deletion laws (the repo's established idiom for retired paths) ------
   // The cj2 stored-session-nav block is the ONE legal home of openSession:
@@ -94,7 +104,7 @@ export const Fragment = 'Fragment'
   globalThis.__effects = []
   globalThis.__mutated = []
   const mod = await import(pathToFileURL(modPath).href)
-  const { GateActions, gateRequester, gateAnswerFor, $selRun, $selNode } = mod
+  const { GateActions, gateRequester, gateAnswerFor, originLabel, $selRun, $selNode } = mod
   assert.equal(typeof GateActions, 'function', 'GateActions is exported (the single decision surface)')
 
   // register the real way: the module wires ctxRest through default.register
@@ -137,19 +147,47 @@ export const Fragment = 'Fragment'
     return out
   }
   const GATE = { id: 'review', question: 'Save this review decision?',
-    options: ['Approve review', 'Keep for revision'], context: 'Isolated review workflow' }
+    options: ['Approve review', 'Keep for revision'], requester: '@atlas', context: 'Isolated review workflow' }
   const OWNER = { session_id: 'owner-sess' }
   // r4:gate (item 11): the gate surfaces render the door's ISO stamp as a
   // humane local short date once it is older than a day.
   const HUMAN_AT = new Date('2026-11-23T03:00:00+00:00').toLocaleString(undefined,
     { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
-  // -- 1. held: verbatim question, declared requester, every option enabled ----
+  // -- 1. actual HeldToast caller: requester is the launcher, never context ----
+  {
+    const gateAsker = new Function('originLabel', `${functionSource('gateAsker')}; return gateAsker`)(originLabel)
+    const element = (type, props, key) => ({ type, props: props || {}, key })
+    const heldToast = new Function('jsxs', 'jsx', 'gateAsker', 'gateRequester', 'heldFor', 'displayTitle', 'clipChars', 'HELD_GLYPH',
+      `${functionSource('HeldToast')}; return HeldToast`)(element, element, gateAsker, gateRequester, () => '7m',
+        run => run.name, (text, n) => String(text).length <= n ? String(text) : `${String(text).slice(0, n - 1)}…`, '◇')
+    const run = {
+      id: 'demo-hold', name: 'Isolated review workflow', owner: { session_id: 'chat:demo-hold-owner' },
+      owner_profile: 'atlas', held_gate: { id: 'sign', question: 'Sign off the batch for release?',
+        context: 'Round 11 reskin proof fleet. One click answers.' }
+    }
+    const toast = heldToast({ run, onAnswer() {}, onDismiss() {} })
+    const find = (value, pred) => {
+      if (Array.isArray(value)) return value.map(item => find(item, pred)).find(Boolean) || null
+      if (!value || typeof value !== 'object') return null
+      if (pred(value)) return value
+      return find(value.props?.children, pred)
+    }
+    const heading = find(toast, node => node.props?.className === 'wf-toast-line wf-toast-strong')
+    const question = find(toast, node => node.props?.className === 'wf-toast-question wf-toast-strong')
+    assert.equal(heading?.props.children, '◇ Held · @atlas', 'HeldToast uses the run launcher/profile fallback')
+    assert.equal(heading?.props.title, '@atlas', 'full requester remains in the heading title')
+    assert.equal(question?.props.children, 'Sign off the batch for release?', 'toast question remains exact')
+    assert.deepEqual(buttons(toast).map(button => button.children), ['Answer', 'Dismiss'])
+    assert.doesNotMatch(textOf(toast), /Round 11 reskin proof fleet/, 'gate context is not rendered as requester prose')
+  }
+
+  // -- 2. held surface: question verbatim, requester declared, options enabled --
   {
     const t = render({ runId: 'R1', gate: GATE, owner: OWNER, events: [] })
     const text = textOf(t)
     assert.ok(text.includes('Save this review decision?'), 'question renders verbatim')
-    assert.ok(text.includes('requester: Isolated review workflow'),
+    assert.ok(text.includes('requester: @atlas'),
       'the graph-declared requester renders (identity, never the viewer)')
     const opts = buttons(t).filter(b => b.children === 'Approve review' || b.children === 'Keep for revision')
     assert.equal(opts.length, 2, 'every recorded option is a button')
@@ -198,7 +236,7 @@ export const Fragment = 'Fragment'
     // terms (a >24h stamp reads as a local short date); no raw ISO string
     // reaches the rendered message.
     assert.equal(notif.message,
-      `◇ Answer saved · Approve review · Isolated review workflow · R1 / review · ${HUMAN_AT}`,
+      `◇ Answer saved · Approve review · @atlas · R1 / review · ${HUMAN_AT}`,
       'the toast IS the receipt: answer saved, exact answer, requester, run / gate, server-stamped time (Q2)')
     assert.doesNotMatch(notif.message, /\d{4}-\d{2}-\d{2}T/, 'no raw ISO stamp in the receipt toast (item 11)')
     assert.equal(notif.action.label, 'View exact gate', 'the toast action is the exact-gate jump')
@@ -248,7 +286,7 @@ export const Fragment = 'Fragment'
     assert.ok(textOf(tUnknown).includes('Answered · time not recorded'),
       'absent timestamp renders as honest unknown')
     assert.ok(globalThis.__notifs.at(-1).message ===
-      '◇ Answer saved · Approve review · Isolated review workflow · R1 / review',
+      '◇ Answer saved · Approve review · @atlas · R1 / review',
       'a receipt toast without a server time honestly omits the time')
   }
 
@@ -305,10 +343,12 @@ export const Fragment = 'Fragment'
     }
   }
 
-  // -- 8. requester + receipt-source purity ------------------------------------
+  // -- 9. requester + receipt-source purity ------------------------------------
   {
-    assert.equal(gateRequester({ context: '  Declared Lane  ' }, null), 'Declared Lane',
-      'a declared context trims and wins')
+    assert.equal(gateRequester({ requester: '  @atlas  ', context: 'Declared Lane' }, null), '@atlas',
+      'the declared requester trims and wins over separate context prose')
+    assert.equal(gateRequester({ context: 'Declared Lane' }, null), '@unknown',
+      'context is not an actor; missing identity falls back honestly')
     assert.equal(gateRequester({}, { session_id: 'cron_7' }), '@cron', 'a cron-shaped owner labels honestly')
     assert.equal(gateRequester({}, {}), '@unknown', 'absence is unknown, never fabricated')
     assert.deepEqual(gateAnswerFor({ gates: { review: { answer: 'a', at: 'x' } } }, { id: 'review' }, null),

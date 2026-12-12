@@ -191,7 +191,7 @@ export const Fragment = 'Fragment'
     return out
   }
   const GATE = { id: 'review', question: 'Save this review decision?',
-    options: ['Approve review', 'Keep for revision'], context: 'Isolated review workflow' }
+    options: ['Approve review', 'Keep for revision'], requester: '@atlas', context: 'Isolated review workflow' }
   const OWNER = { session_id: 'owner-sess' }
   const AT = '2026-11-26T00:00:00+00:00'
   const HUMAN_AT = new Date(AT).toLocaleString(undefined,
@@ -202,7 +202,7 @@ export const Fragment = 'Fragment'
     const t = render({ runId: 'R1', gate: GATE, owner: OWNER, events: [] })
     const text = textOf(t)
     assert.ok(text.includes('Save this review decision?'), '(requester) question renders verbatim')
-    assert.ok(text.includes('requester: Isolated review workflow'),
+    assert.ok(text.includes('requester: @atlas'),
       '(requester) the declared requester is named — identity, never the viewer')
     const opts = buttons(t).filter(b => b.children === 'Approve review' || b.children === 'Keep for revision')
     assert.ok(opts.length === 2 && opts.every(b => b.disabled === false), '(held) every option is offered')
@@ -241,7 +241,7 @@ export const Fragment = 'Fragment'
     // r4:gate (REVISIONS item 11): the door-stamped time renders in HUMAN
     // terms; the raw ISO stamp never reaches the rendered message.
     assert.equal(ok_notifs[0].message,
-      `◇ Answer saved · Approve review · Isolated review workflow · R1 / review · ${HUMAN_AT}`,
+      `◇ Answer saved · Approve review · @atlas · R1 / review · ${HUMAN_AT}`,
       '(exact-toast) the toast IS the receipt: answer, requester, run / gate, door-stamped time')
     assert.doesNotMatch(ok_notifs[0].message, /\d{4}-\d{2}-\d{2}T/, '(exact-toast) no raw ISO stamp (item 11)')
     assert.equal(ok_notifs[0].action.label, 'View exact gate', '(exact-toast) the action is the exact-gate jump')
@@ -307,8 +307,10 @@ export const Fragment = 'Fragment'
 
   // -- 8. requester purity + zero-execution ledger ------------------------------
   {
-    assert.equal(gateRequester({ context: '  Declared Lane  ' }, null), 'Declared Lane',
-      '(requester) a declared context trims and wins')
+    assert.equal(gateRequester({ requester: '  @atlas  ', context: 'Declared Lane' }, null), '@atlas',
+      '(requester) a declared actor trims and wins over context prose')
+    assert.equal(gateRequester({ context: 'Declared Lane' }, null), '@unknown',
+      '(requester) context is not an actor; absence falls back honestly')
     assert.equal(gateRequester({}, { session_id: 'cron_7' }), '@cron', '(requester) a cron owner labels honestly')
     assert.equal(gateRequester({}, {}), '@unknown', '(requester) absence is unknown, never fabricated')
     const seen = globalThis.__calls.map(c => c[0])

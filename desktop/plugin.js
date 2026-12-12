@@ -180,6 +180,7 @@ function fanItems(def, st, events) {
     const rec = recs ? recs[i] : null
     const ev = byIdx.get(i)
     const metrics = im?.[i] || null
+    const hasMetrics = metrics != null && typeof metrics === 'object'
     // The item's identity is a COMMITTED fact like its status: the bind-time
     // decision row (`metrics.item`) owns it pre-aggregate, the claim row
     // (`rec.item`) once the aggregate is published; only rows no committed
@@ -204,9 +205,9 @@ function fanItems(def, st, events) {
     const ec0 = src ? (src.error_class || null) : (rec?.error_class || ev?.error_class || null)
     const rf0 = src ? (src.refusal || null) : (rec?.refusal || ev?.refusal || null)
     const er0 = src ? (src.error || null) : (rec?.error || ev?.error || null)
-    const rawStatus = (src && src.status) || rec?.status || (verified
-      ? (nodeLive && metrics?.live > 0 ? 'running' : ev?.status || 'pending')
-      : ev?.status || (legacyDone ? 'done' : nodeLive ? (hasStarts ? (startedIdx.has(i) ? 'running' : 'pending') : 'running') : 'pending'))
+    const rawStatus = (src && src.status) || rec?.status || ev?.status || (verified
+      ? (nodeLive && metrics?.live > 0 ? 'running' : nodeLive && startedIdx.has(i) && !hasMetrics ? 'running' : 'pending')
+      : (legacyDone ? 'done' : nodeLive ? (hasStarts ? (startedIdx.has(i) ? 'running' : 'pending') : 'running') : 'pending'))
     const status = rawStatus === 'failed' && ec0 === 'cancelled' ? 'cancelled' : rawStatus
     const goal = item && typeof item === 'object' && typeof item.goal === 'string' ? item.goal : fo.goal ? renderGoal(fo.goal, item, i) : ''
     rows.push({
@@ -1657,6 +1658,25 @@ function FanStrip({ runId, def, rows, picked }) {
           t.acked && t.results < t.total ? jsx('span', { children: 'Any late results will be added as they arrive.' }) : null
         ]
       }) : null,
+      rows.length > 6 ? jsxs('span', {
+        className: 'wf-fan-status-mix', role: 'group',
+        'aria-label': `Item status mix: ${fanCardCounts(c)}`,
+        style: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 },
+        children: [
+          jsx('span', {
+            className: 'wf-fan-bar', 'aria-hidden': true,
+            children: rows.map(r => {
+              const status = String(r.status || 'pending').toLowerCase()
+              return jsx('span', { 'data-fan-st': status, title: `${r.index + 1} ${status}` }, r.index)
+            })
+          }),
+          jsx('span', {
+            className: 'wf-micro',
+            style: { color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+            children: fanCardCounts(c)
+          })
+        ]
+      }) : null,
       // Item 5: a handful of arms reads as chips; a 24-arm directive is a
       // GRID, because 24 pills wrap into an unreadable brick wall of tokens
       // (the shipped 6×4-delta). The grid's cells are 182×66 with the status
@@ -2772,13 +2792,11 @@ export function SessionStrip() {
 
 // -- 2. page /workflows ---------------------------------------------------------
 
-/** The gate surface's requester line: the requester the GRAPH declares
- *  (gate context), else the recorded origin via originLabel — never a
- *  fabricated name, never the viewer's own chat. Pure, node-testable. */
+/** A gate requester is an actor, not context prose. Prefer the declared
+ *  requester; otherwise name the recorded owner/origin honestly. */
 export function gateRequester(gate, owner) {
-  const ctx = gate && gate.context
-  if (typeof ctx === 'string' && ctx.trim()) return ctx.trim()
-  return `@${originLabel(owner, null)}`
+  const declared = gate && typeof gate.requester === 'string' && gate.requester.trim()
+  return declared || `@${originLabel(owner, null)}`
 }
 
 /** Toast/ledger jump to the EXACT gate of the SAME run the answer rode:
@@ -3159,7 +3177,7 @@ function clipChars(text, n) {
 
 function HeldToast({ run, more = 0, onDismiss, onAnswer }) {
   const gate = run.held_gate || {}
-  const requester = gateRequester(gate, run.owner)
+  const requester = gateAsker(gate, run).full
   const dwell = heldFor(run)
   const where = [displayTitle(run), gate.id].filter(Boolean).join(' / ')
   // RC-10 copy budget: the provenance line is <=64 characters as TEXT, not
