@@ -165,7 +165,8 @@ sdk.setBackend({
   details: DETAILS,
   // RC-11 BEFORE (08/09): the first card's run answers its first read with an
   // error — the valid-id 'unknown' card; its Retry read lets the read land.
-  failRuns: new Set(state === 'retry-before' || state === 'retry-after' ? ['demo-hold'] : [])
+  failRuns: new Set(state === 'retry-before' ? ['demo-hold']
+    : state === 'retry-after' ? ['demo-hold', 'demo-incident'] : [])
 })
 // CG-6 (frames 06/07): the held-ARRIVAL toast fires only on a FRESH hold —
 // a cold mount never toasts holds the census already shows. The toast states
@@ -450,8 +451,9 @@ function expandCard () {
   b.click()
 }
 // r4:chat (09): the AFTER half presses BOTH reads a human would — the
-// failed card's Retry read, then the rail's — so the card and the rail each
-// carry their own receipt (cache retained, no work retried).
+// failed demo-hold card's Retry read, then the rail's. demo-incident remains
+// unreadable, so its real unknown-capability branch stays visible beside the
+// successful read receipt; no run/work retry is implied.
 function clickReadIn (sel) {
   const scope = app.querySelector(sel)
   const b = scope && [...scope.querySelectorAll('button')].find(x => /^Retry read$/.test(x.textContent.trim()))

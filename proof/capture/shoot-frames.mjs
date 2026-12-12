@@ -71,14 +71,15 @@ export const FRAMES = [
   { frame: '08-retry-before-inert.png', state: 'retry-before', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'RC-11 BEFORE in a chat (r4): the docked pane under a failed census refetch (neutral read-failure line + 44px Retry read over the last-good rows), and the transcript cards — a valid id whose first read failed (Retry read live, retry availability unknown), a failed run (retry unavailable), a re-driven run (retry eligible), and the malformed directive (inert: no control at all) (CG-7)' },
   { frame: '09-retry-after.png', state: 'retry-after', run: 'demo-hold', ...D, theme: 'dark',
-    notes: 'RC-11 AFTER (r4): the card Retry read and the rail Retry read both pressed — the card now shows the run with "Read restored · no work was retried", the rail rows are retained with its receipt; the tri-state words and the inert malformed card unchanged — no fabricated success' },
+    retryWitness: true,
+    notes: 'RC-11 AFTER (r4): Retry read lands for demo-hold and the rail; demo-incident remains unreadable, so its valid-id card keeps the genuine unknown retry-capability copy. Both are read-only; no run/work retry is claimed.' },
   { frame: '10-fanstrip-24.png', state: 'fanstrip', run: 'demo-fan24-live', node: 'fan', ...D, theme: 'dark',
     notes: '::workflow directive card expanded in a 1132px content column, the wide fan as ONE mini card '
       + '(24-segment bar, one wire out) clicked open: the 6x4 arm grid in five tones (10 done, 2 failed, '
       + '6 running, 1 cancelled, 5 pending) with the cancelled arm picked (demo-fan24-live, CG-8)' },
   { frame: '11-steer-queued.png', state: 'panel', run: 'demo-steer', node: 'tune', ...D, theme: 'dark',
     scene: 'steer-history',
-    notes: 'Capture-time `demo-steer` run bound to this capture HEAD: queue to pending tune at revision N, amend to N+1, then release so the revised spawn bakes it. The manifest binds each projected receipt to its retained, hash-verified event-log line; Chrome pixels show the queued and prepared rows with spawn attribution.' },
+    notes: 'Capture-time `demo-steer` run bound to this capture HEAD: queue to pending tune at revision N, amend to N+1, then release so the revised spawn bakes and its child consumes it through act_inbox. The manifest binds queued/prepared/consumed receipts to exact retained event-log lines; Chrome paints all three stages and the prepared spawn attribution.' },
   { frame: '12-budget-death.png', state: 'budge', run: 'demo-budge', ...D, theme: 'dark',
     notes: 'partial run closed at the budget cap, INERT · budget badge' },
   { frame: '13-stale-runner.png', state: 'fleet', run: 'demo-stale', open: true, ...D, theme: 'dark',
@@ -96,7 +97,8 @@ export const FRAMES = [
   { frame: '19-lifecycle-gallery.png', state: 'fleet', run: 'demo-sparse12', open: true, ...D, theme: 'dark',
     notes: 'O-2 product record: visible status words and tones on the 12-node sweep and fleet rail. Not a bench gallery or a full status-token census.' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', ladder: true,
-    notes: 'O-2 product record: selected lanes panel at 1440px, captured at the position the page opened at (no forced scroll): the ladder read-back asserts cold-mount focus ownership, scroll, row geometry vs the graph viewport and drawer placement BEFORE the answer click, then the same still carries the interaction — the held sign gate answered through its real handler — and the saved ship+sign receipts and toast. This still does not exercise a tier switch or establish panel placement at other widths.' },
+    panelWidths: [640, 720, 792, 1440, 2560],
+    notes: 'O-2 product record: selected lanes panel reflowed on the same run/page at 640, 720, 792, 1440, and 2560px without forced scrolling; each width has a separate PNG and measured tier, drawer/stack placement, and header-in-viewport witness. The 1440 main shot also retains the gate-answer interaction and saved receipts.' },
   { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark',
     notes: 'O-1 product route: the held record under no-preference. motion_probe names the admitted wf-attention animation. The main shot does not scroll the header away (R4-4); instrument_text and the separately hashed instrument shot come from the same record. The timed glyph pair is r5-pulse-pair in --set battle.' },
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-model', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark', motion: 'reduce',
@@ -357,7 +359,24 @@ const MODEL_PROBE = `(() => {
   return JSON.stringify({ models, picked: arms.find(e => e.hasAttribute('aria-selected'))?.innerText || null,
     arms: arms.slice(12, 16).map(e => ({ text: e.innerText, model: e.querySelector('[data-model]')?.innerText || null })) })
 })()`
-
+const RETRY_PROBE = `(() => {
+  const unknown = document.querySelector('[aria-label="workflow demo-incident: read failed"]')
+  const restored = [...document.querySelectorAll('.wf-dcard')]
+    .find(e => (e.innerText || '').includes('Read restored just now'))
+  const unknownText = unknown ? (unknown.innerText || '').replace(/\\s+/g, ' ').trim() : ''
+  const restoredText = restored ? (restored.innerText || '').replace(/\\s+/g, ' ').trim() : ''
+  const readReceipt = [...document.querySelectorAll('.wf-readok')]
+    .map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim())
+  return JSON.stringify({
+    unknown_card_present: !!unknown,
+    unknown_card_label: unknown?.getAttribute('aria-label') || null,
+    unknown_text: unknownText,
+    unknown_retry_read_button: [...(unknown?.querySelectorAll('button') || [])]
+      .some(b => (b.textContent || '').trim() === 'Retry read'),
+    restored_text: restoredText,
+    census_read_receipts: readReceipt
+  })
+})()`
 const FAN_PROBE = `(() => {
   const arms = [...document.querySelectorAll('.wf-fan-grid [role="option"]')]
   const counts = {}
@@ -676,6 +695,45 @@ const LADDER_PROBE = `(() => {
     toasts: [...document.querySelectorAll('.wf-fixture-toast')].map(t => (t.textContent || '').trim().slice(0, 170))
   })
 })()`
+const PANEL_LAYOUT_PROBE = `(() => {
+  const body = document.querySelector('.wf-rec-body')
+  const canvas = document.querySelector('.wf-rec-canvas')
+  const drawer = document.querySelector('.wf-rec-drawer')
+  const strip = document.querySelector('.wf-node-strip')
+  const panel = strip && strip.parentElement
+  const box = el => {
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: Math.round(r.x), y: Math.round(r.y), right: Math.round(r.right),
+      bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height) }
+  }
+  const sr = strip && strip.getBoundingClientRect()
+  const active = document.activeElement
+  const scrollables = []
+  for (let n = panel; n; n = n.parentElement) {
+    const s = getComputedStyle(n)
+    if (s.overflowY === 'auto' || s.overflowY === 'scroll')
+      scrollables.push({ className: String(n.className).split(' ').slice(0, 4).join(' '), scrollTop: n.scrollTop })
+  }
+  const placement = drawer ? 'drawer-column'
+    : panel?.closest('.wf-rec-canvas') ? 'canvas-stack' : 'missing'
+  return JSON.stringify({
+    viewport: { width: innerWidth, height: innerHeight },
+    tier: body?.getAttribute('data-wf-width') || null,
+    drawer_mode: body?.getAttribute('data-wf-drawer') || null,
+    placement,
+    selected_node: strip?.querySelector('.wf-card-name')?.innerText?.trim() || null,
+    panel_present: !!panel,
+    panel_rect: box(panel),
+    panel_header_rect: box(strip),
+    panel_header_in_view: !!(sr && sr.width > 0 && sr.height > 0 && sr.top >= 0 && sr.bottom <= innerHeight && sr.left >= 0 && sr.right <= innerWidth),
+    panel_top_in_view: !!(sr && sr.width > 0 && sr.height > 0 && sr.bottom > 0 && sr.top < innerHeight && sr.right > 0 && sr.left < innerWidth),
+    canvas_rect: box(canvas),
+    drawer_rect: box(drawer),
+    active_tag: active?.tagName || null,
+    scrollables
+  })
+})()`
 async function ladderScene() {
   const fail = m => { throw new Error('ladder: ' + m) }
   const g = JSON.parse(await evalJson(LADDER_PROBE))
@@ -773,6 +831,7 @@ for (const f of TABLE) {
   let trayGeom = null, reflow = null, sceneProbe = null, settingsGateProbe = null
   // r5:motion: per-scene evidence (all null unless the row asks for it).
   let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null, models = null, ladder = null, fanProbe = null, steerDom = null
+  let retryProbe = null, panelWidths = null
   const companions = []
   try {
     for (let i = 0; i < 60 && !ready; i++) {
@@ -814,6 +873,38 @@ for (const f of TABLE) {
     // r5:motion: the keyboard-only flow runs BEFORE the probe and the shot —
     // the frame is the state the keys left behind.
     if (f.keys === 'gate') keyboard = await keyboardGate()
+    // Frame 20's O-2 witness reflows the SAME selected-node record at each
+    // authored width before its interaction; viewport and scroll are never
+    // forced to reveal the panel. Each width gets its own measured PNG.
+    if (Array.isArray(f.panelWidths)) {
+      panelWidths = []
+      const heightFor = { 640: 1024, 720: 1024, 792: 1024, 1440: 1000, 2560: 1200 }
+      const expectedTier = { 640: 'narrow', 720: 'compact', 792: 'compact', 1440: 'wide', 2560: 'xxwide' }
+      for (const width of f.panelWidths) {
+        const height = heightFor[width] || f.h
+        await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+        await sleep(400)
+        const layout = JSON.parse(await evalJson(PANEL_LAYOUT_PROBE))
+        const columnExpected = ['wide', 'xwide', 'xxwide'].includes(layout.tier)
+        const expectedPlacement = columnExpected ? 'drawer-column' : 'canvas-stack'
+        const checks = {
+          selected_node: layout.selected_node === f.node,
+          tier_matches_width: layout.tier === expectedTier[width],
+          drawer_placement_matches_tier: layout.drawer_mode === (columnExpected ? 'column' : 'stack') &&
+            layout.placement === expectedPlacement,
+          selected_panel_header_inside_viewport: layout.panel_header_in_view === true,
+          no_forced_scroll: layout.scrollables.every(s => s.scrollTop === 0)
+        }
+        const image = path.join(OUT, f.frame.replace(/\.png$/, `.width-${width}.png`))
+        const capturedPanel = await shotTo(image)
+        panelWidths.push({ width, height, expected_tier: expectedTier[width], layout, checks,
+          all_checks_met: Object.values(checks).every(Boolean), shot: image, shot_sha256: capturedPanel.sha256 })
+        companions.push({ role: 'selected-panel-width', viewport: { w: width, h: height },
+          shot: image, shot_sha256: capturedPanel.sha256 })
+      }
+      await send('Emulation.setDeviceMetricsOverride', { width: f.w, height: f.h, deviceScaleFactor: 1, mobile: false })
+      await sleep(400)
+    }
     // est-iryzk r5:gate-focus: the ladder assertions (and its answer
     // interaction) run before the probe and the shot — the frame is the
     // state the interaction left behind, at the position the page opened at.
@@ -824,6 +915,18 @@ for (const f of TABLE) {
       instrumentText = JSON.parse(await evalJson(INSTR))
     }
     probe = JSON.parse(await evalJson(PROBE))
+    if (f.retryWitness) {
+      retryProbe = JSON.parse(await evalJson(RETRY_PROBE))
+      if (!retryProbe.unknown_card_present ||
+          retryProbe.unknown_card_label !== 'workflow demo-incident: read failed' ||
+          !retryProbe.unknown_text.includes('Retry availability unknown') ||
+          !retryProbe.unknown_text.includes('a failure alone is not permission') ||
+          !retryProbe.unknown_retry_read_button ||
+          !retryProbe.restored_text.includes('Read restored just now') ||
+          !retryProbe.restored_text.includes('no work was retried')) {
+        throw new Error('frame 09 lacks a live unknown capability card beside the read-only retry receipt: ' + JSON.stringify(retryProbe))
+      }
+    }
     if (f.frame === '10-fanstrip-24.png') {
       fanProbe = JSON.parse(await evalJson(FAN_PROBE))
       const sixLive = fanProbe.total === 24 && fanProbe.counts.done === 10 && fanProbe.counts.failed === 2 &&
@@ -853,7 +956,9 @@ for (const f of TABLE) {
         const reloaded = source.get(lines.graph_reloaded)
         const tuneStarted = source.get(lines.tune_started)
         const baked = source.get(lines.steer_baked)
+        const consumed = source.get(lines.steer_consumed)
         const receipts = evidence?.projected_steer?.receipts || []
+        const revisionBinding = evidence?.revision_binding || {}
         const revisionSeq = Number(String(evidence?.graph_revision_after || '').split(':')[0])
         if (!enginePinned || evidence?.status !== 'verified_engine_projection' ||
             evidence?.projection_matches_capture_read_model !== true ||
@@ -866,17 +971,25 @@ for (const f of TABLE) {
             !reloaded || reloaded.event !== 'graph.reloaded' ||
             !tuneStarted || tuneStarted.event !== 'node.started' || tuneStarted.node !== 'tune' ||
             !baked || baked.event !== 'steer.baked' || baked.node !== 'tune' ||
+            !consumed || consumed.event !== 'steer.consumed' || consumed.node !== 'tune' ||
             !(lines.steer_queued < lines.graph_amended &&
               lines.graph_amended < lines.runner_attempt_preamble &&
               lines.runner_attempt_preamble < lines.run_reconcile &&
               lines.run_reconcile < lines.graph_reloaded &&
               lines.graph_reloaded < lines.tune_started &&
-              lines.tune_started < lines.steer_baked) ||
+              lines.tune_started < lines.steer_baked &&
+              lines.steer_baked < lines.steer_consumed) ||
+            revisionBinding.queued_against !== evidence.graph_revision_before ||
+            revisionBinding.amended_to !== evidence.graph_revision_after ||
+            revisionBinding.queue_event_line !== lines.steer_queued ||
+            revisionBinding.amend_event_line !== lines.graph_amended ||
             evidence.graph_revision_before === evidence.graph_revision_after ||
             evidence.post_transition_node?.status !== 'done' ||
             !(Number.isSafeInteger(evidence.post_transition_node?.attempts) && evidence.post_transition_node.attempts >= 1) ||
-            receipts.length < 2) {
-          throw new Error('frame 11 lacks source-bound queued → amended runner attempt/reconcile/reload → tune bake evidence')
+            receipts.length !== 3 ||
+            JSON.stringify([...new Set(receipts.map(x => x.stage))].sort()) !== JSON.stringify(['baked', 'consumed', 'queued']) ||
+            evidence.child_pull?.pulled_count !== 1 || evidence.child_pull?.repull_count !== 0) {
+          throw new Error('frame 11 lacks source-bound queued → amended spawn/bake → actual child-consumed evidence')
         }
         for (const receipt of receipts) {
           const m = /^e([0-9]+)$/.exec(receipt.id || '')
@@ -892,6 +1005,10 @@ for (const f of TABLE) {
               (receipt.spawn !== row.spawn_no || receipt.n !== row.n_lines)) {
             throw new Error(`frame 11 prepared receipt ${receipt.id} misstates spawn/count attribution`)
           }
+          if (receipt.stage === 'consumed' &&
+              (receipt.spawn !== Number(row.spawn) || receipt.n !== row.pulled || receipt.spawn !== baked.spawn_no)) {
+            throw new Error(`frame 11 consumed receipt ${receipt.id} is not bound to the baked spawn/pull`)
+          }
         }
         steerDom = JSON.parse(await evalJson(STEER_LEDGER_PROBE))
         if (!steerDom.drawer_found || steerDom.rows.length !== receipts.length) {
@@ -901,7 +1018,8 @@ for (const f of TABLE) {
           const word = receipt.stage === 'baked' ? 'prepared' : receipt.stage
           const row = steerDom.rows.find(text => text.includes(word) &&
             text.includes(`${receipt.n} · ${receipt.id}`))
-          if (!row || (receipt.stage === 'baked' && !row.includes(`spawn ${receipt.spawn}`))) {
+          if (!row || ((receipt.stage === 'baked' || receipt.stage === 'consumed') &&
+            !row.includes(`spawn ${receipt.spawn}`))) {
             throw new Error(`frame 11 Chrome pixels lack truthful ${receipt.stage} ${receipt.id} attribution`)
           }
         }
@@ -1041,6 +1159,7 @@ for (const f of TABLE) {
     frame_probe: probe && { toasts: probe.toasts, pluginSheetRules: probe.pluginSheets.map(s => s.rules) },
     tray_geom: trayGeom,
     ...(sceneProbe ? { scene_probe: sceneProbe } : {}),
+    ...(retryProbe ? { retry_probe: retryProbe } : {}),
     ...(settingsGateProbe ? { settings_gate_probe: settingsGateProbe } : {}),
     ...(reflow ? { tray_reflow: reflow } : {}),
     instrument_scrolled: f.instrument === true ? instrumentScrolled : null,
@@ -1053,7 +1172,9 @@ for (const f of TABLE) {
     ...(SET === 'battle' ? { glyph_census: glyphCensus, fleet_geometry: probe && probe.fleet } : {}),
     ...(pulseRecord ? { pulse_pair: pulseRecord } : {}),
     ...(keyboard ? { keyboard } : {}),
-    ...(ladder ? { ladder } : {})
+    ...(ladder ? { ladder } : {}),
+    ...(panelWidths ? { panel_widths: panelWidths,
+      panel_widths_all_checks_met: panelWidths.length === f.panelWidths.length && panelWidths.every(x => x.all_checks_met) } : {})
   })
   writeManifest()
   console.log((err ? 'FAIL ' : 'ok   ') + f.frame + (err ? `  ${err}` : ''))

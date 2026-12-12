@@ -18,6 +18,21 @@ test('fresh proof binds current HEAD, engine blobs, source events, and retained 
   assert.equal(verified.source_events, proof.source_events.length)
 })
 
+test('three real steer stages bind the queue to an earlier graph revision and one consumed spawn', () => {
+  const receipts = proof.projected_steer?.receipts || []
+  assert.equal(receipts.length, 3)
+  assert.deepEqual([...new Set(receipts.map(row => row.stage))].sort(), ['baked', 'consumed', 'queued'])
+  assert.notEqual(proof.revision_binding?.queued_against, proof.revision_binding?.amended_to)
+  assert.ok(proof.revision_binding?.queue_event_line < proof.revision_binding?.amend_event_line)
+  assert.equal(proof.child_pull?.pulled_count, 1)
+  assert.equal(proof.child_pull?.repull_count, 0)
+  const consumed = receipts.find(row => row.stage === 'consumed')
+  const baked = receipts.find(row => row.stage === 'baked')
+  assert.ok(consumed && baked)
+  assert.equal(consumed.spawn, baked.spawn)
+  assert.equal(consumed.n, proof.child_pull.pulled_count)
+})
+
 test('rejects a changed retained event log', () => {
   const changed = Buffer.concat([eventLog, Buffer.from('{"event":"steer.queued"}\n')])
   assert.throws(() => verifyFrame11Source({ proof, eventLogBytes: changed, repoRoot }), /event log hash|line count/i)

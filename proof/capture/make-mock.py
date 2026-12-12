@@ -142,12 +142,16 @@ def make_steer_proof(door, owner, env):
     """Run a private fake-child steer before an amend, then verify the bake."""
     source_identity = source_git_identity()
     run_id = "demo-steer"
+    # The amend/release seam starts a new runner from this process, not from
+    # the env dict passed to the first `wf.py run`; preserve the opt-in child
+    # pull mode across that real restart so only the revised spawn consumes it.
+    os.environ["FAKE_MODE"] = "poll_steer"
     r = mk(run_id, [
         {"id": "review", "type": "gate", "question": "Release the frame-11 tune?",
          "options": ["go", "hold"]},
         {"id": "tune", "type": "agent", "after": ["review"],
          "goal": "Tune the frame-11 proof TELEMETRY-EMIT"},
-    ], dict(env, FAKE_TELEMETRY="5,3,1024,180"))
+    ], dict(env, FAKE_TELEMETRY="5,3,1024,180", FAKE_MODE="poll_steer"))
     held = wait_for(run_id, lambda st: st["status"] == "held"
                     and (st.get("held_gate") or {}).get("id") == "review",
                     msg="frame-11 review gate held before tune")
@@ -198,6 +202,10 @@ def make_steer_proof(door, owner, env):
         raise SystemExit("frame-11 dashboard detail view unavailable")
     node = (details.get("nodes") or {}).get("tune") or {}
     steer_fact = node.get("steer") or {}
+    child_result = node.get("output") or {}
+    if (child_result.get("pulled") != ["Carry this cue into the revised tune attempt."]
+            or child_result.get("repull") != []):
+        raise SystemExit("frame-11 fake child did not pull the baked cue exactly once through act_inbox")
     event_path = r / "events.jsonl"
     event_bytes = event_path.read_bytes()
     parsed = []
@@ -214,6 +222,9 @@ def make_steer_proof(door, owner, env):
     bake_line = next(((n, ev) for n, ev in parsed
                       if ev.get("event") == "steer.baked" and ev.get("node") == "tune"
                       and isinstance(ev.get("n_lines"), int) and ev["n_lines"] > 0), None)
+    consumed_line = next(((n, ev) for n, ev in parsed
+                          if ev.get("event") == "steer.consumed" and ev.get("node") == "tune"
+                          and isinstance(ev.get("pulled"), int) and ev["pulled"] > 0), None)
     runner_attempt = next(((n, ev) for n, ev in parsed
                            if ev.get("event") == "runner.attempt_preamble"
                            and isinstance(ev.get("attempt"), int) and ev["attempt"] >= 2), None)
@@ -223,13 +234,16 @@ def make_steer_proof(door, owner, env):
                         if ev.get("event") == "graph.reloaded"), None)
     tune_start = next(((n, ev) for n, ev in parsed
                        if ev.get("event") == "node.started" and ev.get("node") == "tune"), None)
-    if not queue_line or not amend_line or not bake_line or not runner_attempt or not reconcile or not reload_line or not tune_start:
-        raise SystemExit("frame-11 source log lacks queued → amended runner attempt/reload → tune spawn/bake")
+    if not queue_line or not amend_line or not bake_line or not consumed_line or not runner_attempt or not reconcile or not reload_line or not tune_start:
+        raise SystemExit("frame-11 source log lacks queued → amended spawn/bake → child-consumed evidence")
     if not (queue_line[0] < amend_line[0] < runner_attempt[0] < reconcile[0] < reload_line[0]
-            < tune_start[0] < bake_line[0]):
-        raise SystemExit("frame-11 source event order does not prove queued steer before the amended attempt/spawn")
+            < tune_start[0] < bake_line[0] < consumed_line[0]):
+        raise SystemExit("frame-11 source event order does not prove queued → amended spawn/bake → consumed")
     if reconcile[1].get("rev") != int(new_revision.split(":", 1)[0]):
         raise SystemExit("frame-11 runner reconcile revision differs from the door's amended graph revision")
+    if (str(consumed_line[1].get("spawn")) != str(bake_line[1].get("spawn_no"))
+            or consumed_line[1].get("pulled") != len(child_result["pulled"])):
+        raise SystemExit("frame-11 child consumption is not bound to the baked spawn and observed pull count")
 
     stage = {"steer.queued": "queued", "steer.delivered": "delivered",
              "steer.baked": "baked", "steer.consumed": "consumed"}
@@ -253,6 +267,8 @@ def make_steer_proof(door, owner, env):
             row["spawn"] = spawn
         expected.append((line_no, row))
     expected_receipts = [row for _, row in sorted(expected, reverse=True)]
+    if len(expected_receipts) != 3 or {row["stage"] for row in expected_receipts} != {"queued", "baked", "consumed"}:
+        raise SystemExit(f"frame-11 engine did not produce all three genuine steer stages: {expected_receipts!r}")
     projected = steer_fact.get("receipts") or []
     if projected != expected_receipts:
         raise SystemExit("frame-11 dashboard receipts differ from source event-line projection: "
@@ -268,7 +284,7 @@ def make_steer_proof(door, owner, env):
                 or (ev.get("node") == "tune" and event in (set(stage) | {"node.started", "node.finished"}))):
             item = {"line": line_no, "event": event}
             for key in ("node", "ts", "spawn_no", "n_lines", "drained_cues", "mechanism",
-                        "attempt", "rev", "status", "error_class"):
+                        "spawn", "pulled", "attempt", "rev", "status", "error_class"):
                 if key in ev:
                     item[key] = ev[key]
             relevant.append(item)
@@ -290,7 +306,12 @@ def make_steer_proof(door, owner, env):
                              "run_reconcile": reconcile[0],
                              "graph_reloaded": reload_line[0],
                              "tune_started": tune_start[0],
-                             "steer_baked": bake_line[0]},
+                             "steer_baked": bake_line[0],
+                             "steer_consumed": consumed_line[0]},
+        "revision_binding": {"queued_against": old_revision, "amended_to": new_revision,
+                              "queue_event_line": queue_line[0], "amend_event_line": amend_line[0]},
+        "child_pull": {"pulled_count": len(child_result["pulled"]),
+                       "repull_count": len(child_result["repull"])},
         "source_events": relevant,
         "projected_steer": steer_fact,
         "projection_matches_source_lines": True,
