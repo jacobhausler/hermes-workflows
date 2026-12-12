@@ -66,6 +66,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE.parent
@@ -109,6 +110,16 @@ def evs_of(run_dir):
                 for l in (Path(run_dir) / "events.jsonl").read_text().splitlines()]
     except FileNotFoundError:
         return []
+
+def door_gate_without_sleep(*args):
+    """Record the door's requested pause while keeping the test load-free."""
+    sleep_requests = []
+    def skip_sleep(seconds, abort):
+        sleep_requests.append(seconds)
+        return not abort()
+    with mock.patch.object(wfmod, "_door_abort_sleep", side_effect=skip_sleep):
+        result = wfmod._door_gate_wait(*args)
+    return result, sleep_requests
 
 def iso(ts):
     return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
@@ -165,18 +176,19 @@ try:
     t_now = time.time()
     seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
           line(t_now - 3, "create_failed")])
-    t0 = time.time()
-    r = wfmod._door_gate_wait(RUN_DIR, NODE, 0, 1, 6, lambda: False)
-    dt = time.time() - t0
+    r, sleeps = door_gate_without_sleep(
+        RUN_DIR, NODE, 0, 1, 6, lambda: False)
     evs = evs_of(RUN_DIR)
     probes = [e for e in evs if e.get("event") == "door.probe"]
     parks = [e for e in evs if e.get("event") == "door.park"
              and e.get("signal") == "red"]
     check("(A) a red park re-read that saw no NEW storm outcome passes the spawn "
           "through as a probe: NO refusal, and the park itself still rode "
-          "door.park signal=red",
-          r is None and len(parks) == 1 and 0.4 < dt < 3.0,
-          f"dt={dt:.2f} r={r} evs={evs}")
+          "door.park signal=red and the shared pause seam was called once",
+          r is None and len(parks) == 1 and len(sleeps) == 1
+          and 0 < sleeps[0] <= wfmod._DOOR_PARK_MAX_S
+          and parks[0].get("park_s") == round(sleeps[0], 3),
+          f"sleep_requests={sleeps} r={r} evs={evs}")
     check("(A2) the pass logs door.probe with the door.park field set (park_s, "
           "node, index, spawn, signal, convoy_recent, create_recent, "
           "ewma_per_min) and the armed counts verbatim",
@@ -193,9 +205,7 @@ try:
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
     seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
           line(t_now - 3, "create_failed")])
-    t0 = time.time()
     r2 = wfmod._door_gate_wait(RUN_DIR, NODE, 1, 1, 6, lambda: False)
-    dt2 = time.time() - t0
     probes2 = [e for e in evs_of(RUN_DIR) if e.get("event") == "door.probe"]
     spaced = [e for e in evs_of(RUN_DIR) if e.get("event") == "door.park"
               and e.get("signal") == "probe_spacing"]
@@ -205,8 +215,8 @@ try:
           "creates of one run cannot share a start second): the wait itself "
           "is loud (door.park signal=probe_spacing)",
           r2 is None and len(probes2) == 1 and len(spaced) == 1
-          and dt2 >= 1.0 and abs(gap) >= 1.0,
-          f"dt2={dt2:.2f} gap={gap:.2f} evs={evs_of(RUN_DIR)}")
+          and abs(gap) >= 1.0,
+          f"gap={gap:.2f} evs={evs_of(RUN_DIR)}")
     check("(B2) the shipped spacing constant guarantees different seconds "
           "(>= 1.0 s between consecutive probe passes of one process)",
           getattr(wfmod, "_DOOR_PROBE_SPACING_S", 0.0) >= 1.0)
@@ -250,16 +260,19 @@ try:
           line(t_now - 3, "create_failed")])
     wfmod._DOOR_PROBE_SPACING_S = 3.0
     wfmod._DOOR_PROBE_PASS_S = time.monotonic()   # a probe just passed
-    t0 = time.time()
-    r4 = wfmod._door_gate_wait(RUN_DIR, NODE, 3, 1, 1.2, lambda: False)
-    dt4 = time.time() - t0
+    r4, sleeps4 = door_gate_without_sleep(
+        RUN_DIR, NODE, 3, 1, 1.2, lambda: False)
+    parks4 = [e for e in evs_of(RUN_DIR)
+              if e.get("event") == "door.park" and e.get("signal") == "red"]
     check("(D) spacing that no longer fits the remaining wall (same 15 % respawn "
           "reserve law) refuses typed door_wait naming the probe spacing — "
-          "bounded, never an open-ended wait",
+          "the red pause is exactly one bounded seam call",
           r4 is not None and r4.get("error_class") == "door_wait"
           and "probe spacing" in r4.get("error", "")
-          and 0.4 < dt4 < 1.2,   # rode the park, refused at the spacing gate
-          f"dt={dt4:.2f} r={r4}")
+          and len(parks4) == 1 and len(sleeps4) == 1
+          and 0 < sleeps4[0] <= wfmod._DOOR_PARK_MAX_S
+          and parks4[0].get("park_s") == round(sleeps4[0], 3),
+          f"sleep_requests={sleeps4} parks={parks4} r={r4}")
     wfmod._DOOR_PROBE_SPACING_S = _saved[1]
     wfmod._DOOR_PROBE_PASS_S = None
 
@@ -267,27 +280,28 @@ try:
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
     seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
           line(t_now - 3, "create_failed")])
-    t0 = time.time()
-    r5 = wfmod._door_gate_wait(RUN_DIR, NODE, 4, 1, 0.4, lambda: False)
-    dt5 = time.time() - t0
+    r5, sleeps5 = door_gate_without_sleep(
+        RUN_DIR, NODE, 4, 1, 0.4, lambda: False)
+    parks5 = [e for e in evs_of(RUN_DIR) if e.get("event") == "door.park"]
     check("(E1) a red door with a wall that cannot afford a park dies the "
-          "immediate typed refusal BEFORE any park, no events, no sleep (main's "
-          "bytes)",
+          "typed refusal BEFORE any park: zero calls to the shared sleep seam "
+          "and no door.park event",
           r5 is not None and r5.get("error_class") == "door_wait"
           and "cannot afford a bounded park" in r5.get("error", "")
-          and dt5 < 0.15 and not evs_of(RUN_DIR),
-          f"dt={dt5:.2f} r={r5}")
+          and not sleeps5 and not parks5,
+          f"sleep_requests={sleeps5} parks={parks5} r={r5}")
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
     seed([line(t_now - 2, "create_failed")])
-    t0 = time.time()
-    r6 = wfmod._door_gate_wait(RUN_DIR, NODE, 5, 1, 0.4, lambda: False)
-    dt6 = time.time() - t0
+    r6, sleeps6 = door_gate_without_sleep(
+        RUN_DIR, NODE, 5, 1, 0.4, lambda: False)
     evs = evs_of(RUN_DIR)
-    check("(E2) amber is still ONE bounded pause then spawn-anyway (main's bytes)",
-          r6 is None and 0.05 < dt6 < 1.5
-          and any(e.get("event") == "door.park" and e.get("signal") == "amber"
-                  for e in evs),
-          f"dt={dt6:.2f} r={r6}")
+    parks6 = [e for e in evs if e.get("event") == "door.park"]
+    amber6 = [e for e in parks6 if e.get("signal") == "amber"]
+    check("(E2) amber requests exactly ONE bounded pause then spawn-anyway",
+          r6 is None and len(parks6) == 1 and len(amber6) == 1
+          and len(sleeps6) == 1 and 0 < sleeps6[0] <= 0.2
+          and amber6[0].get("park_s") == round(sleeps6[0], 3),
+          f"sleep_requests={sleeps6} parks={parks6} r={r6}")
 
     # ---- (R1) the native-writer legs (operator R1): REAL door_stamp bytes,
     # PRODUCTION park durations on a VIRTUAL clock. The held head compared
@@ -420,9 +434,7 @@ try:
           and wfmod._DOOR_PROBE_PASS_S == slot_1,
           f"slot_1={slot_1} now={wfmod._DOOR_PROBE_PASS_S} r2={r_2}")
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
-    t0 = time.time()
     r_3 = wfmod._door_gate_wait(RUN_DIR, NODE, 9, 1, 10, lambda: False)
-    dt3 = time.time() - t0
     spaced3 = [e for e in evs_of(RUN_DIR) if e.get("event") == "door.park"
                and e.get("signal") == "probe_spacing"]
     check("(R2a2) a probe with enough wall after a REFUSED probe waits only "
@@ -430,8 +442,8 @@ try:
           "shipped 1.5 s, not 1.5 s behind a pass that never happened; "
           "refusing at the fit gate must not invent debt)",
           r_3 is None and len(spaced3) == 1
-          and spaced3[0]["park_s"] <= 1.55 and dt3 < 2.5,
-          f"dt3={dt3:.2f} spaced={spaced3} r3={r_3}")
+          and spaced3[0]["park_s"] <= 1.55,
+          f"spaced={spaced3} r3={r_3}")
     wfmod._DOOR_PROBE_PASS_S = None
 
     # (R2b) a park that wakes LATE: a scheduled 0.8 s park consumes 1.9 s of
