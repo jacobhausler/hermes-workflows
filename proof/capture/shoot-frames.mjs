@@ -13,13 +13,14 @@
 // Writes one PNG per staged frame + manifest.json (head, plugin sha256,
 // browser version, token probe, one row per frame). A frame whose staging
 // throws is recorded with shot:null and the reason — never faked.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { TRAY_GEOM } from './tray-geom.mjs'
+import { FRAME11_ENGINE_INPUTS, verifyFrame11Source } from './frame11-proof.mjs'
 
 const ROOT = process.cwd()
 const OUT = (() => {
@@ -76,7 +77,7 @@ export const FRAMES = [
       + '6 running, 1 cancelled, 5 pending) with the cancelled arm picked (demo-fan24-live, CG-8)' },
   { frame: '11-steer-queued.png', state: 'panel', run: 'demo-steer', node: 'tune', ...D, theme: 'dark',
     scene: 'steer-history',
-    notes: 'Actual `demo-steer` run on the pinned head: queue to pending tune at revision N, amend to N+1, then release so the revised fake-child spawn bakes it. The manifest binds each projected receipt id to the physical event-log line; Chrome pixels show the queued and prepared rows with spawn attribution.' },
+    notes: 'Capture-time `demo-steer` run bound to this capture HEAD: queue to pending tune at revision N, amend to N+1, then release so the revised spawn bakes it. The manifest binds each projected receipt to its retained, hash-verified event-log line; Chrome pixels show the queued and prepared rows with spawn attribution.' },
   { frame: '12-budget-death.png', state: 'budge', run: 'demo-budge', ...D, theme: 'dark',
     notes: 'partial run closed at the budget cap, INERT · budget badge' },
   { frame: '13-stale-runner.png', state: 'fleet', run: 'demo-stale', open: true, ...D, theme: 'dark',
@@ -159,9 +160,69 @@ if (ONLY) {
   if (unknown.length) throw new Error(`Unknown --only frame(s) in --set ${SET}: ${unknown.join(', ')}`)
 }
 
+const frame11Included = TABLE.some(f => f.scene === 'steer-history' && (!ONLY || ONLY.has(f.frame)))
+const FRAME11_PAYLOAD_ROUTE = '/__frame11-steer-payload.json'
+let frame11PayloadBytes = null
+let frame11Verified = null
+let frame11ProofMeta = null
+if (frame11Included) {
+  fs.mkdirSync(OUT, { recursive: true })
+  const proofDir = path.join(OUT, `frame11-source-proof-${Date.now()}-${process.pid}`)
+  fs.mkdirSync(proofDir)
+  const generatorWork = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-frame11-gen-'))
+  try {
+    const generated = spawnSync(process.env.PYTHON || 'python3', [
+      path.join(ROOT, 'proof/capture/make-mock.py'),
+      '--steer-proof-only', '--proof-out', proofDir,
+    ], {
+      cwd: ROOT,
+      env: { ...process.env, RC11_PROOF_OUT: proofDir, RC11_GEN_ROOT: generatorWork },
+      encoding: 'utf8',
+      timeout: 180000,
+      maxBuffer: 10 * 1024 * 1024,
+    })
+    fs.writeFileSync(path.join(proofDir, 'generator.stdout.log'), generated.stdout || '')
+    fs.writeFileSync(path.join(proofDir, 'generator.stderr.log'), generated.stderr || '')
+    if (generated.error || generated.status !== 0) {
+      throw new Error(`capture-time frame-11 proof generation failed: ${generated.error || generated.stderr || generated.status}`)
+    }
+    const proofPath = path.join(proofDir, 'frame11-demo-steer-proof.json')
+    const eventPath = path.join(proofDir, 'frame11-demo-steer-events.jsonl')
+    const payloadPath = path.join(proofDir, 'frame11-demo-steer-payload.json')
+    const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'))
+    const eventLogBytes = fs.readFileSync(eventPath)
+    frame11Verified = verifyFrame11Source({ proof, eventLogBytes, repoRoot: ROOT })
+    const payload = JSON.parse(fs.readFileSync(payloadPath, 'utf8'))
+    if (JSON.stringify(payload.proof) !== JSON.stringify(proof) ||
+        payload.run?.id !== 'demo-steer' ||
+        JSON.stringify(payload.details?.nodes?.tune?.steer) !== JSON.stringify(proof.projected_steer)) {
+      throw new Error('capture-time frame-11 read model does not match its source proof')
+    }
+    frame11PayloadBytes = fs.readFileSync(payloadPath)
+    frame11ProofMeta = {
+      proof_json: proofPath,
+      event_log: eventPath,
+      payload_json: payloadPath,
+      engine_head: frame11Verified.engine_head,
+      engine_file_blobs: frame11Verified.engine_file_blobs,
+      event_log_sha256: frame11Verified.event_log_sha256,
+      event_log_line_count: frame11Verified.event_log_line_count,
+      source_event_count: frame11Verified.source_events,
+    }
+  } finally {
+    fs.rmSync(generatorWork, { recursive: true, force: true })
+  }
+}
+
 const MIME = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' }
 const srv = http.createServer((req, res) => {
-  const f = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]))
+  const url = new URL(req.url, 'http://127.0.0.1')
+  if (url.pathname === FRAME11_PAYLOAD_ROUTE && frame11PayloadBytes) {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+    res.end(frame11PayloadBytes)
+    return
+  }
+  const f = path.join(ROOT, decodeURIComponent(url.pathname))
   fs.readFile(f, (e, b) => e ? (res.writeHead(404), res.end()) : (res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'text/plain' }), res.end(b)))
 })
 await new Promise(r => srv.listen(0, '127.0.0.1', r))
@@ -697,6 +758,7 @@ const manifestBody = () => ({
   chrome_profile: PROFILE,
   tokens_live: tokensLive,
   token_probe: tokenProbe,
+  frame11_source_proof: frame11ProofMeta,
   frames: rows
 })
 // ROUND-2 §0 cure: the manifest is flushed after EVERY frame (atomic
@@ -825,9 +887,9 @@ for (const f of TABLE) {
         const evidence = sceneProbe.steer
         const lines = evidence?.transition_lines || {}
         const source = new Map((evidence?.source_events || []).map(row => [row.line, row]))
-        const engineInputs = ['wf.py', 'wfcommon.py', '__init__.py', 'dashboard/plugin_api.py', 'tests/fake', 'tests/fake_hermes.py']
-        const enginePinned = evidence?.engine_head === '7a504be304d8e47528e9ab9bd446ab28250cfc22' &&
-          engineInputs.every(name => typeof evidence?.engine_file_blobs?.[name] === 'string')
+        const enginePinned = frame11Verified?.engine_head === head && evidence?.engine_head === head &&
+          FRAME11_ENGINE_INPUTS.every(name =>
+            evidence?.engine_file_blobs?.[name] === frame11Verified.engine_file_blobs[name])
         const queued = source.get(lines.steer_queued)
         const amended = source.get(lines.graph_amended)
         const runnerAttempt = source.get(lines.runner_attempt_preamble)
@@ -838,7 +900,7 @@ for (const f of TABLE) {
         const receipts = evidence?.projected_steer?.receipts || []
         const revisionSeq = Number(String(evidence?.graph_revision_after || '').split(':')[0])
         if (!enginePinned || evidence?.status !== 'verified_engine_projection' ||
-            evidence?.projection_matches_baked_payload !== true ||
+            evidence?.projection_matches_capture_read_model !== true ||
             evidence?.projection_matches_source_lines !== true || evidence?.actual_host !== false ||
             !queued || queued.event !== 'steer.queued' || queued.node !== 'tune' ||
             !amended || amended.event !== 'graph.amended' ||
@@ -886,6 +948,14 @@ for (const f of TABLE) {
           if (!row || (receipt.stage === 'baked' && !row.includes(`spawn ${receipt.spawn}`))) {
             throw new Error(`frame 11 Chrome pixels lack truthful ${receipt.stage} ${receipt.id} attribution`)
           }
+        }
+        sceneProbe.steer.capture_source_binding = {
+          verified: true,
+          engine_head: frame11Verified.engine_head,
+          engine_file_blobs: frame11Verified.engine_file_blobs,
+          event_log: frame11ProofMeta.event_log,
+          event_log_sha256: frame11Verified.event_log_sha256,
+          event_log_line_count: frame11Verified.event_log_line_count,
         }
         sceneProbe.status = 'engine_projection_and_chrome_verified'
         sceneProbe.chrome_ledger = steerDom

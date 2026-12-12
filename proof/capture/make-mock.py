@@ -6,10 +6,13 @@ tests/fake hermes children) under proof/capture/.gen/, lets each run reach its
 designed state (held gate, answered receipt via hold_timeout auto-release,
 failed node, capped partial, done), then bakes the dashboard read model
 (dashboard/plugin_api._view / _list_runs — the exact bytes the desktop half
-fetches) into mock/payloads.mjs for the static fixture.
+fetches) into `mock/payloads.mjs` for the static fixture. Frame 11 uses
+`--steer-proof-only --proof-out DIR` instead: it generates a fresh same-HEAD run,
+proof, exact event log, and current dashboard read model in isolated output without
+writing a frame-11 proof into the tracked payload.
 
-The .gen/ tree is disposable; mock/payloads.mjs is the committed artifact.
-Regenerate any time:  python3 proof/capture/make-mock.py
+The generator work tree is disposable; `mock/payloads.mjs` is only the static
+fixture artifact. Regenerate static states with `python3 proof/capture/make-mock.py`.
 
 States covered (names ride the payload ids):
   demo-hold     held gate + answered gate receipt + done fan-out stack (6 items)
@@ -308,8 +311,81 @@ def make_steer_proof(door, owner, env):
     return proof
 
 
+def _generate_steer_only_in_root(proof_out, generator_root):
+    global GEN, HOME, RUNS
+    GEN = Path(generator_root).resolve()
+    HOME = GEN / "home"
+    RUNS = HOME / "workflows"
+    if GEN.exists() and any(GEN.iterdir()):
+        raise SystemExit(f"frame-11 generator root is not empty: {GEN}")
+    GEN.mkdir(parents=True, exist_ok=True)
+    HOME.mkdir(parents=True)
+    outdir = Path(proof_out).resolve()
+    if outdir.exists() and any(outdir.iterdir()):
+        raise SystemExit(f"frame-11 proof output is not empty: {outdir}")
+    outdir.mkdir(parents=True, exist_ok=True)
+    os.environ["RC11_PROOF_OUT"] = str(outdir)
+    env = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
+               FAKE_LOG=str(GEN / "fake.log"))
+    os.environ["HERMES_HOME"] = str(HOME)
+    os.environ["WF_RUNS_ROOT"] = str(RUNS)
+
+    local_id = "local-" + "a" * 64
+    owner = {"session_id": "chat:demo-hold-owner", "ui_session_id": local_id}
+    proof = make_steer_proof(load_capture_door(), owner, env)
+    details = pa._view(RUNS / "demo-steer", full=True)
+    listed = pa._list_runs(offset=0, limit=100)
+    run_row = next((row for row in listed.get("runs", [])
+                    if row.get("id") == "demo-steer"), None)
+    if details is None or run_row is None:
+        raise SystemExit("frame-11 fresh run missing from the dashboard read model")
+
+    def neutralize(obj):
+        if isinstance(obj, str):
+            return obj.replace(str(REPO), "/repo/hermes-workflows").replace(str(HOME), "/demo-home")
+        if isinstance(obj, list):
+            return [neutralize(item) for item in obj]
+        if isinstance(obj, dict):
+            return {key: neutralize(value) for key, value in obj.items()}
+        return obj
+
+    payload = {"proof": proof, "run": neutralize(run_row), "details": neutralize(details)}
+    payload_path = outdir / "frame11-demo-steer-payload.json"
+    payload_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+                            encoding="utf-8")
+    print(f"generated frame-11 proof and current read model in {outdir}")
+
+
+def generate_steer_only(proof_out):
+    """Run frame 11 in isolated output without baking tracked payloads."""
+    import tempfile
+
+    generator_root = os.environ.get("RC11_GEN_ROOT")
+    if generator_root:
+        _generate_steer_only_in_root(proof_out, generator_root)
+    else:
+        with tempfile.TemporaryDirectory(prefix="wf-frame11-gen-") as generator_root:
+            _generate_steer_only_in_root(proof_out, generator_root)
+
+
 def main():
+    import argparse
     import shutil
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--steer-proof-only", action="store_true",
+                        help="generate only frame-11 proof/read-model artifacts")
+    parser.add_argument("--proof-out", type=Path,
+                        help="isolated output directory for frame-11 proof artifacts")
+    args = parser.parse_args()
+    if args.steer_proof_only:
+        if args.proof_out is None:
+            parser.error("--steer-proof-only requires --proof-out DIR")
+        generate_steer_only(args.proof_out)
+        return
+    if args.proof_out is not None:
+        parser.error("--proof-out requires --steer-proof-only")
+
     if GEN.exists():
         shutil.rmtree(GEN)
     HOME.mkdir(parents=True)
@@ -404,7 +480,7 @@ def main():
     # -- demo-steer: the source is this head's actual event log and dashboard
     #    projection. Queue to a pending node against revision N, amend to N+1,
     #    then release the gate so the amended spawn bakes the queued line.
-    steer_proof = make_steer_proof(load_capture_door(), base_owner, env)
+    make_steer_proof(load_capture_door(), base_owner, env)
 
     # -- profile table so owner_profile resolves like production
     con = sqlite3.connect(HOME / "state.db")
@@ -467,8 +543,7 @@ def main():
         "export const EMPTY_LIST = " + json.dumps(empty, indent=1) + "\n"
         "export const DETAILS = " + json.dumps(details, indent=1) + "\n"
         "export const FOCUS = " + json.dumps(
-            {"sessionId": base_owner["session_id"], "storedId": LOCAL}) + "\n"
-        "export const STEER_PROOF = " + json.dumps(steer_proof, indent=1) + "\n")
+            {"sessionId": base_owner["session_id"], "storedId": LOCAL}) + "\n")
     print(f"baked {out} ({out.stat().st_size} bytes; runs={ids})")
 
 

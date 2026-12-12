@@ -20,9 +20,9 @@ const longModel = 'openrouter/anthropic/meridian-reasoner-5-5-20261201-preview-e
 const route = (model, provider, phase, attempt = 0) => ({ model, provider, phase, attempt })
 const briefRoute = route('anthropic/cedar-reviewer-5-2', 'anthropic', 'settled')
 const retryRoute = route(longModel, 'openrouter', 'live', 1)
-// Frame 11 now uses the generated `demo-steer` run. Keep the older model-routing
-// specimen under a separate id so it cannot stand in for steer receipts or the
-// actual engine lineage; it contains no steering event or receipt facts.
+// Frame 11 receives a fresh engine-backed `demo-steer` payload from the
+// capture-time generator. Keep the model-routing specimen under a separate id;
+// it contains no steering event or receipt facts.
 
 const fan24Results = []
 const fan24Items = []

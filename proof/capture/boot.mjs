@@ -8,9 +8,23 @@ import * as sdk from './stubs/sdk.mjs'
 import { mount, schedule } from './stubs/react.mjs'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import plugin from '../../desktop/plugin.js'
-import { LIST as GEN_LIST, EMPTY_LIST, DETAILS as GEN_DETAILS, FOCUS, STEER_PROOF } from './mock/payloads.mjs'
+import { LIST as GEN_LIST, EMPTY_LIST, DETAILS as GEN_DETAILS, FOCUS } from './mock/payloads.mjs'
 import { LIST_EXTRA, DETAILS_EXTRA, LIST_PATCH, NODE_PATCH } from './mock/extra.mjs'
 import { BATTLE_LIST, BATTLE_DETAILS } from './mock/battle.mjs'
+
+const q = new URLSearchParams(location.search)
+const frame11Payload = q.get('run') === 'demo-steer' ? await (async () => {
+  const response = await fetch('/__frame11-steer-payload.json', { cache: 'no-store' })
+  if (!response.ok) throw new Error(`frame 11 source proof unavailable: HTTP ${response.status}`)
+  const payload = await response.json()
+  if (payload?.proof?.run_id !== 'demo-steer' || payload?.run?.id !== 'demo-steer' ||
+      !payload?.details?.nodes?.tune?.steer ||
+      JSON.stringify(payload.details.nodes.tune.steer) !== JSON.stringify(payload.proof.projected_steer)) {
+    throw new Error('frame 11 source proof/read-model projection mismatch')
+  }
+  return payload
+})() : null
+const FRAME11_PROOF = frame11Payload?.proof || null
 
 // Handwritten runs (mock/extra.mjs) ride beside the generated ones so the
 // frame states (24-item fanstrip, 12-node sweep, steer ledger, stale runner,
@@ -27,10 +41,16 @@ import { BATTLE_LIST, BATTLE_DETAILS } from './mock/battle.mjs'
 // group). Opt-in per URL, so the 27 frame states keep their census.
 const BATTLE = new URLSearchParams(location.search).get('fleet') === 'battle'
 const patchRow = r => (r && LIST_PATCH[r.id] ? { ...r, ...LIST_PATCH[r.id] } : r)
-const LIST = BATTLE ? BATTLE_LIST : { runs: [...GEN_LIST.runs.map(patchRow), ...LIST_EXTRA.runs] }
+const staticRuns = GEN_LIST.runs.filter(r => r?.id !== 'demo-steer').map(patchRow)
+const staticDetails = Object.fromEntries(Object.entries(GEN_DETAILS)
+  .filter(([id]) => id !== 'demo-steer').map(([k, v]) => [k, patchRow(v)]))
+const LIST = BATTLE ? BATTLE_LIST : {
+  runs: [...staticRuns, ...(frame11Payload ? [frame11Payload.run] : []), ...LIST_EXTRA.runs]
+}
 const DETAILS = {
-  ...Object.fromEntries(Object.entries(GEN_DETAILS).map(([k, v]) => [k, patchRow(v)])),
+  ...staticDetails,
   ...DETAILS_EXTRA,
+  ...(frame11Payload ? { 'demo-steer': frame11Payload.details } : {}),
   ...(BATTLE ? BATTLE_DETAILS : {})
 }
 // CG-8: per-NODE patches (see mock/extra.mjs NODE_PATCH) — a budget specimen
@@ -40,7 +60,6 @@ for (const [runId, nodes] of Object.entries(NODE_PATCH)) {
   DETAILS[runId] = { ...DETAILS[runId], nodes: { ...(DETAILS[runId].nodes || {}), ...nodes } }
 }
 
-const q = new URLSearchParams(location.search)
 const state = q.get('state') || 'fleet'
 const runId = q.get('run') || 'demo-hold'
 const nodeSel = q.get('node') || ''
@@ -75,13 +94,13 @@ const fixtureEvidence = {
   },
   steerEvidence: runId === 'demo-steer' ? (() => {
     const projection = DETAILS[runId]?.nodes?.tune?.steer || null
-    const projectionMatches = JSON.stringify(projection) === JSON.stringify(STEER_PROOF?.projected_steer || null)
-    const sourceMatches = STEER_PROOF?.projection_matches_source_lines === true
+    const projectionMatches = JSON.stringify(projection) === JSON.stringify(FRAME11_PROOF?.projected_steer || null)
+    const sourceMatches = FRAME11_PROOF?.projection_matches_source_lines === true
     return {
-      ...STEER_PROOF,
+      ...FRAME11_PROOF,
       status: projectionMatches && sourceMatches ? 'verified_engine_projection' : 'projection_mismatch',
       projection,
-      projection_matches_baked_payload: projectionMatches
+      projection_matches_capture_read_model: projectionMatches
     }
   })() : null
 }
