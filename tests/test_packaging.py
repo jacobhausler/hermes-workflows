@@ -95,7 +95,8 @@ def main() -> None:
                       "examples/build/census-fanout.workflow.json", "examples/review/escalation-ladder.workflow.json", "examples/build/bulk-transform.workflow.json", "examples/build/admission-lap.workflow.json",
                       "examples/release/release-lifecycle.workflow.json", "examples/release/issue-to-pr.workflow.json", "examples/release/submit-pr.workflow.json", "references/portable.md",
                       "tests/test_packaging.py", "tests/test_fanout_ui.mjs", "tests/test_card_frontend_contract.mjs",
-                      "tests/fixtures/mac-source.txt", "tests/fixtures/fanout-live-24.mjs",
+                      "tests/fixtures/mac-source.txt", "tests/test_inline_header.mjs",
+                      "tests/fixtures/fanout-live-24.mjs",
                       "references/grammar.md", "references/operations.md",
                       # est-k75i: the upstream-shaped tool-result-card proposal doc is
                       # part of the shipped surface — desktop contributors read it from
