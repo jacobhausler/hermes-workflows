@@ -114,8 +114,12 @@ def main():
         raise SystemExit("capture proof event-log hash does not match retained bytes")
     scene = frame.get("scene_probe") or {}
     steer = scene.get("steer") or {}
-    if steer.get("status") != "engine_projection_and_chrome_verified":
-        raise SystemExit(f"frame-11 proof guard did not pass: {steer.get('status')!r}")
+    if scene.get("status") != "engine_projection_and_chrome_verified":
+        raise SystemExit(f"frame-11 source/Chrome guard did not pass: {scene.get('status')!r}")
+    if steer.get("status") != "verified_engine_projection":
+        raise SystemExit(f"frame-11 engine projection did not pass: {steer.get('status')!r}")
+    if not steer.get("capture_source_binding", {}).get("verified"):
+        raise SystemExit("frame-11 capture lacks source-log/hash binding")
     if steer.get("actual_host") is not False:
         raise SystemExit("fixture capture falsely claims installed-app attribution")
     if sha256(payloads) != payload_sha_before:
