@@ -133,8 +133,11 @@ html, body {
 .fx-composer-surface {
   width: 100%; box-sizing: border-box; min-height: 52px;
   border: 1px solid var(--ui-stroke-secondary); border-radius: 16px;
-  background: var(--ui-bg-secondary);
+  background: var(--ui-bg-secondary); display: flex; align-items: center;
+  padding: 0 15px;
 }
+.fx-composer-input { width: 100%; min-height: 20px; color: var(--ui-text-tertiary); font-size: 14px; line-height: 20px; }
+.fx-composer-input::before { content: attr(data-placeholder); }
 .fx-strip {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
   padding-top: 6px; /* px-[5px] rides the dock's padding-inline */

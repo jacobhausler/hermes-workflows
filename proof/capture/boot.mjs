@@ -57,6 +57,29 @@ const hang = q.get('hang') === '1'
 // the composer card stays visible and the dock stays in-flow (SL-01/CG-14
 // untouched). Tray-on remains the subject of frames 17/20/24/25.
 const traySetting = q.get('tray') !== 'off'
+// Evidence metadata is intentionally fixture-scoped. The browser lap uses the
+// shipped plugin.js, but its REST, focused-session, transcript and composer
+// hosts are modeled here; this must never be relabeled as an installed-app shot.
+const fixtureEvidence = {
+  kind: 'RC11 synthetic capture fixture',
+  actualHost: false,
+  state,
+  focus: { sessionId: FOCUS.sessionId, storedId: FOCUS.storedId },
+  settingsReads: [],
+  runOwners: LIST.runs.map(r => ({ id: r.id, ownerSessionId: r.owner?.session_id || null })),
+  composer: {
+    slot: 'composer.underside',
+    ownership: 'fixture-modeled; no input engine',
+    inputEngine: false,
+    placeholder: 'Send a follow-up'
+  },
+  steerEvidence: runId === 'demo-steer' ? {
+    status: 'unsupported_no_same_head_event_source',
+    steerEventCount: (DETAILS[runId]?.events || []).filter(e => typeof e.event === 'string' && e.event.startsWith('steer.')).length,
+    projectedReceiptCount: (DETAILS[runId]?.nodes?.tune?.steer?.receipts || []).length
+  } : null
+}
+window.__fxEvidence = fixtureEvidence
 // Item 15: the motion instrument is debug chrome. The plugin may not read
 // browser storage (SDK-only law), so the fixture resolves its two channels
 // here — a persistent wf.debug=1 in storage, or ?wfdebug=1 on the shot URL —
@@ -66,7 +89,11 @@ if (q.get('wfdebug') === '1') globalThis.__WF_DEBUG = '1'
 
 // ---- fake ctx (exactly the two members register() touches) ----------------
 async function rest (path, opts = {}) {
-  if (path.startsWith('/settings')) return { tray: traySetting }
+  if (path.startsWith('/settings')) {
+    const response = { tray: traySetting }
+    fixtureEvidence.settingsReads.push({ path: '/settings', response })
+    return response
+  }
   if ((opts.method || '').toUpperCase() === 'POST' && /^\/runs\/[\w.-]+\/gate$/.test(path)) {
     sdk.backend.posts.push({ path, body: opts.body })
     if (hang) return new Promise(() => {}) // the pending tier: the door has not answered
@@ -195,7 +222,18 @@ function composerDock () {
     className: 'fx-composer-dock', 'data-slot': 'composer-dock',
     children: [
       jsx('div', { className: 'fx-composer-surface', 'data-slot': 'composer-root',
-        'aria-hidden': true, title: 'fixture-modeled composer card (no input engine)' }),
+        'data-fixture-modeled': 'true', title: 'fixture-modeled composer card (no input engine)',
+        children: state === 'inchat-expanded'
+          ? jsx('div', {
+              className: 'fx-composer-input',
+              'data-slot': 'composer-rich-input',
+              'data-placeholder': 'Send a follow-up',
+              role: 'textbox',
+              'aria-label': 'Composer input (fixture model)',
+              'aria-placeholder': 'Send a follow-up',
+              'aria-disabled': true
+            })
+          : null }),
       jsx('div', { className: 'fx-strip', children: regs['session-strip'].render() }, 'underside')
     ]
   })
@@ -428,7 +466,7 @@ switch (state) {
   case 'toast': STEPS.push(arrive); break
   case 'toast-clicked': STEPS.push(arrive, clickToastAction); break
   case 'tray-expanded': STEPS.push(openTray, openTrayRow); break
-  case 'inchat-expanded': STEPS.push(expandCard); break
+  case 'inchat-expanded': STEPS.push(expandCard, openTray); break
   case 'fanstrip': STEPS.push(expandCard, () => (nodePill(nodeSel) || nodeEl(nodeSel))?.click(), () => {
     const b = app.querySelector('button[aria-label="Expand fan-out items"]')
     if (b) b.click()

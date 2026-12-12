@@ -20,19 +20,10 @@ const longModel = 'openrouter/anthropic/meridian-reasoner-5-5-20261201-preview-e
 const route = (model, provider, phase, attempt = 0) => ({ model, provider, phase, attempt })
 const briefRoute = route('anthropic/cedar-reviewer-5-2', 'anthropic', 'settled')
 const retryRoute = route(longModel, 'openrouter', 'live', 1)
-
-// CG-10: the dashboard read model's bounded projection, not steer bodies.
-const steer = {
-  queued: 4, baked: 3, consumed: 1, receipts_total: 7,
-  receipts: [
-    { id: 'e26', stage: 'delivered', at: '2026-12-10T23:20:00+00:00', n: 1 },
-    { id: 'e24', stage: 'queued', at: '2026-12-10T23:19:00+00:00', n: 1 },
-    { id: 'e21', stage: 'consumed', at: '2026-12-10T23:18:00+00:00', n: 1, spawn: 1 },
-    { id: 'e18', stage: 'baked', at: '2026-12-10T23:16:00+00:00', n: 3, spawn: 1 },
-    { id: 'e14', stage: 'queued', at: '2026-12-10T23:15:00+00:00', n: 1 },
-    { id: 'e11', stage: 'queued', at: '2026-12-10T23:12:00+00:00', n: 1 }
-  ]
-}
+// Frame 11 previously carried hand-entered receipt ids/times and claimed an
+// unseen seventh event. There is no same-head event source or attempt/revision
+// mapping for that history. Keep demo-steer free of receipt facts and let the
+// capture mark the historical-evidence requirement unsupported; never mint a receipt.
 
 const fan24Results = []
 const fan24Items = []
@@ -337,7 +328,7 @@ export const DETAILS_EXTRA = {
     nodes: {
       plan: { ...node('plan', 'done'), ms: 71000, metrics: { route: briefRoute } },
       tune: { type: 'agent', status: 'running', after: ['plan'], started: T - 75, attempts: 2,
-        metrics: { live: 1, last_activity: T - 2, route: retryRoute }, steer }
+        metrics: { live: 1, last_activity: T - 2, route: retryRoute }}
     },
     events: [{ ts: '2026-12-05T20:00:00+00:00', event: 'run.started' },
       { ts: '2026-12-05T20:00:01+00:00', event: 'node.started', node: 'tune' }],

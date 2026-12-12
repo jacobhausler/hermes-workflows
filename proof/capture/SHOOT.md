@@ -178,6 +178,31 @@ for every frame now carries `browser_product`, and a `motion_probe`
   animate; the fixture renders plugin.js byte-identical and still faithfully
   shows the still-state wherever no animator is admitted.
 
+## r6 capture gaps (2026-12-12)
+
+The targeted gap lap writes only to its own work directory. Frame 11 no longer
+ships hand-entered receipt ids/times or an arithmetic-inferred hidden receipt:
+its demo-steer fixture has no `steer.*` events, so the driver records the
+historical-retention and prior-revision/attempt requirement as unsupported.
+The backend field contract remains documented in `wfcommon.py` and
+`docs/runtime/05-steering.md`; those sources do not create a same-head receipt
+for this scene.
+
+Frame 17 records both branches of the fixture's GET `/settings` gate. The
+positive full-frame screenshot must have literal `{tray:true}`, an expanded
+tray, and displayed run ids matching the fixture's focused-session owner set.
+The same browser lap navigates to `{tray:false}` and asserts the tray and rows
+are absent. This is fixture execution, not a live settings endpoint.
+
+Frame 18 runs the byte-identical shipped `desktop/plugin.js` directive renderer
+inside fixture transcript chrome, with a clearly modeled composer root/input
+slot and the collection below it. The copy `Send a follow-up` is one valid
+existing-conversation placeholder in the read-only host source; the fixture
+has no editable input engine. The desktop host source is available at
+`/opt/hermes/apps/desktop/src`, but no running Hermes/Electron app was observed,
+and that source directory is not itself a running-app receipt. Mark application
+integration unsupported; do not promote the fixture image to host proof.
+
 Provenance pinned by the driver itself (not reconstructed after): manifest
 `head`, `capture_tree` (the `proof/capture` git tree at that head),
 `plugin_sha256`, `browser.product`, and per-frame viewport/theme/motion.

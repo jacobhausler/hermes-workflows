@@ -75,20 +75,10 @@ export const FRAMES = [
       + '(24-segment bar, one wire out) clicked open: the 6x4 arm grid in five tones (10 done, 2 failed, '
       + '6 running, 1 cancelled, 5 pending) with the cancelled arm picked (demo-fan24-live, CG-8)' },
   { frame: '11-steer-queued.png', state: 'panel', run: 'demo-steer', node: 'tune', ...D, theme: 'dark',
-    notes: 'NodePanel dive on the running node: steer ledger rows (queued/baked/consumed). '
-      + 'r5 reconcile (r5 score-bind delta 2): the ledger covers three populations and each line is '
-      + 'true for its own — the rows are event-log RECEIPT ROWS (footnote 6 of 7 = rows; the window '
-      + 'keeps the newest 6 and hides one older row whose stage the arithmetic forces to queued '
-      + '(its id is not projected), the Exact-count column is MESSAGES '
-      + 'that row carried (the bake row e18 carries 3, so visible rows sum 8 while the ledger holds '
-      + '7 rows / 9 ever-carried messages), and \u201cCounts now\u201d is the read model\u2019s CURRENT-STAGE '
-      + 'counts: queued 4 = inbox lines addressed (shown 3 + the 1 outside the window), prepared 3 = the latest '
-      + 'bake file\u2019s lines (e18), consumed 1 = its cursor (e21). The delivered row (e26) is a live '
-      + 'push that never entered the inbox, and the read model records no delivered count (the stage\u2019s '
-      + 'own clause: reading unknown), so its absence from \u201cCounts now\u201d is honest absence, not an '
-      + 'omission. Verified against wfcommon._steer_state + steer_receipt_index (receipts_total is a '
-      + 'row count; queued/delivered rows carry n=1 by the door\u2019s one-line-per-call law) — no '
-      + 'arithmetic defect; documented, no product change' },
+    scene: 'steer-history',
+    notes: 'Exact-head fixture shot intentionally omits the former hand-entered steer receipts. '
+      + 'No same-head event source or prior-revision/attempt mapping is available; scene_probe marks '
+      + 'historical retained-history acceptance unsupported rather than inventing a receipt.' },
   { frame: '12-budget-death.png', state: 'budge', run: 'demo-budge', ...D, theme: 'dark',
     notes: 'partial run closed at the budget cap, INERT · budget badge' },
   { frame: '13-stale-runner.png', state: 'fleet', run: 'demo-stale', open: true, ...D, theme: 'dark',
@@ -99,10 +89,10 @@ export const FRAMES = [
     notes: 'cold mount: census pending — landing header Loading workflows… + census-unavailable line + ONE set of five empty plates; the docked rail keeps only its counting… line' },
   { frame: '16-sparse-canvas-fixed-12-at-2560.png', state: 'fleet', run: 'demo-sparse12', open: true, w: 2560, h: 1200, theme: 'dark',
     notes: '12-node graph at 2560 viewport (demo-sparse12), whole graph inside the band' },
-  { frame: '17-tray-expanded.png', state: 'tray-expanded', run: 'demo-hold', ...D, theme: 'dark', reflowTo: [640, 900],
-    notes: 'composer tray expanded through its header (CG-9), then the held row opened by its name disclosure: one bordered panel, honest caption, one-line rows, text-only node chain. reflowTo: SL-01 — after the shot the SAME page is resized to 640x900 and the tray witness re-measured (companion shot, separate hash): the dock must follow the content column, not window math' },
-  { frame: '18-inchat-expanded.png', state: 'inchat-expanded', run: 'demo-hold', ...D, theme: 'dark',
-    notes: 'r4: three ::workflow cards in a chat beside the docked pane — the held run expanded in place (flat card, amber Held — awaiting @owner, filled Collapse + outlined Open full view, sunken dependency chips with plain arrows) above two collapsed baselines (running, finished) carrying the same head and meta line' },
+  { frame: '17-tray-expanded.png', state: 'tray-expanded', run: 'demo-hold', ...D, theme: 'dark', scene: 'tray-gate', verifyTrayGate: true, reflowTo: [640, 900],
+    notes: 'Full-frame fixture scene: GET /settings literal true enables the focused-chat owned-run collection; a second browser navigation proves tray=false hides it. The manifest labels this fixture evidence, not installed-app integration. reflowTo: SL-01 is the same-page 640x900 companion.' },
+  { frame: '18-inchat-expanded.png', state: 'inchat-expanded', run: 'demo-hold', ...D, theme: 'dark', scene: 'inchat-composer',
+    notes: 'Fixture renders the shipped plugin’s registered ::workflow cards in transcript context, a modeled composer-root/input slot with source-backed follow-up copy, and the owned-run collection below. Actual host composer/input integration remains unsupported because no app process is available.' },
   { frame: '19-lifecycle-gallery.png', state: 'fleet', run: 'demo-sparse12', open: true, ...D, theme: 'dark',
     notes: 'O-2 product record: visible status words and tones on the 12-node sweep and fleet rail. Not a bench gallery or a full status-token census.' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', ladder: true,
@@ -353,6 +343,40 @@ const MODEL_PROBE = `(() => {
   // The capture JSX stub uses a presence attribute for true, absent for false.
   return JSON.stringify({ models, picked: arms.find(e => e.hasAttribute('aria-selected'))?.innerText || null,
     arms: arms.slice(12, 16).map(e => ({ text: e.innerText, model: e.querySelector('[data-model]')?.innerText || null })) })
+})()`
+
+// Scene-identity receipt for the three r6 capture gaps. All ids and settings
+// below are fixture inputs; the page deliberately reports that it is not the
+// installed application host.
+const SCENE_PROBE = `(() => {
+  const fx = window.__fxEvidence || {}
+  const input = document.querySelector('.fx-composer-input')
+  const head = document.querySelector('[title="Toggle the running-workflow tray"]')
+  const owned = (fx.runOwners || []).filter(r => r.ownerSessionId === fx.focus?.sessionId).map(r => r.id).sort()
+  const visible = [...document.querySelectorAll('[data-tray-row]')]
+    .map(r => r.getAttribute('data-tray-row')).filter(Boolean).sort()
+  return JSON.stringify({
+    fixture_kind: fx.kind || null,
+    actual_host: fx.actualHost === true,
+    focus_session_id: fx.focus?.sessionId || null,
+    settings_reads: fx.settingsReads || [],
+    focused_owned_run_ids: owned,
+    visible_tray_run_ids: visible,
+    tray_present: !!document.querySelector('.wf-tray'),
+    tray_expanded: head?.getAttribute('aria-expanded') || null,
+    directive_cards: document.querySelectorAll('.wf-dcard-root').length,
+    composer: {
+      dock: !!document.querySelector('.fx-composer-dock'),
+      surface: !!document.querySelector('.fx-composer-surface'),
+      input: !!input,
+      slot: input?.getAttribute('data-slot') || null,
+      placeholder: input?.getAttribute('data-placeholder') || null,
+      placeholder_painted: input ? getComputedStyle(input, '::before').content : null,
+      ownership: fx.composer?.ownership || null,
+      input_engine: fx.composer?.inputEngine ?? null
+    },
+    steer: fx.steerEvidence || null
+  })
 })()`
 
 // ---- head + plugin identity + browser ------------------------------------------
@@ -699,7 +723,7 @@ for (const f of TABLE) {
   await send('Page.navigate', { url })
   let ready = null, probe = null, err = null, png = null, instrumentScrolled = null, shotSha = null
   // r5:tray (SL-01): the dock witness and the same-page resize leg.
-  let trayGeom = null, reflow = null
+  let trayGeom = null, reflow = null, sceneProbe = null, settingsGateProbe = null
   // r5:motion: per-scene evidence (all null unless the row asks for it).
   let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null, models = null, ladder = null
   const companions = []
@@ -754,6 +778,41 @@ for (const f of TABLE) {
     }
     probe = JSON.parse(await evalJson(PROBE))
     trayGeom = JSON.parse(await evalJson(TRAY_GEOM))
+    if (f.scene) {
+      sceneProbe = JSON.parse(await evalJson(SCENE_PROBE))
+      if (sceneProbe.fixture_kind !== 'RC11 synthetic capture fixture' || sceneProbe.actual_host) {
+        throw new Error('scene probe did not identify fixture-only evidence')
+      }
+      const sameIds = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+      if (f.scene === 'steer-history') {
+        if (sceneProbe.steer?.steerEventCount !== 0 || sceneProbe.steer?.projectedReceiptCount !== 0) {
+          throw new Error('frame 11 contains unsupported hand-authored steer history')
+        }
+        sceneProbe.status = 'unsupported'
+        sceneProbe.reason = 'No same-head event receipt or prior-revision/attempt mapping; fixture history intentionally omitted.'
+      } else if (f.scene === 'tray-gate') {
+        const setting = sceneProbe.settings_reads.at(-1)?.response?.tray
+        if (setting !== true || !sceneProbe.tray_present || sceneProbe.tray_expanded !== 'true' ||
+            !sceneProbe.focused_owned_run_ids.length ||
+            !sameIds(sceneProbe.focused_owned_run_ids, sceneProbe.visible_tray_run_ids)) {
+          throw new Error('frame 17 lacks the enabled, expanded, focused-owned fixture collection')
+        }
+        sceneProbe.status = 'fixture_pass'
+        sceneProbe.actual_host_status = 'unsupported; no running application host'
+      } else if (f.scene === 'inchat-composer') {
+        if (sceneProbe.directive_cards < 1 || !sceneProbe.composer.dock || !sceneProbe.composer.surface ||
+            !sceneProbe.composer.input || sceneProbe.composer.slot !== 'composer-rich-input' ||
+            sceneProbe.composer.placeholder !== 'Send a follow-up' ||
+            sceneProbe.composer.placeholder_painted !== '"Send a follow-up"' ||
+            sceneProbe.composer.ownership !== 'fixture-modeled; no input engine' ||
+            !sceneProbe.tray_present || sceneProbe.tray_expanded !== 'true' ||
+            !sameIds(sceneProbe.focused_owned_run_ids, sceneProbe.visible_tray_run_ids)) {
+          throw new Error('frame 18 lacks registered directive cards, modeled composer slot, or owned collection')
+        }
+        sceneProbe.status = 'fixture_pass'
+        sceneProbe.actual_host_status = 'unsupported; no running application host'
+      }
+    }
     if (f.models) {
       models = JSON.parse(await evalJson(MODEL_PROBE))
       const long = 'meridian-reasoner-5-5-20261201-preview-extended-context'
@@ -805,6 +864,29 @@ for (const f of TABLE) {
         companion: { role: 'reflow', shot: c.file, shot_sha256: c.sha256 }
       }
     }
+    if (f.verifyTrayGate) {
+      await send('Emulation.setDeviceMetricsOverride', { width: f.w, height: f.h, deviceScaleFactor: 1, mobile: false })
+      const offUrl = `http://127.0.0.1:${port}/proof/capture/index.html?state=fleet&tray=off&theme=${encodeURIComponent(f.theme)}`
+      await send('Page.navigate', { url: offUrl })
+      let offReady = null
+      for (let i = 0; i < 60 && !offReady; i++) {
+        offReady = await evalJson('window.__fxReady || null')
+        if (!offReady) await sleep(150)
+      }
+      if (offReady !== 'fleet') throw new Error('settings-off control fixture did not mount')
+      await sleep(1200)
+      const off = JSON.parse(await evalJson(SCENE_PROBE))
+      const offSetting = off.settings_reads.at(-1)?.response?.tray
+      if (offSetting !== false || off.tray_present || off.visible_tray_run_ids.length) {
+        throw new Error('settings-off control did not fail closed and hide the tray')
+      }
+      settingsGateProbe = {
+        fixture_only: true,
+        enabled: { tray_setting: sceneProbe.settings_reads.at(-1)?.response?.tray, tray_present: sceneProbe.tray_present,
+          focused_owned_run_ids: sceneProbe.focused_owned_run_ids, visible_run_ids: sceneProbe.visible_tray_run_ids },
+        disabled: { tray_setting: offSetting, tray_present: off.tray_present, visible_run_ids: off.visible_tray_run_ids }
+      }
+    }
   } catch (e) { err = String(e.message || e) }
   rows.push({
     frame: f.frame,
@@ -820,6 +902,8 @@ for (const f of TABLE) {
     notes: err ? `FAILED: ${err}` : f.notes,
     frame_probe: probe && { toasts: probe.toasts, pluginSheetRules: probe.pluginSheets.map(s => s.rules) },
     tray_geom: trayGeom,
+    ...(sceneProbe ? { scene_probe: sceneProbe } : {}),
+    ...(settingsGateProbe ? { settings_gate_probe: settingsGateProbe } : {}),
     ...(reflow ? { tray_reflow: reflow } : {}),
     instrument_scrolled: f.instrument === true ? instrumentScrolled : null,
     instrument_text: instrumentText,
