@@ -363,7 +363,10 @@ const SCENE_PROBE = `(() => {
     focused_owned_run_ids: owned,
     visible_tray_run_ids: visible,
     tray_present: !!document.querySelector('.wf-tray'),
-    tray_expanded: head?.getAttribute('aria-expanded') || null,
+    tray_header_found: !!head,
+    // The fixture renderer omits false-valued aria-expanded props; painted
+    // collection rows are the browser-measured expansion receipt.
+    tray_expanded: visible.length > 0,
     directive_cards: document.querySelectorAll('.wf-dcard-root').length,
     composer: {
       dock: !!document.querySelector('.fx-composer-dock'),
