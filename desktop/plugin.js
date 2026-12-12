@@ -2375,7 +2375,8 @@ export function trayLiveModel(runs) {
 
 /** r4:toasttray (RC-17, REVISIONS item 14): the caption counts EXACTLY the
  *  runs the strip shows as pills (railModel's whole set: held → interrupted →
- *  running), attention first, and names what they are — '2 runs need you ·
+ *  running), explicitly naming that active-pill scope because the expanded
+ *  tray may also show finished rows. Attention first: '2 active runs need you ·
  *  1 held · 1 partial'. The shipped 'N running workflows' counted the live
  *  arm only and sat over a held AND a partial pill: count and contents
  *  disagreed. A ledger with no attention reads 'N active runs' (no breakdown
@@ -2393,7 +2394,7 @@ export function trayRunningLabel(runs) {
     tally.set(w, (tally.get(w) || 0) + 1)
   }
   const need = count - running
-  const noun = `${count} ${count === 1 ? 'run' : 'runs'}`
+  const noun = `${count} active ${count === 1 ? 'run' : 'runs'}`
   if (!count) return { count, need, line: 'No active runs' }
   if (!need) return { count, need, line: `${count} active ${count === 1 ? 'run' : 'runs'}` }
   const parts = [...tally].map(([w, n]) => `${n} ${w}`)

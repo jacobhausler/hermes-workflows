@@ -31,10 +31,10 @@
 //   YIELD      — a name yields space before status or controls at the narrow
 //                width: status word + Open stay whole and in view while the
 //                name ellipsises (names/facts give up space first).
-//   TRUTH      — caption count equals the painted pills; a breakdown may never
-//                imply a running pill needs action ('need you' only when every
-//                pill is attention); no dangling '— …' / '— tun…' pill segment,
-//                no '— notices' phantom.
+//   TRUTH      — caption count equals the active pills; the copy says ACTIVE so
+//                a finished row in the expanded collection cannot inflate the
+//                implied total; categories still sum exactly, 'need you' never
+//                rides a running pill, and no dangling dash / phantom notices.
 //   O3         — the tray chain chip still states served/serving truth with
 //                attempt + configured detail riding its title.
 //
@@ -110,6 +110,7 @@ const EXT = `(() => {
     const kid = line ? [...line.children] : []
     const part = e => e ? Object.assign(rect(e), { scrollW: e.scrollWidth, clientW: e.clientWidth, text: clip(e.innerText) }) : null
     return {
+      id: r.getAttribute('data-tray-row') || '',
       row: rect(r), name: part(kid[0]), glyph: part(kid[1]), status: part(kid[2]),
       facts: part(kid[3]), meta: part(kid[4]), open: part(kid[kid.length - 1]),
       ask: box(r.querySelector('.wf-tray-ask') || r)
@@ -173,7 +174,7 @@ const srv = http.createServer((req, res) => {
   fs.readFile(f, (e, b) => e ? (res.writeHead(404), res.end()) : (res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'text/plain' }), res.end(b)))
 })
 let listening = false, profile = null, chrome = null, ws = null
-const evidence = { scenes: [], browser: null, profile: null, aborted: null }
+const evidence = { scenes: [], reachability: null, browser: null, profile: null, aborted: null }
 try {
   await new Promise(r => srv.listen(0, '127.0.0.1', r))
   listening = true
@@ -266,6 +267,132 @@ try {
       exp(before) && !exp(afterEnter) && exp(reopened) && !exp(afterEsc),
       { before, afterEnter, reopened, afterEsc, baseline: s.name })
   }
+
+  // -- real browser reachability: wheel + native Tab at the 1440->640 reflow --
+  // Both legs start on a fresh page at 1440 and shrink the same page to 640.
+  // Neither leg calls focus() nor assigns scrollTop: wheel and Tab are CDP
+  // input events, and all geometry is read back from the live DOM.
+  {
+    const U = () => `http://127.0.0.1:${port}/proof/capture/index.html?state=tray-expanded&run=demo-hold&fresh=${Date.now()}`
+    const ready = async () => {
+      for (let i = 0; i < 80; i++) {
+        const r = await evalJson('window.__fxReady || null')
+        if (r === 'tray-expanded') return r
+        await sleep(150)
+      }
+      return null
+    }
+    const probe = `(() => {
+      const rect = e => { const r = e.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom} }
+      const list = document.querySelector('.wf-tray-list')
+      const tray = document.querySelector('.wf-tray')
+      const row = document.querySelector('.wf-tray-row[data-tray-row="demo-steer"]')
+      const open = row?.querySelector('.wf-tray-open')
+      const status = row?.querySelector('.wf-tray-status')
+      return JSON.stringify({
+        viewport: {w:innerWidth,h:innerHeight},
+        caption: (() => { const c = document.querySelector('.wf-tray-caption'); if (!c) return null; const r = document.createRange(); r.selectNodeContents(c); return {text:c.innerText, ...rect(c), lines:r.getClientRects().length, scrollW:c.scrollWidth, clientW:c.clientWidth, scrollH:c.scrollHeight, clientH:c.clientHeight} })(),
+        active: {tag:document.activeElement?.tagName || null, cls:document.activeElement?.className || '', text:(document.activeElement?.innerText || '').trim().slice(0,60), rowId:document.activeElement?.closest?.('.wf-tray-row')?.dataset.trayRow || null},
+        header: (() => { const h = document.querySelector('.wf-tray-head'); return h ? rect(h) : null })(),
+        tray: tray ? rect(tray) : null,
+        list: list ? {...rect(list), scrollTop:list.scrollTop, scrollHeight:list.scrollHeight, clientHeight:list.clientHeight} : null,
+        row: row ? {id:row.dataset.trayRow, rect:rect(row), status:status?.innerText || '', open:open ? {...rect(open), text:open.innerText, disabled:open.disabled, outlineStyle:getComputedStyle(open).outlineStyle, outlineWidth:getComputedStyle(open).outlineWidth} : null} : null
+      })
+    })()`
+    const loadAt1440 = async () => {
+      await setVP(1440, 1000)
+      await send('Page.navigate', { url: U() })
+      return await ready()
+    }
+    const reflow640 = async () => {
+      await setVP(640, 900)
+      await sleep(400)
+      return JSON.parse(await evalJson(probe))
+    }
+
+    const readyForWheel = await loadAt1440()
+    await sleep(700)
+    const wheel1440 = JSON.parse(await evalJson(probe))
+    const wheelBefore = await reflow640()
+    const wheelSteps = []
+    for (let i = 0; i < 8; i++) {
+      const p = JSON.parse(await evalJson(probe))
+      if (!p.list || !p.row?.open) break
+      const visible = p.row.open.y >= p.list.y - 1 && p.row.open.bottom <= p.list.bottom + 1
+      if (visible) break
+      const x = Math.round(p.list.x + p.list.w / 2)
+      const y = Math.round(p.list.y + Math.min(48, p.list.h / 2))
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: 600 })
+      await sleep(180)
+      wheelSteps.push({ x, y, deltaY: 600 })
+    }
+    const wheelAfter = JSON.parse(await evalJson(probe))
+
+    const readyForTab = await loadAt1440()
+    await sleep(700)
+    const tab1440 = JSON.parse(await evalJson(probe))
+    const tabBefore = await reflow640()
+    const tabStartIsBody = tabBefore.active.tag === 'BODY'
+    const tabPath = []
+    let tabTarget = null
+    for (let i = 1; i <= 120; i++) {
+      const key = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 }
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', ...key })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+      await sleep(25)
+      const f = JSON.parse(await evalJson(probe))
+      tabPath.push({ tag:f.active.tag, cls:f.active.cls, text:f.active.text, rowId:f.active.rowId, scrollTop:f.list?.scrollTop ?? null })
+      if (f.active.rowId === 'demo-steer' && f.active.tag === 'BUTTON' && String(f.active.cls).includes('wf-tray-open')) {
+        tabTarget = f
+        break
+      }
+    }
+    let screenshot = null
+    if (OUT && tabTarget) {
+      screenshot = OUT.replace(/\.json$/i, '.demo-steer-tab.png')
+      const shot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true })
+      fs.mkdirSync(path.dirname(screenshot), { recursive: true })
+      fs.writeFileSync(screenshot, Buffer.from(shot.data, 'base64'))
+    }
+    evidence.reachability = {
+      target: 'demo-steer Open button',
+      readyForWheel, wheel1440, wheelBefore, wheelSteps, wheelAfter,
+      readyForTab, tab1440, tabBefore, tabStartIsBody, tabCount: tabPath.length,
+      tabPath, tabTarget, screenshot
+    }
+    check('reachability fixture stayed ready for both fresh reflows',
+      readyForWheel === 'tray-expanded' && readyForTab === 'tray-expanded',
+      { readyForWheel, readyForTab })
+    check('finished Open stays visible at 1440 before reflow',
+      wheel1440.row?.id === 'demo-steer' && wheel1440.row.open &&
+      wheel1440.row.open.y >= 0 && wheel1440.row.open.bottom <= wheel1440.viewport.h &&
+      wheel1440.row.open.x >= 0 && wheel1440.row.open.right <= wheel1440.viewport.w,
+      { viewport: wheel1440.viewport, row: wheel1440.row })
+    check('active caption stays single-line within the 640px header width',
+      /^3 active runs · 1 held · 1 partial · 1 running$/.test(wheelBefore.caption?.text || '') &&
+      wheelBefore.caption?.lines === 1 && wheelBefore.caption.x >= wheelBefore.header.x &&
+      wheelBefore.caption.x + wheelBefore.caption.w <= wheelBefore.header.x + wheelBefore.header.w - 13,
+      { header: wheelBefore.header, caption: wheelBefore.caption })
+    check('finished row is present and clipped before real wheel scrolling',
+      wheelBefore.row?.id === 'demo-steer' && /Finished/.test(wheelBefore.row.status) &&
+      !!wheelBefore.list && !!wheelBefore.row.open &&
+      !(wheelBefore.row.open.y >= wheelBefore.list.y - 1 && wheelBefore.row.open.bottom <= wheelBefore.list.bottom + 1),
+      { list: wheelBefore.list, row: wheelBefore.row })
+    check('real CDP wheel scroll reveals finished Open inside the scrollport',
+      wheelSteps.length > 0 && wheelAfter.list?.scrollTop > wheelBefore.list?.scrollTop &&
+      wheelAfter.row?.id === 'demo-steer' && wheelAfter.row.open.y >= wheelAfter.list.y - 1 &&
+      wheelAfter.row.open.bottom <= wheelAfter.list.bottom + 1,
+      { steps: wheelSteps.length, before: wheelBefore, after: wheelAfter })
+    check('native Tab reaches finished demo-steer Open from document start at 640',
+      tabStartIsBody && tabPath.length > 0 && tabTarget?.active.rowId === 'demo-steer' &&
+      tabTarget.active.cls.includes('wf-tray-open') && tabTarget.row?.id === 'demo-steer' &&
+      tabTarget.row.open.y >= tabTarget.list.y - 1 && tabTarget.row.open.bottom <= tabTarget.list.bottom + 1,
+      { start: tabBefore.active, count: tabPath.length, target: tabTarget })
+    check('Tab focus has a visible outline and screenshot receipt',
+      !!tabTarget && tabTarget.row.open.outlineStyle === 'solid' && tabTarget.row.open.outlineWidth === '2px' &&
+      !!screenshot && fs.existsSync(screenshot),
+      { outline: tabTarget?.row?.open ? [tabTarget.row.open.outlineStyle, tabTarget.row.open.outlineWidth] : null, screenshot })
+  }
   evidence.browser = (await send('Browser.getVersion')).product
 
   // -- assertions over every measured scene -------------------------------------
@@ -304,9 +431,15 @@ try {
     const parts = cap.split(' · ').slice(1).map(p => { const n = parseInt(p, 10); return { n, word: p } }).filter(p => Number.isFinite(p.n))
     const sum = parts.reduce((a, p) => a + p.n, 0)
     const runningTerm = parts.some(p => /running/.test(p.word))
+    const activeScope = /^\d+ active runs?(?: need you)?(?: · |$)/.test(cap)
     check(`caption truthful (${name})`,
-      head === ext.pills.length && (parts.length === 0 || sum === head) && !(cap.includes('need you') && runningTerm),
-      { cap, pills: ext.pills.length, sum, runningTerm })
+      head === ext.pills.length && (parts.length === 0 || sum === head) &&
+      !(cap.includes('need you') && runningTerm) && activeScope,
+      { cap, pills: ext.pills.length, sum, runningTerm, activeScope })
+    const finished = ext.rows.find(r => r.id === 'demo-steer')
+    check(`finished row remains a separate expanded row (${name})`,
+      !!finished && /Finished/.test(finished.status?.text || '') && /Open/.test(finished.open?.text || ''),
+      finished || null)
     // O-3 truth (chain chips, when present): served/serving + attempt/configured detail
     for (const n of ext.nodes.filter(x => x.chip)) {
       const tr = n.chip.title || ''

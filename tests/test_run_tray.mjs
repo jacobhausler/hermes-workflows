@@ -230,7 +230,7 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
 {
   // Pure render of the tray header: chevron + ONE caption node. RC-17 retired
   // 'N running workflows' (it counted the live arm only and sat over a held
-  // AND a partial pill); the caption now counts what the strip shows.
+  // AND a partial pill); the caption names the active-pill scope.
   const row = RunTrayRow({ count: 3, expanded: false, onExpand: () => {} })
   const labelNodes = findBy(row, n => n.key === 'label')
   assert.equal(labelNodes.length, 1, 'exactly one label node')
@@ -264,8 +264,8 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   assert.equal(mod.RunTray({ runs: terminalOnly, sid: 'S1', trayOpen: null, trayRef: { current: null } }), null,
     'terminal-only ledger -> zero rows -> the tray renders nothing')
 
-  // live runs -> collapsed row is the SLIM 'N running workflows' (terminal
-  // rows do NOT count into N — d1 is in the ledger but leaves the tray)
+  // live runs -> collapsed row has an explicit active-run caption (terminal
+  // rows do NOT count into N — d1 is in the ledger but leaves the active pills)
   // est-z717: gate OFF (atom null = unanswered / settings say no) -> the
   // STRIP still mounts for its owned runs (PillRail is the always-on
   // surface), but the tray row renders NOTHING — no slim 'N running
@@ -289,9 +289,9 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   const tree = SessionStrip()
   assert.ok(tree, 'live runs + gate ON -> tray renders')
   const txt = textOf(tree)
-  // RC11 r4 (item 14): the caption counts the runs the strip shows as pills
-  // (held + running here; the terminal d1 leaves the count) and names them.
-  assert.match(txt, /2 runs · 1 held · 1 running/, 'caption counts the pill set (terminal excluded) and names its parts')
+  // RC11 r4 (item 14): the caption names the active runs shown as pills
+  // (held + running here; the terminal d1 leaves the active count) and names them.
+  assert.match(txt, /2 active runs · 1 held · 1 running/, 'caption names its active pill set and status parts')
   assert.ok(/▾|▴/.test(txt), 'the row has the disclosure chevron')
   assert.ok(!txt.includes('⌬'), 'the collapsed row is not the #22 pulse-glyph shape')
   assert.ok(!/3 runs · 1 building · 1 held/.test(txt), 'the #22 aggregate label is retired')
