@@ -38,6 +38,17 @@ const retry = verified({ 0: { live: 1 } }, [
   { node: 'a', index: 0, event: 'item.started' }
 ])
 assert.equal(retry[0].status, 'running', 'current verified live attempt beats old finish')
+const finished = verified({ 0: { live: 1 } }, [
+  { node: 'a', index: 0, event: 'item.started' },
+  { node: 'a', index: 0, event: 'item.finished', status: 'done' }
+])
+assert.equal(finished[0].status, 'done', 'final item.finished beats stale live metrics')
+const restarted = verified({ 0: { live: 1 } }, [
+  { node: 'a', index: 0, event: 'item.started' },
+  { node: 'a', index: 0, event: 'item.finished', status: 'done' },
+  { node: 'a', index: 0, event: 'item.started' }
+])
+assert.equal(restarted[0].status, 'running', 'a later item.started supersedes the finish')
 const committed = verified({ 0: { live: 1 }, 1: { live: 0 } }, starts,
   { all_results: [{ status: 'done', output: 'saved' }, { status: 'failed', error: 'saved error' }] })
 assert.deepEqual(committed.map(r => r.status), ['done', 'failed'], 'committed terminal results survive metrics')

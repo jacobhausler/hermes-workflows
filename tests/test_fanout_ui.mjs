@@ -179,6 +179,18 @@ const load = run => {
     c.total === 24 && c.done === 10 && c.failed === 2 && c.running === 6 &&
       c.cancelled === 1 && c.pending === 5 && c.terminal === 13,
     JSON.stringify(c))
+  const sparse = fanItems(def, { ...live.nodes.fan,
+    item_metrics: Object.fromEntries([12, 13, 14, 15, 16].map(index => [index, { live: 1 }]))
+  }, live.events)
+  const sparseCounts = fanCounts(sparse)
+  check('sparse verified metrics: a started arm missing its row stays pending',
+    live.events.some(e => e.event === 'item.started' && e.index === 17) && sparse[17].status === 'pending',
+    JSON.stringify({ started: live.events.some(e => e.event === 'item.started' && e.index === 17), status: sparse[17].status }))
+  check('sparse verified metrics: exact census does not infer liveness from starts',
+    sparseCounts.total === 24 && sparseCounts.done === 10 && sparseCounts.failed === 2 &&
+      sparseCounts.running === 5 && sparseCounts.cancelled === 1 && sparseCounts.pending === 6 &&
+      sparseCounts.terminal === 13,
+    JSON.stringify(sparseCounts))
 }
 // 9. RC ch4 (bd_2026-11-13-33h) MF1 synthetic regression — CLEARLY SYNTHETIC:
 //    parent done + raw child 'partial', no borrowed metrics. The frozen shelf
