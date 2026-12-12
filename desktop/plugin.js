@@ -180,7 +180,6 @@ function fanItems(def, st, events) {
     const rec = recs ? recs[i] : null
     const ev = byIdx.get(i)
     const metrics = im?.[i] || null
-    const hasMetrics = metrics != null && typeof metrics === 'object'
     // The item's identity is a COMMITTED fact like its status: the bind-time
     // decision row (`metrics.item`) owns it pre-aggregate, the claim row
     // (`rec.item`) once the aggregate is published; only rows no committed
@@ -205,9 +204,9 @@ function fanItems(def, st, events) {
     const ec0 = src ? (src.error_class || null) : (rec?.error_class || ev?.error_class || null)
     const rf0 = src ? (src.refusal || null) : (rec?.refusal || ev?.refusal || null)
     const er0 = src ? (src.error || null) : (rec?.error || ev?.error || null)
-    const rawStatus = (src && src.status) || rec?.status || ev?.status || (verified
-      ? (nodeLive && metrics?.live > 0 ? 'running' : nodeLive && startedIdx.has(i) && !hasMetrics ? 'running' : 'pending')
-      : (legacyDone ? 'done' : nodeLive ? (hasStarts ? (startedIdx.has(i) ? 'running' : 'pending') : 'running') : 'pending'))
+    const rawStatus = (src && src.status) || rec?.status || (verified
+      ? (nodeLive && metrics?.live > 0 ? 'running' : ev?.status || 'pending')
+      : ev?.status || (legacyDone ? 'done' : nodeLive ? (hasStarts ? (startedIdx.has(i) ? 'running' : 'pending') : 'running') : 'pending'))
     const status = rawStatus === 'failed' && ec0 === 'cancelled' ? 'cancelled' : rawStatus
     const goal = item && typeof item === 'object' && typeof item.goal === 'string' ? item.goal : fo.goal ? renderGoal(fo.goal, item, i) : ''
     rows.push({
