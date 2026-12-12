@@ -135,16 +135,17 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
 {
   const runs = [
     mk('h1', 'held', 'S1'),
+    mk('p1', 'partial', 'S1'),
     mk('b1', 'running', 'S1'),
-    mk('b2', 'running', 'S1'),
-    mk('f1', 'done', 'S1'),   // terminal -> NOT counted, NEVER lingers
+    mk('f1', 'done', 'S1'),   // visible finished row, but not an active pill
   ]
   const label = trayRunningLabel(runs)
-  assert.equal(label.count, 3, 'count is the LIVE set (held + running); terminal runs leave')
-  // RC11 r4 (RC-17, item 14): the caption counts the pill set and names its
-  // parts, attention first; an all-attention ledger says it needs you.
-  assert.equal(label.line, '3 runs · 1 held · 2 running', `honest caption, got: ${label.line}`)
-  assert.equal(trayRunningLabel([mk('h1', 'held', 'S1'), mk('p1', 'partial', 'S1')]).line, '2 runs need you · 1 held · 1 partial',
+  assert.equal(runs.length, 4, 'expanded collection includes the finished row beside three active pills')
+  assert.equal(label.count, 3, 'caption count is the active pill set, excluding the finished row')
+  // RC11 r4 (RC-17, item 14): name the active-pill scope so the caption is
+  // not mistaken for the four expanded rows; keep category counts truthful.
+  assert.equal(label.line, '3 active runs · 1 held · 1 partial · 1 running', `honest caption, got: ${label.line}`)
+  assert.equal(trayRunningLabel([mk('h1', 'held', 'S1'), mk('p1', 'partial', 'S1')]).line, '2 active runs need you · 1 held · 1 partial',
     'held + interrupted only -> the caption says they need you (item 14 copy)')
   assert.equal(trayRunningLabel([mk('b1', 'running', 'S1')]).line, '1 active run', 'no attention -> N active runs, no echo breakdown')
   assert.equal(trayRunningLabel([]).line, 'No active runs', 'empty set reads No active runs (never a fabricated count)')
