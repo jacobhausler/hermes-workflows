@@ -12,7 +12,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { DETAILS_EXTRA } from '../proof/capture/mock/extra.mjs'
+import { FANOUT_LIVE_24 } from './fixtures/fanout-live-24.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -161,16 +161,17 @@ const load = run => {
     c.every(r => r.metrics === null) && c[0].status === 'failed' && c[1].status === 'done',
     JSON.stringify(c.map(r => [r.status, r.metrics])))
 }
-// RC11 real read-model regression: sparse item_metrics must not erase the
-// item.started evidence for dispatched arms 16–17. Explicit finished statuses
-// and the engine's cancelled-shaped failure remain authoritative.
+// RC11 synthetic 24-arm read-model specimen: the sparse metrics map has
+// verified live rows for all six dispatched arms. Missing metrics still mean
+// pending; started events alone cannot promote a missing row. Finished raw
+// statuses and the engine's cancelled-shaped failure remain authoritative.
 {
-  const live = DETAILS_EXTRA['demo-fan24-live']
+  const live = FANOUT_LIVE_24
   const def = live.graph.nodes.find(n => n.id === 'fan')
   const rows = fanItems(def, live.nodes.fan, live.events)
   const expected = [...Array(10).fill('done'), 'failed', 'failed', ...Array(6).fill('running'),
     'cancelled', ...Array(5).fill('pending')]
-  check('real 24-arm read model: sparse started indices are running; explicit statuses survive',
+  check('synthetic 24-arm specimen: verified sparse live metrics and explicit statuses survive',
     rows.length === 24 && rows.map(r => r.status).join(',') === expected.join(','),
     JSON.stringify(rows.map(r => r.status)))
   const c = fanCounts(rows)

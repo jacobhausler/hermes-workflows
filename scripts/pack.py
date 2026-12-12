@@ -379,6 +379,7 @@ INCLUDE_FILES = (
     # import — the est-4vnq finding-4 / est-jue3 shape a third time.
     "tests/fan_door_lib.py",
     "tests/fixtures/mac-source.txt",
+    "tests/fixtures/fanout-live-24.mjs",  # shared synthetic read-model fixture used by shipped MJS UI tests
     "tests/fixtures/seat_acquire_driver.py",   # est-g2xx: seat-semaphore driver
     # est-2ek.1.762: the spawn-isolation law's shared helpers — SHIPPED because
     # the shipped tests exec-load them by file path from the package root

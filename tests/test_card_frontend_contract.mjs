@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
-import { DETAILS_EXTRA } from '../proof/capture/mock/extra.mjs'
+import { FANOUT_LIVE_24 } from './fixtures/fanout-live-24.mjs'
 
 const testsDir = dirname(fileURLToPath(import.meta.url))
 const root = join(testsDir, '..')
@@ -165,9 +165,9 @@ try {
   assert.ok(collectText(tree).includes('1/5 results'), collectText(tree).join(' | '))
   assert.ok(!collectText(tree).includes('Enough results to continue'), 'below threshold: no acknowledgement copy')
 
-  // RC11 frame 10: feed the unchanged real 24-arm read model through the
-  // expanded caller and assert its separate per-arm status-mix strip.
-  const live = DETAILS_EXTRA['demo-fan24-live']
+  // RC11 frame 10: feed the minimal 24-arm UI fixture through the expanded
+  // caller and assert its separate per-arm status-mix strip.
+  const live = FANOUT_LIVE_24
   const fanDef = live.graph.nodes.find(n => n.id === 'fan')
   const liveRows = fanItems(fanDef, live.nodes.fan, live.events)
   const expectedMix = [...Array(10).fill('done'), 'failed', 'failed', ...Array(6).fill('running'),
