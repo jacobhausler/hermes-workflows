@@ -98,7 +98,7 @@ export const FRAMES = [
     notes: 'O-2 product record: visible status words and tones on the 12-node sweep and fleet rail. Not a bench gallery or a full status-token census.' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', ladder: true,
     panelWidths: [640, 720, 792, 1440, 2560],
-    notes: 'O-2 product record: selected lanes panel reflowed on the same run/page at 640, 720, 792, 1440, and 2560px without forced scrolling; each width has a separate PNG and measured tier, drawer/stack placement, and header-in-viewport witness. The 1440 main shot also retains the gate-answer interaction and saved receipts.' },
+    notes: 'O-2 product record: selected lanes panel reflowed on the same run/page at 640, 720, 792, 1440, and 2560px without forced scrolling; each width has a separate PNG and measured tier, drawer/stack placement, and whole-panel-in-viewport bounds. The 1440 main shot also retains the gate-answer interaction and saved receipts.' },
   { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark',
     notes: 'O-1 product route: the held record under no-preference. motion_probe names the admitted wf-attention animation. The main shot does not scroll the header away (R4-4); instrument_text and the separately hashed instrument shot come from the same record. The timed glyph pair is r5-pulse-pair in --set battle.' },
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-model', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark', motion: 'reduce',
@@ -892,7 +892,9 @@ for (const f of TABLE) {
           tier_matches_width: layout.tier === expectedTier[width],
           drawer_placement_matches_tier: layout.drawer_mode === (columnExpected ? 'column' : 'stack') &&
             layout.placement === expectedPlacement,
-          selected_panel_header_inside_viewport: layout.panel_header_in_view === true,
+          selected_panel_inside_viewport: !!layout.panel_rect &&
+            layout.panel_rect.x >= 0 && layout.panel_rect.y >= 0 &&
+            layout.panel_rect.right <= width && layout.panel_rect.bottom <= height,
           no_forced_scroll: layout.scrollables.every(s => s.scrollTop === 0)
         }
         const image = path.join(OUT, f.frame.replace(/\.png$/, `.width-${width}.png`))
