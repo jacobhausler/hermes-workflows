@@ -296,7 +296,7 @@ try {
         header: (() => { const h = document.querySelector('.wf-tray-head'); return h ? rect(h) : null })(),
         tray: tray ? rect(tray) : null,
         list: list ? {...rect(list), scrollTop:list.scrollTop, scrollHeight:list.scrollHeight, clientHeight:list.clientHeight} : null,
-        row: row ? {id:row.dataset.trayRow, rect:rect(row), status:status?.innerText || '', open:open ? {...rect(open), text:open.innerText, disabled:open.disabled, outline:getComputedStyle(open).outlineStyle, outlineWidth:getComputedStyle(open).outlineWidth} : null} : null
+        row: row ? {id:row.dataset.trayRow, rect:rect(row), status:status?.innerText || '', open:open ? {...rect(open), text:open.innerText, disabled:open.disabled, outlineStyle:getComputedStyle(open).outlineStyle, outlineWidth:getComputedStyle(open).outlineWidth} : null} : null
       })
     })()`
     const loadAt1440 = async () => {
