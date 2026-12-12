@@ -3,16 +3,19 @@
 `r5-tray-accept14.mjs` is the acceptance witness the r5 tray-dock fix rests
 on. It drives the capture fixture (`proof/capture/`) in real Chrome over CDP
 and asserts, per scene, the item-14 laws: FLUSH (expanded tray border box ==
-composer surface box), CONTAIN (pills/actions inside the column and viewport),
-44px pill button and node targets, a 13px text floor inside the tray, YIELD at
+composer surface box), CONTAIN (pills, chips and Open inside the column and
+viewport), HANDOFF (exactly one Open per expanded row, no inline gate-answer
+controls), 44px pill button and node targets, a 13px text floor inside the tray, YIELD at
 640 (name ellipsises before status/Open), caption TRUTH (the count names the
 active-pill scope, categories sum exactly, and the four expanded rows do not
 misread as three pills), no 'need you' on a running term, no dangling dashes,
 and O-3 chain-chip truth — across three widths plus same-page reflow legs in
-both directions. It also drives real CDP wheel input and native Tab traversal
-from a fresh 1440→640 reflow to the finished `demo-steer` Open button, checking
-scrollport geometry and the visible focus outline; Enter/Esc and fixture-server
-escape/root legs remain covered. Current green rerun: 68/68 checks.
+both directions. Its fresh 1440→640 access leg asserts the finished `demo-steer`
+Open is visible when the short fixture list fits, or uses real CDP wheel input
+when it is clipped; native Tab traversal still checks the visible focus outline.
+Enter/Esc and fixture-server
+escape/root legs remain covered. The joined-tree rerun with the focused HANDOFF
+assertion passes 74/74 checks.
 
 Before browser scenes start, the witness runs the shared `proof/capture/fresh-demo-steer.mjs`
 generator/verifier, then serves the verified payload at the same no-store route used by
@@ -49,6 +52,6 @@ Historical r5 provenance (before this scope/reachability extension): the
 relocated witness measured 71/71 at its moving head, and the identical original
 file is RED 41/71 (30 fails, the same five categories) at product/fixture pin
 `855ad55e` — the pre-dock bytes — in the control run recorded by the lane
-receipt `PORTABLE.md`. The current extended witness result is the separate
-68/68 receipt produced on this lane; do not conflate the historical count with
-that fresh run.
+receipt `PORTABLE.md`. The upstream 68/68 receipt predates the focused HANDOFF
+assertion; the joined-tree receipt has the updated count. Do not compare them as
+if they ran identical assertions.

@@ -17,10 +17,12 @@
 //                the tray's border box equals the composer surface box (x and w)
 //                at 640, 720 and 1440, and after a same-page resize in BOTH
 //                directions (the reflow legs mirror the driver's reflowTo).
-//   CONTAIN    — every pill, node-chain chip, Open control and gate option is
-//                fully inside the composer column and the viewport at every
-//                width (the baseline pinned pill boxes to 358/346 px and the
-//                right border was cut at 640 — REVISIONS: pill must fit).
+//   CONTAIN    — every pill, node-chain chip, and Open control is fully inside
+//                the composer column and the viewport at every width (the
+//                baseline pinned pill boxes to 358/346 px and the right border
+//                was cut at 640 — REVISIONS: pill must fit).
+//   HANDOFF    — every expanded row has exactly one Open; inline gate-answer
+//                controls are absent (gate decisions remain on fleet rows).
 //   44         — pill group AND its clickable button compute h >= 44 (baseline:
 //                the button painted 42 while only the group carried the law).
 //   13         — no text leaf inside the tray computes below 13px, INCLUDING
@@ -118,6 +120,7 @@ const EXT = `(() => {
       id: r.getAttribute('data-tray-row') || '',
       row: rect(r), name: part(kid[0]), glyph: part(kid[1]), status: part(kid[2]),
       facts: part(kid[3]), meta: part(kid[4]), open: part(kid[kid.length - 1]),
+      open_count: r.querySelectorAll('.wf-tray-open').length,
       ask: box(r.querySelector('.wf-tray-ask') || r)
     }
   })
@@ -335,6 +338,9 @@ try {
     await sleep(700)
     const wheel1440 = JSON.parse(await evalJson(probe))
     const wheelBefore = await reflow640()
+    const wheelInitiallyVisible = wheelBefore.row?.open && wheelBefore.list &&
+      wheelBefore.row.open.y >= wheelBefore.list.y - 1 &&
+      wheelBefore.row.open.bottom <= wheelBefore.list.bottom + 1
     const wheelSteps = []
     for (let i = 0; i < 8; i++) {
       const p = JSON.parse(await evalJson(probe))
@@ -394,16 +400,18 @@ try {
       wheelBefore.caption?.lines === 1 && wheelBefore.caption.x >= wheelBefore.header.x &&
       wheelBefore.caption.x + wheelBefore.caption.w <= wheelBefore.header.x + wheelBefore.header.w - 13,
       { header: wheelBefore.header, caption: wheelBefore.caption })
-    check('finished row is present and clipped before real wheel scrolling',
-      wheelBefore.row?.id === 'demo-steer' && /Finished/.test(wheelBefore.row.status) &&
-      !!wheelBefore.list && !!wheelBefore.row.open &&
-      !(wheelBefore.row.open.y >= wheelBefore.list.y - 1 && wheelBefore.row.open.bottom <= wheelBefore.list.bottom + 1),
-      { list: wheelBefore.list, row: wheelBefore.row })
-    check('real CDP wheel scroll reveals finished Open inside the scrollport',
-      wheelSteps.length > 0 && wheelAfter.list?.scrollTop > wheelBefore.list?.scrollTop &&
-      wheelAfter.row?.id === 'demo-steer' && wheelAfter.row.open.y >= wheelAfter.list.y - 1 &&
-      wheelAfter.row.open.bottom <= wheelAfter.list.bottom + 1,
-      { steps: wheelSteps.length, before: wheelBefore, after: wheelAfter })
+    check('finished row is present before the access leg',
+      wheelBefore.row?.id === 'demo-steer' && /Finished/.test(wheelBefore.row.status || '') &&
+      !!wheelBefore.list && !!wheelBefore.row.open,
+      { initially_visible: !!wheelInitiallyVisible, list: wheelBefore.list, row: wheelBefore.row })
+    const wheelAfterVisible = wheelAfter.row?.id === 'demo-steer' && wheelAfter.list &&
+      wheelAfter.row.open.y >= wheelAfter.list.y - 1 &&
+      wheelAfter.row.open.bottom <= wheelAfter.list.bottom + 1
+    check('finished Open stays visible or real CDP wheel reveals it when clipped',
+      wheelAfterVisible && (wheelInitiallyVisible
+        ? wheelSteps.length === 0 && wheelAfter.list.scrollTop === wheelBefore.list.scrollTop
+        : wheelSteps.length > 0 && wheelAfter.list.scrollTop > wheelBefore.list.scrollTop),
+      { initially_visible: !!wheelInitiallyVisible, steps: wheelSteps.length, before: wheelBefore, after: wheelAfter })
     check('native Tab reaches finished demo-steer Open from document start at 640',
       tabStartIsBody && tabPath.length > 0 && tabTarget?.active.rowId === 'demo-steer' &&
       tabTarget.active.cls.includes('wf-tray-open') && tabTarget.row?.id === 'demo-steer' &&
@@ -461,6 +469,14 @@ try {
     check(`finished row remains a separate expanded row (${name})`,
       !!finished && /Finished/.test(finished.status?.text || '') && /Open/.test(finished.open?.text || ''),
       finished || null)
+    check(`each expanded row has one Open and no inline gate actions (${name})`,
+      ext.rows.length > 0 &&
+      ext.rows.every(r => r.open_count === 1 && /^Open$/.test(r.open?.text || '')) &&
+      ext.opts.length === 0,
+      {
+        rows: ext.rows.map(r => ({ id: r.id, open_count: r.open_count, open: r.open?.text })),
+        extra_actions: ext.opts
+      })
     // O-3 truth (chain chips, when present): served/serving + attempt/configured detail
     for (const n of ext.nodes.filter(x => x.chip)) {
       const tr = n.chip.title || ''
