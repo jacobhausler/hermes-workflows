@@ -246,6 +246,14 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   assert.match(src, /\.wf-tray \{[^}]*border: 1px solid var\(--wf-rule\)/, 'ONE outer 1px rule on the tray panel (theme-safe token)')
   assert.match(src, /\.wf-tray-row \{[^}]*border-top: 1px solid var\(--wf-row-rule\)/, 'rows separate by inset dividers')
   assert.equal(RunTrayRow({ count: 1, expanded: true, onExpand: () => {} }) && 1, 1, 'count=1 renders without throwing')
+  const heldRow = mod.RunTrayRunRow({ run: mk('held-open', 'held', 'S1', {
+    held_gate: { id: 'release', question: 'Ship?', options: ['approve', 'hold'] }
+  }), open: true, onToggleRow: () => {}, onOpenPane: () => {} })
+  assert.equal(findBy(heldRow, n => n.key === 'open' && n.props?.children === 'Open').length, 1,
+    'an expanded held item has exactly one Open handoff')
+  assert.equal(findBy(heldRow, n => typeof n.type === 'function' && n.type.name === 'GateActions').length, 0,
+    'the tray does not duplicate gate decision controls')
+  assert.ok(!textOf(heldRow).includes('Ship?'), 'the tray row carries no second question/answer surface')
 }
 
 // -- 8. the REAL SessionStrip: mount/hide rules -------------------------------------
@@ -296,10 +304,9 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   assert.ok(!txt.includes('⌬'), 'the collapsed row is not the #22 pulse-glyph shape')
   assert.ok(!/3 runs · 1 building · 1 held/.test(txt), 'the #22 aggregate label is retired')
 
-  // expanded: one row per RUNNING run, MiniGraph for the opened row only,
-  // gate release reuses the existing GateActions surface, and the steer/stop
-  // buttons are ABSENT (the plugin ships no steer/stop action surface today —
-  // graceful degrade, recorded as a gap in the PR body, no new server endpoint).
+  // expanded: one row per live run, MiniGraph for the opened row only; held
+  // decisions are opened from the fleet's GateActions surface, not duplicated
+  // inside this tray handoff row.
   globalThis.__stubOverrides = new Map([[mod.$trayOpen, { expanded: true, openRun: 'b1' }], [mod.$trayGate, true]])
   globalThis.__stubDetail = { id: 'b1', name: 'b1', status: 'running', nodes: { a: { status: 'done' }, b: { status: 'running' }, c: { status: 'pending' } } }
   const open = SessionStrip()
@@ -315,7 +322,8 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   assert.equal(findBy(open, n => typeof n.type === 'function' && n.type.name === 'MiniGraph').length, 0, 'no MiniGraph in the tray')
   assert.equal(globalThis.__stubLastRunId, 'b1', 'the chain is fed by the opened run only')
   const ga = findBy(open, n => typeof n.type === 'function' && n.type.name === 'GateActions')
-  assert.equal(ga.length, 1, 'held row keeps the existing gate-release surface (no new server surface)')
+  assert.equal(ga.length, 0, 'expanded tray rows do not offer duplicate gate decisions')
+  assert.ok(!openTxt.includes('Ship?'), 'the held question is not duplicated in the tray')
   assert.ok(!/steer/.test(openTxt) && !/⏹/.test(openTxt),
     'steer/stop buttons are ABSENT — no such plugin surface exists today (degrade, do not invent one)')
   // a stale openRun from a collapsed tray never leaks a MiniGraph into the

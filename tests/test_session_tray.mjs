@@ -1,9 +1,9 @@
 // Session workflow tray above the composer (#230): the shipped #22 tray is
 // aligned to the owner's PICTURED density — collapsed default is ONE slim
 // row `[chevron] N running workflows`, expand-in-place renders THICK per-run
-// rows (name, status dot, nodes_done/nodes_total + mini progress bar, current
-// running node id, gate-question snippet when held, elapsed), a run-row click
-// opens the EXISTING shared MiniGraph for THAT run, and terminal runs leave
+// rows (name, status, exact progress/facts, current running node id, elapsed),
+// held decisions stay on the fleet row, a tray row offers one Open handoff, a
+// run-row click opens the EXISTING shared MiniGraph for THAT run, and terminal runs leave
 // the tray with NO 60 s recap window (the owner's screenshot template has
 // none; the pure trayRecap model stays for pane-side parity, the tray itself
 // never renders it). Same idiom as test_run_tray.mjs: fake run ledgers +
@@ -199,7 +199,7 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   }
 }
 
-// -- 5. expand-in-place: THICK rows with name, dot, x/y + bar, node id, snippet, elapsed --
+// -- 5. expand-in-place: rows keep name, status, x/y + facts, node id, elapsed --
 {
   globalThis.__stubRuns = [
     mk('h1', 'held', 'S1', { started: '2026-10-05T03:40:00Z', nodes_done: 1, nodes_total: 3, nodes: { prep: { status: 'done' }, go: { status: 'held' }, post: { status: 'pending' } }, held_gate: { id: 'go', question: 'Ship the cut to prod?', options: ['ship', 'hold'] } }),
@@ -214,7 +214,9 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   assert.ok(txt.includes('b1') && txt.includes('h1'), 'expanded tray names each live run')
   assert.ok(txt.includes('2/5'), 'thick row shows nodes_done/nodes_total')
   assert.ok(txt.includes('→ c'), 'thick row shows the CURRENT running node id')
-  assert.ok(txt.includes('Ship the cut'), 'held row shows the gate-question snippet')
+  assert.ok(!txt.includes('Ship the cut'), 'the tray does not duplicate the held question')
+  assert.equal(findBy(open, n => typeof n.type === 'function' && n.type.name === 'GateActions').length, 0,
+    'the expanded tray is a handoff, not a second gate decision surface')
   assert.ok(/\d+m( \d+s)?/.test(txt), 'thick row shows elapsed time')
   // RC11 r4 (RC-17, item 14 + frame 17): ONE line per row — the ratio rides
   // the exact x/y text; the progress ring (and its svg arcs) is retired from
@@ -243,9 +245,7 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
 // -- 6. dedupe via the REAL SessionStrip render (item 5) ----------------------------
 {
   sdkReload: {
-    // DirectiveCard + pill rail stay as they are; exactly ONE GateActions per
-    // held run across the WHOLE strip (tray owns the release surface; the
-    // rail keeps suppressGates).
+    // DirectiveCard + pill rail stay as they are; tray rows expose Open only.
     const runs = [
       mk('h1', 'held', 'S1', { held_gate: { id: 'g1', question: 'Ship?', options: ['a'] } }),
       mk('h2', 'held', 'S1', { started: '2026-10-05T03:30:00Z', held_gate: { id: 'g2', question: 'Deploy?', options: ['a'] } }),
@@ -255,12 +255,20 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
     globalThis.__stubOverrides = new Map([[mod.$trayOpen, { expanded: true, openRun: null }], [mod.$trayGate, true]])
     const tree = SessionStrip()
     const ga = findBy(tree, n => typeof n.type === 'function' && n.type.name === 'GateActions')
-    assert.equal(ga.length, 2, 'exactly ONE GateActions per held run (2 held runs -> 2 release surfaces, no dupes)')
+    assert.equal(ga.length, 0, 'no GateActions are duplicated inside the expanded tray')
+    assert.equal(findBy(tree, n => n.props?.className === 'wf-tray-open' && n.props?.children === 'Open').length, 3,
+      'each of the three active tray items has exactly one Open handoff')
+    const fleetRow = mod.PaneRow({ run: mk('fleet-gate', 'held', 'S1', {
+      held_gate: { id: 'fleet-g', question: 'Fleet decision?', options: ['approve', 'hold'] }
+    }), thisChat: false })
+    assert.equal(findBy(fleetRow.props.title, n => typeof n.type === 'function' && n.type.name === 'GateActions').length, 1,
+      'the fleet held row still owns the real gate decisions')
+    assert.ok(textOf(fleetRow.props.title).includes('Fleet decision?'), 'the fleet row still presents the exact gate question')
     const rail = findBy(tree, n => typeof n.type === 'function' && n.type.name === 'PillRail')
     assert.equal(rail.length, 1, 'the pill rail stays mounted, untouched, beside the tray')
-    // 2.1 (D3): the suppressGates PLUMBING is deleted — the pill simply owns
-    // no release surface anymore; one GateActions per held run, on the tray.
-    assert.ok(!('suppressGates' in rail[0].props), 'the second-surface suppressor is deleted, not left inert')
+    // 2.1 (D3): the pill remains only a navigation surface; gate decisions
+    // stay with the fleet row and are not duplicated by either tray row.
+    assert.ok(!('suppressGates' in rail[0].props), 'the retired second-surface suppressor stays deleted')
     assert.equal(findBy(tree, n => typeof n.type === 'function' && n.type.name === 'DirectiveCard').length, 0,
       'SessionStrip renders no DirectiveCard (the in-transcript card stays transcript-side, untouched)')
     assert.match(src, /TRANSCRIPT_DIRECTIVE_AREA/, 'DirectiveCard registration untouched (transcript directives area)')
@@ -336,7 +344,7 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
   assert.match(textOf(thick), /2\/5/, 'mirror thick row shows node progress')
 }
 
-// -- 9. review #233 (zap @7e1cce8): blank-sid root parity + rail release surface -----
+// -- 9. review #233 (zap @7e1cce8): blank-sid root parity + fleet gate ownership -----
 {
   // Root parity at blank sid: the mount owner pre-scopes under the
   // focus-degraded law and hands RunTray sid ''. The mirror must render the
@@ -355,9 +363,9 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
   const p1 = { runs, sid: 'S1', trayOpen: null, trayRef: { current: null }, trayEnabled: true }
   assert.equal(ws(mirror.RunTray(p1)), ws(mod.RunTray(p1)), 'nonblank-sid parity control')
 
-  // Rail release surface: the rail suppresses gate controls ONLY while the
-  // tray actually supplies them (enabled + expanded). Disabled, unanswered
-  // settings, or a collapsed tray -> the rail keeps the inline release.
+  // Fleet rows own gate decisions. The session strip and its tray are
+  // navigation/handoff surfaces, so they never mount GateActions regardless
+  // of the tray setting or disclosure state.
   const held = [
     mk('h1', 'held', 'S1', { held_gate: { id: 'g1', question: 'Ship?', options: ['a'] } }),
     mk('b1', 'running', 'S1'),
@@ -372,19 +380,18 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
   ]) {
     globalThis.__stubOverrides = overrides
     const tree = SessionStrip()
-    // 2.1 (D3/P08): the rail carries NO release surface at all — the
-    // suppressor prop is dead plumbing; gate release lives on the expanded
-    // tray row and on the record page's gate card.
     assert.ok(!('suppressGates' in railOf(tree).props), `${label}: no suppressor prop — nothing to suppress`)
-    assert.equal(gaOf(tree), 0, `${label}: the collapsed strip shows no inline release (it is not a second surface)`)
+    assert.equal(gaOf(tree), 0, `${label}: the session strip is not a gate decision surface`)
   }
   globalThis.__stubOverrides = new Map([[mod.$trayGate, true], [mod.$trayOpen, { expanded: true, openRun: null }]])
   const exp = SessionStrip()
-  // 2.1 (D3): expanded — the tray row IS the release; the rail never had one.
+  // Expanded rows still expose only their Open handoff.
   assert.ok(!('suppressGates' in railOf(exp).props), 'gate on + expanded: no suppressor prop exists')
-  assert.equal(gaOf(exp), 1, 'gate on + expanded: exactly one release action (the held tray row, no duplicate)')
+  assert.equal(gaOf(exp), 0, 'gate on + expanded: GateActions remains absent from the tray')
+  assert.equal(findBy(exp, n => n.props?.className === 'wf-tray-open' && n.props?.children === 'Open').length, 2,
+    'the two active items each retain one Open handoff')
   globalThis.__stubOverrides = null
 }
 
 rmSync(tmp, { recursive: true, force: true })
-console.log('ALL PASS test_session_tray (live-set model + splitRuns parity, cron/owner law, honest pill-count caption, slim collapsed row + flipChevron, one-line rows w/ x/y+node id+snippet+elapsed, text-only chain for the clicked run, dedupe GateActions, collapse laws, single implementation)')
+console.log('ALL PASS test_session_tray (live-set model + splitRuns parity, cron/owner law, honest caption, slim collapsed row + flipChevron, exact row facts, text-only chain, one Open per tray item, gate decisions stay on fleet, collapse laws, single implementation)')

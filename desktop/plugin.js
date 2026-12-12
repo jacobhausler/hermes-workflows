@@ -2487,9 +2487,8 @@ const trayInk = st => TRAY_INK[String(st || '').toLowerCase()] || 'var(--ui-text
  *  no per-row tone border, no progress ring, no fold glyph, no token
  *  magnitudes (vitals ride the pane and the card). The name is the native
  *  disclosure button for the row's chain strip (the row click is the mouse
- *  shortcut). A held row adds line 2: the verbatim question + the inline
- *  option buttons (P08: the tray's release surface, the row tier of
- *  GateActions). */
+ *  shortcut). Held decisions stay on the fleet row; the tray is a handoff,
+ *  not a second answer surface. */
 export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
   const r = run || {}
   const st = runStatusOf(r)
@@ -2498,7 +2497,6 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
   const nodeIds = nodes ? Object.keys(nodes) : []
   const current = nodeIds.find(n => nodes[n]?.status === 'running')
     || nodeIds.find(n => nodes[n]?.status === 'held') || null
-  const gate = r.status === 'held' && r.held_gate ? r.held_gate : null
   const dwell = heldFor(r)
   const clock = runClock(r).label
   const facts = [
@@ -2536,16 +2534,7 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
           onClick: e => { e?.stopPropagation?.(); onOpenPane?.(r.id) },
           children: 'Open'
         }, 'open')
-      ] }, 'line'),
-      gate
-        ? jsxs('div', {
-            className: 'wf-tray-ask', onClick: e => e?.stopPropagation?.(),
-            children: [
-              jsx('span', { className: 'wf-tray-question', children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'q'),
-              jsx(GateActions, { runId: r.id, gate, owner: r.owner || {}, row: true }, 'gate')
-            ]
-          }, 'gate')
-        : null
+      ] }, 'line')
     ]
   }, `rr-${r.id}`)
 }
@@ -3728,8 +3717,6 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-tray-open { margin-left: auto; height: var(--wf-touch); padding: 0 16px; border-radius: var(--wf-radius-control); border: 1px solid var(--wf-hairline);\n` +
   `  background: var(--wf-recessed); color: var(--wf-accent); font: inherit; font-weight: 500; cursor: pointer; flex: 0 0 auto; }\n` +
   `.wf-tray-open:hover, .wf-tray-node:hover { background: var(--wf-tertiary-fill); }\n` +
-  `.wf-tray-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding-bottom: 4px; cursor: default; }\n` +
-  `.wf-tray-question { font-weight: 600; margin-right: 4px; }\n` +
   `.wf-tray-panel { margin: 0 14px; padding: 0 0 10px; }\n` +
   `.wf-tray-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }\n` +
   `.wf-tray-node { height: var(--wf-touch); padding: 0 16px; border-radius: var(--wf-radius-control); background: var(--wf-recessed);\n` +
@@ -3833,6 +3820,8 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-fact { display: flex; align-items: flex-start; gap: 4px; min-width: 0; overflow: hidden; }\n` +
   `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 0 auto; white-space: nowrap; }\n` +
   `.wf-fleet-fact > .wf-fleet-run { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; flex: 1 1 auto; text-overflow: ellipsis; }\n` +
+  `.wf-fleet-fact:has(> .wf-fleet-question) { overflow: visible; }\n` +
+  `.wf-fleet-fact > .wf-fleet-run.wf-fleet-question { display: block; -webkit-line-clamp: unset; line-clamp: unset; overflow: visible; text-overflow: clip; white-space: normal; }\n` +
   // ROUND-2 R-3: a clamped fact must CUT WITH A MARK. The rail's red status
   // lines ended mid-word with nothing at the end ('…blocked by fai',
   // '…child agent di'), so the reader could not tell truncation from a message
@@ -3899,10 +3888,11 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // shell does) left the old .wf-fleet-list rules dead: the UA bar painted.
   `.wf-rc11-root, .wf-rc11-root * { scrollbar-width: thin; scrollbar-color: #87888a #2a2d30; }\n` +
   `[data-theme="light"] .wf-rc11-root, [data-theme="light"] .wf-rc11-root *, .wf-rc11-root[data-theme="light"] * { scrollbar-color: #b4bac4 #eef1f7; }\n` +
-  `.wf-fleet-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 4px 0; min-width: 0; }\n` +
+  `.wf-fleet-pills { display: flex; gap: 6px; align-items: center; padding: 4px 0; min-width: 0; }\n` +
   // A chip never shrinks or wraps internally: at the tablet tier it is the ROW
   // that scrolls (item 2), not the census label that breaks in half.
-  `.wf-fleet-pills button { flex: 0 0 auto; white-space: nowrap; }\n` +
+  `.wf-fleet-chip-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; overflow-y: hidden; }\n` +
+  `.wf-fleet-chip-row button { flex: 0 0 auto; white-space: nowrap; }\n` +
   `.wf-fleet-band { display: flex; align-items: center; height: 40px; padding: 0 12px;\n` +
   `  background: var(--wf-recessed); border-top: 1px solid var(--wf-band-rule);\n` +
   `  font-size: var(--wf-body-text); font-weight: 600; color: var(--ui-text-secondary); }\n` +
@@ -3935,8 +3925,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // Clause 4 at the band: the search leaves the scrolling chip run and takes
   // its own full-width line (a control inside a scroll run is a control
   // scrolled off the screen at rest — delta 24-4).
-  `[data-wf-width="compact"] .wf-fleet-pills { flex-wrap: wrap; }\n` +
-  `[data-wf-width="compact"] .wf-fleet-search { flex: 1 1 200px; min-width: 160px; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-pills { width: 100%; box-sizing: border-box; flex-direction: column; align-items: stretch; flex-wrap: nowrap; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-chip-row { width: 100%; box-sizing: border-box; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-search { flex: 0 0 auto; width: 100%; min-width: 160px; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-grid, [data-wf-width="narrow"] .wf-fleet-vline { display: none; }\n` +
   // Item 2's narrow tier + item 19's 32px group bars: the rail keeps its
   // band structure (deleting the bands let the list float unstructured —
@@ -3944,7 +3935,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // glyph (ROUND-1's single rail HIGH: template and @owner are shrink-0
   // beside a 1fr title, so at 260px the title rendered 'I…').
   `[data-wf-width="narrow"] { --wf-row-title: 13px; }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-row { max-height: 80px; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-row { box-sizing: border-box; height: 48px; min-height: 48px; max-height: 48px; overflow: hidden; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-line1 .wf-fleet-pill { display: none; }\n` +
   // (the narrow fact line is one ellipsized line — rule above, ROUND-2 R-3)
   `[data-wf-width="narrow"] .wf-fleet-ask { display: none; }\n` +
@@ -4001,10 +3992,8 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // The landing — a WorkflowsPane nested in the page root — keeps the canvas.
   `.wf-rc11-root[data-wf-width="narrow"]:not(.wf-rc11-root .wf-rc11-root), .wf-rec-rail > .wf-rc11-root { background: var(--wf-recessed); }\n` +
   `.wf-rc11-root[data-wf-width="narrow"]:not(.wf-rc11-root .wf-rc11-root) .wf-fleet-band, .wf-rec-rail > .wf-rc11-root .wf-fleet-band { background: transparent; }\n` +
-  // Rail titles break at WORD boundaries over two lines instead of cutting
-  // 'Isolated rev…' mid-word on one (02 delta 3); a long verdict word ellipsizes
-  // instead of hard-clipping at the divider (24 D3).
-  `[data-wf-width="narrow"] .wf-fleet-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: break-word; line-height: 1.3; }\n` +
+  // Rail identity is ONE 13px line; the fact line owns the second baseline.
+  `[data-wf-width="narrow"] .wf-fleet-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; line-clamp: unset; overflow-wrap: normal; }\n` +
   `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n` +
   // The fact takes only what the status word leaves (basis 0): the word keeps
   // its full width, and gives ground only when it alone overflows the row.
@@ -6176,11 +6165,12 @@ function RunSummary({ detail, variant = 'strip' }) {
     : capped ? `Closed at the budget cap${never ? ` · ${never} never launched` : ''}`
     : terminal ? `Done · finished ${whenText}`
     : String(detail.status) === 'interrupted' ? 'Interrupted — no runner attached' : `${statusLabel(detail.status)} — nothing running`
-  const bar = total > 0 ? jsx('div', { className: 'wf-rec-bar', 'aria-hidden': true,
-    children: (defs.length ? defs : Array.from({ length: total }, (_, i) => ({ id: String(i) }))).map(d0 => {
+  const bar = defs.length ? jsx('div', { className: 'wf-rec-bar', 'aria-hidden': true,
+    children: defs.map(d0 => {
       const st0 = String(nodes[d0.id]?.status || 'pending')
       return jsx('span', { style: { background: (NODE_TONE[st0] || NODE_TONE.pending).fill || (NODE_TONE[st0] || NODE_TONE.pending).color } }, d0.id)
     }) }) : null
+  const progress = defs.length ? `${done} / ${total} nodes` : 'Not published'
   // r4:record (item 7/8): in the ≥1500 drawer the summary is a column, not a
   // strip, and it adds the one thing a strip has no room for — the node census
   // in the tone table's words — plus the pointer to what a click opens.
@@ -6200,7 +6190,7 @@ function RunSummary({ detail, variant = 'strip' }) {
     ] }, 'census')
   })() : null
   return jsxs('div', { className: 'wf-rec-summary' + (drawer ? ' is-drawer' : ''), role: 'group', 'aria-label': 'Run summary', children: [
-    cell('Progress', `${done} / ${total || '—'} nodes`, bar),
+    cell(defs.length ? 'Progress' : 'Graph', progress, bar),
     // r4:record: a run whose runner is gone has not been running since its
     // last recorded activity — its clock freezes THERE and says why, instead
     // of counting a dead run's wall to now.
@@ -7123,7 +7113,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
                   style: { fontSize: 'var(--wf-body-text)', fontWeight: 600, color: tone.color },
                   children: [glyph, ` ${shownWord}${dwell ? ` · ${dwell}` : ''}`]
                 }, 'prefix'),
-                shownFact ? jsx('span', { className: 'wf-fleet-run', children: fact }, 'question') : null
+                shownFact ? jsx('span', { className: 'wf-fleet-run wf-fleet-question', children: fact }, 'question') : null
               ]
             })
           : jsxs('span', {
@@ -7425,7 +7415,10 @@ export function WorkflowsPane({ landing = false } = {}) {
     // No inline display: the tier rules hide this row at the rail width, and an
     // inline style outranks a class rule (that is how the rail kept a second
     // chip row after the strip deletion).
-    children: [pill('All'), ...sections.map(([name]) => pill(name)), search]
+    children: [jsxs('span', {
+      className: 'wf-fleet-chip-row',
+      children: [pill('All'), ...sections.map(([name]) => pill(name))]
+    }, 'fleet-filter-chips'), search]
   }, 'fleet-pills')
   const matchingLine = jsx('span', {
     className: 'wf-fleet-match',

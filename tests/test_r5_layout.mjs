@@ -136,6 +136,80 @@ check('held row keeps its single dwell fact', () => {
   assert.ok(!/\bidle\b/.test(said), `a held row never grows an idle fact: ${said}`)
 })
 
+// -- RC11 item 2/3: rail compression without weakening the gate surface -------
+check('narrow fleet is two compact text lines inside a 48px row', () => {
+  assert.match(mod.MOTION_CSS,
+    /\[data-wf-width="narrow"\] \.wf-fleet-row \{[^}]*height: 48px[^}]*max-height: 48px/,
+    'the rail row has a real 48px geometry, not only an 80px ceiling')
+  assert.match(mod.MOTION_CSS,
+    /\[data-wf-width="narrow"\] \.wf-fleet-title \{[^}]*white-space: nowrap[^}]*-webkit-line-clamp: unset/,
+    'the run name takes one ellipsized line, leaving line two for status + fact')
+})
+
+check('compact census keeps chips in one scroll row and search on its own line', () => {
+  const query = `${mod.MOTION_CSS}`
+  assert.match(query, /\.wf-fleet-chip-row \{[^}]*flex-wrap: nowrap[^}]*overflow-x: auto/,
+    'chip labels stay whole in a horizontally scrollable row')
+  assert.match(query, /\[data-wf-width="compact"\] \.wf-fleet-pills \{[^}]*flex-direction: column/,
+    'compact census separates chip and search rows')
+  assert.match(query, /\[data-wf-width="compact"\] \.wf-fleet-search \{[^}]*width: 100%/,
+    'search remains visible at full width under the chip row')
+  sdk.queries.list = { runs: [{ id: 'one', name: 'one', status: 'running' }], total: 1 }
+  const pane = mod.WorkflowsPane({ landing: true })
+  const [band] = find(pane, e => e.props?.className === 'wf-fleet-pills')
+  const [chips] = find(band, e => e.props?.className === 'wf-fleet-chip-row')
+  assert.ok(chips, 'the census has an explicit chip-row container')
+  assert.equal(find(chips, e => e.type === 'button').length, 5, 'all five filter chips stay in that row')
+  assert.equal(find(band, e => e.type === 'input' && e.props?.type === 'search').length, 1,
+    'the one search input is separate from the chip scrollport')
+  sdk.queries.list = { runs: [] }
+})
+
+check('held question stays primary and complete; fleet gate actions remain live', () => {
+  const question = 'Can we release the exact build after the health check and operator review are complete?'
+  const row = mod.PaneRow({ run: {
+    id: 'h-primary', name: 'Release review', status: 'held', owner: { name: 'mira' },
+    held_gate: { id: 'release', question, options: ['approve', 'hold'] }
+  }, thisChat: false })
+  const asks = find(row, e => String(e.props?.className || '').split(/\s+/).includes('wf-fleet-question'))
+  assert.equal(asks.length, 1, 'the held question has its own visible-text role')
+  assert.equal(asks[0].props.children, question, 'the exact question text reaches the renderer')
+  const fact = find(row, e => e.props?.className === 'wf-fleet-fact')[0]
+  assert.equal(fact.props.style.color, 'var(--ui-text-primary, #dbe0e5)', 'question inherits primary theme ink')
+  assert.equal(find(row, e => typeof e.type === 'function' && e.type.name === 'GateActions').length, 1,
+    'real decision controls stay on the fleet held row')
+  assert.match(mod.MOTION_CSS, /\.wf-fleet-question[^{}]*\{[^}]*-webkit-line-clamp: unset[^}]*overflow: visible/,
+    'wide/compact held questions are not clamped or clipped; narrow rows deliberately ellipsize to preserve the two-line 48px rail law')
+})
+
+check('empty graph names the missing graph instead of printing a malformed fraction', () => {
+  sdk.queries.list = { runs: [] }
+  sdk.queries.run = { id: 'empty-graph', status: 'interrupted', graph: { nodes: [] }, nodes: {}, nodes_done: 0, nodes_total: 0 }
+  mod.$selRun.set('empty-graph')
+  const page = mod.WorkflowsPage()
+  const [rec] = find(page, e => typeof e.type === 'function' && e.type.name === 'RecordSurface')
+  assert.ok(rec, 'empty-graph record route renders')
+  const surface = rec.type(rec.props)
+  const [summaryNode] = find(surface, e => typeof e.type === 'function' && e.type.name === 'RunSummary')
+  assert.ok(summaryNode, 'record carries its summary')
+  const summary = summaryNode.type(summaryNode.props)
+  const said = texts(summary).join(' ')
+  assert.ok(!said.includes('0 / — nodes'), `no malformed progress fraction: ${said}`)
+  assert.ok(said.includes('Graph') && said.includes('Not published'),
+    `empty graph summary names the absent publication instead of inventing progress: ${said}`)
+  assert.ok(!said.includes('No graph yet.'), 'the canvas owns the full empty-state sentence; the summary does not duplicate it')
+  sdk.queries.run = { id: 'empty-graph', status: 'interrupted', graph: { nodes: [] }, nodes: {}, nodes_done: 0, nodes_total: 3 }
+  const countedPage = mod.WorkflowsPage()
+  const [countedRecord] = find(countedPage, e => typeof e.type === 'function' && e.type.name === 'RecordSurface')
+  const countedSurface = countedRecord.type(countedRecord.props)
+  const [countedNode] = find(countedSurface, e => typeof e.type === 'function' && e.type.name === 'RunSummary')
+  const countedSummary = countedNode.type(countedNode.props)
+  assert.ok(texts(countedSummary).join(' ').includes('Not published'), 'a count without a graph is not presented as a published graph')
+  assert.equal(find(countedSummary, e => e.props?.className === 'wf-rec-bar').length, 0,
+    'no graph definitions means no fabricated progress segments, even with a nonzero total')
+  mod.$selRun.set(null); sdk.queries.run = null; sdk.queries.list = { runs: [] }
+})
+
 // -- R4-3: the wide-tier pick opens beside the canvas, never over it ----------
 check('wide tier + picked node: drawer column beside the canvas, one panel', () => {
   const detail = { id: 'demo-hold', status: 'held', graph: { nodes: [{ id: 'plan' }, { id: 'lanes', after: ['plan'] }] },
