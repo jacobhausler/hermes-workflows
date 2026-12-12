@@ -64,7 +64,7 @@ class FreshDemoSteerIntegration(unittest.TestCase):
         self.assertEqual(proof.get("engine_head"), manifest.get("head"), proof)
         self.assertIs(proof.get("actual_host"), False, proof)
 
-    def test_item14_witness_passes_all_68_checks_with_fresh_demo_steer(self):
+    def test_item14_witness_passes_all_74_checks_with_fresh_demo_steer(self):
         evidence = self.out / "item14.json"
         result = self.run_saved("item14", [
             str(NODE), str(HERE / "r5-tray-accept14.mjs"), "--out", str(evidence),
@@ -72,7 +72,7 @@ class FreshDemoSteerIntegration(unittest.TestCase):
         summary = f"{result.stdout[-5000:]}\n{result.stderr[-2000:]}"
         self.assertEqual(result.returncode, 0,
                          f"item-14 witness failed; see {evidence}\n{summary}")
-        self.assertIn("r5-tray-accept14: 68/68 checks pass", result.stdout, summary)
+        self.assertIn("r5-tray-accept14: 74/74 checks pass", result.stdout, summary)
         report = json.loads(evidence.read_text(encoding="utf-8"))
         self.assertIsNone(report.get("aborted"), report.get("aborted"))
         self.assertEqual(len(report.get("scenes", [])), 6, report.get("scenes"))
