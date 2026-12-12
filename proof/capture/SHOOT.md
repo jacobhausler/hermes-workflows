@@ -19,7 +19,8 @@ mock-up.
 | `fresh-demo-steer.mjs` | Shared capture-time generator and source-proof verifier used by both `shoot-frames.mjs` and the item-14 witness. It validates HEAD, engine blobs, event-log hash/lines, and projection before returning bytes for the local HTTP route. |
 | `mock/payloads.mjs` | Static fixture payloads; no `demo-steer` or source proof is embedded. Each `shoot-frames.mjs` invocation supplies a fresh engine-generated `demo-steer` run to all fixture views, including frame 17 and narrow tray scenes. |
 | `shell.css` | Fixture shell (the app chrome the stub areas stand in for): host tokens + the curated Tailwind subset the plugin references by class name, restated at the shipped bundle's values (item 16 added `.h-2`, `.px-1\.5`, `.bg-transparent`, `.border-transparent` from the installed dist-webapp CSS — Timeline rows/axis need them; no shoot-time injection). |
-| `shoot.py` | Driver: serves the REPO ROOT over one-shot http.server (ES modules are CORS-blocked on file://), runs the headless Chrome binary, writes one PNG per (state, width) + `manifest.json`. |
+| `shoot.py` | Documented state/width driver: generates and verifies a fresh engine-backed frame-11 payload through `fresh-demo-steer.mjs`, serves it at the required route, and accepts a shot only after the CDP helper proves the requested scene is ready and error-free. Writes PNGs, source-proof artifacts, and `manifest.json`. |
+| `shoot-one.mjs` | One-shot Node/Chrome CDP helper: waits for the fixture's post-interaction `window.__fxReady` and `data-fx-ready`, verifies rendered content and errors, then captures the viewport. Also retains a screenshot for negative-control failures. |
 | `probe-cdp.mjs` | CDP diagnostic: dumps svg presence, edge `d` paths, fixture toasts, `__fxlog` flush counts for one URL — use when a shot looks wrong and the PNG doesn't say why. |
 
 ## Shot matrix (`?state=`)
@@ -41,28 +42,24 @@ band) and 1600 (full grammar), heights 900/1000.
 
 ## How to shoot
 
-Any Chrome-family binary with old-headless `--screenshot` support
+A recent Chrome-family binary with headless and remote-debugging support
 (chrome / chromium / chrome-headless-shell):
 
 ```sh
-CHROME=/path/to/chrome python3 proof/capture/shoot.py --out <dir>
-python3 proof/capture/shoot.py --out <dir> --only fleet-expanded --widths 640
+CHROME=/path/to/chrome NODE=/path/to/node python3 proof/capture/shoot.py --out <dir>
+CHROME=/path/to/chrome NODE=/path/to/node python3 proof/capture/shoot.py --out <dir> --only empty --widths 640
 ```
 
-No `$CHROME`? The driver probes PATH, then the usual estate tool-cache glob
-`/opt/hermes/tools/chromium-*/chrome-linux*/chrome`. It exits nonzero if any shot
-failed; every shot is also listed in `<out>/manifest.json` with its url + note.
+`shoot.py` needs Node both to build/verify a fresh source-bound engine payload and to drive Chrome over CDP. It probes `$NODE`, then `node` on `PATH` and the estate Node tool cache; pin `$NODE` when reproducing evidence. Chrome discovery and pinning use `$CHROME` as above.
+
+Without `$CHROME`, the driver probes PATH and `/opt/hermes/tools/chromium-*/chrome-linux*/chrome`; without `$NODE`, it probes PATH and the estate Node tool cache. Pin both for reproducible evidence. The driver exits nonzero if proof generation or any shot fails; `manifest.json` records Chrome/Node versions, source-proof metadata, scene readiness, and each shot's URL, hash, and note.
 
 ## Traps (measured here, so the next operator doesn't re-measure)
 
 - file:// DOES load same-origin ESM in Chrome, but keep the http.server path anyway:
   it is what `shoot.py` uses and it matches how the plugin is served by the app.
-- Virtual time: `--virtual-time-budget=6000` is what lets the boot's rAF interaction
-  ladder (two `afterPaint` hops) land before the capture. Lower it and you photograph
-  a half-staged page, not a bug.
-- The fixture prints a red banner (`.wf-fixture-toast.err`) on any module error —
-  a PNG without one is proof the plugin evaluated clean under the stub. The stub SDK
-  answers `/settings` with `{tray:true}` so the tray-gate atom opens like the real app.
+- Ready barrier: `shoot-one.mjs` polls live CDP for `window.__fxReady` and the exact `data-fx-ready` state set after the rAF interaction ladder. `--budget` is the wall-clock readiness timeout; it does not accept a still-staging scene.
+- The fixture paints a red `.wf-fixture-toast.err` banner on bootstrap/module errors. `shoot.py` also requires rendered app content; an empty shot must contain 'No runs yet.' and 'Refresh'. PNG size is only a secondary integrity check.
 - Registration shapes ride the REAL contract: the directive's render function lives at
   `reg.data.render({attrs})` (see plugin.js TRANSCRIPT_DIRECTIVE_AREA registration),
   and pane/page renders take no args. If the plugin's register() shape moves, boot.mjs

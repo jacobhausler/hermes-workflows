@@ -517,7 +517,12 @@ switch (state) {
   case 'error-retry': STEPS.push(clickRetryChip); break
   case 'retry-after': STEPS.push(() => clickReadIn('.fx-chat'), () => clickReadIn('.fx-pane')); break
 }
-STEPS.push(() => { repairClasses(app); window.__fxReady = state })
+STEPS.push(() => {
+  repairClasses(app)
+  window.__fxReady = state
+  // Expose the completed, post-interaction scene to the documented CDP driver.
+  document.documentElement.setAttribute('data-fx-ready', state)
+})
 ;(function ladder (i) {
   if (i >= STEPS.length) return
   afterPaint(() => { STEPS[i](); ladder(i + 1) })
