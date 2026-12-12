@@ -5,11 +5,14 @@ on. It drives the capture fixture (`proof/capture/`) in real Chrome over CDP
 and asserts, per scene, the item-14 laws: FLUSH (expanded tray border box ==
 composer surface box), CONTAIN (pills/actions inside the column and viewport),
 44px pill button and node targets, a 13px text floor inside the tray, YIELD at
-640 (name ellipsises before status/Open), caption TRUTH (count == painted
-pills, no 'need you' on a running term, no dangling dashes), and O-3 chain-chip
-truth — across three widths plus same-page reflow legs in both directions,
-plus a keyboard (Enter/Esc) leg and three fixture-server legs (encoded
-escape and raw dot-dot refused, root resource served). Green: 71/71 checks.
+640 (name ellipsises before status/Open), caption TRUTH (the count names the
+active-pill scope, categories sum exactly, and the four expanded rows do not
+misread as three pills), no 'need you' on a running term, no dangling dashes,
+and O-3 chain-chip truth — across three widths plus same-page reflow legs in
+both directions. It also drives real CDP wheel input and native Tab traversal
+from a fresh 1440→640 reflow to the finished `demo-steer` Open button, checking
+scrollport geometry and the visible focus outline; Enter/Esc and fixture-server
+escape/root legs remain covered. Current green rerun: 68/68 checks.
 
 Run it explicitly (there is no auto-discovery and no skip-to-green):
 
@@ -36,7 +39,10 @@ someone runs it on a browser-pinned seat and banks the evidence. It is kept
 outside `proof/capture/` because that tree is byte-frozen against the verified
 driver hash.
 
-Provenance (r5-tray-accept publish lane): the relocated file measures green
-71/71 at the moving head, and the identical file is RED 41/71 (30 fails, the
-same five categories) at product/fixture pin `855ad55e` — the pre-dock
-bytes — in the control run recorded by the lane receipt `PORTABLE.md`.
+Historical r5 provenance (before this scope/reachability extension): the
+relocated witness measured 71/71 at its moving head, and the identical original
+file is RED 41/71 (30 fails, the same five categories) at product/fixture pin
+`855ad55e` — the pre-dock bytes — in the control run recorded by the lane
+receipt `PORTABLE.md`. The current extended witness result is the separate
+68/68 receipt produced on this lane; do not conflate the historical count with
+that fresh run.

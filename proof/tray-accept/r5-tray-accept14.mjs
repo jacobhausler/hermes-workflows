@@ -31,10 +31,10 @@
 //   YIELD      — a name yields space before status or controls at the narrow
 //                width: status word + Open stay whole and in view while the
 //                name ellipsises (names/facts give up space first).
-//   TRUTH      — caption count equals the painted pills; a breakdown may never
-//                imply a running pill needs action ('need you' only when every
-//                pill is attention); no dangling '— …' / '— tun…' pill segment,
-//                no '— notices' phantom.
+//   TRUTH      — caption count equals the active pills; the copy says ACTIVE so
+//                a finished row in the expanded collection cannot inflate the
+//                implied total; categories still sum exactly, 'need you' never
+//                rides a running pill, and no dangling dash / phantom notices.
 //   O3         — the tray chain chip still states served/serving truth with
 //                attempt + configured detail riding its title.
 //
