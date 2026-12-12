@@ -289,7 +289,7 @@ try {
       const row = document.querySelector('.wf-tray-row[data-tray-row="demo-steer"]')
       const open = row?.querySelector('.wf-tray-open')
       const status = row?.querySelector('.wf-tray-status')
-      return {
+      return JSON.stringify({
         viewport: {w:innerWidth,h:innerHeight},
         caption: (() => { const c = document.querySelector('.wf-tray-caption'); if (!c) return null; const r = document.createRange(); r.selectNodeContents(c); return {text:c.innerText, ...rect(c), lines:r.getClientRects().length, scrollW:c.scrollWidth, clientW:c.clientWidth, scrollH:c.scrollHeight, clientH:c.clientHeight} })(),
         active: {tag:document.activeElement?.tagName || null, cls:document.activeElement?.className || '', text:(document.activeElement?.innerText || '').trim().slice(0,60), rowId:document.activeElement?.closest?.('.wf-tray-row')?.dataset.trayRow || null},
@@ -297,7 +297,7 @@ try {
         tray: tray ? rect(tray) : null,
         list: list ? {...rect(list), scrollTop:list.scrollTop, scrollHeight:list.scrollHeight, clientHeight:list.clientHeight} : null,
         row: row ? {id:row.dataset.trayRow, rect:rect(row), status:status?.innerText || '', open:open ? {...rect(open), text:open.innerText, disabled:open.disabled, outline:getComputedStyle(open).outlineStyle, outlineWidth:getComputedStyle(open).outlineWidth} : null} : null
-      }
+      })
     })()`
     const loadAt1440 = async () => {
       await setVP(1440, 1000)
