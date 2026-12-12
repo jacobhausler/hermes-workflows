@@ -108,7 +108,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // reflows with the content column, not the window.
   const SCENES = [
     { name: 'frame17-1440', url: `http://127.0.0.1:${port}/proof/capture/index.html?state=tray-expanded&run=demo-hold`, w: 1440, h: 1000, theme: 'dark' },
-    { name: 'battle-tray-640', url: `http://127.0.0.1:${port}/proof/capture/index.html?state=tray-expanded&run=demo-steer&theme=light`, w: 640, h: 900, theme: 'light' }
+    { name: 'battle-tray-640', url: `http://127.0.0.1:${port}/proof/capture/index.html?state=tray-expanded&run=demo-model&theme=light`, w: 640, h: 900, theme: 'light' }
   ]
   const out = { scenes: [] }
   for (const s of SCENES) {

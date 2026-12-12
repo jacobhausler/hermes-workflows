@@ -17,11 +17,14 @@ States covered (names ride the payload ids):
   demo-archive  clean finished run, cron-owned
   demo-scan     finished, no owner session (Unowned census)
   demo-budge    closed at budget cap -> partial (INERT badge + interrupted bucket)
+  demo-steer    fake-child run: queue steer on pending tune, amend graph, release,
+                then bake on the revised spawn; dashboard projection is checked
 
 All session ids / profile names are invented fixture vocabulary (atlas, quill,
 chat:demo-*): no private hostnames, engine-neutral, scrub-audit safe.
 """
 import importlib.util
+import hashlib
 import json
 import os
 import sqlite3
@@ -94,6 +97,215 @@ def set_owner(run_id, owner):
     cfg = json.loads(p.read_text())
     cfg["owner"] = owner
     p.write_text(json.dumps(cfg))
+
+
+def load_capture_door():
+    tests = str(REPO / "tests")
+    if tests not in sys.path:
+        sys.path.insert(0, tests)
+    iso_spec = importlib.util.spec_from_file_location(
+        "rc11_capture_test_isolation", REPO / "tests" / "wf_test_isolation.py")
+    if iso_spec is None or iso_spec.loader is None:
+        raise SystemExit("could not load the workflow test-isolation pin")
+    isolation = importlib.util.module_from_spec(iso_spec)
+    iso_spec.loader.exec_module(isolation)
+    spec = importlib.util.spec_from_file_location("rc11_capture_door", REPO / "__init__.py")
+    if spec is None or spec.loader is None:
+        raise SystemExit("could not load the pinned workflow door")
+    door = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(door)
+    isolation.install(door)
+    return door
+
+
+def source_git_identity():
+    """Prove the executing engine/door/dashboard/fake files match HEAD bytes."""
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+    files = ("wf.py", "wfcommon.py", "__init__.py", "dashboard/plugin_api.py",
+             "tests/fake", "tests/fake_hermes.py")
+    blobs = {}
+    for rel in files:
+        committed = subprocess.check_output(["git", "rev-parse", f"HEAD:{rel}"],
+                                            cwd=REPO, text=True).strip()
+        working = subprocess.check_output(["git", "hash-object", str(REPO / rel)],
+                                          cwd=REPO, text=True).strip()
+        if working != committed:
+            raise SystemExit(f"frame-11 engine input changed from HEAD: {rel}")
+        blobs[rel] = committed
+    return {"engine_head": head, "engine_file_blobs": blobs}
+
+
+def make_steer_proof(door, owner, env):
+    """Run a private fake-child steer before an amend, then verify the bake."""
+    source_identity = source_git_identity()
+    run_id = "demo-steer"
+    r = mk(run_id, [
+        {"id": "review", "type": "gate", "question": "Release the frame-11 tune?",
+         "options": ["go", "hold"]},
+        {"id": "tune", "type": "agent", "after": ["review"],
+         "goal": "Tune the frame-11 proof TELEMETRY-EMIT"},
+    ], dict(env, FAKE_TELEMETRY="5,3,1024,180"))
+    held = wait_for(run_id, lambda st: st["status"] == "held"
+                    and (st.get("held_gate") or {}).get("id") == "review",
+                    msg="frame-11 review gate held before tune")
+    before = door.ACTIONS["status"]({"run_id": run_id})
+    tune_before = (before.get("nodes") or {}).get("tune") or {}
+    if tune_before.get("status") not in ("pending", "waiting"):
+        raise SystemExit(f"frame-11 tune was not pre-spawn when steered: {tune_before}")
+    old_revision = before.get("graph_revision")
+    if not isinstance(old_revision, str) or not old_revision:
+        raise SystemExit("frame-11 pre-steer status omitted graph_revision")
+
+    steer = door.ACTIONS["steer"]({
+        "run_id": run_id, "node": "tune",
+        "text": "Carry this cue into the revised tune attempt.",
+        "graph_revision": old_revision,
+    })
+    if steer.get("ok") is not True:
+        raise SystemExit(f"frame-11 steer was refused: {steer}")
+
+    revised_graph = json.loads((r / "graph.json").read_text(encoding="utf-8"))
+    tune_def = next(n for n in revised_graph["nodes"] if n["id"] == "tune")
+    tune_def["goal"] = "Tune the frame-11 proof after the recorded steer TELEMETRY-EMIT"
+    amend = door.ACTIONS["amend"]({
+        "run_id": run_id, "graph": revised_graph,
+        "graph_revision": old_revision,
+    })
+    if amend.get("ok") is not True:
+        raise SystemExit(f"frame-11 graph amend failed: {amend}")
+    new_revision = amend.get("graph_revision")
+    if not isinstance(new_revision, str) or not new_revision or new_revision == old_revision:
+        raise SystemExit(f"frame-11 amend did not advance graph_revision: {amend}")
+
+    released = door.ACTIONS["release"]({
+        "run_id": run_id, "gate_id": "review", "answer": "go",
+        "graph_revision": new_revision,
+    })
+    if released.get("ok") is not True:
+        raise SystemExit(f"frame-11 review gate release failed: {released}")
+    settled = wait_for(run_id, lambda st: st["status"] == "done" and not st.get("runner_live"),
+                       timeout=60, msg="revised tune finishes")
+    set_owner(run_id, owner)
+    after = door.ACTIONS["status"]({"run_id": run_id})
+    if after.get("graph_revision") != new_revision:
+        raise SystemExit("frame-11 settled status does not read back the amended graph revision")
+
+    details = pa._view(r, full=True)
+    if details is None:
+        raise SystemExit("frame-11 dashboard detail view unavailable")
+    node = (details.get("nodes") or {}).get("tune") or {}
+    steer_fact = node.get("steer") or {}
+    event_path = r / "events.jsonl"
+    event_bytes = event_path.read_bytes()
+    parsed = []
+    for line_no, raw in enumerate(event_bytes.decode("utf-8").splitlines(), 1):
+        try:
+            ev = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(ev, dict):
+            parsed.append((line_no, ev))
+    queue_line = next(((n, ev) for n, ev in parsed
+                       if ev.get("event") == "steer.queued" and ev.get("node") == "tune"), None)
+    amend_line = next(((n, ev) for n, ev in parsed if ev.get("event") == "graph.amended"), None)
+    bake_line = next(((n, ev) for n, ev in parsed
+                      if ev.get("event") == "steer.baked" and ev.get("node") == "tune"
+                      and isinstance(ev.get("n_lines"), int) and ev["n_lines"] > 0), None)
+    runner_attempt = next(((n, ev) for n, ev in parsed
+                           if ev.get("event") == "runner.attempt_preamble"
+                           and isinstance(ev.get("attempt"), int) and ev["attempt"] >= 2), None)
+    reconcile = next(((n, ev) for n, ev in parsed
+                      if ev.get("event") == "run.reconcile"), None)
+    reload_line = next(((n, ev) for n, ev in parsed
+                        if ev.get("event") == "graph.reloaded"), None)
+    tune_start = next(((n, ev) for n, ev in parsed
+                       if ev.get("event") == "node.started" and ev.get("node") == "tune"), None)
+    if not queue_line or not amend_line or not bake_line or not runner_attempt or not reconcile or not reload_line or not tune_start:
+        raise SystemExit("frame-11 source log lacks queued → amended runner attempt/reload → tune spawn/bake")
+    if not (queue_line[0] < amend_line[0] < runner_attempt[0] < reconcile[0] < reload_line[0]
+            < tune_start[0] < bake_line[0]):
+        raise SystemExit("frame-11 source event order does not prove queued steer before the amended attempt/spawn")
+    if reconcile[1].get("rev") != int(new_revision.split(":", 1)[0]):
+        raise SystemExit("frame-11 runner reconcile revision differs from the door's amended graph revision")
+
+    stage = {"steer.queued": "queued", "steer.delivered": "delivered",
+             "steer.baked": "baked", "steer.consumed": "consumed"}
+    bake_names = {p.name for p in (r / "steer").glob("*.a*.jsonl")}
+    expected = []
+    for line_no, ev in parsed:
+        if ev.get("node") != "tune" or ev.get("event") not in stage:
+            continue
+        kind = stage[ev["event"]]
+        row = {"id": f"e{line_no}", "stage": kind, "at": ev.get("ts")}
+        if kind in ("queued", "delivered"):
+            row["n"] = 1
+        else:
+            count = ev.get("n_lines" if kind == "baked" else "pulled")
+            spawn = ev.get("spawn_no" if kind == "baked" else "spawn")
+            spawn = spawn if type(spawn) is int else int(spawn) if (
+                isinstance(spawn, str) and spawn.isdecimal()) else None
+            if count == 0 or spawn is None or f"tune.a{spawn}.jsonl" not in bake_names:
+                continue
+            row["n"] = count if type(count) is int else None
+            row["spawn"] = spawn
+        expected.append((line_no, row))
+    expected_receipts = [row for _, row in sorted(expected, reverse=True)]
+    projected = steer_fact.get("receipts") or []
+    if projected != expected_receipts:
+        raise SystemExit("frame-11 dashboard receipts differ from source event-line projection: "
+                         f"expected={expected_receipts!r} actual={projected!r}")
+    attempts = node.get("attempts")
+    if not isinstance(attempts, int) or attempts < 1:
+        raise SystemExit(f"frame-11 dashboard node has no recorded post-amend attempt: {attempts!r}")
+
+    relevant = []
+    for line_no, ev in parsed:
+        event = ev.get("event")
+        if (event in {"graph.amended", "graph.reloaded", "runner.attempt_preamble", "run.reconcile"}
+                or (ev.get("node") == "tune" and event in (set(stage) | {"node.started", "node.finished"}))):
+            item = {"line": line_no, "event": event}
+            for key in ("node", "ts", "spawn_no", "n_lines", "drained_cues", "mechanism",
+                        "attempt", "rev", "status", "error_class"):
+                if key in ev:
+                    item[key] = ev[key]
+            relevant.append(item)
+    proof = {
+        "status": "verified_engine_projection",
+        **source_identity,
+        "run_id": run_id,
+        "engine": "pinned wf.py with tests/fake child",
+        "dashboard_projection": "dashboard/plugin_api._view(full=True)",
+        "graph_revision_before": old_revision,
+        "graph_revision_after": new_revision,
+        "pre_transition_node": {"status": tune_before.get("status"),
+                                "attempts": tune_before.get("attempts")},
+        "post_transition_node": {"status": node.get("status"), "attempts": attempts},
+        "runner_attempt": runner_attempt[1]["attempt"],
+        "transition_lines": {"steer_queued": queue_line[0],
+                             "graph_amended": amend_line[0],
+                             "runner_attempt_preamble": runner_attempt[0],
+                             "run_reconcile": reconcile[0],
+                             "graph_reloaded": reload_line[0],
+                             "tune_started": tune_start[0],
+                             "steer_baked": bake_line[0]},
+        "source_events": relevant,
+        "projected_steer": steer_fact,
+        "projection_matches_source_lines": True,
+        "actual_host": False,
+    }
+    proof["event_log"] = {
+        "file": "frame11-demo-steer-events.jsonl",
+        "sha256": hashlib.sha256(event_bytes).hexdigest(),
+        "line_count": len(event_bytes.decode("utf-8").splitlines()),
+    }
+    evidence_dir = os.environ.get("RC11_PROOF_OUT")
+    if evidence_dir:
+        outdir = Path(evidence_dir)
+        outdir.mkdir(parents=True, exist_ok=True)
+        (outdir / proof["event_log"]["file"]).write_bytes(event_bytes)
+        (outdir / "frame11-demo-steer-proof.json").write_text(
+            json.dumps(proof, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return proof
 
 
 def main():
@@ -189,6 +401,11 @@ def main():
     wfmod.write_runner_exit(RUNS / "demo-budge", "budget_exhausted", graph=graph)
     set_owner("demo-budge", {"session_id": "chat:demo-hold-owner"})
 
+    # -- demo-steer: the source is this head's actual event log and dashboard
+    #    projection. Queue to a pending node against revision N, amend to N+1,
+    #    then release the gate so the amended spawn bakes the queued line.
+    steer_proof = make_steer_proof(load_capture_door(), base_owner, env)
+
     # -- profile table so owner_profile resolves like production
     con = sqlite3.connect(HOME / "state.db")
     con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, profile_name TEXT)")
@@ -205,7 +422,7 @@ def main():
     list_payload = pa._list_runs(offset=0, limit=100)
     list_payload["runs"] = [r for r in list_payload["runs"] if r["id"].startswith("demo-")]
     ids = [r["id"] for r in list_payload["runs"]]
-    missing = sorted({"demo-hold", "demo-incident", "demo-archive", "demo-scan", "demo-budge"} - set(ids))
+    missing = sorted({"demo-hold", "demo-incident", "demo-archive", "demo-scan", "demo-budge", "demo-steer"} - set(ids))
     if missing:
         raise SystemExit(f"fixture rows missing: {missing}")
     details = {}
@@ -250,7 +467,8 @@ def main():
         "export const EMPTY_LIST = " + json.dumps(empty, indent=1) + "\n"
         "export const DETAILS = " + json.dumps(details, indent=1) + "\n"
         "export const FOCUS = " + json.dumps(
-            {"sessionId": base_owner["session_id"], "storedId": LOCAL}) + "\n")
+            {"sessionId": base_owner["session_id"], "storedId": LOCAL}) + "\n"
+        "export const STEER_PROOF = " + json.dumps(steer_proof, indent=1) + "\n")
     print(f"baked {out} ({out.stat().st_size} bytes; runs={ids})")
 
 

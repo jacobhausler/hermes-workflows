@@ -20,10 +20,9 @@ const longModel = 'openrouter/anthropic/meridian-reasoner-5-5-20261201-preview-e
 const route = (model, provider, phase, attempt = 0) => ({ model, provider, phase, attempt })
 const briefRoute = route('anthropic/cedar-reviewer-5-2', 'anthropic', 'settled')
 const retryRoute = route(longModel, 'openrouter', 'live', 1)
-// Frame 11 previously carried hand-entered receipt ids/times and claimed an
-// unseen seventh event. There is no same-head event source or attempt/revision
-// mapping for that history. Keep demo-steer free of receipt facts and let the
-// capture mark the historical-evidence requirement unsupported; never mint a receipt.
+// Frame 11 now uses the generated `demo-steer` run. Keep the older model-routing
+// specimen under a separate id so it cannot stand in for steer receipts or the
+// actual engine lineage; it contains no steering event or receipt facts.
 
 const fan24Results = []
 const fan24Items = []
@@ -107,10 +106,10 @@ export const LIST_EXTRA = {
       held_gate: { id: 'merge', question: 'Merge the sweep after review?', options: ['approve', 'hold'] }
     },
     {
-      id: 'demo-steer', name: 'demo-steer', status: 'running', terminal: false,
+      id: 'demo-model', name: 'demo-model', status: 'running', terminal: false,
       runner_live: true, started: T - 1800, owner: { session_id: FOCUS.sessionId },
       nodes_done: 1, nodes_skipped: 0, nodes_total: 2, updated: T + 3,
-      description: 'Composer steer ledger — tune pass running',
+      description: 'Observed model retry — tune pass running',
       owner_profile: 'nynaeve',
       metrics: { tokens_in: 18000000, tokens_out: 1200000, api_calls: 154, tool_calls: 88,
         cost: 12.08, last_activity: T - 12 }
@@ -315,12 +314,12 @@ export const DETAILS_EXTRA = {
     gate: null,
     metrics: { tokens_in: 410000, tokens_out: 26000, api_calls: 19, tool_calls: 7, cost: 0, last_activity: T - 20, live: 1 }
   },
-  'demo-steer': {
-    id: 'demo-steer', name: 'demo-steer', status: 'running', terminal: false, runner_live: true,
+  'demo-model': {
+    id: 'demo-model', name: 'demo-model', status: 'running', terminal: false, runner_live: true,
     started: T - 1800, owner: { session_id: FOCUS.sessionId }, nodes_done: 1, nodes_skipped: 0,
-    nodes_total: 2, updated: T + 3, description: 'Composer steer ledger — tune pass running',
+    nodes_total: 2, updated: T + 3, description: 'Observed model retry — tune pass running',
     owner_profile: 'nynaeve',
-    graph: { name: 'demo-steer', description: 'Composer steer ledger — tune pass running',
+    graph: { name: 'demo-model', description: 'Observed model retry — tune pass running',
       nodes: [
         { id: 'plan', type: 'agent', goal: 'Plan the pass TELEMETRY-EMIT', model: configuredModel },
         { id: 'tune', type: 'agent', after: ['plan'], goal: 'Tune the deck TELEMETRY-EMIT', model: configuredModel }
