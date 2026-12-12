@@ -55,11 +55,16 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { TRAY_GEOM } from '../capture/tray-geom.mjs'
+import { FRAME11_PAYLOAD_ROUTE, generateFreshDemoSteer } from '../capture/fresh-demo-steer.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(here, '..', '..')
 const CH = process.env.CHROME || '/opt/hermes/tools/chromium-1254/chrome-linux64/chrome'
 const OUT = (() => { const i = process.argv.indexOf('--out'); return i < 0 ? null : path.resolve(process.argv[i + 1]) })()
+const sourceProofDir = OUT
+  ? path.join(path.dirname(OUT), `${path.basename(OUT, path.extname(OUT))}.demo-steer-source-${Date.now()}-${process.pid}`)
+  : fs.mkdtempSync(path.join(os.tmpdir(), 'wf-steer-accept-'))
+const freshDemoSteer = generateFreshDemoSteer({ repoRoot: ROOT, outDir: sourceProofDir })
 
 let fails = 0
 const checks = []
@@ -170,11 +175,19 @@ const srv = http.createServer((req, res) => {
   let rel
   try { rel = decodeURIComponent(req.url.split('?')[0]) } catch { res.writeHead(400); res.end(); return }
   const f = path.resolve(ROOT, '.' + rel)
+  if (rel === FRAME11_PAYLOAD_ROUTE) {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+    res.end(freshDemoSteer.payloadBytes)
+    return
+  }
   if (f !== ROOT && !f.startsWith(ROOT + path.sep)) { res.writeHead(403); res.end(); return }
   fs.readFile(f, (e, b) => e ? (res.writeHead(404), res.end()) : (res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'text/plain' }), res.end(b)))
 })
 let listening = false, profile = null, chrome = null, ws = null
-const evidence = { scenes: [], reachability: null, browser: null, profile: null, aborted: null }
+const evidence = {
+  scenes: [], reachability: null, browser: null, profile: null, aborted: null,
+  demo_steer_source: freshDemoSteer.meta,
+}
 try {
   await new Promise(r => srv.listen(0, '127.0.0.1', r))
   listening = true
@@ -195,7 +208,15 @@ try {
   const esc2 = await rawGet('/../README.md')
   check('fixture server rejects a raw dot-dot target', esc2 === 403, esc2)
   const served = await fetch(`http://127.0.0.1:${port}/proof/capture/index.html?state=empty&run=demo-hold`)
-  check('fixture server still serves root resources', served.status === 200, served.status)
+  const steerResponse = await fetch(`http://127.0.0.1:${port}${FRAME11_PAYLOAD_ROUTE}`, { cache: 'no-store' })
+  const steerPayload = await steerResponse.json()
+  check('fixture server serves root resources and the verified fresh demo-steer payload',
+    served.status === 200 && steerResponse.status === 200 &&
+    steerPayload.run?.id === 'demo-steer' && steerPayload.run?.status === 'done' &&
+    steerPayload.proof?.engine_head === freshDemoSteer.verified.engine_head &&
+    JSON.stringify(steerPayload.details?.nodes?.tune?.steer) === JSON.stringify(steerPayload.proof?.projected_steer),
+    { root_status: served.status, payload_status: steerResponse.status,
+      run_id: steerPayload.run?.id, engine_head: steerPayload.proof?.engine_head })
   profile = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-trayaccept-'))
   evidence.profile = profile
   chrome = spawn(CH, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
@@ -489,6 +510,7 @@ try {
   }
 }
 
+if (!OUT) fs.rmSync(sourceProofDir, { recursive: true, force: true })
 if (OUT) { fs.mkdirSync(path.dirname(OUT), { recursive: true }); fs.writeFileSync(OUT, JSON.stringify(evidence, null, 1)) }
 console.log(`r5-tray-accept14: ${checks.length - fails}/${checks.length} checks pass` + (OUT ? ` (evidence: ${OUT})` : ''))
 process.exit(fails ? 1 : 0)

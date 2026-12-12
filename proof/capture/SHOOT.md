@@ -12,11 +12,12 @@ mock-up.
 | Path | Owns |
 |---|---|
 | `index.html` | Entry. Import map resolves `@hermes/plugin-sdk` / `react` / `react/jsx-runtime` to `stubs/`; paints module-eval failures into the page so a blank PNG can't lie about why. |
-| `boot.mjs` | Registers the real plugin against the stub SDK, mounts pane + page + session-strip, answers ordinary REST reads from `mock/payloads.mjs`, requires a fresh capture-time read-model/proof payload whenever `demo-steer` is selected, runs scripted interactions per `?state=`, and compiles plugin.js's Tailwind arbitrary-value tokens at boot. |
+| `boot.mjs` | Registers the real plugin against the stub SDK, mounts pane + page + session-strip, answers ordinary REST reads from `mock/payloads.mjs`, requires the freshly generated source-bound `demo-steer` payload on every view, runs scripted interactions per `?state=`, and compiles plugin.js's Tailwind arbitrary-value tokens at boot. |
 | `stubs/sdk.mjs` | Stub of the SDK surface plugin.js imports. Component shapes follow the ratified node-side stubs in `tests/*.mjs`, upgraded with real DOM output. Query layer answers from the baked payloads; `mode:'pending'` simulates a cold census (the skeleton state). |
 | `stubs/react.mjs`, `stubs/jsx-runtime.mjs` | Micro-React: path-keyed hook cells + an in-place RECONCILING renderer (replace-the-world detaches the observed nodes and the app's measure→setState loop never converges). Fixture-grade: no memo/context, no unmount teardown. |
-| `make-mock.py` | Generator. The full fixture bake uses the REAL engine (wf.py + fake children) for static demo states. `--steer-proof-only --proof-out DIR` runs only frame 11 in an isolated `RC11_GEN_ROOT` and writes proof, exact event log, and current dashboard read model outside tracked payload bytes. |
-| `mock/payloads.mjs` | Static fixture payloads; no frame-11 source proof is embedded. `shoot-frames.mjs` supplies frame 11's fresh `demo-steer` run and proof only for that capture. |
+| `make-mock.py` | Generator. The full fixture bake uses the REAL engine (wf.py + fake children) for static demo states. `--steer-proof-only --proof-out DIR` runs only the `demo-steer` engine transition in an isolated `RC11_GEN_ROOT` and writes its proof, exact event log, and current dashboard read model outside tracked payload bytes. |
+| `fresh-demo-steer.mjs` | Shared capture-time generator and source-proof verifier used by both `shoot-frames.mjs` and the item-14 witness. It validates HEAD, engine blobs, event-log hash/lines, and projection before returning bytes for the local HTTP route. |
+| `mock/payloads.mjs` | Static fixture payloads; no `demo-steer` or source proof is embedded. Each `shoot-frames.mjs` invocation supplies a fresh engine-generated `demo-steer` run to all fixture views, including frame 17 and narrow tray scenes. |
 | `shell.css` | Fixture shell (the app chrome the stub areas stand in for): host tokens + the curated Tailwind subset the plugin references by class name, restated at the shipped bundle's values (item 16 added `.h-2`, `.px-1\.5`, `.bg-transparent`, `.border-transparent` from the installed dist-webapp CSS — Timeline rows/axis need them; no shoot-time injection). |
 | `shoot.py` | Driver: serves the REPO ROOT over one-shot http.server (ES modules are CORS-blocked on file://), runs the headless Chrome binary, writes one PNG per (state, width) + `manifest.json`. |
 | `probe-cdp.mjs` | CDP diagnostic: dumps svg presence, edge `d` paths, fixture toasts, `__fxlog` flush counts for one URL — use when a shot looks wrong and the PNG doesn't say why. |
@@ -180,25 +181,29 @@ for every frame now carries `browser_product`, and a `motion_probe`
 
 ## r6 capture gaps (2026-12-12)
 
-Frame 11 generates a fresh engine-backed `demo-steer` run during `shoot-frames.mjs`:
-`make-mock.py --steer-proof-only --proof-out DIR` uses an isolated `RC11_GEN_ROOT`,
-holds the review gate, queues a steer to pending `tune` at revision N, amends to
-N+1, and releases the gate so the revised spawn bakes the cue. It writes the exact
-event log, proof JSON, and current `_list_runs`/`_view(full=True)` read model to
-capture output; no proof or frame-11 run is imported from the tracked payload.
-Before Chrome starts, the driver checks proof `engine_head` against current HEAD,
-compares every actual engine file blob to HEAD and the working bytes, hashes and
-counts the retained event log, and matches each cited source event to its exact
-physical log line. It then serves that fresh read model to the page and retains
-proof/log/payload paths and hashes in `manifest.json`. The existing frame guard
-still verifies queued → amended attempt/reconcile/reload → tune start/bake order,
-revision advance, source-line receipts, and the painted Chrome ledger. The page
-remains synthetic (`actual_host: false`): this proves engine/read-model/render
+Every `shoot-frames.mjs` invocation generates a fresh engine-backed `demo-steer` run
+and serves it to every fixture view, not only frame 11. This includes frame 17's
+focused-owned tray collection and the 720/640 tray scenes. The item-14 witness uses
+the same `fresh-demo-steer.mjs` generator/verifier and serves the same payload shape
+from its separate local server; neither rig falls back to the stale tracked fixture.
+`make-mock.py --steer-proof-only --proof-out DIR` runs the isolated `demo-steer`
+transition in `RC11_GEN_ROOT`: hold the review gate, queue a steer to pending `tune`
+at revision N, amend to N+1, then release the gate so the revised spawn bakes the cue.
+It writes the exact event log, proof JSON, and current `_list_runs`/`_view(full=True)`
+read model to capture output; no proof or run is imported from the tracked payload.
+Before Chrome starts, the shared helper checks proof `engine_head` against current HEAD,
+compares every actual engine file blob to HEAD and working bytes, hashes and counts the
+retained event log, and matches each cited source event to its exact physical log line.
+Each rig serves those validated bytes; manifests retain proof/log/payload paths and hashes.
+The frame-11 guard still verifies queued → amended attempt/reconcile/reload → tune
+start/bake order, revision advance, source-line receipts, and the painted Chrome ledger.
+Frame 17 additionally requires the finished `demo-steer` row and its source-bound proof.
+All captures remain synthetic (`actual_host: false`): this proves engine/read-model/render
 behavior, not installed-app integration or a live session.
 
-The older model-routing specimen is now `demo-model`; it stays separate from
-frame 11's actual `demo-steer` payload so model-routing shots cannot stand in
-for steering evidence. Frames 17/18 retain the fixture limitations below.
+The older model-routing specimen is now `demo-model`; it stays separate from the fresh
+`demo-steer` payload so model-routing shots cannot stand in for steering evidence.
+Frames 17/18 retain the fixture limitations below.
 
 Frame 17 records both branches of the fixture's GET `/settings` gate. The
 positive full-frame screenshot must have literal `{tray:true}`, an expanded

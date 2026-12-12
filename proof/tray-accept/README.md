@@ -14,6 +14,12 @@ from a fresh 1440→640 reflow to the finished `demo-steer` Open button, checkin
 scrollport geometry and the visible focus outline; Enter/Esc and fixture-server
 escape/root legs remain covered. Current green rerun: 68/68 checks.
 
+Before browser scenes start, the witness runs the shared `proof/capture/fresh-demo-steer.mjs`
+generator/verifier, then serves the verified payload at the same no-store route used by
+`shoot-frames.mjs`. It records the proof, event-log, payload paths and hashes in its
+JSON evidence. This keeps the finished row engine-generated in the 720/640 scenes and
+never falls back to `mock/payloads.mjs` for `demo-steer`.
+
 Run it explicitly (there is no auto-discovery and no skip-to-green):
 
 ```sh

@@ -13,14 +13,15 @@
 // Writes one PNG per staged frame + manifest.json (head, plugin sha256,
 // browser version, token probe, one row per frame). A frame whose staging
 // throws is recorded with shot:null and the reason — never faked.
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { TRAY_GEOM } from './tray-geom.mjs'
-import { FRAME11_ENGINE_INPUTS, verifyFrame11Source } from './frame11-proof.mjs'
+import { FRAME11_ENGINE_INPUTS } from './frame11-proof.mjs'
+import { FRAME11_PAYLOAD_ROUTE, generateFreshDemoSteer } from './fresh-demo-steer.mjs'
 
 const ROOT = process.cwd()
 const OUT = (() => {
@@ -160,59 +161,12 @@ if (ONLY) {
   if (unknown.length) throw new Error(`Unknown --only frame(s) in --set ${SET}: ${unknown.join(', ')}`)
 }
 
-const frame11Included = TABLE.some(f => f.scene === 'steer-history' && (!ONLY || ONLY.has(f.frame)))
-const FRAME11_PAYLOAD_ROUTE = '/__frame11-steer-payload.json'
-let frame11PayloadBytes = null
-let frame11Verified = null
-let frame11ProofMeta = null
-if (frame11Included) {
-  fs.mkdirSync(OUT, { recursive: true })
-  const proofDir = path.join(OUT, `frame11-source-proof-${Date.now()}-${process.pid}`)
-  fs.mkdirSync(proofDir)
-  const generatorWork = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-frame11-gen-'))
-  try {
-    const generated = spawnSync(process.env.PYTHON || 'python3', [
-      path.join(ROOT, 'proof/capture/make-mock.py'),
-      '--steer-proof-only', '--proof-out', proofDir,
-    ], {
-      cwd: ROOT,
-      env: { ...process.env, RC11_PROOF_OUT: proofDir, RC11_GEN_ROOT: generatorWork },
-      encoding: 'utf8',
-      timeout: 180000,
-      maxBuffer: 10 * 1024 * 1024,
-    })
-    fs.writeFileSync(path.join(proofDir, 'generator.stdout.log'), generated.stdout || '')
-    fs.writeFileSync(path.join(proofDir, 'generator.stderr.log'), generated.stderr || '')
-    if (generated.error || generated.status !== 0) {
-      throw new Error(`capture-time frame-11 proof generation failed: ${generated.error || generated.stderr || generated.status}`)
-    }
-    const proofPath = path.join(proofDir, 'frame11-demo-steer-proof.json')
-    const eventPath = path.join(proofDir, 'frame11-demo-steer-events.jsonl')
-    const payloadPath = path.join(proofDir, 'frame11-demo-steer-payload.json')
-    const proof = JSON.parse(fs.readFileSync(proofPath, 'utf8'))
-    const eventLogBytes = fs.readFileSync(eventPath)
-    frame11Verified = verifyFrame11Source({ proof, eventLogBytes, repoRoot: ROOT })
-    const payload = JSON.parse(fs.readFileSync(payloadPath, 'utf8'))
-    if (JSON.stringify(payload.proof) !== JSON.stringify(proof) ||
-        payload.run?.id !== 'demo-steer' ||
-        JSON.stringify(payload.details?.nodes?.tune?.steer) !== JSON.stringify(proof.projected_steer)) {
-      throw new Error('capture-time frame-11 read model does not match its source proof')
-    }
-    frame11PayloadBytes = fs.readFileSync(payloadPath)
-    frame11ProofMeta = {
-      proof_json: proofPath,
-      event_log: eventPath,
-      payload_json: payloadPath,
-      engine_head: frame11Verified.engine_head,
-      engine_file_blobs: frame11Verified.engine_file_blobs,
-      event_log_sha256: frame11Verified.event_log_sha256,
-      event_log_line_count: frame11Verified.event_log_line_count,
-      source_event_count: frame11Verified.source_events,
-    }
-  } finally {
-    fs.rmSync(generatorWork, { recursive: true, force: true })
-  }
-}
+const proofDir = path.join(OUT, `frame11-source-proof-${Date.now()}-${process.pid}`)
+fs.mkdirSync(OUT, { recursive: true })
+const freshDemoSteer = generateFreshDemoSteer({ repoRoot: ROOT, outDir: proofDir })
+const frame11PayloadBytes = freshDemoSteer.payloadBytes
+const frame11Verified = freshDemoSteer.verified
+const frame11ProofMeta = freshDemoSteer.meta
 
 const MIME = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' }
 const srv = http.createServer((req, res) => {
@@ -450,7 +404,9 @@ const SCENE_PROBE = `(() => {
       ownership: fx.composer?.ownership || null,
       input_engine: fx.composer?.inputEngine ?? null
     },
-    steer: fx.steerEvidence || null
+    steer: fx.steerEvidence || null,
+    demo_steer_status: fx.demoSteerStatus || null,
+    demo_steer_proof: fx.demoSteerProof || null
   })
 })()`
 const STEER_LEDGER_PROBE = `(() => {
@@ -962,10 +918,22 @@ for (const f of TABLE) {
         sceneProbe.actual_host_status = 'unsupported; synthetic capture host only'
       } else if (f.scene === 'tray-gate') {
         const setting = sceneProbe.settings_reads.at(-1)?.response?.tray
+        const proof = sceneProbe.demo_steer_proof
+        const eventLog = proof?.event_log || {}
+        const sourceBound = frame11Verified?.engine_head === head && proof?.engine_head === head &&
+          proof?.status === 'verified_engine_projection' && proof?.actual_host === false &&
+          proof?.projection_matches_source_lines === true &&
+          FRAME11_ENGINE_INPUTS.every(name =>
+            proof?.engine_file_blobs?.[name] === frame11Verified.engine_file_blobs[name]) &&
+          eventLog.sha256 === frame11ProofMeta.event_log_sha256 &&
+          eventLog.line_count === frame11ProofMeta.event_log_line_count
         if (setting !== true || !sceneProbe.tray_present || sceneProbe.tray_expanded !== true ||
             !sceneProbe.focused_owned_run_ids.length ||
-            !sameIds(sceneProbe.focused_owned_run_ids, sceneProbe.visible_tray_run_ids)) {
-          throw new Error('frame 17 lacks the enabled, expanded, focused-owned fixture collection')
+            !sameIds(sceneProbe.focused_owned_run_ids, sceneProbe.visible_tray_run_ids) ||
+            !sceneProbe.focused_owned_run_ids.includes('demo-steer') ||
+            !sceneProbe.visible_tray_run_ids.includes('demo-steer') ||
+            sceneProbe.demo_steer_status !== 'done' || !sourceBound) {
+          throw new Error('frame 17 lacks the fresh source-bound finished demo-steer row in its expanded owned collection')
         }
         sceneProbe.status = 'fixture_pass'
         sceneProbe.actual_host_status = 'unsupported; no running application host'

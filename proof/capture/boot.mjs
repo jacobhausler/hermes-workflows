@@ -13,17 +13,18 @@ import { LIST_EXTRA, DETAILS_EXTRA, LIST_PATCH, NODE_PATCH } from './mock/extra.
 import { BATTLE_LIST, BATTLE_DETAILS } from './mock/battle.mjs'
 
 const q = new URLSearchParams(location.search)
-const frame11Payload = q.get('run') === 'demo-steer' ? await (async () => {
+const frame11Payload = await (async () => {
   const response = await fetch('/__frame11-steer-payload.json', { cache: 'no-store' })
   if (!response.ok) throw new Error(`frame 11 source proof unavailable: HTTP ${response.status}`)
   const payload = await response.json()
   if (payload?.proof?.run_id !== 'demo-steer' || payload?.run?.id !== 'demo-steer' ||
-      !payload?.details?.nodes?.tune?.steer ||
+      payload?.run?.status !== 'done' || payload?.proof?.status !== 'verified_engine_projection' ||
+      payload?.proof?.actual_host !== false || !payload?.details?.nodes?.tune?.steer ||
       JSON.stringify(payload.details.nodes.tune.steer) !== JSON.stringify(payload.proof.projected_steer)) {
     throw new Error('frame 11 source proof/read-model projection mismatch')
   }
   return payload
-})() : null
+})()
 const FRAME11_PROOF = frame11Payload?.proof || null
 
 // Handwritten runs (mock/extra.mjs) ride beside the generated ones so the
@@ -86,6 +87,16 @@ const fixtureEvidence = {
   focus: { sessionId: FOCUS.sessionId, storedId: FOCUS.storedId },
   settingsReads: [],
   runOwners: LIST.runs.map(r => ({ id: r.id, ownerSessionId: r.owner?.session_id || null })),
+  demoSteerStatus: frame11Payload?.run?.status || null,
+  demoSteerProof: FRAME11_PROOF ? {
+    status: FRAME11_PROOF.status,
+    run_id: FRAME11_PROOF.run_id,
+    engine_head: FRAME11_PROOF.engine_head,
+    engine_file_blobs: FRAME11_PROOF.engine_file_blobs,
+    actual_host: FRAME11_PROOF.actual_host,
+    projection_matches_source_lines: FRAME11_PROOF.projection_matches_source_lines,
+    event_log: FRAME11_PROOF.event_log,
+  } : null,
   composer: {
     slot: 'composer.underside',
     ownership: 'fixture-modeled; no input engine',
