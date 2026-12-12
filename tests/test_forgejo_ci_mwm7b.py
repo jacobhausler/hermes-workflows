@@ -348,7 +348,7 @@ check("the required check is still named gates", re.search(r"^  gates:\n    name
 for leg in ("Validate plugin against pinned hermes",
             "Desktop half parses (ESM)",
             "Scrub audit (moved from plugin-contract)",
-            "Release ZIP provenance (a doomed tree dies here for 1 alloc)",
+            "Release ZIP provenance (cheap doomed-tree check)",
             "PR-tag doc audit (CONTRIBUTING: stale open-PR tags block)"):
     check(f"leg pinned by name: {leg}", bool(step_bodies(ci, leg)))
 
@@ -462,11 +462,13 @@ check("…and the rules glob both extensions Forgejo reads: a third workflow nam
       [p.name for p in workflow_files(_fx_dir)] == ["extra.yaml"]
       and len(_fx_offences) == 3 and all(v is not None for v in _fx_offences.values()))
 
-# est-mwm7b.8: cancellation is inert on this build, so the fan-out must not
-# be paid for trees that are superseded, already green, or prose-only. A
-# preflight job runs the doomed-tree legs and the verdict, and the matrix is
-# needs-gated behind it: a `skip_lanes=true` run dispatches 2 allocs, and a
-# preflight red dispatches 1 (the gates fan-in is always() and demands it).
+# est-mwm7b.8: cancel is not a lever on this build (404 on the run-cancel
+# route, no banked auto-cancel firing — .forgejo/README.md "Supersession"),
+# so the fan-out must not be paid for trees that are superseded, already
+# green, or prose-only. A preflight job runs the doomed-tree legs and the
+# verdict, and the matrix is needs-gated behind it: a `skip_lanes=true`
+# run dispatches 2 allocs; a red preflight stops the tests, not the gated
+# dispatch (run 37). Measured counts: .forgejo/README.md "Pass shape".
 check("docs-only pushes are filtered at the trigger",
       "paths-ignore: ['*.md', '**/*.md', 'docs/**']" in ci)
 check("preflight is the first job", ci.index("  preflight:\n") < ci.index("  gates-shard:\n"))
