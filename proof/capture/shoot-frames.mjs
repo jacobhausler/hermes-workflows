@@ -795,7 +795,7 @@ for (const f of TABLE) {
         sceneProbe.reason = 'No same-head event receipt or prior-revision/attempt mapping; fixture history intentionally omitted.'
       } else if (f.scene === 'tray-gate') {
         const setting = sceneProbe.settings_reads.at(-1)?.response?.tray
-        if (setting !== true || !sceneProbe.tray_present || sceneProbe.tray_expanded !== 'true' ||
+        if (setting !== true || !sceneProbe.tray_present || sceneProbe.tray_expanded !== true ||
             !sceneProbe.focused_owned_run_ids.length ||
             !sameIds(sceneProbe.focused_owned_run_ids, sceneProbe.visible_tray_run_ids)) {
           throw new Error('frame 17 lacks the enabled, expanded, focused-owned fixture collection')
@@ -808,7 +808,7 @@ for (const f of TABLE) {
             sceneProbe.composer.placeholder !== 'Send a follow-up' ||
             sceneProbe.composer.placeholder_painted !== '"Send a follow-up"' ||
             sceneProbe.composer.ownership !== 'fixture-modeled; no input engine' ||
-            !sceneProbe.tray_present || sceneProbe.tray_expanded !== 'true' ||
+            !sceneProbe.tray_present || sceneProbe.tray_expanded !== true ||
             !sameIds(sceneProbe.focused_owned_run_ids, sceneProbe.visible_tray_run_ids)) {
           throw new Error('frame 18 lacks registered directive cards, modeled composer slot, or owned collection')
         }
