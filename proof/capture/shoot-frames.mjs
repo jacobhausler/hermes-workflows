@@ -76,9 +76,7 @@ export const FRAMES = [
       + '6 running, 1 cancelled, 5 pending) with the cancelled arm picked (demo-fan24-live, CG-8)' },
   { frame: '11-steer-queued.png', state: 'panel', run: 'demo-steer', node: 'tune', ...D, theme: 'dark',
     scene: 'steer-history',
-    notes: 'Exact-head fixture shot intentionally omits the former hand-entered steer receipts. '
-      + 'No same-head event source or prior-revision/attempt mapping is available; scene_probe marks '
-      + 'historical retained-history acceptance unsupported rather than inventing a receipt.' },
+    notes: 'Actual `demo-steer` run on the pinned head: queue to pending tune at revision N, amend to N+1, then release so the revised fake-child spawn bakes it. The manifest binds each projected receipt id to the physical event-log line; Chrome pixels show the queued and prepared rows with spawn attribution.' },
   { frame: '12-budget-death.png', state: 'budge', run: 'demo-budge', ...D, theme: 'dark',
     notes: 'partial run closed at the budget cap, INERT · budget badge' },
   { frame: '13-stale-runner.png', state: 'fleet', run: 'demo-stale', open: true, ...D, theme: 'dark',
@@ -99,8 +97,8 @@ export const FRAMES = [
     notes: 'O-2 product record: selected lanes panel at 1440px, captured at the position the page opened at (no forced scroll): the ladder read-back asserts cold-mount focus ownership, scroll, row geometry vs the graph viewport and drawer placement BEFORE the answer click, then the same still carries the interaction — the held sign gate answered through its real handler — and the saved ship+sign receipts and toast. This still does not exercise a tier switch or establish panel placement at other widths.' },
   { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark',
     notes: 'O-1 product route: the held record under no-preference. motion_probe names the admitted wf-attention animation. The main shot does not scroll the header away (R4-4); instrument_text and the separately hashed instrument shot come from the same record. The timed glyph pair is r5-pulse-pair in --set battle.' },
-  { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark', motion: 'reduce',
-    notes: 'O-1 product route: the RUNNING record (demo-steer) under prefers-reduced-motion: reduce emulation — matchMedia true, admitted classes resolve to none (motion_probe), header chrome intact (not scrolled); the debug instrument footer reads 0 active · 0 reserved · reduced true (system) in instrument_text and on the companion shot 22-reduced-motion.instrument.png: the calm render with identical words' },
+  { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-model', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark', motion: 'reduce',
+    notes: 'O-1 product route: the RUNNING model-routing specimen (demo-model) under prefers-reduced-motion: reduce emulation — matchMedia true, admitted classes resolve to none (motion_probe), header chrome intact (not scrolled); the debug instrument footer reads 0 active · 0 reserved · reduced true (system) in instrument_text and on the companion shot 22-reduced-motion.instrument.png: the calm render with identical words' },
   { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark', scrollbars: true,
     notes: 'no-wrap band at 640: rail tier — 13px two-line rows, no ledger, no provenance, count line instead of chips' },
   { frame: '24-fleet-720.png', state: 'fleet', w: 720, h: 1024, theme: 'dark', scrollbars: true,
@@ -143,13 +141,13 @@ export const BATTLE = [
     notes: 'light set: the held record (frame 21\u2019s scene) in the light context — the held pull\u2019s animation-name under no-preference, the instrument on the companion shot' },
   { frame: 'r5-record-held-reduce.png', state: 'fleet', run: 'demo-hold', open: true, ...D, theme: 'dark', debug: true, motion: 'reduce', instrument: 'companion',
     notes: 'Same held product record as frame 21 with only prefers-reduced-motion changed. Checks that attention and glyph animations are absent without changing the fixture.' },
-  ...[640, 792].map(w => ({ frame: `r5-o3-record-${w}.png`, state: 'record', run: 'demo-steer', w, h: 900,
+  ...[640, 792].map(w => ({ frame: `r5-o3-record-${w}.png`, state: 'record', run: 'demo-model', w, h: 900,
     theme: 'light', models: 'compact', notes: 'O-3: observed model beside readable node name and status at compact width' })),
-  ...[640, 1440].map(w => ({ frame: `r5-o3-panel-${w}.png`, state: 'panel', run: 'demo-steer', node: 'tune', w,
+  ...[640, 1440].map(w => ({ frame: `r5-o3-panel-${w}.png`, state: 'panel', run: 'demo-model', node: 'tune', w,
     h: w < 1000 ? 900 : 1000, theme: 'light', models: 'detail', notes: 'O-3: expanded retry shows the full served model, provider, and a different configured pin' })),
   { frame: 'r5-o3-fanstrip-1440.png', state: 'fanstrip', run: 'demo-fan24-live', node: 'fan', item: 13, ...D,
     theme: 'light', models: 'fan', notes: 'O-3: Evidence 14 shows its own retry route; frame 10 still picks the cancelled arm' },
-  { frame: 'r5-o3-tray-640.png', state: 'tray-expanded', run: 'demo-steer', w: 640, h: 900, reflowTo: [1440, 1000],
+  { frame: 'r5-o3-tray-640.png', state: 'tray-expanded', run: 'demo-model', w: 640, h: 900, reflowTo: [1440, 1000],
     theme: 'light', models: 'tray', notes: 'O-3: execution model in the 44px tray target. reflowTo: SL-01 — the same page resized to 1440 re-measures the dock witness (reflow with the column, both directions)' }
 ]
 
@@ -393,6 +391,21 @@ const SCENE_PROBE = `(() => {
     },
     steer: fx.steerEvidence || null
   })
+})()`
+const STEER_LEDGER_PROBE = `(() => {
+  const drawer = document.querySelector('.wf-rec-drawer')
+  const painted = el => {
+    if (!el) return false
+    const r = el.getBoundingClientRect()
+    if (!r.width || !r.height || r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return false
+    for (let n = el; n; n = n.parentElement) if (getComputedStyle(n).display === 'none') return false
+    return true
+  }
+  const normalize = s => String(s || '').replace(/\\s+/g, ' ').trim()
+  const rows = drawer ? [...drawer.querySelectorAll('.wf-steer:not(.is-head)')]
+    .filter(painted).map(e => normalize(e.innerText)) : []
+  return JSON.stringify({ drawer_found: !!drawer, rows,
+    ledger_text: drawer ? normalize(drawer.innerText).slice(0, 2400) : null })
 })()`
 
 // ---- head + plugin identity + browser ------------------------------------------
@@ -741,7 +754,7 @@ for (const f of TABLE) {
   // r5:tray (SL-01): the dock witness and the same-page resize leg.
   let trayGeom = null, reflow = null, sceneProbe = null, settingsGateProbe = null
   // r5:motion: per-scene evidence (all null unless the row asks for it).
-  let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null, models = null, ladder = null, fanProbe = null
+  let instrumentText = null, recordHeader = null, glyphCensus = null, pulseRecord = null, keyboard = null, models = null, ladder = null, fanProbe = null, steerDom = null
   const companions = []
   try {
     for (let i = 0; i < 60 && !ready; i++) {
@@ -809,11 +822,74 @@ for (const f of TABLE) {
       }
       const sameIds = (a, b) => JSON.stringify(a) === JSON.stringify(b)
       if (f.scene === 'steer-history') {
-        if (sceneProbe.steer?.steerEventCount !== 0 || sceneProbe.steer?.projectedReceiptCount !== 0) {
-          throw new Error('frame 11 contains unsupported hand-authored steer history')
+        const evidence = sceneProbe.steer
+        const lines = evidence?.transition_lines || {}
+        const source = new Map((evidence?.source_events || []).map(row => [row.line, row]))
+        const engineInputs = ['wf.py', 'wfcommon.py', '__init__.py', 'dashboard/plugin_api.py', 'tests/fake', 'tests/fake_hermes.py']
+        const enginePinned = evidence?.engine_head === '7a504be304d8e47528e9ab9bd446ab28250cfc22' &&
+          engineInputs.every(name => typeof evidence?.engine_file_blobs?.[name] === 'string')
+        const queued = source.get(lines.steer_queued)
+        const amended = source.get(lines.graph_amended)
+        const runnerAttempt = source.get(lines.runner_attempt_preamble)
+        const reconciled = source.get(lines.run_reconcile)
+        const reloaded = source.get(lines.graph_reloaded)
+        const tuneStarted = source.get(lines.tune_started)
+        const baked = source.get(lines.steer_baked)
+        const receipts = evidence?.projected_steer?.receipts || []
+        const revisionSeq = Number(String(evidence?.graph_revision_after || '').split(':')[0])
+        if (!enginePinned || evidence?.status !== 'verified_engine_projection' ||
+            evidence?.projection_matches_baked_payload !== true ||
+            evidence?.projection_matches_source_lines !== true || evidence?.actual_host !== false ||
+            !queued || queued.event !== 'steer.queued' || queued.node !== 'tune' ||
+            !amended || amended.event !== 'graph.amended' ||
+            !runnerAttempt || runnerAttempt.event !== 'runner.attempt_preamble' ||
+            runnerAttempt.attempt !== evidence.runner_attempt || !Number.isSafeInteger(evidence.runner_attempt) || evidence.runner_attempt < 2 ||
+            !reconciled || reconciled.event !== 'run.reconcile' || reconciled.rev !== revisionSeq ||
+            !reloaded || reloaded.event !== 'graph.reloaded' ||
+            !tuneStarted || tuneStarted.event !== 'node.started' || tuneStarted.node !== 'tune' ||
+            !baked || baked.event !== 'steer.baked' || baked.node !== 'tune' ||
+            !(lines.steer_queued < lines.graph_amended &&
+              lines.graph_amended < lines.runner_attempt_preamble &&
+              lines.runner_attempt_preamble < lines.run_reconcile &&
+              lines.run_reconcile < lines.graph_reloaded &&
+              lines.graph_reloaded < lines.tune_started &&
+              lines.tune_started < lines.steer_baked) ||
+            evidence.graph_revision_before === evidence.graph_revision_after ||
+            evidence.post_transition_node?.status !== 'done' ||
+            !(Number.isSafeInteger(evidence.post_transition_node?.attempts) && evidence.post_transition_node.attempts >= 1) ||
+            receipts.length < 2) {
+          throw new Error('frame 11 lacks source-bound queued → amended runner attempt/reconcile/reload → tune bake evidence')
         }
-        sceneProbe.status = 'unsupported'
-        sceneProbe.reason = 'No same-head event receipt or prior-revision/attempt mapping; fixture history intentionally omitted.'
+        for (const receipt of receipts) {
+          const m = /^e([0-9]+)$/.exec(receipt.id || '')
+          const row = m && source.get(Number(m[1]))
+          const expectedEvent = receipt.stage === 'baked' ? 'steer.baked'
+            : receipt.stage === 'queued' ? 'steer.queued'
+              : receipt.stage === 'consumed' ? 'steer.consumed'
+                : receipt.stage === 'delivered' ? 'steer.delivered' : null
+          if (!row || row.node !== 'tune' || row.event !== expectedEvent || row.ts !== receipt.at) {
+            throw new Error(`frame 11 receipt ${receipt.id} is not bound to its source event line`)
+          }
+          if (receipt.stage === 'baked' &&
+              (receipt.spawn !== row.spawn_no || receipt.n !== row.n_lines)) {
+            throw new Error(`frame 11 prepared receipt ${receipt.id} misstates spawn/count attribution`)
+          }
+        }
+        steerDom = JSON.parse(await evalJson(STEER_LEDGER_PROBE))
+        if (!steerDom.drawer_found || steerDom.rows.length !== receipts.length) {
+          throw new Error('frame 11 Chrome panel does not paint every projected receipt')
+        }
+        for (const receipt of receipts) {
+          const word = receipt.stage === 'baked' ? 'prepared' : receipt.stage
+          const row = steerDom.rows.find(text => text.includes(word) &&
+            text.includes(`${receipt.n} · ${receipt.id}`))
+          if (!row || (receipt.stage === 'baked' && !row.includes(`spawn ${receipt.spawn}`))) {
+            throw new Error(`frame 11 Chrome pixels lack truthful ${receipt.stage} ${receipt.id} attribution`)
+          }
+        }
+        sceneProbe.status = 'engine_projection_and_chrome_verified'
+        sceneProbe.chrome_ledger = steerDom
+        sceneProbe.actual_host_status = 'unsupported; synthetic capture host only'
       } else if (f.scene === 'tray-gate') {
         const setting = sceneProbe.settings_reads.at(-1)?.response?.tray
         if (setting !== true || !sceneProbe.tray_present || sceneProbe.tray_expanded !== true ||

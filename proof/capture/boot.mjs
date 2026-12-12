@@ -8,7 +8,7 @@ import * as sdk from './stubs/sdk.mjs'
 import { mount, schedule } from './stubs/react.mjs'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import plugin from '../../desktop/plugin.js'
-import { LIST as GEN_LIST, EMPTY_LIST, DETAILS as GEN_DETAILS, FOCUS } from './mock/payloads.mjs'
+import { LIST as GEN_LIST, EMPTY_LIST, DETAILS as GEN_DETAILS, FOCUS, STEER_PROOF } from './mock/payloads.mjs'
 import { LIST_EXTRA, DETAILS_EXTRA, LIST_PATCH, NODE_PATCH } from './mock/extra.mjs'
 import { BATTLE_LIST, BATTLE_DETAILS } from './mock/battle.mjs'
 
@@ -73,11 +73,17 @@ const fixtureEvidence = {
     inputEngine: false,
     placeholder: 'Send a follow-up'
   },
-  steerEvidence: runId === 'demo-steer' ? {
-    status: 'unsupported_no_same_head_event_source',
-    steerEventCount: (DETAILS[runId]?.events || []).filter(e => typeof e.event === 'string' && e.event.startsWith('steer.')).length,
-    projectedReceiptCount: (DETAILS[runId]?.nodes?.tune?.steer?.receipts || []).length
-  } : null
+  steerEvidence: runId === 'demo-steer' ? (() => {
+    const projection = DETAILS[runId]?.nodes?.tune?.steer || null
+    const projectionMatches = JSON.stringify(projection) === JSON.stringify(STEER_PROOF?.projected_steer || null)
+    const sourceMatches = STEER_PROOF?.projection_matches_source_lines === true
+    return {
+      ...STEER_PROOF,
+      status: projectionMatches && sourceMatches ? 'verified_engine_projection' : 'projection_mismatch',
+      projection,
+      projection_matches_baked_payload: projectionMatches
+    }
+  })() : null
 }
 window.__fxEvidence = fixtureEvidence
 // Item 15: the motion instrument is debug chrome. The plugin may not read
@@ -119,7 +125,7 @@ sdk.host.state.focusedStoredSessionId.set(FOCUS.storedId)
 const CHAT_STATES = {
   'retry-before': ['demo-hold', 'demo-incident', 'demo-redrive', 'not/a/valid/run'],
   'retry-after': ['demo-hold', 'demo-incident', 'demo-redrive', 'not/a/valid/run'],
-  'inchat-expanded': ['demo-hold', 'demo-steer', 'demo-archive']
+  'inchat-expanded': ['demo-hold', 'demo-model', 'demo-archive']
 }
 const RETRY_STATES = ['error', 'error-retry', 'retry-before', 'retry-after']
 sdk.setBackend({

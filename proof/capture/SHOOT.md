@@ -180,13 +180,27 @@ for every frame now carries `browser_product`, and a `motion_probe`
 
 ## r6 capture gaps (2026-12-12)
 
-The targeted gap lap writes only to its own work directory. Frame 11 no longer
-ships hand-entered receipt ids/times or an arithmetic-inferred hidden receipt:
-its demo-steer fixture has no `steer.*` events, so the driver records the
-historical-retention and prior-revision/attempt requirement as unsupported.
-The backend field contract remains documented in `wfcommon.py` and
-`docs/runtime/05-steering.md`; those sources do not create a same-head receipt
-for this scene.
+Frame 11 is now an engine-backed same-head fixture, not a hand-entered history:
+`make-mock.py` launches the pinned `wf.py` with `tests/fake`, holds the review
+gate, queues a steer to pending `tune` against its current graph revision, amends
+the graph, then releases the gate so the revised spawn bakes that cue. The bake
+records `STEER_PROOF` only after proving queue-line < `graph.amended`-line <
+runner attempt-preamble/reconcile/reload < tune-start < nonempty-bake-line,
+checking the source runner's reconciliation against the amended revision, and
+pinning `wf.py`, `wfcommon.py`, the door, dashboard projection, and fake child
+blobs to the captured engine head. Then it checks
+`dashboard/plugin_api._view(full=True)` receipt IDs,
+stages, timestamps, counts and spawn against the physical event lines, and
+requiring a post-amend attempt. Set `RC11_PROOF_OUT` to save the exact event log
+and proof JSON outside the worktree. `shoot-frames.mjs` checks the same lineage
+in the baked page and in real-Chrome DOM/pixels: queued and prepared rows, exact
+`e<line>` IDs, and the prepared spawn. The page is still a synthetic capture
+host (`actual_host: false`); this proves engine/read-model/render behavior, not
+installed-app integration or a live session.
+
+The older model-routing specimen is now `demo-model`; it stays separate from
+frame 11's actual `demo-steer` payload so model-routing shots cannot stand in
+for steering evidence. Frames 17/18 retain the fixture limitations below.
 
 Frame 17 records both branches of the fixture's GET `/settings` gate. The
 positive full-frame screenshot must have literal `{tray:true}`, an expanded
@@ -196,12 +210,8 @@ are absent. This is fixture execution, not a live settings endpoint.
 
 Frame 18 runs the byte-identical shipped `desktop/plugin.js` directive renderer
 inside fixture transcript chrome, with a clearly modeled composer root/input
-slot and the collection below it. The copy `Send a follow-up` is one valid
-existing-conversation placeholder in the read-only host source; the fixture
-has no editable input engine. The desktop host source is available at
-`/opt/hermes/apps/desktop/src`, but no running Hermes/Electron app was observed,
-and that source directory is not itself a running-app receipt. Mark application
-integration unsupported; do not promote the fixture image to host proof.
+slot and source-backed follow-up copy, but no editable input engine. It does
+not establish installed-app integration.
 
 Provenance pinned by the driver itself (not reconstructed after): manifest
 `head`, `capture_tree` (the `proof/capture` git tree at that head),
