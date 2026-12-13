@@ -5605,7 +5605,8 @@ function MarkCue({ census }) {
     'data-wf-marks': String(census.seen),
     'data-wf-marks-total': String(census.total),
     'data-wf-marks-whole': whole ? '1' : '0',
-    title: 'Card marks in view of every graph mark — position, not completion',
+    // No title tooltip: pointer events pass through the cue, so a tooltip could
+    // never open — the copy itself carries the distinction from progress.
     style: { display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, flexShrink: 0,
       fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)',
       fontVariantNumeric: 'var(--wf-numerals)', whiteSpace: 'nowrap', pointerEvents: 'none', userSelect: 'none' },
