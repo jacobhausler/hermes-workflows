@@ -4860,7 +4860,13 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
     // static 0.8px dashed overlay; matching open-ring echoes mark both ports;
     // the state stroke underneath keeps every incumbent dash/marker law.
     // Nothing here claims a general DAG router or junction semantics.
-    const tint = routeTint(i)
+    // est-g503x (frame 16, REVISIONS item 5(1)): colour is reserved for
+    // running, held and failed — a settled or blocking route (done/skipped/
+    // pending tone) wears the neutral done wire in its overlay too, so a
+    // finished leg can never read as running-blue. Measured before the fix:
+    // a done↔done detour sampled rgb(52,74,128) off ROUTE_TINTS[accent].
+    const calmTone = tone === EDGE_TONE.done || tone === EDGE_TONE.skipped || tone === EDGE_TONE.pending
+    const tint = calmTone ? EDGE_TONE.done : routeTint(i)
     // RC11 (F2/MF4): the admitted draw-in set (transition class) replaces
     // the deleted flow/shimmer classes.
     const drawIn = admitted || new Set()
@@ -6168,6 +6174,17 @@ function RunSummary({ detail, variant = 'strip' }) {
   const live = defs.find(d0 => String(nodes[d0.id]?.status || '') === 'running')
   const bad = defs.find(d0 => String(nodes[d0.id]?.status || '') === 'failed')
   const held = detail.held_gate || null
+  // One status vocabulary on the record (est-g503x, frame 16): a live gate is
+  // not a node status — only nodeState() knows the hold, and the canvas card
+  // and the End cell already read it. The drawer's census and the progress bar
+  // therefore derive every status the SAME way, so a gate the operator sees as
+  // `held` can never be counted as a raw `pending` row beside it. Inlined on
+  // nodeState's two lines (the UI-imports guard evaluates this component
+  // against a slice of the file, and a top-level helper sits outside it).
+  const nodeGate = detail.gate || detail.held_gate || null
+  const stateOf = d0 => (d0.type === 'gate' && nodeGate && nodeGate.id === d0.id)
+    ? 'held'
+    : String(nodes[d0.id]?.status || 'pending')
   // r4:record (12 delta 1): a run the budget closed is not 'Done' — the End
   // cell names the cap, and the arms the ledger says never launched, so the
   // glance row agrees with the banner above it.
@@ -6188,7 +6205,7 @@ function RunSummary({ detail, variant = 'strip' }) {
     : String(detail.status) === 'interrupted' ? 'Interrupted — no runner attached' : `${statusLabel(detail.status)} — nothing running`
   const bar = defs.length ? jsx('div', { className: 'wf-rec-bar', 'aria-hidden': true,
     children: defs.map(d0 => {
-      const st0 = String(nodes[d0.id]?.status || 'pending')
+      const st0 = stateOf(d0)
       return jsx('span', { style: { background: (NODE_TONE[st0] || NODE_TONE.pending).fill || (NODE_TONE[st0] || NODE_TONE.pending).color } }, d0.id)
     }) }) : null
   const progress = defs.length ? `${done} / ${total} nodes` : 'Not published'
@@ -6199,7 +6216,7 @@ function RunSummary({ detail, variant = 'strip' }) {
   const census = drawer ? (() => {
     const counts = new Map()
     for (const d0 of defs) {
-      const st0 = String(nodes[d0.id]?.status || 'pending')
+      const st0 = stateOf(d0)
       counts.set(st0, (counts.get(st0) || 0) + 1)
     }
     return jsxs('div', { className: 'wf-rec-cell', children: [

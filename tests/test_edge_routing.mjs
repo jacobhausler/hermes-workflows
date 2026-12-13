@@ -127,19 +127,29 @@ const dead=pathsOf(deadGroup)[0]
 assert.equal(dead.props.strokeDasharray,'3 4') // RC11: dashed 3/4;assert.match(dead.props.markerEnd,/-dead\)/)
 assert.notEqual(pathsOf(deadGroup)[0].props.markerEnd, pathsOf(groupsOf(page.svg)[0])[0].props.markerEnd,'markers remain per-instance')
 
-// -- RC ch4: the route identity layer cycles six deterministic host-palette
-// aliases by dependency order. Tint is IDENTITY, not state: every route in a
-// calm all-done render still carries overlay + echoes, and the cycle is
-// reproducible from the graph order alone (no RNG, no layout dependence).
+// -- RC ch4 + est-g503x (REVISIONS item 5(1)): the route identity layer keeps
+// its structure — overlay + echoes on the routed path — while COLOUR is
+// reserved for running/held/failed. A settled route therefore paints the
+// neutral done wire in the overlay and the echoes (the frame-16 regression: an
+// accent alias over a done↔done detour measured #344a80), and a live route
+// still cycles the six deterministic aliases by dependency order.
 {
   assert.equal(ROUTE_TINTS.length, 6, 'six deterministic palette aliases')
   assert.equal(new Set(ROUTE_TINTS).size, 6, 'the six aliases are distinct')
   for (let i = 0; i < 13; i++) assert.equal(routeTint(i), ROUTE_TINTS[i % 6], `cycle position ${i}`)
   assert.equal(routeTint(-1), ROUTE_TINTS[5], 'negative indices stay inside the cycle')
+  // This file stubs EDGE_TONE.done as 'teal'; the settled overlay must READ the
+  // state tone, never a host alias, so the stub value is the expected value.
+  const SETTLED_TONE = 'teal'
   const svg = Edges({ nodes, rects: rectsFor(nodes), states: Object.fromEntries(nodes.map(n => [n.id, { status: 'done' }])) })
   const tints = groupsOf(svg).map(g => pathsOf(g)[1].props.stroke)
   assert.equal(tints.length, 8, 'the fixture graph routes all eight dependencies')
-  tints.forEach((t, i) => assert.equal(t, ROUTE_TINTS[i % 6], `route ${i} carries alias ${i % 6} in dependency order`))
+  tints.forEach((t, i) => assert.equal(t, SETTLED_TONE, `settled route ${i} paints the neutral done wire, never a host alias`))
+  const echoes = groupsOf(svg).map(g => echoesOf(g)[0].props.stroke)
+  echoes.forEach((t, i) => assert.equal(t, SETTLED_TONE, `settled route ${i} echoes ride the same neutral ink`))
+  const live = Edges({ nodes, rects: rectsFor(nodes), states: Object.fromEntries(nodes.map(n => [n.id, { status: 'running' }])) })
+  const liveTints = groupsOf(live).map(g => pathsOf(g)[1].props.stroke)
+  liveTints.forEach((t, i) => assert.equal(t, ROUTE_TINTS[i % 6], `running route ${i} keeps alias ${i % 6} in dependency order`))
 }
 
 // -- RC ch4: Council child projection (frozen shelf topology, source-cited
