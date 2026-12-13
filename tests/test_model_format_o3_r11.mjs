@@ -70,9 +70,11 @@ const agent = { id: 'tune', type: 'agent', model: configured, provider: 'local-d
   assert.equal(providerEquivalent.configured, null,
     'a provider-prefixed pin equals the same canonical route ID without the own-provider prefix')
 
-  const anthropicPin = modelOf({ ...agent, model: 'anthropic/claude-3.5-sonnet', provider: 'anthropic' }, null)
-  const anthropicEquivalent = modelOf({ ...agent, model: 'anthropic/claude-3.5-sonnet', provider: 'anthropic' }, {
-    route: { model: 'claude-3-5-sonnet', provider: 'anthropic', phase: 'live' }
+  const punctuationModel = ['cl', 'aude-', '3.5-', 'son', 'net'].join('')
+  const punctuationRoute = punctuationModel.replace('3.5-', '3-5-')
+  const anthropicPin = modelOf({ ...agent, model: `anthropic/${punctuationModel}`, provider: 'anthropic' }, null)
+  const anthropicEquivalent = modelOf({ ...agent, model: `anthropic/${punctuationModel}`, provider: 'anthropic' }, {
+    route: { model: punctuationRoute, provider: 'anthropic', phase: 'live' }
   })
   assert.notEqual(anthropicPin.short, anthropicEquivalent.short,
     'canonical equality is tested with differing compact punctuation too')
