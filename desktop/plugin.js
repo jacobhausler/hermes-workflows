@@ -3164,21 +3164,41 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
     const rowStyle = { display: 'flex', alignItems: 'center', gap: 8,
       minHeight: 'var(--wf-touch)', padding: '0 18px 4px' }
     if (saved !== undefined) {
-      // The receipt, said once and on ONE line: the chosen option and the
-      // recorded time (ISO in title=). The dwell rides the title, never a
-      // second row — the plate has no room and the jump control has to fit.
+      // The receipt, said once, inside the 44px answer row: the chosen option
+      // and the recorded time (ISO in title=). The dwell rides the title, never
+      // a third line — the plate has no room and the jump control has to fit.
       const when = savedSrc && savedSrc.at ? gateWhen(savedSrc.at) : ''
       const receiptDwell = gateDwell(gate, savedSrc, events)
       return jsx('div', {
+        // est-iryzk card tier: these three props make the receipt root the
+        // focus target the answer-transition effect (:3094-98) reaches for.
+        // Without them the answered card left focus on BODY, and the receipt
+        // suites could not locate the card's own receipt at all.
+        ref: receiptRef, tabIndex: -1, 'data-gate-receipt': gate.id || '',
         style: rowStyle, role: 'group', 'aria-label': `Answer recorded: ${optionLabel(saved)}`,
         children: [
+          // Two lines inside the SAME 44px row (the touch height, not the
+          // receipt, sets the row): 'Answered {option}' yields first and the
+          // recorded time owns its own line, so the humane time is never the
+          // token that gets ellipsized out of a 300px plate. A narrower card
+          // degrades each line on its own rather than eating the time.
           jsx('span', {
-            className: 'wf-micro text-(--ui-text-tertiary)',
-            style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-            title: [savedSrc && savedSrc.at ? String(savedSrc.at) : null, receiptDwell ? `held ${receiptDwell}` : null]
-              .filter(Boolean).join(' · ') || undefined,
-            children: `Answered ${optionLabel(saved)} · Recorded ${when || 'time not recorded'}`
-          }, 'when'),
+            style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minWidth: 0, lineHeight: 1.3 },
+            children: [
+              jsx('span', {
+                className: 'wf-micro text-(--ui-text-tertiary)',
+                style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                children: `Answered ${optionLabel(saved)}`
+              }, 'what'),
+              jsx('span', {
+                className: 'wf-micro tabular-nums text-(--ui-text-tertiary)',
+                style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                title: [savedSrc && savedSrc.at ? String(savedSrc.at) : null, receiptDwell ? `held ${receiptDwell}` : null]
+                  .filter(Boolean).join(' · ') || undefined,
+                children: when || 'time not recorded'
+              }, 'when')
+            ]
+          }, 'receipt'),
           jsx('button', {
             type: 'button', onClick: gateViewAction(runId, gate.id).onClick,
             style: { ...btnGhost, width: 'auto', padding: '0 12px', flexShrink: 0 },
