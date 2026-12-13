@@ -131,6 +131,10 @@ assert.ok(text(compactRow).includes('◇ Held'), 'held status remains separately
 // the existing answer door and does not fall through to the row navigation.
 const answerButton = find(compactRow, node => node.type === 'button' && node.props.children === 'Answer…')[0]
 assert.ok(answerButton, 'compact held rows expose Answer…')
+assert.equal(find(compactRow.props.title, node => node === answerButton).length, 0,
+  'the compact action is outside PanelListRow’s row-select button content')
+assert.equal(find(compactRow.props.meta, node => node === answerButton).length, 1,
+  'the compact action uses the sibling meta action slot')
 let stopped = false
 answerButton.props.onClick({ stopPropagation: () => { stopped = true } })
 assert.equal(globalThis.__asked, run, 'Answer… opens the exact held run')

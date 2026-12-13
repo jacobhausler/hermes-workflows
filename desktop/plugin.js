@@ -3848,6 +3848,8 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `  color: var(--ui-text-tertiary); }\n` +
   `.wf-fleet-held-status { flex: 0 0 auto; white-space: nowrap; font-size: var(--wf-micro-label); font-weight: 600; color: var(--wf-status-held); }\n` +
   `.wf-fleet-question-line { display: block; white-space: normal; overflow-wrap: anywhere; }\n` +
+  `.wf-fleet-meta-wrap { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; min-width: 0; }\n` +
+  `.wf-fleet-meta-wrap > .wf-fleet-ask { margin-left: 0; }\n` +
   `.wf-fleet-grid { flex: 0 0 auto; display: grid; grid-template-columns: max-content var(--wf-touch); column-gap: 14px; align-items: center; }\n` +
   `.wf-fleet-ledger { display: grid; grid-template-columns: repeat(4, minmax(72px, max-content)); gap: 0 6px; justify-items: end; }\n` +
   `.wf-fleet-ledger > span { min-width: 72px; text-align: right; white-space: nowrap; }\n` +
@@ -7120,7 +7122,7 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
               className: 'wf-fleet-held-status',
               children: `${HELD_GLYPH} Held${dwell ? ` · ${dwell}` : ''}`
             }, 'held-status') : null,
-            ask
+            widthTier === 'compact' ? null : ask
           ]
         }),
         // The held question is a distinct, primary line; status is in the
@@ -7150,10 +7152,13 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
       ]
     }),
     // ≥900: the ledger's four right-aligned columns beside the 44px open
-    // square; <900 the sheet hides this slot and the value line above carries
-    // the numbers (a trailing chevron stands for the square). The
-    // .wf-fleet-grid/.wf-fleet-ledger classes ride the ONE emitted sheet.
-    meta: jsxs('span', { className: 'wf-fleet-grid', children: [
+    // square; <900 the ledger gives way to the inline value line. The host
+    // PanelListRow puts `title` inside its row-select <button>. At compact the
+    // labeled gate action lives in `meta`, outside that target, so Tab/Enter can
+    // reach it without selecting the row or nesting buttons.
+    meta: jsxs('span', { className: 'wf-fleet-meta-wrap', children: [
+      widthTier === 'compact' ? ask : null,
+      jsxs('span', { className: 'wf-fleet-grid', children: [
       jsxs('span', { className: 'wf-fleet-ledger', style: { fontVariantNumeric: 'var(--wf-numerals)', textAlign: 'right' }, children: [
         // Row 1: the CAPS micro-labels; row 2: the values. Grid auto-flow
         // places the label run first, the value run second — four columns,
@@ -7167,6 +7172,7 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
       ] }, 'fleet-ledger'),
       jsx('span', { 'aria-hidden': true, className: 'wf-fleet-arrow shrink-0', children: '↗' }, 'arrow'),
       jsx('span', { 'aria-hidden': true, className: 'wf-fleet-go', children: '›' }, 'go')
+      ] }, 'fleet-grid')
     ] }),
     onSelect: open,
     rowKey: run.id
