@@ -66,7 +66,7 @@ export const Fragment='Fragment'
   assert.equal(mod.sessionStripArea({ underside:'under', top:'top' }), 'under', 'missing tray slot falls back to composer underside')
   assert.equal(mod.sessionStripArea({ top:'top' }), 'top', 'older composer APIs retain the guarded top fallback')
 
-  assert.equal(mod.directivePhrase({ status:'held' }).text, 'Held — awaiting @unknown',
+  assert.equal(mod.directivePhrase({ status:'held' }).text, 'Held — owner unknown',
     'an absent owner is explicit, never silently omitted or fabricated')
   assert.equal(mod.directivePhrase({ status:'held', owner_profile:'known-agent', owner:{ session_id:'chat-known' } }).text,
     'Held — awaiting @known-agent', 'a resolved owner label is preserved')

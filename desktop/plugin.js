@@ -1344,7 +1344,7 @@ export function directivePhrase(run, stale = false) {
   if (run?.status === 'held') {
     const resolved = originLabel(run.owner, run.owner_profile)
     const owner = typeof resolved === 'string' && resolved.trim() ? resolved.trim() : 'unknown'
-    return { text: `Held — awaiting @${owner}`, ink: DIRECTIVE_INK.held }
+    return { text: owner === 'unknown' ? 'Held — owner unknown' : `Held — awaiting @${owner}`, ink: DIRECTIVE_INK.held }
   }
   return { text: runStatusLabel(run), ink: DIRECTIVE_INK[run?.status] || 'var(--wf-status-neutral)' }
 }

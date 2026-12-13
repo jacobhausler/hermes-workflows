@@ -1024,6 +1024,9 @@ for (const f of TABLE) {
         throw new Error('scene probe did not identify fixture-only evidence')
       }
       const sameIds = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+      const matchesActiveTray = probe => probe.demo_steer_status === 'done' &&
+        sameIds(probe.focused_owned_run_ids, ['demo-budge', 'demo-hold', 'demo-model', 'demo-steer']) &&
+        sameIds(probe.visible_tray_run_ids, probe.focused_owned_run_ids.filter(id => id !== 'demo-steer'))
       if (f.scene === 'requester-toast') {
         const source = sceneProbe.gate_requesters.find(row => row.runId === f.run)
         const requester = source?.requester || null
@@ -1223,11 +1226,9 @@ for (const f of TABLE) {
           eventLog.line_count === frame11ProofMeta.event_log_line_count
         if (setting !== true || !sceneProbe.tray_present || sceneProbe.tray_expanded !== true ||
             !sceneProbe.focused_owned_run_ids.length ||
-            !sameIds(sceneProbe.focused_owned_run_ids, sceneProbe.visible_tray_run_ids) ||
-            !sceneProbe.focused_owned_run_ids.includes('demo-steer') ||
-            !sceneProbe.visible_tray_run_ids.includes('demo-steer') ||
-            sceneProbe.demo_steer_status !== 'done' || !sourceBound) {
-          throw new Error('frame 17 lacks the fresh source-bound finished demo-steer row in its expanded owned collection')
+            !matchesActiveTray(sceneProbe) ||
+            !sourceBound) {
+          throw new Error('frame 17 must retain source-bound finished history outside the active collection')
         }
         sceneProbe.status = 'fixture_pass'
         sceneProbe.actual_host_status = 'unsupported; no running application host'
@@ -1238,7 +1239,7 @@ for (const f of TABLE) {
             sceneProbe.composer.placeholder_painted !== '"Send a follow-up"' ||
             sceneProbe.composer.ownership !== 'fixture-modeled; no input engine' ||
             !sceneProbe.tray_present || sceneProbe.tray_expanded !== true ||
-            !sameIds(sceneProbe.focused_owned_run_ids, sceneProbe.visible_tray_run_ids)) {
+            !matchesActiveTray(sceneProbe)) {
           throw new Error('frame 18 lacks registered directive cards, modeled composer slot, or owned collection')
         }
         sceneProbe.status = 'fixture_pass'

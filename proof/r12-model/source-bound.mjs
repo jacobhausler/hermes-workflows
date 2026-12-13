@@ -14,19 +14,8 @@ const SHA256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const KNOWN = v => typeof v === 'string' && v.trim() !== '' && v.trim().toLowerCase() !== 'unknown'
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
 
-export function projectFixtureSummary (row, detail) {
-  if (row?.status !== 'running' || row?.runner_live !== true || detail?.status !== 'running') return null
-  const active = (detail.graph?.nodes || []).filter(def => def.type === 'agent' && !def.fanout
-    && detail.nodes?.[def.id]?.status === 'running')
-  if (active.length !== 1) return null
-  const def = active[0]
-  const record = detail.nodes[def.id]
-  const metrics = record.metrics?.route ? { route: record.metrics.route } : {}
-  const execution = { node_id: def.id, type: 'agent', metrics }
-  for (const key of ['model', 'tier', 'provider']) if (KNOWN(def[key])) execution[key] = def[key].trim()
-  if (!execution.metrics.route && !execution.model && !execution.tier) return null
-  return execution
-}
+import { projectFixtureSummary } from '../capture/mock/fixture-list.mjs'
+export { projectFixtureSummary }
 
 export async function inspectSource ({ repoRoot = process.env.R12_REPO_ROOT || defaultRoot,
   referenceManifest = process.env.R12_REFERENCE_MANIFEST || DEFAULT_REFERENCE_MANIFEST } = {}) {
@@ -61,7 +50,7 @@ export async function inspectSource ({ repoRoot = process.env.R12_REPO_ROOT || d
   assert.ok(modelRow && modelDetail, 'frame 04 source has both the census row and paired detail')
   assert.equal(modelRow.status, 'running')
   assert.equal(modelRow.runner_live, true)
-  assert.equal(modelRow.execution, undefined, 'the shipped fixture list omitted the known summary identity')
+  assert.deepEqual(modelRow.execution, projectFixtureSummary(modelRow, modelDetail))
   assert.equal(modelRow.metrics.route, undefined)
   const liveDefs = modelDetail.graph.nodes.filter(def => def.type === 'agent' && !def.fanout
     && modelDetail.nodes?.[def.id]?.status === 'running')
@@ -140,7 +129,7 @@ export async function inspectSource ({ repoRoot = process.env.R12_REPO_ROOT || d
       '21-motion-budget.png': { shot_sha256: frame21.shot_sha256, params: frame21.params }
     },
     h3: {
-      run_id: 'demo-model', list_identity_missing: true,
+      run_id: 'demo-model', list_identity_missing: false,
       active_node: tune.id, configured_model: tune.model, served_route: tuneRoute,
       earlier_settled_route: planRoute, expected_execution: expectedExecution
     },

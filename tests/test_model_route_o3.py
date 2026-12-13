@@ -205,6 +205,7 @@ class DashboardView(unittest.TestCase):
             (tmp / "nodes" / (f"{nid}.json" if idx is None else f"{nid}.{idx}.json")).write_text("{}")
         st["run_dir"] = tmp
         fake = types.SimpleNamespace(
+            graph_revision=WFC.graph_revision,
             run_state=lambda r, lock_state=None, **_: dict(st),
             run_child_metrics=lambda r, graph=None, **_: dict(cm),
             current_attempt=WFC.current_attempt,

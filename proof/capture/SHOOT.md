@@ -194,7 +194,7 @@ retained event log, and matches each cited source event to its exact physical lo
 Each rig serves those validated bytes; manifests retain proof/log/payload paths and hashes.
 The frame-11 guard still verifies queued → amended attempt/reconcile/reload → tune
 start/bake order, revision advance, source-line receipts, and the painted Chrome ledger.
-Frame 17 additionally requires the finished `demo-steer` row and its source-bound proof.
+Frames 17 and 18 require finished `demo-steer` in the owned census but absent from the active tray. Frame 17 also verifies its source proof.
 All captures remain synthetic (`actual_host: false`): this proves engine/read-model/render
 behavior, not installed-app integration or a live session.
 
@@ -233,9 +233,7 @@ Frame 23 selects `fleet=band640`, a named source-row cohort. Its Running/Finishe
 are read back from the shipped pane and checked against raw statuses in the exact fixture
 response rows; no count label is injected. The default frame cohort is unchanged.
 
-H6's prior-attempt callout is still not proven: the current engine capture yields one
-queued receipt and an attempt-2 runner preamble, but no earlier node-attempt receipt to
-attribute. The capture lane does not add a renderer field or fabricate history.
+The prior-attempt callout uses the engine journal and spawn history to distinguish the earlier receipt from current attempt 2. Receipt IDs and revisions come from the fresh run.
 
 Provenance pinned by the driver itself (not reconstructed after): manifest
 `head`, `capture_tree` (the `proof/capture` git tree at that head),
