@@ -54,6 +54,28 @@ export const Fragment='Fragment'
 
   const mod = await import(pathToFileURL(pluginPath).href)
   const sdk = await import(pathToFileURL(sdkPath).href)
+
+  // Joined-surface regression: the gate lane's compact action requires these
+  // rules in the same emitted stylesheet; the model lane's current-attempt
+  // route remains explicitly attributed and does not borrow the configured pin.
+  const sheet = mod.PolishStyles()
+  assert.equal(sheet.type, 'style', 'the shipped plugin emits one shared style element')
+  for (const selector of ['.wf-fleet-meta-wrap', '.wf-fleet-held-status', '.wf-fleet-question-line']) {
+    assert.ok(sheet.props.children.includes(selector), `joined gate markup has stylesheet rule ${selector}`)
+  }
+  const longModel = 'openrouter/anthropic/meridian-reasoner-5-5-20261201-preview-extended-context'
+  const view = mod.modelOf(
+    { id:'tune', type:'agent', model:'local-demo/worker-next', provider:'local-demo' },
+    { route:{ model:longModel, provider:'openrouter', attempt:1, phase:'live' } })
+  const modelChip = mod.modelChip(view, 'card')
+  const textOf = node => node == null ? '' : Array.isArray(node) ? node.map(textOf).join(' ')
+    : typeof node === 'object' ? textOf(node.props?.children) : String(node)
+  assert.equal(textOf(modelChip), 'serving meridian-reasoner-5-5…', 'joined node identity stays readable in compact detail')
+  assert.ok(modelChip.props.title.includes(`serving ${longModel} · openrouter · attempt 2 · configured local-demo/worker-next`),
+    'full current-attempt provider and configured mismatch remain attributable')
+  assert.equal(mod.modelChip(mod.modelOf({ id:'unknown', type:'agent' }, {})), null,
+    'unknown model identity remains absent rather than inferred')
+
   const registrations = []
   await mod.default.register({
     rest: async path => path === '/settings' ? { tray: true } : {},
@@ -102,6 +124,24 @@ export const Fragment='Fragment'
     else walk(node.props?.children, predicate, found)
     return found
   }
+  const walkSlots = node => {
+    if (node == null || typeof node !== 'object') return []
+    if (Array.isArray(node)) return node.flatMap(walkSlots)
+    return [node, ...['lead', 'title', 'meta', 'children'].flatMap(key => walkSlots(node.props?.[key]))]
+  }
+  const gateRun = {
+    id:'join-held', name:'Review release', status:'held', owner:{ session_id:'runtime-1' },
+    updated:'2026-12-12T10:00:00Z', events:[], metrics:{},
+    held_gate:{ id:'review', question:'Approve this release?', options:['approve','hold'] }
+  }
+  const compactHeld = mod.PaneRow({ run:gateRun, thisChat:false, widthTier:'compact', onAsk:()=>{} })
+  const answerAction = walkSlots(compactHeld).find(node => node.type === 'button' && node.props.children === 'Answer…')
+  assert.ok(answerAction, 'joined compact held row has its labeled answer action')
+  assert.ok(!walkSlots(compactHeld.props.title).includes(answerAction), 'answer is not nested in row selection')
+  assert.ok(walkSlots(compactHeld.props.meta).includes(answerAction), 'answer is in the sibling action slot')
+  assert.equal(mod.gateRequester({ context:'context is not requester' }), null,
+    'the joined requester path does not promote context/owner fallback')
+
   const label = walk(tree, node => node.props?.className === 'wf-tray-caption')[0]
   assert.equal(label?.props.children, '3 active runs · 1 held · 1 partial · 1 running',
     'the tray caption counts only the three active collection pills')
