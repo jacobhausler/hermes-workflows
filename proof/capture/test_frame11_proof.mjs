@@ -36,6 +36,8 @@ test('two genuine steer triads bind distinct spawn attempts and graph revisions'
   }
   assert.equal(proof.attempt_history?.[0]?.attempt, 1)
   assert.equal(proof.attempt_history?.[1]?.attempt, 2)
+  assert.equal(proof.current_attempt, 2)
+  assert.equal(proof.post_transition_node?.spawn, 1)
   assert.notEqual(proof.attempt_history?.[0]?.graph_revision, proof.attempt_history?.[1]?.graph_revision)
   assert.deepEqual(proof.child_pulls, [
     { attempt: 1, pulled_count: 1, repull_count: 0 },

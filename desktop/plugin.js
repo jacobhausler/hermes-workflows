@@ -6578,8 +6578,11 @@ function NodePanel({ detail }) {
   const steerHistory = (Array.isArray(facts?.steer?.attempt_history) ? facts.steer.attempt_history : [])
     .filter(x => x && typeof x.id === 'string' && Number.isSafeInteger(x.attempt) && x.attempt > 0)
   const steerHistoryById = new Map(steerHistory.map(x => [x.id, x]))
-  const currentSteerAttempt = Number.isSafeInteger(facts?.attempts) && facts.attempts > 0
-    ? facts.attempts : null
+  const currentSteerSpawnMatch = /\.a(\d+)\.log$/.exec(String(facts?.log_path ?? ''))
+  const currentSteerSpawn = currentSteerSpawnMatch ? Number(currentSteerSpawnMatch[1]) : null
+  const currentSteerAttempt = Number.isSafeInteger(currentSteerSpawn) && currentSteerSpawn >= 0
+    ? currentSteerSpawn + 1
+    : Number.isSafeInteger(facts?.attempts) && facts.attempts > 0 ? facts.attempts : null
   const steerHasAttribution = currentSteerAttempt != null && steerRc.length > 0 &&
     steerRc.every(x => steerHistoryById.has(x.id))
   const currentSteerRc = steerHasAttribution
@@ -6641,6 +6644,7 @@ function NodePanel({ detail }) {
             steerRow('consumed', String(unk(steerN('consumed'))),
               steerHas('consumed') ? 'read by a child turn · intended result not established' : steerZero('consumed') ? 'not consumed · no turn has read it' : 'consumption not recorded'),
             box('wf-steer-note', 'no steer receipts recorded — counts only'))
+  const displayedAttempts = steerHasAttribution ? currentSteerAttempt : (facts?.attempts ?? shown.attempts)
   // TABS (right column): no remembered state across node switches (keyed below).
   const logHead = activeTab === 'Log'
     ? box('wf-micro text-(--ui-text-tertiary)', `attempt ${attemptNo(facts)} · ${logBase(facts?.log_path)}`)
@@ -6796,12 +6800,11 @@ function NodePanel({ detail }) {
         : null,
       shown.parked ? sect('parked', box('wf-micro text-(--ui-text-secondary)', factText(shown.parked))) : null,
       pre('error', ownError != null && ownError !== UNKNOWN ? ownError : null, cancelledClass ? undefined : EDGE_TONE.failed),
-      // 2.0 (bd_2026-11-13-jtf, coverage row 129): the attempt count is a fact
-      // like any other — a zero-spawn death reads `attempts 0` (the real zero
-      // the record carries), never hidden and never a painted placeholder. An
-      // absent count stays hidden (WF-03), so this is not an every-row zero.
-      factKnown(facts?.attempts ?? shown.attempts)
-        ? sect('attempts', box('wf-micro text-(--ui-text-secondary)', String(facts?.attempts ?? shown.attempts)))
+      // A complete steer-history join can outlive a graph-definition reset.
+      // In that case the latest node log's monotonic spawn ordinal is the
+      // current attempt; otherwise keep the record's own attempt fact.
+      factKnown(displayedAttempts)
+        ? sect('attempts', box('wf-micro text-(--ui-text-secondary)', String(displayedAttempts)))
         : null,
       // est-zmpx8 (the #584 residual): the refusal stamp — the machine-readable class
       // of a REFUSAL (wf.py `_window_spent_record` → wfcommon.FACT_KEYS `refusal`) —

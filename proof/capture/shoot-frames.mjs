@@ -1108,7 +1108,7 @@ for (const f of TABLE) {
         const receipts = evidence?.projected_steer?.receipts || []
         const attribution = evidence?.projected_steer?.attempt_history || []
         const attributionById = new Map(attribution.map(row => [row.id, row]))
-        const currentAttempt = evidence?.post_transition_node?.attempts
+        const currentAttempt = evidence?.current_attempt
         const currentReceipts = receipts.filter(row => attributionById.get(row.id)?.attempt === currentAttempt)
         const prior = attempts.find(row => row.attempt === 1)
         const current = attempts.find(row => row.attempt === 2)
@@ -1121,7 +1121,9 @@ for (const f of TABLE) {
             evidence?.projection_matches_capture_read_model !== true ||
             evidence?.projection_matches_source_lines !== true || evidence?.actual_host !== false ||
             attempts.length !== 2 || prior?.attempt !== 1 || current?.attempt !== 2 ||
-            currentAttempt !== 2 || receipts.length !== 6 || attribution.length !== 6 ||
+            currentAttempt !== 2 || currentAttempt !== current?.spawn + 1 ||
+            evidence.post_transition_node?.spawn !== current?.spawn ||
+            receipts.length !== 6 || attribution.length !== 6 ||
             currentReceipts.length !== 3 ||
             !/^\d+:[0-9a-f]{16}$/.test(prior?.graph_revision || '') ||
             !/^\d+:[0-9a-f]{16}$/.test(current?.graph_revision || '') ||

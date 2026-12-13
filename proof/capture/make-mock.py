@@ -381,8 +381,10 @@ def make_steer_proof(door, owner, env):
         raise SystemExit("frame-11 dashboard attempt attribution differs from source events: "
                          f"expected={expected_attempt_history!r} actual={projected_history!r}")
     attempts_count = node.get("attempts")
-    if node.get("status") != "done" or attempts_count != 2:
-        raise SystemExit(f"frame-11 dashboard does not show the settled second attempt: {node.get('status')!r}/{attempts_count!r}")
+    current_attempt = max((item["attempt"] for item in attempts), default=None)
+    if node.get("status") != "done" or node.get("spawn") != 1 or current_attempt != 2:
+        raise SystemExit(f"frame-11 dashboard lacks the second source-proven spawn: "
+                         f"{node.get('status')!r}/spawn={node.get('spawn')!r}/attempt={current_attempt!r}")
 
     child_pulls = []
     for item in attempts:
@@ -424,7 +426,9 @@ def make_steer_proof(door, owner, env):
         "graph_revision_after": revision_three,
         "pre_transition_node": {"status": tune_before.get("status"),
                                 "attempts": tune_before.get("attempts")},
-        "post_transition_node": {"status": node.get("status"), "attempts": attempts_count},
+        "post_transition_node": {"status": node.get("status"), "attempts": attempts_count,
+                                "spawn": node.get("spawn")},
+        "current_attempt": current_attempt,
         "attempt_history": attempts,
         "revision_binding": {
             "prior_attempt_revision": revision_two,
