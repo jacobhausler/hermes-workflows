@@ -647,18 +647,39 @@ async function keyboardGate () {
   const stop = async () => JSON.parse(await evalJson(ACTIVE))
   const toDoor = []
   let a = null
-  let tabsToRow = 0
-  // Establish a keydown target inside the list, then use the authored `a`
-  // shortcut to focus the first held row before tabbing to its sibling action.
+  let tabsToRailRow = 0
+  // First focus the docked rail, whose narrow held row has no visible answer
+  // action. Its local `a` handler must not steal focus onto that dead-end row.
   for (let i = 0; i < 160; i++) {
     await press('Tab')
-    a = await stop(); toDoor.push(brief(a)); tabsToRow++
+    a = await stop(); toDoor.push(brief(a)); tabsToRailRow++
+    if (!a.inDoor && a.rowTitle && !a.answerVisible) break
+  }
+  if (!a || !a.rowTitle || a.answerVisible) {
+    return { ok: false, reason: 'Tab never reached a non-answerable narrow rail row', tabs_to_rail_row: tabsToRailRow, trail_to_answer: toDoor }
+  }
+  const railTitle = a.rowTitle
+  await press('a')
+  const afterRailA = await stop()
+  if (afterRailA.rowTitle !== railTitle || afterRailA.answerVisible) {
+    return { ok: false, reason: 'a hijacked focus in the narrow rail', rail_shortcut_focus: afterRailA, trail_to_answer: toDoor }
+  }
+  toDoor.push({ ...brief(afterRailA), shortcut: 'a-in-nonactionable-rail', ignored: true })
+
+  // Continue real Tab traversal until the main compact list row whose Answer
+  // button is visibly painted; A is scoped to that component's list only.
+  let tabsToActionRow = 0
+  for (let i = 0; i < 160; i++) {
+    await press('Tab')
+    a = await stop(); toDoor.push(brief(a)); tabsToActionRow++
     if (!a.inDoor && a.rowTitle && a.answerVisible) break
   }
-  if (!a || !a.rowTitle || !a.answerVisible) return { ok: false, reason: 'Tab never reached a row with a visible answer surface', tabs_to_row: tabsToRow, trail_to_answer: toDoor }
+  if (!a || !a.rowTitle || !a.answerVisible) {
+    return { ok: false, reason: 'Tab never reached a row with a visible answer surface', tabs_to_action_row: tabsToActionRow, trail_to_answer: toDoor }
+  }
   await press('a')
   const shortcutFocus = await stop()
-  toDoor.push({ ...brief(shortcutFocus), shortcut: 'a' })
+  toDoor.push({ ...brief(shortcutFocus), shortcut: 'a-in-answerable-list' })
   if (!shortcutFocus.rowTitle || !shortcutFocus.answerVisible || !shortcutFocus.focusVisible || !shortcutFocus.rowTitle.includes('Isolated review workflow')) {
     return { ok: false, reason: 'a did not focus the first held answer row', shortcut_a_focus: shortcutFocus, trail_to_answer: toDoor }
   }
@@ -686,7 +707,8 @@ async function keyboardGate () {
   }
   return {
     ok: !!(doorOpen && final && final.firstOpt && !leftDoor),
-    tabs_to_answer: tabsToRow + tabsFromRow, tabs_to_row: tabsToRow,
+    tabs_to_answer: tabsToRailRow + tabsToActionRow + tabsFromRow,
+    tabs_to_rail_row: tabsToRailRow, a_in_rail_ignored: true, tabs_to_action_row: tabsToActionRow,
     shortcut_a_focus: shortcutFocus, tabs_from_row: tabsFromRow,
     trail_to_answer: toDoor, answer_control: atAnswer,
     enter_opened_door: doorOpen, focus_after_enter: afterEnter,
