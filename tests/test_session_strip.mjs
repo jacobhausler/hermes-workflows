@@ -123,7 +123,7 @@ assert.ok(!/role:\s*'link'/.test(src.slice(src.indexOf('function DirectiveBody')
 const stripSrc = src.slice(src.indexOf('export function SessionStrip'), src.indexOf('export function SessionStrip') + 2600)
 assert.ok(/const runtimeSid = useValue\(focusAtom\(host\?\.state\?\.focusedSessionId\)\)/.test(stripSrc),
   'owner.session_id (runtime shape) must pair with host.state.focusedSessionId (feature-detected)')
-assert.ok(/ownedRuns\(data\?\.runs \|\| \[\], runtimeSid \|\| ''\, storedSid \|\| ''\)/.test(stripSrc),
+assert.ok(/ownedRuns\(inPlay, runtimeSid \|\| ''\, storedSid \|\| ''\)/.test(stripSrc),
   'ownedRuns args must be (runtime, stored), never (stored, runtime)')
 
 // -- 6. RED ON BASE (bug #23): the SDK exposes the focused-chat atoms ONLY under

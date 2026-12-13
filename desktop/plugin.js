@@ -2793,7 +2793,10 @@ export function SessionStrip() {
   const railOpen = useValue($railOpen)
   const trayState = useValue($trayOpen)
   const railAll = useValue($railAllExpanded)
-  const owned0 = ownedRuns(data?.runs || [], runtimeSid || '', storedSid || '')
+  // Both composer surfaces show work in play. Fleet owns history and recovery.
+  const inPlay = (data?.runs || []).filter(r =>
+    (r?.status === 'running' || r?.status === 'held' || r?.status === 'pending') && !runIsTerminal(r))
+  const owned0 = ownedRuns(inPlay, runtimeSid || '', storedSid || '')
   // #230 focus-degradation law: the tray accumulates by the run's OWN
   // ownership stamp. On packaged apps / SDK shapes where neither focused-chat
   // atom answers (both read null/blank) an owned live run would render
@@ -2802,11 +2805,10 @@ export function SessionStrip() {
   // preserved: a blank ledger, an all-terminal ledger, or blank-owner
   // (cron) runs still derive nothing and the strip stays hidden.
   const degradedSid = runtimeSid || storedSid ? ''
-    : ((data?.runs || []).find(r => r && !runIsTerminal(r) && r?.owner?.session_id)
-        ?.owner?.session_id || '')
+    : (inPlay.find(r => r.owner?.session_id)?.owner.session_id || '')
   const owned = (owned0.length || !degradedSid)
     ? owned0
-    : ownedRuns(data?.runs || [], degradedSid, '')
+    : ownedRuns(inPlay, degradedSid, '')
   const pairKey = runtimeSid || storedSid || degradedSid
   // H1 (06-toast) LIFETIME: the strip below renders only while a pair OWNS
   // runs. On a cold mount the first commit has no owned rows (skeleton/pending

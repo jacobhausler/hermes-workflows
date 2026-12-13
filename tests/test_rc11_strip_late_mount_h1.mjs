@@ -173,8 +173,8 @@ check('detach: the strip unmounting disconnects its observer and clears the band
   const ro = observers[0]
   assert.equal(ro.disconnected, false)
 
-  // running -> held(with no owned rows left) : the strip detaches
-  setCensus([])
+  // History stays in the list after settlement, but cannot keep the dock open.
+  setCensus(['failed', 'stopped', 'done', 'partial', 'interrupted'].map(status => run(status, { status })))
   const gone = draw(cells)
   assert.equal(gone.tree, null, 'the strip unmounts with its last owned row')
   live.tree.props.ref.current = null          // React detaches the ref before effects

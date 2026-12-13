@@ -214,7 +214,7 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
   })
   const live = mk('live-run', 'running', { started: '2026-09-26T04:00:00Z', nodes_done: 4, nodes_total: 7 })
   const extra = [mk('r3', 'running', { started: '2026-09-26T04:01:00Z' })]
-  const terminal = [mk('t1', 'done', { updated: '2026-09-26T04:10:00Z' })]
+  const terminal = ['done', 'stopped', 'failed', 'partial', 'interrupted'].map(status => mk(status, status, { notices: 15 }))
   sdkMod.queries.list = { runs: [held, live, ...extra, ...terminal] }
 
   const strip = SessionStrip()
@@ -225,8 +225,8 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
   // TERMINAL and caps at 3 itself; passing splitRuns' capped `active` pinned
   // overflow to 0 and silently lost the +N affordance (red-on-old-head below).
   assert.deepEqual(rails[0].props.runs.map(r => r.id).sort(),
-    ['gate-run', 'live-run', 'r3', 't1'].sort(),
-    'PillRail gets the full owned set (railModel caps; terminal filtered by the model)')
+    ['gate-run', 'live-run', 'r3'].sort(),
+    'Only in-play workflows reach the composer, even with notices on old failures')
   const railText = textOf(render(rails[0]))
   assert.ok(railText.includes('4/7'), 'strip rail carries progress')
   assert.ok(!railText.includes('more'), 'at the cap (3 live) there is no overflow affordance')
