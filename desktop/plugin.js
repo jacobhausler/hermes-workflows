@@ -2796,6 +2796,13 @@ export function SessionStrip() {
     ? owned0
     : ownedRuns(data?.runs || [], degradedSid, '')
   const pairKey = runtimeSid || storedSid || degradedSid
+  // H1 (06-toast) LIFETIME: the strip below renders only while a pair OWNS
+  // runs. On a cold mount the first commit has no owned rows (skeleton/pending
+  // census), railRef is null then, and the pair key never moves again when the
+  // rows arrive — so the dock-band effect must key on the rendered lifetime
+  // too, or a late-arriving strip never attaches its observer (frame 06's
+  // covered pill came back in the cold 1440/640 runs).
+  const stripMounted = !!(pairKey && owned.length)
   const expanded = railOpen && railOpen.sid === pairKey ? railOpen.runId : null
   const trayExpanded = !!(trayState && trayState.expanded)
   const railRef = useRef(null)
@@ -2833,9 +2840,14 @@ export function SessionStrip() {
   // toast docks ABOVE the pills instead of over them (frame 06 covered the third
   // running pill for 30px, and every pill at 640-792). The strip's own top edge
   // is the one fact that survives tray expansion, pill wrapping and container
-  // width; a ResizeObserver re-publishes on any of those. Nothing mounted => the
-  // band is 0 and the toast keeps its plain 28px inset.
+  // width; a ResizeObserver re-publishes on any of those. The deps are the
+  // strip's LIFETIME: stripMounted flips false->true when the owned rows land
+  // after a cold render (arm + measure) and true->false when it detaches
+  // (disconnect + clear the band), so the observer never outlives its element
+  // and never misses its arrival. Nothing mounted => the band is 0 and the
+  // toast keeps its plain 28px inset.
   useEffect(() => {
+    if (!stripMounted) return
     const el = railRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const measure = () => {
@@ -2847,7 +2859,7 @@ export function SessionStrip() {
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => { ro.disconnect(); $toastLift.set(0) }
-  }, [pairKey])
+  }, [pairKey, stripMounted])
   if (!pairKey || !owned.length) return null
   const openRun = id => { $selRun.set(id); host.navigate('/workflows') }
   return jsxs('div', {
