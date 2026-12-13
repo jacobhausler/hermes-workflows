@@ -1,9 +1,15 @@
 # R12 O-3 lane evidence
 
-`source-bound.mjs` binds frames 04/21 to the exact R11 manifest and fixture payload bytes. It derives the single active `demo-model/tune` summary from its detail route, then checks every agent definition, node record, and fan item in `demo-hold`; it does not infer model identity from pixels.
+`source-bound.mjs` accepts an explicit checkout root and output path. It checks the live fixture projection for `demo-model/tune`, then checks every agent definition, node record, and fan item in `demo-hold`; it does not infer model identity from pixels or depend on a captured manifest.
 
 `test_api_summary.py` exercises the dashboard list projection with the real `attempt_route` selector and a skey-bounded child-metrics seam. `test-pane-row.mjs` mounts the shipped plugin source against SDK/React stubs and checks visible served, configured-only, and unknown outcomes.
 
-`capture-frames.mjs` is a lane-owned CDP driver for the exact manifest parameters and 1440×1000 dark scenes. It renders the shipped plugin in the existing synthetic fixture, supplies the source-bound summary shape to the fixture backend, records DOM geometry and PNG hashes, and captures only frames 04 and 21. It does not edit or invoke the shared capture driver. The result remains fixture evidence, not Electron or installed-host proof.
+`capture-frames.mjs` is a lane-owned CDP driver for the two declared fixture inputs and 1440×1000 dark scenes. The fixture itself projects its summary; the driver does not mutate the fixture backend. It records DOM geometry and PNG hashes for frames 04 and 21 without changing or invoking the shared capture driver. The result remains synthetic fixture evidence, not Electron or installed-host proof.
 
-The fresh `demo-steer` source payload verifier requires a committed clean engine input set. Run the capture only after committing the lane changes, with Node 26, pinned Chrome, a private TMPDIR under `/home/hermes/.hermes/work`, and `R12_MODEL_OUT` set to an empty directory under the durable identity work area.
+Run only after committing the lane changes. Supply absolute paths explicitly; the output directory must be empty, and the temporary directory must already exist:
+
+`node proof/r12-model/capture-frames.mjs --repo-root ABSOLUTE_CHECKOUT --out-root EMPTY_OUTPUT_DIR --chrome ABSOLUTE_CHROME_BINARY --python ABSOLUTE_PYTHON3 --tmpdir PRIVATE_TEMP_DIR`
+
+The source-only probe has the same explicit checkout and output contract:
+
+`node proof/r12-model/source-bound.mjs --repo-root ABSOLUTE_CHECKOUT --out ABSOLUTE_OUTPUT_FILE`

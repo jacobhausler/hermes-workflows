@@ -2,39 +2,66 @@
 // Independent exact-frame capture and DOM/pixel witness for R12 O-3.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import fs, { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inspectSource } from './source-bound.mjs'
 import { generateFreshDemoSteer, FRAME11_PAYLOAD_ROUTE } from '../capture/fresh-demo-steer.mjs'
 
-const here = path.dirname(fileURLToPath(import.meta.url))
-const root = path.resolve(here, '../..')
-const outRoot = process.env.R12_MODEL_OUT
-const chromePath = process.env.CHROME
-const workTmp = process.env.TMPDIR
-const expectedChrome = '/opt/hermes/tools/chromium-1254/chrome-linux64/chrome'
+function parseArgs (argv) {
+  const accepted = new Set(['--repo-root', '--out-root', '--chrome', '--python', '--tmpdir'])
+  const values = new Map()
+  for (let i = 0; i < argv.length; i += 2) {
+    const flag = argv[i]
+    assert.ok(accepted.has(flag),
+      'usage: capture-frames.mjs --repo-root ABSOLUTE_PATH --out-root ABSOLUTE_PATH --chrome ABSOLUTE_PATH --python ABSOLUTE_PATH --tmpdir ABSOLUTE_PATH')
+    const value = argv[i + 1]
+    assert.ok(value && !value.startsWith('--') && path.isAbsolute(value), `${flag} requires an absolute path`)
+    assert.ok(!values.has(flag), `${flag} may be supplied only once`)
+    values.set(flag, value)
+  }
+  for (const flag of accepted) assert.ok(values.has(flag), `${flag} is required`)
+  return {
+    repoRoot: values.get('--repo-root'), outRoot: values.get('--out-root'),
+    chrome: values.get('--chrome'), python: values.get('--python'), tmpdir: values.get('--tmpdir')
+  }
+}
+
+const args = parseArgs(process.argv.slice(2))
+const root = path.resolve(args.repoRoot)
+const outRoot = path.resolve(args.outRoot)
+const chromePath = path.resolve(args.chrome)
+const pythonPath = path.resolve(args.python)
+const workTmp = path.resolve(args.tmpdir)
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 assert.ok(process.version.startsWith('v26.'), `Node 26 is required; got ${process.version}`)
-assert.equal(path.resolve(chromePath || ''), expectedChrome, 'the pinned Chrome binary must be used')
-assert.ok(workTmp?.startsWith('/home/hermes/.hermes/work/'), 'TMPDIR must be private and under the estate work root')
-assert.ok(outRoot?.startsWith('/home/hermes/.hermes/workflows/20261213-041131-rc11-r12-residuals/work/identity/'),
-  'proof receipts must stay in the durable identity work directory')
+assert.ok(statSync(root).isDirectory(), `repo root is not a directory: ${root}`)
+assert.ok(statSync(chromePath).isFile(), `Chrome binary is not a file: ${chromePath}`)
+assert.ok(statSync(pythonPath).isFile(), `Python executable is not a file: ${pythonPath}`)
+assert.ok(statSync(workTmp).isDirectory(), `TMPDIR must be an existing directory: ${workTmp}`)
+const outputFromRoot = path.relative(root, outRoot)
+assert.ok(outputFromRoot === '..' || outputFromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(outputFromRoot),
+  'out-root must be outside the checkout')
 
 mkdirSync(outRoot, { recursive: true })
-assert.equal(fs.readdirSync(outRoot).length, 0, `proof output must start empty: ${outRoot}`)
+assert.equal(readdirSync(outRoot).length, 0, `proof output must start empty: ${outRoot}`)
 const frameDir = path.join(outRoot, 'frames')
 mkdirSync(frameDir)
 
 const source = await inspectSource({ repoRoot: root })
 const generatedDir = path.join(outRoot, 'frame11-source')
-const fresh = generateFreshDemoSteer({ repoRoot: root, outDir: generatedDir,
-  python: process.env.PYTHON || '/usr/local/bin/python3' })
+process.env.TMPDIR = workTmp
+process.env.PYTHON = pythonPath
+const fresh = generateFreshDemoSteer({ repoRoot: root, outDir: generatedDir, python: pythonPath })
+const freshMeta = {
+  ...fresh.meta,
+  proof_json: 'frame11-source/frame11-demo-steer-proof.json',
+  event_log: 'frame11-source/frame11-demo-steer-events.jsonl',
+  payload_json: 'frame11-source/frame11-demo-steer-payload.json'
+}
 
 const mime = new Map([
   ['.html', 'text/html; charset=utf-8'], ['.mjs', 'text/javascript; charset=utf-8'],
@@ -142,29 +169,6 @@ async function waitReady (state) {
   throw new Error(`fixture ${state} did not reach ready: ${JSON.stringify(last)}`)
 }
 
-const expectedExecution = JSON.stringify(source.h3.expected_execution)
-async function installSourceBoundListSummary () {
-  const expression = `(async () => {
-    const sdk = await import('/proof/capture/stubs/sdk.mjs')
-    const execution = ${expectedExecution}
-    const before = sdk.backend.list.runs.find(row => row && row.id === 'demo-model')
-    if (!before) throw new Error('source-bound fixture census has no demo-model row')
-    const hold = sdk.backend.list.runs.find(row => row && row.id === 'demo-hold')
-    if (!hold || hold.execution) throw new Error('demo-hold must remain an unknown/ambiguous summary')
-    sdk.backend.list = { ...sdk.backend.list, runs: sdk.backend.list.runs.map(row =>
-      row && row.id === 'demo-model' ? { ...row, execution } : row) }
-    window.__r12SummaryProjection = { run_id: 'demo-model', execution }
-    sdk.schedule()
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    return { demo_model: sdk.backend.list.runs.find(row => row?.id === 'demo-model').execution,
-      demo_hold_execution: sdk.backend.list.runs.find(row => row?.id === 'demo-hold').execution || null }
-  })()`
-  const output = await evaluate(expression)
-  assert.deepEqual(output.demo_model, source.h3.expected_execution)
-  assert.equal(output.demo_hold_execution, null)
-  return output
-}
-
 async function navigate (params) {
   const query = new URLSearchParams(params).toString()
   const url = `http://127.0.0.1:${port}/proof/capture/index.html?${query}`
@@ -173,10 +177,9 @@ async function navigate (params) {
 }
 
 async function capture04 () {
-  const ref = source.reference_frames['04-gate-answering.png']
-  const url = await navigate(ref.params)
-  const ready = await waitReady(ref.params.state)
-  const summary = await installSourceBoundListSummary()
+  const params = source.frame_inputs['04-gate-answering.png']
+  const url = await navigate(params)
+  const ready = await waitReady(params.state)
   const scene = await evaluate(`(() => {
     const rows = [...document.querySelectorAll('[data-row-key="demo-model"]')]
     const candidates = rows.map(row => {
@@ -204,15 +207,15 @@ async function capture04 () {
   const image = Buffer.from(screenshot.data, 'base64')
   const imagePath = path.join(frameDir, '04-gate-answering.png')
   writeFileSync(imagePath, image)
-  return { frame: '04-gate-answering.png', url, ready, scene, summary,
-    screenshot: { path: imagePath, sha256: sha256(image), bytes: image.length }, post_requests: postRequests }
+  return { frame: '04-gate-answering.png', url, ready, scene,
+    screenshot: { path: path.relative(outRoot, imagePath), sha256: sha256(image), bytes: image.length },
+    post_requests: postRequests }
 }
 
 async function capture21 () {
-  const ref = source.reference_frames['21-motion-budget.png']
-  const url = await navigate(ref.params)
-  const ready = await waitReady(ref.params.state)
-  const summary = await installSourceBoundListSummary()
+  const params = source.frame_inputs['21-motion-budget.png']
+  const url = await navigate(params)
+  const ready = await waitReady(params.state)
   const scene = await evaluate(`(() => {
     const head = document.querySelector('.wf-rec-head')
     const runSummary = document.querySelector('.wf-rec-summary')
@@ -239,8 +242,8 @@ async function capture21 () {
   const image = Buffer.from(screenshot.data, 'base64')
   const imagePath = path.join(frameDir, '21-motion-budget.png')
   writeFileSync(imagePath, image)
-  return { frame: '21-motion-budget.png', url, ready, scene, summary,
-    screenshot: { path: imagePath, sha256: sha256(image), bytes: image.length } }
+  return { frame: '21-motion-budget.png', url, ready, scene,
+    screenshot: { path: path.relative(outRoot, imagePath), sha256: sha256(image), bytes: image.length } }
 }
 
 let result
@@ -288,18 +291,18 @@ try {
   result = {
     kind: 'r12-o3-exact-frame-browser-proof', status: 'PASS', head: source.head,
     actual_host: false, independent_driver: true, shared_capture_driver_modified: false,
-    runtime: { node: process.version, chrome: browserProduct, chrome_path: path.resolve(chromePath),
+    runtime: { node: process.version, chrome: browserProduct,
       cdp: 'ephemeral', viewport: { width: 1440, height: 1000, deviceScaleFactor: 1 },
       theme: 'dark', reduced_motion: 'no-preference' },
     source_bound: source,
-    fresh_demo_steer: fresh.meta,
+    fresh_demo_steer: freshMeta,
     frames, non_loopback_requests: nonLoopback
   }
   writeFileSync(path.join(outRoot, 'source-bound.json'), JSON.stringify(source, null, 2) + '\n')
   writeFileSync(path.join(outRoot, 'r12-model-proof.json'), JSON.stringify(result, null, 2) + '\n')
   process.stdout.write(JSON.stringify({ status: result.status, head: result.head, browser: browserProduct,
     frames: frames.map(row => ({ frame: row.frame, screenshot: row.screenshot, model_labels: row.scene.model_labels_in_record ?? row.scene.rows })) ,
-    proof: path.join(outRoot, 'r12-model-proof.json') }, null, 2) + '\n')
+    proof: 'r12-model-proof.json' }, null, 2) + '\n')
 } finally {
   try { ws?.close() } catch {}
   try { server.close() } catch {}

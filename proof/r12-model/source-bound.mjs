@@ -3,22 +3,22 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { projectFixtureSummary } from '../capture/mock/fixture-list.mjs'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const defaultRoot = resolve(here, '../..')
-const DEFAULT_REFERENCE_MANIFEST = '/home/hermes/.hermes/workflows/20261213-001927-rc11-r11-highs/work/verify/capture-frames-a6374953/manifest.json'
 const SHA256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const KNOWN = v => typeof v === 'string' && v.trim() !== '' && v.trim().toLowerCase() !== 'unknown'
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+const FRAME_INPUTS = {
+  '04-gate-answering.png': { state: 'gate-answering', run: 'demo-hold', hang: '1' },
+  '21-motion-budget.png': { state: 'fleet', run: 'demo-hold', open: '1', wfdebug: '1' }
+}
 
-import { projectFixtureSummary } from '../capture/mock/fixture-list.mjs'
-export { projectFixtureSummary }
-
-export async function inspectSource ({ repoRoot = process.env.R12_REPO_ROOT || defaultRoot,
-  referenceManifest = process.env.R12_REFERENCE_MANIFEST || DEFAULT_REFERENCE_MANIFEST } = {}) {
+export async function inspectSource ({ repoRoot } = {}) {
+  assert.ok(typeof repoRoot === 'string' && repoRoot.length > 0, 'repoRoot is required')
+  assert.ok(isAbsolute(repoRoot), 'repoRoot must be an explicit absolute path')
   const root = resolve(repoRoot)
   const paths = {
     payloads: 'proof/capture/mock/payloads.mjs',
@@ -26,23 +26,13 @@ export async function inspectSource ({ repoRoot = process.env.R12_REPO_ROOT || d
     fixtureList: 'proof/capture/mock/fixture-list.mjs',
     boot: 'proof/capture/boot.mjs',
     plugin: 'desktop/plugin.js',
-    api: 'dashboard/plugin_api.py',
-    revisions: '../../REVISIONS.md'
+    api: 'dashboard/plugin_api.py'
   }
   const [payloads, extras, fixtureList] = await Promise.all([
-    import(pathToFileURL(join(root, paths.payloads)).href),
-    import(pathToFileURL(join(root, paths.extras)).href),
-    import(pathToFileURL(join(root, paths.fixtureList)).href)
+    import(pathToFileURL(resolve(root, paths.payloads)).href),
+    import(pathToFileURL(resolve(root, paths.extras)).href),
+    import(pathToFileURL(resolve(root, paths.fixtureList)).href)
   ])
-  const manifest = JSON.parse(readFileSync(referenceManifest, 'utf8'))
-  const frame04 = manifest.frames?.find(row => row.frame === '04-gate-answering.png')
-  const frame21 = manifest.frames?.find(row => row.frame === '21-motion-budget.png')
-  assert.ok(frame04 && frame21, 'reference manifest contains the exact assigned frames')
-  assert.deepEqual(frame04.params, { state: 'gate-answering', run: 'demo-hold', hang: '1' })
-  assert.deepEqual(frame21.params, { state: 'fleet', run: 'demo-hold', open: '1', wfdebug: '1' })
-  for (const row of [frame04, frame21]) {
-    assert.equal(SHA256(readFileSync(row.shot)), row.shot_sha256, `${row.frame} reference image hash`)
-  }
 
   const runs = fixtureList.composeFixtureRuns({ fleet: 'frames' })
   const modelRow = runs.find(row => row?.id === 'demo-model')
@@ -50,7 +40,9 @@ export async function inspectSource ({ repoRoot = process.env.R12_REPO_ROOT || d
   assert.ok(modelRow && modelDetail, 'frame 04 source has both the census row and paired detail')
   assert.equal(modelRow.status, 'running')
   assert.equal(modelRow.runner_live, true)
-  assert.deepEqual(modelRow.execution, projectFixtureSummary(modelRow, modelDetail))
+  const expectedExecution = projectFixtureSummary(modelRow, modelDetail)
+  assert.deepEqual(modelRow.execution, expectedExecution,
+    'the real fixture projects the source-bound summary without capture-time injection')
   assert.equal(modelRow.metrics.route, undefined)
   const liveDefs = modelDetail.graph.nodes.filter(def => def.type === 'agent' && !def.fanout
     && modelDetail.nodes?.[def.id]?.status === 'running')
@@ -66,7 +58,6 @@ export async function inspectSource ({ repoRoot = process.env.R12_REPO_ROOT || d
   assert.deepEqual(planRoute, {
     model: 'anthropic/cedar-reviewer-5-2', provider: 'anthropic', phase: 'settled', attempt: 0
   })
-  const expectedExecution = projectFixtureSummary(modelRow, modelDetail)
   assert.deepEqual(expectedExecution, {
     node_id: 'tune', type: 'agent', model: 'local-demo/worker-next',
     metrics: { route: tuneRoute }
@@ -110,24 +101,15 @@ export async function inspectSource ({ repoRoot = process.env.R12_REPO_ROOT || d
   assert.ok(noConfiguredPin && noObservedRoute,
     'demo-hold is genuinely unknown in the source fixture, not merely omitted by the renderer')
 
-  const revisionPath = resolve(root, paths.revisions)
-  const revisionsText = readFileSync(revisionPath, 'utf8')
-  assert.match(revisionsText, /O-3\./)
-  assert.match(revisionsText, /label it as configured/)
-  const sourceHashes = Object.fromEntries(Object.entries(paths).map(([name, rel]) => {
-    const fullPath = resolve(root, rel)
-    return [name, { path: fullPath, sha256: SHA256(readFileSync(fullPath)) }]
-  }))
+  const sourceHashes = Object.fromEntries(Object.entries(paths).map(([name, rel]) => [name, {
+    path: rel, sha256: SHA256(readFileSync(resolve(root, rel)))
+  }]))
   return {
     kind: 'r12-o3-source-bound-probe',
     status: 'PASS',
     head: git(root, 'rev-parse', 'HEAD'),
     actual_host: false,
-    reference_manifest: { path: resolve(referenceManifest), sha256: SHA256(readFileSync(referenceManifest)) },
-    reference_frames: {
-      '04-gate-answering.png': { shot_sha256: frame04.shot_sha256, params: frame04.params },
-      '21-motion-budget.png': { shot_sha256: frame21.shot_sha256, params: frame21.params }
-    },
+    frame_inputs: FRAME_INPUTS,
     h3: {
       run_id: 'demo-model', list_identity_missing: false,
       active_node: tune.id, configured_model: tune.model, served_route: tuneRoute,
@@ -142,7 +124,27 @@ export async function inspectSource ({ repoRoot = process.env.R12_REPO_ROOT || d
   }
 }
 
+function parseArgs (argv) {
+  const values = new Map()
+  for (let i = 0; i < argv.length; i += 2) {
+    const flag = argv[i]
+    assert.ok(['--repo-root', '--out'].includes(flag),
+      'usage: source-bound.mjs --repo-root ABSOLUTE_PATH --out ABSOLUTE_PATH')
+    const value = argv[i + 1]
+    assert.ok(value && !value.startsWith('--'), `${flag} requires an absolute path`)
+    assert.ok(isAbsolute(value), `${flag} requires an absolute path`)
+    assert.ok(!values.has(flag), `${flag} may be supplied only once`)
+    values.set(flag, value)
+  }
+  for (const flag of ['--repo-root', '--out']) assert.ok(values.has(flag), `${flag} is required`)
+  return { repoRoot: values.get('--repo-root'), out: values.get('--out') }
+}
+
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const result = await inspectSource()
-  process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+  const { repoRoot, out } = parseArgs(process.argv.slice(2))
+  const result = await inspectSource({ repoRoot })
+  const output = resolve(out)
+  mkdirSync(dirname(output), { recursive: true })
+  writeFileSync(output, JSON.stringify(result, null, 2) + '\n')
+  process.stdout.write(`source-bound: ${result.status} (${output})\n`)
 }
