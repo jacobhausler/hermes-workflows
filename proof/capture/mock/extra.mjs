@@ -203,7 +203,12 @@ export const LIST_PATCH = {
   },
   'demo-archive': {
     started: T - 86400, updated: T - 82800,
-    description: 'Nightly archive pass — finished',
+    // M3 (RC11 frame 18): same clause-boundary law as the frame-17 trio above.
+    // The in-chat card title IS displayTitle(detail), so an em dash here is
+    // painted inside the title beside the status word — and the deck's `—` is
+    // its absent-value glyph (spec 18:43). Two clauses, semicolon joined; the
+    // derived title is the lead clause and no dash reaches a painted title.
+    description: 'Nightly archive pass; finished',
     metrics: { tokens_in: 1500000, tokens_out: 70000, api_calls: 28, tool_calls: 12,
       cost: 0.62, last_activity: T - 82800 }
   }
