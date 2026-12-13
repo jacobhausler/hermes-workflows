@@ -64,8 +64,8 @@ export const FRAMES = [
     notes: 'mock-only in-process pending answer replay: the real GateModal is opened and approved, Context is expanded, CDP proves no answer HTTP request and the local stub holds exactly one pending call; no execution adapter is connected' },
   { frame: '05-gate-answered-receipt.png', state: 'gate-answered', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'approve answered through the held row\u2019s Answer\u2026 door over the landing: the door keeps its receipt in place (\u2713 Answered badge, receipt box, Next held) (CG-1, item 11)' },
-  { frame: '06-toast.png', state: 'toast', run: 'demo-hold', ...D, theme: 'dark',
-    notes: 'held ARRIVAL over the resting landing (CG-6): the census mounts with no hold, then two gates arrive fresh — the plugin HeldToast shows requester/question/age lines, the +1 more held tail, Answer + Dismiss' },
+  { frame: '06-toast.png', state: 'toast', run: 'demo-hold', ...D, theme: 'dark', scene: 'requester-toast',
+    notes: 'fixture-only held arrival toast carries the explicitly seeded requester label, not the run owner/session fallback' },
   { frame: '07-toast-click-through.png', state: 'toast-clicked', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'the arrival toast Answer clicked (CG-6): the door opens over the same landing on the UNANSWERED gate, the toast is consumed (zero toast px), the queue waits while the door is up' },
   { frame: '08-retry-before-inert.png', state: 'retry-before', run: 'demo-hold', ...D, theme: 'dark',
@@ -416,6 +416,9 @@ const SCENE_PROBE = `(() => {
     fleet_source: fx.fleetSource || null,
     focus_session_id: fx.focus?.sessionId || null,
     settings_reads: fx.settingsReads || [],
+    gate_requesters: fx.gateRequesters || [],
+    toast_texts: [...document.querySelectorAll('[data-wf-toast]')]
+      .map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim()),
     focused_owned_run_ids: owned,
     visible_tray_run_ids: visible,
     tray_present: !!document.querySelector('.wf-tray'),
@@ -968,7 +971,21 @@ for (const f of TABLE) {
         throw new Error('scene probe did not identify fixture-only evidence')
       }
       const sameIds = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-      if (f.scene === 'answer-replay') {
+      if (f.scene === 'requester-toast') {
+        const source = sceneProbe.gate_requesters.find(row => row.runId === f.run)
+        const requester = source?.requester || null
+        const toast = sceneProbe.toast_texts.find(text => requester && text.includes(`◇ Held · ${requester}`))
+        if (requester !== 'isolated review workflow' || !toast || toast.includes('@chat:demo-hold-owner')) {
+          throw new Error('frame 06 toast lacks its declared synthetic seed requester: ' +
+            JSON.stringify({ requester, toast_texts: sceneProbe.toast_texts }))
+        }
+        sceneProbe.status = 'fixture_pass'
+        sceneProbe.requester_binding = {
+          source: 'fixture response runs[].held_gate.requester',
+          requester, toast_text: toast
+        }
+        sceneProbe.actual_host_status = 'unsupported; synthetic requester label only'
+      } else if (f.scene === 'answer-replay') {
         const answer = sceneProbe.answering || {}
         const context = answer.context || ''
         const requests = protocolEvents.slice(networkStart)

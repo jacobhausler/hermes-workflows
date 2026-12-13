@@ -222,6 +222,10 @@ and requires zero `/runs/*/gate` requests, zero HTTP POSTs, and zero non-loopbac
 requests. Local asset and engine-proof GETs are expected and are not described as answer
 requests. The manifest states the fixture limitation and does not claim an installed app.
 
+Frame 06 sets the reference-specified synthetic seed requester on `held_gate.requester`;
+the browser probe binds that source field to the visible toast heading and rejects the
+owner/session fallback. The label is illustrative scenario copy, not a person identity.
+
 Frame 14 omits the empty modeled composer mount because the authored empty scene has only
 app bar, rail, and canvas. This is a fixture correction, not a host-composer claim.
 

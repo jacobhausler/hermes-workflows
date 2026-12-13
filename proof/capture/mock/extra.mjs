@@ -153,6 +153,10 @@ export const LIST_PATCH = {
   'demo-hold': {
     started: T - 7200, updated: T + 600,
     description: 'Isolated review workflow — held at the sign-off gate',
+    // The screen spec's seed requester is the scenario label, not the owner
+    // session or a demo persona. This remains illustrative fixture data.
+    held_gate: { requester: 'isolated review workflow' },
+    gate: { requester: 'isolated review workflow' },
     metrics: { tokens_in: 18000000, tokens_out: 1200000, api_calls: 154, tool_calls: 71,
       cost: 0, last_activity: T - 90 }
   },

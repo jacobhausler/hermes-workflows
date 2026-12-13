@@ -96,6 +96,8 @@ const fixtureEvidence = {
   census: { source: 'fixture response runs', total: responseRuns.length,
     status_counts: fixtureStatusCounts(responseRuns) },
   runOwners: responseRuns.map(r => ({ id: r.id, ownerSessionId: r.owner?.session_id || null })),
+  gateRequesters: responseRuns.filter(r => r?.held_gate)
+    .map(r => ({ runId: r.id, requester: r.held_gate.requester || null })),
   answering: state === 'gate-answering'
     ? { mode: 'mock-only in-process pending replay', mock_post_calls: 0, pending: false }
     : null,

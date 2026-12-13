@@ -25,6 +25,12 @@ try {
     assert.match(ANSWER_REPLAY_CONTEXT, /no answer network request is sent/)
   })
 
+  test('RC11 R11 H5 uses the declared synthetic seed requester, not owner fallback', () => {
+    const hold = frameRows.find(row => row.id === 'demo-hold')
+    assert.equal(hold?.held_gate?.requester, 'isolated review workflow')
+    assert.equal(hold?.gate?.requester, 'isolated review workflow')
+  })
+
   test('RC11 R11 H13 640 group labels derive from its source rows without changing other frames', () => {
     const base = fixtureStatusCounts(frameRows)
     const band = fixtureStatusCounts(bandRows)
