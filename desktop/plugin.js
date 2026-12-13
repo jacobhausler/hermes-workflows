@@ -4432,7 +4432,20 @@ function nodeState(def, states, gate) {
 export function modelOf(def, m, opts = {}) {
   if (!def || (def.type != null && def.type !== 'agent')) return null
   const s = v => (typeof v === 'string' && v.trim() && v.trim() !== 'unknown' ? v.trim() : null)
-  const short = id => id.split('/').filter(Boolean).pop() || id
+  // Keep a compact family name in the card; the exact identifier remains in
+  // `full`, the title, and detail. Prefer whole hyphen-delimited words so a
+  // date/suffix cannot crowd the useful family out of a narrow model leaf.
+  const short = id => {
+    const name = id.split('/').filter(Boolean).pop() || id
+    if (name.length <= 28) return name
+    let prefix = ''
+    for (const part of name.split('-')) {
+      const next = prefix ? `${prefix}-${part}` : part
+      if (next.length > 26) break
+      prefix = next
+    }
+    return `${prefix || name.slice(0, 25)}…`
+  }
   const cfg = s(def.model) || s(def.tier)
   const r = m && typeof m === 'object' && m.route && typeof m.route === 'object' ? m.route : null
   if ((opts.item || !def.fanout) && r && s(r.model)) {
@@ -4449,29 +4462,32 @@ export function modelOf(def, m, opts = {}) {
 }
 
 /** The model word for a modelOf view. Compact modes ('card', 'pill', 'cell')
- *  print the short name — a configured pin always carries its label, which
- *  never shrinks — and give way FIRST when the row is tight (minWidth 0, high
- *  shrink, ellipsis), so the name and status beside it are never the ones
- *  hidden. 'detail' prints the full id, provider and attempt, wrapping. The
- *  full identity always rides the title. */
+ *  show a short model family with a visible serving/served/configured marker;
+ *  the full identity always rides the title and the detail line. It gives way
+ *  FIRST when the row is tight, so the node name and status are never hidden. */
 export function modelChip(view, mode = 'card') {
   if (!view) return null
   const cfg = view.kind === 'configured'
   const attempt = view.attempt != null && view.attempt > 0 ? `attempt ${view.attempt + 1}` : null
-  const title = cfg
-    ? `configured ${view.full}${view.provider ? ` · ${view.provider}` : ''} — not observed running`
+  const identity = cfg
+    ? [`configured ${view.full}`, view.provider, 'not observed'].filter(Boolean).join(' · ')
     : [`${view.live ? 'serving' : 'served'} ${view.full}`, view.provider, attempt,
         view.configured ? `configured ${view.configured}` : null].filter(Boolean).join(' · ')
+  const title = cfg
+    ? `${identity} running`
+    : identity
   if (mode === 'detail') {
     return jsx('span', {
-      className: 'wf-model', 'data-model': view.kind, title,
+      className: 'wf-model', 'data-model': view.kind, title, 'aria-label': title,
       style: { minWidth: 0, overflowWrap: 'anywhere', color: cfg ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)' },
-      children: (cfg ? [`configured ${view.full}`, view.provider, 'not observed']
-        : [view.full, view.provider, attempt, view.configured ? `configured ${view.configured}` : null]).filter(Boolean).join(' · ')
+      children: identity
     })
   }
+  const marker = cfg
+    ? (mode === 'pill' || mode === 'cell' ? 'cfg' : 'configured')
+    : (view.live ? 'serving' : 'served')
   return jsxs('span', {
-    className: 'wf-model', 'data-model': view.kind, title,
+    className: 'wf-model', 'data-model': view.kind, title, 'aria-label': title,
     style: {
       display: 'inline-flex', alignItems: 'baseline', gap: 4, minWidth: 0, flex: '0 100 auto', overflow: 'hidden',
       maxWidth: mode === 'pill' ? 120 : '100%', whiteSpace: 'nowrap', textTransform: 'none',
@@ -4480,7 +4496,7 @@ export function modelChip(view, mode = 'card') {
       ...(mode === 'card' ? { marginLeft: 'auto' } : null)
     },
     children: [
-      cfg ? jsx('span', { style: { flexShrink: 0, fontStyle: 'italic' }, children: mode === 'pill' ? 'cfg' : 'configured' }) : null,
+      jsx('span', { style: { flexShrink: 0 }, children: marker }),
       jsx('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }, children: view.short })
     ]
   })

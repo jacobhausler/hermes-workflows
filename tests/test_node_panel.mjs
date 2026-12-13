@@ -659,7 +659,7 @@ const labelsIn = tree => texts(tree)
   // settled stamp reads as served (title), same line.
   const done = render({ detail: detailFor(graphNode(), { status: 'done', type: 'agent', metrics: route('m', { phase: 'settled', attempt: 0 }) }), sel: { runId: 'r1', nodeId: 'a' } })
   const dChip = walk(modelLine(done)).find(n => n.props?.className === 'wf-model')
-  assert.equal(dChip.props.children, 'm · anthropic', 'served == configured: no redundant configured aside, no attempt-1 word')
+  assert.equal(dChip.props.children, 'served m · anthropic', 'served == configured: visible served marker, no redundant configured aside, no attempt-1 word')
   assert.match(dChip.props.title, /^served m · anthropic$/)
   // a non-agent node prints no model line at all.
   const shell = render({ detail: detailFor({ id: 'a', type: 'shell', cmd: 'true', model: 'm' }, { status: 'done', type: 'shell' }), sel: { runId: 'r1', nodeId: 'a' } })
