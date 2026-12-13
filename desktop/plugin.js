@@ -487,7 +487,14 @@ export const WF_STATE_TOKENS = Object.freeze({
   '--wf-fold-min-clean': '6',
   '--wf-held-glyph': '"◇"',
   '--wf-fold-disclosure-glyph': '. / .',
-  '--wf-gate-nag-luminance': '30%',
+  // est-qi1sq [04]: the breathe trough rides a FLOOR, not the old 30% dip.
+  // Measured on the aaadab1c sheet, the 30% mix drove the 1px held door border
+  // to 2.00:1 on #0d1014 (OKLab L 0.393) and 1.59:1 on #f6f8fa — under the
+  // 1.4.11 non-text floor of 3:1, i.e. an illegible amber at the low phase.
+  // 75% held is the legible-amber floor: worst case 3.50:1 (light, on the
+  // recessed door fill), 6.52:1 dark, hue held at ~78 deg OKLCH both contexts,
+  // and it is the SAME weight the static door border already uses.
+  '--wf-gate-nag-luminance': '75%',
   // RC11 (Nov-23 generation) surfaces/typography/geometry, re-grounded in
   // round 2 (RC-03): the measured generation IS the value — host-utility
   // chains on the surfaces let any host ramp render a THIRD token set
@@ -4414,8 +4421,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // frame collapsed though the pane had room).
 // 2.1 (Wave 1c): the admitted effect vocabulary. Every live animation names a
 // REGISTERED duration/easing token — running glyphs on the fresh/quiet pulses,
-// the held attention pull (constant visible base via --wf-gate-nag-luminance,
-// never a blink to transparent), the admitted route draw-in at --dur-insert, and
+// the held attention pull (constant visible base, trough FLOORED at the
+// legible-amber weight in --wf-gate-nag-luminance — est-qi1sq; never a blink
+// to transparent), the admitted route draw-in at --dur-insert, and
 // the one-shot 320ms/240ms entry settles. r4:motion (O-2 a): the held pull and
 // the failed settle ride the REGISTERED status tokens — the static held border
 // is var(--wf-status-held), so a pull keyed to the host's --ui-warning started
