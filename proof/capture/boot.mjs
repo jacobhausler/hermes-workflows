@@ -8,8 +8,9 @@ import * as sdk from './stubs/sdk.mjs'
 import { mount, schedule } from './stubs/react.mjs'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import plugin from '../../desktop/plugin.js'
-import { LIST as GEN_LIST, EMPTY_LIST, DETAILS as GEN_DETAILS, FOCUS } from './mock/payloads.mjs'
-import { LIST_EXTRA, DETAILS_EXTRA, LIST_PATCH, NODE_PATCH } from './mock/extra.mjs'
+import { EMPTY_LIST, DETAILS as GEN_DETAILS, FOCUS } from './mock/payloads.mjs'
+import { ANSWER_REPLAY_CONTEXT, DETAILS_EXTRA, NODE_PATCH } from './mock/extra.mjs'
+import { composeFixtureRuns, fixtureStatusCounts, patchFixtureRow } from './mock/fixture-list.mjs'
 import { BATTLE_LIST, BATTLE_DETAILS } from './mock/battle.mjs'
 
 const q = new URLSearchParams(location.search)
@@ -40,13 +41,12 @@ const FRAME11_PROOF = frame11Payload?.proof || null
 // synthetic BATTLE census (mock/battle.mjs — 14 running rows that saturate
 // the 12-slot motion budget, long and unicode names, one row per other
 // group). Opt-in per URL, so the 27 frame states keep their census.
-const BATTLE = new URLSearchParams(location.search).get('fleet') === 'battle'
-const patchRow = r => (r && LIST_PATCH[r.id] ? { ...r, ...LIST_PATCH[r.id] } : r)
-const staticRuns = GEN_LIST.runs.filter(r => r?.id !== 'demo-steer').map(patchRow)
+const fleetSource = q.get('fleet') || 'frames'
+const BATTLE = fleetSource === 'battle'
 const staticDetails = Object.fromEntries(Object.entries(GEN_DETAILS)
-  .filter(([id]) => id !== 'demo-steer').map(([k, v]) => [k, patchRow(v)]))
+  .filter(([id]) => id !== 'demo-steer').map(([k, v]) => [k, patchFixtureRow(v)]))
 const LIST = BATTLE ? BATTLE_LIST : {
-  runs: [...staticRuns, ...(frame11Payload ? [frame11Payload.run] : []), ...LIST_EXTRA.runs]
+  runs: composeFixtureRuns({ frame11Run: frame11Payload?.run || null, fleet: fleetSource })
 }
 const DETAILS = {
   ...staticDetails,
@@ -64,6 +64,7 @@ for (const [runId, nodes] of Object.entries(NODE_PATCH)) {
 const state = q.get('state') || 'fleet'
 const runId = q.get('run') || 'demo-hold'
 const nodeSel = q.get('node') || ''
+const responseRuns = state === 'empty' ? EMPTY_LIST.runs : LIST.runs
 // theme=light flips the fixture shell's host vars to the RC11 light
 // counterparts (the deck's second registered context); hang=1 makes the gate
 // door answer never, so the pending ('answering') tier is photographable.
@@ -77,6 +78,11 @@ const hang = q.get('hang') === '1'
 // the composer card stays visible and the dock stays in-flow (SL-01/CG-14
 // untouched). Tray-on remains the subject of frames 17/20/24/25.
 const traySetting = q.get('tray') !== 'off'
+if (state === 'gate-answering') {
+  const held = LIST.runs.find(r => r?.id === runId)
+  if (!held?.held_gate) throw new Error('fixture: answering replay has no recorded held gate')
+  held.held_gate = { ...held.held_gate, context: ANSWER_REPLAY_CONTEXT }
+}
 // Evidence metadata is intentionally fixture-scoped. The browser lap uses the
 // shipped plugin.js, but its REST, focused-session, transcript and composer
 // hosts are modeled here; this must never be relabeled as an installed-app shot.
@@ -84,9 +90,15 @@ const fixtureEvidence = {
   kind: 'RC11 synthetic capture fixture',
   actualHost: false,
   state,
+  fleetSource,
   focus: { sessionId: FOCUS.sessionId, storedId: FOCUS.storedId },
   settingsReads: [],
-  runOwners: LIST.runs.map(r => ({ id: r.id, ownerSessionId: r.owner?.session_id || null })),
+  census: { source: 'fixture response runs', total: responseRuns.length,
+    status_counts: fixtureStatusCounts(responseRuns) },
+  runOwners: responseRuns.map(r => ({ id: r.id, ownerSessionId: r.owner?.session_id || null })),
+  answering: state === 'gate-answering'
+    ? { mode: 'mock-only in-process pending replay', mock_post_calls: 0, pending: false }
+    : null,
   demoSteerStatus: frame11Payload?.run?.status || null,
   demoSteerProof: FRAME11_PROOF ? {
     status: FRAME11_PROOF.status,
@@ -132,6 +144,10 @@ async function rest (path, opts = {}) {
   }
   if ((opts.method || '').toUpperCase() === 'POST' && /^\/runs\/[\w.-]+\/gate$/.test(path)) {
     sdk.backend.posts.push({ path, body: opts.body })
+    if (fixtureEvidence.answering) {
+      fixtureEvidence.answering.mock_post_calls++
+      fixtureEvidence.answering.pending = hang
+    }
     if (hang) return new Promise(() => {}) // the pending tier: the door has not answered
     // The real door stamps `at` on the release response (receipt contract):
     // answer-in-place must show the durable timestamp, not a client guess.
@@ -255,6 +271,9 @@ function repairClasses (root) {
 // documented MODELED chrome bar; the strip renders the REAL plugin surface,
 // so the real triplet of tray data still paints.
 function composerDock () {
+  // Frame 14's authored empty composition has three regions and no composer.
+  // Do not leave an empty modeled mount in this fixture-only scene.
+  if (state === 'empty') return null
   return jsx('div', {
     className: 'fx-composer-dock', 'data-slot': 'composer-dock',
     children: [
@@ -426,6 +445,12 @@ function clickAnswer () {
   if (!b) throw new Error('fixture: approve option not on screen')
   b.click()
 }
+function expandGateContext () {
+  const door = app.querySelector('[data-wf-modal="gate"]')
+  const toggle = door && door.querySelector('.wf-gate-ctx-toggle')
+  if (!toggle) throw new Error('fixture: replay context control is absent')
+  if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click()
+}
 // CG-9 / CG-2: the TRAY header disclosure is the tray. The old step hit the
 // Pill disclosure ('Expand the node strip'), which never opened the tray, so
 // frame 17 proved nothing and the fleet frames kept the strip in whatever
@@ -498,7 +523,7 @@ switch (state) {
   case 'fleet-expanded': STEPS.push(expandFan); break
   case 'gate-answered': STEPS.push(openAskDoor, clickAnswer); break
   case 'gate-held': STEPS.push(openAskDoor); break
-  case 'gate-answering': STEPS.push(openAskDoor, clickAnswer); break
+  case 'gate-answering': STEPS.push(openAskDoor, clickAnswer, expandGateContext); break
   // CG-6: 06 is the arrival over the resting landing; 07 clicks the toast's
   // 'Answer', which opens the door over the same list (toast consumed).
   case 'toast': STEPS.push(arrive); break

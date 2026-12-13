@@ -60,8 +60,8 @@ export const FRAMES = [
   { frame: '03-gate-held.png', state: 'gate-held', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'the held row Answer\u2026 control opens the gate modal OVER THE LANDING (no record '
       + 'navigation): question + enabled options, unanswered (CG-1)' },
-  { frame: '04-gate-answering.png', state: 'gate-answering', run: 'demo-hold', ...D, theme: 'dark', hang: true,
-    notes: 'approve clicked with the gate door hanging: pending tier, one disabled control names the answer in flight while the POST hangs' },
+  { frame: '04-gate-answering.png', state: 'gate-answering', run: 'demo-hold', ...D, theme: 'dark', hang: true, scene: 'answer-replay',
+    notes: 'mock-only in-process pending answer replay: the real GateModal is opened and approved, Context is expanded, CDP proves no answer HTTP request and the local stub holds exactly one pending call; no execution adapter is connected' },
   { frame: '05-gate-answered-receipt.png', state: 'gate-answered', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'approve answered through the held row\u2019s Answer\u2026 door over the landing: the door keeps its receipt in place (\u2713 Answered badge, receipt box, Next held) (CG-1, item 11)' },
   { frame: '06-toast.png', state: 'toast', run: 'demo-hold', ...D, theme: 'dark',
@@ -84,8 +84,8 @@ export const FRAMES = [
     notes: 'partial run closed at the budget cap, INERT · budget badge' },
   { frame: '13-stale-runner.png', state: 'fleet', run: 'demo-stale', open: true, ...D, theme: 'dark',
     notes: 'interrupted run whose runner died mid-run (demo-stale selected; row lands in the Interrupted group)' },
-  { frame: '14-empty.png', state: 'empty', ...D, theme: 'dark',
-    notes: 'empty census: ONE centred landing cluster (No runs yet. + roots + 44px Refresh) under the landing header; the docked rail beside it keeps one 44px No runs yet line' },
+  { frame: '14-empty.png', state: 'empty', ...D, theme: 'dark', scene: 'empty-census',
+    notes: 'empty census fixture with the authored three-region composition: no modeled composer/dock mount' },
   { frame: '15-skeleton.png', state: 'skeleton', ...D, theme: 'dark',
     notes: 'cold mount: census pending — landing header Loading workflows… + census-unavailable line + ONE set of five empty plates; the docked rail keeps only its counting… line' },
   { frame: '16-sparse-canvas-fixed-12-at-2560.png', state: 'fleet', run: 'demo-sparse12', open: true, w: 2560, h: 1200, theme: 'dark',
@@ -103,8 +103,8 @@ export const FRAMES = [
     notes: 'O-1 product route: the held record under no-preference. motion_probe names the admitted wf-attention animation. The main shot does not scroll the header away (R4-4); instrument_text and the separately hashed instrument shot come from the same record. The timed glyph pair is r5-pulse-pair in --set battle.' },
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-model', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark', motion: 'reduce',
     notes: 'O-1 product route: the RUNNING model-routing specimen (demo-model) under prefers-reduced-motion: reduce emulation — matchMedia true, admitted classes resolve to none (motion_probe), header chrome intact (not scrolled); the debug instrument footer reads 0 active · 0 reserved · reduced true (system) in instrument_text and on the companion shot 22-reduced-motion.instrument.png: the calm render with identical words' },
-  { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark', scrollbars: true,
-    notes: 'no-wrap band at 640: rail tier — 13px two-line rows, no ledger, no provenance, count line instead of chips' },
+  { frame: '23-fleet-640.png', state: 'fleet', fleet: 'band640', scene: 'fleet-640-census', w: 640, h: 1024, theme: 'dark', scrollbars: true,
+    notes: '640 landing on its named source-row cohort; the panel group labels are checked against counts derived from those same rows' },
   { frame: '24-fleet-720.png', state: 'fleet', w: 720, h: 1024, theme: 'dark', scrollbars: true,
     notes: 'responsive band at 720: compact tier — ledger as one 11px tabular value line, trailing ›, chips on one scroll line' },
   { frame: '25-fleet-792.png', state: 'fleet', w: 792, h: 1024, theme: 'dark', scrollbars: true,
@@ -216,8 +216,14 @@ const ws = new WebSocket(page.webSocketDebuggerUrl)
 await new Promise(r => { ws.onopen = r })
 let id = 0
 const pend = new Map()
+const protocolEvents = []
 const send = (m, p = {}) => new Promise((res, rej) => { const i = ++id; pend.set(i, res); ws.send(JSON.stringify({ id: i, method: m, params: p })) })
-ws.onmessage = e => { const o = JSON.parse(e.data); if (o.id && pend.has(o.id)) { pend.get(o.id)(o.result); pend.delete(o.id) } }
+ws.onmessage = e => {
+  const o = JSON.parse(e.data)
+  if (o.method) protocolEvents.push(o)
+  if (o.id && pend.has(o.id)) { pend.get(o.id)(o.result); pend.delete(o.id) }
+}
+await send('Network.enable')
 const evalJson = async expr => {
   const out = await send('Runtime.evaluate', { expression: expr, returnByValue: true })
   if (out.exceptionDetails) throw new Error('probe threw: ' + JSON.stringify(out.exceptionDetails.exception?.description || out.exceptionDetails.text))
@@ -290,12 +296,15 @@ const PROBE = `(() => {
       ask: sizeOf('.wf-fleet-ask button')
     }
     return {
-      tier: r0.getAttribute('data-wf-width'), width: Math.round(r0.getBoundingClientRect().width),
+      tier: r0.getAttribute('data-wf-width'), x: Math.round(r0.getBoundingClientRect().x),
+      width: Math.round(r0.getBoundingClientRect().width),
       rowCount: rows.length,
       rowHeights: rows.map(e => Math.round(e.getBoundingClientRect().height)),
       firstRowY: rows.length ? Math.round(rows[0].getBoundingClientRect().y - r0.getBoundingClientRect().y) : null,
       firstBandY: (() => { const b = [...r0.querySelectorAll('.wf-fleet-band')].filter(painted)[0]
         return b ? Math.round(b.getBoundingClientRect().y - r0.getBoundingClientRect().y) : null })(),
+      groupBands: [...r0.querySelectorAll('.wf-fleet-band')].filter(painted)
+        .map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim()),
       ledgerLabelLineBoxes: labels.length ? [...new Set(labels.map(lineBoxes))] : [],
       paintedTypeSizes: sizes,
       scrollFade: (() => { const l = r0.querySelector('.wf-fleet-list'); if (!l) return null
@@ -396,6 +405,7 @@ const FAN_PROBE = `(() => {
 const SCENE_PROBE = `(() => {
   const fx = window.__fxEvidence || {}
   const input = document.querySelector('.fx-composer-input')
+  const gate = document.querySelector('[data-wf-modal="gate"]')
   const head = document.querySelector('[title="Toggle the running-workflow tray"]')
   const owned = (fx.runOwners || []).filter(r => r.ownerSessionId === fx.focus?.sessionId).map(r => r.id).sort()
   const visible = [...document.querySelectorAll('[data-tray-row]')]
@@ -423,6 +433,13 @@ const SCENE_PROBE = `(() => {
       ownership: fx.composer?.ownership || null,
       input_engine: fx.composer?.inputEngine ?? null
     },
+    census: fx.census || null,
+    answering: fx.answering ? {
+      ...fx.answering,
+      context: gate?.querySelector('.wf-gate-ctx')?.innerText?.trim() || null,
+      modal_text: gate?.innerText?.replace(/\\s+/g, ' ').trim() || null,
+      option_disabled: [...(gate?.querySelectorAll('[data-gate-opt]') || [])].map(b => b.disabled)
+    } : null,
     steer: fx.steerEvidence || null,
     demo_steer_status: fx.demoSteerStatus || null,
     demo_steer_proof: fx.demoSteerProof || null
@@ -825,6 +842,7 @@ for (const f of TABLE) {
   // unflagged frames keep today's hidden pixels, `scrollbars` frames show the
   // plugin's styled thumb.
   await send('Emulation.setScrollbarsHidden', { hidden: !f.scrollbars })
+  const networkStart = protocolEvents.length
   await send('Page.navigate', { url })
   let ready = null, probe = null, err = null, png = null, instrumentScrolled = null, shotSha = null
   // r5:tray (SL-01): the dock witness and the same-page resize leg.
@@ -944,7 +962,68 @@ for (const f of TABLE) {
         throw new Error('scene probe did not identify fixture-only evidence')
       }
       const sameIds = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-      if (f.scene === 'steer-history') {
+      if (f.scene === 'answer-replay') {
+        const answer = sceneProbe.answering || {}
+        const context = answer.context || ''
+        const requests = protocolEvents.slice(networkStart)
+          .filter(event => event.method === 'Network.requestWillBeSent')
+          .map(event => {
+            const u = new URL(event.params.request.url)
+            return { method: event.params.request.method, origin: u.origin, protocol: u.protocol,
+              hostname: u.hostname, pathname: u.pathname }
+          })
+        const answerRouteRequests = requests.filter(request => request.pathname.startsWith('/runs/') && request.pathname.endsWith('/gate'))
+        const httpPosts = requests.filter(request => request.method === 'POST')
+        const nonLoopback = requests.filter(request => ['http:', 'https:'].includes(request.protocol) &&
+          !['127.0.0.1', 'localhost'].includes(request.hostname))
+        const pendingVisible = (answer.modal_text || '').includes('Saving') &&
+          (answer.modal_text || '').includes('duplicate clicks ignored')
+        if (sceneProbe.fixture_kind !== 'RC11 synthetic capture fixture' || sceneProbe.actual_host ||
+            answer.mode !== 'mock-only in-process pending replay' || answer.mock_post_calls !== 1 || !answer.pending ||
+            !context.includes('No execution adapter is connected') ||
+            !context.includes('mock-only replay of the pending answer state') ||
+            !context.includes('no answer network request is sent') || !pendingVisible ||
+            answer.option_disabled.length !== 3 || !answer.option_disabled.every(Boolean) ||
+            answerRouteRequests.length !== 0 || httpPosts.length !== 0 || nonLoopback.length !== 0) {
+          throw new Error('frame 04 lacks truthful in-process replay proof or made an answer network request: ' +
+            JSON.stringify({ answer, answerRouteRequests, httpPosts, nonLoopback }))
+        }
+        sceneProbe.answering.network = {
+          requests,
+          answer_route_requests: answerRouteRequests.length,
+          http_post_requests: httpPosts.length,
+          non_loopback_requests: nonLoopback.length
+        }
+        sceneProbe.answering.no_answer_network_request = true
+        sceneProbe.status = 'fixture_pass'
+        sceneProbe.actual_host_status = 'unsupported; mock-only fixture with no execution adapter'
+      } else if (f.scene === 'empty-census') {
+        if (sceneProbe.composer.dock || sceneProbe.composer.surface) {
+          throw new Error('frame 14 still mounts a modeled composer in the empty three-region scene')
+        }
+        sceneProbe.status = 'fixture_pass'
+        sceneProbe.actual_host_status = 'unsupported; fixture shell only'
+      } else if (f.scene === 'fleet-640-census') {
+        const counts = sceneProbe.census?.status_counts || {}
+        const landing = (probe.fleet || []).filter(surface => surface.x >= 260)
+          .sort((a, b) => a.x - b.x)[0]
+        const bands = landing?.groupBands || []
+        const runningLabel = `Running · ${counts.running ?? 0}`
+        const finishedLabel = `Finished · ${counts.done ?? 0}`
+        if (sceneProbe.fleetSource !== 'band640' || sceneProbe.census?.source !== 'fixture response runs' ||
+            sceneProbe.census.total !== 12 || counts.running !== 2 || counts.done !== 4 ||
+            !bands.includes(runningLabel) || !bands.includes(finishedLabel)) {
+          throw new Error('frame 23 visible fleet counts differ from the 640 source rows: ' +
+            JSON.stringify({ census: sceneProbe.census, landing, runningLabel, finishedLabel }))
+        }
+        sceneProbe.status = 'fixture_pass'
+        sceneProbe.fleet_count_binding = {
+          source: 'fixture response runs', total: sceneProbe.census.total,
+          running: counts.running, finished: counts.done,
+          visible_group_bands: bands.filter(x => x === runningLabel || x === finishedLabel)
+        }
+        sceneProbe.actual_host_status = 'unsupported; synthetic capture fixture only'
+      } else if (f.scene === 'steer-history') {
         const evidence = sceneProbe.steer
         const lines = evidence?.transition_lines || {}
         const source = new Map((evidence?.source_events || []).map(row => [row.line, row]))

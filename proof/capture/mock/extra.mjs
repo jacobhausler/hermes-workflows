@@ -14,6 +14,11 @@ import { FOCUS } from './payloads.mjs'
 
 const T = Math.floor(Date.now() / 1000)
 
+// The answering frame is a mock-only, in-process pending replay. The copy is
+// scoped to the answer attempt; browser proof separately asserts that no answer
+// HTTP request left the page.
+export const ANSWER_REPLAY_CONTEXT = 'No execution adapter is connected. This is a mock-only replay of the pending answer state, not a second answer. The in-process fixture holds the click; no answer network request is sent.'
+
 // O-3: the pin is intentionally not the model that served the retry.
 const configuredModel = 'local-demo/worker-next'
 const longModel = 'openrouter/anthropic/meridian-reasoner-5-5-20261201-preview-extended-context'
@@ -45,7 +50,9 @@ const fan24Items = []
 // cancelled arm is status failed + error_class cancelled — the engine's stop
 // shape, which fanItems reads as its own neutral word), no aggregate yet.
 // Row-major mix of the target: 10 done, 2 failed, 6 running, 1 cancelled,
-// 5 pending. Detail-only (no census row): no fleet frame changes.
+// 5 pending. The default fleet keeps this as detail-only. The dedicated 640
+// census source below reuses its matching live read model as the second running
+// row; no status/count label is painted independently of run data.
 const FAN_LIVE_MIX = [...Array(10).fill('done'), 'failed', 'failed', ...Array(6).fill('running'),
   'cancelled', ...Array(5).fill('pending')]
 const fanLiveEvents = [{ ts: '2026-12-05T19:20:00+00:00', event: 'run.started' }]
@@ -404,3 +411,21 @@ export const NODE_PATCH = {
     }
   }
 }
+
+// The narrow 640 frame uses a separate fixture census so its input rows express
+// the authored two-running/four-finished state while the other frame inputs
+// remain unchanged. The additional running list row is projected from the same
+// existing live detail record; the completed fan specimen stays detail-only.
+const toListRun = run => ({
+  id: run.id, name: run.name, status: run.status, terminal: run.terminal,
+  runner_live: run.runner_live, started: run.started, owner: run.owner,
+  nodes_done: run.nodes_done, nodes_skipped: run.nodes_skipped,
+  nodes_total: run.nodes_total, updated: run.updated, description: run.description,
+  owner_profile: run.owner_profile, metrics: run.metrics
+})
+export const LIST_640_EXTRA = Object.freeze({
+  runs: Object.freeze([
+    ...LIST_EXTRA.runs.filter(run => run.id !== 'demo-fan24'),
+    toListRun(DETAILS_EXTRA['demo-fan24-live'])
+  ])
+})

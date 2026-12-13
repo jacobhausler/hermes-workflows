@@ -213,6 +213,26 @@ inside fixture transcript chrome, with a clearly modeled composer root/input
 slot and source-backed follow-up copy, but no editable input engine. It does
 not establish installed-app integration.
 
+## R11 lane-owned high-finding proof changes
+
+Frame 04 expands the shipped GateModal's existing Context fold with fixture copy that is
+explicitly mock-only. The fake REST handler counts the one in-process gate call and leaves
+it pending; it is not an HTTP transport. The browser driver records `Network.requestWillBeSent`
+and requires zero `/runs/*/gate` requests, zero HTTP POSTs, and zero non-loopback HTTP(S)
+requests. Local asset and engine-proof GETs are expected and are not described as answer
+requests. The manifest states the fixture limitation and does not claim an installed app.
+
+Frame 14 omits the empty modeled composer mount because the authored empty scene has only
+app bar, rail, and canvas. This is a fixture correction, not a host-composer claim.
+
+Frame 23 selects `fleet=band640`, a named source-row cohort. Its Running/Finished labels
+are read back from the shipped pane and checked against raw statuses in the exact fixture
+response rows; no count label is injected. The default frame cohort is unchanged.
+
+H6's prior-attempt callout is still not proven: the current engine capture yields one
+queued receipt and an attempt-2 runner preamble, but no earlier node-attempt receipt to
+attribute. The capture lane does not add a renderer field or fabricate history.
+
 Provenance pinned by the driver itself (not reconstructed after): manifest
 `head`, `capture_tree` (the `proof/capture` git tree at that head),
 `plugin_sha256`, `browser.product`, and per-frame viewport/theme/motion.
