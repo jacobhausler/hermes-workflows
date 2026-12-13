@@ -2654,7 +2654,24 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
                         ? jsxs('div', { id: foldId, className: 'wf-tray-foldrows', children: fold.rows.map(rec => rowNode(rec.run)) }, 'fold-rows')
                         : null
                     ] }, 'fold')
-                  : bucket(fold.rows.map(rec => rec.run))
+                  : fold.rows.length
+                    ? jsxs('div', {
+                        className: 'wf-tray-finished', role: 'group',
+                        'aria-label': `Finished · ${fold.rows.length}`,
+                        children: [
+                          jsx('div', {
+                            className: 'wf-tray-finished-label', role: 'heading', 'aria-level': 3,
+                            style: {
+                              display: 'flex', alignItems: 'center', minHeight: 'var(--wf-touch)',
+                              margin: '4px 14px 0', fontSize: 'var(--wf-body-text)',
+                              fontWeight: 600, color: 'var(--ui-text-secondary)'
+                            },
+                            children: `Finished · ${fold.rows.length}`
+                          }, 'label'),
+                          ...bucket(fold.rows.map(rec => rec.run))
+                        ]
+                      }, 'finished')
+                    : null
               ]
             })
           }, 'drop')
