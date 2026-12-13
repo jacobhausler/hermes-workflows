@@ -2990,7 +2990,7 @@ export function optionLabel(opt) {
  *  provenance, never touches a composer, and never resumes — the owning
  *  agent drives the runner. An {ok:false} door answer is an ERROR, not a
  *  successful mutation (api() throws; the options stay retryable). */
-export function GateActions({ runId, gate, owner, answered, events, modal = false, row = false,
+export function GateActions({ runId, gate, owner, answered, events, modal = false, row = false, card = false,
   receiptSettled = false, onSaved = null }) {
   const qc = useQueryClient()
   const [recorded, setRecorded] = useState(null) // {answer, at} — this write, pre-refetch
@@ -3084,6 +3084,65 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
     box('wf-micro text-(--ui-text-tertiary)',
       `${HELD_GLYPH} Held · requester: ${gateRequester(gate) || 'not recorded'} · ${runId} / ${gate.id}`)
   ]
+  // H2 / item 4: the GRAPH CARD tier. A graph plate is hard-bounded at 96px —
+  // no card taller than 96px, held merge included — so the card never stacks
+  // the door's option column. It renders ONE 44px row: the declared options
+  // (the caller has already proven they hold one row) or, after an answer, the
+  // receipt line beside the exact-gate jump. A hold whose options cannot hold
+  // that row never reaches this tier; the card routes it to the drawer through
+  // its own visible 'Answer in detail' control.
+  if (card) {
+    const cardOpts = (gate.options || []).filter(o => typeof o === 'string' && o.trim())
+    const rowStyle = { display: 'flex', alignItems: 'center', gap: 8,
+      minHeight: 'var(--wf-touch)', padding: '0 18px 4px' }
+    if (saved !== undefined) {
+      // The receipt, said once and on ONE line: the chosen option and the
+      // recorded time (ISO in title=). The dwell rides the title, never a
+      // second row — the plate has no room and the jump control has to fit.
+      const when = savedSrc && savedSrc.at ? gateWhen(savedSrc.at) : ''
+      const receiptDwell = gateDwell(gate, savedSrc, events)
+      return jsx('div', {
+        style: rowStyle, role: 'group', 'aria-label': `Answer recorded: ${optionLabel(saved)}`,
+        children: [
+          jsx('span', {
+            className: 'wf-micro text-(--ui-text-tertiary)',
+            style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+            title: [savedSrc && savedSrc.at ? String(savedSrc.at) : null, receiptDwell ? `held ${receiptDwell}` : null]
+              .filter(Boolean).join(' · ') || undefined,
+            children: `Answered ${optionLabel(saved)} · Recorded ${when || 'time not recorded'}`
+          }, 'when'),
+          jsx('button', {
+            type: 'button', onClick: gateViewAction(runId, gate.id).onClick,
+            style: { ...btnGhost, width: 'auto', padding: '0 12px', flexShrink: 0 },
+            children: 'View exact gate'
+          }, 'view-gate')
+        ]
+      })
+    }
+    if (mut.isPending) {
+      return jsx('div', { style: rowStyle, children: jsx('button', {
+        type: 'button', disabled: true, 'aria-disabled': true,
+        style: { ...btnGhost, width: '100%', cursor: 'not-allowed', textAlign: 'left' },
+        children: `Saving ${inflight != null ? `“${optionLabel(inflight)}”` : 'answer'}… · duplicate clicks ignored`
+      }, 'saving') })
+    }
+    return jsx('div', {
+      style: rowStyle, role: 'group', 'aria-label': 'Answer options',
+      // Item 3's keyboard tier, SCOPED to this card's option set (the ⌘K law
+      // forbids a global keydown listener); Enter works natively on a button.
+      onKeyDown: e => {
+        const i = /^[1-9]$/.test(String(e.key || '')) ? Number(e.key) - 1 : -1
+        if (i >= 0 && i < cardOpts.length) { e.preventDefault(); setInflight(cardOpts[i]); mut.mutate(cardOpts[i]) }
+      },
+      children: cardOpts.map(opt => jsx('button', {
+        type: 'button', 'data-gate-opt': String(opt), disabled: mut.isPending,
+        title: String(opt) !== optionLabel(opt) ? String(opt) : undefined,
+        onClick: () => { setInflight(opt); mut.mutate(opt) },
+        style: { ...btnPrimary, width: 'auto', minWidth: 'var(--wf-touch)', textAlign: 'center', flexShrink: 0 },
+        children: optionLabel(opt)
+      }, opt))
+    })
+  }
   if (saved !== undefined) {
     if (receiptSettled) {
       return jsx('div', {
@@ -3465,12 +3524,19 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   const dur = st?.ms ? fmtDur(st.ms) : ''
   const m = st?.metrics || null
   const model = modelOf(def, m)
-  // Item 4 (RC-15): ordinary cards keep the THREE-LINE anatomy and 96px
-  // ceiling. A live or answered gate also carries its question/actions or saved
-  // receipt, so that card must grow and push later graph rows instead of
-  // painting required text through them:
+  // Item 4 (RC-15): EVERY card, ordinary or content-bearing, keeps the 96px
+  // ceiling. A live or answered gate used to escape the bound (`maxHeight:
+  // 'none'`) so its question, controls and receipt could hang below the plate
+  // and paint through later graph rows; the H2 finding measured the held merge
+  // plate at 298x167 on the 2560 sparse canvas. Growth is not a permitted
+  // revision to the bound, so the plate is bounded and the ROUTE carries the
+  // rest: line 2 keeps the question (status word + question, full text in
+  // `title` and in the node drawer), and the gate cell is ONE 44px row —
+  // declared options when they fit that row, else a visible keyboard-reachable
+  // 'Answer in detail' control that selects this node and opens the drawer,
+  // where the full question and every option render.
   //   1  ONE glyph + node name at 13/600 (+ ×N when it is a fan)
-  //   2  the status word (tone table) + exactly ONE state fact
+  //   2  the status word (tone table) + the question (gate) or ONE state fact
   //   3  the node's own vitals IN WORDS — `14 calls · 11 tools`, never ⚡/🔧
   // Round 2 painted up to five `—` placeholders per card: a done node read
   // '✓ done — · —▸— · COST included' — dashes the operator decoded as data.
@@ -3506,6 +3572,23 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // retry leaves up to three static 3px ticks PLUS the exact count — scars
   // persist after a successful retry; they never multiply the card.
   const scars = m && m.attempts > 1 ? Math.min(Math.max((m.attempts | 0) - 1, 0), 3) : 0
+  // H2: the gate's ONE 44px row. `cardRowOpts` is the declared option set when
+  // (and only when) it can hold a single row inside the bounded plate: at most
+  // three options whose sentence-cased label stays short enough not to wrap at
+  // the compact card width. Anything longer — a fourth option, a long label, no
+  // options at all — renders the visible 'Answer in detail' control instead, so
+  // the full set is one keyboard press away in the drawer, never clipped here.
+  const gateOpts = (isGate ? ((liveGate && liveGate.options) || def.options) : null) || []
+  const cardRowOpts = (Array.isArray(gateOpts) ? gateOpts : [])
+    .filter(o => typeof o === 'string' && o.trim())
+  const cardRowFits = !answered && cardRowOpts.length > 0 && cardRowOpts.length <= 3
+    && cardRowOpts.every(o => String(o).trim().length <= 16)
+  // The question the card carries in words. It is the SAME string the drawer
+  // renders in full, so the bounded line is a pointer, never a lost fact.
+  const cardQuestion = String((liveGate && liveGate.question) || def.question || '')
+  // The gate projection the card's answer row receives — identical to the one
+  // the drawer/door read, so the option ids and the question never fork.
+  const cardGate = Object.assign({ id: def.id, question: def.question, options: def.options, context: def.context }, liveGate || {})
   return jsxs(
     'div',
     {
@@ -3519,12 +3602,12 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
         // lift. Selection is the ONLY thing that moves a card off the flat
         // tier; nothing else tints a card ground.
         width: 'var(--wf-card-w)', minWidth: 'var(--wf-card-w-compact)', maxWidth: '100%',
-        // Ordinary cards stay bounded. A live/answered gate's question,
-        // controls and receipt are required ink: let its plate hug that content
-        // so the flex band and measured edge obstacle move with it. Its button
-        // uses an 8px vertical inset (ordinary cards keep 14px) to preserve a
-        // full frame's gate receipts above the dock without shrinking the type.
-        maxHeight: contentGate ? 'none' : 96,
+        // H2 / item 4: the 96px ceiling is the enclosure — ordinary cards AND
+        // the held merge. A gate's question and its answer row are sized to fit
+        // INSIDE it (single-line question, one 44px control row); nothing is
+        // hidden by an overflow clip. Options that cannot hold one row route to
+        // the drawer through the visible 'Answer in detail' control below.
+        maxHeight: 96,
         borderRadius: 'var(--wf-radius-card)',
         // r5:lift (REVISIONS item 4 / tone law (c), est-6zkip delta 1): the
         // verdict-carrying terminations (done / partial / failed) paint the
@@ -3562,7 +3645,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             'data-graph-pill': true,
             onClick: () => $selNode.set(selected ? null : { runId, nodeId: def.id }),
             className: 'w-full cursor-pointer text-left hover:text-foreground',
-            style: { padding: contentGate ? '8px 18px' : '14px 18px', background: 'none', border: 'none' },
+            style: { padding: contentGate ? '4px 18px 2px' : '14px 18px', background: 'none', border: 'none' },
             children: [
               box(
                 'flex items-center gap-1.5',
@@ -3591,7 +3674,23 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                   title: `${fc.total} fan-out items`, children: `×${fc.total}`
                 }) : null
               ),
-                box(
+                // H2: a content-bearing gate spends line 2 on the QUESTION —
+                // the same sentence the drawer renders in full — beside the
+                // tinted status word. The question is set at body size on one
+                // line with an ellipsis and the whole string in `title=`, so
+                // the plate is bounded by construction rather than clipped by
+                // an overflow rule.
+                contentGate ? box(
+                  'mt-1 flex items-baseline gap-1.5 min-w-0',
+                  jsx('span', { className: 'wf-micro', style: { color: ink, flexShrink: 0 },
+                    children: String(statusLabel(status)).toLowerCase() }),
+                  jsx('span', {
+                    title: cardQuestion || undefined,
+                    style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      fontSize: 'var(--wf-body-text)', color: 'var(--ui-text-secondary)' },
+                    children: cardQuestion
+                  })
+                ) : box(
                 `mt-1 flex items-center gap-1.5 wf-micro text-(--ui-text-tertiary)${model ? ' flex-wrap' : ''}`,
                 // The word alone: the leading cluster already carries the mark
                 // (S2), and a second ◇ on the same card is the same fact twice.
@@ -3619,7 +3718,9 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
               // Line 3 is the node's OWN vitals, in words, and only when the
               // node recorded something: an unrecorded node shows no vitals
               // line at all rather than a row of dashes (item 4's ≤1 em-dash).
-              hasVitals ? box('mt-1', jsx(Vitals, { m, live: status === 'running', size: 'xs', cost: true, words: true, mid: `${runId}:${def.id}` })) : null,
+              // A content-bearing gate spends this space on its answer row —
+              // vitals never grow a bounded plate.
+              hasVitals && !contentGate ? box('mt-1', jsx(Vitals, { m, live: status === 'running', size: 'xs', cost: true, words: true, mid: `${runId}:${def.id}` })) : null,
               // RC11 (F3): attempt scars are deleted — the footer ledger
               // already speaks the exact count (Vitals' '↻N' word).
               null
@@ -3627,15 +3728,36 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
           },
           'head'
         ),
-        // The gate cell lives with the card (one release surface per held
-        // run). A recorded answer keeps the cell mounted as the durable
-        // receipt: question + requester + answer provenance, no option
-        // buttons — a historical seed is never re-answerable.
+        // The gate cell lives with the card (one release surface per held run)
+        // and now rides INSIDE the 96px plate as ONE 44px row. When the declared
+        // options hold that row they answer in place (item 3's inline law, with
+        // 1–9 scoped to this row, never a global listener); otherwise — a 4th
+        // option, a long label, or no options at all — the visible, keyboard-
+        // reachable 'Answer in detail' control selects this node and opens the
+        // drawer, where the full question and every option render. A recorded
+        // answer keeps the cell mounted as the receipt row (answer · time ·
+        // exact-gate jump), so the historical seed is never re-answerable.
         isGate && (status === 'held' || answered)
-          ? jsx(GateActions, {
-              runId, owner, events, answered,
-              gate: Object.assign({ id: def.id, question: def.question, options: def.options, context: def.context }, liveGate || {})
-            })
+          ? (cardRowFits || answered
+              ? jsx(GateActions, { card: true, runId, owner, events, answered, gate: cardGate })
+              : jsx('div', {
+                  style: { display: 'flex', alignItems: 'center', minHeight: 'var(--wf-touch)', padding: '0 18px 4px' },
+                  children: jsx('button', {
+                    type: 'button',
+                    'data-gate-detail': def.id,
+                    title: cardQuestion || `gate ${def.id}`,
+                    'aria-label': `Answer in detail: ${def.id}${cardQuestion ? ` — ${cardQuestion}` : ''}`,
+                    // Selection, not toggle: the drawer is the destination and a
+                    // second press must not close it under the operator.
+                    onClick: () => $selNode.set({ runId, nodeId: def.id }),
+                    style: { cursor: 'pointer', height: 'var(--wf-touch)', width: '100%',
+                      borderRadius: 'var(--wf-radius-control)', padding: '0 12px',
+                      fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', textAlign: 'left',
+                      background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
+                      color: 'var(--ui-text-primary, #dbe0e5)' },
+                    children: 'Answer in detail ▸'
+                  })
+                }))
           : null
       ]
     },

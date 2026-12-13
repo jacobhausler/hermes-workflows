@@ -104,26 +104,70 @@ headButton({ runId: 'r', def: fanDef, st: { status: 'done', output: null }, gate
 assert.deepEqual(sets, [{ runId: 'r', nodeId: 'fan' }],
   `fan card body click selects too, got ${JSON.stringify(sets)}`)
 
-// -- 3. content-bearing gate cards hug their own text instead of overflowing
-//    the fixed 96px ordinary-card cap into later graph rows. Ordinary nodes and
-//    gates without live/receipt content retain the registered ceiling.
+// -- 3. the 96px enclosure holds for EVERY card, the held merge included ------
+// H2: a content-bearing gate used to escape the ceiling (`maxHeight: 'none'`)
+// and painted its question and stacked option column through later graph rows —
+// measured 298x167 at the 2560 sparse canvas. The bound IS the enclosure: no
+// card is taller than 96px, the gate's question rides line 2 with the full
+// string in `title=`, options that hold ONE 44px row answer in place, and
+// options that cannot route to the drawer through a visible, keyboard-reachable
+// control. Nothing is hidden behind an overflow clip.
+const QUESTION = 'Review the changed frame-11 tune after its prior attempt.'
 const sizingBase = { runId: 'demo-steer', selected: false, owner: {}, events: [], st: { status: 'done' }, gate: null }
 const answeredGate = RealNodeCard({ ...sizingBase,
-  def: { id: 'review', type: 'gate', question: 'Review the changed frame-11 tune after its prior attempt.' },
+  def: { id: 'review', type: 'gate', question: QUESTION },
   answered: { answer: 'go' }
 })
-assert.equal(answeredGate.props.style.maxHeight, 'none', 'an answered gate sizes to contain its full receipt')
-assert.equal(answeredGate.props.children[0].props.style.padding, '8px 18px', 'gate receipt uses the compact vertical inset')
+assert.equal(answeredGate.props.style.maxHeight, 96, 'an answered gate stays inside the 96px enclosure')
+assert.equal(answeredGate.props.children[0].props.style.padding, '4px 18px 2px', 'gate cards use the compact vertical inset')
+const answeredCell = walk(answeredGate).find(n => n.type === 'GateActions')
+assert.ok(answeredCell && answeredCell.props.card === true,
+  'an answered gate renders the card-tier receipt row, never the stacked receipt')
+assert.equal(answeredCell.props.answered, answeredGate.props.children[1].props.answered,
+  'the receipt row receives the recorded answer (answer + recorded time live in one 44px row)')
 const heldGate = RealNodeCard({ ...sizingBase,
-  def: { id: 'review', type: 'gate', question: 'Review the changed frame-11 tune after its prior attempt.' },
-  st: { status: 'pending' }, gate: { id: 'review', question: 'Review the changed frame-11 tune after its prior attempt.' }, answered: null
+  def: { id: 'review', type: 'gate', question: QUESTION },
+  st: { status: 'pending' }, gate: { id: 'review', question: QUESTION }, answered: null
 })
-assert.equal(heldGate.props.style.maxHeight, 'none', 'a live held gate sizes to contain its question and controls')
-assert.equal(heldGate.props.children[0].props.style.padding, '8px 18px', 'held gate uses the compact vertical inset')
+assert.equal(heldGate.props.style.maxHeight, 96, 'a live held gate stays inside the 96px enclosure')
+assert.equal(heldGate.props.children[0].props.style.padding, '4px 18px 2px', 'held gate uses the compact vertical inset')
+// The question survives the bound: it is painted, in full, and carries the
+// same string in title= as the drawer renders.
+const qNode = walk(heldGate).find(n => n.props && n.props.children === QUESTION)
+assert.ok(qNode, 'the held gate still paints its question inside the bounded plate')
+assert.equal(qNode.props.title, QUESTION, 'the question keeps its full text in title=')
+// Options that cannot hold one row route to the drawer through a visible,
+// keyboard-reachable control that selects THIS node (never a toggle).
+const detailCtl = walk(heldGate).find(n => n.type === 'button' && n.props['data-gate-detail'])
+assert.ok(detailCtl, 'a hold with no one-row option set renders the Answer-in-detail control')
+assert.equal(detailCtl.props.children, 'Answer in detail ▸', 'the control is visible, not a glyph-only affordance')
+assert.ok(String(detailCtl.props['aria-label']).includes(QUESTION), 'the control names the question it routes to')
+sets.length = 0
+detailCtl.props.onClick()
+assert.deepEqual(sets, [{ runId: 'demo-steer', nodeId: 'review' }],
+  'the control opens the detail drawer by selection')
+// A two-option hold answers in place: one 44px row through the card tier.
+const rowGate = RealNodeCard({ ...sizingBase,
+  def: { id: 'merge', type: 'gate', question: 'Merge the sweep after review?', options: ['approve', 'hold'] },
+  st: { status: 'pending' },
+  gate: { id: 'merge', question: 'Merge the sweep after review?', options: ['approve', 'hold'] }, answered: null
+})
+assert.equal(rowGate.props.style.maxHeight, 96, 'the two-option hold also stays inside the enclosure')
+const rowCell = walk(rowGate).find(n => n.type === 'GateActions')
+assert.ok(rowCell && rowCell.props.card === true, 'a one-row option set answers in place (card tier)')
+// A fourth option is a drawer job, not a taller plate.
+const fourGate = RealNodeCard({ ...sizingBase,
+  def: { id: 'gate4', type: 'gate', question: 'Ship it?', options: ['a', 'b', 'c', 'd'] },
+  st: { status: 'pending' }, gate: { id: 'gate4', question: 'Ship it?', options: ['a', 'b', 'c', 'd'] }, answered: null
+})
+assert.equal(fourGate.props.style.maxHeight, 96, 'a four-option hold is still bounded')
+assert.ok(!walk(fourGate).some(n => n.type === 'GateActions'), 'four options never stack inside the plate')
+assert.ok(walk(fourGate).some(n => n.type === 'button' && n.props['data-gate-detail']),
+  'four options route to the drawer through the visible control')
 const ordinaryCard = RealNodeCard({ ...sizingBase, def: { id: 'worker', type: 'agent' }, answered: null })
 assert.equal(ordinaryCard.props.style.maxHeight, 96, 'ordinary cards keep the 96px ceiling')
 assert.equal(ordinaryCard.props.children[0].props.style.padding, '14px 18px', 'ordinary card keeps its registered inset')
 const quietGate = RealNodeCard({ ...sizingBase, def: { id: 'gate', type: 'gate' }, answered: null })
 assert.equal(quietGate.props.style.maxHeight, 96, 'a gate without question/receipt content keeps the ceiling')
 
-console.log('ALL PASS: non-stack node click opens the panel; content-bearing gate cards grow without moving the ordinary-card cap')
+console.log('ALL PASS: non-stack node click opens the panel; the 96px enclosure holds for every card including the held merge, with the question and the answer route intact')
