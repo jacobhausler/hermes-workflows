@@ -6891,12 +6891,41 @@ function RecordSurface({ detail }) {
     // neutral line before the graph asks for attention.
     jsx(IncidentBanner, { detail }, 'incident'),
     jsx(ViewTabs, { view, onView: setView }, 'rec-tabs'),
-    wide ? null : jsx(RunSummary, { detail }, 'rec-summary'),
+    // M6 (frame 20): the compact summary strip clipped every fact at the narrow
+    // tiers — measured at 640 under the host rail: Progress '5 / 6 n…' 60/80,
+    // Elapsed '2h…' 34/45, Cost 'incl…' 47/63, End 159/211; at 720 all four
+    // still clipped. The sheet's wrap law is keyed on [data-wf-width] — and the
+    // record's tier attribute rides the BODY, a SIBLING of this strip, so the
+    // rule never matched (`ancestor_tier: false`) and the 48px nowrap strip
+    // shrank its cells into ellipses. The slot publishes the MEASURED tier to
+    // the strip's own subtree, so the existing compact/narrow rule is live and
+    // every value is painted whole.
+    wide ? null : jsx('div', {
+      className: 'wf-rec-summary-slot',
+      'data-wf-width': tier,
+      children: jsx(RunSummary, { detail }, 'rec-summary')
+    }, 'rec-summary-slot'),
     jsxs('div', {
       ref: rootRef,
       className: 'wf-rec-body',
       'data-wf-width': tier,
       'data-wf-drawer': column ? 'column' : 'stack',
+      // M6 (frame 20, 1440 selected panel) — reconcile R7:171-173 with O-2.
+      // R7 asks for a 380px drawer at the wide tier; the old sheet track was
+      // 460px and the measured 1440 panel was 459 wide (x981..1440) with the
+      // canvas ending x980 — an 80px overrun of the named width that came out
+      // of the graph. 380 is now the wide track: the canvas takes the 80px
+      // back (720 -> 800 measured) and the panel is the width R7 names.
+      // Why the drawer stays a COLUMN and not R7's overlay: an overlay paints
+      // over graph pixels. Round 4 measured that (a 460px overlay hid the
+      // fan's six arms, their wires and the archive card at 1440), and
+      // GraphView packs its bands to the width it MEASURES on its own element
+      // — so an "inset" overlay would either cover cards or narrow the graph
+      // with no box to show for it. The column keeps every card, wire and
+      // receipt visible beside the panel (O-2's in-fold panel, R7's width and
+      // hairline), which is the one shape that hides nothing. Tier 900-1499
+      // only: xwide/xxwide keep their sheet tracks.
+      ...(column && tier === 'wide' ? { style: { gridTemplateColumns: 'minmax(0, 1fr) 380px' } } : {}),
       children: [
         // r4:record: no in-record fleet rail. The host docks the fleet pane at
         // the window's left edge, so a second WorkflowsPane here painted the
@@ -7112,7 +7141,7 @@ function NodePanel({ detail }) {
   // steer receipts (facts.steer.receipts: {id, stage, at, n, spawn}, newest
   // first, bounded); a steer fact without them (an older backend, a fan item,
   // a log with no steer rows) keeps the counts-only ledger and says so once.
-  const steerCell = (txt, cls, title) => jsx('span', { className: cls, title, children: txt })
+  const steerCell = (txt, cls, title, style) => jsx('span', { className: cls, title, style, children: txt })
   // est-5gq61 (r6:ledger): a receipt row is also a focus STOP, not only a hover
   // target — the exact ISO stamp its title carries is the provenance behind the
   // painted HH:MM:SSZ, and a keyboard reader gets the same read. Only a row with
@@ -7123,7 +7152,16 @@ function NodePanel({ detail }) {
     className: 'wf-steer' + (head ? ' is-head' : ''),
     ...(head || typeof title !== 'string' ? {} : { tabIndex: 0, title: `${title} · exact receipt time` }),
     children: [
-      steerCell(stage), steerCell(n, 'wf-steer-num'), steerCell(ev, undefined, title)
+      // M6 (frame 20 at 1440): the wide drawer track is 380 (R7:171-173), so
+      // the evidence cell has ~139px, not 219. The sheet's drawer-head nowrap
+      // (kept for the 460 tracks it was measured on) would clip
+      // 'Evidence and consequence' there. Letting ONLY the head's evidence
+      // cell take the body's word-boundary wrap paints it whole at both
+      // widths — at 460 it still fits one line (measured 219/219), at 380 it
+      // breaks on a space instead of losing the words. Data rows and the two
+      // fixed tracks are untouched, so no column pays for it.
+      steerCell(stage),
+      steerCell(n, 'wf-steer-num'), steerCell(ev, undefined, title, head ? { whiteSpace: 'normal' } : undefined)
     ]
   })
   // r4:record (11 delta 1-2): the user words follow the stage, one per row —

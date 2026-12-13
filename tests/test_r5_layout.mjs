@@ -345,7 +345,85 @@ check('wide tier + picked node: drawer column beside the canvas, one panel', () 
   const drawers = find(surface, e => /\bwf-rec-drawer\b/.test(e.props?.className || ''))
   assert.equal(drawers.length, 1, 'one drawer region')
   assert.ok(!/is-overlay/.test(drawers[0].props.className), 'no overlay drawer: it never sits on the graph')
+  // M6 (frame 20, 1440): R7:171-173 names 380px at the wide tier; the measured
+  // panel was 459 (canvas x260..980) — the 80px overrun came out of the graph.
+  assert.equal(body.props.style?.gridTemplateColumns, 'minmax(0, 1fr) 380px',
+    `the wide drawer track is R7's 380, not the old 460: ${body.props.style?.gridTemplateColumns}`)
+  // Unpicked: the drawer is not mounted, so nothing reserves a track — the
+  // canvas keeps the record's whole width (the reconciled 'graph fills').
+  mod.$selNode.set(null)
+  const idle = rec.type(rec.props)
+  const [idleBody] = find(idle, e => e.props?.className === 'wf-rec-body')
+  assert.equal(idleBody.props['data-wf-drawer'], 'stack', 'no pick, no reserved drawer track')
+  assert.equal(idleBody.props.style, undefined, `an unpicked wide record sets no column template: ${JSON.stringify(idleBody.props.style)}`)
+  mod.$selNode.set({ runId: 'demo-hold', nodeId: 'lanes' })
+  mod.$selRun.set(null); sdk.queries.run = null
+})
+
+// -- M6 (frame 20): the compact summary strip must not clip its facts ---------
+check('record summary publishes the measured tier to its own subtree', () => {
+  // Measured on the real page (probe, 640 under the host rail): every cell
+  // clipped — Progress 60/80, Elapsed 34/45, Cost 47/63, End 159/211 — because
+  // the tier attribute rode the BODY, a SIBLING of the strip, so the sheet's
+  // `[data-wf-width="compact"] .wf-rec-summary` wrap law never matched.
+  const detail = { id: 'demo-hold', status: 'held', graph: { nodes: [{ id: 'plan' }, { id: 'lanes', after: ['plan'] }] },
+    nodes: { plan: { status: 'done' }, lanes: { status: 'done' } }, events: [] }
+  sdk.queries.run = detail
+  mod.$selRun.set('demo-hold'); mod.$selNode.set(null)
+  // The node harness has no layout: report the 380px record body the 640 ladder
+  // width really measures, so useWidthTier lands on 'narrow'.
+  const realRO = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class {
+    constructor(cb) { this.cb = cb }
+    observe() { this.cb([{ contentRect: { width: 380 } }]) }
+    disconnect() {}
+  }
+  try {
+    // RecordSurface owns the tier hook, and only a top-level draw gets hook
+    // cells + a commit — expand the element the page returns, then paint again
+    // on the cells the first commit's ResizeObserver wrote.
+    const page = mod.WorkflowsPage()
+    const [rec] = find(page, e => typeof e.type === 'function' && e.type.name === 'RecordSurface')
+    assert.ok(rec, 'the record route renders RecordSurface')
+    const cells = []
+    const first = render(() => rec.type(rec.props), cells)
+    // The stub renderer never mounts nodes, so hand the measured ref a stand-in
+    // element: the tier effect only needs something to observe.
+    const [firstBody] = find(first.tree, e => e.props?.className === 'wf-rec-body')
+    assert.ok(firstBody.props.ref, 'the record body is the measured element')
+    firstBody.props.ref.current = { id: 'record-body' }
+    first.commit()
+    const { tree } = render(() => rec.type(rec.props), cells)
+    const [slot] = find(tree, e => e.props?.className === 'wf-rec-summary-slot')
+    assert.ok(slot, 'the summary rides a slot that can see the measured tier')
+    assert.equal(slot.props['data-wf-width'], 'narrow', `the slot publishes the record tier: ${slot.props['data-wf-width']}`)
+    const [summaryNode] = find(slot, e => typeof e.type === 'function' && e.type.name === 'RunSummary')
+    assert.ok(summaryNode, 'the strip itself rides inside the slot')
+    const strip = summaryNode.type(summaryNode.props)
+    const values = find(strip, e => e.props?.className === 'wf-rec-cell-value').map(e => e.props.children)
+    assert.equal(values.length, 4, `the four facts still paint: ${values}`)
+    assert.equal(values[0], '2 / 2 nodes', `progress is the whole fraction: ${values[0]}`)
+    assert.ok(values.every(v => typeof v === 'string' && v && !v.endsWith('\\u2026') && !v.endsWith('…')),
+      `no cell carries an ellipsis: ${values}`)
+    const [body] = find(tree, e => e.props?.className === 'wf-rec-body')
+    assert.equal(body.props['data-wf-width'], 'narrow', 'the body still publishes the same tier')
+    // The wrap law the slot makes live is the one that grows the strip instead
+    // of shrinking its cells into ellipses.
+    assert.match(mod.MOTION_CSS,
+      /\[data-wf-width="compact"\] \.wf-rec-summary, \[data-wf-width="narrow"\] \.wf-rec-summary \{[^}]*flex-wrap: wrap/,
+      'the compact/narrow summary wraps rather than clipping')
+  } finally {
+    globalThis.ResizeObserver = realRO
+  }
   mod.$selNode.set(null); mod.$selRun.set(null); sdk.queries.run = null
+})
+check('steer head evidence cell wraps in the narrow drawer, rows unchanged', () => {
+  assert.match(src, /steerCell\(ev, undefined, title, head \? \{ whiteSpace: 'normal' \} : undefined\)/,
+    'the head evidence cell may take a word-boundary break when the 380 track cannot hold it')
+  assert.match(src, /\.wf-rec-drawer \.wf-steer\.is-head > \* \{ white-space: nowrap; \}/,
+    'the sheet keeps the 460-track law it was measured on; the 380 break is inline')
+  assert.match(src, /\.wf-steer > :nth-child\(-n\+2\) \{ white-space: nowrap; \}/,
+    'the two fixed tracks (stage, exact count) never wrap')
 })
 check('no overlay geometry left in the sheet', () => {
   assert.ok(!/data-wf-drawer="overlay"/.test(src), 'the overlay drawer mode is deleted with its rules')
