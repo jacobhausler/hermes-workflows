@@ -52,6 +52,16 @@ let ctxRest = async () => { throw new Error('workflows backend unavailable') }
 // Exported for behavior tests (gate view-action identity — test_composer_owner.mjs).
 export const $selRun = atom(null)
 export const $selNode = atom(null)
+// The graph card's answer-door REQUEST (frame 20). A held gate whose options
+// cannot hold the plate's one 44px row renders 'Answer in detail'; round 5
+// wired that control to node SELECTION, whose destination is NodePanel — a
+// facts/payload panel with no options and no answer path (reproduced in the
+// frame-20 review: a pointer click selected `sign` and showed Log/Output/
+// Prompt/Final, zero gate choices). The request carries the gate's FROZEN
+// projection ({runId, gate}) so the door it opens answers the gate the card
+// drew — id, question, options, context and the declared requester — even
+// after the answer's refetch drops the hold from the read model.
+const $askGate = atom(null)
 
 // -- helpers -------------------------------------------------------------------
 
@@ -3449,12 +3459,30 @@ function HeldToast({ run, more = 0, onDismiss, onAnswer }) {
  *  Motion: appears immediately (expand 0ms); the held border breathes through
  *  the shared allocator ('attention', --dur-attention) and is still under
  *  reduced motion or a refused budget. */
-function GateModal({ run, onClose, onNext = null, onReceipt = null, heldRuns = null, receipt = null }) {
+export function GateModal({ run, onClose, onNext = null, onReceipt = null, heldRuns = null, receipt = null }) {
   const gate = run.held_gate || {}
   // A fresh door per gate revision: 'Next held' or a refreshed graph must not
   // carry a prior revision's local success state into the new decision.
   return jsx(GateDoor, { run, gate, onClose, onNext, onReceipt, heldRuns, receipt },
     gateReceiptKey(run) || `${run.id}:${gate.id || ''}`)
+}
+
+/** The RECORD route's door run: the projection a graph card's 'Answer in detail'
+ *  hands to the one answer door. Pure, node-testable, and the ONLY place the
+ *  card's frozen gate is wrapped into a run shape, so the door at the graph and
+ *  the door over the fleet can never disagree about what they are answering:
+ *  `id` is the run the card belongs to, `held_gate` is the gate projection the
+ *  card drew (id/question/options/context/requester — hence gateReceiptKey's
+ *  revision, graph: or gate-signature, is the SAME key the fleet row computes
+ *  for this gate), and `graph_revision` rides through when the read model
+ *  carries it. A request for another run answers null: the door never opens
+ *  over a record that is not the run it named. */
+export function graphDoorRun(detail, asked) {
+  if (!detail || !asked || asked.runId !== detail.id) return null
+  const gate = asked.gate && typeof asked.gate === 'object' ? asked.gate : {}
+  if (!gate.id) return null
+  return { id: detail.id, held_gate: gate, owner: detail.owner || null,
+    graph_revision: detail.graph_revision, events: detail.events || [] }
 }
 
 function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = null }) {
@@ -3813,9 +3841,20 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                     'data-gate-detail': def.id,
                     title: cardQuestion || `gate ${def.id}`,
                     'aria-label': `Answer in detail: ${def.id}${cardQuestion ? ` — ${cardQuestion}` : ''}`,
-                    // Selection, not toggle: the drawer is the destination and a
-                    // second press must not close it under the operator.
-                    onClick: () => $selNode.set({ runId, nodeId: def.id }),
+                    // The DESTINATION is the one answer door this plugin has —
+                    // the same GateModal the fleet row's 'Answer…' and the
+                    // arrival toast open — seeded with THIS gate's frozen
+                    // projection (cardGate carries id, question, options,
+                    // context and the declared requester). Node selection was
+                    // the round-5 wiring and it answered nothing: NodePanel has
+                    // no options, so the CTA landed on a payload panel. Not a
+                    // toggle, and never a second press closing it: the door is
+                    // modal and Esc/Done close it.
+                    // (`typeof` guard: the NodeCard extraction harnesses
+                    // instantiate this component with a fixed dependency list.)
+                    onClick: () => {
+                      if (typeof $askGate !== 'undefined' && $askGate) $askGate.set({ runId, gate: cardGate })
+                    },
                     style: { cursor: 'pointer', height: 'var(--wf-touch)', width: '100%',
                       borderRadius: 'var(--wf-radius-control)', padding: '0 12px',
                       fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', textAlign: 'left',
@@ -6878,7 +6917,14 @@ function RecordSurface({ detail }) {
   // route instead: the canvas narrows, GraphView re-packs its bands to the
   // width it really has, and every branch stays readable beside the panel.
   const column = wide || (tier === 'wide' && !!pickedNode)
+  // Frame 20: the graph card's 'Answer in detail' asks for the DOOR, not the
+  // drawer. The request is read at the record root because the door is a page
+  // surface (fixed, modal) and must outlive the card's own refetch; a request
+  // naming another run is dropped, and a closed door clears it.
+  const asked = useValue($askGate)
+  const doorRun = graphDoorRun(detail, asked)
   useEffect(() => { setView('Graph') }, [detail.id])
+  useEffect(() => { if (asked && asked.runId !== detail.id) $askGate.set(null) }, [detail.id])
   // r4:record (RC-22 on frame 26): a run with no published graph says so as a
   // centred statement on the canvas axis — title tier over a primary-ink
   // reason — not as a corner label flush against the pane edge.
@@ -6963,7 +7009,14 @@ function RecordSurface({ detail }) {
           ] }, 'rec-drawer')
           : null
       ]
-    })
+    }),
+    // Frame 20: the ONE answer door, mounted over the record exactly as the
+    // fleet row and the arrival toast mount it over the list — same component,
+    // same gate identity (graphDoorRun freezes the card's projection), same
+    // options, same receipt. Focus/keyboard (first option focused, 1–9, Esc,
+    // Tab trap) is the door's own; the record only owns this request.
+    doorRun ? jsx(GateModal, { run: doorRun, onClose: () => $askGate.set(null) },
+      `card-door:${String(doorRun.held_gate.id)}`) : null
   ] })
 }
 
