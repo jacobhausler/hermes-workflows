@@ -5419,6 +5419,13 @@ export function GraphView({ detail }) {
         // surface, and the only 'instrument' in the product was on the wrong
         // page. The level control stays (it is an affordance: it CHANGES the
         // view); the numbers move to the debug footer below.
+        // est-9cgsg (R/REVISIONS.md:294-303): settled — the level chips are the
+        // camera AFFORDANCE (level 0/1/2 changes what is drawn) and stay on the
+        // operator surface at every tier, always visible and keyboard-reachable;
+        // only the TELEMETRY ('Frame · 75% · 11 active / 16 cap') is debug-only
+        // and rides the debug footer (`.wf-instrument` under data-wf-debug).
+        // Hiding the chips behind wf.debug would leave the graph unsizable for
+        // an operator who never opens the debug flag.
         style: { position: 'sticky', left: 8, bottom: 4, display: 'flex', alignItems: 'center', gap: 6 },
         children: [
           // RC11 (surface: nav): the owner tab strip — outlined chips; the
@@ -5986,6 +5993,15 @@ function RecordHeader({ detail }) {
   return jsxs('div', {
     className: 'wf-rec-head',
     role: 'banner',
+    // est-9cgsg (header law, ROUND-2 item 6 / GRAMMAR row 1): the record has
+    // exactly ONE header row and it rides the same 34px band as the pane
+    // header, so the rail's rule and the record's rule read as one continuous
+    // line across the seam instead of two staggered segmented rules (measured
+    // 44px + 34px in the lane's panel probe, frames 12/19/20). Item 6's accept
+    // is "exactly one header row <=48px"; 34 also returns the surplus to the
+    // canvas. Inline because this lane ships no sheet bytes; the class keeps
+    // painting the rule, the padding and the 13px text tier.
+    style: { height: 34, maxHeight: 34 },
     children: [
       jsx('button', {
         type: 'button', key: 'back', 'aria-label': 'Back', onClick: back,
@@ -6357,7 +6373,15 @@ function RunSummary({ detail, variant = 'strip' }) {
       }, st0)) })
     ] }, 'census')
   })() : null
-  return jsxs('div', { className: 'wf-rec-summary' + (drawer ? ' is-drawer' : ''), role: 'group', 'aria-label': 'Run summary', children: [
+  // est-9cgsg (item 27, measured): the summary is a BAND, not header chrome, and
+  // its `--wf-rule` bottom edge landed at y=115 — a second full-width rule
+  // inside the header stack the r5 scorer measures as "first 126px". GRAMMAR
+  // row 1 is one hairline under the header row; the band's label/value cells
+  // and the canvas gutter do the separating. The drawer variant keeps its own
+  // separator: the vertical `border-left` on `.wf-rec-drawer` (xwide column) is
+  // untouched, and `is-drawer` was already rule-free. Inline because this lane
+  // ships no sheet bytes.
+  return jsxs('div', { className: 'wf-rec-summary' + (drawer ? ' is-drawer' : ''), style: { borderBottom: 'none' }, role: 'group', 'aria-label': 'Run summary', children: [
     cell(defs.length ? 'Progress' : 'Graph', progress, bar),
     // r4:record: a run whose runner is gone has not been running since its
     // last recorded activity — its clock freezes THERE and says why, instead
@@ -6376,7 +6400,12 @@ function RunSummary({ detail, variant = 'strip' }) {
 // ---- item 15 (RC-25): the record's ONE tab strip is a view switch ----------
 const WF_VIEWS = ['Graph', 'Timeline', 'Conversation']
 function ViewTabs({ view, onView }) {
-  return jsx('div', { className: 'wf-view-tabs', role: 'tablist', 'aria-label': 'Record view', children: jsxs(Fragment, {
+  // est-9cgsg (GRAMMAR row 2: "row 2 breadcrumb/tab strip, NO second rule"):
+  // the strip's own bottom hairline was the second rule in the header stack
+  // (frames 19/20 counted three: 43 / 77 / 125). The active tab's 1px
+  // `--wf-accent` underline (`.wf-view-tab[aria-selected="true"]`) IS the
+  // strip's one line; the container carries none.
+  return jsx('div', { className: 'wf-view-tabs', style: { borderBottom: 'none' }, role: 'tablist', 'aria-label': 'Record view', children: jsxs(Fragment, {
     children: WF_VIEWS.map(t => jsx('button', {
       type: 'button', role: 'tab', 'aria-selected': view === t ? 'true' : 'false',
       'data-active': view === t ? 'true' : 'false',
@@ -7822,10 +7851,35 @@ export function WorkflowsPane({ landing = false } = {}) {
         // title and the mode pair share the baseline, on the pane's single
         // full-width header rule. No description sentence, no run id: chrome
         // states what the surface IS, never what is selected.
-        children: jsxs('div', { className: 'wf-fleet-title-row', children: [
-          jsx('span', { className: 'wf-fleet-title-text', children: censusPending ? 'Loading workflows…' : 'Workflows' }, 'title'),
-          jsx('span', { className: 'wf-fleet-mode-pair', children: fleetModePair(data, error, isFetching, filter) }, 'mode')
-        ] }, 'title-row')
+        // est-9cgsg (header law, ROUND-2 item 6): the row paints at EVERY tier.
+        // The sheet's `[data-wf-width="narrow"] .wf-fleet-head {display:none}`
+        // left the rail starting at its count strip — no header row, no mode
+        // pair, and no rule at the seam where the record header's rule stops
+        // (frames 08/15). The override is INLINE on purpose: this lane ships no
+        // sheet bytes (the emitted sheet is pinned byte-exact by
+        // tests/ship20-style-identity), and the tier is already measured here.
+        // est-9cgsg (one header rule, measured): the rule is the GRAMMAR's
+        // `--wf-rule` at EVERY tier — what the target frames measure at y=33.
+        // The sheet paints the wide tier with `--wf-hairline-strong`; harmless
+        // alone, but at the rail seam it met the record header's `--wf-rule`
+        // and one continuous line read as two colours. One token, both sides.
+        style: { borderBottom: '1px solid var(--wf-rule)', ...(tier === 'narrow' ? { display: 'flex', justifyContent: 'center' } : null) },
+        children: jsxs('div', {
+          className: 'wf-fleet-title-row',
+          // The rail's ~236px of usable width cannot spend the 22px page title
+          // beside the pair: the rail row is the 13px identity line (the token
+          // the plugin's own layer defines: `--wf-body-text: 13px`), the pair
+          // keeps its 11px micro tier and stays flush right.
+          style: tier === 'narrow' ? { alignItems: 'center', gap: 8 } : undefined,
+          children: [
+            jsx('span', {
+              className: 'wf-fleet-title-text',
+              style: tier === 'narrow' ? { flex: '1 1 auto', minWidth: 0, fontSize: 'var(--wf-body-text)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : undefined,
+              children: tier === 'narrow' ? 'Workflows' : (censusPending ? 'Loading workflows…' : 'Workflows')
+            }, 'title'),
+            jsx('span', { className: 'wf-fleet-mode-pair', style: tier === 'narrow' ? { flex: '0 0 auto' } : undefined, children: fleetModePair(data, error, isFetching, filter) }, 'mode')
+          ]
+        }, 'title-row')
       }, 'fleet-header'),
       // REVISIONS item 9: the hygiene strip is gone; its run-derived census
       // rides the filter chips (and the rail's count line), so no second
