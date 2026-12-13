@@ -245,40 +245,28 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   assert.ok(t2.includes('crashed'), 'WF-03: a real error_class renders verbatim')
 }
 
-// ====================== WF-04/WF-05 the terminal fold ============================
+// ====================== WF-04/WF-05 composer collection boundary ==================
 {
-  const mk = (id, i) => ({ id, name: id, status: 'done', owner: { session_id: 'S1' }, started: `2026-09-26T04:0${i}:00Z`, updated: `2026-09-26T04:0${i}:00Z` })
-  const many = [...Array(7)].map((_, i) => mk(`t${i}`, i))
-  const s = mod.splitRuns(many)
-  assert.equal(s.cleanTotal, 7, '2.1 (D5): the fold label reports the true CLEAN count')
-  sdkMod.host.state.focusedSessionId.set('S1')
-  sdkMod.ledger.list = { runs: many, total: 7, counts: { running: 0 } }
-  mod.$trayGate.set(true)
-  mod.$trayOpen.set({ expanded: true, openRun: null })
-  mod.$trayFold.set(null)
-  // 2.1: the fold moved INTO the collection (a child component) — render
-  // function children before reading text/keys (this walker stays pure).
-  const expand = n => Array.isArray(n) ? n.flatMap(expand)
-    : n == null || typeof n !== 'object' ? [n]
-    : typeof n.type === 'function' ? expand(n.type(n.props))
-    : [{ ...n, kids: expand(n.props?.children ?? null) }]
-  const flat = n => Array.isArray(n) ? n.flatMap(flat) : n == null || typeof n !== 'object' ? [] : [...(typeof n.props?.children === 'string' ? [n.props.children] : []), ...flat(n.props?.children)]
-  const strip = mod.SessionStrip()
-  void expand; void flat
+  const runs = [
+    { id: 'held', name: 'Held review', status: 'held', owner: { session_id: 'S1' }, started: '2026-09-26T04:00:00Z' },
+    { id: 'partial', name: 'Partial review', status: 'partial', owner: { session_id: 'S1' }, started: '2026-09-26T04:01:00Z' },
+    { id: 'running', name: 'Active review', status: 'running', owner: { session_id: 'S1' }, started: '2026-09-26T04:02:00Z' },
+    { id: 'finished', name: 'Finished history', status: 'done', owner: { session_id: 'S1' }, started: '2026-09-26T03:00:00Z' }
+  ]
   const renderAll = x => Array.isArray(x) ? x.map(renderAll)
     : x && typeof x === 'object' ? (typeof x.type === 'function' ? renderAll(x.type(x.props)) : { ...x, props: { ...x.props, children: renderAll(x.props?.children ?? null) } }) : x
-  const tree = renderAll(strip)
+  const tree = renderAll(mod.RunTray({
+    runs, sid: 'S1', trayOpen: { expanded: true, openRun: null }, trayRef: { current: null }, trayEnabled: true,
+    onToggleHeader: () => {}, onToggleRow: () => {}, onOpenPane: () => {}
+  }))
   const txt = texts(tree).join('|')
-  assert.ok(/▸ 7 finished/.test(txt), `WF-05 (2.1): the collection fold reads ▸ + the true count: ${txt.slice(0, 160)}`)
-  const foldBtn = walk(tree).find(n => n.type === 'button' && texts(n).join('').includes('finished'))
-  assert.ok(foldBtn, 'the fold toggle exists')
-  foldBtn.props.onClick() // $trayFold.set(true) on the real in-memory atom
-  const openTree = renderAll(mod.SessionStrip())
-  const open = texts(openTree).join('|')
-  assert.ok(/▾ 7 finished/.test(open), `WF-05: expanded flips the chevron to ▾: ${open.slice(0, 160)}`)
-  const shown = walk(openTree).filter(n => typeof n.key === 'string' && n.key.startsWith('rr-t')).length
-  assert.equal(shown, 7, 'WF-04 (2.1, D5): opening reveals the ENTIRE counted set — no five-row slice, no +N remainder affordance')
-  assert.ok(!/\+\d+ more finished/.test(open), 'the old "+K more" affordance for the fold is deleted, not parked')
+  assert.ok(txt.includes('3 runs need you · 1 held · 1 partial'),
+    `R12: the attention-first caption counts held, partial, and running rows: ${txt}`)
+  const shown = walk(tree).filter(n => n.props?.className === 'wf-tray-row')
+  assert.deepEqual(shown.map(n => n.props['data-tray-row']), ['held', 'partial', 'running'],
+    'R12: the composer collection shows held/partial/running and excludes clean history')
+  assert.equal(walk(tree).filter(n => n.props?.className === 'wf-tray-finished').length, 0,
+    'R12: no terminal-history fold or group remains in the composer tray')
 }
 
 // ============================ WF-06 labeled clocks ==============================
@@ -353,4 +341,4 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
 }
 
 rmSync(tmp, { recursive: true, force: true })
-console.log('ALL PASS test_wf_qa_render_group (cancelled-neutral, no raw unknown, fold affordance + chevron flip, labeled clocks, census total, no $0.0000)')
+console.log('ALL PASS test_wf_qa_render_group (cancelled-neutral, no raw unknown, active composer collection boundary, labeled clocks, census total, no $0.0000)')
