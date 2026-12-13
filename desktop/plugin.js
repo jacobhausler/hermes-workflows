@@ -2223,19 +2223,39 @@ export function railModel(ownedRunsList, expanded = false) {
  *  Measure the clamped label against the slot it was actually given and step
  *  back to the longest WHOLE-WORD prefix that fits: the ellipsis and the
  *  pill's footprint, 13px type and controls stay exactly as they were. A
- *  label that already fits (or a measurement host with no canvas 2d) is left
- *  untouched — honest degradation, never a fabricated width. */
-let pillMeasureCtx
+ *  label that already fits (or a host with no layout engine — node, jsdom) is
+ *  left untouched — honest degradation, never a fabricated width.
+ *
+ *  Width comes from the pill's OWN rendered text, not from a constructed
+ *  measuring host: the SDK-only law (no app/global DOM reach, frozen import
+ *  baseline, no canvas) leaves the element itself as the only permitted
+ *  measurer, and it is the better one — same font stack, same letter-spacing,
+ *  same 13px, no second stack to drift. The candidate rides this element's own
+ *  text node for one synchronous layout read and the node is restored inside
+ *  the same task, so no paint ever sees the swap; a Range reports the
+ *  candidate's INK, which overflow clipping does not shrink. */
 function pillTextWidth(el, text) {
-  if (pillMeasureCtx === undefined) {
-    const c = typeof document !== 'undefined' ? document.createElement('canvas') : null
-    pillMeasureCtx = c && c.getContext ? c.getContext('2d') : null
+  const node = el ? el.firstChild : null
+  const doc = el ? el.ownerDocument : null
+  // A host with no text node or no Range (node, a detached element) has no
+  // measurable width: null — keep the clamped label, never guess a width.
+  if (!node || node.nodeType !== 3 || !doc || typeof doc.createRange !== 'function') return null
+  const cand = String(text)
+  const live = String(node.nodeValue == null ? '' : node.nodeValue)
+  let range
+  try { range = doc.createRange() } catch { return null }
+  let w = null
+  try {
+    node.nodeValue = cand
+    range.setStart(node, 0)
+    range.setEnd(node, cand.length)
+    const r = range.getBoundingClientRect().width
+    // Zero means laid out nowhere (jsdom, detached), NOT "fits everything".
+    if (Number.isFinite(r) && r > 0) w = r
+  } finally {
+    node.nodeValue = live
   }
-  if (!pillMeasureCtx) return null
-  const cs = getComputedStyle(el)
-  pillMeasureCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
-  const w = pillMeasureCtx.measureText(text).width
-  return Number.isFinite(w) ? w : null
+  return w
 }
 export function pillFitLabel(label, avail, measure) {
   if (!avail) return null

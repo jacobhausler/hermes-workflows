@@ -100,10 +100,51 @@ const em8 = s => s.length * 8
   assert.equal(pillFitName(null, 'x'), null, 'no element -> null')
   assert.equal(pillFitName({ clientWidth: 0, scrollWidth: 0 }, 'x'), null, 'unlaid-out element -> null')
   assert.equal(pillFitName({ clientWidth: 300, scrollWidth: 200 }, 'x'), null, 'unclipped element -> null')
-  assert.equal(pillFitName({ clientWidth: 100, scrollWidth: 200 }, 'x'), null, 'clipped but no canvas in node -> null (no guessed width)')
+  assert.equal(pillFitName({ clientWidth: 100, scrollWidth: 200 }, 'x'), null, 'clipped but no text node -> null (no guessed width)')
 }
 
-// -- 5. the rendered pill still clamps at 28 chars on a whole word --------------
+// -- 5. measurement rides the element's OWN rendered text (no canvas host) ------
+// The SDK-only law forbids constructing a measuring host, so the width comes
+// from the pill's own text node read through a Range: 8px per laid-out char
+// here. Building an element is a law break, never a fallback.
+const laidOut = (text, clientWidth) => {
+  const node = { nodeType: 3, nodeValue: text }
+  const span = { start: 0, end: 0 }
+  return {
+    firstChild: node,
+    clientWidth,
+    get scrollWidth() { return node.nodeValue.length * 8 },
+    ownerDocument: {
+      createRange: () => ({
+        setStart: (_n, i) => { span.start = i },
+        setEnd: (_n, i) => { span.end = i },
+        getBoundingClientRect: () => ({ width: (span.end - span.start) * 8 })
+      }),
+      createElement: () => { throw new Error('SDK-only law: pill measurement must not build a host') }
+    }
+  }
+}
+{
+  const label = 'Isolated review workflow…'
+  const el = laidOut(label, 182)
+  assert.equal(pillFitName(el, label), 'Isolated review…', 'a clipped pill fits through its own text node')
+  assert.equal(el.firstChild.nodeValue, label, 'the live text node is restored: measuring leaves the render untouched')
+  // A short label whose CSS ellipsis lands mid-word: the CANDIDATE carries the
+  // ellipsis (the DOM string does not), and it fits the same way.
+  const short = 'Fix the sign-off gate'
+  const el2 = laidOut(short, 90)
+  assert.equal(pillFitName(el2, short), 'Fix the…', 'a short clipped label also steps back to a whole word')
+  assert.equal(el2.firstChild.nodeValue, short, 'restored after the short-label fit')
+  // A slot that already holds the clamped label claims no fit (no needless shrink).
+  assert.equal(pillFitName(laidOut(label, 400), label), null, 'unclipped: no fit claim')
+  // A host that reports zero laid-out width (jsdom, detached) is unmeasurable,
+  // never "everything fits".
+  const flat = laidOut(label, 100)
+  flat.ownerDocument.createRange = () => ({ setStart() {}, setEnd() {}, getBoundingClientRect: () => ({ width: 0 }) })
+  assert.equal(pillFitName(flat, label), null, 'zero-width layout -> null (no guessed fit)')
+}
+
+// -- 6. the rendered pill still clamps at 28 chars on a whole word --------------
 {
   const run = { id: 'r1', name: 'Isolated review workflow — held at the sign-off gate', status: 'running' }
   const tree = Pill({ run, sid: 'S1', open: false, onToggle: () => {} })
