@@ -250,8 +250,8 @@ try {
   const U = (state, run, theme) => `http://127.0.0.1:${port}/proof/capture/index.html?state=${state}&run=${run}${theme ? `&theme=${theme}` : ''}`
   const SCENES = [
     { name: 'tray-1440', url: U('tray-expanded', 'demo-hold', ''), w: 1440, h: 1000, theme: 'dark', reflow: { w: 640, h: 900, name: 'tray-1440-reflow-640' } },
-    { name: 'tray-720', url: U('tray-expanded', 'demo-steer', ''), w: 720, h: 1000, theme: 'dark', reflow: { w: 1440, h: 1000, name: 'tray-720-reflow-1440' } },
-    { name: 'tray-640', url: U('tray-expanded', 'demo-steer', 'light'), w: 640, h: 900, theme: 'light', reflow: { w: 1440, h: 1000, name: 'tray-640-reflow-1440' } }
+    { name: 'tray-720', url: U('tray-expanded', 'demo-model', ''), w: 720, h: 1000, theme: 'dark', reflow: { w: 1440, h: 1000, name: 'tray-720-reflow-1440' } },
+    { name: 'tray-640', url: U('tray-expanded', 'demo-model', 'light'), w: 640, h: 900, theme: 'light', reflow: { w: 1440, h: 1000, name: 'tray-640-reflow-1440' } }
   ]
   for (const s of SCENES) {
     await setVP(s.w, s.h)
