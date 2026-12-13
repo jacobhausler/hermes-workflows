@@ -242,7 +242,8 @@ def make_steer_proof(door, owner, env):
     second_details = pa._view(r, full=True)
     second_node = ((second_details or {}).get("nodes") or {}).get("tune") or {}
     child_result = second_node.get("output") or {}
-    if (second_node.get("status") != "done" or second_node.get("spawn") != 1
+    second_log_name = Path(str(second_node.get("log_path") or "")).name
+    if (second_node.get("status") != "done" or second_log_name != "tune.a1.log"
             or child_result.get("pulled") != [prior_cue, current_cue]
             or child_result.get("repull") != []):
         raise SystemExit("frame-11 fake child did not consume the actual attempt-2 bake")
@@ -382,9 +383,10 @@ def make_steer_proof(door, owner, env):
                          f"expected={expected_attempt_history!r} actual={projected_history!r}")
     attempts_count = node.get("attempts")
     current_attempt = max((item["attempt"] for item in attempts), default=None)
-    if node.get("status") != "done" or node.get("spawn") != 1 or current_attempt != 2:
+    node_log_name = Path(str(node.get("log_path") or "")).name
+    if node.get("status") != "done" or node_log_name != "tune.a1.log" or current_attempt != 2:
         raise SystemExit(f"frame-11 dashboard lacks the second source-proven spawn: "
-                         f"{node.get('status')!r}/spawn={node.get('spawn')!r}/attempt={current_attempt!r}")
+                         f"{node.get('status')!r}/{node_log_name!r}/attempt={current_attempt!r}")
 
     child_pulls = []
     for item in attempts:
@@ -427,7 +429,7 @@ def make_steer_proof(door, owner, env):
         "pre_transition_node": {"status": tune_before.get("status"),
                                 "attempts": tune_before.get("attempts")},
         "post_transition_node": {"status": node.get("status"), "attempts": attempts_count,
-                                "spawn": node.get("spawn")},
+                                "spawn": attempts[-1]["spawn"]},
         "current_attempt": current_attempt,
         "attempt_history": attempts,
         "revision_binding": {
