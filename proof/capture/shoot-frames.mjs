@@ -413,6 +413,7 @@ const SCENE_PROBE = `(() => {
   return JSON.stringify({
     fixture_kind: fx.kind || null,
     actual_host: fx.actualHost === true,
+    fleet_source: fx.fleetSource || null,
     focus_session_id: fx.focus?.sessionId || null,
     settings_reads: fx.settingsReads || [],
     focused_owned_run_ids: owned,
@@ -438,7 +439,12 @@ const SCENE_PROBE = `(() => {
       ...fx.answering,
       context: gate?.querySelector('.wf-gate-ctx')?.innerText?.trim() || null,
       modal_text: gate?.innerText?.replace(/\\s+/g, ' ').trim() || null,
-      option_disabled: [...(gate?.querySelectorAll('[data-gate-opt]') || [])].map(b => b.disabled)
+      pending_control: (() => {
+        const b = gate?.querySelector('.wf-gate-cta')
+        return b ? { text: (b.innerText || '').trim(), disabled: b.disabled,
+          aria_disabled: b.getAttribute('aria-disabled') } : null
+      })(),
+      option_count: gate?.querySelectorAll('[data-gate-opt]')?.length || 0
     } : null,
     steer: fx.steerEvidence || null,
     demo_steer_status: fx.demoSteerStatus || null,
@@ -976,7 +982,10 @@ for (const f of TABLE) {
         const httpPosts = requests.filter(request => request.method === 'POST')
         const nonLoopback = requests.filter(request => ['http:', 'https:'].includes(request.protocol) &&
           !['127.0.0.1', 'localhost'].includes(request.hostname))
-        const pendingVisible = (answer.modal_text || '').includes('Saving') &&
+        const pendingControl = answer.pending_control || {}
+        const pendingVisible = pendingControl.disabled === true && pendingControl.aria_disabled === 'true' &&
+          (pendingControl.text || '').includes('Saving') &&
+          (pendingControl.text || '').includes('duplicate clicks ignored') && answer.option_count === 0 &&
           (answer.modal_text || '').includes('duplicate clicks ignored')
         if (sceneProbe.fixture_kind !== 'RC11 synthetic capture fixture' || sceneProbe.actual_host ||
             answer.mode !== 'mock-only in-process pending replay' || answer.mock_post_calls !== 1 || !answer.pending ||
