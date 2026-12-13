@@ -7486,9 +7486,18 @@ export function WorkflowsPane({ landing = false } = {}) {
     const rows = [...host0.querySelectorAll('.wf-fleet-row')]
     if (!rows.length) return
     if (key === 'a' || key === 'A') {
+      const firstAsk = rows.find(r => {
+        const control = r.querySelector('.wf-fleet-ask, .wf-fleet-opts button')
+        if (!control || getComputedStyle(control).display === 'none') return false
+        const bounds = control.getBoundingClientRect()
+        return bounds.width > 0 && bounds.height > 0
+      })
+      // A docked narrow rail carries no answer control. Do not steal `a` there
+      // to focus a visually similar but non-actionable held row; only focus a
+      // row whose answer surface is actually visible in this container.
+      if (!firstAsk) return
       e.preventDefault()
-      const firstAsk = rows.find(r => r.querySelector('.wf-fleet-ask'))
-      ;(firstAsk || rows[0]).focus()
+      firstAsk.focus()
       return
     }
     if (key !== 'j' && key !== 'k') return

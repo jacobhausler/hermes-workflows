@@ -632,9 +632,11 @@ const ACTIVE = `(() => {
   if (!a || a === document.body) return JSON.stringify({ tag: a ? a.tagName : null })
   const door = a.closest('[data-wf-modal="gate"]')
   const row = a.closest('.wf-fleet-row')
+  const answerVisible = row && [...row.querySelectorAll('.wf-fleet-ask, .wf-fleet-opts button')]
+    .some(c => { const b = c.getBoundingClientRect(); return getComputedStyle(c).display !== 'none' && b.width > 0 && b.height > 0 })
   const s = getComputedStyle(a), r = a.getBoundingClientRect()
   return JSON.stringify({ tag: a.tagName, text: (a.textContent || '').trim().slice(0, 48),
-    rowTitle: row?.querySelector('.wf-fleet-title')?.textContent?.trim() || null,
+    rowTitle: row?.querySelector('.wf-fleet-title')?.textContent?.trim() || null, answerVisible: !!answerVisible,
     aria: a.getAttribute('aria-label'), gateOpt: a.hasAttribute('data-gate-opt'), dataKey: a.getAttribute('data-key'), inDoor: !!door,
     firstOpt: !!door && a === door.querySelector('[data-gate-opt]'),
     focusVisible: a.matches(':focus-visible'), outline: s.outlineStyle + ' ' + s.outlineWidth + ' ' + s.outlineColor + ' offset ' + s.outlineOffset,
@@ -651,13 +653,13 @@ async function keyboardGate () {
   for (let i = 0; i < 160; i++) {
     await press('Tab')
     a = await stop(); toDoor.push(brief(a)); tabsToRow++
-    if (!a.inDoor && a.rowTitle) break
+    if (!a.inDoor && a.rowTitle && a.answerVisible) break
   }
-  if (!a || !a.rowTitle) return { ok: false, reason: 'Tab never reached a fleet row', tabs_to_row: tabsToRow, trail_to_answer: toDoor }
+  if (!a || !a.rowTitle || !a.answerVisible) return { ok: false, reason: 'Tab never reached a row with a visible answer surface', tabs_to_row: tabsToRow, trail_to_answer: toDoor }
   await press('a')
   const shortcutFocus = await stop()
   toDoor.push({ ...brief(shortcutFocus), shortcut: 'a' })
-  if (!shortcutFocus.rowTitle || !shortcutFocus.focusVisible || !shortcutFocus.rowTitle.includes('Isolated review workflow')) {
+  if (!shortcutFocus.rowTitle || !shortcutFocus.answerVisible || !shortcutFocus.focusVisible || !shortcutFocus.rowTitle.includes('Isolated review workflow')) {
     return { ok: false, reason: 'a did not focus the first held answer row', shortcut_a_focus: shortcutFocus, trail_to_answer: toDoor }
   }
   let tabsFromRow = 0
