@@ -2783,6 +2783,25 @@ export function SessionStrip() {
     window.addEventListener('click', onDocClick)
     return () => window.removeEventListener('click', onDocClick)
   }, [expanded, trayExpanded])
+  // H1 (06-toast): publish the band this strip occupies so the held-arrival
+  // toast docks ABOVE the pills instead of over them (frame 06 covered the third
+  // running pill for 30px, and every pill at 640-792). The strip's own top edge
+  // is the one fact that survives tray expansion, pill wrapping and container
+  // width; a ResizeObserver re-publishes on any of those. Nothing mounted => the
+  // band is 0 and the toast keeps its plain 28px inset.
+  useEffect(() => {
+    const el = railRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const box = el.getBoundingClientRect()
+      const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 0
+      $toastLift.set(vh ? Math.max(0, Math.round(vh - box.top)) : Math.max(0, Math.round(box.height)))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => { ro.disconnect(); $toastLift.set(0) }
+  }, [pairKey])
   if (!pairKey || !owned.length) return null
   const openRun = id => { $selRun.set(id); host.navigate('/workflows') }
   return jsxs('div', {
@@ -3235,6 +3254,12 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
 // arrivals, but only the host instance draws the toast — two stacked copies
 // left a second toast under the door after the first one was answered.
 const $toastHost = atom(null)
+// H1 (06-toast, R20:370-374 'no covered controls'): the composer strip
+// publishes the viewport band it occupies so the arrival toast can dock ABOVE
+// every actionable dock control instead of over the pill row. Measured from the
+// strip's own top edge — never a constant — because the band grows with tray
+// expansion, pill wrapping and container width. 0 = no strip mounted.
+export const $toastLift = atom(0)
 
 /** Clip to n characters with one ellipsis (r4:toasttray copy budget). */
 function clipChars(text, n) {
@@ -3246,16 +3271,30 @@ function HeldToast({ run, more = 0, onDismiss, onAnswer }) {
   const gate = run.held_gate || {}
   const requester = gateAsker(gate).full
   const dwell = heldFor(run)
-  const where = [displayTitle(run), gate.id].filter(Boolean).join(' / ')
-  // RC-10 copy budget: the provenance line is <=64 characters as TEXT, not
-  // only as clipped pixels (the 104-char line wrapped three rows); the full
-  // run / gate pair rides the title attribute.
-  const ageLine = clipChars(dwell ? `held ${dwell} · ${where}` : where, 64)
+  // H1 (06-toast, R20:370-374 'no covered controls'): the toast never sits over
+  // the composer collection. The strip publishes the band it occupies
+  // ($toastLift); the toast's bottom rides that band plus 12px of air, so a
+  // mounted toast cannot cover an actionable dock pill — frame 06 lost 'Observed
+  // model retry…' to a 30px overlap, and the 640-792 widths lost all three. No
+  // strip mounted (band 0) keeps the measured 28px inset unchanged.
+  const dockLift = useValue($toastLift) || 0
+  const title = displayTitle(run)
+  const where = [title, gate.id].filter(Boolean).join(' / ')
+  // M2 (RC-10 copy budget, W61-63): one fact per line. The heading already
+  // carries the requester, so the age line must not restate the workflow that
+  // heading names; the gate scope leads and only a title that ADDS identity
+  // follows, so the 64-char clip can never eat the scope (frame 06 cut
+  // 'held at the sign-off' and printed the workflow twice). The full run / gate
+  // pair stays on the title attribute, and the requester, question and age are
+  // all still on the surface.
+  const titleAddsIdentity = !!title && !(requester && title.toLowerCase().includes(requester.toLowerCase()))
+  const scope = [gate.id ? `gate ${gate.id}` : '', titleAddsIdentity ? title : ''].filter(Boolean).join(' · ')
+  const ageLine = clipChars([dwell ? `held ${dwell}` : '', scope].filter(Boolean).join(' · ') || where, 64)
   return jsxs('div', {
     role: 'status', 'data-wf-toast': 'held', className: 'wf-toast',
     // Fixed placement rides inline: the sheet styles plugin classes only and
     // never positions against the page (test_tab_polish_48 guard).
-    style: { position: 'fixed', right: 28, bottom: 28, zIndex: 55 },
+    style: { position: 'fixed', right: 28, bottom: 28 + (dockLift ? dockLift + 12 : 0), zIndex: 55 },
     children: [
       // The ◇ stays copy-neutral inside the bordered surface (the border
       // carries the status, the copy carries the meaning).

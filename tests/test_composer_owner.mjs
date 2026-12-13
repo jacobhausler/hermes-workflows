@@ -159,8 +159,10 @@ export const Fragment = 'Fragment'
     const gateAsker = new Function('gateRequester', `${functionSource('gateAsker')}; return gateAsker`)(gateRequester)
     const element = (type, props, key) => ({ type, props: props || {}, key })
     const heldToast = new Function('jsxs', 'jsx', 'gateAsker', 'gateRequester', 'heldFor', 'displayTitle', 'clipChars', 'HELD_GLYPH',
+      'useValue', '$toastLift',
       `${functionSource('HeldToast')}; return HeldToast`)(element, element, gateAsker, gateRequester, () => '7m',
-        run => run.name, (text, n) => String(text).length <= n ? String(text) : `${String(text).slice(0, n - 1)}…`, '◇')
+        run => run.name, (text, n) => String(text).length <= n ? String(text) : `${String(text).slice(0, n - 1)}…`, '◇',
+        a => (a && typeof a.get === 'function' ? a.get() : null), { get: () => 0, set: () => {} })
     const run = {
       id: 'demo-hold', name: 'Isolated review workflow', owner: { session_id: 'chat:demo-hold-owner' },
       owner_profile: 'atlas', held_gate: { id: 'sign', question: 'Sign off the batch for release?',
