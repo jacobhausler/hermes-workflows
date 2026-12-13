@@ -2215,6 +2215,50 @@ export function railModel(ownedRunsList, expanded = false) {
   }
 }
 
+/** Width fit for the pill name (est-jf71c, REVISIONS item 14 pill-name law):
+ *  the 28-char clamp is a CAP, not a promise — at 13px a long name can still
+ *  overrun the pill's min(360px,100%) cap, and the browser's CSS ellipsis then
+ *  cuts INSIDE a word (measured at this head: 'Isolated review workflow…'
+ *  overran its 182px slot by 15px and painted 'Isolated review workflo…').
+ *  Measure the clamped label against the slot it was actually given and step
+ *  back to the longest WHOLE-WORD prefix that fits: the ellipsis and the
+ *  pill's footprint, 13px type and controls stay exactly as they were. A
+ *  label that already fits (or a measurement host with no canvas 2d) is left
+ *  untouched — honest degradation, never a fabricated width. */
+let pillMeasureCtx
+function pillTextWidth(el, text) {
+  if (pillMeasureCtx === undefined) {
+    const c = typeof document !== 'undefined' ? document.createElement('canvas') : null
+    pillMeasureCtx = c && c.getContext ? c.getContext('2d') : null
+  }
+  if (!pillMeasureCtx) return null
+  const cs = getComputedStyle(el)
+  pillMeasureCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+  const w = pillMeasureCtx.measureText(text).width
+  return Number.isFinite(w) ? w : null
+}
+export function pillFitLabel(label, avail, measure) {
+  if (!avail) return null
+  const words = String(label || '').replace(/…$/, '').split(/\s+/).filter(Boolean)
+  for (let k = words.length; k > 0; k--) {
+    const cand = words.slice(0, k).join(' ').replace(/\s*[—–-]+$/, '') + '…'
+    if (cand === '…') continue
+    const w = measure(cand)
+    // No measurable host ⇒ return null (keep the clamped label) rather than
+    // guessing a width and cutting the name shorter than it needs to be.
+    if (w == null) return null
+    if (w <= avail - 2) return cand
+  }
+  return null
+}
+export function pillFitName(el, label) {
+  if (!el) return null
+  const avail = el.clientWidth
+  // Not clipped (scrollWidth == clientWidth when text-overflow has nothing to
+  // cut) → the rendered label is already whole-word; nothing to do.
+  if (!avail || el.scrollWidth <= avail + 1) return null
+  return pillFitLabel(label, avail, t => pillTextWidth(el, t))
+}
 /** The run pill — r4:toasttray (RC-17, item 14): ONE 44px line at 13px,
  *  `◇ name · held 7m · 5/6` — status glyph in tone ink, the name cut at 28
  *  characters (the whole name rides the tooltip), the status word in tone
@@ -2237,6 +2281,29 @@ export function Pill({ run, sid, open, onToggle }) {
     short = (cut || name.slice(0, 27)) + '…'
   }
   const { word, bits } = pillFacts(run)
+  // est-jf71c (REVISIONS item 14 pill-name law): the clamped label is measured
+  // against the slot the flex row actually gave it; a label that would be
+  // re-cut by the browser's ellipsis steps back to the longest whole word.
+  // Shrink-only and idempotent (a fitted label measures as fitting, so the
+  // effect/observer never grows it back into a clip); the fit is keyed to the
+  // clamped string so a retitled run never shows a stale label.
+  const nameRef = useRef(null)
+  const [fit, setFit] = useState(null)
+  const shown = fit && fit.text === short ? fit.label : short
+  useEffect(() => {
+    const el = nameRef.current
+    if (!el) return undefined
+    const apply = () => {
+      const next = pillFitName(nameRef.current, short)
+      if (!next) return
+      setFit(prev => (prev && prev.text === short && prev.label === next) ? prev : { text: short, label: next })
+    }
+    apply()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const ro = new ResizeObserver(apply)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [short])
   return jsx('div', {
     role: 'group', className: 'wf-pill',
     // Instance label in the tooltip headline; the demoted template rides
@@ -2266,7 +2333,7 @@ export function Pill({ run, sid, open, onToggle }) {
         onClick: e => { e?.stopPropagation?.(); onToggle?.() },
         children: [
           jsx('span', { 'aria-hidden': true, style: { color: trayInk(st) }, children: statusGlyph(st) }, 'glyph'),
-          jsx('span', { className: 'wf-pill-name', children: short }, 'name'),
+          jsx('span', { ref: nameRef, className: 'wf-pill-name', children: shown }, 'name'),
           jsx('span', { className: 'wf-pill-word', style: { color: trayInk(st) }, children: `· ${word}` }, 'word'),
           jsx('span', { className: 'wf-pill-facts', children: `· ${bits.join(' · ')}` }, 'facts')
         ]
