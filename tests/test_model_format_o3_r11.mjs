@@ -70,7 +70,7 @@ const agent = { id: 'tune', type: 'agent', model: configured, provider: 'local-d
   assert.equal(providerEquivalent.configured, null,
     'a provider-prefixed pin equals the same canonical route ID without the own-provider prefix')
 
-  const punctuationModel = ['cl', 'aude-', '3.5-', 'son', 'net'].join('')
+  const punctuationModel = 'claude-synthetic-3.5-preview'
   const punctuationRoute = punctuationModel.replace('3.5-', '3-5-')
   const anthropicPin = modelOf({ ...agent, model: `anthropic/${punctuationModel}`, provider: 'anthropic' }, null)
   const anthropicEquivalent = modelOf({ ...agent, model: `anthropic/${punctuationModel}`, provider: 'anthropic' }, {
