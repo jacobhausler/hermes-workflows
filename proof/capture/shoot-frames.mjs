@@ -134,7 +134,7 @@ export const BATTLE = [
   { frame: 'r5-pulse-pair-reduce.png', state: 'fleet', ...B, ...D, theme: 'dark', pair: 700, motion: 'reduce',
     notes: 'the same pair under prefers-reduced-motion: reduce — no admitted animation (motion_probe.anims empty), and the 700 ms pair must be pixel-identical (law: changed = 0)' },
   { frame: 'r5-keyboard-gate.png', state: 'fleet', ...D, theme: 'dark', keys: 'gate',
-    notes: 'KEYBOARD-ONLY flow over the landing: real Tab key events (CDP Input) from a cold page to the held row\u2019s Answer control, Enter opens the door, then Tab walks the door\u2019s focus trap until focus is back on the FIRST option; the shot holds that focus ring; keyboard.trail is every stop' },
+    notes: 'KEYBOARD-ONLY flow over the landing: real CDP Tab reaches the held row, `a` focuses its answerable row, two Tab stops reach the separate Answer control, Enter opens the door, and Tab stays in the focus trap at the first option with the focus ring visible' },
   ...[640, 720, 792, 2560].flatMap(w => ['dark', 'light'].map(theme => ({
     frame: `r5-band-${w}${theme === 'light' ? '-light' : ''}.png`, state: 'fleet', ...B, w, h: w === 2560 ? 1440 : 1024, theme,
     notes: `battle census landing at ${w}px, ${theme}: the band tier with 14 running rows, long/unicode names and one row of every other group`
@@ -618,10 +618,12 @@ async function pulsePair (f, mainFile) {
 }
 // Real key events (CDP Input → Blink's own keyboard path: default actions,
 // :focus-visible heuristics and the door's onKeyDown all run as for a human).
-const KEYS = { Tab: 9, Enter: 13 }
+const KEYS = { Tab: 9, Enter: 13, a: 65 }
 const press = async k => {
-  const base = { key: k, code: k, windowsVirtualKeyCode: KEYS[k], nativeVirtualKeyCode: KEYS[k] }
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(k === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {}) })
+  const base = { key: k, code: k === 'a' ? 'KeyA' : k, windowsVirtualKeyCode: KEYS[k], nativeVirtualKeyCode: KEYS[k] }
+  const text = k === 'Enter' ? { text: String.fromCharCode(13), unmodifiedText: String.fromCharCode(13) }
+    : k === 'a' ? { text: 'a', unmodifiedText: 'a' } : {}
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...text })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
   await sleep(40)
 }
@@ -629,9 +631,11 @@ const ACTIVE = `(() => {
   const a = document.activeElement
   if (!a || a === document.body) return JSON.stringify({ tag: a ? a.tagName : null })
   const door = a.closest('[data-wf-modal="gate"]')
+  const row = a.closest('.wf-fleet-row')
   const s = getComputedStyle(a), r = a.getBoundingClientRect()
-  return JSON.stringify({ tag: a.tagName, text: (a.textContent || '').trim().slice(0, 48), aria: a.getAttribute('aria-label'),
-    gateOpt: a.hasAttribute('data-gate-opt'), dataKey: a.getAttribute('data-key'), inDoor: !!door,
+  return JSON.stringify({ tag: a.tagName, text: (a.textContent || '').trim().slice(0, 48),
+    rowTitle: row?.querySelector('.wf-fleet-title')?.textContent?.trim() || null,
+    aria: a.getAttribute('aria-label'), gateOpt: a.hasAttribute('data-gate-opt'), dataKey: a.getAttribute('data-key'), inDoor: !!door,
     firstOpt: !!door && a === door.querySelector('[data-gate-opt]'),
     focusVisible: a.matches(':focus-visible'), outline: s.outlineStyle + ' ' + s.outlineWidth + ' ' + s.outlineColor + ' offset ' + s.outlineOffset,
     boxShadow: s.boxShadow, rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } })
@@ -641,12 +645,30 @@ async function keyboardGate () {
   const stop = async () => JSON.parse(await evalJson(ACTIVE))
   const toDoor = []
   let a = null
+  let tabsToRow = 0
+  // Establish a keydown target inside the list, then use the authored `a`
+  // shortcut to focus the first held row before tabbing to its sibling action.
   for (let i = 0; i < 160; i++) {
     await press('Tab')
-    a = await stop(); toDoor.push(brief(a))
-    if (!a.inDoor && /^Answer/.test(a.text || '')) break
+    a = await stop(); toDoor.push(brief(a)); tabsToRow++
+    if (!a.inDoor && a.rowTitle) break
   }
-  if (!a || !/^Answer/.test(a.text || '')) return { ok: false, reason: 'no Answer control reached in 160 Tab presses', trail_to_answer: toDoor }
+  if (!a || !a.rowTitle) return { ok: false, reason: 'Tab never reached a fleet row', tabs_to_row: tabsToRow, trail_to_answer: toDoor }
+  await press('a')
+  const shortcutFocus = await stop()
+  toDoor.push({ ...brief(shortcutFocus), shortcut: 'a' })
+  if (!shortcutFocus.rowTitle || !shortcutFocus.focusVisible || !shortcutFocus.rowTitle.includes('Isolated review workflow')) {
+    return { ok: false, reason: 'a did not focus the first held answer row', shortcut_a_focus: shortcutFocus, trail_to_answer: toDoor }
+  }
+  let tabsFromRow = 0
+  for (let i = 0; i < 2; i++) {
+    await press('Tab')
+    a = await stop(); toDoor.push(brief(a)); tabsFromRow++
+  }
+  if (!a || !/^Answer/.test(a.text || '') || a.inDoor) {
+    return { ok: false, reason: 'two Tab presses from A-focused row did not reach Answer…',
+      tabs_from_row: tabsFromRow, active: a, trail_to_answer: toDoor }
+  }
   const atAnswer = a
   await press('Enter')
   await sleep(400)
@@ -662,7 +684,9 @@ async function keyboardGate () {
   }
   return {
     ok: !!(doorOpen && final && final.firstOpt && !leftDoor),
-    tabs_to_answer: toDoor.length, trail_to_answer: toDoor, answer_control: atAnswer,
+    tabs_to_answer: tabsToRow + tabsFromRow, tabs_to_row: tabsToRow,
+    shortcut_a_focus: shortcutFocus, tabs_from_row: tabsFromRow,
+    trail_to_answer: toDoor, answer_control: atAnswer,
     enter_opened_door: doorOpen, focus_after_enter: afterEnter,
     door_tabs_to_first_option: inDoorTrail.length, door_trail: inDoorTrail, focus_left_door: leftDoor,
     first_option: final
