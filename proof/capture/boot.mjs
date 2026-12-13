@@ -296,6 +296,22 @@ function composerDock () {
     ]
   })
 }
+// Frame 10 (v52 close): the deck measures the fan strip in a 1132px CONTENT
+// column — SIX 182px cells over five 8px gutters (the sheet's six-track cap).
+// The card that carries it spends 54px of chrome before the grid starts: the
+// M4 open-card inset (8px each side, the `wf-dcard is-open` inline style), the
+// card's 18px padding and its 1px rule. The transcript pads 24px each side.
+// So the column that actually DELIVERS 1132 to the grid is
+// 1132 + 2*(8+18+1) + 2*24 = 1234. The old 1202 stood for "1132 + 22 chrome +
+// 48", i.e. 22px of card chrome — the open card has been 18+1+8 = 27 per side
+// since M4, which starved the grid of 32px and drew 6 x 176.66 tiles instead
+// of the deck's 6 x 182. tests/test_fan_grid_frame10_column.mjs re-derives all
+// four numbers from the shipped plugin/shell bytes, so this constant cannot go
+// stale again without going red.
+const FAN_GRID_SIX_ACROSS = 6 * 182 + 5 * 8          // 1132: six 182px tracks + five 8px gutters
+const FAN_CARD_CHROME = 2 * (8 + 18 + 1)             // 54: M4 inset + card padding + card rule
+const FANSTRIP_COLUMN = FAN_GRID_SIX_ACROSS + FAN_CARD_CHROME + 2 * 24  // 1234
+
 function tree () {
   // r4:chat (08/09/18): the screen an operator actually has in a chat — the
   // WORKFLOWS pane docked left, the transcript's ::workflow cards in the main
@@ -329,12 +345,13 @@ function tree () {
   if (state === 'directive' || state === 'fanstrip') {
     return jsx('div', {
       className: 'fx-transcript',
-      // Frame 10 (round 4): the target measures the strip in a 1132px content
-      // column; the fixture's 720px transcript is a fixture constant, not a
-      // host value. fanstrip gives the card that column (1132 + 22 card chrome
-      // + 48 transcript pad, border-box); ?tw=<px> overrides it, so the same
-      // state also proves the grid law at a narrow transcript (tw=720).
-      style: state === 'fanstrip' ? { maxWidth: `${Number(q.get('tw')) || 1202}px` } : undefined,
+      // Frame 10 (round 4, v52 close): the target measures the strip in a
+      // 1132px content column; the fixture's 720px transcript is a fixture
+      // constant, not a host value. fanstrip gives the card that column
+      // (1132 + 54 card chrome + 48 transcript pad = FANSTRIP_COLUMN above);
+      // ?tw=<px> overrides it, so the same state also proves the grid law at a
+      // narrow transcript (tw=720 -> 618 content -> six 96px tracks).
+      style: state === 'fanstrip' ? { maxWidth: `${Number(q.get('tw')) || FANSTRIP_COLUMN}px` } : undefined,
       children: regs.directive.data.name === 'workflow'
         ? regs.directive.data.render({ attrs: { id: runId } })
         : null
