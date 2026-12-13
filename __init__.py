@@ -5673,17 +5673,7 @@ def act_wait(args):
 def _graph_revision(r):
     """The run's current graph revision "<seq>:<sha16>", or None when the run
     has no graph.json (unknown run / no graph to pin)."""
-    try:
-        data = (r / "graph.json").read_bytes()
-    except OSError:
-        return None
-    seq = 0
-    try:
-        with (r / "amends.jsonl").open("r", encoding="utf-8") as f:
-            seq = sum(1 for line in f if line.strip())
-    except OSError:
-        pass
-    return f"{seq}:{hashlib.sha256(data).hexdigest()[:16]}"
+    return _common.graph_revision(r)
 
 def _revision_cas(r, args):
     """Compare-and-set on the graph revision. Tokenless (key absent/None) =

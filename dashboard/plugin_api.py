@@ -305,6 +305,13 @@ def _view(r, full=False, lock_state=None):
             "started": st.get("started"), "owner": st.get("owner"),
             "nodes_done": st["done"], "nodes_skipped": st["skipped"], "nodes_total": st["total"],
             "updated": (r / "events.jsonl").stat().st_mtime if (r / "events.jsonl").exists() else 0}
+    # Every held row and full detail view needs the same graph identity to scope
+    # transient gate receipts. Use wfcommon's CAS token, not a guessed version;
+    # ordinary non-held census rows avoid the extra graph/ledger read.
+    if full or st["held_gate"]:
+        graph_revision = common.graph_revision(r)
+        if graph_revision is not None:
+            view["graph_revision"] = graph_revision
     # l8i (instance-label-first law): the display-title resolver rides every
     # row — lane_key + description when the read model carries them (the door
     # stamps lane_key at launch; description rides the graph root). Honest

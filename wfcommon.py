@@ -33,6 +33,24 @@ from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
 
+def graph_revision(run_dir):
+    """Canonical run graph token: amendment-line count plus graph-byte digest.
+
+    The same token scopes revision-bound UI receipts and the door's CAS checks.
+    """
+    run_dir = Path(run_dir)
+    try:
+        data = (run_dir / "graph.json").read_bytes()
+    except OSError:
+        return None
+    seq = 0
+    try:
+        with (run_dir / "amends.jsonl").open("r", encoding="utf-8") as ledger:
+            seq = sum(1 for line in ledger if line.strip())
+    except OSError:
+        pass
+    return f"{seq}:{hashlib.sha256(data).hexdigest()[:16]}"
+
 def jload(p, default=None, *, object_pairs_hook=None):
     # est-7hp3f: explicit UTF-8 — a locale (C) decode would raise
     # UnicodeDecodeError on any non-ASCII row the UTF-8 writers emitted

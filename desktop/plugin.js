@@ -2807,6 +2807,29 @@ export function gateRequester(gate) {
 }
 
 export const GATE_RECEIPT_DWELL_MS = 10_000
+// Pane instances share this transition store. The census exposes the canonical
+// graph revision; the definition signature is a compatibility fallback for
+// older read models that do not yet carry it.
+const $gateReceipts = atom({})
+let gateReceiptSnapshot = {}
+function publishGateReceipts(next) {
+  gateReceiptSnapshot = next
+  $gateReceipts.set(next)
+}
+const MAX_GATE_RECEIPTS = RUNS_PAGE_SIZE * RUNS_MAX_PAGES
+function gateReceiptRevision(run) {
+  const gate = run?.held_gate || {}
+  const revision = run?.graph_revision ?? gate.graph_revision ?? gate.revision
+  if (typeof revision === 'string' && revision) return `graph:${revision}`
+  return `gate:${JSON.stringify([gate.question ?? null,
+    Array.isArray(gate.options) ? gate.options : null, gate.context ?? null])}`
+}
+function gateReceiptKey(run) {
+  const gateId = run?.held_gate?.id
+  return run?.id && gateId
+    ? JSON.stringify([String(run.id), String(gateId), gateReceiptRevision(run)])
+    : null
+}
 export function gateReceiptPhase(receipt, now = Date.now()) {
   if (!receipt || receipt.answer === undefined || !Number.isFinite(receipt.receivedAt)) return 'none'
   return now - receipt.receivedAt >= GATE_RECEIPT_DWELL_MS ? 'settled' : 'visible'
@@ -2913,7 +2936,8 @@ export function optionLabel(opt) {
  *  provenance, never touches a composer, and never resumes — the owning
  *  agent drives the runner. An {ok:false} door answer is an ERROR, not a
  *  successful mutation (api() throws; the options stay retryable). */
-export function GateActions({ runId, gate, owner, answered, events, modal = false, row = false, onSaved = null }) {
+export function GateActions({ runId, gate, owner, answered, events, modal = false, row = false,
+  receiptSettled = false, onSaved = null }) {
   const qc = useQueryClient()
   const [recorded, setRecorded] = useState(null) // {answer, at} — this write, pre-refetch
   const [failed, setFailed] = useState(null)
@@ -3007,6 +3031,12 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
       `${HELD_GLYPH} Held · requester: ${gateRequester(gate) || 'not recorded'} · ${runId} / ${gate.id}`)
   ]
   if (saved !== undefined) {
+    if (receiptSettled) {
+      return jsx('div', {
+        className: modal ? 'wf-gate-foot' : 'wf-micro text-(--ui-text-tertiary)',
+        children: 'Answer recorded · waiting for the current gate state.'
+      })
+    }
     const dwell = gateDwell(gate, savedSrc, events)
     // REVISIONS item 3's row tier: the receipt is ONE line inside the row
     // bounds — never a full-width bar and never a second card. The who/what/
@@ -3237,14 +3267,15 @@ function HeldToast({ run, more = 0, onDismiss, onAnswer }) {
  *  Motion: appears immediately (expand 0ms); the held border breathes through
  *  the shared allocator ('attention', --dur-attention) and is still under
  *  reduced motion or a refused budget. */
-function GateModal({ run, onClose, onNext = null, onReceipt = null, heldRuns = null }) {
+function GateModal({ run, onClose, onNext = null, onReceipt = null, heldRuns = null, receipt = null }) {
   const gate = run.held_gate || {}
-  // A fresh door per gate: 'Next held' swaps the run under the same mount, and
-  // the fold/receipt state must never carry over to the next decision.
-  return jsx(GateDoor, { run, gate, onClose, onNext, onReceipt, heldRuns }, `${run.id}:${gate.id || ''}`)
+  // A fresh door per gate revision: 'Next held' or a refreshed graph must not
+  // carry a prior revision's local success state into the new decision.
+  return jsx(GateDoor, { run, gate, onClose, onNext, onReceipt, heldRuns, receipt },
+    gateReceiptKey(run) || `${run.id}:${gate.id || ''}`)
 }
 
-function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns }) {
+function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = null }) {
   // The list row carries no event ledger; the run's detail read (the record's
   // own cached query) supplies gate.held for the dwell and, after a refetch,
   // the durable answer record. Absent detail -> honest absence (no dwell).
@@ -3254,13 +3285,18 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns }) {
   const panelRef = useRef(null)
   const events = (detail && detail.events) || run.events || null
   const dwell = gateDwell(gate, null, events)
-  const record = detail ? gateAnswerFor(detail, { id: gate.id }, detail.nodes && detail.nodes[gate.id]) : null
-  const answered = done || record
+  const detailMatches = !(typeof detail?.graph_revision === 'string' && typeof run?.graph_revision === 'string'
+    && detail.graph_revision !== run.graph_revision)
+  const record = detail && detailMatches ? gateAnswerFor(detail, { id: gate.id }, detail.nodes && detail.nodes[gate.id]) : null
+  const sharedReceipt = receipt && receipt.runId === run.id && receipt.gateId === gate.id
+    && receipt.revision === gateReceiptRevision(run) ? receipt : null
+  const answered = record || sharedReceipt || done
+  const receiptSettled = !!sharedReceipt && sharedReceipt.phase === 'settled' && !record
   const asker = gateAsker(gate)
   const askerLine = asker.recorded ? `asked by ${asker.short}` : asker.short
   const context = typeof gate.context === 'string' ? gate.context.trim() : ''
   const others = (heldRuns || []).filter(r => r && r.id !== run.id && r.held_gate)
-  const doorId = `door:${run.id}:${gate.id || ''}`
+  const doorId = `door:${gateReceiptKey(run) || `${run.id}:${gate.id || ''}`}`
   const breathe = motionBridge.pass(doorId, answered ? [] : [{ id: doorId, cls: 'attention', token: '--dur-attention' }]).has(doorId)
   useEffect(() => () => { motionBridge.pass(doorId, []) }, [doorId])
   useEffect(() => {
@@ -3321,7 +3357,8 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns }) {
         }, 'gm-ctx-toggle') : null,
         context && ctxOpen ? jsx('div', { className: 'wf-gate-ctx', children: context }, 'gm-ctx') : null,
         jsx(GateActions, {
-          runId: run.id, owner: run.owner, answered: record, events, modal: true,
+          runId: run.id, owner: run.owner, answered: record || sharedReceipt || done, events, modal: true,
+          receiptSettled,
           gate: { id: gate.id, question: gate.question, options: gate.options, context: gate.context },
           onSaved: rec => { setDone(rec); if (typeof onReceipt === 'function') onReceipt(rec) }
         }, 'gm-actions'),
@@ -7027,8 +7064,8 @@ function statusGlyph(status) { return STATUS_GLYPH[String(status || 'pending').t
  *  question alone at 15/600 primary on line 2. Wide tiers offer ≤3 options as
  *  44px inline buttons when there is no context; compact (420–899) always keeps
  *  a labeled `Answer…` action that opens the keyboard-safe door. A successful
- *  answer is a run+gate keyed 10s receipt; after dwell, a stale held row leaves
- *  the Held list. Refusals never create that transition. */
+ *  answer is keyed by run, gate, and graph revision for 10s; after dwell, a stale
+ *  held row leaves the Held list. Refusals never create that transition. */
 export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = null, onSaved = null }) {
   const t = templateTag(run)
   const held = String(run.status || '').toLowerCase() === 'held'
@@ -7330,35 +7367,37 @@ export function WorkflowsPane({ landing = false } = {}) {
   // next. A key leaves the queue when its hold releases (liveQueue below).
   const [toastQueue, setToastQueue] = useState([])
   const [dismissedToast, setDismissedToast] = useState(() => new Set())
-  // A successful answer is a local transition receipt, keyed by the exact
-  // run+gate pair so a stale held census cannot restore the old action.
-  const [gateReceipts, setGateReceipts] = useState({})
+  // Receipt authority is shared across rail, landing, and record-rail mounts.
+  const gateReceipts = useValue($gateReceipts) || {}
   const [receiptNow, setReceiptNow] = useState(() => Date.now())
   const seenHeld = useRef(null)
   const heldKey = r => `${r.id}:${r.held_gate?.id || ''}`
+  const receiptStateFor = run => {
+    const key = gateReceiptKey(run)
+    const receipt = key ? gateReceipts[key] : null
+    if (!receipt || receipt.revision !== gateReceiptRevision(run)) return null
+    const phase = gateReceiptPhase(receipt, receiptNow)
+    return phase === 'none' ? null : { ...receipt, phase }
+  }
   const receiptFor = run => {
-    const receipt = gateReceipts[heldKey(run)]
-    return receipt && receipt.gateId === run.held_gate?.id && gateReceiptPhase(receipt, receiptNow) === 'visible'
-      ? receipt : null
+    const receipt = receiptStateFor(run)
+    return receipt && receipt.phase === 'visible' ? receipt : null
   }
-  const receiptSettledFor = run => {
-    const receipt = gateReceipts[heldKey(run)]
-    return receipt && receipt.gateId === run.held_gate?.id && gateReceiptPhase(receipt, receiptNow) === 'settled'
-  }
+  const receiptSettledFor = run => receiptStateFor(run)?.phase === 'settled'
   const displayRuns = runs.filter(run => !receiptSettledFor(run))
   useEffect(() => {
-    setGateReceipts(previous => {
-      let changed = false
-      const next = {}
-      for (const [key, receipt] of Object.entries(previous)) {
-        const live = runs.some(run => run && run.id === receipt.runId && run.status === 'held'
-          && run.held_gate?.id === receipt.gateId && heldKey(run) === key)
-        if (live) next[key] = receipt
-        else changed = true
-      }
-      return changed ? next : previous
-    })
-  }, [runs])
+    if (!data) return undefined
+    const live = new Set(runs.filter(run => run && run.status === 'held').map(gateReceiptKey).filter(Boolean))
+    const previous = gateReceiptSnapshot
+    const next = {}
+    let changed = false
+    for (const [key, receipt] of Object.entries(previous)) {
+      if (live.has(key)) next[key] = receipt
+      else changed = true
+    }
+    if (changed) publishGateReceipts(next)
+    return undefined
+  }, [data])
   useEffect(() => {
     const expiry = Math.min(...Object.values(gateReceipts)
       .map(receipt => receipt.receivedAt + GATE_RECEIPT_DWELL_MS)
@@ -7396,18 +7435,30 @@ export function WorkflowsPane({ landing = false } = {}) {
   const dropToast = key => setToastQueue(q => q.filter(k => k !== key))
   const recordGateAnswer = (run, saved) => {
     const gateId = run?.held_gate?.id
-    if (!run?.id || !gateId || !saved || saved.answer === undefined) return
-    const key = heldKey(run)
+    const key = gateReceiptKey(run)
+    if (!run?.id || !gateId || !key || !saved || saved.answer === undefined) return
+    const revision = gateReceiptRevision(run)
     const receivedAt = Date.now()
-    setGateReceipts(previous => ({
-      ...previous,
-      [key]: { runId: run.id, gateId, answer: saved.answer, at: typeof saved.at === 'string' ? saved.at : null, receivedAt }
-    }))
+    const next = {}
+    for (const [priorKey, receipt] of Object.entries(gateReceiptSnapshot)) {
+      if (receipt.runId === run.id && receipt.gateId === gateId && priorKey !== key) continue
+      next[priorKey] = receipt
+    }
+    next[key] = { runId: run.id, gateId, revision, answer: saved.answer,
+      at: typeof saved.at === 'string' ? saved.at : null, receivedAt }
+    const oldest = Object.entries(next).sort((a, b) => a[1].receivedAt - b[1].receivedAt)
+    while (Object.keys(next).length > MAX_GATE_RECEIPTS && oldest.length) {
+      const [oldKey] = oldest.shift()
+      if (oldKey !== key) delete next[oldKey]
+    }
+    publishGateReceipts(next)
     setReceiptNow(receivedAt)
-    setDismissedToast(previous => previous.has(key) ? previous : new Set([...previous, key]))
-    dropToast(key)
+    const toastKey = heldKey(run)
+    setDismissedToast(previous => previous.has(toastKey) ? previous : new Set([...previous, toastKey]))
+    dropToast(toastKey)
   }
   const modalRun = askRun ? (runs.find(r => r && r.id === askRun.id && r.status === 'held') || askRun) : null
+  const modalReceipt = modalRun ? receiptStateFor(modalRun) : null
   // REVISIONS item 3: the row's 'Answer…' opens the door OVER THE LIST the
   // operator was reading — the door is the answer surface, so it must not
   // tear the landing down behind it (the shipped Asks pill jumped to the
@@ -7714,7 +7765,7 @@ export function WorkflowsPane({ landing = false } = {}) {
         onAnswer: () => { dropToast(toastKey); openAskDoor(toastRun) }
       }, 'held-toast') : null,
       modalRun ? jsx(GateModal, {
-        run: modalRun, onClose: () => setAskRun(null), onNext: openAskDoor,
+        run: modalRun, receipt: modalReceipt, onClose: () => setAskRun(null), onNext: openAskDoor,
         onReceipt: rec => { setAskRun(r => (r ? { ...r, receipt: true } : r)); recordGateAnswer(modalRun, rec) },
         heldRuns: runs.filter(r => r && r.status === 'held')
       }, 'gate-modal') : null
