@@ -3305,12 +3305,15 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // NodeCard by extraction pass a fixed dependency list, and a shared glyph map
   // would have to join it. Same words as the fleet row's STATUS_GLYPH table.
   // r5:layout: a dead runner leaves its in-flight node 'stale' (an interrupted
-  // card is the same ending), so both read the fleet table's '!' — the lookup
-  // used to miss and paint the pending '⋯' on frame 13's stalled card.
+  // card is the same ending), so both read the fleet table's alarm glyph —
+  // the lookup used to miss and paint the pending '⋯' on frame 13's stalled
+  // card. r5:word (est-6zkip delta 25): `!` stays licensed to the verdict
+  // alarms (stale/budget); an interrupted node is calm/resumable and leads
+  // with the neutral em-dash, exactly as the fleet table does.
   const CARD_GLYPH = {
     running: '›', held: HELD_GLYPH, failed: '!', done: '✓', partial: '!',
     stopped: '□', skipped: '□', cancelled: '□', pending: '⋯', waiting: '⋯',
-    interrupted: '!', stale: '!'
+    interrupted: '—', stale: '!'
   }
   const isGate = def.type === 'gate'
   const liveGate = gate && gate.id === def.id ? gate : null
@@ -3346,12 +3349,17 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // settled animation. Inspection reframes are immediate (no 120/160ms
   // literals, no transition-colors classes): hover is a static lift.
   const tone = NODE_TONE[status] || NODE_TONE.pending
-  // r4:record — O-1(a)/RC-15: the WORD tier (glyph + status word) reads the
-  // registered status inks; tone.color is the WIRE palette (done/pending/
-  // stopped measured 1.2-1.4:1 as text). Inlined: the UI-imports guard
-  // evaluates this component against a slice of the file.
-  const sk = String(status).toLowerCase()
-  const ink = sk === 'running' || sk === 'held' || sk === 'failed' ? `var(--wf-status-${sk})` : sk === 'done' ? 'var(--wf-status-finished)' : 'var(--wf-status-neutral)'
+  // r5:word (O-2(a), est-6zkip deltas 25/26/34): the WORD tier (glyph + status
+  // word) reads the tone table's ink column directly. That column used to fork
+  // here with an inline re-derivation because the calm rows aliased
+  // EDGE_TONE.skipped — a HOST utility chain (--ui-text-tertiary), so a themed
+  // host could paint a third grey and every settled verdict word measured as
+  // chrome next to the wire tier (24-fleet-720: 'Interrupted 2/4' and 'Budget
+  // exhausted 10m' vs registered 'Failed — …'). The calm rows now carry
+  // var(--wf-status-neutral) in `color` while their border/fill stay on the
+  // quiet wire tier, so one read serves every surface and the inline fork is
+  // deleted. Wires keep EDGE_TONE; a cap/stop never buys a fourth colour.
+  const ink = tone.color
   const motion = cardMotion(runId, def, status, st, liveGate)
   // (the Dot that consumed the activity pair is gone — S2's one glyph; the
   // card's live pulse rides cardMotion on the admitted glyph lane)
@@ -3379,7 +3387,18 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
         // full frame's gate receipts above the dock without shrinking the type.
         maxHeight: contentGate ? 'none' : 96,
         borderRadius: 'var(--wf-radius-card)',
-        background: selected ? 'var(--wf-selected)' : 'var(--wf-card-lift)',
+        // r5:lift (REVISIONS item 4 / tone law (c), est-6zkip delta 1): the
+        // verdict-carrying terminations (done / partial / failed) paint the
+        // LIFTED plate --wf-verdict-lift, one step above the flat --wf-card-lift
+        // every other card sits on. The token was registered in round 2 and had
+        // ZERO consumers: the 19-gallery capture measured a 300x62 plate at
+        // #0e0f12 for all three, i.e. a verdict looked like every non-verdict.
+        // The lift is the ONLY surface difference partial owns (its word stays
+        // neutral, no fourth colour). Selection still outranks it.
+        background: selected ? 'var(--wf-selected)'
+          : status === 'done' || status === 'partial' || status === 'failed'
+            ? 'var(--wf-verdict-lift)'
+            : 'var(--wf-card-lift)',
         opacity: 1,
         borderColor: selected ? 'var(--wf-selected-border)'
           : status === 'failed' ? tone.borderColor
@@ -3549,8 +3568,15 @@ export const NODE_TONE = {
   held: { color: 'var(--wf-status-held)', borderColor: 'var(--wf-status-held)', calm: false, ui: 'warn' },
   done: { color: 'var(--wf-status-finished)', borderColor: EDGE_TONE.done, calm: true, ui: 'good' },
   failed: { color: 'var(--wf-status-failed)', borderColor: 'color-mix(in srgb, var(--wf-status-failed) 70%, transparent)', calm: true, ui: 'bad' },
-  stopped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, calm: true, ui: 'muted' },
-  skipped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, calm: true, ui: 'muted' }
+  // r5:word: the calm rows' INK is the registered neutral token, not
+  // EDGE_TONE.skipped (a host utility chain). `borderColor`/`fill` stay on the
+  // quiet wire tier — a settled stop is neutral in word and in chrome. Without
+  // this split the word column read --ui-text-tertiary, so a themed host
+  // painted a third grey and the neutral tier disappeared into metadata
+  // (est-6zkip deltas 25/26/34; tone table: interrupted/stopped/skipped/
+  // cancelled/partial = one gray word, never rose/amber, never a fourth hue).
+  stopped: { color: 'var(--wf-status-neutral)', borderColor: EDGE_TONE.skipped, calm: true, ui: 'muted' },
+  skipped: { color: 'var(--wf-status-neutral)', borderColor: EDGE_TONE.skipped, calm: true, ui: 'muted' }
 }
 // The ask vocabulary says 'waiting', the read model says 'pending' — the SAME
 // entry, not a twin: one table, one voice.
@@ -5864,9 +5890,11 @@ function RecordHeader({ detail }) {
         children: '← Back'
       }),
       // The status word is the FIRST coloured text in the row (item 6): the
-      // tone table, the ONE glyph, no second dot beside it (S2).
+      // tone table, the ONE glyph, no second dot beside it (S2). r5:word —
+      // the ink is the tone row itself (registered --wf-status-* for every
+      // state); the inline re-derivation that lived here is deleted.
       jsx('span', {
-        key: 'status', className: 'wf-rec-status', style: { color: (toneKey === 'running' || toneKey === 'held' || toneKey === 'failed' ? `var(--wf-status-${toneKey})` : toneKey === 'done' ? 'var(--wf-status-finished)' : 'var(--wf-status-neutral)') },
+        key: 'status', className: 'wf-rec-status', style: { color: (NODE_TONE[toneKey] || NODE_TONE.pending).color },
         children: `${statusGlyph(detail.status)} ${runStatusLabel(detail)}`
       }),
       jsx('span', { key: 'name', className: 'wf-rec-name', title: displayTitle(detail), children: displayTitle(detail) }),
@@ -7008,9 +7036,13 @@ const landingEmpty = (roots, onRefresh) => jsxs('div', {
 /** RC11: the per-status corner glyph — the state word always rides beside it;
  *  nothing renders as glyph-only. Parity laps (01/22): the budget-cap law is
  *  '! Budget exhausted' neutral (partial loses the ◐ half-disk) and the
- *  running identity is the thin U+203A chevron the frame paints, not ▸. */
+ *  running identity is the thin U+203A chevron the frame paints, not ▸.
+ *  r5:word (tone table, est-6zkip delta 25): `!` is licensed to the two
+ *  VERDICT alarms the table names — budget/stale. An interrupted run is a
+ *  calm neutral (unfinished, resumable), so it leads with the neutral em-dash
+ *  the table gives it: the stop must not read as a fault. */
 const STATUS_GLYPH = { running: '›', held: HELD_GLYPH, failed: '!', done: '✓', partial: '!',
-  interrupted: '!', stopped: '□', skipped: '·', cancelled: '·', budget: '!', pending: '⋯', waiting: '⋯', stale: '!' }
+  interrupted: '—', stopped: '□', skipped: '·', cancelled: '·', budget: '!', pending: '⋯', waiting: '⋯', stale: '!' }
 function statusGlyph(status) { return STATUS_GLYPH[String(status || 'pending').toLowerCase()] || '⋯' }
 /** The fleet row — REVISIONS item 1's two-baseline anatomy, 64px pitch. The
  *  row's whole right side is BOUNDED (max-content ledger columns + one 44px

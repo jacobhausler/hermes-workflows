@@ -289,17 +289,38 @@ check('band wrap with a walled gutter still pierces nothing', () => {
   assert.ok(!pierces(d, rects, ['lanes', 'summarize']), `the route pierces nothing: ${d}`)
 })
 
-// -- stale glyph lookup -------------------------------------------------------
-check('stale and interrupted node cards lead with !, not the pending ⋯', () => {
-  for (const status of ['stale', 'interrupted']) {
+// -- stale/interrupted glyph lookup ------------------------------------------
+// est-6zkip (tone table, REVISIONS item 19 / O-2(a)): `!` is licensed to the
+// VERDICT alarms (budget/stale) only. An interrupted run is a calm neutral, so
+// it leads with the neutral em-dash — and neither may ever fall back to the
+// pending ⋯ (the r4 regression this guard was born from).
+check('stale leads with ! and interrupted with the neutral em-dash, never the pending ⋯', () => {
+  for (const [status, glyph] of [['stale', '!'], ['interrupted', '\u2014']]) {
     const card = mod.NodeCard({ runId: 'r', def: { id: 'embed' }, st: { status }, gate: null, events: [] })
     const glyphs = find(card, e => e.props?.['aria-hidden'] === true && typeof e.props.children === 'string')
       .map(e => e.props.children)
-    assert.ok(glyphs.includes('!'), `${status} card glyphs: ${JSON.stringify(glyphs)}`)
+    assert.ok(glyphs.includes(glyph), `${status} card glyphs: ${JSON.stringify(glyphs)}`)
     assert.ok(!glyphs.includes('⋯'), `${status} card never reads pending: ${JSON.stringify(glyphs)}`)
   }
   const pending = mod.NodeCard({ runId: 'r', def: { id: 'later' }, st: { status: 'pending' }, gate: null, events: [] })
   assert.ok(find(pending, e => e.props?.['aria-hidden'] === true && e.props.children === '⋯').length === 1, 'positive control: pending stays ⋯')
+})
+
+// -- verdict lift (est-6zkip delta 1) ----------------------------------------
+// Tone law (c): verdict-carrying terminations (done/partial/failed) paint the
+// LIFTED plate; every other state, and every inspection reframe, stays on the
+// flat tier, and selection outranks both. The token existed with zero
+// consumers, so the 19-gallery capture measured three verdict cards on the
+// same #0e0f12 as non-verdicts.
+check('done/partial/failed cards take the verdict-lift plate; other states stay flat', () => {
+  const bg = props => mod.NodeCard({ runId: 'r', def: { id: 'n' }, gate: null, events: [], ...props }).props.style.background
+  for (const status of ['done', 'partial', 'failed']) {
+    assert.equal(bg({ st: { status } }), 'var(--wf-verdict-lift)', `${status} card lifts`)
+  }
+  for (const status of ['running', 'pending', 'waiting', 'stopped', 'skipped', 'cancelled']) {
+    assert.equal(bg({ st: { status } }), 'var(--wf-card-lift)', `${status} card stays flat`)
+  }
+  assert.equal(bg({ st: { status: 'done' }, selected: true }), 'var(--wf-selected)', 'selection outranks the verdict lift')
 })
 
 // -- 26 med: the rail row backing the open record is marked -------------------
