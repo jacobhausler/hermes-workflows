@@ -1342,7 +1342,9 @@ const DIRECTIVE_INK = {
 export function directivePhrase(run, stale = false) {
   if (stale) return { text: runStatusLabel(run, true), ink: 'var(--wf-muted)' }
   if (run?.status === 'held') {
-    return { text: `Held — awaiting @${originLabel(run.owner, run.owner_profile)}`, ink: DIRECTIVE_INK.held }
+    const resolved = originLabel(run.owner, run.owner_profile)
+    const owner = typeof resolved === 'string' && resolved.trim() ? resolved.trim() : 'unknown'
+    return { text: `Held — awaiting @${owner}`, ink: DIRECTIVE_INK.held }
   }
   return { text: runStatusLabel(run), ink: DIRECTIVE_INK[run?.status] || 'var(--wf-status-neutral)' }
 }
@@ -1920,18 +1922,13 @@ export function MiniGraph({ detail }) {
 }
 
 // -- 1b. composer session strip (composer.underside, fallback composer.top) -----
-// The runs of the FOCUSED chat at its composer. Pure core (ownedRuns,
-// splitRuns, railModel, pillModel) so node can test the model without a DOM;
-// the O3 pane reuses ownedRuns for its "this chat" tag. Live runs render as one
-// horizontal PillRail row, one pill expanding to a MiniGraph node-strip above
-// the rail; terminal runs keep the fold. Fold/rail state is an in-memory
-// plugin atom — never localStorage.
+// The focused chat's live/attention collection sits at its composer. Pure core
+// models are node-testable; clean and failed history remain in Workflows, not
+// in this composer collection. Rail and tray state is in-memory only.
 
-// 2.1 (D5/D4): the terminal fold became the collection's clean-finished fold
-// ($trayFold) and the '+N more → Workflows' nav became an IN-PLACE full-index
-// expansion ($railAllExpanded) — both in-memory plugin atoms, never
-// localStorage, cleared on session switch exactly like $railOpen.
-export const $trayFold = atom(null) // collection clean-fold open while its sid owns the tray
+// 2.1 (D4): the '+N more → Workflows' navigation became an IN-PLACE full-index
+// expansion ($railAllExpanded) — an in-memory atom, never localStorage, cleared
+// on session switch exactly like $railOpen.
 export const $railAllExpanded = atom(null) // focused sid while the full run index is open in place
 // Which pill is expanded into the mini node-strip ABOVE the rail (#22 item 4):
 // {sid, runId} or null. In-memory plugin atom — never persisted, so a reload
@@ -2373,33 +2370,33 @@ export function trayLiveModel(runs) {
   return trayRunModel(runs).rows.map(r => r.run)
 }
 
-/** r4:toasttray (RC-17, REVISIONS item 14): the caption counts EXACTLY the
- *  runs the strip shows as pills (railModel's whole set: held → interrupted →
- *  running), explicitly naming that active-pill scope because the expanded
- *  tray may also show finished rows. Attention first: '2 active runs need you ·
- *  1 held · 1 partial'. The shipped 'N running workflows' counted the live
- *  arm only and sat over a held AND a partial pill: count and contents
- *  disagreed. A ledger with no attention reads 'N active runs' (no breakdown
- *  that would only repeat the number). Pure, node-testable. */
+// R12 tray membership follows the approved product clauses: held, partial and
+// running stay reachable; clean/failed history and unrelated pending states do
+// not occupy the composer collection. `partial` is the explicit REVISIONS item
+// 14 attention exception; Spec 17's clean terminal history remains absent.
+function trayCollectionModel(runs) {
+  const source = (runs || []).filter(Boolean)
+  const held = source.filter(r => r.status === 'held')
+  const partial = sortByUpdatedDesc(source.filter(r => r.status === 'partial'))
+  const running = trayOrder(source).filter(r => r.status === 'running')
+  return { held, partial, running, rows: [...held, ...partial, ...running] }
+}
+
+/** REVISIONS item 14: the caption count equals the collection pills. Lead with
+ *  the approved attention copy when any held/partial run needs attention;
+ *  running-only collections use the neutral active count. */
 export function trayRunningLabel(runs) {
-  const pills = railModel(runs || [], true).pills
-  const byId = new Map((runs || []).filter(Boolean).map(r => [r.id, r]))
-  const count = pills.length
-  const tally = new Map()
-  let running = 0
-  for (const p of pills) {
-    const raw = String(byId.get(p.id)?.status || 'pending').toLowerCase()
-    if (raw === 'running' || raw === 'pending') { running++; continue }
-    const w = raw === 'held' ? 'held' : String(statusLabel(raw)).toLowerCase()
-    tally.set(w, (tally.get(w) || 0) + 1)
-  }
-  const need = count - running
-  const noun = `${count} active ${count === 1 ? 'run' : 'runs'}`
+  const model = trayCollectionModel(runs)
+  const count = model.rows.length
+  const need = model.held.length + model.partial.length
   if (!count) return { count, need, line: 'No active runs' }
-  if (!need) return { count, need, line: `${count} active ${count === 1 ? 'run' : 'runs'}` }
-  const parts = [...tally].map(([w, n]) => `${n} ${w}`)
-  if (running) parts.push(`${running} running`)
-  const head = need === count ? `${noun} ${count === 1 ? 'needs' : 'need'} you` : noun
+  const noun = `${count === 1 ? 'run' : 'runs'}`
+  const head = need
+    ? `${count} ${noun} ${count === 1 ? 'needs' : 'need'} you`
+    : `${count} active ${noun}`
+  const parts = []
+  if (model.held.length) parts.push(`${model.held.length} held`)
+  if (model.partial.length) parts.push(`${model.partial.length} partial`)
   return { count, need, line: [head, ...parts].join(' · ') }
 }
 
@@ -2411,19 +2408,12 @@ export function flipChevron(current) {
   return current ? '▴' : '▾'
 }
 
-/** Pure visibility rule (2.1): the collection hides when the ledger is EMPTY
- *  (zero rows across every bucket — an empty ledger, a null ledger, or a bare
- *  {rows:[]}). A terminal-only ledger is NO LONGER an empty one: failed work
- *  keeps its attention row and clean work its fold (N05 supersedes the #230
- *  running-only ledger; the 'no empty bordered box' law stands). SETTINGS GATE
- *  (2nd arg) is UNTOUCHED — renders ONLY under `gate === true`, the answer of
- *  GET /settings; absent/null/false/truthy-non-boolean stay HIDDEN (default
- *  OFF while the native tray SDK area is unlanded). */
+/** The tray hides unless settings are literal true AND the filtered
+ *  collection contains a row. History-only ownership is an empty tray. */
 export function trayShouldShow(model, gate) {
   if (gate !== true) return false
-  const rows = Array.isArray(model) ? model : ((model && (model.rows || model.total != null)) ? (model.rows || []) : [])
-  if (model && typeof model === 'object' && !Array.isArray(model) && model.total != null) return model.total > 0
-  return !!rows.length
+  const rows = Array.isArray(model) ? model : (model?.rows || [])
+  return rows.length > 0
 }
 
 /** Pure tray/accordion transition table (exported so node can drive it
@@ -2582,37 +2572,19 @@ export function TrayChain({ runId, detail }) {
   return jsx('div', { className: 'wf-tray-chain', children: kids })
 }
 
-/** The tray family root (2.1 N05): collapsed RunTrayRow + the BUCKETED
- *  collection drop-down — attention (held) → failed → running rows, then the
- *  clean-finished fold (disclosure only above six; opening reveals the
- *  ENTIRE counted set with local scroll, capped at 360px). Failure never
- *  disappears because the total crossed the fold threshold. Zero-row ledger
- *  renders NOTHING (no empty bordered box). Hooks run UNCONDITIONALLY. */
+/** The tray family root: one settings-gated collection of held, partial and
+ *  running rows. Terminal history and unrelated states stay in Workflows; the
+ *  composer collection remains empty/unmounted when no approved row exists. */
 export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggleRow, onOpenPane, trayEnabled }) {
-  // sid blank = the mount owner pre-scoped under the focus-degraded law
-  // (SessionStrip): trust the given ledger (bucket laws still apply).
   const scoped = sid
     ? trayScoping(runs, sid)
     : (runs || []).filter(Boolean)
-  const col = collectionModel(scoped)
-  const liveRows = trayOrder(scoped)
-  // Settings gate rides as a PROP (F2 law — never an atom .get in a
-  // component): literal true only; the PillRail above is never gated.
-  const show = trayShouldShow({ total: scoped.length }, trayEnabled)
-  useTick(show && liveRows.length > 0)
-  const previous = useRef(null)
+  const col = trayCollectionModel(scoped)
+  const show = trayShouldShow({ rows: col.rows }, trayEnabled)
+  useTick(show && (col.held.length > 0 || col.running.length > 0))
   if (!show) return null
   const openRun = trayOpen && trayOpen.expanded && trayOpen.openRun ? trayOpen.openRun : null
-  const foldModel = trayCleanFoldModel(scoped, !!(trayOpen && trayOpen.foldOpen))
-  const fold = foldModel.fold
   const panelId = `wf-tray-${sid || 'focused'}`
-  const foldId = `${panelId}-finished`
-  const foldedNow = previous.current?.key === foldId && !previous.current.folds && fold.folds && !fold.open
-  previous.current = { key: foldId, folds: fold.folds }
-  const folding = foldedNow && motionBridge.pass(foldId, [{
-    id: foldId, cls: 'transition', token: '--dur-collapse', oneShot: true,
-    key: JSON.stringify([foldId, ...col.finished.map(r => r.id)])
-  }]).has(foldId)
   const rowNode = r => [
     jsx(RunTrayRunRow, {
       run: r, open: openRun === r.id,
@@ -2620,9 +2592,6 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
     }, `rrc-${r.id}`),
     openRun === r.id ? jsx(TrayPanel, { runId: r.id }, `tp-${r.id}`) : null
   ]
-  // r4:toasttray (RC-17): no 11px bucket captions — the header caption names
-  // the breakdown and every row its status word; the bucket ORDER stays
-  // (attention → interrupted → running → finished), one inset divider apart.
   const bucket = list => list.flatMap(rowNode)
   return jsxs('div', {
     ref: trayRef,
@@ -2639,39 +2608,9 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
             children: jsxs('div', {
               id: panelId, className: 'wf-tray-list',
               children: [
-                ...bucket(col.attention),
-                ...bucket(col.failed),
-                ...bucket(col.running),
-                fold.folds
-                  ? jsxs('div', { className: 'wf-tray-foldwrap', children: [
-                      jsx('button', {
-                        type: 'button', 'aria-expanded': !!fold.open, 'aria-controls': foldId,
-                        className: folding ? 'wf-tray-fold wf-collection-fold' : 'wf-tray-fold',
-                        onClick: () => $trayFold.set(!trayOpen?.foldOpen),
-                        children: fold.label
-                      }, 'fold-toggle'),
-                      fold.open
-                        ? jsxs('div', { id: foldId, className: 'wf-tray-foldrows', children: fold.rows.map(rec => rowNode(rec.run)) }, 'fold-rows')
-                        : null
-                    ] }, 'fold')
-                  : fold.rows.length
-                    ? jsxs('div', {
-                        className: 'wf-tray-finished', role: 'group',
-                        'aria-label': `Finished · ${fold.rows.length}`,
-                        children: [
-                          jsx('div', {
-                            className: 'wf-tray-finished-label', role: 'heading', 'aria-level': 3,
-                            style: {
-                              display: 'flex', alignItems: 'center', minHeight: 'var(--wf-touch)',
-                              margin: '4px 14px 0', fontSize: 'var(--wf-body-text)',
-                              fontWeight: 600, color: 'var(--ui-text-secondary)'
-                            },
-                            children: `Finished · ${fold.rows.length}`
-                          }, 'label'),
-                          ...bucket(fold.rows.map(rec => rec.run))
-                        ]
-                      }, 'finished')
-                    : null
+                ...bucket(col.held),
+                ...bucket(col.partial),
+                ...bucket(col.running)
               ]
             })
           }, 'drop')
@@ -2696,7 +2635,6 @@ export function SessionStrip() {
   const railOpen = useValue($railOpen)
   const trayState = useValue($trayOpen)
   const railAll = useValue($railAllExpanded)
-  const foldOpen = useValue($trayFold)
   const owned0 = ownedRuns(data?.runs || [], runtimeSid || '', storedSid || '')
   // #230 focus-degradation law: the tray accumulates by the run's OWN
   // ownership stamp. On packaged apps / SDK shapes where neither focused-chat
@@ -2775,13 +2713,10 @@ export function SessionStrip() {
       // Expanded panel sits ABOVE the pills: the strip stacks bottom-anchored
       // (composer.underside grows upward over the thread).
       expanded ? jsx(RailPanel, { runId: expanded, sid: pairKey }, expanded) : null,
-      // The bucketed collection: attention → failed → running → clean fold,
-      // collapsed row first. The tray is the expanded collection home; the
-      // pill rail stays the always-on glance (2.1: the rail carries
-      // attention + explicit failure + running previews; the terminal fold
-      // moved INTO the collection with the D5 delete).
+      // The composer collection is settings-gated; explicit history stays
+      // reachable from the Workflows view rather than being mixed into this tray.
       jsx(RunTray, {
-        runs: owned, sid: pairKey, trayOpen: trayState && trayState.expanded ? { ...trayState, foldOpen: !!foldOpen } : trayState, trayRef, trayEnabled: trayGate,
+        runs: owned, sid: pairKey, trayOpen: trayState, trayRef, trayEnabled: trayGate,
         onToggleHeader: () => $trayOpen.set(trayState && trayState.expanded ? null : toggleTray(trayState, null)),
         onToggleRow: id => $trayOpen.set(toggleTray(trayState, id)),
         onOpenPane: openRun

@@ -33,10 +33,9 @@
 //   YIELD      — a name yields space before status or controls at the narrow
 //                width: status word + Open stay whole and in view while the
 //                name ellipsises (names/facts give up space first).
-//   TRUTH      — caption count equals the active pills; the copy says ACTIVE so
-//                a finished row in the expanded collection cannot inflate the
-//                implied total; categories still sum exactly, 'need you' never
-//                rides a running pill, and no dangling dash / phantom notices.
+//   TRUTH      — the caption counts the visible held/partial/running rows in
+//                the approved attention-first copy; clean terminal history is
+//                absent, and no dangling dash / phantom notices are painted.
 //   O3         — the tray chain chip still states served/serving truth with
 //                attempt + configured detail riding its title.
 //
@@ -310,7 +309,7 @@ try {
       const rect = e => { const r = e.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom} }
       const list = document.querySelector('.wf-tray-list')
       const tray = document.querySelector('.wf-tray')
-      const row = document.querySelector('.wf-tray-row[data-tray-row="demo-steer"]')
+      const row = document.querySelector('.wf-tray-row[data-tray-row="demo-model"]')
       const open = row?.querySelector('.wf-tray-open')
       const status = row?.querySelector('.wf-tray-status')
       return JSON.stringify({
@@ -320,7 +319,8 @@ try {
         header: (() => { const h = document.querySelector('.wf-tray-head'); return h ? rect(h) : null })(),
         tray: tray ? rect(tray) : null,
         list: list ? {...rect(list), scrollTop:list.scrollTop, scrollHeight:list.scrollHeight, clientHeight:list.clientHeight} : null,
-        row: row ? {id:row.dataset.trayRow, rect:rect(row), status:status?.innerText || '', open:open ? {...rect(open), text:open.innerText, disabled:open.disabled, outlineStyle:getComputedStyle(open).outlineStyle, outlineWidth:getComputedStyle(open).outlineWidth} : null} : null
+        row: row ? {id:row.dataset.trayRow, rect:rect(row), status:status?.innerText || '', open:open ? {...rect(open), text:open.innerText, disabled:open.disabled, outlineStyle:getComputedStyle(open).outlineStyle, outlineWidth:getComputedStyle(open).outlineWidth} : null} : null,
+        finished_history_present: !!document.querySelector('.wf-tray-row[data-tray-row="demo-steer"]')
       })
     })()`
     const loadAt1440 = async () => {
@@ -369,20 +369,20 @@ try {
       await sleep(25)
       const f = JSON.parse(await evalJson(probe))
       tabPath.push({ tag:f.active.tag, cls:f.active.cls, text:f.active.text, rowId:f.active.rowId, scrollTop:f.list?.scrollTop ?? null })
-      if (f.active.rowId === 'demo-steer' && f.active.tag === 'BUTTON' && String(f.active.cls).includes('wf-tray-open')) {
+      if (f.active.rowId === 'demo-model' && f.active.tag === 'BUTTON' && String(f.active.cls).includes('wf-tray-open')) {
         tabTarget = f
         break
       }
     }
     let screenshot = null
     if (OUT && tabTarget) {
-      screenshot = OUT.replace(/\.json$/i, '.demo-steer-tab.png')
+      screenshot = OUT.replace(/\.json$/i, '.demo-model-tab.png')
       const shot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true })
       fs.mkdirSync(path.dirname(screenshot), { recursive: true })
       fs.writeFileSync(screenshot, Buffer.from(shot.data, 'base64'))
     }
     evidence.reachability = {
-      target: 'demo-steer Open button',
+      target: 'demo-model Open button',
       readyForWheel, wheel1440, wheelBefore, wheelSteps, wheelAfter,
       readyForTab, tab1440, tabBefore, tabStartIsBody, tabCount: tabPath.length,
       tabPath, tabTarget, screenshot
@@ -390,31 +390,31 @@ try {
     check('reachability fixture stayed ready for both fresh reflows',
       readyForWheel === 'tray-expanded' && readyForTab === 'tray-expanded',
       { readyForWheel, readyForTab })
-    check('finished Open stays visible at 1440 before reflow',
-      wheel1440.row?.id === 'demo-steer' && wheel1440.row.open &&
+    check('running Open stays visible at 1440 before reflow',
+      wheel1440.row?.id === 'demo-model' && wheel1440.row.open &&
       wheel1440.row.open.y >= 0 && wheel1440.row.open.bottom <= wheel1440.viewport.h &&
       wheel1440.row.open.x >= 0 && wheel1440.row.open.right <= wheel1440.viewport.w,
       { viewport: wheel1440.viewport, row: wheel1440.row })
-    check('active caption stays single-line within the 640px header width',
-      /^3 active runs · 1 held · 1 partial · 1 running$/.test(wheelBefore.caption?.text || '') &&
+    check('approved attention caption stays single-line within the 640px header width',
+      wheelBefore.caption?.text === '3 runs need you · 1 held · 1 partial' &&
       wheelBefore.caption?.lines === 1 && wheelBefore.caption.x >= wheelBefore.header.x &&
       wheelBefore.caption.x + wheelBefore.caption.w <= wheelBefore.header.x + wheelBefore.header.w - 13,
       { header: wheelBefore.header, caption: wheelBefore.caption })
-    check('finished row is present before the access leg',
-      wheelBefore.row?.id === 'demo-steer' && /Finished/.test(wheelBefore.row.status || '') &&
-      !!wheelBefore.list && !!wheelBefore.row.open,
-      { initially_visible: !!wheelInitiallyVisible, list: wheelBefore.list, row: wheelBefore.row })
-    const wheelAfterVisible = wheelAfter.row?.id === 'demo-steer' && wheelAfter.list &&
+    check('clean-finished history is absent while the running row stays reachable',
+      wheelBefore.finished_history_present === false && wheelBefore.row?.id === 'demo-model' &&
+      /Running/i.test(wheelBefore.row.status || '') && !!wheelBefore.list && !!wheelBefore.row.open,
+      { list: wheelBefore.list, row: wheelBefore.row, finished_history_present: wheelBefore.finished_history_present })
+    const wheelAfterVisible = wheelAfter.row?.id === 'demo-model' && wheelAfter.list &&
       wheelAfter.row.open.y >= wheelAfter.list.y - 1 &&
       wheelAfter.row.open.bottom <= wheelAfter.list.bottom + 1
-    check('finished Open stays visible or real CDP wheel reveals it when clipped',
+    check('running Open stays visible or real CDP wheel reveals it when clipped',
       wheelAfterVisible && (wheelInitiallyVisible
         ? wheelSteps.length === 0 && wheelAfter.list.scrollTop === wheelBefore.list.scrollTop
         : wheelSteps.length > 0 && wheelAfter.list.scrollTop > wheelBefore.list.scrollTop),
       { initially_visible: !!wheelInitiallyVisible, steps: wheelSteps.length, before: wheelBefore, after: wheelAfter })
-    check('native Tab reaches finished demo-steer Open from document start at 640',
-      tabStartIsBody && tabPath.length > 0 && tabTarget?.active.rowId === 'demo-steer' &&
-      tabTarget.active.cls.includes('wf-tray-open') && tabTarget.row?.id === 'demo-steer' &&
+    check('native Tab reaches running demo-model Open from document start at 640',
+      tabStartIsBody && tabPath.length > 0 && tabTarget?.active.rowId === 'demo-model' &&
+      tabTarget.active.cls.includes('wf-tray-open') && tabTarget.row?.id === 'demo-model' &&
       tabTarget.row.open.y >= tabTarget.list.y - 1 && tabTarget.row.open.bottom <= tabTarget.list.bottom + 1,
       { start: tabBefore.active, count: tabPath.length, target: tabTarget })
     check('Tab focus has a visible outline and screenshot receipt',
@@ -453,22 +453,20 @@ try {
       !ext.dash_hits.tray.length && !ext.dash_hits.pill.length,
       { tray: ext.dash_hits.tray, pill: ext.dash_hits.pill, rail_note: ext.dash_hits.rail.length })
     check(`no notices without a count (${name})`, !ext.notices_without_count.length, ext.notices_without_count)
-    // caption truth: leading count == pills painted; breakdown sums to it; 'need
-    // you' never rides a running pill.
+    // Caption truth: leading count equals the visible tray rows; held and partial
+    // are the explicit attention clauses, not a fabricated running count.
     const cap = ext.caption || ''
     const head = parseInt(cap, 10)
-    const parts = cap.split(' · ').slice(1).map(p => { const n = parseInt(p, 10); return { n, word: p } }).filter(p => Number.isFinite(p.n))
-    const sum = parts.reduce((a, p) => a + p.n, 0)
-    const runningTerm = parts.some(p => /running/.test(p.word))
-    const activeScope = /^\d+ active runs?(?: need you)?(?: · |$)/.test(cap)
+    const heldCount = ext.rows.filter(r => /held/i.test(r.status?.text || '')).length
+    const partialCount = ext.rows.filter(r => /partial/i.test(r.status?.text || '')).length
+    const history = ext.rows.find(r => r.id === 'demo-steer')
+    const active = ext.rows.find(r => r.id === 'demo-model')
     check(`caption truthful (${name})`,
-      head === ext.pills.length && (parts.length === 0 || sum === head) &&
-      !(cap.includes('need you') && runningTerm) && activeScope,
-      { cap, pills: ext.pills.length, sum, runningTerm, activeScope })
-    const finished = ext.rows.find(r => r.id === 'demo-steer')
-    check(`finished row remains a separate expanded row (${name})`,
-      !!finished && /Finished/.test(finished.status?.text || '') && /Open/.test(finished.open?.text || ''),
-      finished || null)
+      head === ext.rows.length && cap === `${ext.rows.length} runs need you · ${heldCount} held · ${partialCount} partial`,
+      { cap, rows: ext.rows.length, heldCount, partialCount })
+    check(`clean-finished history absent; running row stays Open (${name})`,
+      !history && !!active && /Running/i.test(active.status?.text || '') && /^Open$/.test(active.open?.text || ''),
+      { history: history || null, active: active || null })
     check(`each expanded row has one Open and no inline gate actions (${name})`,
       ext.rows.length > 0 &&
       ext.rows.every(r => r.open_count === 1 && /^Open$/.test(r.open?.text || '')) &&

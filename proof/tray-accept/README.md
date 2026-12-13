@@ -6,22 +6,21 @@ and asserts, per scene, the item-14 laws: FLUSH (expanded tray border box ==
 composer surface box), CONTAIN (pills, chips and Open inside the column and
 viewport), HANDOFF (exactly one Open per expanded row, no inline gate-answer
 controls), 44px pill button and node targets, a 13px text floor inside the tray, YIELD at
-640 (name ellipsises before status/Open), caption TRUTH (the count names the
-active-pill scope, categories sum exactly, and the four expanded rows do not
-misread as three pills), no 'need you' on a running term, no dangling dashes,
-and O-3 chain-chip truth — across three widths plus same-page reflow legs in
-both directions. Its fresh 1440→640 access leg asserts the finished `demo-steer`
-Open is visible when the short fixture list fits, or uses real CDP wheel input
-when it is clipped; native Tab traversal still checks the visible focus outline.
-Enter/Esc and fixture-server
-escape/root legs remain covered. The joined-tree rerun with the focused HANDOFF
-assertion passes 74/74 checks.
+640 (name ellipsises before status/Open), caption truth (the approved attention-first copy counts
+visible held/partial/running rows; clean-finished history is absent), no dangling dashes,
+and O-3 chain-chip truth — across three widths plus same-page reflow legs in both
+directions. Its fresh 1440→640 access leg asserts the active `demo-model` Open is visible
+when the short fixture list fits, or uses real CDP wheel input when clipped; native Tab
+traversal still checks the visible focus outline. Enter/Esc and fixture-server
+escape/root legs remain covered. The test output is the current assertion count; the prior
+74/74 receipt described the older finished-history behavior and is not current.
 
 Before browser scenes start, the witness runs the shared `proof/capture/fresh-demo-steer.mjs`
 generator/verifier, then serves the verified payload at the same no-store route used by
 `shoot-frames.mjs`. It records the proof, event-log, payload paths and hashes in its
-JSON evidence. This keeps the finished row engine-generated in the 720/640 scenes and
-never falls back to `mock/payloads.mjs` for `demo-steer`.
+JSON evidence. The generated terminal `demo-steer` row is retained as a negative
+control and must be absent from the tray; the fixture never falls back to
+`mock/payloads.mjs` for `demo-steer`.
 
 Run it explicitly (there is no auto-discovery and no skip-to-green):
 

@@ -108,21 +108,15 @@ for (const [name, f] of Object.entries({ trayRunModel, trayLiveModel, splitRuns,
   // rides the rail EXPLICIT (attention order: held, failed, then active).
   assert.deepEqual(railModel(rows).pills.map(p => p.id), ['p1', 'b1'],
     'railModel keeps the terminal partial visible on the rail (a cap may not swallow failure)')
-  // RunTray's sid-blank branch filters the live set itself; a partial-only
-  // ledger must render NOTHING (zero live rows).
+  // Partial is the explicit REVISIONS item 14 attention exception: the clean
+  // history exclusion does not erase a run that still needs follow-up.
   const tree = RunTray({ runs: [{ id: 'p1', status: 'partial' }], sid: '', trayOpen: null,
     trayRef: { current: null }, onToggleHeader: () => {}, onToggleRow: () => {},
     onOpenPane: () => {}, trayEnabled: true })
-  // 2.1 (N05): the bucketed collection keeps failed work ALIVE in the tray —
-  // a partial-only ledger renders the collapsed affordance (0 live) instead
-  // of vanishing; silence was the bug class (a failed run hidden by fold).
-  assert.notEqual(tree, null, 'RunTray with a partial-only ledger stays present — failure never leaves silently')
+  assert.notEqual(tree, null, 'RunTray keeps the partial attention row reachable')
   const collapsedEl = tree?.props?.children?.[0]
   const rendered = collapsedEl && typeof collapsedEl.type === 'function' ? collapsedEl.type(collapsedEl.props) : collapsedEl
-  // RC11 r4 (RC-17, item 14): the caption names the active PILL set — the
-  // rail keeps the terminal partial explicit, so only active runs are counted
-  // and its category remains named.
-  assert.ok(JSON.stringify(rendered).includes('1 active run needs you · 1 partial'), 'the collapsed caption scopes and names the partial pill')
+  assert.ok(JSON.stringify(rendered).includes('1 run needs you · 1 partial'), 'the caption uses the exact partial attention copy')
 }
 
 // -- (2) ELAPSED FREEZE law -----------------------------------------------------

@@ -1,4 +1,4 @@
-// RC11 collection lane: mount ownership, settings gate, and finished-history separation.
+// RC12 collection lane: composer ownership, settings gate, and active/history boundary.
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -105,9 +105,10 @@ export const Fragment='Fragment'
   ]
   assert.deepEqual(mod.ownedRuns([...rows, { id:'other-chat', status:'running', owner:{ session_id:'other' } }], 'stored-1').map(row => row.id),
     rows.map(row => row.id), 'only the focused chat owns these collection rows')
-  assert.equal(mod.trayShouldShow({ total: rows.length }, false), false, 'settings false hides the tray')
-  assert.equal(mod.trayShouldShow({ total: rows.length }, 'true'), false, 'truthy non-boolean settings do not enable the tray')
-  assert.equal(mod.trayShouldShow({ total: rows.length }, true), true, 'literal settings true enables the owned collection')
+  const visibleRows = rows.filter(row => ['held','partial','running'].includes(row.status))
+  assert.equal(mod.trayShouldShow({ rows: visibleRows }, false), false, 'settings false hides the tray')
+  assert.equal(mod.trayShouldShow({ rows: visibleRows }, 'true'), false, 'truthy non-boolean settings do not enable the tray')
+  assert.equal(mod.trayShouldShow({ rows: visibleRows }, true), true, 'literal settings true enables the owned collection')
   assert.equal(mod.RunTray({ runs:rows, sid:'stored-1', trayOpen:null, trayEnabled:false }), null,
     'settings-off RunTray renders no plugin tray even for owned rows')
 
@@ -143,19 +144,15 @@ export const Fragment='Fragment'
     'the joined requester path does not promote context/owner fallback')
 
   const label = walk(tree, node => node.props?.className === 'wf-tray-caption')[0]
-  assert.equal(label?.props.children, '3 active runs · 1 held · 1 partial · 1 running',
-    'the tray caption counts only the three active collection pills')
+  assert.equal(label?.props.children, '3 runs need you · 1 held · 1 partial',
+    'the caption counts only held, partial and running collection rows in the approved copy')
   const finishedLabel = walk(tree, node => node.props?.className === 'wf-tray-finished-label')
-  assert.equal(finishedLabel.length, 1, 'a directly shown clean-finished set has one visible section label')
-  assert.equal(finishedLabel[0].props.children, 'Finished · 1', 'the terminal row is explicitly outside the active caption')
-  assert.equal(finishedLabel[0].props.role, 'heading')
-  assert.equal(finishedLabel[0].props.style.fontSize, 'var(--wf-body-text)', 'the new label stays at the 13px tray text floor')
+  assert.equal(finishedLabel.length, 0, 'clean-finished history is not part of the composer collection')
   const finishedGroup = walk(tree, node => node.props?.className === 'wf-tray-finished')
-  assert.equal(finishedGroup.length, 1, 'finished history is its own labelled group')
-  assert.equal(finishedGroup[0].props.role, 'group')
+  assert.equal(finishedGroup.length, 0, 'the composer tray never mounts a terminal-history group')
   const trayRows = walk(tree, node => node.props?.className === 'wf-tray-row')
-  assert.deepEqual(trayRows.map(row => row.props['data-tray-row']), ['held-run','partial-run','running-run','finished-run'],
-    'active rows remain first and finished history remains separately reachable')
+  assert.deepEqual(trayRows.map(row => row.props['data-tray-row']), ['held-run','partial-run','running-run'],
+    'only held/partial attention and running rows stay in the composer collection')
   for (const row of trayRows) {
     const opens = walk(row, node => node.props?.className === 'wf-tray-open')
     assert.equal(opens.length, 1, `row ${row.props['data-tray-row']} has exactly one Open handoff`)
@@ -164,7 +161,7 @@ export const Fragment='Fragment'
   assert.equal(walk(tree, node => typeof node.type === 'function' && node.type.name === 'GateActions').length, 0,
     'the tray does not duplicate held-gate answer controls')
 
-  console.log('PASS test_r11_collection (single composer slot, empty ownership, literal settings gate, finished-history separation and Open access)')
+  console.log('PASS test_r11_collection (single composer slot, empty ownership, literal settings gate, active/history boundary and Open access)')
 } finally {
   rmSync(tmp, { recursive:true, force:true })
 }

@@ -272,58 +272,49 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   assert.equal(mod.RunTray({ runs: terminalOnly, sid: 'S1', trayOpen: null, trayRef: { current: null } }), null,
     'terminal-only ledger -> zero rows -> the tray renders nothing')
 
-  // live runs -> collapsed row has an explicit active-run caption (terminal
-  // rows do NOT count into N — d1 is in the ledger but leaves the active pills)
-  // est-z717: gate OFF (atom null = unanswered / settings say no) -> the
-  // STRIP still mounts for its owned runs (PillRail is the always-on
-  // surface), but the tray row renders NOTHING — no slim 'N running
-  // workflows' line anywhere.
-  globalThis.__stubRuns = [
-    mk('b1', 'running', 'S1', { nodes_done: 2, nodes_total: 5 }),
-  ]
+  // Settings OFF leaves the always-on PillRail but hides the optional tray.
+  globalThis.__stubRuns = [mk('b1', 'running', 'S1', { nodes_done: 2, nodes_total: 5 })]
   globalThis.__stubOverrides = new Map([[mod.$trayGate, false]])
   const gated = SessionStrip()
-  assert.ok(gated, 'z717: gate off -> the strip stays mounted (rail untouched)')
-  assert.ok(!/active run|need you|wf-tray/.test(textOf(gated)) && !findBy(gated, n => n.props?.className === 'wf-tray').length,
-    'z717: gate off -> NO tray row even with a live run (default OFF)')
+  assert.ok(gated, 'settings off keeps the strip mounted')
+  assert.ok(!findBy(gated, n => n.props?.className === 'wf-tray').length, 'settings off hides the tray')
   assert.equal(findBy(gated, n => typeof n.type === 'function' && n.type.name === 'PillRail').length, 1,
-    'z717: the PillRail is UNTOUCHED by the gate — always-on surface')
+    'the PillRail remains outside the settings gate')
+
+  // Held + running rows remain; clean history does not enter the composer list.
   globalThis.__stubRuns = [
     mk('h1', 'held', 'S1', { started: '2026-10-05T03:50:00Z', held_gate: { id: 'go', question: 'Ship?', options: ['ship', 'hold'] } }),
     mk('b1', 'running', 'S1', { nodes_done: 2, nodes_total: 5 }),
     mk('d1', 'done', 'S1', { nodes_done: 3, nodes_total: 3, updated: '2026-10-05T04:04:50Z' }),
   ]
   globalThis.__stubOverrides = new Map([[mod.$trayGate, true]])
-  const tree = SessionStrip()
-  assert.ok(tree, 'live runs + gate ON -> tray renders')
-  const txt = textOf(tree)
-  // RC11 r4 (item 14): the caption names the active runs shown as pills
-  // (held + running here; the terminal d1 leaves the active count) and names them.
-  assert.match(txt, /2 active runs · 1 held · 1 running/, 'caption names its active pill set and status parts')
-  assert.ok(/▾|▴/.test(txt), 'the row has the disclosure chevron')
-  assert.ok(!txt.includes('⌬'), 'the collapsed row is not the #22 pulse-glyph shape')
-  assert.ok(!/3 runs · 1 building · 1 held/.test(txt), 'the #22 aggregate label is retired')
+  const collapsed = SessionStrip()
+  assert.match(textOf(collapsed), /2 runs need you · 1 held/, 'collapsed caption uses the approved attention-first copy')
+  assert.ok(/▾|▴/.test(textOf(collapsed)), 'the row has the disclosure chevron')
+  assert.ok(!textOf(collapsed).includes('⌬'), 'the collapsed row is not the #22 pulse-glyph shape')
+  assert.ok(!/3 runs · 1 building · 1 held/.test(textOf(collapsed)), 'the #22 aggregate label is retired')
 
-  // expanded: one row per live run, MiniGraph for the opened row only; held
-  // decisions are opened from the fleet's GateActions surface, not duplicated
-  // inside this tray handoff row.
+  // Expanded: one row per approved collection member, guarded Open handoff, and
+  // no clean-finished history section.
   globalThis.__stubOverrides = new Map([[mod.$trayOpen, { expanded: true, openRun: 'b1' }], [mod.$trayGate, true]])
   globalThis.__stubDetail = { id: 'b1', name: 'b1', status: 'running', nodes: { a: { status: 'done' }, b: { status: 'running' }, c: { status: 'pending' } } }
   const open = SessionStrip()
   const openTxt = textOf(open)
   assert.ok(openTxt.includes('b1'), 'expanded tray names each run')
   assert.ok(openTxt.includes('2/5'), 'row shows node progress x/y')
-  assert.ok(findBy(open, n => n.key === 'open' && n.props?.children === 'Open').length >= 1, 'row offers the bigger-pane escalation (one ghost Open)')
-  assert.ok(!openTxt.includes('×'), 'no ack-away × — terminal runs LEAVE, nothing to dismiss')
-  // RC11 r4 (RC-17 node-strip pill law): the accordion body is the TEXT-ONLY
-  // chain (TrayChain), not the Dot/connector MiniGraph.
-  const mini = findBy(open, n => typeof n.type === 'function' && n.type.name === 'TrayChain')
-  assert.equal(mini.length, 1, 'exactly one accordion-opened row renders the node chain')
+  assert.deepEqual(findBy(open, n => n.props?.className === 'wf-tray-row').map(n => n.props['data-tray-row']), ['h1','b1'],
+    'clean-finished history is absent from the expanded composer collection')
+  assert.equal(findBy(open, n => n.props?.className === 'wf-tray-finished').length, 0, 'there is no terminal-history group')
+  assert.ok(findBy(open, n => n.key === 'open' && n.props?.children === 'Open').length >= 1, 'row keeps the bigger-pane escalation')
+  const chain = findBy(open, n => typeof n.type === 'function' && n.type.name === 'TrayChain')
+  assert.equal(chain.length, 1, 'exactly one accordion-opened row renders the node chain')
   assert.equal(findBy(open, n => typeof n.type === 'function' && n.type.name === 'MiniGraph').length, 0, 'no MiniGraph in the tray')
   assert.equal(globalThis.__stubLastRunId, 'b1', 'the chain is fed by the opened run only')
-  const ga = findBy(open, n => typeof n.type === 'function' && n.type.name === 'GateActions')
-  assert.equal(ga.length, 0, 'expanded tray rows do not offer duplicate gate decisions')
+  const gateActions = findBy(open, n => typeof n.type === 'function' && n.type.name === 'GateActions')
+  assert.equal(gateActions.length, 0, 'expanded tray rows do not offer duplicate gate decisions')
   assert.ok(!openTxt.includes('Ship?'), 'the held question is not duplicated in the tray')
+  assert.ok(!openTxt.includes('×'), 'no ack-away × — terminal history stays outside this collection')
+  assert.match(openTxt, /2 runs need you · 1 held/, 'expanded caption still matches the collection rows')
   assert.ok(!/steer/.test(openTxt) && !/⏹/.test(openTxt),
     'steer/stop buttons are ABSENT — no such plugin surface exists today (degrade, do not invent one)')
   // a stale openRun from a collapsed tray never leaks a MiniGraph into the

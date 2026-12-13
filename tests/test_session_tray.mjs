@@ -131,22 +131,21 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   assert.ok(live.length >= active.length, 'the live set holds every splitRuns active row')
 }
 
-// -- 3. pictured density: `N running workflows` over the live set -------------------
+// -- 3. pictured density: approved attention-first collection caption ------------
 {
   const runs = [
     mk('h1', 'held', 'S1'),
     mk('p1', 'partial', 'S1'),
     mk('b1', 'running', 'S1'),
-    mk('f1', 'done', 'S1'),   // visible finished row, but not an active pill
+    mk('f1', 'done', 'S1'),   // clean history remains outside the composer collection
   ]
   const label = trayRunningLabel(runs)
-  assert.equal(runs.length, 4, 'expanded collection includes the finished row beside three active pills')
-  assert.equal(label.count, 3, 'caption count is the active pill set, excluding the finished row')
-  // RC11 r4 (RC-17, item 14): name the active-pill scope so the caption is
-  // not mistaken for the four expanded rows; keep category counts truthful.
-  assert.equal(label.line, '3 active runs · 1 held · 1 partial · 1 running', `honest caption, got: ${label.line}`)
-  assert.equal(trayRunningLabel([mk('h1', 'held', 'S1'), mk('p1', 'partial', 'S1')]).line, '2 active runs need you · 1 held · 1 partial',
-    'held + interrupted only -> the caption says they need you (item 14 copy)')
+  assert.equal(runs.length, 4, 'source rows include one history record beside three collection rows')
+  assert.equal(label.count, 3, 'caption count is the held/partial/running collection, excluding clean history')
+  // REVISIONS item 14: attention-first copy; running count is not repeated.
+  assert.equal(label.line, '3 runs need you · 1 held · 1 partial', `approved caption, got: ${label.line}`)
+  assert.equal(trayRunningLabel([mk('h1', 'held', 'S1'), mk('p1', 'partial', 'S1')]).line, '2 runs need you · 1 held · 1 partial',
+    'held + partial use the exact attention-first copy')
   assert.equal(trayRunningLabel([mk('b1', 'running', 'S1')]).line, '1 active run', 'no attention -> N active runs, no echo breakdown')
   assert.equal(trayRunningLabel([]).line, 'No active runs', 'empty set reads No active runs (never a fabricated count)')
   // No 60 s recap window on the tray: finished-only ledgers are hidden AT ONCE
@@ -218,16 +217,14 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   assert.equal(findBy(open, n => typeof n.type === 'function' && n.type.name === 'GateActions').length, 0,
     'the expanded tray is a handoff, not a second gate decision surface')
   assert.ok(/\d+m( \d+s)?/.test(txt), 'thick row shows elapsed time')
-  // RC11 r4 (RC-17, item 14 + frame 17): ONE line per row — the ratio rides
-  // the exact x/y text; the progress ring (and its svg arcs) is retired from
-  // the tray with the two-baseline anatomy. Never an invented 0% either.
+  // The visible held/running rows keep their exact facts; clean completion is
+  // history and stays in Workflows rather than entering the composer collection.
   const byKey = key => findBy(open, n => n.key === key)
   assert.equal(findBy(open, n => n.type === 'svg').length, 0, 'tray rows carry no progress ring (ratio = x/y text)')
-  assert.ok(txt.includes('3/3'), 'the visible clean row keeps its exact ratio as text')
-  // The clean run stays counted: ≤6 clean rows render directly (N05 bucket).
+  assert.ok(!txt.includes('3/3'), 'the clean history row and its metrics are absent from the tray')
+  assert.equal(findBy(open, n => n.props?.className === 'wf-tray-row').some(n => n.props['data-tray-row'] === 'd1'), false,
+    'the clean run does not render in the composer collection')
   assert.ok(!txt.includes('last run done'), 'NO 60 s recap window on the tray')
-  const doneRows = findBy(open, n => n.key === 'rr-d1')
-  assert.equal(doneRows.length, 1, '2.1 (N05): clean work within the fold limit renders — never silently gone')
   // Click 2: the row click opens the EXISTING shared MiniGraph for THAT run —
   // the runQuery key equals the clicked id (stub records it).
   const rowClick = keyed(open, 'rr-b1')[0]
