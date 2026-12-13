@@ -133,8 +133,8 @@ export const BATTLE = [
     notes: 'TIMED TWO-FRAME PAIR (REVISIONS item 18 acceptance): shot A, then shot B 700 ms later on the same page, timed off the subject glyph\u2019s own animation clock so the pair straddles its step; pulse_pair.diff names every changed pixel and how many fall OUTSIDE the admitted glyph boxes (law: changed > 0, outside = 0)' },
   { frame: 'r5-pulse-pair-reduce.png', state: 'fleet', ...B, ...D, theme: 'dark', pair: 700, motion: 'reduce',
     notes: 'the same pair under prefers-reduced-motion: reduce — no admitted animation (motion_probe.anims empty), and the 700 ms pair must be pixel-identical (law: changed = 0)' },
-  { frame: 'r5-keyboard-gate.png', state: 'fleet', ...D, theme: 'dark', keys: 'gate',
-    notes: 'KEYBOARD-ONLY flow over the landing: real CDP Tab reaches the held row, `a` focuses its answerable row, two Tab stops reach the separate Answer control, Enter opens the door, and Tab stays in the focus trap at the first option with the focus ring visible' },
+  { frame: 'r5-keyboard-gate.png', state: 'fleet', w: 792, h: 1024, theme: 'dark', keys: 'gate',
+    notes: 'KEYBOARD-ONLY flow at the 792px compact tier: real CDP Tab reaches the held row, `a` focuses it, two Tab stops reach the separate Answer control, Enter opens the door, and Tab stays in the focus trap at the first option with the focus ring visible' },
   ...[640, 720, 792, 2560].flatMap(w => ['dark', 'light'].map(theme => ({
     frame: `r5-band-${w}${theme === 'light' ? '-light' : ''}.png`, state: 'fleet', ...B, w, h: w === 2560 ? 1440 : 1024, theme,
     notes: `battle census landing at ${w}px, ${theme}: the band tier with 14 running rows, long/unicode names and one row of every other group`
@@ -923,7 +923,10 @@ for (const f of TABLE) {
     }
     // r5:motion: the keyboard-only flow runs BEFORE the probe and the shot —
     // the frame is the state the keys left behind.
-    if (f.keys === 'gate') keyboard = await keyboardGate()
+    if (f.keys === 'gate') {
+      keyboard = await keyboardGate()
+      if (!keyboard.ok) throw new Error('keyboard witness failed: ' + JSON.stringify(keyboard))
+    }
     // Frame 20's O-2 witness reflows the SAME selected-node record at each
     // authored width before its interaction; viewport and scroll are never
     // forced to reveal the panel. Each width gets its own measured PNG.
