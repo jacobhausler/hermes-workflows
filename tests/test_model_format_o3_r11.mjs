@@ -48,6 +48,38 @@ const agent = { id: 'tune', type: 'agent', model: configured, provider: 'local-d
   assert.equal(detail.props.style.overflowWrap, 'anywhere')
 }
 
+// Full canonical IDs decide whether a configured pin is redundant. The two
+// dates intentionally collapse to the same card label; that visual shorthand
+// must not erase distinct provenance.
+{
+  const configuredFull = 'openrouter/anthropic/meridian-reasoner-5-5-20261201-preview-extended-context'
+  const servedFull = 'openrouter/anthropic/meridian-reasoner-5-5-20261202-preview-extended-context'
+  const pin = modelOf({ ...agent, model: configuredFull, provider: 'openrouter' }, null)
+  const view = modelOf({ ...agent, model: configuredFull, provider: 'openrouter' }, {
+    route: { model: servedFull, provider: 'openrouter', attempt: 0, phase: 'live' }
+  })
+  assert.notEqual(configuredFull, servedFull)
+  assert.equal(pin.short, view.short, 'different full IDs share the same compact label')
+  assert.equal(view.configured, configuredFull, 'same short label does not make distinct full IDs equal')
+  assert.equal(modelChip(view, 'detail').props.children,
+    `serving ${servedFull} · openrouter · configured ${configuredFull}`)
+
+  const providerEquivalent = modelOf({ ...agent,
+    model: 'openrouter/anthropic/meridian-reasoner-5-5-20261202-preview-extended-context', provider: 'openrouter'
+  }, { route: { model: 'anthropic/meridian-reasoner-5-5-20261202-preview-extended-context', provider: 'openrouter', phase: 'live' } })
+  assert.equal(providerEquivalent.configured, null,
+    'a provider-prefixed pin equals the same canonical route ID without the own-provider prefix')
+
+  const anthropicPin = modelOf({ ...agent, model: 'anthropic/claude-3.5-sonnet', provider: 'anthropic' }, null)
+  const anthropicEquivalent = modelOf({ ...agent, model: 'anthropic/claude-3.5-sonnet', provider: 'anthropic' }, {
+    route: { model: 'claude-3-5-sonnet', provider: 'anthropic', phase: 'live' }
+  })
+  assert.notEqual(anthropicPin.short, anthropicEquivalent.short,
+    'canonical equality is tested with differing compact punctuation too')
+  assert.equal(anthropicEquivalent.configured, null,
+    'Anthropic canonical punctuation matches wfcommon.canonical_model_id')
+}
+
 // Settled execution and configured-only route use visible, distinct words.
 {
   const settled = modelOf(agent, { route: { ...served.route, phase: 'settled', attempt: 0 } })

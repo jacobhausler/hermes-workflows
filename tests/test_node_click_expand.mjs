@@ -104,4 +104,26 @@ headButton({ runId: 'r', def: fanDef, st: { status: 'done', output: null }, gate
 assert.deepEqual(sets, [{ runId: 'r', nodeId: 'fan' }],
   `fan card body click selects too, got ${JSON.stringify(sets)}`)
 
-console.log('ALL PASS: non-stack node click opens the panel (no atom .get, toggle from prop)')
+// -- 3. content-bearing gate cards hug their own text instead of overflowing
+//    the fixed 96px ordinary-card cap into later graph rows. Ordinary nodes and
+//    gates without live/receipt content retain the registered ceiling.
+const sizingBase = { runId: 'demo-steer', selected: false, owner: {}, events: [], st: { status: 'done' }, gate: null }
+const answeredGate = RealNodeCard({ ...sizingBase,
+  def: { id: 'review', type: 'gate', question: 'Review the changed frame-11 tune after its prior attempt.' },
+  answered: { answer: 'go' }
+})
+assert.equal(answeredGate.props.style.maxHeight, 'none', 'an answered gate sizes to contain its full receipt')
+assert.equal(answeredGate.props.children[0].props.style.padding, '8px 18px', 'gate receipt uses the compact vertical inset')
+const heldGate = RealNodeCard({ ...sizingBase,
+  def: { id: 'review', type: 'gate', question: 'Review the changed frame-11 tune after its prior attempt.' },
+  st: { status: 'pending' }, gate: { id: 'review', question: 'Review the changed frame-11 tune after its prior attempt.' }, answered: null
+})
+assert.equal(heldGate.props.style.maxHeight, 'none', 'a live held gate sizes to contain its question and controls')
+assert.equal(heldGate.props.children[0].props.style.padding, '8px 18px', 'held gate uses the compact vertical inset')
+const ordinaryCard = RealNodeCard({ ...sizingBase, def: { id: 'worker', type: 'agent' }, answered: null })
+assert.equal(ordinaryCard.props.style.maxHeight, 96, 'ordinary cards keep the 96px ceiling')
+assert.equal(ordinaryCard.props.children[0].props.style.padding, '14px 18px', 'ordinary card keeps its registered inset')
+const quietGate = RealNodeCard({ ...sizingBase, def: { id: 'gate', type: 'gate' }, answered: null })
+assert.equal(quietGate.props.style.maxHeight, 96, 'a gate without question/receipt content keeps the ceiling')
+
+console.log('ALL PASS: non-stack node click opens the panel; content-bearing gate cards grow without moving the ordinary-card cap')

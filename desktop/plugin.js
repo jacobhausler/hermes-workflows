@@ -3316,14 +3316,17 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   const liveGate = gate && gate.id === def.id ? gate : null
   // A live held gate outranks the read model's raw 'pending' node status.
   const status = isGate && liveGate ? 'held' : st?.status || 'pending'
+  const contentGate = isGate && (status === 'held' || !!answered)
   useTick(status === 'running')
   const rows = def.fanout ? fanItems(def, st, events) : null
   const fc = rows && rows.length ? fanCounts(rows) : null
   const dur = st?.ms ? fmtDur(st.ms) : ''
   const m = st?.metrics || null
   const model = modelOf(def, m)
-  // Item 4 (RC-15): the card body is a THREE-LINE anatomy with a hard 96px
-  // ceiling, and each line holds one kind of fact:
+  // Item 4 (RC-15): ordinary cards keep the THREE-LINE anatomy and 96px
+  // ceiling. A live or answered gate also carries its question/actions or saved
+  // receipt, so that card must grow and push later graph rows instead of
+  // painting required text through them:
   //   1  ONE glyph + node name at 13/600 (+ ×N when it is a fan)
   //   2  the status word (tone table) + exactly ONE state fact
   //   3  the node's own vitals IN WORDS — `14 calls · 11 tools`, never ⚡/🔧
@@ -3369,10 +3372,12 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
         // lift. Selection is the ONLY thing that moves a card off the flat
         // tier; nothing else tints a card ground.
         width: 'var(--wf-card-w)', minWidth: 'var(--wf-card-w-compact)', maxWidth: '100%',
-        // Item 4: the anatomy has a CEILING. A card that grows with its facts
-        // turns the canvas into a wall; three lines at the registered tiers fit
-        // under 96px, so the card declares the bound instead of hoping.
-        maxHeight: 96,
+        // Ordinary cards stay bounded. A live/answered gate's question,
+        // controls and receipt are required ink: let its plate hug that content
+        // so the flex band and measured edge obstacle move with it. Its button
+        // uses an 8px vertical inset (ordinary cards keep 14px) to preserve a
+        // full frame's gate receipts above the dock without shrinking the type.
+        maxHeight: contentGate ? 'none' : 96,
         borderRadius: 'var(--wf-radius-card)',
         background: selected ? 'var(--wf-selected)' : 'var(--wf-card-lift)',
         opacity: 1,
@@ -3399,7 +3404,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             'data-graph-pill': true,
             onClick: () => $selNode.set(selected ? null : { runId, nodeId: def.id }),
             className: 'w-full cursor-pointer text-left hover:text-foreground',
-            style: { padding: '14px 18px', background: 'none', border: 'none' },
+            style: { padding: contentGate ? '8px 18px' : '14px 18px', background: 'none', border: 'none' },
             children: [
               box(
                 'flex items-center gap-1.5',
@@ -4429,13 +4434,26 @@ export function modelOf(def, m, opts = {}) {
   }
   const cfg = s(def.model) || s(def.tier)
   const r = m && typeof m === 'object' && m.route && typeof m.route === 'object' ? m.route : null
+  // Identity is the full canonical route id, never the compact card label.
+  // Match wfcommon.canonical_model_id: peel only this route's own provider
+  // prefix, then apply Anthropic's non-Bedrock dot normalization.
+  const routeProvider = s(r?.provider)?.toLowerCase() || ''
+  const canonical = id => {
+    let model = s(id)?.toLowerCase() || ''
+    if (routeProvider && model.startsWith(`${routeProvider}/`)) model = model.slice(routeProvider.length + 1)
+    if (routeProvider === 'anthropic' && model.startsWith('claude-')) {
+      const bedrockPrefixes = ['global.', 'us.', 'eu.', 'apac.', 'ap.', 'au.', 'jp.', 'ca.', 'sa.', 'me.', 'af.', 'anthropic.']
+      if (!bedrockPrefixes.some(prefix => model.startsWith(prefix))) model = model.replaceAll('.', '-')
+    }
+    return model
+  }
   if ((opts.item || !def.fanout) && r && s(r.model)) {
     const full = s(r.model)
     return {
       kind: 'served', full, short: short(full), provider: s(r.provider),
       attempt: Number.isInteger(r.attempt) && r.attempt >= 0 ? r.attempt : null,
       live: r.phase === 'live',
-      configured: cfg && cfg !== full && short(cfg) !== short(full) ? cfg : null
+      configured: cfg && canonical(cfg) !== canonical(full) ? cfg : null
     }
   }
   if (opts.item && !opts.configured) return null
