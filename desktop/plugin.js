@@ -3554,6 +3554,12 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // settled animation. Inspection reframes are immediate (no 120/160ms
   // literals, no transition-colors classes): hover is a static lift.
   const tone = NODE_TONE[status] || NODE_TONE.pending
+  // H3 (19-gallery, W32–35 / R O-2:529–537): a verdict card paints the LIFTED
+  // plate, so its word answers to the plate it is actually ON, not to the
+  // canvas floor the ink was measured against. `wordLifted` is that column —
+  // absent for every state that stays flat, so those words keep `color` byte
+  // for byte (the tone table is still the ONE source; this is a row, not a
+  // second palette).
   // r5:word (O-2(a), est-6zkip deltas 25/26/34): the WORD tier (glyph + status
   // word) reads the tone table's ink column directly. That column used to fork
   // here with an inline re-derivation because the calm rows aliased
@@ -3564,7 +3570,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // var(--wf-status-neutral) in `color` while their border/fill stay on the
   // quiet wire tier, so one read serves every surface and the inline fork is
   // deleted. Wires keep EDGE_TONE; a cap/stop never buys a fourth colour.
-  const ink = tone.color
+  const ink = tone.wordLifted || tone.color
   const motion = cardMotion(runId, def, status, st, liveGate)
   // (the Dot that consumed the activity pair is gone — S2's one glyph; the
   // card's live pulse rides cardMotion on the admitted glyph lane)
@@ -3829,7 +3835,21 @@ export const NODE_TONE = {
   pending: { color: 'var(--wf-status-neutral)', fill: EDGE_TONE.pending, borderColor: EDGE_TONE.pending, calm: false, ui: 'muted' },
   running: { color: 'var(--wf-status-running)', borderColor: 'var(--wf-status-running)', calm: false, ui: 'accent' },
   held: { color: 'var(--wf-status-held)', borderColor: 'var(--wf-status-held)', calm: false, ui: 'warn' },
-  done: { color: 'var(--wf-status-finished)', borderColor: EDGE_TONE.done, calm: true, ui: 'good' },
+  // H3 (19-gallery): `color` is the word column on the FLAT tier and stays the
+  // registered token. A done card lifts to --wf-verdict-lift (#181b25), one
+  // step brighter than the canvas the sage was measured on, and there the same
+  // #709b88 measures 5.51:1 — under the sheet's ~7:1 status target (H3 measured
+  // [324,169,402,186) on frame 19). `wordLifted` is that reading re-grounded
+  // WITHOUT a new hue: 70% of the registered finished token + 30% of the
+  // context's primary ink. --wf-ink flips with the context (dark #e6edf5,
+  // light #1f2328), so ONE derivation clears the target on both lifted plates
+  // — 7.62:1 dark, 7.52:1 light (was 5.51 / 5.61) — keeping 71% / 74% of the
+  // token's chroma and drifting 7.3 / 3.5 deg in OKLCh hue. No token VALUE
+  // moves: the emitted sheet and its byte-golden are untouched, and selection
+  // (--wf-selected #1a2031) still reads 7.19:1. Only the word that sits on the
+  // lift takes it; the flat-tier rows and every other verdict word keep
+  // `color` (measured by tests/test_h3_settled_word_19.mjs).
+  done: { color: 'var(--wf-status-finished)', wordLifted: 'color-mix(in srgb, var(--wf-status-finished) 70%, var(--wf-ink))', borderColor: EDGE_TONE.done, calm: true, ui: 'good' },
   failed: { color: 'var(--wf-status-failed)', borderColor: 'color-mix(in srgb, var(--wf-status-failed) 70%, transparent)', calm: true, ui: 'bad' },
   // r5:word: the calm rows' INK is the registered neutral token, not
   // EDGE_TONE.skipped (a host utility chain). `borderColor`/`fill` stay on the
