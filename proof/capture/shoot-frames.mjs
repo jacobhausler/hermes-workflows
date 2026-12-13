@@ -1190,7 +1190,8 @@ for (const f of TABLE) {
           models.models.some(m => modelText(m).includes('served cedar-reviewer-5-2') && m.context.includes('plan') && m.context.toLowerCase().includes('finished')),
         detail: full,
         fan: full && models.picked?.includes('Evidence 14')
-          && models.arms.map(a => a.model).join('|') === `worker-next|${long}|meridian-reasoner-5-5|`,
+          && models.arms.map(a => modelText({ text:a.model })).join('|') ===
+            'serving worker-next|serving meridian-reasoner-5-5…|serving meridian-reasoner-5-5|',
         tray: retry.some(m => /\btune\b/.test(m.tray?.text || '') && m.tray?.label?.includes(long) && m.tray.height >= 44)
       }[f.models]
       if (!proved || probe.toasts.some(t => /fixture error/i.test(t))) throw new Error(`O-3 witness absent: ${f.models}`)
