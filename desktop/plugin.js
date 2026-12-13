@@ -7645,6 +7645,9 @@ export function WorkflowsPane({ landing = false } = {}) {
   const toastTok = useRef(null)
   if (toastTok.current == null) toastTok.current = {}
   const toastHost = useValue($toastHost)
+  // H1 (06-toast): the band the composer strip publishes (0 = no strip). Read
+  // here so the list can reserve the lifted toast's height as well.
+  const dockLift = useValue($toastLift) || 0
   const toastHostRef = useRef(null)
   toastHostRef.current = toastHost
   useEffect(() => { if (toastHost == null) $toastHost.set(toastTok.current) }, [toastHost])
@@ -7695,6 +7698,13 @@ export function WorkflowsPane({ landing = false } = {}) {
   }
   const modalRun = askRun ? (runs.find(r => r && r.id === askRun.id && r.status === 'held') || askRun) : null
   const modalReceipt = modalRun ? receiptStateFor(modalRun) : null
+  // H1/R20:370-374 (06-toast): one attention surface at a time, and the list
+  // keeps room to scroll clear of it. The sheet's :has() floor is 150px for the
+  // plain 28px inset; a docked strip LIFTS the toast by the measured band, so
+  // the reserve rides that same band (a 150px floor would leave the last row
+  // ~59px under the lifted toast).
+  const toastShowing = !!(toastRun && !modalRun && toastHost === toastTok.current)
+  const toastReserve = toastShowing && dockLift ? 150 + dockLift + 12 : 0
   // REVISIONS item 3: the row's 'Answer…' opens the door OVER THE LIST the
   // operator was reading — the door is the answer surface, so it must not
   // tear the landing down behind it (the shipped Asks pill jumped to the
@@ -8033,7 +8043,9 @@ export function WorkflowsPane({ landing = false } = {}) {
           // it the scroller's height — measured before that: a 712px list
           // inside a 568px scroller kept its gradient 144px below the visible
           // cut (a clipped row stayed full-bright, a fitted last row dimmed).
-          style: tier === 'narrow' ? { height: '100%' } : undefined,
+          style: (tier === 'narrow' || toastReserve)
+            ? { ...(tier === 'narrow' ? { height: '100%' } : null), ...(toastReserve ? { paddingBottom: toastReserve } : null) }
+            : undefined,
           // r4:landing (item 25, spec 14/15 'absent on this frame'): no chip
           // census while the first read is pending or the census answered
           // empty — a row of zeros (or '?') is census chrome with no census.
@@ -8045,7 +8057,7 @@ export function WorkflowsPane({ landing = false } = {}) {
       // positioning, out of the pane's flex flow by construction.
       // r4:toasttray: one attention surface at a time — while the door is up
       // the queue waits (frame 07: zero toast px over the decision surface).
-      toastRun && !modalRun && toastHost === toastTok.current ? jsx(HeldToast, {
+      toastShowing ? jsx(HeldToast, {
         run: toastRun, more: liveQueue.length - 1,
         onDismiss: () => { setDismissedToast(s => new Set(s).add(toastKey)); dropToast(toastKey) },
         onAnswer: () => { dropToast(toastKey); openAskDoor(toastRun) }

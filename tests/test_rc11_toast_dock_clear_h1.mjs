@@ -172,4 +172,12 @@ const RUN = {
   assert.ok(!/document\./.test(src), 'still SDK-only: no document.* anywhere')
 }
 
+// -- (h) the list reserve rides the same band (R20:370-374 scroll-clear) ------
+{
+  assert.match(src, /const toastReserve = toastShowing && dockLift \? 150 \+ dockLift \+ 12 : 0/,
+    'the fleet-list reserve rides the measured band, not the 150px no-dock floor')
+  assert.match(src, /\.\.\.\(toastReserve \? \{ paddingBottom: toastReserve \} : null\)/,
+    'and it lands as an inline padding-bottom on the list (the sheet :has() floor stays the no-dock case)')
+}
+
 console.log('PASS rc11 toast-clears-dock (H1 placement + M2 copy budget)')
