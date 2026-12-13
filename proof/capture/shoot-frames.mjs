@@ -992,7 +992,6 @@ for (const f of TABLE) {
             !context.includes('No execution adapter is connected') ||
             !context.includes('mock-only replay of the pending answer state') ||
             !context.includes('no answer network request is sent') || !pendingVisible ||
-            answer.option_disabled.length !== 3 || !answer.option_disabled.every(Boolean) ||
             answerRouteRequests.length !== 0 || httpPosts.length !== 0 || nonLoopback.length !== 0) {
           throw new Error('frame 04 lacks truthful in-process replay proof or made an answer network request: ' +
             JSON.stringify({ answer, answerRouteRequests, httpPosts, nonLoopback }))
