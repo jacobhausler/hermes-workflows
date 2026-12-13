@@ -7780,7 +7780,7 @@ export function WorkflowsPane({ landing = false } = {}) {
     const ro = new ResizeObserver(measureFade)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [tier, runs.length, filter, query])
+  }, [tier, runs.length, filter, query, data])
   // The focused row is the event's OWN target — the active-element getter is
   // off-limits (the SDK-only law bans reaching past the element tree the
   // plugin was handed; test_tab_polish_48 audits the raw bytes).

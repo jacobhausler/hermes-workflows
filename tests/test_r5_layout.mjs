@@ -43,7 +43,28 @@ export const useValue = a => (a && typeof a.get === 'function' ? a.get() : null)
 export const ctxRestStub = () => Promise.reject(new Error('no backend in test'))
 `
 const stubReact = `
-export const useEffect = () => {}, useId = () => 't-0', useRef = () => ({ current: null }), useState = i => [typeof i === 'function' ? i() : i, () => {}]
+let frame
+export function render(draw, cells) {
+  frame = { cells, index: 0, effects: [] }
+  try {
+    const tree = draw(), effects = frame.effects
+    return { tree, commit: () => effects.forEach(fn => fn()) }
+  } finally { frame = null }
+}
+const slot = () => frame ? (frame.cells[frame.index++] ??= {}) : {}
+export const useId = () => 't-0'
+export const useRef = current => slot().ref ??= { current }
+export function useState(init) {
+  const cell = slot()
+  if (!('value' in cell)) cell.value = typeof init === 'function' ? init() : init
+  return [cell.value, next => { cell.value = typeof next === 'function' ? next(cell.value) : next }]
+}
+export function useEffect(fn, deps) {
+  if (!frame) return
+  const cell = slot()
+  if (!deps || !cell.deps || deps.some((d, i) => !Object.is(d, cell.deps[i]))) frame.effects.push(fn)
+  cell.deps = deps
+}
 export const useMemo = f => f(), useCallback = f => f, useLayoutEffect = () => {}
 export default { useEffect, useId, useRef, useState, useMemo, useCallback, useLayoutEffect }
 `
@@ -66,6 +87,7 @@ writeFileSync(modPath, src
   .replaceAll("'react/jsx-runtime'", JSON.stringify(pathToFileURL(jsxPath).href)))
 const mod = await import(pathToFileURL(modPath).href)
 const sdk = await import(pathToFileURL(sdkPath).href)
+const { render } = await import(pathToFileURL(reactPath).href)
 
 // Painted text: children plus every object-valued named slot (PanelListRow
 // paints title/meta/lead); primitive props (tooltips, classes) are not text.
@@ -228,6 +250,26 @@ check('continuation fade paints only while content sits below the cut', () => {
   assert.equal(typeof list.props.onScroll, 'function', 'scroll re-measures the continuation cue')
   const [band] = find(pane, e => e.props?.className === 'wf-fleet-band')
   assert.equal(band.props.style?.flex, '0 0 auto', 'the band keeps its 32px height in the fixed-height column')
+  sdk.queries.list = { runs: [] }
+})
+
+check('same-count polls add and remove the continuation cue without a resize', () => {
+  const cells = [], box = { clientHeight: 340, scrollTop: 0 }
+  const runs = Array.from({length: 6}, (_, i) => ({ id: 'run' + i, status: 'running' }))
+  function paint() {
+    const { tree, commit } = render(() => mod.WorkflowsPane({ landing: false }), cells)
+    const [list] = find(tree, e => String(e.props?.className || '').includes('wf-fleet-list'))
+    const bands = find(tree, e => e.props?.className === 'wf-fleet-band').length
+    box.scrollHeight = Math.max(box.clientHeight, 6 * 48 + 32 * bands)
+    list.props.ref.current = box
+    commit()
+    return list.props.className.includes('wf-fleet-fade')
+  }
+  for (const finished of [0, 1, 6]) {
+    sdk.queries.list = { runs: runs.map((r, i) => i < finished ? {...r, status: 'done'} : r) }
+    paint()
+    assert.equal(paint(), finished === 1, 'only the split list overflows')
+  }
   sdk.queries.list = { runs: [] }
 })
 
