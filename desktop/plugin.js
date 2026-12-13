@@ -4338,16 +4338,17 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // padding the ledger cannot afford. The row now owns a 48px MINIMUM and each
   // cell is a centering flex box, so a one-line row stays exactly 48 (the
   // accepted pitch, unchanged) and a wrapping row grows only by its own lines
-  // (n=2 ≈ 51, n=3 ≈ 70) — natural taller rows where the evidence track
+  // (n=2 ≈ 52, n=3 ≈ 71) — natural taller rows where the evidence track
   // constrains the sentence, never a clamp, an ellipsis or a shortened clause.
-  // The stage track gives 8px back to the evidence cell ('prepared'/
-  // 'consumed'/'delivered' fit it); the count track keeps its 124px so the
-  // drawer's nowrap 'Exact count · ID' header cannot clip; text-wrap:pretty
-  // keeps an orphan word off the last line; and a receipt row is a focus stop
+  // The three tracks are UNCHANGED (84/124/rest): measured at 427px, a 76px
+  // stage track clipped the 600-weight 'consumed'/'delivered' words and a
+  // wider count track wrapped the header, so the density is bought vertically
+  // only — no column pays for it. text-wrap:pretty keeps an orphan word off
+  // the last line; and a receipt row is a focus stop
   // (the renderer sets tabIndex only where it carries a recorded time), so the
   // exact ISO stamp that used to be hover-only is reachable by keyboard, ringed
   // on the admitted accent.
-  `.wf-steer { display: grid; grid-template-columns: 76px 124px minmax(0,1fr); }` +
+  `.wf-steer { display: grid; grid-template-columns: 84px 124px minmax(0,1fr); }` +
   `.wf-steer:not(.is-head) { min-height: 48px; }` +
   `.wf-steer > * { display: flex; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--wf-rule); font-size: var(--wf-body-text); color: var(--ui-text-primary); min-width: 0; overflow-wrap: break-word; }` +
   `.wf-steer > :nth-child(-n+2) { white-space: nowrap; }` +

@@ -94,8 +94,8 @@ const pass = msg => { n++; console.log('PASS', msg) }
   const rules = [...src.matchAll(/`((?:\.wf-rec-drawer )?\.wf-steer[^`]*)` \+/g)].map(m => m[1])
   assert.ok(rules.length >= 6, `the sheet must still emit the steer ledger rules (got ${rules.length})`)
   const sheet = rules.join('\n')
-  assert.ok(/\.wf-steer \{ display: grid; grid-template-columns: 76px 124px minmax\(0,1fr\); \}/.test(sheet),
-    `the ledger keeps three aligned tracks, the count track still 124px for the drawer's nowrap header: ${sheet}`)
+  assert.ok(/\.wf-steer \{ display: grid; grid-template-columns: 84px 124px minmax\(0,1fr\); \}/.test(sheet),
+    `the ledger keeps its three aligned tracks (stage 84, count 124 — measured: a narrower stage clips 'consumed', a wider count wraps the header): ${sheet}`)
   pass('three aligned tracks, count track sized for the one-line header')
   assert.ok(/\.wf-steer:not\(\.is-head\) \{ min-height: 48px; \}/.test(sheet),
     'a body row owns a 48px minimum — the accepted pitch, held by the row, not by padding')
