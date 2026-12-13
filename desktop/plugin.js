@@ -4054,8 +4054,21 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `[data-wf-width="narrow"] .wf-fleet-fact { font-size: var(--wf-body-text); }\n` +
   // RC-28: the clipped list edge must READ as continuation. A row half-cut at
   // the pane bottom looked like the end of the fleet; the narrow band scrolls
-  // its own list with a bottom fade and contained overscroll.
-  `[data-wf-width="narrow"] .wf-fleet-list { overflow-y: auto; overscroll-behavior: contain; -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent); }\n` +
+  // its own list and carries the fade. est-6ikhn: the mask rides the STATE
+  // class `.wf-fleet-fade` so it paints only while content really sits below
+  // the visible cut — a fitted list, and a list scrolled to its end, paint no
+  // fade and never dim a readable last row.
+  `[data-wf-width="narrow"] .wf-fleet-list { overflow-y: auto; overscroll-behavior: contain; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-list.wf-fleet-fade { -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent); }\n` +
+  // est-6ikhn (item 2/40): the 48px rail pitch is the DENSITY law for a
+  // two-line row, not a licence to cut the row's data. A held row's second
+  // line is the QUESTION (primary ink, wrapping); measured at 259px it ran to
+  // a second baseline and the fixed 48px ceiling chopped it mid-sentence with
+  // no ellipsis. Held rows take their content height (line 1 plus up to three
+  // question baselines, still inside the wide tier's 112px bound); every
+  // other rail row keeps the 48px pitch.
+  `[data-wf-width="narrow"] .wf-fleet-row:has(.wf-fleet-question-line) { height: auto; min-height: 48px; max-height: none; overflow: visible; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-question-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-band { height: 32px; }\n` +
   // r5:layout (R4-1, the filmstrip's 300px strip): on a SHORT window the
   // landing chrome ate the fold — chips, census and a 40px band took 108 of
@@ -7418,6 +7431,17 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
   }, run.id)
 }
 
+/** RC-28 continuation cue (est-6ikhn): the narrow rail's bottom fade claims
+ *  the list CONTINUES below the visible cut, so it may paint only while
+ *  content actually sits below that cut. A fitted list (no overflow) and a
+ *  list scrolled to its end paint no fade — a readable last row must never
+ *  dim under a mask that has nothing to announce. Sub-pixel slack (<=2px) is
+ *  rounding, not continuation. Exported so the node harness can drive it. */
+export function hasContentBelow(el) {
+  if (!el) return false
+  return Number(el.scrollHeight) - Number(el.clientHeight) - Number(el.scrollTop) > 2
+}
+
 export function WorkflowsPane({ landing = false } = {}) {
   const { data, error, isFetching, dataUpdatedAt } = useQuery(listQuery())
   const qc = useQueryClient()
@@ -7688,6 +7712,22 @@ export function WorkflowsPane({ landing = false } = {}) {
   // a button), 1–9 answer inside a focused held row (GateActions' own option
   // handler), Esc closes the door (SessionStrip's handler).
   const listRef = useRef(null)
+  // RC-28 (est-6ikhn): the continuation fade follows the SCROLL — the measure
+  // runs on scroll, on resize, and whenever the row set or tier moves, so the
+  // mask can never outlive the content it announces.
+  const [fadeMore, setFadeMore] = useState(false)
+  const measureFade = () => {
+    const more = hasContentBelow(listRef.current)
+    setFadeMore(prev => (prev === more ? prev : more))
+  }
+  useEffect(() => {
+    measureFade()
+    const el = listRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return undefined
+    const ro = new ResizeObserver(measureFade)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [tier, runs.length, filter, query])
   // The focused row is the event's OWN target — the active-element getter is
   // off-limits (the SDK-only law bans reaching past the element tree the
   // plugin was handed; test_tab_polish_48 audits the raw bytes).
@@ -7727,7 +7767,10 @@ export function WorkflowsPane({ landing = false } = {}) {
         // bottom rule is deleted, not layered. The class is the hook the ONE
         // sheet uses to drop the bands at the rail tier (item 2: group order
         // only, no group header rows).
-        jsx('div', { className: 'wf-fleet-band', children: `${title} · ${list.length}` }, title),
+        // est-6ikhn: the 32px bar is not the flex column's shock absorber —
+        // once the narrow list carries the scroller's height the bands are flex
+        // children of a fixed-height column and shrank 32 -> 20px.
+        jsx('div', { className: 'wf-fleet-band', style: { flex: '0 0 auto' }, children: `${title} · ${list.length}` }, title),
         // Row-separator hairline (01: #1a1f2d between rows, none above the
         // first row after a band): the + sibling rule rides the ONE sheet.
         // React's jsx(type, props, key) takes NO positional children — the
@@ -7891,8 +7934,14 @@ export function WorkflowsPane({ landing = false } = {}) {
         // .wf-fleet-list is the sheet's hook for the rail's scroll + bottom
         // fade (RC-28) — a clipped row must read as continuation.
         children: jsxs('div', {
-          ref: listRef, onKeyDown: listKeys,
-          className: 'flex flex-col wf-fleet-list',
+          ref: listRef, onKeyDown: listKeys, onScroll: measureFade,
+          className: `flex flex-col wf-fleet-list${fadeMore ? ' wf-fleet-fade' : ''}`,
+          // est-6ikhn (RC-28 anchor): the sheet's mask and `overscroll-behavior`
+          // only act where the LIST is the scroller, so the narrow tier hands
+          // it the scroller's height — measured before that: a 712px list
+          // inside a 568px scroller kept its gradient 144px below the visible
+          // cut (a clipped row stayed full-bright, a fitted last row dimmed).
+          style: tier === 'narrow' ? { height: '100%' } : undefined,
           // r4:landing (item 25, spec 14/15 'absent on this frame'): no chip
           // census while the first read is pending or the census answered
           // empty — a row of zeros (or '?') is census chrome with no census.

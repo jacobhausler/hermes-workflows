@@ -181,6 +181,56 @@ check('held question stays primary and complete; fleet gate actions remain live'
     'the primary question wraps without the secondary fact clamp or clipping')
 })
 
+check('rail density: 48px rows keep the pitch, a held question is never cut', () => {
+  const css = String(mod.MOTION_CSS)
+  // The ordinary rail row keeps the density win: two baselines in 48px.
+  assert.match(css, /\[data-wf-width="narrow"\] \.wf-fleet-row \{[^}]*height: 48px[^}]*max-height: 48px[^}]*overflow: hidden/,
+    'ordinary rail rows keep the real 48px pitch')
+  // A held row's second line IS the question: it may not be chopped by that
+  // ceiling (measured at 259px: second baseline clipped, no ellipsis).
+  assert.match(css, /\[data-wf-width="narrow"\] \.wf-fleet-row:has\(\.wf-fleet-question-line\) \{[^}]*height: auto[^}]*max-height: none[^}]*overflow: visible/,
+    'a held rail row takes its content height instead of clipping the question')
+  // Bounded, but honestly: a visible ellipsis at three baselines, never a
+  // mid-sentence chop, and the full text still reaches the answer door.
+  assert.match(css, /\[data-wf-width="narrow"\] \.wf-fleet-question-line \{[^}]*line-clamp: 3[^}]*overflow: hidden/,
+    'the rail question is bounded by an ellipsized clamp')
+  const row = mod.PaneRow({ run: {
+    id: 'h-rail', name: 'Release review', status: 'held',
+    held_gate: { id: 'release', question: 'Ship the exact build?', options: ['approve'] }
+  }, thisChat: false, widthTier: 'narrow' })
+  const [q] = find(row, e => String(e.props?.className || '').split(/\s+/).includes('wf-fleet-question-line'))
+  assert.equal(q.props.children, 'Ship the exact build?', 'the exact question text still reaches the renderer')
+})
+
+check('continuation fade paints only while content sits below the cut', () => {
+  const css = String(mod.MOTION_CSS)
+  const listRule = css.match(/\[data-wf-width="narrow"\] \.wf-fleet-list \{[^}]*\}/)
+  assert.ok(listRule, 'the narrow list rule exists')
+  assert.ok(!/mask-image/.test(listRule[0]), 'the list carries no unconditional mask')
+  assert.match(css, /\[data-wf-width="narrow"\] \.wf-fleet-list\.wf-fleet-fade \{[^}]*mask-image: linear-gradient\(180deg, #000 calc\(100% - 28px\), transparent\)/,
+    'the fade rides the state class the measurement sets')
+  const at = (scrollHeight, clientHeight, scrollTop) => mod.hasContentBelow({ scrollHeight, clientHeight, scrollTop })
+  assert.equal(at(500, 500, 0), false, 'a fitted list paints no fade')
+  assert.equal(at(600, 520, 80), false, 'a list scrolled to its end paints no fade')
+  assert.equal(at(701, 520, 0), true, 'content below the cut paints the fade')
+  assert.equal(at(700, 520, 0), true, 'one row below the cut is continuation')
+  assert.equal(at(700, 520, 100), true, 'mid-scroll keeps the fade')
+  assert.equal(at(null), false, 'no element, no claim')
+  // The pane starts with the cue OFF and re-measures on scroll + resize; the
+  // 32px band is not the fixed-height column's shock absorber.
+  sdk.queries.list = { runs: [{ id: 'h2', name: 'Rel', status: 'held',
+    held_gate: { id: 'sign', question: 'Ship it?', options: ['approve'] } }], total: 1 }
+  const pane = mod.WorkflowsPane({ landing: false })
+  const [list] = find(pane, e => String(e.props?.className || '').includes('wf-fleet-list'))
+  assert.ok(list, 'the pane renders its fleet list')
+  assert.ok(!String(list.props.className).includes('wf-fleet-fade'),
+    'no fade class before the measure reports content below')
+  assert.equal(typeof list.props.onScroll, 'function', 'scroll re-measures the continuation cue')
+  const [band] = find(pane, e => e.props?.className === 'wf-fleet-band')
+  assert.equal(band.props.style?.flex, '0 0 auto', 'the band keeps its 32px height in the fixed-height column')
+  sdk.queries.list = { runs: [] }
+})
+
 check('empty graph names the missing graph instead of printing a malformed fraction', () => {
   sdk.queries.list = { runs: [] }
   sdk.queries.run = { id: 'empty-graph', status: 'interrupted', graph: { nodes: [] }, nodes: {}, nodes_done: 0, nodes_total: 0 }
