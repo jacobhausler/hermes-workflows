@@ -116,7 +116,13 @@ export const LIST_EXTRA = {
       id: 'demo-model', name: 'demo-model', status: 'running', terminal: false,
       runner_live: true, started: T - 1800, owner: { session_id: FOCUS.sessionId },
       nodes_done: 1, nodes_skipped: 0, nodes_total: 2, updated: T + 3,
-      description: 'Observed model retry — tune pass running',
+      // M3 (RC11 frame 17): a specimen description is written as TWO clauses
+      // joined by a semicolon, never an em dash. displayTitle() takes the first
+      // clause (its [.,;\n] boundary), so the derived title never carries a
+      // dash that the tray's no-dangling-dash law (and the literal R14 image
+      // criterion) reads as a missing value. User text still renders verbatim —
+      // the resolver is untouched; only this fixture's own copy is authored so.
+      description: 'Observed model retry; tune pass running',
       owner_profile: 'nynaeve',
       metrics: { tokens_in: 18000000, tokens_out: 1200000, api_calls: 154, tool_calls: 88,
         cost: 12.08, last_activity: T - 12 }
@@ -152,7 +158,10 @@ export const LIST_EXTRA = {
 export const LIST_PATCH = {
   'demo-hold': {
     started: T - 7200, updated: T + 600,
-    description: 'Isolated review workflow — held at the sign-off gate',
+    // M3: clause boundary is the semicolon (displayTitle's [.,;\n] split), so
+    // the tray/fleet title is the lead clause and carries no em dash. The
+    // requester below stays the scenario label; user text is never rewritten.
+    description: 'Isolated review workflow; held at the sign-off gate',
     // The screen spec's seed requester is the scenario label, not the owner
     // session or a demo persona. This remains illustrative fixture data.
     held_gate: { requester: 'isolated review workflow' },
@@ -168,7 +177,7 @@ export const LIST_PATCH = {
   },
   'demo-budge': {
     started: T - 4200, updated: T - 600,
-    description: 'Closed at the budget cap — partial',
+    description: 'Closed at the budget cap; partial',
     metrics: { tokens_in: 7400000, tokens_out: 380000, api_calls: 121, tool_calls: 60,
       cost: 24.00, last_activity: T - 600 },
     // CG-8 (WORKLIST §4): the baked fixture launched every arm, so 'what the
@@ -331,9 +340,9 @@ export const DETAILS_EXTRA = {
   'demo-model': {
     id: 'demo-model', name: 'demo-model', status: 'running', terminal: false, runner_live: true,
     started: T - 1800, owner: { session_id: FOCUS.sessionId }, nodes_done: 1, nodes_skipped: 0,
-    nodes_total: 2, updated: T + 3, description: 'Observed model retry — tune pass running',
+    nodes_total: 2, updated: T + 3, description: 'Observed model retry; tune pass running',
     owner_profile: 'nynaeve',
-    graph: { name: 'demo-model', description: 'Observed model retry — tune pass running',
+    graph: { name: 'demo-model', description: 'Observed model retry; tune pass running',
       nodes: [
         { id: 'plan', type: 'agent', goal: 'Plan the pass TELEMETRY-EMIT', model: configuredModel },
         { id: 'tune', type: 'agent', after: ['plan'], goal: 'Tune the deck TELEMETRY-EMIT', model: configuredModel }
