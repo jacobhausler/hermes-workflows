@@ -1568,8 +1568,14 @@ function DirectiveBody({ id }) {
   const gate = data.status === 'held' ? data.gate : null
   const holds = gate ? nodes.filter(n => (n.after || []).includes(gate.id)).map(n => n.id) : []
   const thinking = picked ? picked.metrics?.thinking : data.thinking
+  // M4 (spec 18:74): the expanded card is inset 8px relative to the collapsed
+  // cards of the same column — an outlined inset, never a filled panel. The
+  // inset rides the OPEN branch only, so collapsed siblings keep the column
+  // width and the 16px total (8 each side) comes out of the card's own width:
+  // no horizontal overflow, no margin collapsing through the sibling rule.
   return jsxs('span', {
     className: 'wf-dcard is-open', id: bodyId,
+    style: { marginLeft: '8px', marginRight: '8px', width: 'calc(100% - 16px)' },
     children: [
       head(title, phrase, [
         btn('collapse', 'Collapse', () => setOpen(false),
