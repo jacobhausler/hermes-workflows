@@ -160,6 +160,7 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   // (their laws ride test_pane_render_uncapped.mjs / test_census_full_fetch_yjp.mjs)
   // and bind like the page's other child components.
   const moduleLaws = [
+    grab('graphDoorRun'),
     src.match(/^const ID_OK = [^\n]+/m)[0],
     src.match(/^const countCell = [^\n]+/m)[0],
     src.match(/^const exactCount = [^\n]+/m)[0],
@@ -177,7 +178,7 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
     // file guards lives IN that header now, so the harness slices the whole
     // record cluster and binds the identifiers their bodies read — the same
     // law, one level deeper.
-    `${l8iResolver}\n${navBlock}\n${moduleLaws}\nconst $selNode = {}, $fanItem = {}, useEffect = () => {}, useRef = () => ({ current: null }), useState = init => [init, () => {}]` +
+    `${l8iResolver}\n${navBlock}\n${moduleLaws}\nconst $selNode = {}, $fanItem = {}, $askGate = {}, useEffect = () => {}, useRef = () => ({ current: null }), useState = init => [init, () => {}]` +
       // RC11 round 3: the record branch moved behind RecordSurface (one header
       // row, one banner, one summary, one tab strip), so the @origin / LIVE /
       // header-Vitals laws this file guards now live one level down. The
