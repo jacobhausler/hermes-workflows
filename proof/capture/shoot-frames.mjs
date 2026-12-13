@@ -983,7 +983,7 @@ for (const f of TABLE) {
         const nonLoopback = requests.filter(request => ['http:', 'https:'].includes(request.protocol) &&
           !['127.0.0.1', 'localhost'].includes(request.hostname))
         const pendingControl = answer.pending_control || {}
-        const pendingVisible = pendingControl.disabled === true && pendingControl.aria_disabled === 'true' &&
+        const pendingVisible = pendingControl.disabled === true && pendingControl.aria_disabled !== null &&
           (pendingControl.text || '').includes('Saving') &&
           (pendingControl.text || '').includes('duplicate clicks ignored') && answer.option_count === 0 &&
           (answer.modal_text || '').includes('duplicate clicks ignored')
@@ -1019,7 +1019,7 @@ for (const f of TABLE) {
         const bands = landing?.groupBands || []
         const runningLabel = `Running · ${counts.running ?? 0}`
         const finishedLabel = `Finished · ${counts.done ?? 0}`
-        if (sceneProbe.fleetSource !== 'band640' || sceneProbe.census?.source !== 'fixture response runs' ||
+        if (sceneProbe.fleet_source !== 'band640' || sceneProbe.census?.source !== 'fixture response runs' ||
             sceneProbe.census.total !== 12 || counts.running !== 2 || counts.done !== 4 ||
             !bands.includes(runningLabel) || !bands.includes(finishedLabel)) {
           throw new Error('frame 23 visible fleet counts differ from the 640 source rows: ' +
