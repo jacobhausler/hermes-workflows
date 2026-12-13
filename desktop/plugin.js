@@ -5505,6 +5505,118 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
   }, row.index)
 }
 
+// M5 (frame 16): the whole-graph POSITION cue. The deck's census bar carries
+// one anchor the live record never had — `● 12 / 12 visible marks · Whole
+// graph` — and it is NOT the drawer's `6 / 12`: that fraction is completion
+// progress, this one is how much of the graph the viewport actually shows. The
+// cue counts the card boxes the SCROLLER really displays against every mark in
+// the graph, so a pan or a zoom changes it and finishing a node never does.
+// Pure geometry, exported for the focused test.
+export function marksInView(boxes, view) {
+  const area = r => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top)
+  const overlap = r => Math.max(0, Math.min(r.right, view.right) - Math.max(r.left, view.left)) *
+    Math.max(0, Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top))
+  const marks = boxes.filter(b => b.id != null && area(b) > 0)
+  const seen = new Set()
+  let whole = marks.length > 0
+  for (const b of marks) {
+    // In view when at least half the SMALLER of card and viewport is inside: a
+    // Pill-level card larger than the screen counts while it fills the view, a
+    // card half-scrolled past an edge does not.
+    const ref = Math.min(area(b), area(view))
+    if (ref > 0 && overlap(b) / ref >= 0.5) seen.add(b.id)
+    // "Whole graph" is the stricter claim: every mark sits fully inside (1px
+    // tolerance absorbs subpixel edges under the camera transform).
+    if (!(b.left >= view.left - 1 && b.right <= view.right + 1 && b.top >= view.top - 1 && b.bottom <= view.bottom + 1)) whole = false
+  }
+  return { seen: seen.size, total: new Set(marks.map(b => b.id)).size, whole }
+}
+
+/** The cue's one line: marks in view, never completed nodes. The progress
+ *  fraction (nodes_done / nodes_total) is a different fact and is not an input
+ *  here — a 6/12-complete graph fully on screen still reads 12 / 12 marks. */
+export function markCueText({ seen, total, whole }) {
+  return `${seen} / ${total} visible marks · ${whole ? 'Whole graph' : 'part of graph'}`
+}
+
+/** Read the live card boxes against the scroller's viewport. */
+export function readMarkCensus(el, outer) {
+  const view = outer.getBoundingClientRect()
+  const boxes = []
+  // Fan arms stamp their parent's [data-node] repeatedly; marksInView dedupes
+  // by id so one node is one mark however many boxes it paints.
+  for (const c of el.querySelectorAll('[data-node]')) {
+    const r = c.getBoundingClientRect()
+    boxes.push({ id: c.dataset?.node, left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+  }
+  return marksInView(boxes, view)
+}
+
+/** Measure on scroll, resize and camera move. Observers are wired once per
+ *  node set; a camera move only schedules a re-read, so wheel/key pan and zoom
+ *  never churn listeners (and repeated ticks coalesce into one frame). */
+function useMarkCensus(canvasRef, measureKey, cam) {
+  const [census, setCensus] = useState(null)
+  const read = useRef(null)
+  useEffect(() => {
+    const el = canvasRef.current
+    const outer = el?.parentElement
+    if (!el || !outer) { read.current = null; return }
+    const raf = globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16))
+    const cancel = globalThis.cancelAnimationFrame || (id => clearTimeout(id))
+    let pending = 0
+    const measure = () => {
+      pending = 0
+      const next = readMarkCensus(el, outer)
+      // Report only a changed fact: scroll fires far more often than the count.
+      setCensus(prev => prev && prev.seen === next.seen && prev.total === next.total && prev.whole === next.whole ? prev : next)
+    }
+    const schedule = () => { if (!pending) pending = raf(measure) }
+    read.current = schedule
+    measure()
+    outer.addEventListener('scroll', schedule, { passive: true })
+    let ro = null
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(schedule)
+      ro.observe(el)
+      ro.observe(outer)
+      for (const c of el.querySelectorAll('[data-node]')) ro.observe(c)
+    }
+    return () => {
+      if (pending) cancel(pending)
+      read.current = null
+      outer.removeEventListener('scroll', schedule)
+      ro?.disconnect()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measureKey])
+  // The plane transform is a re-render, not a resize: re-read, don't re-wire.
+  useEffect(() => { read.current?.() }, [cam.x, cam.y, cam.scale])
+  return census
+}
+
+/** Unobtrusive by construction: no border, no fill, no focus, no tabindex and
+ *  no live region (a polite region would announce on every pan); pointer
+ *  events pass through, so the canvas keeps the pan/zoom keys it had. */
+function MarkCue({ census }) {
+  if (!census || !census.total) return null
+  const whole = census.whole && census.seen === census.total
+  return jsxs('span', {
+    'data-wf-marks': String(census.seen),
+    'data-wf-marks-total': String(census.total),
+    'data-wf-marks-whole': whole ? '1' : '0',
+    title: 'Card marks in view of every graph mark — position, not completion',
+    style: { display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, flexShrink: 0,
+      fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)',
+      fontVariantNumeric: 'var(--wf-numerals)', whiteSpace: 'nowrap', pointerEvents: 'none', userSelect: 'none' },
+    children: [
+      jsx('span', { 'aria-hidden': 'true', children: '●' }, 'dot'),
+      jsx('span', { children: `${census.seen} / ${census.total} visible marks` }, 'marks'),
+      jsx('span', { children: `· ${whole ? 'Whole graph' : 'part of graph'}` }, 'scope')
+    ]
+  })
+}
+
 export function GraphView({ detail }) {
   const sel = useValue($selNode)
   const fanPicked = useValue($fanItem)
@@ -5524,6 +5636,9 @@ export function GraphView({ detail }) {
   const rects = useCardRects(canvasRef, [detail.id, stateKey, nodes.length, cam.scale], scaleRef)
   const picked = nodeId => fanPicked?.runId === detail.id && fanPicked.nodeId === nodeId ? fanPicked.index : undefined
   const canvasW = useCanvasWidth(canvasRef, [detail.id, nodes.length])
+  // M5: the position cue's census — measured off live card boxes, above the
+  // empty-graph early return so the hook order is fixed.
+  const markCensus = useMarkCensus(canvasRef, `${detail.id}:${nodes.length}:${stateKey}`, cam)
   // #48: hover lift rides a single hover atom for the canvas (one hook, fixed
   // order, above the empty-graph early return); entering a card lifts it.
   const [hoverId, setHoverId] = useState(null)
@@ -5697,8 +5812,13 @@ export function GraphView({ detail }) {
         // and rides the debug footer (`.wf-instrument` under data-wf-debug).
         // Hiding the chips behind wf.debug would leave the graph unsizable for
         // an operator who never opens the debug flag.
-        style: { position: 'sticky', left: 8, bottom: 4, display: 'flex', alignItems: 'center', gap: 6 },
+        style: { position: 'sticky', left: 8, bottom: 4, display: 'flex', alignItems: 'center', gap: 6,
+          flexWrap: 'wrap', maxWidth: '100%' },
         children: [
+          // M5 (frame 16): the whole-graph position mark, left of the level
+          // chips — reads how many marks the viewport shows, not how many
+          // nodes completed. Inert text: no focus, no key handling.
+          jsx(MarkCue, { census: markCensus }, 'marks'),
           // RC11 (surface: nav): the owner tab strip — outlined chips; the
           // active one gets the single pressed fill, never a text link.
           ...['Overview', 'Frame', 'Pill'].map(t => jsx('button', {

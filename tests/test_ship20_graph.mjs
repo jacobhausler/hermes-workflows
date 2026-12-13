@@ -390,7 +390,7 @@ const { FanStack, attemptTicks } = new Function(
     'useValue', 'useRef', 'useState', 'useCardRects', 'Edges', 'EmptyState', 'NodeCard',
     'fanItems', 'fanCounts', 'fanRowPartition', 'depthMap', '$selNode', '$fanItem', '$fanExpanded',
     'useCanvasWidth', 'columnGroups', 'bandRows', 'CARD_W', 'NODE_TONE', 'edgeFlowPolicy', 'gateAnswerFor',
-    `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection', 'modelOf', 'modelChip'].map(grab).join('\n')}
+    `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection', 'modelOf', 'modelChip', 'marksInView', 'markCueText', 'readMarkCensus', 'useMarkCensus', 'MarkCue'].map(grab).join('\n')}
     const useEffect = () => {}, navRestore = () => null
     ${grab('useGraphCamera')}
      ${grab('fanPageProjection')}
