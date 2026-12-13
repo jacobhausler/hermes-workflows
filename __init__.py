@@ -6228,6 +6228,8 @@ def act_steer(args):
                 # amend refusal said it in prose only — ride the field too.
                 _stale["push_reason"] = pushed.get("reason")
             return _stale
+        _queued_revision = (_graph_revision(r)
+                            if args.get("graph_revision") is not None else None)
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
                                 "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}) + "\n")
@@ -6236,6 +6238,10 @@ def act_steer(args):
     # channels — the row says so; a repeated steer line is harmless, a lost one
     # is not).
     _ev = {"node": node["id"], "chars": len(args.get("text", "") or "")}
+    if _queued_revision is not None:
+        # The CAS token was rechecked under the same lock as the inbox append:
+        # retain the exact graph head the queued event was accepted against.
+        _ev["graph_revision"] = _queued_revision
     if pushed is not None:
         _ev["push_reason"] = pushed.get("reason")
         if pushed.get("timed_out"):

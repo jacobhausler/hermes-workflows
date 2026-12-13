@@ -18,19 +18,29 @@ test('fresh proof binds current HEAD, engine blobs, source events, and retained 
   assert.equal(verified.source_events, proof.source_events.length)
 })
 
-test('three real steer stages bind the queue to an earlier graph revision and one consumed spawn', () => {
+test('two genuine steer triads bind distinct spawn attempts and graph revisions', () => {
   const receipts = proof.projected_steer?.receipts || []
-  assert.equal(receipts.length, 3)
+  assert.equal(receipts.length, 6)
   assert.deepEqual([...new Set(receipts.map(row => row.stage))].sort(), ['baked', 'consumed', 'queued'])
-  assert.notEqual(proof.revision_binding?.queued_against, proof.revision_binding?.amended_to)
-  assert.ok(proof.revision_binding?.queue_event_line < proof.revision_binding?.amend_event_line)
-  assert.equal(proof.child_pull?.pulled_count, 1)
-  assert.equal(proof.child_pull?.repull_count, 0)
-  const consumed = receipts.find(row => row.stage === 'consumed')
-  const baked = receipts.find(row => row.stage === 'baked')
-  assert.ok(consumed && baked)
-  assert.equal(consumed.spawn, baked.spawn)
-  assert.equal(consumed.n, proof.child_pull.pulled_count)
+  for (const attempt of proof.attempt_history || []) {
+    assert.equal(attempt.spawn, attempt.attempt - 1)
+    assert.match(attempt.graph_revision, /^\d+:[0-9a-f]{16}$/)
+    const queued = receipts.find(row => row.id === attempt.queued_receipt_id)
+    const baked = receipts.find(row => row.id === attempt.baked_receipt_id)
+    const consumed = receipts.find(row => row.id === attempt.consumed_receipt_id)
+    assert.equal(queued?.stage, 'queued')
+    assert.equal(baked?.stage, 'baked')
+    assert.equal(consumed?.stage, 'consumed')
+    assert.equal(baked?.spawn, attempt.spawn)
+    assert.equal(consumed?.spawn, attempt.spawn)
+  }
+  assert.equal(proof.attempt_history?.[0]?.attempt, 1)
+  assert.equal(proof.attempt_history?.[1]?.attempt, 2)
+  assert.notEqual(proof.attempt_history?.[0]?.graph_revision, proof.attempt_history?.[1]?.graph_revision)
+  assert.deepEqual(proof.child_pulls, [
+    { attempt: 1, pulled_count: 1, repull_count: 0 },
+    { attempt: 2, pulled_count: 2, repull_count: 0 },
+  ])
 })
 
 test('rejects a changed retained event log', () => {
@@ -49,4 +59,32 @@ test('rejects a substituted engine blob', () => {
     engine_file_blobs: { ...proof.engine_file_blobs, 'wf.py': '0'.repeat(40) },
   }
   assert.throws(() => verifyFrame11Source({ proof: stale, eventLogBytes: eventLog, repoRoot }), /blob/i)
+})
+
+test('two genuine attempts retain source-bound prior revision attribution separately from current receipts', () => {
+  const attempts = proof.attempt_history || []
+  assert.equal(attempts.length, 2, 'the isolated engine transition must include attempts 1 and 2')
+  assert.deepEqual(attempts.map(row => row.attempt), [1, 2])
+  assert.ok(attempts.every(row => /^\d+:[0-9a-f]{16}$/.test(row.graph_revision || '')),
+    'each attempt carries its real engine graph revision token')
+  assert.notEqual(attempts[0].graph_revision, attempts[1].graph_revision,
+    'the old and current attempts ran under distinct recorded graph revisions')
+  const history = proof.projected_steer?.attempt_history || []
+  const prior = history.find(row => row.stage === 'consumed' && row.attempt === 1)
+  const current = history.find(row => row.stage === 'consumed' && row.attempt === 2)
+  assert.ok(prior && current, 'the dashboard projection preserves consumed receipts for both attempts')
+  assert.match(prior.id, /^e\d+$/)
+  assert.match(current.id, /^e\d+$/)
+  assert.notEqual(prior.id, current.id)
+  assert.equal(prior.graph_revision, attempts[0].graph_revision)
+  assert.equal(current.graph_revision, attempts[1].graph_revision)
+  const source = new Map((proof.source_events || []).map(row => [row.line, row]))
+  const queuedPrior = source.get(attempts[0].queue_event_line)
+  const queuedCurrent = source.get(attempts[1].queue_event_line)
+  assert.equal(queuedPrior?.event, 'steer.queued')
+  assert.equal(queuedPrior?.graph_revision, attempts[0].graph_revision)
+  assert.equal(queuedCurrent?.event, 'steer.queued')
+  assert.equal(queuedCurrent?.graph_revision, attempts[1].graph_revision)
+  assert.equal(source.get(Number(prior.id.slice(1)))?.event, 'steer.consumed')
+  assert.equal(source.get(Number(current.id.slice(1)))?.event, 'steer.consumed')
 })

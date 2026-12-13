@@ -4242,6 +4242,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-rec-drawer .wf-steer.is-head > * { white-space: nowrap; }` +
   `.wf-steer-num { font-variant-numeric: var(--wf-numerals); }` +
   `.wf-steer-note { padding-top: 8px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); }` +
+  `.wf-steer-attribution { margin-top: 8px; padding: 10px 18px; border: 1px solid var(--wf-rule); border-radius: 5px; background: var(--wf-recessed); color: var(--ui-text-primary); font-size: var(--wf-body-text); }` +
   // ---- item 15 (RC-25): the tab strip is a view switch, not a telemetry readout
   `.wf-view-tabs { display: flex; align-items: center; gap: 16px; height: 34px; padding: 0 16px; border-bottom: 1px solid var(--wf-rule); }` +
   `.wf-view-tab { background: none; border: none; border-bottom: 1px solid transparent; padding: 6px 0; color: var(--ui-text-tertiary); font-size: var(--wf-body-text); cursor: pointer; }` +
@@ -6574,16 +6575,36 @@ function NodePanel({ detail }) {
   const STEER_WORD = { queued: 'queued', baked: 'prepared', consumed: 'consumed', delivered: 'delivered' }
   const steerRc = (Array.isArray(facts?.steer?.receipts) ? facts.steer.receipts : [])
     .filter(x => x && typeof x.id === 'string' && x.id && Object.hasOwn(STEER_WORD, x.stage))
-  const steerShown = steerRc.slice(0, 6)
+  const steerHistory = (Array.isArray(facts?.steer?.attempt_history) ? facts.steer.attempt_history : [])
+    .filter(x => x && typeof x.id === 'string' && Number.isSafeInteger(x.attempt) && x.attempt > 0)
+  const steerHistoryById = new Map(steerHistory.map(x => [x.id, x]))
+  const currentSteerAttempt = Number.isSafeInteger(facts?.attempts) && facts.attempts > 0
+    ? facts.attempts : null
+  const steerHasAttribution = currentSteerAttempt != null && steerRc.length > 0 &&
+    steerRc.every(x => steerHistoryById.has(x.id))
+  const currentSteerRc = steerHasAttribution
+    ? steerRc.filter(x => steerHistoryById.get(x.id).attempt === currentSteerAttempt)
+    : steerRc
+  const steerShown = currentSteerRc.slice(0, 6)
   const steerTotal = Number.isSafeInteger(facts?.steer?.receipts_total) && facts.steer.receipts_total >= steerRc.length
     ? facts.steer.receipts_total : steerRc.length
+  const priorSteerReceipt = steerHasAttribution
+    ? steerHistory.filter(x => x.stage === 'consumed' && x.attempt < currentSteerAttempt &&
+      typeof x.graph_revision === 'string')
+      .sort((a, b) => b.attempt - a.attempt || b.id.localeCompare(a.id))[0]
+    : null
   const steerAt = v => {
     const t = typeof v === 'string' ? Date.parse(v) : NaN
     if (Number.isNaN(t)) return 'time not recorded'
     const d = new Date(t), p = x => String(x).padStart(2, '0')
     return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}Z`
   }
-  const steerSpawn = x => Number.isSafeInteger(x.spawn) ? `spawn ${x.spawn}` : 'a spawn'
+  const steerSpawn = x => {
+    const attempt = steerHistoryById.get(x.id)?.attempt
+    const spawn = Number.isSafeInteger(x.spawn) ? ` (spawn ${x.spawn})` : ''
+    return Number.isSafeInteger(attempt) ? `attempt ${attempt}${spawn}`
+      : Number.isSafeInteger(x.spawn) ? `spawn ${x.spawn}` : 'a spawn'
+  }
   const steerClause = x => x.stage === 'queued' ? 'not received or acted on yet'
     : x.stage === 'baked' ? `baked into ${steerSpawn(x)} · consumption unknown`
       : x.stage === 'consumed' ? `read by ${steerSpawn(x)} · intended result not established`
@@ -6595,21 +6616,31 @@ function NodePanel({ detail }) {
           ...steerShown.map(x => steerRow(STEER_WORD[x.stage],
             `${Number.isSafeInteger(x.n) ? x.n : UNKNOWN} · ${x.id}`,
             `${steerAt(x.at)} · ${steerClause(x)}`, false, typeof x.at === 'string' ? x.at : undefined)),
-          box('wf-steer-note', `Counts now · queued ${unk(steerN('queued'))} · prepared ${unk(steerN('baked'))} · consumed ${unk(steerN('consumed'))}`),
-          box('wf-steer-note', steerTotal > steerShown.length
-            ? `newest ${steerShown.length} of ${steerTotal} receipts · ID = run event-log line`
-            : `${steerTotal} receipt${steerTotal === 1 ? '' : 's'}, newest first · ID = run event-log line`))
-      : box('flex flex-col',
-          steerRow('Stage', 'Exact count · ID', 'Evidence and consequence', true),
-          steerRow('queued', String(unk(steerN('queued'))),
-            steerHas('queued') ? 'not received or acted on yet' : steerZero('queued') ? 'nothing queued' : 'queue count not recorded'),
-          steerRow('prepared', String(unk(steerN('baked'))),
-            steerHas('baked') ? 'baked into a prompt · consumption unknown' : steerZero('baked') ? 'nothing baked into a prompt yet' : 'bake count not recorded'),
-          steerRow('consumed', String(unk(steerN('consumed'))),
-            steerHas('consumed') ? 'read by a child turn · intended result not established' : steerZero('consumed') ? 'not consumed · no turn has read it' : 'consumption not recorded'),
-          // Honest absence for the header's second half, stated ONCE for the
-          // whole ledger rather than as three dashes in three cells.
-          box('wf-steer-note', 'no steer receipts recorded — counts only'))
+          box('wf-steer-note', `${steerHasAttribution ? 'Counts across attempts' : 'Counts now'} · queued ${unk(steerN('queued'))} · prepared ${unk(steerN('baked'))} · consumed ${unk(steerN('consumed'))}`),
+          box('wf-steer-note', steerHasAttribution
+            ? `attempt ${currentSteerAttempt} · ${steerShown.length} current receipts shown · ${steerTotal} recorded overall · ID = run event-log line`
+            : steerTotal > steerShown.length
+              ? `newest ${steerShown.length} of ${steerTotal} receipts · ID = run event-log line`
+              : `${steerTotal} receipt${steerTotal === 1 ? '' : 's'}, newest first · ID = run event-log line`),
+          priorSteerReceipt
+            ? box('wf-steer-attribution', `Prior graph revision ${priorSteerReceipt.graph_revision} · ${priorSteerReceipt.id} belongs to attempt ${priorSteerReceipt.attempt}. Attribution retained, not repainted as current.`)
+            : null)
+      : steerHasAttribution
+        ? box('flex flex-col',
+            steerRow('Stage', 'Exact count · ID', 'Evidence and consequence', true),
+            box('wf-steer-note', `no steer receipts attributed to attempt ${currentSteerAttempt} · ${steerTotal} receipts recorded across attempts`),
+            priorSteerReceipt
+              ? box('wf-steer-attribution', `Prior graph revision ${priorSteerReceipt.graph_revision} · ${priorSteerReceipt.id} belongs to attempt ${priorSteerReceipt.attempt}. Attribution retained, not repainted as current.`)
+              : null)
+        : box('flex flex-col',
+            steerRow('Stage', 'Exact count · ID', 'Evidence and consequence', true),
+            steerRow('queued', String(unk(steerN('queued'))),
+              steerHas('queued') ? 'not received or acted on yet' : steerZero('queued') ? 'nothing queued' : 'queue count not recorded'),
+            steerRow('prepared', String(unk(steerN('baked'))),
+              steerHas('baked') ? 'baked into a prompt · consumption unknown' : steerZero('baked') ? 'nothing baked into a prompt yet' : 'bake count not recorded'),
+            steerRow('consumed', String(unk(steerN('consumed'))),
+              steerHas('consumed') ? 'read by a child turn · intended result not established' : steerZero('consumed') ? 'not consumed · no turn has read it' : 'consumption not recorded'),
+            box('wf-steer-note', 'no steer receipts recorded — counts only'))
   // TABS (right column): no remembered state across node switches (keyed below).
   const logHead = activeTab === 'Log'
     ? box('wf-micro text-(--ui-text-tertiary)', `attempt ${attemptNo(facts)} · ${logBase(facts?.log_path)}`)

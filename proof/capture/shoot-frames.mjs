@@ -79,7 +79,7 @@ export const FRAMES = [
       + '6 running, 1 cancelled, 5 pending) with the cancelled arm picked (demo-fan24-live, CG-8)' },
   { frame: '11-steer-queued.png', state: 'panel', run: 'demo-steer', node: 'tune', ...D, theme: 'dark',
     scene: 'steer-history',
-    notes: 'Capture-time `demo-steer` run bound to this capture HEAD: queue to pending tune at revision N, amend to N+1, then release so the revised spawn bakes and its child consumes it through act_inbox. The manifest binds queued/prepared/consumed receipts to exact retained event-log lines; Chrome paints all three stages and the prepared spawn attribution.' },
+    notes: 'Capture-time `demo-steer` run uses the real engine with isolated fake children: attempt 1 consumes a source-bound steer under graph revision 2; a normal amend changes the graph and a second genuine attempt consumes a distinct current steer under revision 3. The manifest binds both attempts and every projected receipt to exact append-only event-log lines; Chrome paints only the current triad plus a separate prior-attempt attribution callout using the actual event ID and graph token.' },
   { frame: '12-budget-death.png', state: 'budge', run: 'demo-budge', ...D, theme: 'dark',
     notes: 'partial run closed at the budget cap, INERT · budget badge' },
   { frame: '13-stale-runner.png', state: 'fleet', run: 'demo-stale', open: true, ...D, theme: 'dark',
@@ -466,7 +466,9 @@ const STEER_LEDGER_PROBE = `(() => {
   const normalize = s => String(s || '').replace(/\\s+/g, ' ').trim()
   const rows = drawer ? [...drawer.querySelectorAll('.wf-steer:not(.is-head)')]
     .filter(painted).map(e => normalize(e.innerText)) : []
-  return JSON.stringify({ drawer_found: !!drawer, rows,
+  const attributions = drawer ? [...drawer.querySelectorAll('.wf-steer-attribution')]
+    .filter(painted).map(e => normalize(e.innerText)) : []
+  return JSON.stringify({ drawer_found: !!drawer, rows, attributions,
     ledger_text: drawer ? normalize(drawer.innerText).slice(0, 2400) : null })
 })()`
 
@@ -1101,84 +1103,93 @@ for (const f of TABLE) {
         sceneProbe.actual_host_status = 'unsupported; synthetic capture fixture only'
       } else if (f.scene === 'steer-history') {
         const evidence = sceneProbe.steer
-        const lines = evidence?.transition_lines || {}
         const source = new Map((evidence?.source_events || []).map(row => [row.line, row]))
+        const attempts = evidence?.attempt_history || []
+        const receipts = evidence?.projected_steer?.receipts || []
+        const attribution = evidence?.projected_steer?.attempt_history || []
+        const attributionById = new Map(attribution.map(row => [row.id, row]))
+        const currentAttempt = evidence?.post_transition_node?.attempts
+        const currentReceipts = receipts.filter(row => attributionById.get(row.id)?.attempt === currentAttempt)
+        const prior = attempts.find(row => row.attempt === 1)
+        const current = attempts.find(row => row.attempt === 2)
+        const priorReceipt = receipts.find(row => row.id === prior?.consumed_receipt_id)
+        const priorAttribution = attributionById.get(prior?.consumed_receipt_id)
         const enginePinned = frame11Verified?.engine_head === head && evidence?.engine_head === head &&
           FRAME11_ENGINE_INPUTS.every(name =>
             evidence?.engine_file_blobs?.[name] === frame11Verified.engine_file_blobs[name])
-        const queued = source.get(lines.steer_queued)
-        const amended = source.get(lines.graph_amended)
-        const runnerAttempt = source.get(lines.runner_attempt_preamble)
-        const reconciled = source.get(lines.run_reconcile)
-        const reloaded = source.get(lines.graph_reloaded)
-        const tuneStarted = source.get(lines.tune_started)
-        const baked = source.get(lines.steer_baked)
-        const consumed = source.get(lines.steer_consumed)
-        const receipts = evidence?.projected_steer?.receipts || []
-        const revisionBinding = evidence?.revision_binding || {}
-        const revisionSeq = Number(String(evidence?.graph_revision_after || '').split(':')[0])
         if (!enginePinned || evidence?.status !== 'verified_engine_projection' ||
             evidence?.projection_matches_capture_read_model !== true ||
             evidence?.projection_matches_source_lines !== true || evidence?.actual_host !== false ||
-            !queued || queued.event !== 'steer.queued' || queued.node !== 'tune' ||
-            !amended || amended.event !== 'graph.amended' ||
-            !runnerAttempt || runnerAttempt.event !== 'runner.attempt_preamble' ||
-            runnerAttempt.attempt !== evidence.runner_attempt || !Number.isSafeInteger(evidence.runner_attempt) || evidence.runner_attempt < 2 ||
-            !reconciled || reconciled.event !== 'run.reconcile' || reconciled.rev !== revisionSeq ||
-            !reloaded || reloaded.event !== 'graph.reloaded' ||
-            !tuneStarted || tuneStarted.event !== 'node.started' || tuneStarted.node !== 'tune' ||
-            !baked || baked.event !== 'steer.baked' || baked.node !== 'tune' ||
-            !consumed || consumed.event !== 'steer.consumed' || consumed.node !== 'tune' ||
-            !(lines.steer_queued < lines.graph_amended &&
-              lines.graph_amended < lines.runner_attempt_preamble &&
-              lines.runner_attempt_preamble < lines.run_reconcile &&
-              lines.run_reconcile < lines.graph_reloaded &&
-              lines.graph_reloaded < lines.tune_started &&
-              lines.tune_started < lines.steer_baked &&
-              lines.steer_baked < lines.steer_consumed) ||
-            revisionBinding.queued_against !== evidence.graph_revision_before ||
-            revisionBinding.amended_to !== evidence.graph_revision_after ||
-            revisionBinding.queue_event_line !== lines.steer_queued ||
-            revisionBinding.amend_event_line !== lines.graph_amended ||
-            evidence.graph_revision_before === evidence.graph_revision_after ||
+            attempts.length !== 2 || prior?.attempt !== 1 || current?.attempt !== 2 ||
+            currentAttempt !== 2 || receipts.length !== 6 || attribution.length !== 6 ||
+            currentReceipts.length !== 3 ||
+            !/^\d+:[0-9a-f]{16}$/.test(prior?.graph_revision || '') ||
+            !/^\d+:[0-9a-f]{16}$/.test(current?.graph_revision || '') ||
+            prior.graph_revision === current.graph_revision ||
             evidence.post_transition_node?.status !== 'done' ||
-            !(Number.isSafeInteger(evidence.post_transition_node?.attempts) && evidence.post_transition_node.attempts >= 1) ||
-            receipts.length !== 3 ||
-            JSON.stringify([...new Set(receipts.map(x => x.stage))].sort()) !== JSON.stringify(['baked', 'consumed', 'queued']) ||
-            evidence.child_pull?.pulled_count !== 1 || evidence.child_pull?.repull_count !== 0) {
-          throw new Error('frame 11 lacks source-bound queued → amended spawn/bake → actual child-consumed evidence')
+            evidence.run_id !== 'demo-steer' || evidence.graph_revision_after !== current.graph_revision) {
+          throw new Error('frame 11 proof lacks two source-bound attempts and distinct graph revisions')
         }
-        for (const receipt of receipts) {
-          const m = /^e([0-9]+)$/.exec(receipt.id || '')
-          const row = m && source.get(Number(m[1]))
-          const expectedEvent = receipt.stage === 'baked' ? 'steer.baked'
-            : receipt.stage === 'queued' ? 'steer.queued'
-              : receipt.stage === 'consumed' ? 'steer.consumed'
-                : receipt.stage === 'delivered' ? 'steer.delivered' : null
-          if (!row || row.node !== 'tune' || row.event !== expectedEvent || row.ts !== receipt.at) {
-            throw new Error(`frame 11 receipt ${receipt.id} is not bound to its source event line`)
+        for (const attempt of attempts) {
+          const queued = source.get(attempt.queue_event_line)
+          const started = source.get(attempt.node_started_event_line)
+          const baked = source.get(attempt.baked_event_line)
+          const consumed = source.get(attempt.consumed_event_line)
+          if (attempt.spawn !== attempt.attempt - 1 ||
+              !queued || queued.event !== 'steer.queued' || queued.node !== 'tune' ||
+              queued.graph_revision !== attempt.graph_revision ||
+              !started || started.event !== 'node.started' || started.node !== 'tune' ||
+              !baked || baked.event !== 'steer.baked' || baked.node !== 'tune' ||
+              baked.spawn_no !== attempt.spawn ||
+              !consumed || consumed.event !== 'steer.consumed' || consumed.node !== 'tune' ||
+              String(consumed.spawn) !== String(attempt.spawn) ||
+              !(attempt.queue_event_line < attempt.node_started_event_line &&
+                attempt.node_started_event_line < attempt.baked_event_line &&
+                attempt.baked_event_line < attempt.consumed_event_line)) {
+            throw new Error(`frame 11 attempt ${attempt.attempt} is not bound to queue → start → bake → consume source events`)
           }
-          if (receipt.stage === 'baked' &&
-              (receipt.spawn !== row.spawn_no || receipt.n !== row.n_lines)) {
-            throw new Error(`frame 11 prepared receipt ${receipt.id} misstates spawn/count attribution`)
-          }
-          if (receipt.stage === 'consumed' &&
-              (receipt.spawn !== Number(row.spawn) || receipt.n !== row.pulled || receipt.spawn !== baked.spawn_no)) {
-            throw new Error(`frame 11 consumed receipt ${receipt.id} is not bound to the baked spawn/pull`)
+          for (const [id, event, line] of [
+            [attempt.queued_receipt_id, 'steer.queued', attempt.queue_event_line],
+            [attempt.baked_receipt_id, 'steer.baked', attempt.baked_event_line],
+            [attempt.consumed_receipt_id, 'steer.consumed', attempt.consumed_event_line],
+          ]) {
+            const receipt = receipts.find(row => row.id === id)
+            const record = attributionById.get(id)
+            if (id !== `e${line}` || !receipt || !record || record.attempt !== attempt.attempt ||
+                record.graph_revision !== attempt.graph_revision || source.get(line)?.event !== event) {
+              throw new Error(`frame 11 receipt ${id} lost its event/attempt/revision attribution`)
+            }
+            if (event === 'steer.baked' &&
+                (receipt.spawn !== attempt.spawn || receipt.n !== baked.n_lines)) {
+              throw new Error(`frame 11 prepared receipt ${id} misstates its spawn/count`)
+            }
+            if (event === 'steer.consumed' &&
+                (receipt.spawn !== attempt.spawn || receipt.n !== consumed.pulled)) {
+              throw new Error(`frame 11 consumed receipt ${id} misstates its spawn/pull count`)
+            }
           }
         }
         steerDom = JSON.parse(await evalJson(STEER_LEDGER_PROBE))
-        if (!steerDom.drawer_found || steerDom.rows.length !== receipts.length) {
-          throw new Error('frame 11 Chrome panel does not paint every projected receipt')
+        if (!steerDom.drawer_found || steerDom.rows.length !== 3 || steerDom.attributions.length !== 1) {
+          throw new Error('frame 11 does not paint three current receipts and one separate prior-attempt callout')
         }
-        for (const receipt of receipts) {
+        for (const receipt of currentReceipts) {
           const word = receipt.stage === 'baked' ? 'prepared' : receipt.stage
           const row = steerDom.rows.find(text => text.includes(word) &&
             text.includes(`${receipt.n} · ${receipt.id}`))
           if (!row || ((receipt.stage === 'baked' || receipt.stage === 'consumed') &&
-            !row.includes(`spawn ${receipt.spawn}`))) {
-            throw new Error(`frame 11 Chrome pixels lack truthful ${receipt.stage} ${receipt.id} attribution`)
+            (!row.includes('attempt 2') || !row.includes('spawn 1')))) {
+            throw new Error(`frame 11 painted current receipt ${receipt.id} without truthful attempt attribution`)
           }
+        }
+        if (!priorReceipt || priorReceipt.stage !== 'consumed' ||
+            priorAttribution?.attempt !== 1 || priorAttribution.graph_revision !== prior.graph_revision ||
+            !steerDom.attributions[0].includes(`Prior graph revision ${prior.graph_revision}`) ||
+            !steerDom.attributions[0].includes(`${priorReceipt.id} belongs to attempt 1`) ||
+            !steerDom.attributions[0].includes('not repainted as current') ||
+            /steer-c14|r2 ·/.test(steerDom.attributions[0]) ||
+            !steerDom.ledger_text.includes('Counts across attempts')) {
+          throw new Error('frame 11 prior-attempt callout is not separately source-grounded')
         }
         sceneProbe.steer.capture_source_binding = {
           verified: true,
@@ -1187,6 +1198,12 @@ for (const f of TABLE) {
           event_log: frame11ProofMeta.event_log,
           event_log_sha256: frame11Verified.event_log_sha256,
           event_log_line_count: frame11Verified.event_log_line_count,
+        }
+        sceneProbe.steer.current_attempt_receipts = currentReceipts.map(row => row.id)
+        sceneProbe.steer.prior_attempt_attribution = {
+          attempt: priorAttribution.attempt,
+          graph_revision: priorAttribution.graph_revision,
+          receipt_id: priorAttribution.id,
         }
         sceneProbe.status = 'engine_projection_and_chrome_verified'
         sceneProbe.chrome_ledger = steerDom

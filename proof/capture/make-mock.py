@@ -20,8 +20,8 @@ States covered (names ride the payload ids):
   demo-archive  clean finished run, cron-owned
   demo-scan     finished, no owner session (Unowned census)
   demo-budge    closed at budget cap -> partial (INERT badge + interrupted bucket)
-  demo-steer    fake-child run: queue steer on pending tune, amend graph, release,
-                then bake on the revised spawn; dashboard projection is checked
+  demo-steer    two isolated fake-child attempts on successive graph revisions,
+                each with a source-recorded steer queue/bake/consume transition
 
 All session ids / profile names are invented fixture vocabulary (atlas, quill,
 chat:demo-*): no private hostnames, engine-neutral, scrub-audit safe.
@@ -139,63 +139,125 @@ def source_git_identity():
 
 
 def make_steer_proof(door, owner, env):
-    """Run a private fake-child steer before an amend, then verify the bake."""
+    """Run two authentic child attempts on successive graph revisions."""
     source_identity = source_git_identity()
     run_id = "demo-steer"
-    # The amend/release seam starts a new runner from this process, not from
-    # the env dict passed to the first `wf.py run`; preserve the opt-in child
-    # pull mode across that real restart so only the revised spawn consumes it.
+    # Amend/release restarts inherit os.environ, not the env dict used by mk().
     os.environ["FAKE_MODE"] = "poll_steer"
     r = mk(run_id, [
-        {"id": "review", "type": "gate", "question": "Release the frame-11 tune?",
+        {"id": "review", "type": "gate", "question": "Review the frame-11 tune.",
          "options": ["go", "hold"]},
         {"id": "tune", "type": "agent", "after": ["review"],
          "goal": "Tune the frame-11 proof TELEMETRY-EMIT"},
+        {"id": "review2", "type": "gate", "after": ["tune"],
+         "question": "Keep the frame-11 tune?", "options": ["finish", "hold"]},
     ], dict(env, FAKE_TELEMETRY="5,3,1024,180", FAKE_MODE="poll_steer"))
-    held = wait_for(run_id, lambda st: st["status"] == "held"
-                    and (st.get("held_gate") or {}).get("id") == "review",
-                    msg="frame-11 review gate held before tune")
-    before = door.ACTIONS["status"]({"run_id": run_id})
-    tune_before = (before.get("nodes") or {}).get("tune") or {}
+
+    def held_at(gate_id, message):
+        return wait_for(run_id, lambda st: st["status"] == "held"
+                        and (st.get("held_gate") or {}).get("id") == gate_id,
+                        timeout=60, msg=message)
+
+    def revise(revision, question, tune_goal=None):
+        graph = json.loads((r / "graph.json").read_text(encoding="utf-8"))
+        by_id = {node["id"]: node for node in graph["nodes"]}
+        by_id["review"]["question"] = question
+        if tune_goal is not None:
+            by_id["tune"]["goal"] = tune_goal
+        result = door.ACTIONS["amend"]({
+            "run_id": run_id, "graph": graph, "graph_revision": revision,
+        })
+        if result.get("ok") is not True:
+            raise SystemExit(f"frame-11 revision amend failed: {result}")
+        next_revision = result.get("graph_revision")
+        if not isinstance(next_revision, str) or next_revision == revision:
+            raise SystemExit(f"frame-11 amend did not advance graph revision: {result}")
+        held_at("review", "amended frame-11 review gate holds")
+        status = door.ACTIONS["status"]({"run_id": run_id})
+        if status.get("graph_revision") != next_revision:
+            raise SystemExit("frame-11 amend status did not read back its new graph revision")
+        return next_revision
+    held_at("review", "frame-11 review gate held before attempt 1")
+    initial = door.ACTIONS["status"]({"run_id": run_id})
+    tune_before = (initial.get("nodes") or {}).get("tune") or {}
     if tune_before.get("status") not in ("pending", "waiting"):
-        raise SystemExit(f"frame-11 tune was not pre-spawn when steered: {tune_before}")
-    old_revision = before.get("graph_revision")
-    if not isinstance(old_revision, str) or not old_revision:
-        raise SystemExit("frame-11 pre-steer status omitted graph_revision")
+        raise SystemExit(f"frame-11 tune was not pre-spawn before steering: {tune_before}")
+    revision_zero = initial.get("graph_revision")
+    if not isinstance(revision_zero, str) or not revision_zero.startswith("0:"):
+        raise SystemExit(f"frame-11 initial revision is not the engine's fresh graph head: {revision_zero!r}")
+    revision_one = revise(revision_zero, "Review the frame-11 tune after amendment one.")
+    revision_two = revise(revision_one, "Review the frame-11 tune after amendment two.")
+    before_first = door.ACTIONS["status"]({"run_id": run_id})
+    if before_first.get("graph_revision") != revision_two:
+        raise SystemExit("frame-11 first attempt did not retain revision two")
+    if ((before_first.get("nodes") or {}).get("tune") or {}).get("status") not in ("pending", "waiting"):
+        raise SystemExit("frame-11 attempt 1 was not pending at the pinned revision")
 
-    steer = door.ACTIONS["steer"]({
-        "run_id": run_id, "node": "tune",
-        "text": "Carry this cue into the revised tune attempt.",
-        "graph_revision": old_revision,
+    prior_cue = "Frame-11 cue recorded for prior attempt."
+    current_cue = "Frame-11 cue recorded for current attempt."
+    queued_prior = door.ACTIONS["steer"]({
+        "run_id": run_id, "node": "tune", "text": prior_cue,
+        "graph_revision": revision_two,
     })
-    if steer.get("ok") is not True:
-        raise SystemExit(f"frame-11 steer was refused: {steer}")
-
-    revised_graph = json.loads((r / "graph.json").read_text(encoding="utf-8"))
-    tune_def = next(n for n in revised_graph["nodes"] if n["id"] == "tune")
-    tune_def["goal"] = "Tune the frame-11 proof after the recorded steer TELEMETRY-EMIT"
-    amend = door.ACTIONS["amend"]({
-        "run_id": run_id, "graph": revised_graph,
-        "graph_revision": old_revision,
-    })
-    if amend.get("ok") is not True:
-        raise SystemExit(f"frame-11 graph amend failed: {amend}")
-    new_revision = amend.get("graph_revision")
-    if not isinstance(new_revision, str) or not new_revision or new_revision == old_revision:
-        raise SystemExit(f"frame-11 amend did not advance graph_revision: {amend}")
-
+    if queued_prior.get("ok") is not True:
+        raise SystemExit(f"frame-11 prior-attempt steer was refused: {queued_prior}")
     released = door.ACTIONS["release"]({
         "run_id": run_id, "gate_id": "review", "answer": "go",
-        "graph_revision": new_revision,
+        "graph_revision": revision_two,
     })
     if released.get("ok") is not True:
-        raise SystemExit(f"frame-11 review gate release failed: {released}")
+        raise SystemExit(f"frame-11 first review release failed: {released}")
+    held_at("review2", "attempt 1 consumes steering and reaches the downstream hold")
+    first_details = pa._view(r, full=True)
+    first_node = ((first_details or {}).get("nodes") or {}).get("tune") or {}
+    first_output = first_node.get("output") or {}
+    if (first_node.get("status") != "done" or first_node.get("attempts") != 1
+            or first_output.get("pulled") != [prior_cue]
+            or first_output.get("repull") != []):
+        raise SystemExit("frame-11 fake child did not consume the first cue on actual attempt 1")
+
+    revision_three = revise(
+        revision_two,
+        "Review the changed frame-11 tune after its prior attempt.",
+        "Tune the frame-11 proof after the recorded prior-attempt steer TELEMETRY-EMIT",
+    )
+    before_second = door.ACTIONS["status"]({"run_id": run_id})
+    if before_second.get("graph_revision") != revision_three:
+        raise SystemExit("frame-11 second attempt did not retain the amended revision")
+    if ((before_second.get("nodes") or {}).get("tune") or {}).get("status") not in ("pending", "waiting"):
+        raise SystemExit("frame-11 attempt 2 was not pending after its definition changed")
+    queued_current = door.ACTIONS["steer"]({
+        "run_id": run_id, "node": "tune", "text": current_cue,
+        "graph_revision": revision_three,
+    })
+    if queued_current.get("ok") is not True:
+        raise SystemExit(f"frame-11 current-attempt steer was refused: {queued_current}")
+    released = door.ACTIONS["release"]({
+        "run_id": run_id, "gate_id": "review", "answer": "go",
+        "graph_revision": revision_three,
+    })
+    if released.get("ok") is not True:
+        raise SystemExit(f"frame-11 second review release failed: {released}")
+    held_at("review2", "attempt 2 consumes steering and reaches the downstream hold")
+    second_details = pa._view(r, full=True)
+    second_node = ((second_details or {}).get("nodes") or {}).get("tune") or {}
+    child_result = second_node.get("output") or {}
+    if (second_node.get("status") != "done" or second_node.get("attempts") != 2
+            or child_result.get("pulled") != [prior_cue, current_cue]
+            or child_result.get("repull") != []):
+        raise SystemExit("frame-11 fake child did not consume the actual attempt-2 bake")
+    released = door.ACTIONS["release"]({
+        "run_id": run_id, "gate_id": "review2", "answer": "finish",
+        "graph_revision": revision_three,
+    })
+    if released.get("ok") is not True:
+        raise SystemExit(f"frame-11 final hold release failed: {released}")
     settled = wait_for(run_id, lambda st: st["status"] == "done" and not st.get("runner_live"),
-                       timeout=60, msg="revised tune finishes")
+                       timeout=60, msg="two-attempt steer run finishes")
     set_owner(run_id, owner)
     after = door.ACTIONS["status"]({"run_id": run_id})
-    if after.get("graph_revision") != new_revision:
-        raise SystemExit("frame-11 settled status does not read back the amended graph revision")
+    if after.get("graph_revision") != revision_three:
+        raise SystemExit("frame-11 settled status does not read back its current graph revision")
 
     details = pa._view(r, full=True)
     if details is None:
@@ -203,9 +265,9 @@ def make_steer_proof(door, owner, env):
     node = (details.get("nodes") or {}).get("tune") or {}
     steer_fact = node.get("steer") or {}
     child_result = node.get("output") or {}
-    if (child_result.get("pulled") != ["Carry this cue into the revised tune attempt."]
+    if (child_result.get("pulled") != [prior_cue, current_cue]
             or child_result.get("repull") != []):
-        raise SystemExit("frame-11 fake child did not pull the baked cue exactly once through act_inbox")
+        raise SystemExit("frame-11 final dashboard does not retain attempt-2 child output")
     event_path = r / "events.jsonl"
     event_bytes = event_path.read_bytes()
     parsed = []
@@ -216,46 +278,77 @@ def make_steer_proof(door, owner, env):
             continue
         if isinstance(ev, dict):
             parsed.append((line_no, ev))
-    queue_line = next(((n, ev) for n, ev in parsed
-                       if ev.get("event") == "steer.queued" and ev.get("node") == "tune"), None)
-    amend_line = next(((n, ev) for n, ev in parsed if ev.get("event") == "graph.amended"), None)
-    bake_line = next(((n, ev) for n, ev in parsed
-                      if ev.get("event") == "steer.baked" and ev.get("node") == "tune"
-                      and isinstance(ev.get("n_lines"), int) and ev["n_lines"] > 0), None)
-    consumed_line = next(((n, ev) for n, ev in parsed
-                          if ev.get("event") == "steer.consumed" and ev.get("node") == "tune"
-                          and isinstance(ev.get("pulled"), int) and ev["pulled"] > 0), None)
-    runner_attempt = next(((n, ev) for n, ev in parsed
-                           if ev.get("event") == "runner.attempt_preamble"
-                           and isinstance(ev.get("attempt"), int) and ev["attempt"] >= 2), None)
-    reconcile = next(((n, ev) for n, ev in parsed
-                      if ev.get("event") == "run.reconcile"), None)
-    reload_line = next(((n, ev) for n, ev in parsed
-                        if ev.get("event") == "graph.reloaded"), None)
-    tune_start = next(((n, ev) for n, ev in parsed
-                       if ev.get("event") == "node.started" and ev.get("node") == "tune"), None)
-    if not queue_line or not amend_line or not bake_line or not consumed_line or not runner_attempt or not reconcile or not reload_line or not tune_start:
-        raise SystemExit("frame-11 source log lacks queued → amended spawn/bake → child-consumed evidence")
-    if not (queue_line[0] < amend_line[0] < runner_attempt[0] < reconcile[0] < reload_line[0]
-            < tune_start[0] < bake_line[0] < consumed_line[0]):
-        raise SystemExit("frame-11 source event order does not prove queued → amended spawn/bake → consumed")
-    if reconcile[1].get("rev") != int(new_revision.split(":", 1)[0]):
-        raise SystemExit("frame-11 runner reconcile revision differs from the door's amended graph revision")
-    if (str(consumed_line[1].get("spawn")) != str(bake_line[1].get("spawn_no"))
-            or consumed_line[1].get("pulled") != len(child_result["pulled"])):
-        raise SystemExit("frame-11 child consumption is not bound to the baked spawn and observed pull count")
+    queue_rows = [(line, ev) for line, ev in parsed
+                  if ev.get("event") == "steer.queued" and ev.get("node") == "tune"]
+    bake_rows = [(line, ev) for line, ev in parsed
+                 if ev.get("event") == "steer.baked" and ev.get("node") == "tune"
+                 and type(ev.get("n_lines")) is int and ev["n_lines"] > 0]
+    consumed_rows = [(line, ev) for line, ev in parsed
+                     if ev.get("event") == "steer.consumed" and ev.get("node") == "tune"
+                     and type(ev.get("pulled")) is int and ev["pulled"] > 0]
+    queue_by_attempt = {}
+    for queue_line, queue_ev in queue_rows:
+        following = next(((line, ev) for line, ev in bake_rows if line > queue_line), None)
+        if following is None:
+            continue
+        spawn_no = following[1].get("spawn_no")
+        if type(spawn_no) is int and spawn_no >= 0:
+            queue_by_attempt[spawn_no + 1] = (queue_line, queue_ev)
+    attempts = []
+    for attempt_no, graph_revision in ((1, revision_two), (2, revision_three)):
+        spawn_no = attempt_no - 1
+        queued = queue_by_attempt.get(attempt_no)
+        baked = next(((line, ev) for line, ev in bake_rows
+                      if ev.get("spawn_no") == spawn_no), None)
+        consumed = next(((line, ev) for line, ev in consumed_rows
+                         if str(ev.get("spawn")) == str(spawn_no)), None)
+        if not queued or not baked or not consumed:
+            raise SystemExit(f"frame-11 source log lacks the genuine attempt-{attempt_no} steer transition")
+        if queued[1].get("graph_revision") != graph_revision:
+            raise SystemExit(f"attempt {attempt_no} queue event does not name its real graph revision")
+        if not queued[0] < baked[0] < consumed[0]:
+            raise SystemExit(f"attempt {attempt_no} event order is not queue → bake → consume")
+        if str(consumed[1].get("spawn")) != str(baked[1].get("spawn_no")):
+            raise SystemExit(f"attempt {attempt_no} consumption is not bound to its baked spawn")
+        if consumed[1].get("pulled") != (1 if attempt_no == 1 else 2):
+            raise SystemExit(f"attempt {attempt_no} source pull count differs from its real inbox result")
+        started = next(((line, ev) for line, ev in parsed
+                        if queued[0] < line < baked[0]
+                        and ev.get("event") == "node.started" and ev.get("node") == "tune"), None)
+        if started is None:
+            raise SystemExit(f"attempt {attempt_no} has no node.started source event before its bake")
+        attempts.append({
+            "attempt": attempt_no,
+            "graph_revision": graph_revision,
+            "queue_event_line": queued[0],
+            "node_started_event_line": started[0],
+            "baked_event_line": baked[0],
+            "consumed_event_line": consumed[0],
+            "queued_receipt_id": f"e{queued[0]}",
+            "baked_receipt_id": f"e{baked[0]}",
+            "consumed_receipt_id": f"e{consumed[0]}",
+            "spawn": spawn_no,
+        })
 
     stage = {"steer.queued": "queued", "steer.delivered": "delivered",
              "steer.baked": "baked", "steer.consumed": "consumed"}
     bake_names = {p.name for p in (r / "steer").glob("*.a*.jsonl")}
+    attempt_revisions = {item["attempt"]: item["graph_revision"] for item in attempts}
+    queue_attempts = {item["queue_event_line"]: item["attempt"] for item in attempts}
     expected = []
+    expected_history = []
     for line_no, ev in parsed:
         if ev.get("node") != "tune" or ev.get("event") not in stage:
             continue
         kind = stage[ev["event"]]
         row = {"id": f"e{line_no}", "stage": kind, "at": ev.get("ts")}
+        attempt_no = None
+        graph_revision = None
         if kind in ("queued", "delivered"):
             row["n"] = 1
+            if kind == "queued":
+                attempt_no = queue_attempts.get(line_no)
+                graph_revision = ev.get("graph_revision")
         else:
             count = ev.get("n_lines" if kind == "baked" else "pulled")
             spawn = ev.get("spawn_no" if kind == "baked" else "spawn")
@@ -265,17 +358,50 @@ def make_steer_proof(door, owner, env):
                 continue
             row["n"] = count if type(count) is int else None
             row["spawn"] = spawn
+            attempt_no = spawn + 1
+            graph_revision = attempt_revisions.get(attempt_no)
         expected.append((line_no, row))
+        if attempt_no is not None:
+            history_row = {"id": row["id"], "stage": kind, "attempt": attempt_no}
+            if graph_revision:
+                history_row["graph_revision"] = graph_revision
+            expected_history.append((line_no, history_row))
     expected_receipts = [row for _, row in sorted(expected, reverse=True)]
-    if len(expected_receipts) != 3 or {row["stage"] for row in expected_receipts} != {"queued", "baked", "consumed"}:
-        raise SystemExit(f"frame-11 engine did not produce all three genuine steer stages: {expected_receipts!r}")
+    expected_attempt_history = [row for _, row in sorted(expected_history, reverse=True)]
+    if len(expected_receipts) != 6 or {row["stage"] for row in expected_receipts} != {"baked", "consumed", "queued"}:
+        raise SystemExit(f"frame-11 engine did not produce two genuine steer triads: {expected_receipts!r}")
+    if len(expected_attempt_history) != 6:
+        raise SystemExit(f"frame-11 history attribution is incomplete: {expected_attempt_history!r}")
     projected = steer_fact.get("receipts") or []
+    projected_history = steer_fact.get("attempt_history") or []
     if projected != expected_receipts:
         raise SystemExit("frame-11 dashboard receipts differ from source event-line projection: "
                          f"expected={expected_receipts!r} actual={projected!r}")
-    attempts = node.get("attempts")
-    if not isinstance(attempts, int) or attempts < 1:
-        raise SystemExit(f"frame-11 dashboard node has no recorded post-amend attempt: {attempts!r}")
+    if projected_history != expected_attempt_history:
+        raise SystemExit("frame-11 dashboard attempt attribution differs from source events: "
+                         f"expected={expected_attempt_history!r} actual={projected_history!r}")
+    attempts_count = node.get("attempts")
+    if node.get("status") != "done" or attempts_count != 2:
+        raise SystemExit(f"frame-11 dashboard does not show the settled second attempt: {node.get('status')!r}/{attempts_count!r}")
+
+    child_pulls = []
+    for item in attempts:
+        log_path = r / "logs" / f"tune.a{item['spawn']}.log"
+        log_text = log_path.read_text(encoding="utf-8")
+        def logged_json(prefix):
+            line = next((line for line in log_text.splitlines() if line.startswith(prefix)), None)
+            if line is None:
+                raise SystemExit(f"frame-11 fake child log {log_path.name} omits {prefix}")
+            try:
+                return json.loads(line[len(prefix):])
+            except ValueError as exc:
+                raise SystemExit(f"frame-11 fake child log has invalid {prefix} JSON") from exc
+        pulled = logged_json("PULLED:")
+        repull = logged_json("REPULL:")
+        expected_pull = [prior_cue] if item["attempt"] == 1 else [prior_cue, current_cue]
+        if pulled != expected_pull or repull != []:
+            raise SystemExit(f"frame-11 child attempt {item['attempt']} pull differs from its source bake")
+        child_pulls.append({"attempt": item["attempt"], "pulled_count": len(pulled), "repull_count": len(repull)})
 
     relevant = []
     for line_no, ev in parsed:
@@ -284,7 +410,7 @@ def make_steer_proof(door, owner, env):
                 or (ev.get("node") == "tune" and event in (set(stage) | {"node.started", "node.finished"}))):
             item = {"line": line_no, "event": event}
             for key in ("node", "ts", "spawn_no", "n_lines", "drained_cues", "mechanism",
-                        "spawn", "pulled", "attempt", "rev", "status", "error_class"):
+                        "spawn", "pulled", "attempt", "rev", "sha", "graph_revision", "status", "error_class"):
                 if key in ev:
                     item[key] = ev[key]
             relevant.append(item)
@@ -294,24 +420,19 @@ def make_steer_proof(door, owner, env):
         "run_id": run_id,
         "engine": "pinned wf.py with tests/fake child",
         "dashboard_projection": "dashboard/plugin_api._view(full=True)",
-        "graph_revision_before": old_revision,
-        "graph_revision_after": new_revision,
+        "graph_revision_before": revision_zero,
+        "graph_revision_after": revision_three,
         "pre_transition_node": {"status": tune_before.get("status"),
                                 "attempts": tune_before.get("attempts")},
-        "post_transition_node": {"status": node.get("status"), "attempts": attempts},
-        "runner_attempt": runner_attempt[1]["attempt"],
-        "transition_lines": {"steer_queued": queue_line[0],
-                             "graph_amended": amend_line[0],
-                             "runner_attempt_preamble": runner_attempt[0],
-                             "run_reconcile": reconcile[0],
-                             "graph_reloaded": reload_line[0],
-                             "tune_started": tune_start[0],
-                             "steer_baked": bake_line[0],
-                             "steer_consumed": consumed_line[0]},
-        "revision_binding": {"queued_against": old_revision, "amended_to": new_revision,
-                              "queue_event_line": queue_line[0], "amend_event_line": amend_line[0]},
-        "child_pull": {"pulled_count": len(child_result["pulled"]),
-                       "repull_count": len(child_result["repull"])},
+        "post_transition_node": {"status": node.get("status"), "attempts": attempts_count},
+        "attempt_history": attempts,
+        "revision_binding": {
+            "prior_attempt_revision": revision_two,
+            "current_attempt_revision": revision_three,
+            "prior_queue_event_line": attempts[0]["queue_event_line"],
+            "current_queue_event_line": attempts[1]["queue_event_line"],
+        },
+        "child_pulls": child_pulls,
         "source_events": relevant,
         "projected_steer": steer_fact,
         "projection_matches_source_lines": True,

@@ -9126,6 +9126,31 @@ def steer_receipt_index(r, names):
     invented)."""
     want = {str(n) for n in names}
     out = {}
+    history = {}
+    pending = {}
+    attempt_revisions = {}
+
+    def revision_token(value):
+        if not isinstance(value, str):
+            return None
+        seq, sep, digest = value.partition(":")
+        if (not sep or not seq.isdecimal() or len(digest) != 16
+                or any(c not in "0123456789abcdef" for c in digest)):
+            return None
+        return value
+
+    def remember(name, row, attempt=None, graph_revision=None):
+        entry = {"id": row["id"], "stage": row["stage"], "line": int(row["id"][1:])}
+        if type(attempt) is int and attempt > 0:
+            entry["attempt"] = attempt
+        if graph_revision:
+            entry["graph_revision"] = graph_revision
+        rows = history.setdefault(name, {})
+        rows[entry["id"]] = entry
+        if len(rows) > STEER_RECEIPTS_MAX:
+            oldest = min(rows, key=lambda ident: rows[ident]["line"])
+            del rows[oldest]
+
     try:
         bakes = {p.name for p in (Path(r) / "steer").glob("*.a*.jsonl")}
     except OSError:
@@ -9147,25 +9172,60 @@ def steer_receipt_index(r, names):
                 name = ev["node"]
                 row = {"id": f"e{line_no}", "stage": stage,
                        "at": ev["ts"] if isinstance(ev.get("ts"), str) else None}
+                attempt = None
+                graph_revision = None
                 if stage in ("queued", "delivered"):
                     row["n"] = 1   # the door writes exactly one line per steer call
+                    if stage == "queued":
+                        graph_revision = revision_token(ev.get("graph_revision"))
+                        remember(name, row, graph_revision=graph_revision)
+                        queue = {"id": row["id"], "graph_revision": graph_revision}
+                        queued = pending.setdefault(name, [])
+                        queued.append(queue)
+                        del queued[:-STEER_RECEIPTS_MAX]
                 else:
                     count = ev.get("n_lines" if stage == "baked" else "pulled")
                     spawn = ev.get("spawn_no" if stage == "baked" else "spawn")
                     spawn = spawn if type(spawn) is int else int(spawn) if (
                         isinstance(spawn, str) and spawn.isdecimal()) else None
-                    if count == 0 or spawn is None or f"{name}.a{spawn}.jsonl" not in bakes:
+                    if (count == 0 or spawn is None or spawn < 0
+                            or f"{name}.a{spawn}.jsonl" not in bakes):
                         continue
                     row["n"] = count if type(count) is int else None
                     row["spawn"] = spawn
+                    attempt = spawn + 1
+                    if stage == "baked":
+                        queued = pending.pop(name, [])
+                        revisions = [item["graph_revision"] for item in queued]
+                        if revisions and all(revisions) and len(set(revisions)) == 1:
+                            graph_revision = revisions[0]
+                            revisions_by_attempt = attempt_revisions.setdefault(name, {})
+                            revisions_by_attempt[attempt] = graph_revision
+                            if len(revisions_by_attempt) > STEER_RECEIPTS_MAX:
+                                del revisions_by_attempt[min(revisions_by_attempt)]
+                        for item in queued:
+                            source = history.get(name, {}).get(item["id"])
+                            if source is not None:
+                                source["attempt"] = attempt
+                    else:
+                        graph_revision = attempt_revisions.get(name, {}).get(attempt)
+                    remember(name, row, attempt=attempt, graph_revision=graph_revision)
                 slot = out.setdefault(name, {"rows": [], "total": 0})
                 slot["total"] += 1
                 slot["rows"].append(row)
                 del slot["rows"][:-STEER_RECEIPTS_MAX]
     except OSError:
         return {}
-    for slot in out.values():
+    for name, slot in out.items():
         slot["rows"].reverse()
+        kept = {row["id"] for row in slot["rows"]}
+        attributed = [entry for ident, entry in history.get(name, {}).items() if ident in kept]
+        attributed.sort(key=lambda entry: entry["line"], reverse=True)
+        if attributed:
+            slot["attempt_history"] = [
+                {key: value for key, value in entry.items() if key != "line"}
+                for entry in attributed[:STEER_RECEIPTS_MAX]
+            ]
     return out
 
 
@@ -9199,6 +9259,21 @@ def _steer_state(r, name, inbox_msgs=None, receipts=None):
     # them unknown), never invented zeros.
     only_receipts = ({"receipts": [dict(x) for x in rc["rows"]], "receipts_total": rc["total"]}
                      if rc else None)
+    if only_receipts is not None and rc and isinstance(rc.get("attempt_history"), list):
+        attribution = []
+        for item in rc["attempt_history"]:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                continue
+            safe = {"id": item["id"]}
+            if isinstance(item.get("stage"), str):
+                safe["stage"] = item["stage"]
+            if type(item.get("attempt")) is int and item["attempt"] > 0:
+                safe["attempt"] = item["attempt"]
+            if isinstance(item.get("graph_revision"), str):
+                safe["graph_revision"] = item["graph_revision"]
+            attribution.append(safe)
+        if attribution:
+            only_receipts["attempt_history"] = attribution
     if inbox_msgs is _INBOX_ABSENT:
         return only_receipts
     if inbox_msgs is None:
