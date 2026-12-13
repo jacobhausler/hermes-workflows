@@ -3811,8 +3811,6 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-fact { display: flex; align-items: flex-start; gap: 4px; min-width: 0; overflow: hidden; }\n` +
   `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 0 auto; white-space: nowrap; }\n` +
   `.wf-fleet-fact > .wf-fleet-run { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; flex: 1 1 auto; text-overflow: ellipsis; }\n` +
-  `.wf-fleet-fact:has(> .wf-fleet-question) { overflow: visible; }\n` +
-  `.wf-fleet-fact > .wf-fleet-run.wf-fleet-question { display: block; -webkit-line-clamp: unset; line-clamp: unset; overflow: visible; text-overflow: clip; white-space: normal; }\n` +
   // ROUND-2 R-3: a clamped fact must CUT WITH A MARK. The rail's red status
   // lines ended mid-word with nothing at the end ('…blocked by fai',
   // '…child agent di'), so the reader could not tell truncation from a message
@@ -3832,7 +3830,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-chat-rail { flex: 0 0 auto; white-space: nowrap; font-size: var(--wf-micro-label);\n` +
   `  color: var(--ui-text-tertiary); }\n` +
   `.wf-fleet-held-status { flex: 0 0 auto; white-space: nowrap; font-size: var(--wf-micro-label); font-weight: 600; color: var(--wf-status-held); }\n` +
-  `.wf-fleet-question-line { display: block; white-space: normal; overflow-wrap: anywhere; }\n` +
+  `.wf-fleet-question-line { display: block; white-space: normal; overflow-wrap: anywhere; overflow: visible; }\n` +
   `.wf-fleet-meta-wrap { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; min-width: 0; }\n` +
   `.wf-fleet-meta-wrap > .wf-fleet-ask { margin-left: 0; }\n` +
   `.wf-fleet-grid { flex: 0 0 auto; display: grid; grid-template-columns: max-content var(--wf-touch); column-gap: 14px; align-items: center; }\n` +

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
-import os
 import sys
 import tempfile
 import unittest
@@ -35,8 +34,7 @@ class GraphRevisionProjection(unittest.TestCase):
         )
         setattr(plugin_api, "_workflow_common", lambda: common)
         setattr(plugin_api, "profiles_by_session", lambda: {})
-        temp_root = os.environ["TMPDIR"]
-        with tempfile.TemporaryDirectory(prefix="h4rev-", dir=temp_root) as temp:
+        with tempfile.TemporaryDirectory(prefix="h4rev-") as temp:
             run_dir = Path(temp)
             graph = b'{"nodes":[{"id":"review","type":"gate"}]}'
             (run_dir / "graph.json").write_bytes(graph)

@@ -45,6 +45,7 @@ RUNNER_ENV_CORE = {'HERMES_HOME', 'HERMES_QUIET_TURN_REPORT_FILE', 'HERMES_WRITE
                    'GOLDEN_FAKE', 'FAKE_MODE'}
 SANCTIONED_ENV_DELTA = {'HERMES_WF_RUN_DIR',                        # F1; excluded both sides, counted under F1(1)
                         'HERMES_WF_PROCTREE_SIDECAR', 'HERMES_WF_PROCTREE_SPAWN',  # #61c; excluded both sides
+                        'HERMES_WF_STEER_GRAPH_REVISION',           # RC11 spawn provenance; test_steer_receipts_cg10.py
                         'HERMES_WF_TELEMETRY',                      # est-wqml6; excluded both sides
                         'HERMES_WF_PYTHON'}                         # E14 (bd_2026-11-13-42t); the runner's own
                                                                     # interpreter, minted at the spawn seam for
@@ -113,6 +114,10 @@ def normalize(value, paths):
             # tests/test_steer_delivery_truth_42t.py S1/S2, not by the golden.
             value = {k: v for k, v in value.items()
                      if k not in ('drained_cues', 'mechanism')}
+            # These legacy scenarios never amend. Only the initial CAS stamp
+            # is additive; keep malformed or later revisions visible in the diff.
+            if re.fullmatch(r'0:[0-9a-f]{16}', str(value.get('graph_revision'))):
+                del value['graph_revision']
         # est-syim (#126) default-on save provenance: provenance.version is the plugin
         # release that stamped the entry — the repo's own plugin.yaml version, bumping
         # every release. Sanctioned delta exactly like run.json `plugin_version`

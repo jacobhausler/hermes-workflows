@@ -171,15 +171,14 @@ check('held question stays primary and complete; fleet gate actions remain live'
     id: 'h-primary', name: 'Release review', status: 'held', owner: { name: 'mira' },
     held_gate: { id: 'release', question, options: ['approve', 'hold'] }
   }, thisChat: false })
-  const asks = find(row, e => String(e.props?.className || '').split(/\s+/).includes('wf-fleet-question'))
+  const asks = find(row, e => String(e.props?.className || '').split(/\s+/).includes('wf-fleet-question-line'))
   assert.equal(asks.length, 1, 'the held question has its own visible-text role')
   assert.equal(asks[0].props.children, question, 'the exact question text reaches the renderer')
-  const fact = find(row, e => e.props?.className === 'wf-fleet-fact')[0]
-  assert.equal(fact.props.style.color, 'var(--ui-text-primary, #dbe0e5)', 'question inherits primary theme ink')
+  assert.equal(asks[0].props.style.color, 'var(--ui-text-primary, #dbe0e5)', 'question inherits primary theme ink')
   assert.equal(find(row, e => typeof e.type === 'function' && e.type.name === 'GateActions').length, 1,
     'real decision controls stay on the fleet held row')
-  assert.match(mod.MOTION_CSS, /\.wf-fleet-question[^{}]*\{[^}]*-webkit-line-clamp: unset[^}]*overflow: visible/,
-    'wide/compact held questions are not clamped or clipped; narrow rows deliberately ellipsize to preserve the two-line 48px rail law')
+  assert.match(mod.MOTION_CSS, /\.wf-fleet-question-line\s*\{[^}]*display: block[^}]*white-space: normal[^}]*overflow-wrap: anywhere[^}]*overflow: visible/,
+    'the primary question wraps without the secondary fact clamp or clipping')
 })
 
 check('empty graph names the missing graph instead of printing a malformed fraction', () => {

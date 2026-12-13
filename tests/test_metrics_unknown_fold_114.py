@@ -103,6 +103,7 @@ class MetricsUnknownFold114(unittest.TestCase):
             # RC11 CG-10: the ONE steer-receipt read _view hands the facts
             # join (forge the real fn; the forged facts read ignores it).
             steer_receipt_index=WFC.steer_receipt_index,
+            graph_revision=WFC.graph_revision,
             # w2N-08 (d5a4f71): _view stamps the row's 'terminal' through the
             # ONE shared verdict — the stub rides the REAL predicate, never a
             # re-declared word set (dashboard/plugin_api.py:124).
