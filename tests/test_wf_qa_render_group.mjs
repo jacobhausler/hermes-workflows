@@ -260,8 +260,8 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
     onToggleHeader: () => {}, onToggleRow: () => {}, onOpenPane: () => {}
   }))
   const txt = texts(tree).join('|')
-  assert.ok(txt.includes('3 runs need you · 1 held · 1 partial'),
-    `R12: the attention-first caption counts held, partial, and running rows: ${txt}`)
+  assert.ok(txt.includes('2 of 3 runs need you · 1 held · 1 partial'),
+    `R12: the caption names all three pills and the two attention rows separately: ${txt}`)
   const shown = walk(tree).filter(n => n.props?.className === 'wf-tray-row')
   assert.deepEqual(shown.map(n => n.props['data-tray-row']), ['held', 'partial', 'running'],
     'R12: the composer collection shows held/partial/running and excludes clean history')

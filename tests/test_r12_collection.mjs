@@ -85,8 +85,8 @@ export const Fragment='Fragment'
   const ownedRows = mod.ownedRuns(rows, 'stored-1')
   assert.deepEqual(ownedRows.map(row => row.id),
     ['held-run','partial-run','running-run','finished-run','failed-run'], 'collection ownership remains bound to this chat')
-  assert.deepEqual(mod.trayRunningLabel(ownedRows).line, '3 runs need you · 1 held · 1 partial',
-    'caption follows the approved attention-first copy and counts exactly the collection rows')
+  assert.deepEqual(mod.trayRunningLabel(ownedRows).line, '2 of 3 runs need you · 1 held · 1 partial',
+    'caption states the collection total (3 pills) and the attention count (2) separately')
   const collectionRows = ownedRows.filter(row => ['held','partial','running'].includes(row.status))
   assert.equal(mod.trayShouldShow({ rows: collectionRows }, false), false, 'settings false keeps the collection hidden')
   assert.equal(mod.trayShouldShow({ rows: collectionRows }, 'true'), false, 'only literal true enables the collection')
@@ -107,7 +107,7 @@ export const Fragment='Fragment'
     return found
   }
   const caption = walk(tree, node => node.props?.className === 'wf-tray-caption')[0]
-  assert.equal(caption?.props.children, '3 runs need you · 1 held · 1 partial')
+  assert.equal(caption?.props.children, '2 of 3 runs need you · 1 held · 1 partial')
   const trayRows = walk(tree, node => node.props?.className === 'wf-tray-row')
   assert.deepEqual(trayRows.map(row => row.props['data-tray-row']), ['held-run','partial-run','running-run'],
     'held/partial attention and running rows remain; terminal history stays in Workflows')

@@ -396,7 +396,7 @@ try {
       wheel1440.row.open.x >= 0 && wheel1440.row.open.right <= wheel1440.viewport.w,
       { viewport: wheel1440.viewport, row: wheel1440.row })
     check('approved attention caption stays single-line within the 640px header width',
-      wheelBefore.caption?.text === '3 runs need you · 1 held · 1 partial' &&
+      wheelBefore.caption?.text === '2 of 3 runs need you · 1 held · 1 partial' &&
       wheelBefore.caption?.lines === 1 && wheelBefore.caption.x >= wheelBefore.header.x &&
       wheelBefore.caption.x + wheelBefore.caption.w <= wheelBefore.header.x + wheelBefore.header.w - 13,
       { header: wheelBefore.header, caption: wheelBefore.caption })
@@ -453,17 +453,29 @@ try {
       !ext.dash_hits.tray.length && !ext.dash_hits.pill.length,
       { tray: ext.dash_hits.tray, pill: ext.dash_hits.pill, rail_note: ext.dash_hits.rail.length })
     check(`no notices without a count (${name})`, !ext.notices_without_count.length, ext.notices_without_count)
-    // Caption truth: leading count equals the visible tray rows; held and partial
-    // are the explicit attention clauses, not a fabricated running count.
+    // Caption truth (REVISIONS item 14 + review #51): "N of M runs need you"
+    // states the pill total M and the attention count N separately, so a mixed
+    // tray never reads as if every running row needs the operator. Held and
+    // partial are the explicit attention clauses, never a fabricated running
+    // count. Mirror of trayRunningLabel()'s copy rule.
     const cap = ext.caption || ''
-    const head = parseInt(cap, 10)
     const heldCount = ext.rows.filter(r => /held/i.test(r.status?.text || '')).length
     const partialCount = ext.rows.filter(r => /partial/i.test(r.status?.text || '')).length
+    const total = ext.rows.length
+    const need = heldCount + partialCount
+    const headTxt = !need ? `${total} active ${total === 1 ? 'run' : 'runs'}`
+      : need === total ? `${total} runs ${total === 1 ? 'needs' : 'need'} you`
+      : `${need} of ${total} runs ${need === 1 ? 'needs' : 'need'} you`
+    const parts = []
+    if (heldCount) parts.push(`${heldCount} held`)
+    if (partialCount) parts.push(`${partialCount} partial`)
+    const expectCap = [headTxt, ...parts].join(' · ')
+    const m = /^(\d+)(?: of (\d+))? runs? (?:need|needs) you/.exec(cap) || []
     const history = ext.rows.find(r => r.id === 'demo-steer')
     const active = ext.rows.find(r => r.id === 'demo-model')
     check(`caption truthful (${name})`,
-      head === ext.rows.length && cap === `${ext.rows.length} runs need you · ${heldCount} held · ${partialCount} partial`,
-      { cap, rows: ext.rows.length, heldCount, partialCount })
+      cap === expectCap && Number(m[2] || m[1]) === total && Number(m[1]) === need,
+      { cap, expectCap, rows: total, heldCount, partialCount })
     check(`clean-finished history absent; running row stays Open (${name})`,
       !history && !!active && /Running/i.test(active.status?.text || '') && /^Open$/.test(active.open?.text || ''),
       { history: history || null, active: active || null })

@@ -188,6 +188,8 @@ for (const [name, f] of Object.entries({ trayRunModel, trayLiveModel, splitRuns,
   assert.equal(rt.trayRunningLabel(rows).count, rt.railModel(rows).pills.length,
     'the caption count equals the pill count (live b1 + interrupted p1; the clean d1 leaves)')
   assert.equal(rt.trayRunningLabel(rows).count, 2, 'caption counts exactly the two pills')
+  assert.equal(rt.trayRunningLabel(rows).line, '1 of 2 runs needs you · 1 partial',
+    'a running row beside one partial states the pill total and the attention count separately')
 }
 
 // -- (5) OWNERSHIP: both client copies speak the one vocabulary -------------------

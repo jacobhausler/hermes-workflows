@@ -289,7 +289,7 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   ]
   globalThis.__stubOverrides = new Map([[mod.$trayGate, true]])
   const collapsed = SessionStrip()
-  assert.match(textOf(collapsed), /2 runs need you · 1 held/, 'collapsed caption uses the approved attention-first copy')
+  assert.match(textOf(collapsed), /1 of 2 runs needs you · 1 held/, 'collapsed caption separates the attention count from the pill total')
   assert.ok(/▾|▴/.test(textOf(collapsed)), 'the row has the disclosure chevron')
   assert.ok(!textOf(collapsed).includes('⌬'), 'the collapsed row is not the #22 pulse-glyph shape')
   assert.ok(!/3 runs · 1 building · 1 held/.test(textOf(collapsed)), 'the #22 aggregate label is retired')
@@ -314,7 +314,7 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   assert.equal(gateActions.length, 0, 'expanded tray rows do not offer duplicate gate decisions')
   assert.ok(!openTxt.includes('Ship?'), 'the held question is not duplicated in the tray')
   assert.ok(!openTxt.includes('×'), 'no ack-away × — terminal history stays outside this collection')
-  assert.match(openTxt, /2 runs need you · 1 held/, 'expanded caption still matches the collection rows')
+  assert.match(openTxt, /1 of 2 runs needs you · 1 held/, 'expanded caption still matches the collection rows')
   assert.ok(!/steer/.test(openTxt) && !/⏹/.test(openTxt),
     'steer/stop buttons are ABSENT — no such plugin surface exists today (degrade, do not invent one)')
   // a stale openRun from a collapsed tray never leaks a MiniGraph into the

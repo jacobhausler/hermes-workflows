@@ -144,8 +144,8 @@ export const Fragment='Fragment'
     'the joined requester path does not promote context/owner fallback')
 
   const label = walk(tree, node => node.props?.className === 'wf-tray-caption')[0]
-  assert.equal(label?.props.children, '3 runs need you · 1 held · 1 partial',
-    'the caption counts only held, partial and running collection rows in the approved copy')
+  assert.equal(label?.props.children, '2 of 3 runs need you · 1 held · 1 partial',
+    'the caption names all three collection pills and the two attention rows separately')
   const finishedLabel = walk(tree, node => node.props?.className === 'wf-tray-finished-label')
   assert.equal(finishedLabel.length, 0, 'clean-finished history is not part of the composer collection')
   const finishedGroup = walk(tree, node => node.props?.className === 'wf-tray-finished')

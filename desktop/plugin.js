@@ -2469,18 +2469,24 @@ function trayCollectionModel(runs) {
   return { held, partial, running, rows: [...held, ...partial, ...running] }
 }
 
-/** REVISIONS item 14: the caption count equals the collection pills. Lead with
- *  the approved attention copy when any held/partial run needs attention;
- *  running-only collections use the neutral active count. */
+/** REVISIONS item 14: the caption count equals the collection pills. The
+ *  leading number is the ACTIVE pill total; the attention total (held +
+ *  partial) is stated separately whenever a running row keeps the collection
+ *  larger than the attention set — a mixed tray must never read as if every
+ *  running row needs the operator. Held/partial-only collections keep the
+ *  approved attention copy; running-only collections use the neutral active
+ *  count. */
 export function trayRunningLabel(runs) {
   const model = trayCollectionModel(runs)
   const count = model.rows.length
   const need = model.held.length + model.partial.length
   if (!count) return { count, need, line: 'No active runs' }
   const noun = `${count === 1 ? 'run' : 'runs'}`
-  const head = need
-    ? `${count} ${noun} ${count === 1 ? 'needs' : 'need'} you`
-    : `${count} active ${noun}`
+  const head = !need
+    ? `${count} active ${noun}`
+    : need === count
+      ? `${count} ${noun} ${count === 1 ? 'needs' : 'need'} you`
+      : `${need} of ${count} runs ${need === 1 ? 'needs' : 'need'} you`
   const parts = []
   if (model.held.length) parts.push(`${model.held.length} held`)
   if (model.partial.length) parts.push(`${model.partial.length} partial`)
