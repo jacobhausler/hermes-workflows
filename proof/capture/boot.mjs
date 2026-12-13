@@ -82,6 +82,7 @@ if (state === 'gate-answering') {
   const held = LIST.runs.find(r => r?.id === runId)
   if (!held?.held_gate) throw new Error('fixture: answering replay has no recorded held gate')
   held.held_gate = { ...held.held_gate, context: ANSWER_REPLAY_CONTEXT }
+  DETAILS[runId].held_gate = { ...DETAILS[runId].held_gate, context: ANSWER_REPLAY_CONTEXT }
 }
 // Evidence metadata is intentionally fixture-scoped. The browser lap uses the
 // shipped plugin.js, but its REST, focused-session, transcript and composer
