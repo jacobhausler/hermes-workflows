@@ -4978,8 +4978,17 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
     // pending tone) wears the neutral done wire in its overlay too, so a
     // finished leg can never read as running-blue. Measured before the fix:
     // a done↔done detour sampled rgb(52,74,128) off ROUTE_TINTS[accent].
-    const calmTone = tone === EDGE_TONE.done || tone === EDGE_TONE.skipped || tone === EDGE_TONE.pending
-    const tint = calmTone ? EDGE_TONE.done : routeTint(i)
+    // HOLD #51 (est-6zkip, review #51 blocker 2): the decision reads the ROUTE
+    // STATE (`up`), never the tone string. edgeTone() returns NODE_TONE's
+    // registered WORD inks (skipped → var(--wf-status-neutral)) while
+    // EDGE_TONE's wire rows carry different literals, so the old
+    // `tone === EDGE_TONE.skipped` comparison never matched a skipped leg and
+    // it fell through to routeTint(i): edge 0 painted the SAME --ui-accent
+    // overlay and both endpoint rings as a live running wire (one dependency
+    // a → b, b done). Route state and word ink are separate channels here —
+    // chroma is a function of `up` alone, so no palette rename can reopen it.
+    const routeLive = up === 'running' || up === 'held' || up === 'failed'
+    const tint = routeLive ? routeTint(i) : EDGE_TONE.done
     // RC11 (F2/MF4): the admitted draw-in set (transition class) replaces
     // the deleted flow/shimmer classes.
     const drawIn = admitted || new Set()

@@ -23,10 +23,25 @@ const constGrab = name => {
   const j = src.indexOf('\n\n', i)
   return src.slice(i, j)
 }
+// Brace-balanced slice of one object-literal block (nested rows included).
+const blockOf = (text, marker) => {
+  const i = text.indexOf(marker)
+  assert.ok(i >= 0, `source carries ${marker}`)
+  const open = text.indexOf('{', i)
+  let depth = 0, k = open
+  for (; k < text.length; k++) {
+    const c = text[k]
+    if (c === '{') depth++
+    else if (c === '}' && --depth === 0) break
+  }
+  return text.slice(i, k + 1)
+}
 let instance = 0
 const jsx = (type, props, key) => ({ type, props, key })
-const { Edges, depthMap, fanProjection, routeTint, ROUTE_TINTS } = new Function('jsx', 'jsxs', 'useId',
-  `const EDGE_TONE = { done:'teal', pending:'gray', failed:'red', running:'blue', held:'orange', skipped:'gray' };\nconst NODE_TONE = Object.fromEntries(Object.entries(EDGE_TONE).map(([k,v]) => [k, { color:v, borderColor:v, shadow:null, shadowHover:null, pulseMs:null, calm:true, ui:'muted', gate:null, breathe:null }]));\nNODE_TONE.waiting = NODE_TONE.pending;\n${['edgeFlowPolicy', 'depthMap', 'graphLinks', 'edgePath', 'routeEdge', 'edgeTone', 'nodeState', 'fanRowPartition', 'fanProjection', 'Edges'].map(grab).join('\n')}\n${constGrab('ROUTE_TINTS')}\n${grab('routeTint')}\nreturn { Edges, depthMap, fanProjection, routeTint, ROUTE_TINTS }`)(jsx, jsx, () => `test-${++instance}`)
+const loadEdges = paletteJs => new Function('jsx', 'jsxs', 'useId',
+  `${paletteJs}\n${['edgeFlowPolicy', 'depthMap', 'graphLinks', 'edgePath', 'routeEdge', 'edgeTone', 'nodeState', 'fanRowPartition', 'fanProjection', 'Edges'].map(grab).join('\n')}\n${constGrab('ROUTE_TINTS')}\n${grab('routeTint')}\nreturn { Edges, depthMap, fanProjection, routeTint, ROUTE_TINTS }`)(jsx, jsx, () => `test-${++instance}`)
+const STUB_PALETTE = `const EDGE_TONE = { done:'teal', pending:'gray', failed:'red', running:'blue', held:'orange', skipped:'gray' };\nconst NODE_TONE = Object.fromEntries(Object.entries(EDGE_TONE).map(([k,v]) => [k, { color:v, borderColor:v, shadow:null, shadowHover:null, pulseMs:null, calm:true, ui:'muted', gate:null, breathe:null }]));\nNODE_TONE.waiting = NODE_TONE.pending;`
+const { Edges, depthMap, fanProjection, routeTint, ROUTE_TINTS } = loadEdges(STUB_PALETTE)
 const nodes = [
   {id:'hub-a'}, {id:'hub-b'}, {id:'mac'},
   {id:'coverage', after:['hub-a']},
@@ -152,6 +167,96 @@ assert.notEqual(pathsOf(deadGroup)[0].props.markerEnd, pathsOf(groupsOf(page.svg
   liveTints.forEach((t, i) => assert.equal(t, ROUTE_TINTS[i % 6], `running route ${i} keeps alias ${i % 6} in dependency order`))
 }
 
+// -- HOLD #51 blocker 2 (est-6zkip): PRODUCTION palette, state-driven chroma.
+// The stub palette above aliases EDGE_TONE.done === NODE_TONE.done.color, so a
+// tone-vs-wire string comparison HAPPENS to match there — that aliasing is
+// exactly what hid the defect (review #51: no waiver from a green test using
+// aliased palettes). This block loads the REAL EDGE_TONE and NODE_TONE rows out
+// of desktop/plugin.js and renders the review's repro: ONE dependency a -> b
+// (b done), edge index 0 — plus a running control. Under the production
+// palette edgeTone(skipped) is the registered WORD ink while the wire rows are
+// different literals, so a palette-string calm test never matched: a skipped
+// leg painted the SAME --ui-accent overlay and both endpoint rings as a
+// running one. Chroma must be a function of the route STATE, not of a string.
+{
+  const REAL_EDGE_TONE = new Function(`${blockOf(src, 'const EDGE_TONE = {')}\nreturn EDGE_TONE`)()
+  const NODE_ALIAS_END = 'NODE_TONE.partial = NODE_TONE.stopped'
+  const REAL_NODE_TONE = new Function('EDGE_TONE',
+    `${blockOf(src, 'export const NODE_TONE = {').replace('export const', 'const')}\n` +
+    `${src.slice(src.indexOf('NODE_TONE.waiting = NODE_TONE.pending'), src.indexOf(NODE_ALIAS_END) + NODE_ALIAS_END.length)}\n` +
+    `return NODE_TONE`)(REAL_EDGE_TONE)
+  // Precondition of the whole section: the aliasing that hid the bug is GONE
+  // from the production palette, so these assertions cannot pass by string luck.
+  assert.notEqual(REAL_EDGE_TONE.skipped, REAL_NODE_TONE.skipped.color,
+    'production: the skipped WIRE row and the skipped WORD ink are different literals (the old string test could not match)')
+  assert.notEqual(REAL_EDGE_TONE.done, ROUTE_TINTS[0], 'production: the quiet done wire is not the route accent')
+  assert.equal(ROUTE_TINTS[0], 'var(--ui-accent)', 'edge 0 identity alias is the host accent (the review measured it)')
+
+  const real = loadEdges(
+    `const EDGE_TONE = ${JSON.stringify(REAL_EDGE_TONE)};\nconst NODE_TONE = ${JSON.stringify(REAL_NODE_TONE)};`
+  )
+  const pair = { nodes: [{ id: 'a' }, { id: 'b', after: ['a'] }],
+    rects: { a: { x: 20, y: 80, w: 168, h: 74 }, b: { x: 300, y: 80, w: 168, h: 74 } } }
+  const render = states => {
+    const g = groupsOf(real.Edges({ nodes: pair.nodes, rects: pair.rects, states }))[0]
+    const ps = pathsOf(g), rings = echoesOf(g)
+    assert.equal(ps.length, 2, 'one state stroke + one identity overlay')
+    assert.equal(rings.length, 2, 'the pair route carries BOTH endpoint rings')
+    return { state: ps[0].props.stroke, tint: ps[1].props.stroke, rings: rings.map(r => r.props.stroke) }
+  }
+  const skip = render({ a: { status: 'skipped' }, b: { status: 'done' } })
+  const run = render({ a: { status: 'running' }, b: { status: 'pending' } })
+  const fini = render({ a: { status: 'done' }, b: { status: 'done' } })
+  const wait = render({})
+
+  // Running CONTROL first: chroma is still real, so the fix cannot be a blanket
+  // grey-out that makes the test pass by deleting the feature.
+  assert.equal(run.state, REAL_NODE_TONE.running.color, 'running control: state stroke is the running ink')
+  assert.equal(run.tint, ROUTE_TINTS[0], 'running control: edge 0 wears the accent identity overlay')
+  assert.deepEqual(run.rings, [ROUTE_TINTS[0], ROUTE_TINTS[0]], 'running control: BOTH rings wear the accent')
+
+  // Skipped (a -> b, b done, index 0): quiet done wire on the overlay and BOTH rings.
+  assert.equal(skip.state, REAL_NODE_TONE.skipped.color,
+    'skipped wire: state stroke keeps the registered neutral ink')
+  assert.equal(skip.tint, REAL_EDGE_TONE.done,
+    'skipped wire: identity overlay paints the neutral done wire, NEVER a host alias')
+  assert.deepEqual(skip.rings, [REAL_EDGE_TONE.done, REAL_EDGE_TONE.done],
+    'skipped wire: BOTH endpoint rings ride the same neutral ink')
+  assert.notEqual(skip.tint, ROUTE_TINTS[0], 'skipped wire: overlay is not the edge-0 accent')
+  assert.notEqual(skip.tint, run.tint, 'a skipped leg never reads as a running leg (overlay)')
+  assert.notEqual(skip.rings[0], run.rings[0], 'a skipped leg never reads as a running leg (source ring)')
+  assert.notEqual(skip.rings[1], run.rings[1], 'a skipped leg never reads as a running leg (target ring)')
+
+  // Done + pending controls keep their established quiet wire.
+  assert.equal(fini.tint, REAL_EDGE_TONE.done, 'done control: overlay stays on the quiet done wire')
+  assert.equal(wait.tint, REAL_EDGE_TONE.done, 'pending control: overlay stays on the quiet done wire')
+
+  // State-driven, not index-driven: an ALL-skipped graph is calm on EVERY
+  // route (the multi-dependency fixture would have cycled 0..5 before the fix),
+  // and an ALL-running graph still cycles the six aliases by dependency order.
+  const allSkipped = real.Edges({ nodes, rects: rectsFor(nodes),
+    states: Object.fromEntries(nodes.map(n => [n.id, { status: 'skipped' }])) })
+  const skippedGroups = groupsOf(allSkipped)
+  assert.equal(skippedGroups.length, 8, 'the fixture graph routes all eight dependencies')
+  skippedGroups.forEach(g => {
+    assert.equal(pathsOf(g)[1].props.stroke, REAL_EDGE_TONE.done, `${g.key}: all-skipped overlay is quiet on every route index`)
+    echoesOf(g).forEach(r => assert.equal(r.props.stroke, REAL_EDGE_TONE.done, `${g.key}: all-skipped rings are quiet on every route index`))
+  })
+  const allRunning = real.Edges({ nodes, rects: rectsFor(nodes),
+    states: Object.fromEntries(nodes.map(n => [n.id, { status: 'running' }])) })
+  groupsOf(allRunning).map(g => pathsOf(g)[1].props.stroke)
+    .forEach((t, i) => assert.equal(t, ROUTE_TINTS[i % 6], `all-running route ${i} keeps alias ${i % 6} in dependency order`))
+
+  // Colour stays RESERVED for live harm (running/held/failed) — a failed or
+  // held feeder keeps its chroma so the fix quiets settled legs only.
+  for (const st of ['failed', 'held']) {
+    const g = groupsOf(real.Edges({ nodes: chain, rects: rectsFor(chain), states: { a: { status: st } } }))
+      .find(x => x.key === 'a->b')
+    assert.equal(pathsOf(g)[1].props.stroke, ROUTE_TINTS[0], `${st} feeder keeps the edge-0 identity accent`)
+    echoesOf(g).forEach(r => assert.equal(r.props.stroke, ROUTE_TINTS[0], `${st} feeder rings keep the accent`))
+  }
+}
+
 // -- RC ch4: Council child projection (frozen shelf topology, source-cited
 // below). Six committed child records of node `critics` project as their own
 // identities: 10 nodes, 14 dependencies, 28 endpoint echoes — MEASURED here,
@@ -231,4 +336,4 @@ assert.notEqual(pathsOf(deadGroup)[0].props.markerEnd, pathsOf(groupsOf(page.svg
   assert.equal(crossings2, crossings, 'crossing measurement is deterministic (re-render idempotent)')
 }
 if(process.argv.includes('--fixture')) writeFileSync(fileURLToPath(new URL('../edge-fixture.json',import.meta.url)),JSON.stringify(page,null,2))
-console.log('edge routing PASS: real skip-column graph, page/mini, resize, scroll, chain, missing measurements, failed tone and markers, RC route identity (6-alias cycle, static overlay, echoes, titles), Council projection (10/14/28) with measured crossings')
+console.log('edge routing PASS: real skip-column graph, page/mini, resize, scroll, chain, missing measurements, failed tone and markers, RC route identity (6-alias cycle, static overlay, echoes, titles), HOLD#51 production-palette chroma (skipped never reads as running; running/held/failed keep it; state-driven, not index-driven), Council projection (10/14/28) with measured crossings')
