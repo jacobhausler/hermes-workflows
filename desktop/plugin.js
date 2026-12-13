@@ -4332,9 +4332,27 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // body's word-boundary wrap law and rides its full words on a clean
   // break. An inline-mounted drawer (≥1094) keeps the panel's full width,
   // so its one-line header fits as it always did.
-  `.wf-steer { display: grid; grid-template-columns: 84px 124px minmax(0,1fr); }` +
-  `.wf-steer > * { padding: 14px 8px; border-bottom: 1px solid var(--wf-rule); font-size: var(--wf-body-text); color: var(--ui-text-primary); min-width: 0; overflow-wrap: break-word; }` +
+  // r6:ledger (est-5gq61): density, wraps and keyboard provenance on the SAME
+  // three cells. The old pitch was 28px of padding + n × 19.3px line boxes
+  // (48/67/86); the 48px target is the n=1 case and every row above it was
+  // padding the ledger cannot afford. The row now owns a 48px MINIMUM and each
+  // cell is a centering flex box, so a one-line row stays exactly 48 (the
+  // accepted pitch, unchanged) and a wrapping row grows only by its own lines
+  // (n=2 ≈ 51, n=3 ≈ 70) — natural taller rows where the evidence track
+  // constrains the sentence, never a clamp, an ellipsis or a shortened clause.
+  // The stage track gives 8px back to the evidence cell ('prepared'/
+  // 'consumed'/'delivered' fit it); the count track keeps its 124px so the
+  // drawer's nowrap 'Exact count · ID' header cannot clip; text-wrap:pretty
+  // keeps an orphan word off the last line; and a receipt row is a focus stop
+  // (the renderer sets tabIndex only where it carries a recorded time), so the
+  // exact ISO stamp that used to be hover-only is reachable by keyboard, ringed
+  // on the admitted accent.
+  `.wf-steer { display: grid; grid-template-columns: 76px 124px minmax(0,1fr); }` +
+  `.wf-steer:not(.is-head) { min-height: 48px; }` +
+  `.wf-steer > * { display: flex; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--wf-rule); font-size: var(--wf-body-text); color: var(--ui-text-primary); min-width: 0; overflow-wrap: break-word; }` +
   `.wf-steer > :nth-child(-n+2) { white-space: nowrap; }` +
+  `.wf-steer > :nth-child(3) { text-wrap: pretty; }` +
+  `.wf-steer:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; border-radius: var(--wf-radius-control); }` +
   `.wf-steer > :first-child { font-weight: 600; }` +
   `.wf-steer.is-head > * { padding-top: 8px; padding-bottom: 8px; font-weight: 600; }` +
   `.wf-rec-drawer .wf-steer.is-head > * { white-space: nowrap; }` +
@@ -6722,9 +6740,19 @@ function NodePanel({ detail }) {
   // first, bounded); a steer fact without them (an older backend, a fan item,
   // a log with no steer rows) keeps the counts-only ledger and says so once.
   const steerCell = (txt, cls, title) => jsx('span', { className: cls, title, children: txt })
-  const steerRow = (stage, n, ev, head = false, title) => jsxs('div', { className: 'wf-steer' + (head ? ' is-head' : ''), children: [
-    steerCell(stage), steerCell(n, 'wf-steer-num'), steerCell(ev, undefined, title)
-  ] })
+  // est-5gq61 (r6:ledger): a receipt row is also a focus STOP, not only a hover
+  // target — the exact ISO stamp its title carries is the provenance behind the
+  // painted HH:MM:SSZ, and a keyboard reader gets the same read. Only a row with
+  // a recorded time becomes focusable: a counts-only or 'time not recorded' row
+  // would be a tab stop with nothing to say. The three cells are unchanged, so
+  // the ledger's columns and its pinned receipt words are untouched.
+  const steerRow = (stage, n, ev, head = false, title) => jsxs('div', {
+    className: 'wf-steer' + (head ? ' is-head' : ''),
+    ...(head || typeof title !== 'string' ? {} : { tabIndex: 0, title: `${title} · exact receipt time` }),
+    children: [
+      steerCell(stage), steerCell(n, 'wf-steer-num'), steerCell(ev, undefined, title)
+    ]
+  })
   // r4:record (11 delta 1-2): the user words follow the stage, one per row —
   // queued keeps its own word, 'prepared' is the BAKED fact (rendered into a
   // prompt), consumed is consumed — and every clause stays honest about what
@@ -6770,6 +6798,10 @@ function NodePanel({ detail }) {
     const d = new Date(t), p = x => String(x).padStart(2, '0')
     return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}Z`
   }
+  // est-5gq61: only a stamp that PARSES is exact provenance. An unparseable
+  // `at` paints 'time not recorded' and carries no title, so it is never a tab
+  // stop advertising a stamp the record does not hold.
+  const steerStamp = v => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : undefined)
   const steerSpawn = x => {
     const attempt = steerHistoryById.get(x.id)?.attempt
     const spawn = Number.isSafeInteger(x.spawn) ? ` (spawn ${x.spawn})` : ''
@@ -6786,7 +6818,7 @@ function NodePanel({ detail }) {
           steerRow('Stage', 'Exact count · ID', 'Evidence and consequence', true),
           ...steerShown.map(x => steerRow(STEER_WORD[x.stage],
             `${Number.isSafeInteger(x.n) ? x.n : UNKNOWN} · ${x.id}`,
-            `${steerAt(x.at)} · ${steerClause(x)}`, false, typeof x.at === 'string' ? x.at : undefined)),
+            `${steerAt(x.at)} · ${steerClause(x)}`, false, steerStamp(x.at))),
           box('wf-steer-note', `${steerHasAttribution ? 'Counts across attempts' : 'Counts now'} · queued ${unk(steerN('queued'))} · prepared ${unk(steerN('baked'))} · consumed ${unk(steerN('consumed'))}`),
           box('wf-steer-note', steerHasAttribution
             ? `attempt ${currentSteerAttempt} · ${steerShown.length} current receipts shown · ${steerTotal} recorded overall · ID = run event-log line`
