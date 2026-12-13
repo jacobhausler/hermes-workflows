@@ -1179,10 +1179,15 @@ for (const f of TABLE) {
       models = JSON.parse(await evalJson(MODEL_PROBE))
       const long = 'meridian-reasoner-5-5-20261201-preview-extended-context'
       const retry = models.models.filter(m => m.kind === 'served' && m.title.includes(long))
-      const full = retry.some(m => m.text.includes(`${long} · openrouter · attempt 2 · configured local-demo/worker-next`))
+      const compactName = 'meridian-reasoner-5-5…'
+      const modelText = m => String(m.text || '').split(String.fromCharCode(10)).join(' ').trim()
+      const full = retry.some(m => modelText(m).includes(`${long} · openrouter · attempt 2 · configured local-demo/worker-next`))
       const proved = {
-        compact: retry.some(m => m.text === long && /\btune\b/.test(m.context) && /\brunning\b/i.test(m.context))
-          && models.models.some(m => m.text === 'cedar-reviewer-5-2' && /\bplan\b/.test(m.context) && /finished/i.test(m.context)),
+        // O-3 compact cards deliberately label the observed phase and shorten
+        // the family name; exact identity/provider/attempt/pin stay in detail.
+        compact: retry.some(m => modelText(m).includes(`serving ${compactName}`) &&
+          !modelText(m).includes('20261201') && m.context.includes('tune') && m.context.toLowerCase().includes('running')) &&
+          models.models.some(m => modelText(m).includes('served cedar-reviewer-5-2') && m.context.includes('plan') && m.context.toLowerCase().includes('finished')),
         detail: full,
         fan: full && models.picked?.includes('Evidence 14')
           && models.arms.map(a => a.model).join('|') === `worker-next|${long}|meridian-reasoner-5-5|`,
