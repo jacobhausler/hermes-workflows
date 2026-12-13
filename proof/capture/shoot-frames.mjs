@@ -54,7 +54,10 @@ export const FRAMES = [
   { frame: '01-fleet-dark.png', state: 'fleet', ...D, theme: 'dark', scrollbars: true,
     notes: 'fleet landing, dark: run-derived counts on the filter chips, held/interrupted/finished '
       + 'groups with a failed row, the held row answering inline, composer tray held collapsed '
-      + '(CG-1/CG-2/CG-3/CG-4 fixture lap)' },
+      + '(CG-1/CG-2/CG-3/CG-4 fixture lap). est-1wyu9 [00] CLOSED at 64acaefc: tray_geom rows_painted 0 '
+      + '\u2014 the tray is collapsed to its caption line plus the always-on pill strip, not the expanded '
+      + 'three-row block the r5 frame carried. The deck\u2019s spec \u00a76 \u2018uncapped index truthfully '
+      + 'cropped\u2019 clause is TARGET-ONLY: the deck has no composer dock, so it cannot be judged here.' },
   { frame: '02-fleet-light.png', state: 'fleet', ...D, theme: 'light', scrollbars: true,
     notes: 'same fleet state under the RC11 light host vars (theme=light fixture override)' },
   { frame: '03-gate-held.png', state: 'gate-held', run: 'demo-hold', ...D, theme: 'dark',
@@ -69,7 +72,7 @@ export const FRAMES = [
   { frame: '07-toast-click-through.png', state: 'toast-clicked', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'the arrival toast Answer clicked (CG-6): the door opens over the same landing on the UNANSWERED gate, the toast is consumed (zero toast px), the queue waits while the door is up' },
   { frame: '08-retry-before-inert.png', state: 'retry-before', run: 'demo-hold', ...D, theme: 'dark',
-    notes: 'RC-11 BEFORE in a chat (r4): the docked pane under a failed census refetch (neutral read-failure line + 44px Retry read over the last-good rows), and the transcript cards — a valid id whose first read failed (Retry read live, retry availability unknown), a failed run (retry unavailable), a re-driven run (retry eligible), and the malformed directive (inert: no control at all) (CG-7)' },
+    notes: 'RC-11 BEFORE in a chat (r4): the docked pane under a failed census refetch (neutral read-failure line + 44px Retry read over the last-good rows), and the transcript cards — a valid id whose first read failed (Retry read live, retry availability unknown), a failed run (retry unavailable), a re-driven run (retry eligible), and the malformed directive (inert: no control at all) (CG-7). est-1wyu9 [06] CLOSED at 64acaefc: this IS the CG-7 product state — the read-failure line and 44px Retry read sit over last-good cards that keep their run identity, counts and age, and the malformed directive stays inert. The deck target\u2019s section-7 bench grid is TARGET-ONLY (O-2: ship what the operator sees) and must not be chased.' },
   { frame: '09-retry-after.png', state: 'retry-after', run: 'demo-hold', ...D, theme: 'dark',
     retryWitness: true,
     notes: 'RC-11 AFTER (r4): Retry read lands for demo-hold and the rail; demo-incident remains unreadable, so its valid-id card keeps the genuine unknown retry-capability copy. Both are read-only; no run/work retry is claimed.' },
@@ -81,32 +84,64 @@ export const FRAMES = [
     scene: 'steer-history',
     notes: 'Capture-time `demo-steer` run uses the real engine with isolated fake children: attempt 1 consumes a source-bound steer under graph revision 2; a normal amend changes the graph and a second genuine attempt consumes a distinct current steer under revision 3. The manifest binds both attempts and every projected receipt to exact append-only event-log lines; Chrome paints only the current triad plus a separate prior-attempt attribution callout using the actual event ID and graph token.' },
   { frame: '12-budget-death.png', state: 'budge', run: 'demo-budge', ...D, theme: 'dark',
-    notes: 'partial run closed at the budget cap, INERT · budget badge' },
+    notes: 'partial run closed at the budget cap, INERT \u00b7 budget badge. est-1wyu9 [13]: the product '
+      + 'surface is the item-12 neutral ONE-ROW banner (cap / spent / never-launched count) \u2014 no rose '
+      + 'tone, no prose columns, no bench rail. FINALPACK-images/12-budget-death.png is SUPERSEDED '
+      + '(REVISIONS items 12/6, RunBudget is tokens-only): annotate that target, never chase it.' },
   { frame: '13-stale-runner.png', state: 'fleet', run: 'demo-stale', open: true, ...D, theme: 'dark',
     notes: 'interrupted run whose runner died mid-run (demo-stale selected; row lands in the Interrupted group)' },
   { frame: '14-empty.png', state: 'empty', ...D, theme: 'dark', scene: 'empty-census',
-    notes: 'empty census fixture with the authored three-region composition: no modeled composer/dock mount' },
+    notes: 'empty census fixture with the authored three-region composition: no modeled composer/dock mount. '
+      + 'est-1wyu9 [14] CLOSED at 64acaefc: measured on the PNG \u2014 one header rule at y=33 spanning '
+      + 'x=260..1439, rail + landing + empty ground, no bottom composer bar. [15] TARGET-ONLY: the deck\u2019s '
+      + 'bench app bar spans the window with the rail below y=34; the fixture mounts no host app bar (the '
+      + 'host owns row 1 \u2014 item 2 / RC-14 one-row header law), so a window-spanning rule is inexpressible here.' },
   { frame: '15-skeleton.png', state: 'skeleton', ...D, theme: 'dark',
     notes: 'cold mount: census pending — landing header Loading workflows… + census-unavailable line + ONE set of five empty plates; the docked rail keeps only its counting… line' },
   { frame: '16-sparse-canvas-fixed-12-at-2560.png', state: 'fleet', run: 'demo-sparse12', open: true, w: 2560, h: 1200, theme: 'dark',
     notes: '12-node graph at 2560 viewport (demo-sparse12), whole graph inside the band' },
   { frame: '17-tray-expanded.png', state: 'tray-expanded', run: 'demo-hold', ...D, theme: 'dark', scene: 'tray-gate', verifyTrayGate: true, reflowTo: [640, 900],
-    notes: 'Full-frame fixture scene: GET /settings literal true enables the focused-chat owned-run collection; a second browser navigation proves tray=false hides it. The manifest labels this fixture evidence, not installed-app integration. reflowTo: SL-01 is the same-page 640x900 companion.' },
+    notes: 'Full-frame fixture scene: GET /settings literal true enables the focused-chat owned-run collection; a second browser navigation proves tray=false hides it. The manifest labels this fixture evidence, not installed-app integration. reflowTo: SL-01 is the same-page 640x900 companion. '
+      + 'est-1wyu9 [22]: the RUN row is a run-level handoff (item 14: name \u00b7 glyph status \u00b7 facts \u00b7 Open) '
+      + 'and carries no model \u2014 a run whose nodes route differently would be overclaimed by one chip. The '
+      + 'model rides the O-3 node summary one level down, the 44px chain pill: measured on the same head in '
+      + 'r5-o3-tray-640 (plan \u2018served cedar-reviewer-5-2\u2019, tune \u2018serving meridian-reasoner-5-5\u2026\u2019, '
+      + 'title \u2018configured local-demo/worker-next\u2019). This frame opens demo-hold, whose nodes carry no '
+      + 'model/route, so the absence here is data-absence, not hidden data.' },
   { frame: '18-inchat-expanded.png', state: 'inchat-expanded', run: 'demo-hold', ...D, theme: 'dark', scene: 'inchat-composer',
-    notes: 'Fixture renders the shipped plugin’s registered ::workflow cards in transcript context, a modeled composer-root/input slot with source-backed follow-up copy, and the owned-run collection below. Actual host composer/input integration remains unsupported because no app process is available.' },
+    notes: 'Fixture renders the shipped plugin’s registered ::workflow cards in transcript context, a modeled composer-root/input slot with source-backed follow-up copy, and the owned-run collection below. Actual host composer/input integration remains unsupported because no app process is available. '
+      + 'est-1wyu9 [23] TARGET-ONLY: the modeled composer carries data-fixture-modeled and its own placeholder '
+      + '(\u2018Send a follow-up\u2019), never the host\u2019s source-exact string \u2014 with no app process the '
+      + 'host placeholder and never-restyle behaviour cannot be witnessed (actual_host=false in scene_probe). '
+      + 'What IS witnessed: the plugin collection docks beneath the composer divider, not over it.' },
   { frame: '19-lifecycle-gallery.png', state: 'fleet', run: 'demo-sparse12', open: true, ...D, theme: 'dark',
     notes: 'O-2 product record: visible status words and tones on the 12-node sweep and fleet rail. Not a bench gallery or a full status-token census.' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', ladder: true,
     panelWidths: [640, 720, 792, 1440, 2560],
     notes: 'O-2 product record: selected lanes panel reflowed on the same run/page at 640, 720, 792, 1440, and 2560px without forced scrolling; each width has a separate PNG and measured tier, drawer/stack placement, and whole-panel-in-viewport bounds. The 1440 main shot also retains the gate-answer interaction and saved receipts.' },
   { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark',
-    notes: 'O-1 product route: the held record under no-preference. motion_probe names the admitted wf-attention animation. The main shot does not scroll the header away (R4-4); instrument_text and the separately hashed instrument shot come from the same record. The timed glyph pair is r5-pulse-pair in --set battle.' },
+    notes: 'O-1 product route: the held record under no-preference. motion_probe names the admitted wf-attention animation. The main shot does not scroll the header away (R4-4); instrument_text and the separately hashed instrument shot come from the same record. The timed glyph pair is r5-pulse-pair in --set battle. '
+      + 'est-1wyu9 [30]: demo-hold\u2019s nodes carry no model/route in the fixture payload, so the cards\u2019 '
+      + 'model absence here is data-absence (O-3: absent-if-unknown, never a fabricated model) \u2014 not '
+      + 'hidden data. Model presence on the same head is measured on r5-o3-record-640/792 and in frame 22.' },
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-model', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark', motion: 'reduce',
-    notes: 'O-1 product route: the RUNNING model-routing specimen (demo-model) under prefers-reduced-motion: reduce emulation — matchMedia true, admitted classes resolve to none (motion_probe), header chrome intact (not scrolled); the debug instrument footer reads 0 active · 0 reserved · reduced true (system) in instrument_text and on the companion shot 22-reduced-motion.instrument.png: the calm render with identical words' },
+    notes: 'O-1 product route: the RUNNING model-routing specimen (demo-model) under prefers-reduced-motion: reduce emulation — matchMedia true, admitted classes resolve to none (motion_probe), header chrome intact (not scrolled); the debug instrument footer reads 0 active · 0 reserved · reduced true (system) in instrument_text and on the companion shot 22-reduced-motion.instrument.png: the calm render with identical words. '
+      + 'est-1wyu9 [31]: the chips carry their qualifier and a readable short id \u2014 measured on this PNG as '
+      + '\u2018served cedar-reviewer-5-2\u2019 (plan) and \u2018serving meridian-reasoner-5-5\u2026\u2019 (tune) \u2014 so '
+      + 'no bare model string remains. The configured/served mismatch with the full id, provider and attempt is '
+      + 'witnessed on the expanded detail chip in r5-o3-panel-1440 (same head): \u2018serving openrouter/anthropic/'
+      + 'meridian-reasoner-5-5-20261201-preview-extended-context · openrouter · attempt 2 · configured local-demo/worker-next\u2019.' },
   { frame: '23-fleet-640.png', state: 'fleet', fleet: 'band640', scene: 'fleet-640-census', w: 640, h: 1024, theme: 'dark', scrollbars: true,
-    notes: '640 landing on its named source-row cohort; the panel group labels are checked against counts derived from those same rows' },
+    notes: '640 landing on its named source-row cohort; the panel group labels are checked against counts derived from those same rows. '
+      + 'est-1wyu9 [32] NON-BLOCKING: at 640 the rail (260) and the landing (380) both mount and both sit in '
+      + 'the narrow tier, so the deck\u2019s tablet anatomy is not readable here; item 13 supersedes the '
+      + '<900 arrow/ledger anatomy and the band law rides r5-band-640/720/792 (dark+light). Tray collapsed: '
+      + 'scene_probe tray_expanded=false, tray_geom rows_painted 0. No plugin change.' },
   { frame: '24-fleet-720.png', state: 'fleet', w: 720, h: 1024, theme: 'dark', scrollbars: true,
-    notes: 'responsive band at 720: compact tier — ledger as one 11px tabular value line, trailing ›, chips on one scroll line' },
+    notes: 'responsive band at 720: compact tier — ledger as one 11px tabular value line, trailing ›, chips on one scroll line. '
+      + 'est-1wyu9 [33] CLOSED at 64acaefc: the tray is COLLAPSED at 720 (tray_geom rows_painted 0, tray 46px at '
+      + 'y=811 of the 432px content column), so the Finished group is no longer covered by an expanded tray; '
+      + 'CG-2 collapse holds on every frame but the tray\u2019s own. Band law rides r5-band-720.' },
   { frame: '25-fleet-792.png', state: 'fleet', w: 792, h: 1024, theme: 'dark', scrollbars: true,
     notes: 'ding-width band at 792: compact tier at the dock width' },
   { frame: '26-graph-empty.png', state: 'fleet', run: 'demo-nograph', open: true, ...D, theme: 'dark',
