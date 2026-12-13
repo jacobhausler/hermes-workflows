@@ -164,6 +164,17 @@ assert.equal(fourGate.props.style.maxHeight, 96, 'a four-option hold is still bo
 assert.ok(!walk(fourGate).some(n => n.type === 'GateActions'), 'four options never stack inside the plate')
 assert.ok(walk(fourGate).some(n => n.type === 'button' && n.props['data-gate-detail']),
   'four options route to the drawer through the visible control')
+// Three long labels do not fit one 44px row either: the row is a fit decision,
+// not a cap on how many options a gate may declare.
+const wideGate = RealNodeCard({ ...sizingBase,
+  def: { id: 'gate3', type: 'gate', question: 'Ship it?', options: ['approve', 'request-changes', 'defer'] },
+  st: { status: 'pending' },
+  gate: { id: 'gate3', question: 'Ship it?', options: ['approve', 'request-changes', 'defer'] }, answered: null
+})
+assert.equal(wideGate.props.style.maxHeight, 96, 'a three-long-label hold is still bounded')
+assert.ok(!walk(wideGate).some(n => n.type === 'GateActions'), 'long labels never overflow the one-row answer tier')
+assert.ok(walk(wideGate).some(n => n.type === 'button' && n.props['data-gate-detail']),
+  'long labels route to the drawer through the visible control')
 const ordinaryCard = RealNodeCard({ ...sizingBase, def: { id: 'worker', type: 'agent' }, answered: null })
 assert.equal(ordinaryCard.props.style.maxHeight, 96, 'ordinary cards keep the 96px ceiling')
 assert.equal(ordinaryCard.props.children[0].props.style.padding, '14px 18px', 'ordinary card keeps its registered inset')

@@ -3574,15 +3574,17 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   const scars = m && m.attempts > 1 ? Math.min(Math.max((m.attempts | 0) - 1, 0), 3) : 0
   // H2: the gate's ONE 44px row. `cardRowOpts` is the declared option set when
   // (and only when) it can hold a single row inside the bounded plate: at most
-  // three options whose sentence-cased label stays short enough not to wrap at
-  // the compact card width. Anything longer — a fourth option, a long label, no
-  // options at all — renders the visible 'Answer in detail' control instead, so
-  // the full set is one keyboard press away in the drawer, never clipped here.
+  // three options, each label short, and the whole set inside one row's ink
+  // budget at the compact card width. Anything else — a fourth option, a long
+  // label, no options at all — renders the visible 'Answer in detail' control
+  // instead, so the full set is one keyboard press away in the drawer, never
+  // wrapped into a taller plate and never clipped here.
   const gateOpts = (isGate ? ((liveGate && liveGate.options) || def.options) : null) || []
   const cardRowOpts = (Array.isArray(gateOpts) ? gateOpts : [])
     .filter(o => typeof o === 'string' && o.trim())
+  const cardRowInk = cardRowOpts.reduce((n, o) => n + String(o).trim().length, 0)
   const cardRowFits = !answered && cardRowOpts.length > 0 && cardRowOpts.length <= 3
-    && cardRowOpts.every(o => String(o).trim().length <= 16)
+    && cardRowOpts.every(o => String(o).trim().length <= 16) && cardRowInk <= 24
   // The question the card carries in words. It is the SAME string the drawer
   // renders in full, so the bounded line is a pointer, never a lost fact.
   const cardQuestion = String((liveGate && liveGate.question) || def.question || '')
