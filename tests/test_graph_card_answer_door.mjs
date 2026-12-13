@@ -507,13 +507,18 @@ for (const choice of ['approve', 'request-changes', 'defer']) {
   const run = graphDoorRun(DETAIL, askedFor(GATE, '0:d1ae4d8307a60476'))
   renderDoor({ run, onClose: () => {} })
   flush()
-  globalThis.__detail = { ...DETAIL, held_gate: undefined,
+  globalThis.__detail = { ...DETAIL, held_gate: undefined, gate: {}, status: 'running',
     gates: { sign: { answer: 'request-changes', at: '2026-12-05T19:31:00+00:00' } },
     nodes: { sign: { type: 'gate', status: 'done', output: { answer: 'request-changes', at: '2026-12-05T19:31:00+00:00' } } } }
   const tree = renderDoor({ run, onClose: () => {} })
   assert.deepEqual(optionIds(tree), [], '(G5) a settled gate offers no second answer')
   assert.ok(textOf(tree).includes('✓ Answered'), '(G5) the settled gate shows the durable receipt')
   assert.ok(textOf(tree).includes('Request changes'), '(G5) the receipt names the recorded choice')
+  globalThis.__detail.nodes = DETAIL.nodes
+  assert.ok(textOf(renderDoor({ run, onClose: () => {} })).includes('Request changes'),
+    '(G5) committed receipt visible before consumption')
+  globalThis.__detail.graph_revision = '1:amended'
+  assert.ok(staleNotice(renderDoor({ run, onClose: () => {} })), '(G5) refuse another revision’s receipt')
   assert.equal(globalThis.__posts.length, 0, '(G5) a settled gate is never re-posted from the door')
 }
 

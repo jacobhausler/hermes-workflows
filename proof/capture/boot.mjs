@@ -148,6 +148,9 @@ async function rest (path, opts = {}) {
   if ((opts.method || '').toUpperCase() === 'POST' && /^\/runs\/[\w.-]+\/gate$/.test(path)) {
     sdk.backend.posts.push({ path, body: opts.body })
     if (fixtureEvidence.answering) {
+      if (path !== `/runs/${runId}/gate` || opts.body?.gate_id !== 'sign' || opts.body?.answer !== 'approve') {
+        throw new Error('fixture: replay answered the wrong gate or option')
+      }
       fixtureEvidence.answering.mock_post_calls++
       fixtureEvidence.answering.pending = hang
     }
@@ -455,7 +458,8 @@ function clickAnswer () {
   const door = app.querySelector('[data-wf-modal="gate"]')
   if (door) {
     const b = [...door.querySelectorAll('button')].find(isApprove)
-    if (b) return b.click()
+    if (!b || b.disabled) throw new Error('fixture: no live Approve in the open door')
+    return b.click()
   }
   // No door open: the answer belongs to the RECORD surface. The rail rows sit
   // earlier in the DOM and carry their own inline options, so prefer the

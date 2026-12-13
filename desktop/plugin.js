@@ -3087,14 +3087,17 @@ export function optionLabel(opt) {
  *  agent drives the runner. An {ok:false} door answer is an ERROR, not a
  *  successful mutation (api() throws; the options stay retryable). */
 export function GateActions({ runId, gate, owner, answered, events, modal = false, row = false, card = false,
-  receiptSettled = false, onSaved = null }) {
+  receiptSettled = false, onSaved = null, submission = null }) {
   const qc = useQueryClient()
   const [recorded, setRecorded] = useState(null) // {answer, at} — this write, pre-refetch
   const [failed, setFailed] = useState(null)
   const [inflight, setInflight] = useState(null) // r4:gate (RC-09): WHICH answer is saving
   const receiptRef = useRef(null)
   const mut = useMutation({
-    mutationFn: answer => api(`/runs/${runId}/gate`, { method: 'POST', body: { gate_id: gate.id, answer } }),
+    mutationFn: answer => {
+      if (submission) submission.current = true
+      return api(`/runs/${runId}/gate`, { method: 'POST', body: { gate_id: gate.id, answer } })
+    },
     onSuccess: (res, answer) => {
       setFailed(null)
       // The door's success response carries the server-stamped `at` (receipt
@@ -3550,6 +3553,7 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
   const { data: detail } = useQuery(runQuery(run.id))
   const [done, setDone] = useState(null) // {answer, at} — answered from THIS door
   const [ctxOpen, setCtxOpen] = useState(false)
+  const submission = useRef(false)
   const panelRef = useRef(null)
   const events = (detail && detail.events) || run.events || null
   const dwell = gateDwell(gate, null, events)
@@ -3574,7 +3578,11 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
   const definitionHolds = !!live && gateAskSignature(live) === gateAskSignature(gate)
   const fenceHolds = !runDetail || (revisionHolds && definitionHolds)
   const stale = !!runDetail && !fenceHolds
-  const record = runDetail && fenceHolds
+  // A committed answer removes the hold. Match its definition for display only;
+  // the graph alone must never make a gate actionable.
+  const declared = runDetail && !live && runDetail.graph?.nodes?.find(n => n.id === gate.id && n.type === 'gate')
+  const sameAsk = definitionHolds || (declared && gateAskSignature(declared) === gateAskSignature(gate))
+  const record = runDetail && revisionHolds && sameAsk
     ? gateAnswerFor(runDetail, { id: gate.id }, runDetail.nodes && runDetail.nodes[gate.id]) : null
   const sharedReceipt = receipt && receipt.runId === run.id && receipt.gateId === gate.id
     && receipt.revision === gateReceiptRevision(run) ? receipt : null
@@ -3663,14 +3671,14 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
         stale && !answered
           ? jsxs('div', { className: 'wf-gate-tier', role: 'status', 'data-gate-stale': '1', children: [
             jsx('div', { className: 'wf-gate-foot',
-              children: live
+              children: submission.current ? 'The gate changed after submission. Check the refreshed card for the outcome.' : live
                 ? 'This gate changed while this door was open. Nothing was sent — open the refreshed gate from the card.'
                 : 'This gate is no longer held. Nothing was sent — the refreshed card carries its current state.' }, 'gm-stale-why'),
             jsx('button', { type: 'button', className: 'wf-gate-done', onClick: onClose, children: 'Close' }, 'gm-stale-close')
           ] }, 'gm-actions')
           : jsx(GateActions, {
             runId: run.id, owner: run.owner, answered: record || sharedReceipt || done, events, modal: true,
-            receiptSettled,
+            receiptSettled, submission,
             gate: { id: gate.id, question: gate.question, options: gate.options, context: gate.context, requester: gate.requester },
             onSaved: rec => { setDone(rec); if (typeof onReceipt === 'function') onReceipt(rec) }
           }, 'gm-actions'),
