@@ -15,7 +15,7 @@
 //   - failed-answer control: an {ok:false} door answer through the REAL api()
 //     rejects (onSuccess never sees it); onError toasts once as error, the
 //     inline row names the refusal, and the options stay retryable.
-//   - exact-toast control: byte-exact `◇ Answer saved · <answer> · <requester>
+//   - exact-toast control: byte-exact `◇ Answer saved · <answer> · requester <requester>
 //     · <run> / <gate> · <at>` (honestly omitting an absent time) whose
 //     action re-selects the SAME run and the EXACT gate and routes.
 //   - invalidate-before-read order, pending duplicate prevention, no-options
@@ -241,7 +241,7 @@ export const Fragment = 'Fragment'
     // r4:gate (REVISIONS item 11): the door-stamped time renders in HUMAN
     // terms; the raw ISO stamp never reaches the rendered message.
     assert.equal(ok_notifs[0].message,
-      `◇ Answer saved · Approve review · @atlas · R1 / review · ${HUMAN_AT}`,
+      `◇ Answer saved · Approve review · requester @atlas · R1 / review · ${HUMAN_AT}`,
       '(exact-toast) the toast IS the receipt: answer, requester, run / gate, door-stamped time')
     assert.doesNotMatch(ok_notifs[0].message, /\d{4}-\d{2}-\d{2}T/, '(exact-toast) no raw ISO stamp (item 11)')
     assert.equal(ok_notifs[0].action.label, 'View exact gate', '(exact-toast) the action is the exact-gate jump')
@@ -307,12 +307,25 @@ export const Fragment = 'Fragment'
 
   // -- 8. requester purity + zero-execution ledger ------------------------------
   {
-    assert.equal(gateRequester({ requester: '  @atlas  ', context: 'Declared Lane' }, null), '@atlas',
+    assert.equal(gateRequester({ requester: '  @atlas  ', context: 'Declared Lane' }), '@atlas',
       '(requester) a declared actor trims and wins over context prose')
-    assert.equal(gateRequester({ context: 'Declared Lane' }, null), '@unknown',
-      '(requester) context is not an actor; absence falls back honestly')
-    assert.equal(gateRequester({}, { session_id: 'cron_7' }), '@cron', '(requester) a cron owner labels honestly')
-    assert.equal(gateRequester({}, {}), '@unknown', '(requester) absence is unknown, never fabricated')
+    assert.equal(gateRequester({ context: 'Declared Lane' }), null,
+      '(requester) context is not an actor; absence stays absent')
+    assert.equal(gateRequester({}, { session_id: 'cron_7' }), null,
+      '(requester) owner/session identity is not substituted for an absent requester')
+    assert.equal(gateRequester({}), null, '(requester) absence is null, never fabricated')
+
+    remount()
+    globalThis.__notifs.length = 0
+    render({ runId: 'R2', gate: { id: 'review', options: ['Approve review'] },
+      owner: { session_id: 'cron_7' }, events: [] })
+    globalThis.__mut.onSuccess({ ok: true, at: AT }, 'Approve review')
+    const missingNotice = globalThis.__notifs.find(n => n.kind === 'success')
+    assert.equal(missingNotice.message,
+      `◇ Answer saved · Approve review · requester not recorded · R2 / review · ${HUMAN_AT}`,
+      '(requester) absent identity is explicit in the receipt toast')
+    assert.doesNotMatch(missingNotice.message, /cron_7/, '(requester) toast never substitutes the owner')
+
     const seen = globalThis.__calls.map(c => c[0])
     for (const banned of ['submit', 'insert', 'openSession']) {
       assert.equal(seen.filter(k => k === banned).length, 0,

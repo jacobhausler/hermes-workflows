@@ -247,10 +247,17 @@ const doorTree = gateDoorElement.type(gateDoorElement.props)
 globalThis.__hooks = parentHooks
 const modalAction = gateActions(doorTree).find(node => node.props.modal)
 assert.ok(modalAction, 'the dialog keeps the guarded GateActions submission path')
+assert.equal(modalAction.props.gate.requester, '@modal-requester',
+  'GateDoor preserves the gate-declared requester in its GateActions projection')
 const modalActionHooks = globalThis.__hooks
 startHooks()
 GateActions(modalAction.props)
 globalThis.__mutationOptions.onSuccess({ at: answerAt }, 'approve')
+assert.ok(globalThis.__notifs.at(-1).message.includes('requester @modal-requester'),
+  'the success toast carries the modal gate requester through GateDoor')
+assert.ok(!globalThis.__notifs.at(-1).message.includes('launcher-profile') &&
+  !globalThis.__notifs.at(-1).message.includes('owner-session'),
+  'the modal toast does not substitute launcher or owner identity')
 globalThis.__hooks = modalActionHooks
 let modalReceiptTree = renderPane()
 let modalReceiptRow = paneRows(modalReceiptTree).find(row => row.props.run.id === modalRun.id)

@@ -209,8 +209,13 @@ assert.equal(railRow?.props.receipt?.answer, 'approve', 'the answering rail show
 assert.equal(landingRow?.props.receipt?.answer, 'approve',
   'the independently mounted landing consumes the same revision-scoped receipt')
 const landingReceiptUI = renderRow('landing-after-success', landingRow)
-assert.equal(gateAction(landingReceiptUI), undefined,
-  'the other mount cannot render a stale answer action')
+const landingAction = gateAction(landingReceiptUI)
+assert.ok(landingAction, 'the independently mounted row retains GateActions for its receipt')
+const landingActionTree = withMount('landing-after-success:action', () => landingAction.type(landingAction.props))
+assert.equal(landingActionTree.props['data-gate-receipt'], 'review-gate',
+  'the other mount renders the shared receipt rather than dropping the answer surface')
+assert.equal(find(landingActionTree, node => node.type === 'button' && node.props['data-gate-opt']).length, 0,
+  'the other mount cannot render a stale answer option')
 
 let modal = renderDialog('landing', landingAfter)
 assert.ok(text(modal.doorTree).includes('✓ Answered'), 'the modal badge shares the successful answer')

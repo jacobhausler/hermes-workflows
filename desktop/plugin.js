@@ -2973,27 +2973,18 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
       })
     }
     const dwell = gateDwell(gate, savedSrc, events)
-    // REVISIONS item 3's row tier: the receipt is ONE line inside the row
-    // bounds — never a full-width bar and never a second card. The who/what/
-    // when contract stays verbatim (the durable `at`, an honest unknown);
-    // the teaching lines ('nothing will be sent on this path', 'Nothing
-    // restarted.') ride the door and the toast, which have the room for them.
+    // The row's who/what/when line lives in PaneRow's question slot. Keep the
+    // receipt group and View action here without repeating that sentence; this
+    // component survives the held→receipt update so its focus effect can land.
     if (row) {
-      return jsxs('div', {
+      return jsx('div', {
         ref: receiptRef, tabIndex: -1, 'data-gate-receipt': gate.id || '',
+        role: 'group', 'aria-label': `Answer recorded: ${optionLabel(saved)}`,
         className: 'wf-fleet-receipt wf-fleet-ask',
-        children: [
-          jsx('div', {
-            className: 'wf-fleet-pill wf-body text-(--ui-success, var(--ui-text-secondary))',
-            title: savedSrc && savedSrc.at ? String(savedSrc.at) : undefined,
-            children: `✓ Answered · ${optionLabel(saved)} · ` +
-              ((savedSrc && savedSrc.at && gateWhen(savedSrc.at)) || 'time not recorded')
-          }),
-          jsx('button', {
-            type: 'button', onClick: gateViewAction(runId, gate.id).onClick,
-            style: btnGhost, children: 'View exact gate'
-          }, 'view-gate')
-        ]
+        children: jsx('button', {
+          type: 'button', onClick: gateViewAction(runId, gate.id).onClick,
+          style: btnGhost, children: 'View exact gate'
+        }, 'view-gate')
       })
     }
     // r4:gate (REVISIONS item 11, frame 05): the DOOR's receipt stays in place
@@ -3294,7 +3285,7 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
         jsx(GateActions, {
           runId: run.id, owner: run.owner, answered: record || sharedReceipt || done, events, modal: true,
           receiptSettled,
-          gate: { id: gate.id, question: gate.question, options: gate.options, context: gate.context },
+          gate: { id: gate.id, question: gate.question, options: gate.options, context: gate.context, requester: gate.requester },
           onSaved: rec => { setDone(rec); if (typeof onReceipt === 'function') onReceipt(rec) }
         }, 'gm-actions'),
         answered ? jsxs('div', { className: 'wf-gate-acts', children: [
@@ -7103,16 +7094,14 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
     e.stopPropagation()
     openAnswerDoor(e)
   }
+  // Keep the GateActions type and gate-revision key stable across held→receipt:
+  // replacing it with a bare button would unmount the transition-owned focus
+  // effect before the surviving receipt can receive keyboard focus.
   const ask = !held || !gate ? null : hasReceipt
-    ? jsx('button', {
-        type: 'button', onClick: e => { e?.stopPropagation?.(); gateViewAction(run.id, gate.id).onClick() },
-        className: 'wf-fleet-ask',
-        style: { cursor: 'pointer', height: 'var(--wf-touch)', minWidth: 'var(--wf-touch)', padding: '0 12px',
-          borderRadius: 'var(--wf-radius-control)', fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', textAlign: 'center',
-          background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
-          color: 'var(--ui-text-primary, #dbe0e5)' },
-        children: 'View exact gate'
-      }, 'row-view-gate')
+    ? jsx(GateActions, {
+        row: true, runId: run.id, gate, owner: run.owner, answered: receipt, events: run.events || [],
+        onSaved: saved => { if (typeof onSaved === 'function') onSaved(run, saved) }
+      }, gateReceiptKey(run) || 'row-ask')
     : widthTier === 'compact' || tier.kind !== 'inline'
       ? jsx('button', {
           type: 'button',
@@ -7129,7 +7118,7 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
       : jsx(GateActions, {
           row: true, runId: run.id, gate, owner: run.owner, answered: null, events: run.events || [],
           onSaved: saved => { if (typeof onSaved === 'function') onSaved(run, saved) }
-        }, 'row-ask')
+        }, gateReceiptKey(run) || 'row-ask')
   return jsx(PanelListRow, {
     active: false,
     // RC11 (F3, two-line anatomy): no lead COLUMN — the glyph rides the
