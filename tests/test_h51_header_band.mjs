@@ -3,7 +3,9 @@
 //        (34px, <=48px item 6) and no second full-width rule sits under the
 //        summary band or the view-tab strip (GRAMMAR row 1/2).
 //   H-2  The rail's own header paints at every tier on the SAME token
-//        (--wf-rule), so the seam is one continuous line (frames 08/15).
+//        (--wf-rule), so the seam is one continuous line (frames 08/15) — and
+//        at the rail width it paints ONLY that rule band: no second 'Workflows'
+//        and no 'live ·' pair (M1, VERDICT v52: R2:73–85, R9:208).
 //   H-3  The camera level chips stay an OPERATOR affordance: visible, pressed
 //        state, clickable — only the telemetry is debug-only (REVISIONS
 //        294-303). Hiding the chips behind wf.debug would strand the graph.
@@ -82,7 +84,7 @@ const check = (name, fn) => {
 }
 
 // -- H-1/H-2: the pane header -----------------------------------------------------------------
-check('fleet header paints ONE rule on --wf-rule and keeps title + mode pair', () => {
+check('fleet header paints ONE rule on --wf-rule and keeps title + mode pair above the rail', () => {
   sdk.queries.list = { runs: [{ id: 'a', name: 'A', status: 'done', updated: '2026-12-13T00:00:00Z' }], total: 1 }
   const pane = mod.WorkflowsPane({})
   const head = byClass(pane, 'wf-fleet-head')
@@ -90,22 +92,58 @@ check('fleet header paints ONE rule on --wf-rule and keeps title + mode pair', (
   const style = head[0].props.style || {}
   assert.equal(style.borderBottom, '1px solid var(--wf-rule)',
     `the header rule is --wf-rule at every tier (got ${JSON.stringify(style.borderBottom)})`)
+  // The default node render is the WIDE tier (useWidthTier starts at 'wide'):
+  // there the pair is earned — title plus freshness · scope.
   const title = byClass(pane, 'wf-fleet-title-text')[0]
   const mode = byClass(pane, 'wf-fleet-mode-pair')[0]
-  assert.ok(title, 'title paints')
-  assert.ok(mode, 'mode pair paints beside the title — no headerless rail')
+  assert.ok(title, 'title paints on the wide tier')
+  assert.ok(mode, 'mode pair paints beside the title on the wide tier')
   assert.notEqual(title.props.children, 'Loading workflows…', 'answered census prints the title, not the pending line')
   sdk.queries.list = { runs: [] }
 })
 
-check('sheet no longer hides the rail header outright (the inline law owns the tier)', () => {
-  // The sheet tier rule still exists for the compact/wide paddings, but the
-  // narrow hide is overridden inline. Pin both halves so a sheet edit cannot
+// M1 (v52 rail): the rail's header band keeps the seam rule and the 34px row,
+// and loses the SECOND identity + mode. 'Workflows' is the host tab's word and
+// the page's word beside it; the freshness word is the count line's word. The
+// one fact only the rail can carry — the active filter, since its chips and
+// search are gone at that width — survives.
+check('narrow rail header paints no plugin identity and no mode pair', () => {
+  const head = (o = {}) => mod.fleetHeadChildren({
+    tier: 'narrow', censusPending: false, data: { runs: [] }, error: null, isFetching: false, filter: 'All', ...o
+  })
+  assert.equal(head(), null, 'unfiltered + answered: the band carries the rule and nothing else')
+  assert.equal(head({ censusPending: true, data: null }), null,
+    'loading truth rides the count line — the rail never repeats "counting" beside a title')
+  const filtered = head({ filter: 'Running' })
+  assert.equal(filtered?.props?.className, 'wf-fleet-mode-pair', 'the scope fact is the only text the rail head may carry')
+  assert.equal(filtered.props.children, 'filtered running')
+  assert.ok(!/Workflows|workflows/.test(JSON.stringify(filtered)), `no identity copy in the rail head (got ${JSON.stringify(filtered)})`)
+})
+
+check('wider tiers keep the title + pair, loading word included', () => {
+  const wide = mod.fleetHeadChildren({ tier: 'wide', censusPending: false, data: { runs: [] }, error: null, isFetching: false, filter: 'All' })
+  assert.ok(byClass(wide, 'wf-fleet-title-row').length, 'the title row is one container')
+  assert.equal(byClass(wide, 'wf-fleet-title-text')[0].props.children, 'Workflows')
+  assert.equal(byClass(wide, 'wf-fleet-mode-pair')[0].props.children, 'live · all runs')
+  const pending = mod.fleetHeadChildren({ tier: 'compact', censusPending: true, data: null, error: null, isFetching: false, filter: 'Running' })
+  assert.equal(byClass(pending, 'wf-fleet-title-text')[0].props.children, 'Loading workflows…')
+  assert.equal(byClass(pending, 'wf-fleet-mode-pair')[0].props.children, 'counting · filtered running')
+})
+
+check('fleetScope names a filter only when one is on', () => {
+  assert.equal(mod.fleetScope('All'), '')
+  assert.equal(mod.fleetScope(undefined), '')
+  assert.equal(mod.fleetScope('running'), 'filtered running')
+})
+
+check('sheet keeps its narrow hide (overridden inline, documented)', () => {
+  // The sheet tier rule still exists; the inline law owns the tier so the seam
+  // rule paints at the rail width too. Pin both halves so a sheet edit cannot
   // silently re-hide the row without this test speaking.
   assert.match(src, /\[data-wf-width="narrow"\] \.wf-fleet-head \{ display: none; \}/,
     'sheet narrow rule still present (overridden inline, documented)')
-  assert.match(src, /className: 'wf-fleet-head',[\s\S]{0,1400}style: \{ borderBottom: '1px solid var\(--wf-rule\)', \.\.\.\(tier === 'narrow' \? \{ display: 'flex'/,
-    'the fleet header carries the inline every-tier display + --wf-rule border')
+  assert.match(src, /className: 'wf-fleet-head',[\s\S]{0,2600}style: tier === 'narrow'\n\s+\? \{ display: 'flex'[\s\S]{0,200}borderBottom: '1px solid var\(--wf-rule\)'/,
+    'the fleet header carries the inline every-tier --wf-rule border and the narrow display override')
 })
 
 // -- H-1: the record band's single rules ------------------------------------------------------

@@ -63,13 +63,45 @@ const box = (className, ...kids) =>
 // to read the list correctly — how fresh it is, and what it is filtered to.
 // Every word is a state this pane genuinely has; 'READ ONLY / PROPOSAL' deck
 // chrome stays in the deck (02:89), and the run id never rides the chrome.
+// M1 (v52 rail): the pair's two halves are not equally earned in the rail. The
+// freshness word ('live' / 'counting' / 'cached' / 'offline') restates what the
+// rail's count line already says, and the page beside it says the same word —
+// so at the rail width it is pure duplication. The SCOPE half names the one
+// fact only this pane can still carry once its chips and search are gone
+// (frame 27's 'FILTERED RUNNING'). The rail therefore paints the scope when
+// there is one, and never the pair. Exported for the header harness.
+export const fleetScope = filter =>
+  String(filter || 'All').toLowerCase() === 'all' ? '' : `filtered ${String(filter).toLowerCase()}`
+
 const fleetModePair = (data, error, isFetching, filter) => {
   const fresh = error
     ? (data ? 'cached' : 'offline')
     : data == null ? 'counting' : (isFetching ? 'refreshing' : 'live')
-  const scope = String(filter || 'All').toLowerCase() === 'all'
-    ? 'all runs' : `filtered ${String(filter).toLowerCase()}`
+  const scope = fleetScope(filter) || 'all runs'
   return `${fresh} · ${scope}`
+}
+
+/** The fleet header's children, per tier — the ONE site where the rail's
+ *  identity/mode deletion is decided. Pure, so the header harness drives every
+ *  tier without a ResizeObserver. The rail width paints the scope fact alone:
+ *  'Workflows' is the host tab's word and the page's word, and the freshness
+ *  half is the count line's word, so neither repeats here. */
+export const fleetHeadChildren = ({ tier, censusPending, data, error, isFetching, filter }) => {
+  if (tier === 'narrow') {
+    const scope = fleetScope(filter)
+    return scope ? jsx('span', { className: 'wf-fleet-mode-pair', children: scope }, 'scope') : null
+  }
+  return jsxs('div', {
+    className: 'wf-fleet-title-row',
+    // RC-14 (REVISIONS item 2, delta 15-1): the title and the mode pair share
+    // the baseline, on the pane's single full-width header rule. No description
+    // sentence, no run id: chrome states what the surface IS, never what is
+    // selected.
+    children: [
+      jsx('span', { className: 'wf-fleet-title-text', children: censusPending ? 'Loading workflows…' : 'Workflows' }, 'title'),
+      jsx('span', { className: 'wf-fleet-mode-pair', children: fleetModePair(data, error, isFetching, filter) }, 'mode')
+    ]
+  }, 'title-row')
 }
 
 const label = text => jsx('div', { className: 'wf-micro-label', children: text })
@@ -8154,23 +8186,18 @@ export function WorkflowsPane({ landing = false } = {}) {
         // The sheet paints the wide tier with `--wf-hairline-strong`; harmless
         // alone, but at the rail seam it met the record header's `--wf-rule`
         // and one continuous line read as two colours. One token, both sides.
-        style: { borderBottom: '1px solid var(--wf-rule)', ...(tier === 'narrow' ? { display: 'flex', justifyContent: 'center' } : null) },
-        children: jsxs('div', {
-          className: 'wf-fleet-title-row',
-          // The rail's ~236px of usable width cannot spend the 22px page title
-          // beside the pair: the rail row is the 13px identity line (the token
-          // the plugin's own layer defines: `--wf-body-text: 13px`), the pair
-          // keeps its 11px micro tier and stays flush right.
-          style: tier === 'narrow' ? { alignItems: 'center', gap: 8 } : undefined,
-          children: [
-            jsx('span', {
-              className: 'wf-fleet-title-text',
-              style: tier === 'narrow' ? { flex: '1 1 auto', minWidth: 0, fontSize: 'var(--wf-body-text)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : undefined,
-              children: tier === 'narrow' ? 'Workflows' : (censusPending ? 'Loading workflows…' : 'Workflows')
-            }, 'title'),
-            jsx('span', { className: 'wf-fleet-mode-pair', style: tier === 'narrow' ? { flex: '0 0 auto' } : undefined, children: fleetModePair(data, error, isFetching, filter) }, 'mode')
-          ]
-        }, 'title-row')
+        // M1 (v52 rail): the band keeps the rule and the 34px seam — it LOSES
+        // the plugin's own identity and its mode pair at the rail width. The
+        // host pane tab already says 'Workflows' and the page beside the rail
+        // says it again at 22px; a 13px second copy truncated to 'Workfl…' and
+        // sat beside a 'LIVE ·' word the count line already carries (frames
+        // 01/14/15/23/27). What survives here is the SCOPE fact alone — the one
+        // half of the pair the rail cannot say anywhere else once its chips and
+        // search are gone — and only while a filter is on.
+        style: tier === 'narrow'
+          ? { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', borderBottom: '1px solid var(--wf-rule)' }
+          : { borderBottom: '1px solid var(--wf-rule)' },
+        children: fleetHeadChildren({ tier, censusPending, data, error, isFetching, filter })
       }, 'fleet-header'),
       // REVISIONS item 9: the hygiene strip is gone; its run-derived census
       // rides the filter chips (and the rail's count line), so no second
