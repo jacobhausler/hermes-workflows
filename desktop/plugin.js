@@ -1754,6 +1754,14 @@ function FanGrid({ runId, nodeId, rows, picked, onPick }) {
   }
   return jsx('div', {
     className: 'wf-fan-grid', role: 'listbox', 'aria-label': `${nodeId} fan-out items`,
+    // Frame 10 (v52): the grid IS the 6x4 delta — six tracks of the sheet's
+    // 182px cap over 8px gutters, so 6*182 + 5*8 = its full width. The
+    // sheet's `clamp(96px, calc((100% - 40px) / 6), 182px)` holds the CELL
+    // cap but not the COLUMN count: past a 1322px grid box auto-fill adds a
+    // seventh track (measured 7..12 tracks at 1440..2400, last row ragged).
+    // Capping the box at the six-track width keeps 182x66 6-across at every
+    // width >= 616 and lets it degrade below that only by fewer columns.
+    style: { maxWidth: 6 * 182 + 5 * 8 },
     children: (rows || []).map(r => {
       const st = String(r.status || 'pending').toLowerCase()
       const on = picked === r.index
