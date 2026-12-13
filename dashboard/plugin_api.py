@@ -241,6 +241,51 @@ def _recorded_notice_count(run):
         return None
 
 
+def _live_execution_summary(r, st, common):
+    """One list-row execution identity, only when the live run names one agent.
+
+    Fleet summaries are aggregates by default. A single active non-fan agent
+    is the sole case where the row itself identifies one execution; read only
+    that attempt's skey range and reuse O-3's attempt-bound route projection.
+    Ambiguous runs, fan parents and unknown routes stay absent.
+    """
+    if st.get("status") != "running" or st.get("runner_live") is not True:
+        return None
+    definitions = {
+        n["id"]: n for n in (st.get("graph") or {}).get("nodes", [])
+        if isinstance(n, dict) and isinstance(n.get("id"), str)
+    }
+    active = []
+    for nid, node in (st.get("nodes") or {}).items():
+        for spawn in node.get("active_spawns") or ():
+            active.append((nid, node, spawn))
+    if len(active) != 1:
+        return None
+    nid, node, spawn = active[0]
+    definition = definitions.get(nid)
+    if (not isinstance(definition, dict)
+            or definition.get("type", node.get("type")) != "agent"
+            or definition.get("fanout")
+            or node.get("status") != "running"):
+        return None
+
+    route = {}
+    skey = spawn.get("skey") if isinstance(spawn, dict) else None
+    if isinstance(skey, str) and skey:
+        home = common.node_child_home(r, nid)
+        cm = common.child_metrics(st.get("run_id"), home=home, skey=skey.split("#a", 1)[0])
+        route = common.attempt_route(cm, [spawn])
+
+    execution = {"node_id": nid, "type": "agent", "metrics": route}
+    for key in ("model", "tier", "provider"):
+        value = definition.get(key)
+        if isinstance(value, str) and value.strip() and value.strip().lower() != "unknown":
+            execution[key] = value.strip()
+    if not route and not (execution.get("model") or execution.get("tier")):
+        return None
+    return execution
+
+
 def _view(r, full=False, lock_state=None):
     common = _workflow_common()
     # bd_2026-11-25-cj2: ONE fingerprint-memo pair for the whole response —
@@ -292,6 +337,10 @@ def _view(r, full=False, lock_state=None):
         view["held_gate"] = st["held_gate"]
     if st.get("runner_exit"):
         view["runner_exit"] = st["runner_exit"]  # shared read model (wfcommon.run_state)
+    if not full:
+        execution = _live_execution_summary(r, st, common)
+        if execution:
+            view["execution"] = execution
     if full:
         # est-la8m: fold each node's children through its OWN child-DB home
         # (wfcommon.run_child_metrics, the fb-904f seam the door uses) — a bare

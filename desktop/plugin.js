@@ -7048,6 +7048,12 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
   // failed row, at every width, in both themes (01/02/19/20/24/25). The tail
   // rides only when it says something the word does not already say.
   const shownFact = fact && word && word.toLowerCase().includes(fact.toLowerCase()) ? '' : fact
+  // RC11 O-3: the census row may name one active, non-fan agent execution.
+  // Its model sits beside the running word/idle time; ambiguous run aggregates
+  // and unknown routes remain empty, while modelOf keeps configured pins labeled.
+  const execution = run.status === 'running' ? run.execution : null
+  const executionView = execution ? modelOf(execution, execution.metrics) : null
+  const executionChip = executionView ? modelChip(executionView, 'cell') : null
   // A terminal row's fact is a date. One line is enough for a date at any
   // width (ROUND-2 R-3: the aged 'finished 9d ago' tail took two clamped lines
   // of a 260px rail); the second line stays for the rows whose fact IS the
@@ -7186,6 +7192,7 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
               children: [
                 jsxs('span', { className: 'wf-fleet-prefix', style: { color: tone.color, fontWeight: 600 },
                   children: idleFact ? [glyph, ` ${shownWord} · `, idleFact, ' ·'] : [glyph, ` ${shownWord}`] }),
+                executionChip,
                 shownFact ? jsx('span', { className: 'wf-fleet-run' + (quietFact ? ' is-quiet' : ''), style: { color: 'var(--ui-text-secondary)' }, children: fact }) : null
               ]
             }),
