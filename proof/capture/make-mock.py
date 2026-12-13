@@ -242,7 +242,7 @@ def make_steer_proof(door, owner, env):
     second_details = pa._view(r, full=True)
     second_node = ((second_details or {}).get("nodes") or {}).get("tune") or {}
     child_result = second_node.get("output") or {}
-    if (second_node.get("status") != "done" or second_node.get("attempts") != 2
+    if (second_node.get("status") != "done" or second_node.get("spawn") != 1
             or child_result.get("pulled") != [prior_cue, current_cue]
             or child_result.get("repull") != []):
         raise SystemExit("frame-11 fake child did not consume the actual attempt-2 bake")
