@@ -1,5 +1,93 @@
 # Changelog
 
+## 2.7.2 — 2026-12-13
+
+- desktop: the WORKFLOWS view ships the RC11 reskin — a complete visual
+  layer over the existing behaviour. One token registry now decides every
+  surface, stroke, status colour, radius and type step in the plugin, in
+  both dark and light contexts: a flat canvas ground, rails and chips
+  that sit sunken below it, selection as a fill instead of an accent bar,
+  one hairline family, 6-8 px corners everywhere except status pills,
+  11 px micro-labels and 13 px row facts. Held gates read as a single
+  decision surface; the fleet window, node panel, run ledger, timeline,
+  trays and receipt sheets are re-cut to the same law, with reduced-motion
+  variants bound to the record they animate. Behaviour is unchanged: what
+  runs, blocks, wakes and reports is identical — only the presentation
+  moved. A capture rig under proof/capture/ renders the 27 named frame
+  states for design review, and the desktop test suite is re-pinned to
+  the new styles (supersedes #805; est-iryzk, est-4nlxw).
+  - Round 2 closes the gaps that rig found. The light context ships as one
+  sheet block that also answers a class hook and the OS preference, so the
+  plugin is no longer dark-only; the four registered type steps (11/13/15/22)
+  replace the ten arbitrary sizes, with tabular numerals hung at the root and
+  the three-tier radius system replacing nine loose numbers; a terminal run
+  now reads as the class of its ending ('Budget exhausted', 'Runner stale ·
+  last known Running', 'Cancelled') with every status word tinted by the one
+  tone table, and bench vocabulary leaves the product copy. The capture
+  driver reports what the sheet DECLARES next to what the page computes, so a
+  dropped rule and a suppressed effect are separate facts, and
+  21-motion-budget is a real frame (est-hw-rc11).
+  - Rounds 3-4 finish the record and the edges of the view. Status words
+  read the registered status inks while wires stay quiet; the fleet list
+  keeps one content column, the rail reads as a recess, and scrollbars
+  are the standard thin pair. The record page lays the graph and drawer
+  out on one grid, orders the steer ledger, stops the clock only for a
+  stale run, and states an empty graph plainly. A fan wider than six arms
+  is one mini card with a per-arm status bar, opened as a 6x4 arm grid.
+  The gate door leads with the question, folds the context, and keeps
+  its receipt in place with humane times; a newly held gate raises one
+  toast with Answer and Dismiss, and the tray caption counts what it
+  shows. The in-chat card is flat, and a failed read is a neutral line
+  with Retry read over the last good rows. The empty and loading landing
+  each show one cluster. The motion budget line reports static, spilled
+  and reduced counts, allocator memory is bounded, and the running pulse
+  moves only the glyph (est-hw-rc11).
+  - Round 5 shows the model that served each relevant node or fan-item
+  attempt, and explicitly labels configured-only models. The steer
+  ledger shows recorded receipt IDs and stages without message text.
+  The selected-node panel and graph no longer overlap; active rows show
+  one idle fact. Motion slots are released when their owners unmount,
+  and opening a settled record no longer replays its entry effects.
+
+- desktop: the graph card's answer door is fenced to the gate and graph revision
+  it opened at. The request now carries the revision the card DREW ('Answer in
+  detail' sends {runId, gate, revision}) and `graphDoorRun` refuses to graft the
+  latest read's revision onto those frozen bytes — the pair compared the current
+  revision to itself, so a same-run refresh passed the door's own check and a
+  real pointer click POSTed the old prompt's answer to an amended gate under the
+  same gate id (close-52 review: 'Sign off the batch instead?' offered the old
+  Request changes / Defer and answered with approve).
+  - The door re-checks that fence on every refresh: a changed gate definition
+  signature, a moved graph revision, a removed hold or a gate answered elsewhere
+  retires every option and renders a 'Gate changed' notice with a single Close
+  (focus moves there, so a modal never leaves focus on the body); keyboard 1–9
+  and pointer clicks have nothing to submit, and nothing auto-approves or
+  silently re-targets the refreshed question. Read models without a revision
+  bind on the gate signature (question / options / context), the same three
+  fields the fleet receipt key falls back to.
+  - Re-opening the gate from the refreshed card binds the amended definition, so
+  the operator answers the question the card shows; a hold answered while the
+  door stood keeps its receipt and offers no second answer, and an unchanged
+  poll leaves the door answerable with exactly one POST per answer.
+  - tests: test_graph_card_answer_door.mjs grows the fence cases (unchanged poll,
+  same-id amendment, revision move, removed hold, settled elsewhere, fleet-row
+  path, re-open of the amended gate) and test_node_click_expand.mjs pins the
+  revision on the card's request.
+
+- desktop: the held-arrival toast no longer sits over the composer dock. Its
+  bottom now rides the band the session strip measures for itself (plus air),
+  so a mounted toast clears every actionable dep pill at 640/720/792/1440/2560
+  instead of covering the pill that names the newly held run — frame 06's
+  308x30 overlap on 'Observed model retry…'. The strip publishes that band from
+  its own top edge and re-publishes on tray expansion, pill wrap or container
+  reflow; the band follows the strip's lifetime, so a strip that arrives after
+  a cold mount (skeleton, then the census) arms the measurement on arrival and
+  releases it when the strip detaches. With no strip mounted the toast keeps
+  its measured 28 px inset. The
+  age line stops repeating the workflow the requester heading already names and
+  leads with the gate scope, so the 64-character budget clips a run title's
+  tail rather than the scope itself; requester, question, age, '+N more held'
+  and both controls stay on the surface (rc11 visual52 H1 + M2 at frame 06).
 ## 2.7.1 — 2026-12-13
 
 - ci(forge): the forge CI lane now pays for a pass only when the pass can say
