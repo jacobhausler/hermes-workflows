@@ -231,31 +231,53 @@ check('continuation fade paints only while content sits below the cut', () => {
   sdk.queries.list = { runs: [] }
 })
 
-check('empty graph names the missing graph instead of printing a malformed fraction', () => {
+check('empty graph: one honest zero state, no dash cells, the actual end time survives', () => {
   sdk.queries.list = { runs: [] }
-  sdk.queries.run = { id: 'empty-graph', status: 'interrupted', graph: { nodes: [] }, nodes: {}, nodes_done: 0, nodes_total: 0 }
-  mod.$selRun.set('empty-graph')
-  const page = mod.WorkflowsPage()
-  const [rec] = find(page, e => typeof e.type === 'function' && e.type.name === 'RecordSurface')
-  assert.ok(rec, 'empty-graph record route renders')
-  const surface = rec.type(rec.props)
-  const [summaryNode] = find(surface, e => typeof e.type === 'function' && e.type.name === 'RunSummary')
-  assert.ok(summaryNode, 'record carries its summary')
-  const summary = summaryNode.type(summaryNode.props)
-  const said = texts(summary).join(' ')
+  // Render the record route for one detail and return its RunSummary element.
+  const summaryFor = detail => {
+    sdk.queries.run = detail
+    mod.$selRun.set(detail.id)
+    const page = mod.WorkflowsPage()
+    const [rec] = find(page, e => typeof e.type === 'function' && e.type.name === 'RecordSurface')
+    assert.ok(rec, `${detail.id} record route renders`)
+    const surface = rec.type(rec.props)
+    const [summaryNode] = find(surface, e => typeof e.type === 'function' && e.type.name === 'RunSummary')
+    assert.ok(summaryNode, 'record carries its summary')
+    return summaryNode.type(summaryNode.props)
+  }
+  const cellLabels = s => find(s, e => e.props?.className === 'wf-rec-cell-label').map(e => e.props.children)
+  const cellValues = s => find(s, e => e.props?.className === 'wf-rec-cell-value').map(e => e.props.children)
+  const empty = summaryFor({ id: 'empty-graph', status: 'interrupted', graph: { nodes: [] }, nodes: {}, nodes_done: 0, nodes_total: 0 })
+  const said = texts(empty).join(' ')
   assert.ok(!said.includes('0 / — nodes'), `no malformed progress fraction: ${said}`)
-  assert.ok(said.includes('Graph') && said.includes('Not published'),
-    `empty graph summary names the absent publication instead of inventing progress: ${said}`)
+  assert.equal((said.match(/No nodes published/g) || []).length, 1,
+    `the zero state states what is absent exactly once: ${said}`)
   assert.ok(!said.includes('No graph yet.'), 'the canvas owns the full empty-state sentence; the summary does not duplicate it')
-  sdk.queries.run = { id: 'empty-graph', status: 'interrupted', graph: { nodes: [] }, nodes: {}, nodes_done: 0, nodes_total: 3 }
-  const countedPage = mod.WorkflowsPage()
-  const [countedRecord] = find(countedPage, e => typeof e.type === 'function' && e.type.name === 'RecordSurface')
-  const countedSurface = countedRecord.type(countedRecord.props)
-  const [countedNode] = find(countedSurface, e => typeof e.type === 'function' && e.type.name === 'RunSummary')
-  const countedSummary = countedNode.type(countedNode.props)
-  assert.ok(texts(countedSummary).join(' ').includes('Not published'), 'a count without a graph is not presented as a published graph')
-  assert.equal(find(countedSummary, e => e.props?.className === 'wf-rec-bar').length, 0,
+  assert.ok(!cellLabels(empty).includes('Elapsed') && !cellLabels(empty).includes('Cost'),
+    `unavailable Elapsed and Cost cells are OMITTED, never dashed: ${cellLabels(empty)}`)
+  assert.ok(!cellValues(empty).includes('—'),
+    `no absent-mark dash cell in the zero-node ledger: ${cellValues(empty)}`)
+  assert.ok(said.includes('Interrupted — no runner attached'),
+    `the actual run state still rides the End cell: ${said}`)
+  // A count without published definitions is still no published graph.
+  const counted = summaryFor({ id: 'empty-graph', status: 'interrupted', graph: { nodes: [] }, nodes: {}, nodes_done: 0, nodes_total: 3 })
+  assert.ok(texts(counted).join(' ').includes('No nodes published'), 'a count without a graph is not presented as a published graph')
+  assert.equal(find(counted, e => e.props?.className === 'wf-rec-bar').length, 0,
     'no graph definitions means no fabricated progress segments, even with a nonzero total')
+  // A closed zero-node run keeps the one fact it has: when it actually ended.
+  const closed = new Date(Date.now() - 3 * 86400e3).toISOString()
+  const done = summaryFor({ id: 'empty-done', status: 'done', graph: { nodes: [] }, nodes: {}, nodes_done: 0, nodes_total: 0,
+    started: closed, updated: closed })
+  const doneSaid = texts(done).join(' ')
+  assert.ok(doneSaid.includes('finished 3d ago'), `the actual end time is stated: ${doneSaid}`)
+  assert.ok(!doneSaid.includes('Done ·'), `a zero-node run never claims nodes finished: ${doneSaid}`)
+  assert.ok(!cellValues(done).includes('—'), `no dash cells on the closed zero-node ledger: ${cellValues(done)}`)
+  // Control: a PUBLISHED graph keeps its dash law and both metric cells.
+  const graph = summaryFor({ id: 'graph-run', status: 'running', graph: { nodes: [{ id: 'a' }, { id: 'b' }] },
+    nodes: { a: { status: 'done' } }, nodes_done: 1, nodes_total: 2 })
+  assert.ok(cellLabels(graph).includes('Elapsed') && cellLabels(graph).includes('Cost'),
+    `a published graph keeps both metric cells: ${cellLabels(graph)}`)
+  assert.ok(cellValues(graph).includes('—'), `an unavailable metric on a published graph still reads the dash: ${cellValues(graph)}`)
   mod.$selRun.set(null); sdk.queries.run = null; sdk.queries.list = { runs: [] }
 })
 

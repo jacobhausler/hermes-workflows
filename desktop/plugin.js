@@ -6332,6 +6332,9 @@ function RunSummary({ detail, variant = 'strip' }) {
   useTick(String(detail.status || '') === 'running')
   const nodes = detail.nodes || {}
   const defs = detail.graph?.nodes || []
+  // est-qi1sq (#39 zero state): a run whose graph published no nodes is its
+  // own summary shape — see the cell builder below.
+  const emptyGraph = defs.length === 0
   const total = detail.nodes_total || defs.length || 0
   const done = Number.isSafeInteger(detail.nodes_done) ? detail.nodes_done
     : Object.values(nodes).filter(n => ['done', 'skipped', 'partial'].includes(String(n?.status || ''))).length
@@ -6379,19 +6382,26 @@ function RunSummary({ detail, variant = 'strip' }) {
     : String(detail.status) === 'running' ? 'between nodes'
     : bad ? `Failed: ${bad.id} — ${detail.error_class || detail.runner_exit?.reason || 'class unrecorded'}`
     : capped ? `Closed at the budget cap${never ? ` · ${never} never launched` : ''}`
-    : terminal ? `Done · finished ${whenText}`
+    // est-qi1sq (#39): with no published nodes there is nothing 'Done' could be
+    // a claim about — the honest end fact is the record's actual closing time.
+    : terminal ? (emptyGraph ? `finished ${whenText}` : `Done · finished ${whenText}`)
     : String(detail.status) === 'interrupted' ? 'Interrupted — no runner attached' : `${statusLabel(detail.status)} — nothing running`
   const bar = defs.length ? jsx('div', { className: 'wf-rec-bar', 'aria-hidden': true,
     children: defs.map(d0 => {
       const st0 = stateOf(d0)
       return jsx('span', { style: { background: (NODE_TONE[st0] || NODE_TONE.pending).fill || (NODE_TONE[st0] || NODE_TONE.pending).color } }, d0.id)
     }) }) : null
-  const progress = defs.length ? `${done} / ${total} nodes` : 'Not published'
+  // r4:record: a run whose runner is gone has not been running since its
+  // last recorded activity — its clock freezes THERE and says why, instead
+  // of counting a dead run's wall to now.
+  const elapsed = stalledMs ? `${fmtDur(stalledMs)} · stalled` : clk.label ? `${clk.label}${terminal && clk.label ? ' wall' : ''}` : '—'
+  const cost = m && m.cost != null ? (m.cost > 0 ? usd(m.cost) : hasRecordedActivity(m) ? 'included' : '—') : '—'
+  const progress = emptyGraph ? 'No nodes published' : `${done} / ${total} nodes`
   // r4:record (item 7/8): in the ≥1500 drawer the summary is a column, not a
   // strip, and it adds the one thing a strip has no room for — the node census
   // in the tone table's words — plus the pointer to what a click opens.
   const drawer = variant === 'drawer'
-  const census = drawer ? (() => {
+  const census = drawer && !emptyGraph ? (() => {
     const counts = new Map()
     for (const d0 of defs) {
       const st0 = stateOf(d0)
@@ -6414,12 +6424,14 @@ function RunSummary({ detail, variant = 'strip' }) {
   // untouched, and `is-drawer` was already rule-free. Inline because this lane
   // ships no sheet bytes.
   return jsxs('div', { className: 'wf-rec-summary' + (drawer ? ' is-drawer' : ''), style: { borderBottom: 'none' }, role: 'group', 'aria-label': 'Run summary', children: [
-    cell(defs.length ? 'Progress' : 'Graph', progress, bar),
-    // r4:record: a run whose runner is gone has not been running since its
-    // last recorded activity — its clock freezes THERE and says why, instead
-    // of counting a dead run's wall to now.
-    cell('Elapsed', stalledMs ? `${fmtDur(stalledMs)} · stalled` : clk.label ? `${clk.label}${terminal && clk.label ? ' wall' : ''}` : '—'),
-    cell('Cost', m && m.cost != null ? (m.cost > 0 ? usd(m.cost) : hasRecordedActivity(m) ? 'included' : '—') : '—'),
+    cell(emptyGraph ? 'Graph' : 'Progress', progress, bar),
+    // est-qi1sq (#39): the zero-node ledger OMITS a cell whose value is the
+    // absent-mark '—' — two em-dashes beside a real time read as data the
+    // operator must decode as 'unavailable'. A cell that carries a real fact
+    // (a measured clock, a recorded cost) still prints. The nonempty summary
+    // keeps its dash law untouched.
+    emptyGraph && elapsed === '—' ? null : cell('Elapsed', elapsed),
+    emptyGraph && cost === '—' ? null : cell('Cost', cost),
     jsxs('div', { className: 'wf-rec-cell is-now', children: [
       jsx('span', { className: 'wf-rec-cell-label', children: String(detail.status) === 'running' ? 'Now' : bad ? 'Failed' : 'End' }),
       jsx('span', { className: 'wf-rec-cell-value', title: now, children: now })
