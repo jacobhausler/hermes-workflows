@@ -2781,11 +2781,18 @@ export function SessionStrip() {
 
 // -- 2. page /workflows ---------------------------------------------------------
 
-/** A gate requester is an actor, not context prose. Prefer the declared
- *  requester; otherwise name the recorded owner/origin honestly. */
-export function gateRequester(gate, owner) {
+/** A gate requester is an actor the gate explicitly declares. Owner, launcher,
+ *  and origin are different relationships; absence stays absent rather than
+ *  being relabeled as the requester. */
+export function gateRequester(gate) {
   const declared = gate && typeof gate.requester === 'string' && gate.requester.trim()
-  return declared || `@${originLabel(owner, null)}`
+  return declared || null
+}
+
+export const GATE_RECEIPT_DWELL_MS = 10_000
+export function gateReceiptPhase(receipt, now = Date.now()) {
+  if (!receipt || receipt.answer === undefined || !Number.isFinite(receipt.receivedAt)) return 'none'
+  return now - receipt.receivedAt >= GATE_RECEIPT_DWELL_MS ? 'settled' : 'visible'
 }
 
 /** Toast/ledger jump to the EXACT gate of the SAME run the answer rode:
@@ -2835,15 +2842,12 @@ function gateWhen(v) {
   }
 }
 
-/** r4:gate (REVISIONS item 21, r3 delta 3): the door's 'asked by' slot is an
- *  ACTOR — a requester the gate declares, else the launcher the fleet row
- *  already names (origin) — never the gate's context prose, which rides its
- *  own fold. Truncated at 40 characters; the caller puts the full value in
- *  `title=`. */
-function gateAsker(gate, run) {
-  const declared = gate && typeof gate.requester === 'string' && gate.requester.trim()
-  const who = declared || `@${(run && run.origin) || originLabel(run && run.owner, run && run.owner_profile)}`
-  return { full: who, short: who.length > 40 ? `${who.slice(0, 39)}…` : who }
+/** The door may name only a requester explicitly attached to the gate.
+ *  Missing requester data is labeled as missing; origin/owner stay separate. */
+function gateAsker(gate) {
+  const who = gateRequester(gate)
+  const full = who || 'requester not recorded'
+  return { full, short: full.length > 40 ? `${full.slice(0, 39)}…` : full, recorded: !!who }
 }
 
 /** The read model's answer record for a gate cell: the full view's `gates`
@@ -2915,9 +2919,10 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
       qc.invalidateQueries({ queryKey: Q })
       // r4:gate (item 11): the receipt toast names the time in human terms —
       // the raw ISO stamp never reaches a rendered string.
+      const requester = gateRequester(gate)
       host.notify({
         kind: 'success',
-        message: `◇ Answer saved · ${optionLabel(answer)} · ${gateRequester(gate, owner)} · ${runId} / ${gate.id}` +
+        message: `◇ Answer saved · ${optionLabel(answer)} · ${requester ? `requester ${requester}` : 'requester not recorded'} · ${runId} / ${gate.id}` +
           (typeof res?.at === 'string' && gateWhen(res.at) ? ` · ${gateWhen(res.at)}` : ''),
         action: gateViewAction(runId, gate.id)
       })
@@ -2982,7 +2987,7 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
       style: { fontSize: 'var(--wf-gate-question-size)', maxWidth: '46ch' }, children: gate.question }) : null,
     // The ledger line names the hold in ledger grammar (never a toast).
     box('wf-micro text-(--ui-text-tertiary)',
-      `${HELD_GLYPH} Held · requester: ${gateRequester(gate, owner)} · ${runId} / ${gate.id}`)
+      `${HELD_GLYPH} Held · requester: ${gateRequester(gate) || 'not recorded'} · ${runId} / ${gate.id}`)
   ]
   if (saved !== undefined) {
     const dwell = gateDwell(gate, savedSrc, events)
@@ -3166,7 +3171,7 @@ function clipChars(text, n) {
 
 function HeldToast({ run, more = 0, onDismiss, onAnswer }) {
   const gate = run.held_gate || {}
-  const requester = gateAsker(gate, run).full
+  const requester = gateAsker(gate).full
   const dwell = heldFor(run)
   const where = [displayTitle(run), gate.id].filter(Boolean).join(' / ')
   // RC-10 copy budget: the provenance line is <=64 characters as TEXT, not
@@ -3234,7 +3239,8 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns }) {
   const dwell = gateDwell(gate, null, events)
   const record = detail ? gateAnswerFor(detail, { id: gate.id }, detail.nodes && detail.nodes[gate.id]) : null
   const answered = done || record
-  const asker = gateAsker(gate, run)
+  const asker = gateAsker(gate)
+  const askerLine = asker.recorded ? `asked by ${asker.short}` : asker.short
   const context = typeof gate.context === 'string' ? gate.context.trim() : ''
   const others = (heldRuns || []).filter(r => r && r.id !== run.id && r.held_gate)
   const doorId = `door:${run.id}:${gate.id || ''}`
@@ -3289,8 +3295,8 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns }) {
           jsx('button', { type: 'button', 'aria-label': 'Close', className: 'wf-gate-close', onClick: onClose, children: '×' }, 'gm-close')
         ] }, 'gm-head'),
         jsx('div', { className: 'wf-gate-q', children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'gm-question'),
-        jsx('div', { className: 'wf-gate-meta', title: `run ${run.id} · gate ${gate.id || 'unknown'} · asked by ${asker.full}`,
-          children: `run ${run.id} · gate ${gate.id || 'unknown'} · asked by ${asker.short}` }, 'gm-line'),
+        jsx('div', { className: 'wf-gate-meta', title: `run ${run.id} · gate ${gate.id || 'unknown'} · ${asker.full}`,
+          children: `run ${run.id} · gate ${gate.id || 'unknown'} · ${askerLine}` }, 'gm-line'),
         context ? jsx('button', {
           type: 'button', className: 'wf-gate-ctx-toggle', 'aria-expanded': ctxOpen,
           onClick: () => setCtxOpen(v => !v),
@@ -3840,6 +3846,8 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // at every tier, never wrapping (the landing capsule is deleted).
   `.wf-fleet-chat-rail { flex: 0 0 auto; white-space: nowrap; font-size: var(--wf-micro-label);\n` +
   `  color: var(--ui-text-tertiary); }\n` +
+  `.wf-fleet-held-status { flex: 0 0 auto; white-space: nowrap; font-size: var(--wf-micro-label); font-weight: 600; color: var(--wf-status-held); }\n` +
+  `.wf-fleet-question-line { display: block; white-space: normal; overflow-wrap: anywhere; }\n` +
   `.wf-fleet-grid { flex: 0 0 auto; display: grid; grid-template-columns: max-content var(--wf-touch); column-gap: 14px; align-items: center; }\n` +
   `.wf-fleet-ledger { display: grid; grid-template-columns: repeat(4, minmax(72px, max-content)); gap: 0 6px; justify-items: end; }\n` +
   `.wf-fleet-ledger > span { min-width: 72px; text-align: right; white-space: nowrap; }\n` +
@@ -3915,11 +3923,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // same third line: on a row that CARRIES the answer, the question and the
   // control are the row's data, and the vitals line is what gives way.
   `[data-wf-width="compact"] .wf-fleet-row:has(.wf-fleet-ask) .wf-fleet-vline { display: none; }\n` +
-  // ROUND-1 item 3 (clause 2 at 720): the inline option line is what pushed
-  // the compact held row to 86–87px. Below the landing tiers the answer
-  // surface folds to the row's own trailing ›, tinted to the held tone, and
-  // the row keeps the ≤80px ceiling the band frames are judged against.
-  `[data-wf-width="compact"] .wf-fleet-ask { display: none; }\n` +
+  // Compact keeps an explicit `Answer…` control in the row (the prior hidden
+  // control left only an unlabeled chevron at 792px); the question and action
+  // fit under the same 80px row ceiling, while vitals give way above.
   `[data-wf-width="compact"] .wf-fleet-row:has(.wf-fleet-ask) { max-height: 80px; }\n` +
   `[data-wf-width="compact"] .wf-fleet-row:has(.wf-fleet-ask) .wf-fleet-go { color: var(--wf-status-held); }\n` +
   // Clause 4 at the band: the search leaves the scrolling chip run and takes
@@ -6948,18 +6954,17 @@ function statusGlyph(status) { return STATUS_GLYPH[String(status || 'pending').t
  *  line at 290px tall. Line 1 = identity (label 15/600 with an ELLIPSIS, the
  *  demoted template column, the 11px launcher chip, this-chat); line 2 = the
  *  status glyph + status word in the status tone, then the ONE actable fact.
- *  A HELD row grows item 3's answer tier: line 2 is the question at 15/600
- *  primary (the '◇ Held' word drops to a 13px prefix) and line 3 answers it —
- *  ≤3 declared options with no context ride inline as 44px ghost buttons,
- *  otherwise one 'Answer…' opens the door. The answer, the invalidation and
- *  the receipt are GateActions' own (one submission path, receipt once).
- *  Ledger PLACEMENT follows the CONTAINER, not the viewport: the sheet moves
- *  it from four 96px columns (≥900) to one 11px tabular line (420-899) to
- *  absent (<420), and the open square exists only at ≥900 (item 13). */
-export function PaneRow({ run, thisChat, onAsk }) {
+ *  A HELD row keeps the run title and small status on line 1, then the
+ *  question alone at 15/600 primary on line 2. Wide tiers offer ≤3 options as
+ *  44px inline buttons when there is no context; compact (420–899) always keeps
+ *  a labeled `Answer…` action that opens the keyboard-safe door. A successful
+ *  answer is a run+gate keyed 10s receipt; after dwell, a stale held row leaves
+ *  the Held list. Refusals never create that transition. */
+export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = null, onSaved = null }) {
   const t = templateTag(run)
   const held = String(run.status || '').toLowerCase() === 'held'
   const gate = run.held_gate || null
+  const hasReceipt = held && gate && receipt && receipt.answer !== undefined
   const open = () => {
     $selRun.set(run.id)
     $selNode.set(null)
@@ -7044,19 +7049,32 @@ export function PaneRow({ run, thisChat, onAsk }) {
   // Item 3: the answer tier is the gate's own shape, not a guess.
   const tier = held && gate ? gateAnswerTier(gate) : null
   const dwell = held && gate ? gateDwell(gate, null, run.events) : null
-  const ask = !held || !gate ? null : tier.kind === 'inline'
-    ? jsx(GateActions, { row: true, runId: run.id, gate, owner: run.owner, answered: null, events: run.events || [] }, 'row-ask')
-    : jsx('button', {
-        type: 'button',
-        title: tier.options.length ? 'This hold carries more to weigh — open the answer' : 'No answer options recorded — open the answer',
-        onClick: e => { e?.stopPropagation?.(); (onAsk || open)(run) },
+  const ask = !held || !gate ? null : hasReceipt
+    ? jsx('button', {
+        type: 'button', onClick: e => { e?.stopPropagation?.(); gateViewAction(run.id, gate.id).onClick() },
         className: 'wf-fleet-ask',
         style: { cursor: 'pointer', height: 'var(--wf-touch)', minWidth: 'var(--wf-touch)', padding: '0 12px',
           borderRadius: 'var(--wf-radius-control)', fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', textAlign: 'center',
           background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
           color: 'var(--ui-text-primary, #dbe0e5)' },
-        children: 'Answer…'
-      }, 'row-ask')
+        children: 'View exact gate'
+      }, 'row-view-gate')
+    : widthTier === 'compact' || tier.kind !== 'inline'
+      ? jsx('button', {
+          type: 'button',
+          title: tier.options.length ? 'This hold carries more to weigh — open the answer' : 'No answer options recorded — open the answer',
+          onClick: e => { e?.stopPropagation?.(); (onAsk || open)(run) },
+          className: 'wf-fleet-ask',
+          style: { cursor: 'pointer', height: 'var(--wf-touch)', minWidth: 'var(--wf-touch)', padding: '0 12px',
+            borderRadius: 'var(--wf-radius-control)', fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', textAlign: 'center',
+            background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
+            color: 'var(--ui-text-primary, #dbe0e5)' },
+          children: 'Answer…'
+        }, 'row-ask')
+      : jsx(GateActions, {
+          row: true, runId: run.id, gate, owner: run.owner, answered: null, events: run.events || [],
+          onSaved: saved => { if (typeof onSaved === 'function') onSaved(run, saved) }
+        }, 'row-ask')
   return jsx(PanelListRow, {
     active: false,
     // RC11 (F3, two-line anatomy): no lead COLUMN — the glyph rides the
@@ -7071,7 +7089,9 @@ export function PaneRow({ run, thisChat, onAsk }) {
         jsxs('span', {
           className: 'wf-fleet-line1 min-w-0',
           children: [
-            jsx('span', { className: 'wf-fleet-title', style: { fontSize: 'var(--wf-row-title, var(--wf-card-title))', fontWeight: 600 }, children: displayTitle(run) }),
+            jsx('span', { className: 'wf-fleet-title',
+              style: { fontSize: held ? 'var(--wf-body-text)' : 'var(--wf-row-title, var(--wf-card-title))', fontWeight: 600 },
+              children: displayTitle(run) }),
             // The template COLUMN (the fleet view has the width for it).
             // Unlabeled runs resolve to name, so the column prints only when it
             // is a genuinely SECOND fact (templateTag nulls the duplicate).
@@ -7096,25 +7116,24 @@ export function PaneRow({ run, thisChat, onAsk }) {
             // r4:tone (02 delta 5, 25 D9): ONE shape at every tier — the plain
             // '· this chat' text; the fully-round capsule broke the radius law.
             thisChat ? jsx('span', { className: 'wf-fleet-chat-rail', children: '· this chat' }) : null,
+            held && !hasReceipt ? jsx('span', {
+              className: 'wf-fleet-held-status',
+              children: `${HELD_GLYPH} Held${dwell ? ` · ${dwell}` : ''}`
+            }, 'held-status') : null,
             ask
           ]
         }),
-        // Line 2: the held row leads with the DECISION (15/600 primary) under
-        // a 13px status prefix; every other row keeps the status word + fact
-        // at the 13px body baseline (P26).
+        // The held question is a distinct, primary line; status is in the
+        // identity band above it, so the decision never reads as a status tail.
         held
-          ? jsxs('span', {
-              className: 'wf-fleet-fact',
-              style: { fontSize: 'var(--wf-row-title, var(--wf-card-title))', fontWeight: 600, lineHeight: 1.3,
-                color: 'var(--ui-text-primary, #dbe0e5)', minWidth: 0 },
-              children: [
-                jsxs('span', {
-                  className: 'wf-fleet-prefix',
-                  style: { fontSize: 'var(--wf-body-text)', fontWeight: 600, color: tone.color },
-                  children: [glyph, ` ${shownWord}${dwell ? ` · ${dwell}` : ''}`]
-                }, 'prefix'),
-                shownFact ? jsx('span', { className: 'wf-fleet-run wf-fleet-question', children: fact }, 'question') : null
-              ]
+          ? jsx('span', {
+              className: 'wf-fleet-fact wf-fleet-question-line',
+              'aria-live': hasReceipt ? 'polite' : undefined,
+              style: { fontSize: 'var(--wf-gate-question-size, var(--wf-card-title))', fontWeight: 600, lineHeight: 1.3,
+                color: hasReceipt ? 'var(--ui-success, var(--ui-text-primary))' : 'var(--ui-text-primary, #dbe0e5)', minWidth: 0 },
+              children: hasReceipt
+                ? `✓ Answered · ${optionLabel(receipt.answer)} · ${(receipt.at && gateWhen(receipt.at)) || 'time not recorded'}`
+                : (fact || `gate · ${gate?.id || 'unknown'}`)
             })
           : jsxs('span', {
               // 13px fact baseline is the two-baseline body law (P26) — an inline
@@ -7223,8 +7242,43 @@ export function WorkflowsPane({ landing = false } = {}) {
   // next. A key leaves the queue when its hold releases (liveQueue below).
   const [toastQueue, setToastQueue] = useState([])
   const [dismissedToast, setDismissedToast] = useState(() => new Set())
+  // A successful answer is a local transition receipt, keyed by the exact
+  // run+gate pair so a stale held census cannot restore the old action.
+  const [gateReceipts, setGateReceipts] = useState({})
+  const [receiptNow, setReceiptNow] = useState(() => Date.now())
   const seenHeld = useRef(null)
   const heldKey = r => `${r.id}:${r.held_gate?.id || ''}`
+  const receiptFor = run => {
+    const receipt = gateReceipts[heldKey(run)]
+    return receipt && receipt.gateId === run.held_gate?.id && gateReceiptPhase(receipt, receiptNow) === 'visible'
+      ? receipt : null
+  }
+  const receiptSettledFor = run => {
+    const receipt = gateReceipts[heldKey(run)]
+    return receipt && receipt.gateId === run.held_gate?.id && gateReceiptPhase(receipt, receiptNow) === 'settled'
+  }
+  const displayRuns = runs.filter(run => !receiptSettledFor(run))
+  useEffect(() => {
+    setGateReceipts(previous => {
+      let changed = false
+      const next = {}
+      for (const [key, receipt] of Object.entries(previous)) {
+        const live = runs.some(run => run && run.id === receipt.runId && run.status === 'held'
+          && run.held_gate?.id === receipt.gateId && heldKey(run) === key)
+        if (live) next[key] = receipt
+        else changed = true
+      }
+      return changed ? next : previous
+    })
+  }, [runs])
+  useEffect(() => {
+    const expiry = Math.min(...Object.values(gateReceipts)
+      .map(receipt => receipt.receivedAt + GATE_RECEIPT_DWELL_MS)
+      .filter(at => at > receiptNow))
+    if (!Number.isFinite(expiry)) return undefined
+    const timer = setTimeout(() => setReceiptNow(Date.now()), Math.max(0, expiry - Date.now()))
+    return () => clearTimeout(timer)
+  }, [gateReceipts, receiptNow])
   const toastTok = useRef(null)
   if (toastTok.current == null) toastTok.current = {}
   const toastHost = useValue($toastHost)
@@ -7248,10 +7302,23 @@ export function WorkflowsPane({ landing = false } = {}) {
     const live = runs.find(r => r && r.id === askRun.id)
     if (live && live.status !== 'held' && !askRun.receipt) setAskRun(null)
   }, [runs, askRun])
-  const liveQueue = toastQueue.filter(k => runs.some(r => r && r.status === 'held' && heldKey(r) === k))
+  const liveQueue = toastQueue.filter(k => displayRuns.some(r => r && r.status === 'held' && heldKey(r) === k))
   const toastKey = liveQueue[0] || null
-  const toastRun = toastKey ? runs.find(r => r && r.status === 'held' && heldKey(r) === toastKey) : null
+  const toastRun = toastKey ? displayRuns.find(r => r && r.status === 'held' && heldKey(r) === toastKey) : null
   const dropToast = key => setToastQueue(q => q.filter(k => k !== key))
+  const recordGateAnswer = (run, saved) => {
+    const gateId = run?.held_gate?.id
+    if (!run?.id || !gateId || !saved || saved.answer === undefined) return
+    const key = heldKey(run)
+    const receivedAt = Date.now()
+    setGateReceipts(previous => ({
+      ...previous,
+      [key]: { runId: run.id, gateId, answer: saved.answer, at: typeof saved.at === 'string' ? saved.at : null, receivedAt }
+    }))
+    setReceiptNow(receivedAt)
+    setDismissedToast(previous => previous.has(key) ? previous : new Set([...previous, key]))
+    dropToast(key)
+  }
   const modalRun = askRun ? (runs.find(r => r && r.id === askRun.id && r.status === 'held') || askRun) : null
   // REVISIONS item 3: the row's 'Answer…' opens the door OVER THE LIST the
   // operator was reading — the door is the answer surface, so it must not
@@ -7296,8 +7363,8 @@ export function WorkflowsPane({ landing = false } = {}) {
   const [query, setQuery] = useState('')
   const q = query.trim().toLowerCase()
   const shown = q
-    ? runs.filter(r => r && [displayTitle(r), r.name, r.id, r.origin].some(v => String(v || '').toLowerCase().includes(q)))
-    : runs
+    ? displayRuns.filter(r => r && [displayTitle(r), r.name, r.id, r.origin].some(v => String(v || '').toLowerCase().includes(q)))
+    : displayRuns
   const fleet = fleetModel(shown, null)
   // REVISIONS item 9 (RC-02): the hygiene strip is deleted and its census
   // rides the FILTER CHIPS — the Held chip gets the count and the ask door at
@@ -7399,7 +7466,10 @@ export function WorkflowsPane({ landing = false } = {}) {
         // row element rides props.children or the wrapper renders empty.
         ...list.map(r => jsx('div', {
           className: 'wf-fleet-row', tabIndex: 0, 'aria-current': openRun === r.id ? 'true' : undefined,
-          children: jsx(PaneRow, { run: r, thisChat: owned.has(r.id), onAsk: openAskDoor }, r.id)
+          children: jsx(PaneRow, {
+            run: r, thisChat: owned.has(r.id), onAsk: openAskDoor, widthTier: tier,
+            receipt: receiptFor(r), onSaved: recordGateAnswer
+          }, r.id)
         }, `row-${title}-${r.id}`))
       ]
     : [])
@@ -7546,7 +7616,11 @@ export function WorkflowsPane({ landing = false } = {}) {
         onDismiss: () => { setDismissedToast(s => new Set(s).add(toastKey)); dropToast(toastKey) },
         onAnswer: () => { dropToast(toastKey); openAskDoor(toastRun) }
       }, 'held-toast') : null,
-      modalRun ? jsx(GateModal, { run: modalRun, onClose: () => setAskRun(null), onNext: openAskDoor, onReceipt: () => setAskRun(r => (r ? { ...r, receipt: true } : r)), heldRuns: runs.filter(r => r && r.status === 'held') }, 'gate-modal') : null
+      modalRun ? jsx(GateModal, {
+        run: modalRun, onClose: () => setAskRun(null), onNext: openAskDoor,
+        onReceipt: rec => { setAskRun(r => (r ? { ...r, receipt: true } : r)); recordGateAnswer(modalRun, rec) },
+        heldRuns: runs.filter(r => r && r.status === 'held')
+      }, 'gate-modal') : null
     ]
   })
 }

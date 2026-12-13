@@ -154,9 +154,9 @@ export const Fragment = 'Fragment'
   const HUMAN_AT = new Date('2026-11-23T03:00:00+00:00').toLocaleString(undefined,
     { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
-  // -- 1. actual HeldToast caller: requester is the launcher, never context ----
+  // -- 1. actual HeldToast caller: absent requester never becomes launcher ----
   {
-    const gateAsker = new Function('originLabel', `${functionSource('gateAsker')}; return gateAsker`)(originLabel)
+    const gateAsker = new Function('gateRequester', `${functionSource('gateAsker')}; return gateAsker`)(gateRequester)
     const element = (type, props, key) => ({ type, props: props || {}, key })
     const heldToast = new Function('jsxs', 'jsx', 'gateAsker', 'gateRequester', 'heldFor', 'displayTitle', 'clipChars', 'HELD_GLYPH',
       `${functionSource('HeldToast')}; return HeldToast`)(element, element, gateAsker, gateRequester, () => '7m',
@@ -175,8 +175,8 @@ export const Fragment = 'Fragment'
     }
     const heading = find(toast, node => node.props?.className === 'wf-toast-line wf-toast-strong')
     const question = find(toast, node => node.props?.className === 'wf-toast-question wf-toast-strong')
-    assert.equal(heading?.props.children, '◇ Held · @atlas', 'HeldToast uses the run launcher/profile fallback')
-    assert.equal(heading?.props.title, '@atlas', 'full requester remains in the heading title')
+    assert.equal(heading?.props.children, '◇ Held · requester not recorded', 'HeldToast does not substitute the run launcher for a requester')
+    assert.equal(heading?.props.title, 'requester not recorded', 'missing requester data is explicit')
     assert.equal(question?.props.children, 'Sign off the batch for release?', 'toast question remains exact')
     assert.deepEqual(buttons(toast).map(button => button.children), ['Answer', 'Dismiss'])
     assert.doesNotMatch(textOf(toast), /Round 11 reskin proof fleet/, 'gate context is not rendered as requester prose')
@@ -236,7 +236,7 @@ export const Fragment = 'Fragment'
     // terms (a >24h stamp reads as a local short date); no raw ISO string
     // reaches the rendered message.
     assert.equal(notif.message,
-      `◇ Answer saved · Approve review · @atlas · R1 / review · ${HUMAN_AT}`,
+      `◇ Answer saved · Approve review · requester @atlas · R1 / review · ${HUMAN_AT}`,
       'the toast IS the receipt: answer saved, exact answer, requester, run / gate, server-stamped time (Q2)')
     assert.doesNotMatch(notif.message, /\d{4}-\d{2}-\d{2}T/, 'no raw ISO stamp in the receipt toast (item 11)')
     assert.equal(notif.action.label, 'View exact gate', 'the toast action is the exact-gate jump')
@@ -286,7 +286,7 @@ export const Fragment = 'Fragment'
     assert.ok(textOf(tUnknown).includes('Answered · time not recorded'),
       'absent timestamp renders as honest unknown')
     assert.ok(globalThis.__notifs.at(-1).message ===
-      '◇ Answer saved · Approve review · @atlas · R1 / review',
+      '◇ Answer saved · Approve review · requester @atlas · R1 / review',
       'a receipt toast without a server time honestly omits the time')
   }
 
@@ -345,12 +345,11 @@ export const Fragment = 'Fragment'
 
   // -- 9. requester + receipt-source purity ------------------------------------
   {
-    assert.equal(gateRequester({ requester: '  @atlas  ', context: 'Declared Lane' }, null), '@atlas',
+    assert.equal(gateRequester({ requester: '  @atlas  ', context: 'Declared Lane' }), '@atlas',
       'the declared requester trims and wins over separate context prose')
-    assert.equal(gateRequester({ context: 'Declared Lane' }, null), '@unknown',
-      'context is not an actor; missing identity falls back honestly')
-    assert.equal(gateRequester({}, { session_id: 'cron_7' }), '@cron', 'a cron-shaped owner labels honestly')
-    assert.equal(gateRequester({}, {}), '@unknown', 'absence is unknown, never fabricated')
+    assert.equal(gateRequester({ context: 'Declared Lane' }), null,
+      'context is not an actor and missing requester data stays absent')
+    assert.equal(gateRequester({ requester: '' }), null, 'an owner or launcher is never substituted as requester')
     assert.deepEqual(gateAnswerFor({ gates: { review: { answer: 'a', at: 'x' } } }, { id: 'review' }, null),
       { answer: 'a', at: 'x' }, 'the gates block is the durable receipt source')
     assert.equal(gateAnswerFor({ gates: Object.create({ toString: { answer: 'proto' } }) }, { id: 'toString' }, null), null,
