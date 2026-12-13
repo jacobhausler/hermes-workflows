@@ -176,8 +176,17 @@ const signCtl = walk(signCard).find(n => n.type === 'button' && n.props['data-ga
 assert.ok(signCtl, 'the three-option sign hold renders the Answer-in-detail control')
 asks.length = 0
 signCtl.props.onClick()
-assert.deepEqual(asks, [{ runId: 'demo-hold', gate: signGate }],
+assert.deepEqual(asks, [{ runId: 'demo-hold', gate: signGate, revision: null }],
   'the request preserves id, question, every option, the context and the declared requester verbatim')
+// est-iryzk: the request is fenced to the revision the card DREW the gate at, so
+// a later refresh cannot graft a new revision onto these bytes.
+const revCard = RealNodeCard({ ...sizingBase, runId: 'demo-hold', revision: '1:c5c544f7e25daa2a',
+  def: { id: 'sign', type: 'gate', question: signGate.question, options: signGate.options, context: signGate.context },
+  st: { status: 'pending' }, gate: signGate, answered: null })
+asks.length = 0
+walk(revCard).find(n => n.type === 'button' && n.props['data-gate-detail']).props.onClick()
+assert.equal(asks[0].revision, '1:c5c544f7e25daa2a',
+  'the door request carries the graph revision the card drew, not the latest read')
 // A two-option hold answers in place: one 44px row through the card tier.
 const rowGate = RealNodeCard({ ...sizingBase,
   def: { id: 'merge', type: 'gate', question: 'Merge the sweep after review?', options: ['approve', 'hold'] },

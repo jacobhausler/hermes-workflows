@@ -8,24 +8,31 @@
 // 'lanes | Log Output Prompt Final | prompt: unknown (not persisted)'. Zero gate
 // choices, zero POST, nothing recordable.
 //
-// The law this file pins:
-//   A  the card's fallback WRITES the answer-door request — the run id and the
-//      gate's frozen projection (id, question, every option, context and the
-//      declared requester) — and no longer lands on node selection.
+// est-iryzk (stale door): the close-52 review then measured the same door under
+// a same-run refresh. The request froze the card's OLD gate but graphDoorRun
+// grafted the CURRENT detail revision onto it, so the door's own revision check
+// compared the new revision to itself and always passed; an amended gate under
+// the same id still offered the old choices, and a real pointer click POSTed the
+// old prompt's answer to the new gate. The law this file pins now:
+//
+//   A  the card's fallback WRITES the answer-door request — run id, the gate's
+//      frozen projection AND the graph revision the card drew it at.
 //   B  the record route wraps that request with `graphDoorRun`: null for any
-//      other run (a door never opens over a record it does not name), and the
-//      gate's fields carried verbatim, so the gate identity AND gateReceiptKey's
-//      revision (graph:… or the gate signature) are the fleet row's own.
+//      other run, and the gate bytes + revision carried verbatim (never the
+//      latest read's revision — that graft was the defect).
 //   C  GateModal over that projection is a real door: role=dialog, the question,
 //      'asked by <requester>', every declared option as a labelled button.
-//   D  POINTER: choosing each declared option (approve, request-changes, defer)
-//      POSTs {gate_id, answer} to /runs/demo-hold/gate and renders the receipt
-//      (chosen label + recorded time) with the badge at ✓ Answered.
+//   D  POINTER: choosing each declared option POSTs {gate_id, answer} to
+//      /runs/demo-hold/gate and renders the receipt (chosen label + recorded
+//      time) with the badge at ✓ Answered, as a focus-stop receipt.
 //   E  KEYBOARD: 1–9 answer by declaration order inside the door, Esc closes,
 //      Tab stays trapped inside the door.
-//   F  the record root mounts this door on the request and clears it on close —
-//      the wiring, read at the source that owns it (the door component and the
-//      card are exercised above; this is the mount line, not a second copy).
+//   F  the record root mounts this door on the request and clears it on close.
+//   G  FENCE: an unchanged poll keeps the door answerable (one POST); a same-id
+//      amendment, a revision move, a removed hold or a gate answered elsewhere
+//      retires every option and posts nothing — and re-opening from the
+//      refreshed card binds the amended gate, so the operator always answers
+//      the question the card shows.
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -116,7 +123,7 @@ mod.default.register({ rest: async (path, opts = {}) => {
   globalThis.__posts.push({ path, body: opts.body })
   return { ok: true, at: '2026-12-05T19:31:00+00:00' }
 }, register: () => {} })
-const { graphDoorRun, GateModal } = mod
+const { graphDoorRun, GateModal, gateAskSignature, liveHeldGate } = mod
 
 globalThis.__posts = []
 globalThis.__invalidated = []
@@ -126,7 +133,6 @@ globalThis.__effects = []
 globalThis.__detail = null
 globalThis.__m = { gen: 0, i: 0, map: new Map() }
 
-const AT = '2026-12-05T19:31:00+00:00'
 // demo-hold/sign, the frame-20 gate: three choices, a context, and the declared
 // requester the fixture seeds ('isolated review workflow').
 const GATE = {
@@ -136,8 +142,20 @@ const GATE = {
   context: 'Round 11 reskin proof fleet. One click answers; the runner resumes on its own.',
   requester: 'isolated review workflow'
 }
-const DETAIL = { id: 'demo-hold', owner: { session_id: 'chat:demo-hold-owner' },
-  graph_revision: 'grev-frame20', events: [], gate: GATE, held_gate: GATE, nodes: {}, graph: { nodes: [] } }
+const AMENDED = {
+  id: 'sign',
+  question: 'Sign off the AMENDED batch instead?',
+  options: ['approve', 'return-for-edits', 'reject'],
+  context: 'The lanes were re-cut; this hold replaces the first sign-off.',
+  requester: 'isolated review workflow'
+}
+const DETAIL = { id: 'demo-hold', status: 'held', owner: { session_id: 'chat:demo-hold-owner' },
+  graph_revision: '0:d1ae4d8307a60476', events: [], gate: GATE, held_gate: GATE,
+  nodes: { sign: { type: 'gate', status: 'pending' } },
+  graph: { nodes: [{ id: 'sign', type: 'gate', question: GATE.question, options: GATE.options, context: GATE.context }] } }
+const amendedDetail = (over = {}) => ({ ...DETAIL, ...over,
+  gate: AMENDED, held_gate: AMENDED,
+  graph: { nodes: [{ id: 'sign', type: 'gate', question: AMENDED.question, options: AMENDED.options, context: AMENDED.context }] } })
 
 const remount = () => { globalThis.__m.gen += 1; globalThis.__m.i = 0 }
 // GateModal is a thin keyed wrapper; resolve it to the door's own element so
@@ -173,6 +191,13 @@ const optionLabel = tree => opt => {
   const b = optionButtons(tree).find(n => n.props['data-gate-opt'] === opt)
   return b && textOf(b)
 }
+const staleNotice = tree => walk(tree).find(n => n.props && n.props['data-gate-stale'])
+const receipts = tree => walk(tree).filter(n => n.props && 'data-gate-receipt' in n.props)
+const openDoor = (detail, asked, extra = {}) => {
+  globalThis.__detail = detail
+  return renderDoor({ run: graphDoorRun(detail, asked), onClose: () => {}, ...extra })
+}
+const askedFor = (gate, revision = null) => ({ runId: 'demo-hold', gate, revision })
 
 // -- A. the card's fallback requests the DOOR with the gate's frozen identity --
 {
@@ -219,29 +244,44 @@ const optionLabel = tree => opt => {
       [s, { color: s, borderColor: s, shadow: null, shadowHover: null, calm: false, ui: 'muted' }])),
     () => ({ cls: '', delay: undefined }), m => ({ idle: null, ts: undefined, m }), '◇',
     fanCardCounts, hasRecordedActivity)
-  const card = NodeCard({ runId: 'demo-hold', selected: false, owner: {}, events: [], answered: null,
+  const cardProps = { runId: 'demo-hold', selected: false, owner: {}, events: [], answered: null,
     def: { id: 'sign', type: 'gate', question: GATE.question, options: GATE.options, context: GATE.context },
-    st: { status: 'pending' }, gate: GATE })
+    st: { status: 'pending' }, gate: GATE }
+  const card = NodeCard(cardProps)
   const ctl = walkC(card).find(n => n.type === 'button' && n.props['data-gate-detail'])
   assert.ok(ctl, '(A) the non-fitting hold renders the Answer-in-detail control')
   ctl.props.onClick()
   assert.deepEqual(sets, [], '(A) the control does not land on node selection')
-  assert.deepEqual(asks, [{ runId: 'demo-hold', gate: GATE }],
-    '(A) the control asks the record root for the door, carrying the frozen gate verbatim')
+  assert.deepEqual(asks, [{ runId: 'demo-hold', gate: GATE, revision: null }],
+    '(A) the control asks the record root for the door, carrying the frozen gate verbatim (no revision to freeze)')
+  asks.length = 0
+  const fencedCard = walkC(NodeCard({ ...cardProps, revision: '0:d1ae4d8307a60476' }))
+    .find(n => n.type === 'button' && n.props['data-gate-detail'])
+  fencedCard.props.onClick()
+  assert.equal(asks[0].revision, '0:d1ae4d8307a60476',
+    '(A) the request is fenced to the revision the card drew the gate at')
 }
 
-// -- B. graphDoorRun: identity, revision survival, and the run guard ----------
+// -- B. graphDoorRun: identity, the FENCE, and the run guard -------------------
 {
-  const asked = { runId: 'demo-hold', gate: GATE }
+  const asked = { runId: 'demo-hold', gate: GATE, revision: '0:d1ae4d8307a60476' }
   const run = graphDoorRun(DETAIL, asked)
   assert.ok(run, '(B) a matching request resolves to a door run')
-  assert.equal(run.id, 'demo-hold', '(B) the door run is the card\'s run')
+  assert.equal(run.id, 'demo-hold', "(B) the door run is the card's run")
   assert.equal(run.held_gate, GATE, '(B) the gate object rides verbatim (no re-derivation)')
   assert.equal(run.held_gate.requester, 'isolated review workflow', '(B) the declared requester survives')
   assert.deepEqual(run.held_gate.options, ['approve', 'request-changes', 'defer'], '(B) every option survives')
-  assert.equal(run.graph_revision, 'grev-frame20', '(B) the graph revision rides through (receipt key scope)')
+  assert.equal(run.graph_revision, '0:d1ae4d8307a60476',
+    '(B) the revision is the one the request was MADE at')
+  // The defect this pins: a detail that has already moved to a new revision must
+  // never be stamped onto the frozen gate.
+  const moved = { ...DETAIL, graph_revision: '1:c5c544f7e25daa2a' }
+  assert.equal(graphDoorRun(moved, asked).graph_revision, '0:d1ae4d8307a60476',
+    '(B) a refreshed detail cannot graft its revision onto the frozen gate bytes')
+  assert.equal(graphDoorRun(DETAIL, { runId: 'demo-hold', gate: GATE }).graph_revision, null,
+    '(B) a request without a revision binds on the gate signature, not on the latest read')
   // The fleet row's own run shape for this gate — same id + gate + revision.
-  const fleetRow = { id: 'demo-hold', held_gate: GATE, graph_revision: 'grev-frame20', owner: DETAIL.owner }
+  const fleetRow = { id: 'demo-hold', held_gate: GATE, graph_revision: '0:d1ae4d8307a60476', owner: DETAIL.owner }
   assert.equal(JSON.stringify([run.id, run.held_gate, run.graph_revision]),
     JSON.stringify([fleetRow.id, fleetRow.held_gate, fleetRow.graph_revision]),
     '(B) the record door and the fleet door share one gate identity and revision key')
@@ -250,18 +290,26 @@ const optionLabel = tree => opt => {
   assert.equal(graphDoorRun(DETAIL, null), null, '(B) no request, no door')
   assert.equal(graphDoorRun(DETAIL, { runId: 'demo-hold', gate: {} }), null,
     '(B) a request with no gate id opens nothing')
+  // The fence's two primitives, directly.
+  assert.equal(liveHeldGate(DETAIL, 'sign'), GATE, '(B) the live held gate resolves by id')
+  assert.equal(liveHeldGate(DETAIL, 'merge'), null, '(B) another id is not the live hold')
+  assert.equal(liveHeldGate({ ...DETAIL, held_gate: undefined, gate: undefined }, 'sign'), null,
+    '(B) a detail with no held gate resolves to no live hold (the def is not a hold)')
+  assert.equal(gateAskSignature(GATE), gateAskSignature({ ...GATE, requester: 'someone else' }),
+    '(B) the requester is attribution, not part of the decision')
+  assert.notEqual(gateAskSignature(GATE), gateAskSignature(AMENDED),
+    '(B) a changed question/options/context is a different decision')
 }
 
 // -- C. the door over that projection: question, requester, every option ------
 {
   remount()
-  globalThis.__detail = DETAIL
-  const tree = renderDoor({ run: graphDoorRun(DETAIL, { runId: 'demo-hold', gate: GATE }), onClose: () => {} })
+  const tree = openDoor(DETAIL, askedFor(GATE, '0:d1ae4d8307a60476'))
   flush()
   assert.equal(tree.props.role, 'dialog', '(C) the destination is a dialog')
   assert.equal(tree.props['aria-modal'], true, '(C) it is modal — the list/graph behind is scrimmed')
   const text = textOf(tree)
-  assert.ok(text.includes(GATE.question), '(C) the question is the door\'s own text')
+  assert.ok(text.includes(GATE.question), "(C) the question is the door's own text")
   assert.ok(text.includes('asked by isolated review workflow'), '(C) the requester is named')
   assert.ok(text.includes('run demo-hold · gate sign'), '(C) the identity line names run + gate')
   assert.ok(text.includes('Context'), '(C) the context fold exists when the gate carries context')
@@ -270,6 +318,7 @@ const optionLabel = tree => opt => {
   assert.equal(optionLabel(tree)('approve'), 'Approve', '(C) labels are sentence-case words')
   assert.equal(optionLabel(tree)('request-changes'), 'Request changes', '(C) hyphens become words')
   assert.equal(optionLabel(tree)('defer'), 'Defer', '(C) the third option is answerable too')
+  assert.equal(staleNotice(tree), undefined, '(C) an in-step door is not stale')
 }
 
 // -- D. POINTER: every choice answers through the one door, with a receipt ----
@@ -277,8 +326,8 @@ for (const choice of ['approve', 'request-changes', 'defer']) {
   remount()
   globalThis.__posts.length = 0
   globalThis.__invalidated.length = 0
+  const props = { run: graphDoorRun(DETAIL, askedFor(GATE, '0:d1ae4d8307a60476')), onClose: () => {} }
   globalThis.__detail = DETAIL
-  const props = { run: graphDoorRun(DETAIL, { runId: 'demo-hold', gate: GATE }), onClose: () => {} }
   const label = choice === 'request-changes' ? 'Request changes' : choice[0].toUpperCase() + choice.slice(1)
   const held = renderDoor(props)
   flush()
@@ -293,7 +342,7 @@ for (const choice of ['approve', 'request-changes', 'defer']) {
   assert.deepEqual(globalThis.__invalidated[0], ['hermes-workflows'],
     `(D) ${choice}: the census is invalidated so the hold drops`)
   const answered = renderDoor(props)
-  const rec = walk(answered).find(n => n.props && 'data-gate-receipt' in n.props)
+  const rec = receipts(answered)[0]
   assert.ok(rec, `(D) ${choice}: the door keeps its receipt in place`)
   assert.equal(rec.props.tabIndex, -1, `(D) ${choice}: the receipt is a focus stop target`)
   assert.equal(rec.props['data-gate-receipt'], 'sign', `(D) ${choice}: the receipt names the gate`)
@@ -308,10 +357,8 @@ for (const choice of ['approve', 'request-changes', 'defer']) {
 // -- E. KEYBOARD: 1–9 by declaration order, Esc closes, Tab stays inside ------
 {
   remount()
-  globalThis.__detail = DETAIL
   let closed = 0
-  const tree = renderDoor({ run: graphDoorRun(DETAIL, { runId: 'demo-hold', gate: GATE }),
-    onClose: () => { closed += 1 } })
+  const tree = openDoor(DETAIL, askedFor(GATE, '0:d1ae4d8307a60476'), { onClose: () => { closed += 1 } })
   const keydown = tree.props.onKeyDown
   assert.equal(typeof keydown, 'function', '(E) the door owns a scoped keydown (no global listener)')
   const clicked = []
@@ -343,7 +390,7 @@ for (const choice of ['approve', 'request-changes', 'defer']) {
   assert.ok(i >= 0, '(F) RecordSurface exists')
   const record = src.slice(i, src.indexOf('\nfunction useWidthTier', i))
   assert.ok(record.includes('const asked = useValue($askGate)'),
-    '(F) the record root reads the card\'s door request')
+    "(F) the record root reads the card's door request")
   assert.ok(record.includes('const doorRun = graphDoorRun(detail, asked)'),
     '(F) the request is wrapped by the ONE projection helper')
   assert.ok(record.includes('jsx(GateModal, { run: doorRun, onClose: () => $askGate.set(null) }'),
@@ -352,4 +399,136 @@ for (const choice of ['approve', 'request-changes', 'defer']) {
     '(F) the door is mounted after its projection is resolved')
 }
 
-console.log('ALL PASS: a non-fitting held gate routes to the real answer door with its gate identity preserved, and every choice answers with a correct receipt')
+// -- G. THE FENCE: an unchanged poll answers; every change retires the options -
+{
+  // G1 unchanged poll: a fresh but byte-identical detail read keeps the door
+  // answerable, and the click still posts exactly once.
+  remount()
+  globalThis.__posts.length = 0
+  globalThis.__detail = DETAIL
+  let tree = renderDoor({ run: graphDoorRun(DETAIL, askedFor(GATE, '0:d1ae4d8307a60476')), onClose: () => {} })
+  flush()
+  globalThis.__detail = JSON.parse(JSON.stringify(DETAIL))   // the poll's new object, same bytes
+  tree = renderDoor({ run: graphDoorRun(DETAIL, askedFor(GATE, '0:d1ae4d8307a60476')), onClose: () => {} })
+  assert.equal(staleNotice(tree), undefined, '(G1) an unchanged poll does not invalidate the door')
+  assert.deepEqual(optionIds(tree), ['approve', 'request-changes', 'defer'],
+    '(G1) the same three options are still offered')
+  const stillThere = optionButtons(tree).find(n => n.props['data-gate-opt'] === 'approve')
+  stillThere.props.onClick()
+  await new Promise(r => setTimeout(r, 0))
+  assert.equal(globalThis.__posts.length, 1, '(G1) the unchanged poll still answers exactly once')
+}
+
+{
+  // G2 same-id AMENDMENT on a read model without a revision (signature fence):
+  // the amended gate keeps its id, so only the definition signature can tell the
+  // door it is answering a question the operator never read.
+  remount()
+  globalThis.__posts.length = 0
+  globalThis.__detail = DETAIL
+  const asked = askedFor(GATE, null)
+  const run = graphDoorRun(DETAIL, asked)
+  renderDoor({ run, onClose: () => {} })
+  flush()
+  globalThis.__detail = amendedDetail()
+  // The recall panel behind the door re-labels the card AMENDED; the door must
+  // NOT inherit the new question or keep offering the old choices.
+  const staleTree = renderDoor({ run, onClose: () => {} })
+  assert.deepEqual(optionIds(staleTree), [],
+    '(G2) a same-id amendment retires every answer option (no stale choice is clickable)')
+  const notice = staleNotice(staleTree)
+  assert.ok(notice, '(G2) the door says it is stale instead of silently re-targeting')
+  assert.ok(textOf(notice).includes('changed while this door was open'),
+    '(G2) the notice states the change and that nothing was sent')
+  assert.ok(notice.props.role === 'status', '(G2) the notice is announced, not a silent blank')
+  assert.ok(/Nothing was sent/.test(textOf(staleTree)), '(G2) the door states nothing was sent')
+  assert.ok(textOf(staleTree).includes(GATE.question),
+    '(G2) the door still shows the QUESTION the operator opened (never the amended one)')
+  assert.ok(!textOf(staleTree).includes(AMENDED.question),
+    '(G2) the amended question is never presented under this door')
+  assert.ok(textOf(staleTree).includes('Gate changed'), '(G2) the badge names the state')
+  assert.equal(globalThis.__posts.length, 0, '(G2) an amended gate posts nothing')
+  // Re-open from the refreshed card: the fresh request binds the amended gate…
+  const reopened = (() => {
+    const fresh = amendedDetail()
+    globalThis.__detail = fresh
+    return renderDoor({ run: graphDoorRun(fresh, askedFor(AMENDED, null)), onClose: () => {} })
+  })()
+  assert.deepEqual(optionIds(reopened), ['approve', 'return-for-edits', 'reject'],
+    '(G2b) re-opening from the refreshed card offers the amended options')
+  assert.ok(textOf(reopened).includes(AMENDED.question),
+    '(G2b) and shows the amended question the operator is answering')
+  globalThis.__posts.length = 0
+  optionButtons(reopened).find(n => n.props['data-gate-opt'] === 'return-for-edits').props.onClick()
+  await new Promise(r => setTimeout(r, 0))
+  assert.deepEqual(globalThis.__posts.map(p => p.body),
+    [{ gate_id: 'sign', answer: 'return-for-edits' }],
+    '(G2b) the amended gate answers its own option, once')
+}
+
+{
+  // G3 a revision move alone (identical gate bytes) still invalidates: the graph
+  // the answer rides was replaced under the door.
+  remount()
+  globalThis.__posts.length = 0
+  const asked = askedFor(GATE, '0:d1ae4d8307a60476')
+  globalThis.__detail = DETAIL
+  const run = graphDoorRun(DETAIL, asked)
+  renderDoor({ run, onClose: () => {} })
+  flush()
+  globalThis.__detail = { ...DETAIL, graph_revision: '1:c5c544f7e25daa2a' }
+  const tree = renderDoor({ run, onClose: () => {} })
+  assert.deepEqual(optionIds(tree), [], '(G3) a moved graph revision retires the options')
+  assert.ok(staleNotice(tree), '(G3) the revision move is stated')
+  assert.equal(globalThis.__posts.length, 0, '(G3) a moved revision posts nothing')
+}
+
+{
+  // G4 the hold is removed (nothing answered): no gate to answer.
+  remount()
+  globalThis.__posts.length = 0
+  globalThis.__detail = DETAIL
+  const run = graphDoorRun(DETAIL, askedFor(GATE, '0:d1ae4d8307a60476'))
+  renderDoor({ run, onClose: () => {} })
+  flush()
+  globalThis.__detail = { ...DETAIL, held_gate: undefined, gate: undefined, status: 'running' }
+  const tree = renderDoor({ run, onClose: () => {} })
+  assert.deepEqual(optionIds(tree), [], '(G4) a removed hold offers no options')
+  assert.ok(/no longer held/.test(textOf(tree)), '(G4) the door says the hold is gone')
+  assert.equal(globalThis.__posts.length, 0, '(G4) a removed hold posts nothing')
+}
+
+{
+  // G5 answered elsewhere while the door stood: the receipt wins, options retire,
+  // and nothing is re-posted (a settled gate is never re-answered from here).
+  remount()
+  globalThis.__posts.length = 0
+  globalThis.__detail = DETAIL
+  const run = graphDoorRun(DETAIL, askedFor(GATE, '0:d1ae4d8307a60476'))
+  renderDoor({ run, onClose: () => {} })
+  flush()
+  globalThis.__detail = { ...DETAIL, held_gate: undefined,
+    gates: { sign: { answer: 'request-changes', at: '2026-12-05T19:31:00+00:00' } },
+    nodes: { sign: { type: 'gate', status: 'done', output: { answer: 'request-changes', at: '2026-12-05T19:31:00+00:00' } } } }
+  const tree = renderDoor({ run, onClose: () => {} })
+  assert.deepEqual(optionIds(tree), [], '(G5) a settled gate offers no second answer')
+  assert.ok(textOf(tree).includes('✓ Answered'), '(G5) the settled gate shows the durable receipt')
+  assert.ok(textOf(tree).includes('Request changes'), '(G5) the receipt names the recorded choice')
+  assert.equal(globalThis.__posts.length, 0, '(G5) a settled gate is never re-posted from the door')
+}
+
+{
+  // G6 the fleet row's door (no run detail read — the census read carries no id)
+  // stays answerable: that surface re-resolves the live row on every census.
+  remount()
+  globalThis.__posts.length = 0
+  globalThis.__detail = { runs: [{ id: 'demo-hold', held_gate: GATE }], loaded: 1, total: 1 }
+  const rowRun = { id: 'demo-hold', status: 'held', held_gate: GATE, graph_revision: '0:d1ae4d8307a60476' }
+  const tree = renderDoor({ run: rowRun, onClose: () => {} })
+  flush()
+  assert.deepEqual(optionIds(tree), ['approve', 'request-changes', 'defer'],
+    '(G6) without a run detail there is nothing to fence against; the row stays answerable')
+  assert.equal(staleNotice(tree), undefined, '(G6) and the row door is not marked stale')
+}
+
+console.log('ALL PASS: a non-fitting held gate routes to the real answer door with its gate identity preserved, the door is fenced to the revision it opened at, and an amended/removed/settled gate retires its options with no POST')

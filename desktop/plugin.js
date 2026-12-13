@@ -58,9 +58,11 @@ export const $selNode = atom(null)
 // facts/payload panel with no options and no answer path (reproduced in the
 // frame-20 review: a pointer click selected `sign` and showed Log/Output/
 // Prompt/Final, zero gate choices). The request carries the gate's FROZEN
-// projection ({runId, gate}) so the door it opens answers the gate the card
-// drew — id, question, options, context and the declared requester — even
-// after the answer's refetch drops the hold from the read model.
+// projection ({runId, gate, revision}) so the door it opens answers the gate
+// the card drew — id, question, options, context and the declared requester —
+// AND is fenced to the graph revision it drew them at (est-iryzk stale door:
+// the pair travels together, so a refresh cannot graft a new revision onto old
+// bytes, and a gate that changes under the open door retires its options).
 const $askGate = atom(null)
 
 // -- helpers -------------------------------------------------------------------
@@ -3026,6 +3028,32 @@ export function gateAnswerFor(detail, def, st) {
   return out && typeof out === 'object' && 'answer' in out ? out : null
 }
 
+/** The gate a run detail is holding RIGHT NOW for one id: the read model's
+ *  `held_gate` (or its `gate` alias) when it names that gate. Absent -> the
+ *  gate is no longer held: it was answered, released, or the graph moved past
+ *  it. The graph DEF is deliberately not a fallback — a def records what a gate
+ *  was DECLARED as, never that it still waits for an answer. Pure. */
+export function liveHeldGate(detail, gateId) {
+  if (!detail || !gateId) return null
+  const id = String(gateId)
+  for (const candidate of [detail.held_gate, detail.gate]) {
+    if (candidate && typeof candidate === 'object' && String(candidate.id || '') === id) return candidate
+  }
+  return null
+}
+
+/** The bytes a door answer is a decision ABOUT: the gate id, its question, its
+ *  declared options and its context. Two readings with the same signature ask
+ *  the operator the same question; a changed one is a DIFFERENT decision and
+ *  must not inherit this door's consent. The read model's signature fallback
+ *  (gateReceiptRevision) uses the same three fields, so the door's identity, the
+ *  fleet row's receipt key and the fence agree byte for byte. Pure. */
+export function gateAskSignature(gate) {
+  const g = gate || {}
+  return JSON.stringify([String(g.id || ''), g.question ?? null,
+    Array.isArray(g.options) ? g.options : (g.options ?? null), g.context ?? null])
+}
+
 /** REVISIONS item 3: the fleet row's INLINE answer tier — the pure rule, so
  *  node can drive it without a DOM. Declared options are a finite set, so
  *  ≤3 options with no context answer FROM THE ROW (one click, keyboard
@@ -3494,15 +3522,25 @@ export function GateModal({ run, onClose, onNext = null, onReceipt = null, heldR
  *  `id` is the run the card belongs to, `held_gate` is the gate projection the
  *  card drew (id/question/options/context/requester — hence gateReceiptKey's
  *  revision, graph: or gate-signature, is the SAME key the fleet row computes
- *  for this gate), and `graph_revision` rides through when the read model
- *  carries it. A request for another run answers null: the door never opens
- *  over a record that is not the run it named. */
+ *  for this gate), and `graph_revision` is the revision the card READ that gate
+ *  at. A request for another run answers null: the door never opens over a
+ *  record that is not the run it named.
+ *
+ *  THE FENCE (est-iryzk stale door): the request is fenced where it was MADE.
+ *  The gate bytes and the revision travel together from the click; a poll that
+ *  lands while the door is open must never graft its fresh revision onto these
+ *  frozen bytes — that pair made the door's own revision check compare the
+ *  current revision to itself (always equal) and let a pointer click POST the
+ *  old prompt's answer to a gate the operator never read. A read model without
+ *  a revision is bound by the gate definition signature instead (GateDoor's
+ *  comparison, gateAskSignature). */
 export function graphDoorRun(detail, asked) {
   if (!detail || !asked || asked.runId !== detail.id) return null
   const gate = asked.gate && typeof asked.gate === 'object' ? asked.gate : {}
   if (!gate.id) return null
+  const revision = typeof asked.revision === 'string' && asked.revision ? asked.revision : null
   return { id: detail.id, held_gate: gate, owner: detail.owner || null,
-    graph_revision: detail.graph_revision, events: detail.events || [] }
+    graph_revision: revision, events: detail.events || [] }
 }
 
 function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = null }) {
@@ -3515,9 +3553,29 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
   const panelRef = useRef(null)
   const events = (detail && detail.events) || run.events || null
   const dwell = gateDwell(gate, null, events)
-  const detailMatches = !(typeof detail?.graph_revision === 'string' && typeof run?.graph_revision === 'string'
-    && detail.graph_revision !== run.graph_revision)
-  const record = detail && detailMatches ? gateAnswerFor(detail, { id: gate.id }, detail.nodes && detail.nodes[gate.id]) : null
+  // THE FENCE, checked on every refresh: the request carries the gate bytes it
+  // was drawn from and the revision they were read at (graphDoorRun). While the
+  // door stands the run detail is re-read; if it no longer holds THIS gate with
+  // THESE bytes at THIS revision — an amendment under the same gate id, a
+  // release/timeout, an answer recorded elsewhere, or the gate removed — the
+  // door is STALE. Options retire, no submit is reachable, and nothing
+  // re-targets the refreshed definition on the operator's behalf: the operator
+  // re-opens the gate from the refreshed card, seeing the question they answer.
+  // Without a detail read there is nothing to compare: the fleet row the door
+  // came from is its own fence (that surface re-resolves the live row).
+  const detailRevision = typeof detail?.graph_revision === 'string' && detail.graph_revision ? detail.graph_revision : null
+  const fenceRevision = typeof run?.graph_revision === 'string' && run.graph_revision ? run.graph_revision : null
+  const revisionHolds = !fenceRevision || !detailRevision || fenceRevision === detailRevision
+  // A read that is not THIS run's own detail (the fleet row mounts the door
+  // with only a census/`null` read) has no gate to compare: the row surface
+  // re-resolves the live row on every census, so it IS its own fence.
+  const runDetail = detail && detail.id === run.id ? detail : null
+  const live = runDetail ? liveHeldGate(runDetail, gate.id) : null
+  const definitionHolds = !!live && gateAskSignature(live) === gateAskSignature(gate)
+  const fenceHolds = !runDetail || (revisionHolds && definitionHolds)
+  const stale = !!runDetail && !fenceHolds
+  const record = runDetail && fenceHolds
+    ? gateAnswerFor(runDetail, { id: gate.id }, runDetail.nodes && runDetail.nodes[gate.id]) : null
   const sharedReceipt = receipt && receipt.runId === run.id && receipt.gateId === gate.id
     && receipt.revision === gateReceiptRevision(run) ? receipt : null
   const answered = record || sharedReceipt || done
@@ -3527,7 +3585,7 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
   const context = typeof gate.context === 'string' ? gate.context.trim() : ''
   const others = (heldRuns || []).filter(r => r && r.id !== run.id && r.held_gate)
   const doorId = `door:${gateReceiptKey(run) || `${run.id}:${gate.id || ''}`}`
-  const breathe = motionBridge.pass(doorId, answered ? [] : [{ id: doorId, cls: 'attention', token: '--dur-attention' }]).has(doorId)
+  const breathe = motionBridge.pass(doorId, answered || stale ? [] : [{ id: doorId, cls: 'attention', token: '--dur-attention' }]).has(doorId)
   useEffect(() => () => { motionBridge.pass(doorId, []) }, [doorId])
   useEffect(() => {
     // Item 21: autofocus the first live option (else the close), so 1–9 and
@@ -3537,6 +3595,16 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
     const first = el.querySelector('[data-gate-opt]:not(:disabled)') || el.querySelector('button')
     if (first && typeof first.focus === 'function') first.focus()
   }, [])
+  useEffect(() => {
+    // The door can go STALE under the operator (a refresh retires the options
+    // it focused). Focus must not fall to the body behind a modal veil: it
+    // moves to the stale notice's Close, which is the only control left.
+    if (!stale) return
+    const el = panelRef.current
+    if (!el || typeof el.querySelector !== 'function') return
+    const close = el.querySelector('[data-gate-stale] button')
+    if (close && typeof close.focus === 'function') close.focus()
+  }, [stale])
   const onKeyDown = e => {
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const root = e.currentTarget
@@ -3559,8 +3627,10 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
   const badge = answered
     ? jsx('span', { className: 'wf-gate-badge is-answered', children: '✓ Answered' }, 'gm-badge')
     : jsxs('span', { className: 'wf-gate-badge', children: [
-      jsx('span', { className: 'wf-gate-badge-word', children: `${HELD_GLYPH} Held` }, 'w'),
-      dwell ? jsx('span', { className: 'wf-gate-badge-dwell', children: `· ${dwell}` }, 'd') : null
+      // A stale door states the fact that stopped it rather than a dwell for a
+      // hold this door can no longer see.
+      jsx('span', { className: 'wf-gate-badge-word', children: stale ? '◇ Gate changed' : `${HELD_GLYPH} Held` }, 'w'),
+      !stale && dwell ? jsx('span', { className: 'wf-gate-badge-dwell', children: `· ${dwell}` }, 'd') : null
     ] }, 'gm-badge')
   return jsx('div', {
     role: 'dialog', 'aria-modal': true, 'aria-label': 'Gate answer', 'data-wf-modal': 'gate',
@@ -3586,12 +3656,24 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
           children: `${ctxOpen ? '▾' : '▸'} Context`
         }, 'gm-ctx-toggle') : null,
         context && ctxOpen ? jsx('div', { className: 'wf-gate-ctx', children: context }, 'gm-ctx') : null,
-        jsx(GateActions, {
-          runId: run.id, owner: run.owner, answered: record || sharedReceipt || done, events, modal: true,
-          receiptSettled,
-          gate: { id: gate.id, question: gate.question, options: gate.options, context: gate.context, requester: gate.requester },
-          onSaved: rec => { setDone(rec); if (typeof onReceipt === 'function') onReceipt(rec) }
-        }, 'gm-actions'),
+        // Stale before submission: the changed/removed hold keeps NO answer
+        // control. The notice says what happened and what was not sent; the
+        // only control left is Close. No auto-approval, no silent re-target of
+        // the refreshed question, no stale reopen of an answered gate.
+        stale && !answered
+          ? jsxs('div', { className: 'wf-gate-tier', role: 'status', 'data-gate-stale': '1', children: [
+            jsx('div', { className: 'wf-gate-foot',
+              children: live
+                ? 'This gate changed while this door was open. Nothing was sent — open the refreshed gate from the card.'
+                : 'This gate is no longer held. Nothing was sent — the refreshed card carries its current state.' }, 'gm-stale-why'),
+            jsx('button', { type: 'button', className: 'wf-gate-done', onClick: onClose, children: 'Close' }, 'gm-stale-close')
+          ] }, 'gm-actions')
+          : jsx(GateActions, {
+            runId: run.id, owner: run.owner, answered: record || sharedReceipt || done, events, modal: true,
+            receiptSettled,
+            gate: { id: gate.id, question: gate.question, options: gate.options, context: gate.context, requester: gate.requester },
+            onSaved: rec => { setDone(rec); if (typeof onReceipt === 'function') onReceipt(rec) }
+          }, 'gm-actions'),
         answered ? jsxs('div', { className: 'wf-gate-acts', children: [
           others.length && typeof onNext === 'function'
             ? jsx('button', { type: 'button', className: 'wf-gate-next', onClick: () => onNext(others[0]),
@@ -3604,7 +3686,7 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
   })
 }
 
-export function NodeCard({ runId, def, st, gate, selected, owner, events, answered = null, hovered = false }) {
+export function NodeCard({ runId, def, st, gate, selected, owner, events, answered = null, hovered = false, revision = null }) {
   // S2's one-glyph law, kept LOCAL to the card: the harnesses that mount
   // NodeCard by extraction pass a fixed dependency list, and a shared glyph map
   // would have to join it. Same words as the fleet row's STATUS_GLYPH table.
@@ -3873,7 +3955,15 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                     // (`typeof` guard: the NodeCard extraction harnesses
                     // instantiate this component with a fixed dependency list.)
                     onClick: () => {
-                      if (typeof $askGate !== 'undefined' && $askGate) $askGate.set({ runId, gate: cardGate })
+                      // The request is FENCED at open: the gate bytes the card
+                      // drew AND the revision it drew them at travel together
+                      // (graphDoorRun). Without the revision the door had to
+                      // borrow the latest read's, which paired an old prompt
+                      // with a new graph revision.
+                      if (typeof $askGate !== 'undefined' && $askGate) {
+                        $askGate.set({ runId, gate: cardGate,
+                          revision: typeof revision === 'string' && revision ? revision : null })
+                      }
                     },
                     style: { cursor: 'pointer', height: 'var(--wf-touch)', width: '100%',
                       borderRadius: 'var(--wf-radius-control)', padding: '0 12px',
@@ -5773,6 +5863,10 @@ export function GraphView({ detail }) {
           onMouseLeave: () => setHoverId(h => (h === def.id ? null : h)),
           children: jsx(NodeCard, {
             runId: detail.id, def, st, gate: detail.gate, owner: detail.owner, events: detail.events,
+            // The revision the card is drawing this gate at: the door request
+            // fences it against the same read, so a refresh can never pair this
+            // question with a later graph revision (est-iryzk stale door).
+            revision: detail.graph_revision ?? null,
             answered: def.type === 'gate' ? gateAnswerFor(detail, def, st) : null,
             hovered: hoverId === def.id,
             selected: sel?.runId === detail.id && sel?.nodeId === def.id
