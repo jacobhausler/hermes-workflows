@@ -1,13 +1,16 @@
 // RC11 round 5 (layout lane, est-iryzk): the four ROUND-4 layout readbacks as
 // behavior. The real module loads against SDK/react stubs (test_title_resolver
 // precedent): JSX atoms are recorded calls, no DOM. Pixel geometry (the
-// filmstrip row's second baseline inside the fold, frame 20's drawer beside —
-// never over — the graph) is proved in a browser by the lane's probe; this file
-// pins the decisions a node harness can observe.
+// filmstrip row's second baseline inside the fold, frame 20's 380px drawer
+// OVER the canvas with nothing painted under it) is proved in a browser by the
+// lane's probe; this file pins the decisions a node harness can observe.
 //   R4-1  a running fleet row speaks ONE idle fact (REVISIONS item 18), never
 //         the banned adjective plus a second CAPS idle cell.
-//   R4-3  a picked node at the wide record tier opens in the drawer COLUMN
-//         beside the canvas, not over it (the band-wrap route).
+//   R7    a picked node at the wide record tier (900-1499) opens in a 380px
+//         drawer OVERLAYING the canvas behind a hairline, with the canvas
+//         reserving that same 380 so no card can be painted under it
+//         (O-2:526-533 retires only the bench specimen sheets; it judges frame
+//         20 on this route and names no waiver of R7's geometry).
 //   wires a band-wrap return leaves through the source's own gutter when that
 //         lane is clear — it does not sweep to the far right of the grid.
 //   glyph a stale/interrupted node card leads with '!', not the pending '⋯'.
@@ -323,41 +326,107 @@ check('empty graph: one honest zero state, no dash cells, the actual end time su
   mod.$selRun.set(null); sdk.queries.run = null; sdk.queries.list = { runs: [] }
 })
 
-// -- R4-3: the wide-tier pick opens beside the canvas, never over it ----------
-check('wide tier + picked node: drawer column beside the canvas, one panel', () => {
-  const detail = { id: 'demo-hold', status: 'held', graph: { nodes: [{ id: 'plan' }, { id: 'lanes', after: ['plan'] }] },
-    nodes: { plan: { status: 'done' }, lanes: { status: 'done' } }, events: [] }
-  sdk.queries.run = detail
-  mod.$selRun.set('demo-hold')
-  mod.$selNode.set({ runId: 'demo-hold', nodeId: 'lanes' })
-  const page = mod.WorkflowsPage()
-  const [rec] = find(page, e => typeof e.type === 'function' && e.type.name === 'RecordSurface')
-  assert.ok(rec, 'the record route renders RecordSurface')
-  const surface = rec.type(rec.props)
+// -- R7 vs O-2: the wide-tier pick is a 380px OVERLAY on the canvas -----------
+const recDetail = () => ({ id: 'demo-hold', status: 'held', graph: { nodes: [{ id: 'plan' }, { id: 'lanes', after: ['plan'] }] },
+  nodes: { plan: { status: 'done' }, lanes: { status: 'done' } }, events: [] })
+const surfaceAt = width => {
+  // Drive the record body's measured tier: the harness has no layout, so the
+  // ResizeObserver stands in for the browser's contentRect.
+  const realRO = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class {
+    constructor(cb) { this.cb = cb }
+    observe() { this.cb([{ contentRect: { width } }]) }
+    disconnect() {}
+  }
+  try {
+    sdk.queries.run = recDetail()
+    mod.$selRun.set('demo-hold'); mod.$selNode.set({ runId: 'demo-hold', nodeId: 'lanes' })
+    const page = mod.WorkflowsPage()
+    const [rec] = find(page, e => typeof e.type === 'function' && e.type.name === 'RecordSurface')
+    assert.ok(rec, 'the record route renders RecordSurface')
+    const cells = []
+    const first = render(() => rec.type(rec.props), cells)
+    const [firstBody] = find(first.tree, e => e.props?.className === 'wf-rec-body')
+    assert.ok(firstBody.props.ref, 'the record body is the measured element')
+    firstBody.props.ref.current = { id: 'record-body' }
+    first.commit()
+    const { tree } = render(() => rec.type(rec.props), cells)
+    return tree
+  } finally { globalThis.ResizeObserver = realRO }
+}
+const px = s => (typeof s === 'string' && /px$/.test(s.trim()) ? parseFloat(s) : NaN)
+
+check('wide tier + pick: 380px overlay drawer, canvas reserves exactly 380', () => {
+  const surface = surfaceAt(1180) // 1440 window under the 260px host rail
   const [body] = find(surface, e => e.props?.className === 'wf-rec-body')
   assert.ok(body, 'record body present')
   assert.equal(body.props['data-wf-width'], 'wide', 'the harness measures the wide tier (900-1499)')
-  assert.equal(body.props['data-wf-drawer'], 'column', 'a pick at the wide tier takes the drawer COLUMN (canvas re-packs beside it)')
+  assert.equal(body.props['data-wf-drawer'], 'overlay',
+    'R7: at the wide tier the panel OVERLAYS the canvas (O-2 names no waiver of the 380px drawer)')
+  const style = body.props.style || {}
+  assert.equal(style.gridTemplateColumns, 'minmax(0, 1fr) 380px', `the overlay track is R7's 380: ${style.gridTemplateColumns}`)
+  const track = px(String(style.gridTemplateColumns).split(' ').at(-1))
+  assert.equal(track, 380, `the track parses as 380px: ${style.gridTemplateColumns}`)
+  // The canvas plate spans BOTH tracks (nothing is pushed), and it reserves the
+  // drawer's exact width so the graph's measured plane is the visible area.
+  const [canvas] = find(surface, e => e.props?.className === 'wf-rec-canvas')
+  assert.equal(canvas.props.style?.gridColumn, '1 / -1', 'the canvas plate spans both tracks — the panel pushes nothing')
+  const reserve = canvas.props.style?.paddingRight
+  assert.equal(px(`${reserve}px`), track,
+    `NO-OCCLUSION INVARIANT: the canvas reserves exactly the drawer track (${reserve} vs ${track}) — a card cannot be painted under the panel`)
   const isDrawer = e => typeof e.type === 'function' && e.type.name === 'NodePanel' // const Drawer = NodePanel
   assert.equal(find(surface, isDrawer).length, 1, 'exactly one node panel')
-  const [canvas] = find(surface, e => e.props?.className === 'wf-rec-canvas')
-  assert.equal(find(canvas, isDrawer).length, 0, 'the panel is not stacked inside the canvas column')
+  assert.equal(find(canvas, isDrawer).length, 0, 'the panel is not stacked inside the canvas')
   const drawers = find(surface, e => /\bwf-rec-drawer\b/.test(e.props?.className || ''))
   assert.equal(drawers.length, 1, 'one drawer region')
-  assert.ok(!/is-overlay/.test(drawers[0].props.className), 'no overlay drawer: it never sits on the graph')
-  // M6 (frame 20, 1440): R7:171-173 names 380px at the wide tier; the measured
-  // panel was 459 (canvas x260..980) — the 80px overrun came out of the graph.
-  assert.equal(body.props.style?.gridTemplateColumns, 'minmax(0, 1fr) 380px',
-    `the wide drawer track is R7's 380, not the old 460: ${body.props.style?.gridTemplateColumns}`)
-  // Unpicked: the drawer is not mounted, so nothing reserves a track — the
-  // canvas keeps the record's whole width (the reconciled 'graph fills').
-  mod.$selNode.set(null)
-  const idle = rec.type(rec.props)
-  const [idleBody] = find(idle, e => e.props?.className === 'wf-rec-body')
-  assert.equal(idleBody.props['data-wf-drawer'], 'stack', 'no pick, no reserved drawer track')
-  assert.equal(idleBody.props.style, undefined, `an unpicked wide record sets no column template: ${JSON.stringify(idleBody.props.style)}`)
-  mod.$selNode.set({ runId: 'demo-hold', nodeId: 'lanes' })
+  const d = drawers[0].props.style || {}
+  // Track indices are STRINGS: a numeric gridColumn/gridRow is serialized as
+  // `2px` by a style writer that appends px to numbers (the capture fixture's
+  // does), which silently drops the placement and stacks the panel below.
+  assert.equal(d.gridColumn, '2', 'the drawer sits in the reserved right track (string index)')
+  assert.equal(canvas.props.style?.gridRow, '1', 'canvas and panel share row 1 (string index, never `1px`)')
+  assert.equal(d.position, 'sticky', 'the panel stays in view while the canvas scrolls (same law as the xwide column)')
+  assert.equal(d.borderLeft, '1px solid var(--wf-rule)', "R7's one hairline between panel and canvas")
+  assert.equal(d.background, 'var(--wf-canvas)', 'the panel is opaque over the plate (no graph ink bleeds through)')
+  assert.equal(d.boxSizing, 'border-box', '380 is the painted width, hairline included')
+  assert.equal(d.overflowY, 'auto', 'a long node panel scrolls inside itself, never out of the fold')
+  assert.equal(d.zIndex, 4, 'the panel paints above the canvas plate')
+  mod.$selNode.set(null); mod.$selRun.set(null); sdk.queries.run = null
+})
+check('wide tier without a pick: no drawer, no reserve (the graph takes the width)', () => {
+  sdk.queries.run = recDetail()
+  mod.$selRun.set('demo-hold'); mod.$selNode.set(null)
+  const page = mod.WorkflowsPage()
+  const [rec] = find(page, e => typeof e.type === 'function' && e.type.name === 'RecordSurface')
+  const surface = rec.type(rec.props)
+  const [body] = find(surface, e => e.props?.className === 'wf-rec-body')
+  assert.equal(body.props['data-wf-drawer'], 'stack', 'no pick, no drawer — the record stacks')
+  assert.equal(body.props.style, undefined, `an unpicked wide record sets no overlay template: ${JSON.stringify(body.props.style)}`)
+  const [canvas] = find(surface, e => e.props?.className === 'wf-rec-canvas')
+  assert.equal(canvas.props.style, undefined, `an unpicked canvas reserves nothing: ${JSON.stringify(canvas.props.style)}`)
+  assert.equal(find(surface, e => /\bwf-rec-drawer\b/.test(e.props?.className || '')).length, 0, 'no drawer region without a pick')
   mod.$selRun.set(null); sdk.queries.run = null
+})
+check('xwide/xxwide keep the three-region column — the overlay is 900-1499 only', () => {
+  for (const width of [1600, 2300]) {
+    const surface = surfaceAt(width)
+    const [body] = find(surface, e => e.props?.className === 'wf-rec-body')
+    assert.equal(body.props['data-wf-width'], width >= 2200 ? 'xxwide' : 'xwide', `tier at ${width}`)
+    assert.equal(body.props['data-wf-drawer'], 'column', `R7's three-region column survives at ${width}`)
+    assert.equal(body.props.style, undefined, `the column keeps the sheet's tracks at ${width} (no inline template)`)
+    const drawers = find(surface, e => /\bwf-rec-drawer\b/.test(e.props?.className || ''))
+    assert.equal(drawers.length, 1, `one drawer region at ${width}`)
+    assert.equal(drawers[0].props.style, undefined, `the xwide drawer keeps the sheet's sticky rule at ${width}`)
+  }
+  mod.$selNode.set(null); mod.$selRun.set(null); sdk.queries.run = null
+})
+check('the overlay geometry is inline; the golden-pinned sheet gains no rule', () => {
+  assert.ok(!/data-wf-drawer="overlay"/.test(src),
+    'no overlay selector was added to the emitted stylesheet (tests/ship20-style-identity.golden.css pins its bytes)')
+  assert.match(src, /\.wf-rec-body\[data-wf-drawer="column"\] > \.wf-rec-drawer \{[^}]*border-left: 1px solid var\(--wf-rule\)/,
+    'the xwide column rule is untouched')
+  assert.match(src, /\.wf-rec-body\[data-wf-drawer="column"\] \{ display: grid; grid-template-columns: minmax\(0,1fr\) 460px/,
+    'the xwide track is untouched')
 })
 
 // -- M6 (frame 20): the compact summary strip must not clip its facts ---------
@@ -425,8 +494,11 @@ check('steer head evidence cell wraps in the narrow drawer, rows unchanged', () 
   assert.match(src, /\.wf-steer > :nth-child\(-n\+2\) \{ white-space: nowrap; \}/,
     'the two fixed tracks (stage, exact count) never wrap')
 })
-check('no overlay geometry left in the sheet', () => {
-  assert.ok(!/data-wf-drawer="overlay"/.test(src), 'the overlay drawer mode is deleted with its rules')
+check('no drawer overlay selector lives in the emitted sheet', () => {
+  // The one sheet block that must never exist: an overlay RULE would sit
+  // outside the measured tier and outside the reserve. The wide-tier overlay is
+  // inline geometry on the record body/canvas/drawer only.
+  assert.ok(!/\.wf-rec-body\[data-wf-drawer=.overlay.\]/.test(src), 'no overlay drawer selector in the sheet')
 })
 
 // -- band-wrap return wires take the source's own gutter ----------------------

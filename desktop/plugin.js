@@ -6930,13 +6930,25 @@ function RecordSurface({ detail }) {
   const rootRef = useRef(null)
   const tier = useWidthTier(rootRef)
   const wide = tier === 'xwide' || tier === 'xxwide'
-  // r5:layout (R4-3, frame 20): at the wide tier a picked node opens in the
-  // drawer COLUMN beside the canvas, never over it. Round 4's overlay kept the
-  // graph's packing and laid 460px of panel on its right edge — at 1440 that
-  // hid the fan's six arms, their wires and the archive card. The band-wrap
-  // route instead: the canvas narrows, GraphView re-packs its bands to the
-  // width it really has, and every branch stays readable beside the panel.
-  const column = wide || (tier === 'wide' && !!pickedNode)
+  // R7:171-173 (reconciled with O-2:526-533): O-2 retires only the bench
+  // specimen sheets (19/20 FINALPACK pages) and judges frame 20 on THIS route
+  // with "the selected-node panel inside the fold" — it names no waiver of the
+  // wide-tier geometry, so R7 stands: at 900-1499 the picked node's panel is a
+  // 380px RIGHT DRAWER OVERLAYING the canvas behind a hairline, not a track
+  // taken out of the graph and not a panel that pushes the canvas.
+  // The one failure an overlay can have is occlusion, and the record has the
+  // cure: the canvas RESERVES the drawer's exact width (`paddingRight` = the
+  // same 380 as the track), so GraphView measures the VISIBLE area and packs
+  // every band inside it. Cards, ports, wires and receipts cannot be painted
+  // under the panel; the panel paints over the plate's empty right band.
+  // Round 4's overlay (a35f0932) reserved nothing, which is why it covered the
+  // fan's arms — this one cannot: reserve and track are one number, and
+  // tests/test_r5_layout.mjs pins them equal. Inline, not sheet: the emitted
+  // stylesheet is byte-pinned by tests/ship20-style-identity.golden.css, and a
+  // layout lane may not edit that golden.
+  const overlay = tier === 'wide' && !!pickedNode
+  const column = wide
+  const drawerUp = overlay || column
   // Frame 20: the graph card's 'Answer in detail' asks for the DOOR, not the
   // drawer. The request is read at the record root because the door is a page
   // surface (fixed, modal) and must outlive the card's own refetch; a request
@@ -6987,43 +6999,42 @@ function RecordSurface({ detail }) {
       ref: rootRef,
       className: 'wf-rec-body',
       'data-wf-width': tier,
-      'data-wf-drawer': column ? 'column' : 'stack',
-      // M6 (frame 20, 1440 selected panel) — reconcile R7:171-173 with O-2.
-      // R7 asks for a 380px drawer at the wide tier; the old sheet track was
-      // 460px and the measured 1440 panel was 459 wide (x981..1440) with the
-      // canvas ending x980 — an 80px overrun of the named width that came out
-      // of the graph. 380 is now the wide track: the canvas takes the 80px
-      // back (720 -> 800 measured) and the panel is the width R7 names.
-      // Why the drawer stays a COLUMN and not R7's overlay: an overlay paints
-      // over graph pixels. Round 4 measured that (a 460px overlay hid the
-      // fan's six arms, their wires and the archive card at 1440), and
-      // GraphView packs its bands to the width it MEASURES on its own element
-      // — so an "inset" overlay would either cover cards or narrow the graph
-      // with no box to show for it. The column keeps every card, wire and
-      // receipt visible beside the panel (O-2's in-fold panel, R7's width and
-      // hairline), which is the one shape that hides nothing. Tier 900-1499
-      // only: xwide/xxwide keep their sheet tracks.
-      ...(column && tier === 'wide' ? { style: { gridTemplateColumns: 'minmax(0, 1fr) 380px' } } : {}),
+      'data-wf-drawer': overlay ? 'overlay' : column ? 'column' : 'stack',
+      // R7:171-173 at the wide tier — the 380px drawer OVERLAYS the canvas: it
+      // keeps a right track, the canvas spans BOTH tracks (its plate is full
+      // bleed, the panel paints over the plate's empty right band behind a
+      // hairline) and the canvas reserves that same 380, so the graph's
+      // measured plane is exactly the visible area. Reserve == track == 380:
+      // nothing the graph paints can sit under the panel. xwide/xxwide keep the
+      // sheet's three-region column and are untouched.
+      ...(overlay ? { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 380px', gap: 0, alignItems: 'start' } } : {}),
       children: [
         // r4:record: no in-record fleet rail. The host docks the fleet pane at
         // the window's left edge, so a second WorkflowsPane here painted the
         // same census twice side by side (item 2's 'two identical censuses');
         // the three regions at ≥1500 are host rail | graph | drawer.
-        jsxs('div', { className: 'wf-rec-canvas', children: [
+        jsxs('div', {
+          className: 'wf-rec-canvas',
+          ...(overlay ? { style: { gridColumn: '1 / -1', gridRow: '1', minWidth: 0, paddingRight: 380 } } : {}),
+          children: [
           // Below the wide tier there is no drawer column, so the panel rides
           // the canvas column — r4:record: ABOVE the graph, so a picked node's
           // facts land inside the fold instead of under the last band (O-2's
           // 'selected-node panel inside the fold' at every tier). Exactly one
           // panel and exactly one summary exist at every tier.
-          column ? null : jsx(Drawer, { detail: detail }),
+          drawerUp ? null : jsx(Drawer, { detail: detail }),
           canvas
         ] }, 'rec-canvas'),
         // At the three-region tier the right column is never empty: a selected
         // node reads its facts, and with nothing selected the run summary is
         // its content (item 7's accept: 'node facts or the run summary').
-        column ? jsxs('div', {
+        drawerUp ? jsxs('div', {
           className: 'wf-rec-drawer',
           role: 'complementary', 'aria-label': pickedNode ? 'Node detail' : 'Run summary',
+          // The wide-tier overlay box: same sticky/scroll law as the xwide
+          // column, plus the opaque plate and the ONE hairline R7 names —
+          // inline so the golden-pinned stylesheet bytes stay untouched.
+          ...(overlay ? { style: { gridColumn: '2', gridRow: '1', position: 'sticky', top: 0, alignSelf: 'start', minWidth: 0, maxHeight: 'calc(100vh - 96px)', overflowY: 'auto', boxSizing: 'border-box', background: 'var(--wf-canvas)', borderLeft: '1px solid var(--wf-rule)', zIndex: 4 } } : {}),
           children: [
             pickedNode ? jsx(Drawer, { detail: detail }) : jsx(RunSummary, { detail: detail, variant: 'drawer' }, 'drawer-summary')
           ] }, 'rec-drawer')
