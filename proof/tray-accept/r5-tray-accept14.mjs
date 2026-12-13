@@ -470,11 +470,11 @@ try {
     if (heldCount) parts.push(`${heldCount} held`)
     if (partialCount) parts.push(`${partialCount} partial`)
     const expectCap = [headTxt, ...parts].join(' · ')
-    const m = /^(\d+)(?: of (\d+))? runs? (?:need|needs) you/.exec(cap) || []
+    const capMatch = /^(\d+)(?: of (\d+))? runs? (?:need|needs) you/.exec(cap) || []
     const history = ext.rows.find(r => r.id === 'demo-steer')
     const active = ext.rows.find(r => r.id === 'demo-model')
     check(`caption truthful (${name})`,
-      cap === expectCap && Number(m[2] || m[1]) === total && Number(m[1]) === need,
+      cap === expectCap && Number(capMatch[2] || capMatch[1]) === total && Number(capMatch[1]) === need,
       { cap, expectCap, rows: total, heldCount, partialCount })
     check(`clean-finished history absent; running row stays Open (${name})`,
       !history && !!active && /Running/i.test(active.status?.text || '') && /^Open$/.test(active.open?.text || ''),
