@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
+import { FANOUT_LIVE_24 } from './fixtures/fanout-live-24.mjs'
 
 const testsDir = dirname(fileURLToPath(import.meta.url))
 const root = join(testsDir, '..')
@@ -17,6 +18,16 @@ const between = (text, start, end) => {
   assert.notEqual(a, -1, `missing evidence marker ${start}`)
   assert.notEqual(b, -1, `missing evidence marker ${end}`)
   return text.slice(a + start.length, b)
+}
+const fnSource = name => {
+  const start = plugin.indexOf(`function ${name}(`)
+  assert.notEqual(start, -1, `missing ${name}`)
+  let brace = plugin.indexOf('{', start), depth = 0, end = brace
+  for (; end < plugin.length; end++) {
+    if (plugin[end] === '{') depth++
+    else if (plugin[end] === '}' && --depth === 0) break
+  }
+  return plugin.slice(start, end + 1)
 }
 const parserSource = between(macEvidence, '===== parser =====\n', '===== parser tests =====\n')
 const expectedParserSha = '48cdf5a1083c0c6b9b2c815719942b6071c1e6291d697c55e2f2814e714aa9da'
@@ -104,7 +115,7 @@ try {
   assert.notEqual(fanSummaryStart, -1)
   const fanSummarySource = plugin.slice(fanSummaryStart, plugin.indexOf('\n', fanSummaryStart))
   const fanSummary = new Function(`${fanSummarySource}; return fanSummary`)()
-  assert.equal(fanSummary(fanCounts(rows)), '3/5 ended nodes ·1 skipped ·1>, 1 failed')
+  assert.equal(fanSummary(fanCounts(rows)), '3/5 ended nodes · 1 skipped · 1 running · 1 failed')
 
   // RC ch4: FanStrip grew the fanout-aggregate label and the threshold ladder
   // row — the harness supplies the REAL fanThreshold model (implicit-majority
@@ -117,6 +128,11 @@ try {
     else if (plugin[tend] === '}' && --tdepth === 0) break
   }
   const fanThreshold = new Function('fanCounts', `${plugin.slice(ftStart + 'export '.length, tend + 1)}\nreturn fanThreshold`)(fanCounts)
+  const fanCardCountsStart = plugin.indexOf('const fanCardCounts =')
+  assert.notEqual(fanCardCountsStart, -1)
+  const fanCardCountsSource = plugin.slice(fanCardCountsStart, plugin.indexOf('\n\n', fanCardCountsStart))
+  const fanCardCounts = new Function(`${fanCardCountsSource}; return fanCardCounts`)()
+  const fanItems = new Function(`${fnSource('itemLabel')}\n${fnSource('renderGoal')}\n${fnSource('fanItems')}; return fanItems`)()
   const Fragment = Symbol('Fragment')
 
   const fnStart = plugin.indexOf('function FanStrip(')
@@ -132,7 +148,8 @@ try {
   const box = (className, ...children) => jsx('div', { className, children: children.length === 1 ? children[0] : children })
   const label = text => jsx('label', { children: text })
   const ItemChips = Symbol('ItemChips')
-  const FanStrip = new Function('jsxs', 'jsx', 'box', 'label', 'fanCounts', 'fanSummary', 'fanThreshold', 'Fragment', 'ItemChips', `${fanStripSource}; return FanStrip`)(jsxs, jsx, box, label, fanCounts, fanSummary, fanThreshold, Fragment, ItemChips)
+  const FanGrid = Symbol('FanGrid')
+  const FanStrip = new Function('jsxs', 'jsx', 'box', 'label', 'fanCounts', 'fanSummary', 'fanThreshold', 'fanCardCounts', 'Fragment', 'ItemChips', 'FanGrid', `${fanStripSource}; return FanStrip`)(jsxs, jsx, box, label, fanCounts, fanSummary, fanThreshold, fanCardCounts, Fragment, ItemChips, FanGrid)
   const tree = FanStrip({ runId: 'wf-123', def: { id: 'f' }, rows, picked: null })
   const collectText = (value, out = []) => {
     if (typeof value === 'string') out.push(value)
@@ -140,7 +157,7 @@ try {
     else if (value && typeof value === 'object') collectText(value.props?.children, out)
     return out
   }
-  assert.ok(collectText(tree).some(text => text === '3/5 ended nodes ·1 skipped ·1>, 1 failed'), collectText(tree).join(' | '))
+  assert.ok(collectText(tree).some(text => text === '3/5 ended nodes · 1 skipped · 1 running · 1 failed'), collectText(tree).join(' | '))
   // RC ch4 (MF1 fix): the fraction is labelled with its scope, never bare.
   assert.ok(collectText(tree).includes('fanout aggregate'), 'FanStrip labels the aggregate as the fanout aggregate')
   // Threshold ladder: 1 result of 5 vs implicit-majority threshold 3 — NOT yet
@@ -148,13 +165,53 @@ try {
   assert.ok(collectText(tree).includes('1/5 results'), collectText(tree).join(' | '))
   assert.ok(!collectText(tree).includes('Enough results to continue'), 'below threshold: no acknowledgement copy')
 
+  // RC11 frame 10: feed the minimal 24-arm UI fixture through the expanded
+  // caller and assert its separate per-arm status-mix strip.
+  const live = FANOUT_LIVE_24
+  const fanDef = live.graph.nodes.find(n => n.id === 'fan')
+  const liveRows = fanItems(fanDef, live.nodes.fan, live.events)
+  const expectedMix = [...Array(10).fill('done'), 'failed', 'failed', ...Array(6).fill('running'),
+    'cancelled', ...Array(5).fill('pending')]
+  assert.deepEqual(liveRows.map(r => r.status), expectedMix, 'synthetic fixture status mix is preserved')
+  const liveCounts = fanCounts(liveRows)
+  assert.deepEqual(liveCounts, { total: 24, done: 10, failed: 2, running: 6, skipped: 0,
+    stopped: 0, pending: 5, terminal: 13, cancelled: 1 })
+  const wideTree = FanStrip({ runId: live.id, def: fanDef, rows: liveRows, picked: null })
+  const wideText = collectText(wideTree)
+  const elements = []
+  const visit = value => {
+    if (Array.isArray(value)) return value.forEach(visit)
+    if (!value || typeof value !== 'object') return
+    elements.push(value)
+    visit(value.props?.children)
+  }
+  visit(wideTree)
+  const mix = elements.find(node => node.props?.className === 'wf-fan-status-mix')
+  assert.ok(mix, 'wide expanded fan renders a separate status-mix strip')
+  assert.equal(mix.props.role, 'group')
+  assert.equal(mix.props['aria-label'], 'Item status mix: 10 done · 2 failed · 6 running · 1 cancelled · 5 pending')
+  const statusBar = elements.find(node => node.props?.className === 'wf-fan-bar')
+  assert.ok(statusBar, 'status-mix strip has its segmented bar')
+  assert.equal(statusBar.props.children.length, 24, '24 arms remain 24 visible segments')
+  assert.deepEqual(statusBar.props.children.map(segment => segment.props['data-fan-st']), expectedMix)
+  assert.ok(wideText.includes('10 done · 2 failed · 6 running · 1 cancelled · 5 pending'), 'status counts are visible')
+  assert.ok(wideText.includes('13/24 ended nodes · 1 cancelled · 6 running · 2 failed'), 'terminal census remains distinct')
+  assert.ok(wideText.includes('10/24 results'), 'successful results remain distinct from terminal count')
+
+  // RC11 O-3: ItemChips renders the arm's model word through two module helpers.
+  const sliceFn = name => {
+    const at = plugin.indexOf(`function ${name}(`)
+    let j = plugin.indexOf(') {', at) + 2, d = 0
+    for (; j < plugin.length; j++) { if (plugin[j] === '{') d++; else if (plugin[j] === '}' && --d === 0) break }
+    return plugin.slice(at, j + 1)
+  }
   const itemStart = plugin.indexOf('function ItemChips(')
   let ibrace = plugin.indexOf(') {', itemStart) + 2, idepth = 0, iend = ibrace
   for (; iend < plugin.length; iend++) {
     if (plugin[iend] === '{') idepth++
     else if (plugin[iend] === '}' && --idepth === 0) break
   }
-  const ItemChipsFn = new Function('jsxs', 'jsx', '$fanItem', 'Dot', 'EDGE_TONE', 'idleTone', 'idleS', 'kfmt', `${plugin.slice(itemStart, iend + 1)}; return ItemChips`)(
+  const ItemChipsFn = new Function('jsxs', 'jsx', '$fanItem', 'Dot', 'EDGE_TONE', 'idleTone', 'idleS', 'kfmt', `${sliceFn('modelOf')}\n${sliceFn('modelChip')}\n${plugin.slice(itemStart, iend + 1)}; return ItemChips`)(
     jsxs, jsx, { set() {} }, Symbol('Dot'), { done: 'done', failed: 'failed', running: 'running', skipped: 'skipped', pending: 'pending' }, () => '', () => null, String
   )
   const skippedChip = ItemChipsFn({ runId: 'wf-123', nodeId: 'f', rows: [{ index: 2, status: 'skipped', label: 'pruned' }], picked: null, size: 'sm' }).props.children[0]
@@ -162,7 +219,9 @@ try {
   assert.equal(skippedChip.props.style.textDecoration, 'line-through')
 
   const timelineStart = plugin.indexOf('const timelineTone =')
-  const timelineEnd = plugin.indexOf('\n\n// Tier name', timelineStart)
+  // RC11 O-3: the deleted modelTag's comment was the old end marker; the
+  // model projection's doc block that replaced it is the new one.
+  const timelineEnd = plugin.indexOf('\n\n/** RC11 O-3', timelineStart)
   // #48: timelineTone reads the ONE tone table; derive NODE_TONE from the
   // same stub palette (same shim pattern as test_canvas_wrap).
   const timelineTone = new Function('EDGE_TONE', 'NODE_TONE', `${plugin.slice(timelineStart, timelineEnd)}; return timelineTone`)(

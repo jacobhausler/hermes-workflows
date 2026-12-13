@@ -241,6 +241,51 @@ def _recorded_notice_count(run):
         return None
 
 
+def _live_execution_summary(r, st, common):
+    """One list-row execution identity, only when the live run names one agent.
+
+    Fleet summaries are aggregates by default. A single active non-fan agent
+    is the sole case where the row itself identifies one execution; read only
+    that attempt's skey range and reuse O-3's attempt-bound route projection.
+    Ambiguous runs, fan parents and unknown routes stay absent.
+    """
+    if st.get("status") != "running" or st.get("runner_live") is not True:
+        return None
+    definitions = {
+        n["id"]: n for n in (st.get("graph") or {}).get("nodes", [])
+        if isinstance(n, dict) and isinstance(n.get("id"), str)
+    }
+    active = []
+    for nid, node in (st.get("nodes") or {}).items():
+        for spawn in node.get("active_spawns") or ():
+            active.append((nid, node, spawn))
+    if len(active) != 1:
+        return None
+    nid, node, spawn = active[0]
+    definition = definitions.get(nid)
+    if (not isinstance(definition, dict)
+            or definition.get("type", node.get("type")) != "agent"
+            or definition.get("fanout")
+            or node.get("status") != "running"):
+        return None
+
+    route = {}
+    skey = spawn.get("skey") if isinstance(spawn, dict) else None
+    if isinstance(skey, str) and skey:
+        home = common.node_child_home(r, nid)
+        cm = common.child_metrics(st.get("run_id"), home=home, skey=skey.split("#a", 1)[0])
+        route = common.attempt_route(cm, [spawn])
+
+    execution = {"node_id": nid, "type": "agent", "metrics": route}
+    for key in ("model", "tier", "provider"):
+        value = definition.get(key)
+        if isinstance(value, str) and value.strip() and value.strip().lower() != "unknown":
+            execution[key] = value.strip()
+    if not route and not (execution.get("model") or execution.get("tier")):
+        return None
+    return execution
+
+
 def _view(r, full=False, lock_state=None):
     common = _workflow_common()
     # bd_2026-11-25-cj2: ONE fingerprint-memo pair for the whole response —
@@ -260,6 +305,13 @@ def _view(r, full=False, lock_state=None):
             "started": st.get("started"), "owner": st.get("owner"),
             "nodes_done": st["done"], "nodes_skipped": st["skipped"], "nodes_total": st["total"],
             "updated": (r / "events.jsonl").stat().st_mtime if (r / "events.jsonl").exists() else 0}
+    # Every held row and full detail view needs the same graph identity to scope
+    # transient gate receipts. Use wfcommon's CAS token, not a guessed version;
+    # ordinary non-held census rows avoid the extra graph/ledger read.
+    if full or st["held_gate"]:
+        graph_revision = common.graph_revision(r)
+        if graph_revision is not None:
+            view["graph_revision"] = graph_revision
     # l8i (instance-label-first law): the display-title resolver rides every
     # row — lane_key + description when the read model carries them (the door
     # stamps lane_key at launch; description rides the graph root). Honest
@@ -292,6 +344,10 @@ def _view(r, full=False, lock_state=None):
         view["held_gate"] = st["held_gate"]
     if st.get("runner_exit"):
         view["runner_exit"] = st["runner_exit"]  # shared read model (wfcommon.run_state)
+    if not full:
+        execution = _live_execution_summary(r, st, common)
+        if execution:
+            view["execution"] = execution
     if full:
         # est-la8m: fold each node's children through its OWN child-DB home
         # (wfcommon.run_child_metrics, the fb-904f seam the door uses) — a bare
@@ -358,6 +414,11 @@ def _view(r, full=False, lock_state=None):
         # rewrites them.
         events = _events(r)
         nodes = {}
+        # RC11 CG-10: the steer receipts of every node in this response ride
+        # ONE bounded events.jsonl read (wfcommon.steer_receipt_index), never
+        # one per node. Fan-out items stay counts-only (the log names the
+        # parent, never the item), so the item join below takes no index.
+        steer_receipts = common.steer_receipt_index(r, st["nodes"])
         # Read at most eight exact bindings per detail response; never in the
         # fleet census. Reuse results for the same run/session, not across views.
         thinking_cache = {}
@@ -385,16 +446,23 @@ def _view(r, full=False, lock_state=None):
             except (OSError, RuntimeError, ValueError):
                 return
 
+        route_sources = {"served_model", "served_billing_provider", "served_title"}
         for nid, v in st["nodes"].items():
             nodes[nid] = dict(v)
+            irec = {}
+            definition = byid_pub.get(nid, {})
+            fan = bool(definition.get("fanout"))
+            agent = definition.get("type", v.get("type")) == "agent"
             # O2: ONE node truth — every node WITH a record gets the closed fact set
             # verbatim (was: done|failed only, which dropped `partial` output even
             # though the read model treats partial as output, wfcommon.run_state).
             facts = common.node_facts(r, nid, graph=st["graph"], byid=byid_pub,
-                                      fp_memo=fp_memo, legacy_memo=legacy_memo)
+                                      fp_memo=fp_memo, legacy_memo=legacy_memo,
+                                      steer_receipts=steer_receipts)
             if facts is not None:
                 facts = {k: x for k, x in facts.items() if k != "status"}
-                nodes[nid].update(facts)
+                nodes[nid].update({k: x for k, x in facts.items() if k not in route_sources})
+            if facts is not None or fan:
                 # 2.0 (bd_2026-11-13-jtf): a fan-out node's per-ITEM records
                 # (nodes/<nid>.<index>.json, the runner's own committed child
                 # files) ride the SAME closed fact set, keyed by index — the
@@ -407,13 +475,17 @@ def _view(r, full=False, lock_state=None):
                         stem = p.name[:-5]
                         idx = stem[len(nid) + 1:] if stem.startswith(nid + ".") else ""
                         if idx.isdecimal():
-                            ifr = common.node_facts(r, nid, index=int(idx))
+                            ifr = common.node_facts(r, nid, index=int(idx), graph=st["graph"],
+                                                    byid=byid_pub, fp_memo=fp_memo, legacy_memo=legacy_memo)
                             if isinstance(ifr, dict):
                                 irec[int(idx)] = ifr
                 except OSError:
                     pass
                 if irec:
-                    nodes[nid]["item_records"] = irec
+                    nodes[nid]["item_records"] = {
+                        i: {k: x for k, x in row.items() if k not in route_sources}
+                        for i, row in irec.items()
+                    }
             # metrics: node-level = the node's own child, or the fold of its items' children.
 
             # metrics: node-level = the fold of its prefix-attributed child
@@ -424,6 +496,9 @@ def _view(r, full=False, lock_state=None):
             active = v.get("active_spawns", [])
             grp = common.node_metrics_group(cm, st["run_id"], nid, active)
             prefixes, mine = grp["prefixes"], grp["mine"]
+            route = common.attempt_route(
+                mine, active, dict(facts or {}, status=v.get("status"))) if agent and not fan else {}
+            items = {}
             if mine or active:
                 groups = {}
                 def item_index(key):
@@ -439,13 +514,16 @@ def _view(r, full=False, lock_state=None):
                 nodes[nid]["metrics"] = grp["folded"] or {}
                 nodes[nid]["metrics"].update(grp["heartbeat"])
                 nodes[nid]["metrics"]["scope"] = "cumulative"
-                items = {}
+                # Item routes use only their own session rows and records.
                 for i, ms in groups.items():
                     if i is not None:
                         items[i] = common.fold_child_metrics(ms.values()) or {}
-                        items[i].update(common.current_attempt(ms, [s for s in active
+                        _spawns_i = [s for s in active
                             if s["skey"].split("#a", 1)[0].startswith(
-                                tuple(f"{p}{i}:" for p in prefixes))]))
+                                tuple(f"{p}{i}:" for p in prefixes))]
+                        items[i].update(common.current_attempt(ms, _spawns_i))
+                        if agent and fan:
+                            items[i].update(common.attempt_route(ms, _spawns_i, irec.get(i)))
                 if items:
                     common.resolve_item_chat(
                         r, nid, facts.get("output") if isinstance(facts, dict) else None,
@@ -454,9 +532,17 @@ def _view(r, full=False, lock_state=None):
                 if items:
                     for i, metric in items.items():
                         apply_thinking(nid, i, metric)
-                    nodes[nid]["item_metrics"] = items
-                elif not byid_pub.get(nid, {}).get("fanout"):
+                elif not fan:
                     apply_thinking(nid, None, nodes[nid]["metrics"])
+            if route:
+                nodes[nid].setdefault("metrics", {}).update(route)
+            if agent and fan:
+                for i in irec.keys() - items.keys():
+                    item_route = common.attempt_route({}, [], irec[i])
+                    if item_route:
+                        items[i] = item_route
+            if items:
+                nodes[nid]["item_metrics"] = items
         active = [s for v in st["nodes"].values() for s in v.get("active_spawns", [])]
         # #114: every level (node line, fanout item, rollup) folds through
         # wfcommon.fold_child_metrics — the ONE numeric/unknown policy; no

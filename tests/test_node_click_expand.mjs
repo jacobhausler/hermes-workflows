@@ -47,27 +47,40 @@ const walk = node => Array.isArray(node) ? node.flatMap(walk)
 // Local strict atom: records every set; there is NO get (real-SDK shape).
 const sets = []
 const $selNode = { set: v => sets.push(v) }
+// Frame 20: the answer-door request atom — records what the fallback CTA hands
+// the door (run id + the gate's frozen projection).
+const asks = []
+const $askGate = { set: v => asks.push(v) }
 
 const fanItemsFn = new Function(`${grab('fanItems')}\n${grab('itemLabel')}\n${grab('renderGoal')}\n${constGrab('fanCounts')}; return { fanItems, fanCounts }`)()
 const realFanSummary = new Function(`${constGrab('fanCounts')}\n${constGrab('fanSummary')}; return fanSummary`)()
-const realModelTag = new Function(`${constGrab('modelTag')}; return modelTag`)()
+// RC11 round 3 (RC-16 item 5): the collapsed fan card reads its counts as a
+// SENTENCE, and the vitals line appears only on recorded activity — two new
+// module-level deps the fixed injection list has to carry.
+const realFanCardCounts = new Function(`${constGrab('fanCardCounts')}; return fanCardCounts`)()
+const realHasRecordedActivity = new Function(`${constGrab('hasRecordedActivity')}; return hasRecordedActivity`)()
 
 // Instantiate the real NodeCard with the real helpers.
 const { NodeCard: RealNodeCard } = new Function(
   'jsx', 'jsxs', 'box', 'cn', 'Dot', 'Codicon', 'Vitals', 'GateActions', 'useTick',
-  'fanItems', 'fanCounts', 'fanSummary', 'modelTag', 'statusLabel', 'fmtDur',
-  '$selNode', 'CARD_W', 'NODE_TONE', 'cardMotion', 'activityOf', 'HELD_GLYPH',
+  'fanItems', 'fanCounts', 'fanSummary', 'statusLabel', 'fmtDur',
+  '$selNode', '$askGate', 'CARD_W', 'NODE_TONE', 'cardMotion', 'activityOf', 'HELD_GLYPH',
+  'fanCardCounts', 'hasRecordedActivity',
   // 2.1 (D10/D12): the card's admitted-motion + activity deps ride as inert
   // stubs; the selection/keyboard laws below are untouched.
-  `${grab('NodeCard')}\nreturn { NodeCard }`
+  // Frame 20: `$askGate` is the answer-door request the fallback CTA writes
+  // (the record root mounts the door on it) — a real atom stub, so the payload
+  // the click produces is observable.
+  `${grab('modelOf')}\n${grab('modelChip')}\n${grab('NodeCard')}\nreturn { NodeCard }`
 )(jsx, jsxs, box, (...a) => a.filter(Boolean).join(' '), 'Dot', 'Codicon', 'Vitals', 'GateActions', () => {},
-   fanItemsFn.fanItems, fanItemsFn.fanCounts, realFanSummary, realModelTag, s => s || 'unknown',
-   ms => (ms ? `${Math.round(ms / 1000)}s` : ''), $selNode, 168,
+   fanItemsFn.fanItems, fanItemsFn.fanCounts, realFanSummary, s => s || 'unknown',
+   ms => (ms ? `${Math.round(ms / 1000)}s` : ''), $selNode, $askGate, 168,
    Object.fromEntries(['pending', 'running', 'held', 'done', 'failed', 'stopped', 'skipped'].map(s =>
      [s, { color: s, borderColor: s, shadow: s === 'running' ? 'glow' : null, shadowHover: null,
            calm: s === 'done' || s === 'failed' || s === 'stopped',
            ui: 'muted' }])),
-   () => ({ cls: '', delay: undefined }), m => ({ idle: null, ts: undefined, m }), '◇')
+   () => ({ cls: '', delay: undefined }), m => ({ idle: null, ts: undefined, m }), '◇',
+   realFanCardCounts, realHasRecordedActivity)
 
 const def = { id: 'plain', after: [] }
 const headButton = props => {
@@ -98,4 +111,115 @@ headButton({ runId: 'r', def: fanDef, st: { status: 'done', output: null }, gate
 assert.deepEqual(sets, [{ runId: 'r', nodeId: 'fan' }],
   `fan card body click selects too, got ${JSON.stringify(sets)}`)
 
-console.log('ALL PASS: non-stack node click opens the panel (no atom .get, toggle from prop)')
+// -- 3. the 96px enclosure holds for EVERY card, the held merge included ------
+// H2: a content-bearing gate used to escape the ceiling (`maxHeight: 'none'`)
+// and painted its question and stacked option column through later graph rows —
+// measured 298x167 at the 2560 sparse canvas. The bound IS the enclosure: no
+// card is taller than 96px, the gate's question rides line 2 with the full
+// string in `title=`, options that hold ONE 44px row answer in place, and
+// options that cannot route to the drawer through a visible, keyboard-reachable
+// control. Nothing is hidden behind an overflow clip.
+const QUESTION = 'Review the changed frame-11 tune after its prior attempt.'
+const sizingBase = { runId: 'demo-steer', selected: false, owner: {}, events: [], st: { status: 'done' }, gate: null }
+const answeredGate = RealNodeCard({ ...sizingBase,
+  def: { id: 'review', type: 'gate', question: QUESTION },
+  answered: { answer: 'go' }
+})
+assert.equal(answeredGate.props.style.maxHeight, 96, 'an answered gate stays inside the 96px enclosure')
+assert.equal(answeredGate.props.children[0].props.style.padding, '4px 18px 2px', 'gate cards use the compact vertical inset')
+const answeredCell = walk(answeredGate).find(n => n.type === 'GateActions')
+assert.ok(answeredCell && answeredCell.props.card === true,
+  'an answered gate renders the card-tier receipt row, never the stacked receipt')
+assert.equal(answeredCell.props.answered, answeredGate.props.children[1].props.answered,
+  'the receipt row receives the recorded answer (answer + recorded time live in one 44px row)')
+const heldGate = RealNodeCard({ ...sizingBase,
+  def: { id: 'review', type: 'gate', question: QUESTION },
+  st: { status: 'pending' }, gate: { id: 'review', question: QUESTION }, answered: null
+})
+assert.equal(heldGate.props.style.maxHeight, 96, 'a live held gate stays inside the 96px enclosure')
+assert.equal(heldGate.props.children[0].props.style.padding, '4px 18px 2px', 'held gate uses the compact vertical inset')
+// The question survives the bound: it is painted, in full, and carries the
+// same string in title= as the drawer renders.
+const qNode = walk(heldGate).find(n => n.props && n.props.children === QUESTION)
+assert.ok(qNode, 'the held gate still paints its question inside the bounded plate')
+assert.equal(qNode.props.title, QUESTION, 'the question keeps its full text in title=')
+// Options that cannot hold one row route to the ANSWER DOOR through a visible,
+// keyboard-reachable control — the same door the fleet row opens, carrying this
+// gate's frozen identity. Round 5 wired it to node SELECTION and the drawer
+// (NodePanel) behind it had no options at all: the frame-20 review reproduced a
+// pointer click that showed Log/Output/Prompt/Final and zero gate choices.
+const detailCtl = walk(heldGate).find(n => n.type === 'button' && n.props['data-gate-detail'])
+assert.ok(detailCtl, 'a hold with no one-row option set renders the Answer-in-detail control')
+assert.equal(detailCtl.props.children, 'Answer in detail ▸', 'the control is visible, not a glyph-only affordance')
+assert.ok(String(detailCtl.props['aria-label']).includes(QUESTION), 'the control names the question it routes to')
+sets.length = 0
+asks.length = 0
+detailCtl.props.onClick()
+assert.deepEqual(sets, [], 'the control no longer lands on node selection (the drawer had no options)')
+assert.equal(asks.length, 1, 'the control asks the record route for the answer door')
+assert.equal(asks[0].runId, 'demo-steer', 'the door request names the run the card belongs to')
+assert.equal(asks[0].gate.id, 'review', 'the door request carries the gate id')
+assert.equal(asks[0].gate.question, QUESTION, 'the door request carries the verbatim question')
+// Frame 20's real shape: demo-hold/sign declares three options and a context,
+// and the record's own gate record declares the requester. All of it rides the
+// request — nothing is re-derived at the door.
+const signGate = {
+  id: 'sign', question: 'Sign off the batch for release?',
+  options: ['approve', 'request-changes', 'defer'],
+  context: 'Round 11 reskin proof fleet. One click answers; the runner resumes on its own.',
+  requester: 'isolated review workflow'
+}
+const signCard = RealNodeCard({ ...sizingBase, runId: 'demo-hold',
+  def: { id: 'sign', type: 'gate', question: signGate.question, options: signGate.options, context: signGate.context },
+  st: { status: 'pending' }, gate: signGate, answered: null })
+const signCtl = walk(signCard).find(n => n.type === 'button' && n.props['data-gate-detail'])
+assert.ok(signCtl, 'the three-option sign hold renders the Answer-in-detail control')
+asks.length = 0
+signCtl.props.onClick()
+assert.deepEqual(asks, [{ runId: 'demo-hold', gate: signGate, revision: null }],
+  'the request preserves id, question, every option, the context and the declared requester verbatim')
+// est-iryzk: the request is fenced to the revision the card DREW the gate at, so
+// a later refresh cannot graft a new revision onto these bytes.
+const revCard = RealNodeCard({ ...sizingBase, runId: 'demo-hold', revision: '1:c5c544f7e25daa2a',
+  def: { id: 'sign', type: 'gate', question: signGate.question, options: signGate.options, context: signGate.context },
+  st: { status: 'pending' }, gate: signGate, answered: null })
+asks.length = 0
+walk(revCard).find(n => n.type === 'button' && n.props['data-gate-detail']).props.onClick()
+assert.equal(asks[0].revision, '1:c5c544f7e25daa2a',
+  'the door request carries the graph revision the card drew, not the latest read')
+// A two-option hold answers in place: one 44px row through the card tier.
+const rowGate = RealNodeCard({ ...sizingBase,
+  def: { id: 'merge', type: 'gate', question: 'Merge the sweep after review?', options: ['approve', 'hold'] },
+  st: { status: 'pending' },
+  gate: { id: 'merge', question: 'Merge the sweep after review?', options: ['approve', 'hold'] }, answered: null
+})
+assert.equal(rowGate.props.style.maxHeight, 96, 'the two-option hold also stays inside the enclosure')
+const rowCell = walk(rowGate).find(n => n.type === 'GateActions')
+assert.ok(rowCell && rowCell.props.card === true, 'a one-row option set answers in place (card tier)')
+// A fourth option is a drawer job, not a taller plate.
+const fourGate = RealNodeCard({ ...sizingBase,
+  def: { id: 'gate4', type: 'gate', question: 'Ship it?', options: ['a', 'b', 'c', 'd'] },
+  st: { status: 'pending' }, gate: { id: 'gate4', question: 'Ship it?', options: ['a', 'b', 'c', 'd'] }, answered: null
+})
+assert.equal(fourGate.props.style.maxHeight, 96, 'a four-option hold is still bounded')
+assert.ok(!walk(fourGate).some(n => n.type === 'GateActions'), 'four options never stack inside the plate')
+assert.ok(walk(fourGate).some(n => n.type === 'button' && n.props['data-gate-detail']),
+  'four options route to the answer door through the visible control')
+// Three long labels do not fit one 44px row either: the row is a fit decision,
+// not a cap on how many options a gate may declare.
+const wideGate = RealNodeCard({ ...sizingBase,
+  def: { id: 'gate3', type: 'gate', question: 'Ship it?', options: ['approve', 'request-changes', 'defer'] },
+  st: { status: 'pending' },
+  gate: { id: 'gate3', question: 'Ship it?', options: ['approve', 'request-changes', 'defer'] }, answered: null
+})
+assert.equal(wideGate.props.style.maxHeight, 96, 'a three-long-label hold is still bounded')
+assert.ok(!walk(wideGate).some(n => n.type === 'GateActions'), 'long labels never overflow the one-row answer tier')
+assert.ok(walk(wideGate).some(n => n.type === 'button' && n.props['data-gate-detail']),
+  'long labels route to the answer door through the visible control')
+const ordinaryCard = RealNodeCard({ ...sizingBase, def: { id: 'worker', type: 'agent' }, answered: null })
+assert.equal(ordinaryCard.props.style.maxHeight, 96, 'ordinary cards keep the 96px ceiling')
+assert.equal(ordinaryCard.props.children[0].props.style.padding, '14px 18px', 'ordinary card keeps its registered inset')
+const quietGate = RealNodeCard({ ...sizingBase, def: { id: 'gate', type: 'gate' }, answered: null })
+assert.equal(quietGate.props.style.maxHeight, 96, 'a gate without question/receipt content keeps the ceiling')
+
+console.log('ALL PASS: non-stack node click opens the panel; the 96px enclosure holds for every card including the held merge, and a non-fitting hold routes to the answer door with its gate identity intact')

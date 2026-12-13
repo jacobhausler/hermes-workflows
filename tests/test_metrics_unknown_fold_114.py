@@ -97,8 +97,13 @@ class MetricsUnknownFold114(unittest.TestCase):
             # graph to the seam — the forged read accepts (and ignores) it.
             run_child_metrics=lambda r, graph=None, **_: dict(cm),
             current_attempt=WFC.current_attempt,        # the REAL heartbeat fn
+            attempt_route=WFC.attempt_route,            # RC11 O-3: the REAL route projection
             skey_node_prefixes=WFC.skey_node_prefixes,  # the REAL shared prefix reader
             tail_events=WFC.tail_events,                  # x222: the ONE tail reader (forge the real fn)
+            # RC11 CG-10: the ONE steer-receipt read _view hands the facts
+            # join (forge the real fn; the forged facts read ignores it).
+            steer_receipt_index=WFC.steer_receipt_index,
+            graph_revision=WFC.graph_revision,
             # w2N-08 (d5a4f71): _view stamps the row's 'terminal' through the
             # ONE shared verdict — the stub rides the REAL predicate, never a
             # re-declared word set (dashboard/plugin_api.py:124).

@@ -15,7 +15,7 @@
 //   - failed-answer control: an {ok:false} door answer through the REAL api()
 //     rejects (onSuccess never sees it); onError toasts once as error, the
 //     inline row names the refusal, and the options stay retryable.
-//   - exact-toast control: byte-exact `◇ Answer saved · <answer> · <requester>
+//   - exact-toast control: byte-exact `◇ Answer saved · <answer> · requester <requester>
 //     · <run> / <gate> · <at>` (honestly omitting an absent time) whose
 //     action re-selects the SAME run and the EXACT gate and routes.
 //   - invalidate-before-read order, pending duplicate prevention, no-options
@@ -191,16 +191,18 @@ export const Fragment = 'Fragment'
     return out
   }
   const GATE = { id: 'review', question: 'Save this review decision?',
-    options: ['Approve review', 'Keep for revision'], context: 'Isolated review workflow' }
+    options: ['Approve review', 'Keep for revision'], requester: '@atlas', context: 'Isolated review workflow' }
   const OWNER = { session_id: 'owner-sess' }
   const AT = '2026-11-26T00:00:00+00:00'
+  const HUMAN_AT = new Date(AT).toLocaleString(undefined,
+    { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
   // -- 1. held surface: question verbatim, requester declared, options enabled --
   {
     const t = render({ runId: 'R1', gate: GATE, owner: OWNER, events: [] })
     const text = textOf(t)
     assert.ok(text.includes('Save this review decision?'), '(requester) question renders verbatim')
-    assert.ok(text.includes('requester: Isolated review workflow'),
+    assert.ok(text.includes('requester: @atlas'),
       '(requester) the declared requester is named — identity, never the viewer')
     const opts = buttons(t).filter(b => b.children === 'Approve review' || b.children === 'Keep for revision')
     assert.ok(opts.length === 2 && opts.every(b => b.disabled === false), '(held) every option is offered')
@@ -236,9 +238,12 @@ export const Fragment = 'Fragment'
       '(invalidate-before-read) the census is invalidated before the receipt toast, hence before any re-read')
     const ok_notifs = globalThis.__notifs.filter(n => n.kind === 'success')
     assert.equal(ok_notifs.length, 1, '(exact-toast) exactly one success toast fires')
+    // r4:gate (REVISIONS item 11): the door-stamped time renders in HUMAN
+    // terms; the raw ISO stamp never reaches the rendered message.
     assert.equal(ok_notifs[0].message,
-      `◇ Answer saved · Approve review · Isolated review workflow · R1 / review · ${AT}`,
+      `◇ Answer saved · Approve review · requester @atlas · R1 / review · ${HUMAN_AT}`,
       '(exact-toast) the toast IS the receipt: answer, requester, run / gate, door-stamped time')
+    assert.doesNotMatch(ok_notifs[0].message, /\d{4}-\d{2}-\d{2}T/, '(exact-toast) no raw ISO stamp (item 11)')
     assert.equal(ok_notifs[0].action.label, 'View exact gate', '(exact-toast) the action is the exact-gate jump')
     $selRun.set('OTHER'); $selNode.set(null)
     ok_notifs[0].action.onClick()
@@ -250,7 +255,8 @@ export const Fragment = 'Fragment'
     assert.deepEqual(post, ['/runs/R1/gate', 'POST', { gate_id: 'review', answer: 'Approve review' }],
       '(one-door) the surface POSTs the ONE door with the exact answer')
     const t = render({ runId: 'R1', gate: GATE, owner: OWNER, events: [] })
-    assert.ok(textOf(t).includes(`Answered · ${AT}`), '(exact-toast) the receipt shows the door-stamped time')
+    assert.ok(textOf(t).includes(`Answered · ${HUMAN_AT}`), '(exact-toast) the receipt shows the door-stamped time')
+    assert.doesNotMatch(textOf(t), /\d{4}-\d{2}-\d{2}T/, '(exact-toast) the receipt renders no raw ISO stamp')
   }
 
   // -- 5. failed-answer control: ok:false through the REAL api() is an ERROR ----
@@ -301,10 +307,25 @@ export const Fragment = 'Fragment'
 
   // -- 8. requester purity + zero-execution ledger ------------------------------
   {
-    assert.equal(gateRequester({ context: '  Declared Lane  ' }, null), 'Declared Lane',
-      '(requester) a declared context trims and wins')
-    assert.equal(gateRequester({}, { session_id: 'cron_7' }), '@cron', '(requester) a cron owner labels honestly')
-    assert.equal(gateRequester({}, {}), '@unknown', '(requester) absence is unknown, never fabricated')
+    assert.equal(gateRequester({ requester: '  @atlas  ', context: 'Declared Lane' }), '@atlas',
+      '(requester) a declared actor trims and wins over context prose')
+    assert.equal(gateRequester({ context: 'Declared Lane' }), null,
+      '(requester) context is not an actor; absence stays absent')
+    assert.equal(gateRequester({}, { session_id: 'cron_7' }), null,
+      '(requester) owner/session identity is not substituted for an absent requester')
+    assert.equal(gateRequester({}), null, '(requester) absence is null, never fabricated')
+
+    remount()
+    globalThis.__notifs.length = 0
+    render({ runId: 'R2', gate: { id: 'review', options: ['Approve review'] },
+      owner: { session_id: 'cron_7' }, events: [] })
+    globalThis.__mut.onSuccess({ ok: true, at: AT }, 'Approve review')
+    const missingNotice = globalThis.__notifs.find(n => n.kind === 'success')
+    assert.equal(missingNotice.message,
+      `◇ Answer saved · Approve review · requester not recorded · R2 / review · ${HUMAN_AT}`,
+      '(requester) absent identity is explicit in the receipt toast')
+    assert.doesNotMatch(missingNotice.message, /cron_7/, '(requester) toast never substitutes the owner')
+
     const seen = globalThis.__calls.map(c => c[0])
     for (const banned of ['submit', 'insert', 'openSession']) {
       assert.equal(seen.filter(k => k === banned).length, 0,

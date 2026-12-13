@@ -3853,17 +3853,22 @@ def act_inbox(args):
             hwm = int(os.environ.get("HERMES_WF_STEER_HWM", "0"))
         except ValueError:
             hwm = 0
-        texts, n = _steer_lines(f, c, hwm)
+        texts, n, steer_line_ids = _steer_lines(f, c, hwm, with_ids=True)
         if n:  # #17: the pull is a fact — log it beside the cursor advance
             try:
                 # 1.1 (RATIFY F1): the runner bakes HERMES_WF_RUN_DIR (absolute); prefer it over
                 # deriving the run dir from the steer file path (same dir in every legacy spawn).
                 # #17: steer is only real if it lands in events.jsonl.
                 run_dir_env = os.environ.get("HERMES_WF_RUN_DIR", "")
+                fields = {"node": os.environ.get("HERMES_WF_STEER_NODE"),
+                          "spawn": os.environ.get("HERMES_WF_STEER_SPAWN"), "pulled": n}
+                if steer_line_ids is not None:
+                    fields["steer_line_ids"] = list(steer_line_ids)
+                graph_revision = os.environ.get("HERMES_WF_STEER_GRAPH_REVISION", "")
+                if re.fullmatch(r"[0-9]+:[0-9a-f]{16}", graph_revision):
+                    fields["graph_revision"] = graph_revision
                 _common.append_event(Path(run_dir_env) if run_dir_env else Path(f).parent.parent,
-                                     "steer.consumed",
-                                     node=os.environ.get("HERMES_WF_STEER_NODE"),
-                                     spawn=os.environ.get("HERMES_WF_STEER_SPAWN"), pulled=n)
+                                     "steer.consumed", **fields)
             except OSError:
                 pass
         return {"ok": True, "steering": texts, "pulled": n,
@@ -5673,17 +5678,7 @@ def act_wait(args):
 def _graph_revision(r):
     """The run's current graph revision "<seq>:<sha16>", or None when the run
     has no graph.json (unknown run / no graph to pin)."""
-    try:
-        data = (r / "graph.json").read_bytes()
-    except OSError:
-        return None
-    seq = 0
-    try:
-        with (r / "amends.jsonl").open("r", encoding="utf-8") as f:
-            seq = sum(1 for line in f if line.strip())
-    except OSError:
-        pass
-    return f"{seq}:{hashlib.sha256(data).hexdigest()[:16]}"
+    return _common.graph_revision(r)
 
 def _revision_cas(r, args):
     """Compare-and-set on the graph revision. Tokenless (key absent/None) =
@@ -6228,14 +6223,23 @@ def act_steer(args):
                 # amend refusal said it in prose only — ride the field too.
                 _stale["push_reason"] = pushed.get("reason")
             return _stale
+        _queued_revision = (_graph_revision(r)
+                            if args.get("graph_revision") is not None else None)
+        steer_line_id = uuid.uuid4().hex
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
-                                "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}) + "\n")
+                                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                "steer_line_id": steer_line_id}) + "\n")
     # #17: the door logs the queue; R5: when a push was TRIED and did not
     # deliver, the event says why (R4: a timed-out push may have landed on both
     # channels — the row says so; a repeated steer line is harmless, a lost one
     # is not).
-    _ev = {"node": node["id"], "chars": len(args.get("text", "") or "")}
+    _ev = {"node": node["id"], "chars": len(args.get("text", "") or ""),
+           "steer_line_id": steer_line_id}
+    if _queued_revision is not None:
+        # The CAS token was rechecked under the same lock as the inbox append:
+        # retain the exact graph head the queued event was accepted against.
+        _ev["graph_revision"] = _queued_revision
     if pushed is not None:
         _ev["push_reason"] = pushed.get("reason")
         if pushed.get("timed_out"):
@@ -6275,11 +6279,14 @@ def act_steer(args):
                     f"resumes — call wait to resume it")
     return {"ok": True, "delivery": delivery}
 
-def _steer_lines(path, cursor, hwm):
-    """Return (texts, n_pulled) for baked steering lines beyond this spawn's
-    cursor, capped at the spawn's HWM; advance the cursor file atomically.
-    Honesty law: a line counts as delivered ONLY after this function advances
-    the cursor — never claim applied without that evidence."""
+def _steer_lines(path, cursor, hwm, with_ids=False):
+    """Pull baked steering past the cursor, capped at the spawn HWM.
+
+    Advance the cursor atomically before reporting delivery. The legacy two-value
+    return is unchanged; `with_ids` adds bounded source IDs only when every
+    consumed row is uniquely identifiable. Missing or oversized provenance is
+    unknown, never inferred from bake order.
+    """
     try:
         seen = int(Path(cursor).read_text().strip() or "0")
     except (OSError, ValueError):
@@ -6287,7 +6294,7 @@ def _steer_lines(path, cursor, hwm):
     try:
         lines = [l for l in Path(path).read_text(encoding="utf-8").splitlines() if l.strip()]
     except OSError:
-        return [], 0
+        return ([], 0, None) if with_ids else ([], 0)
     recs = []
     for l in lines:
         try:
@@ -6297,13 +6304,20 @@ def _steer_lines(path, cursor, hwm):
         recs.append(r)
     todo = [r for r in recs[seen:] if int(r.get("i", -1)) < hwm]
     if not todo:
-        return [], 0
+        return ([], 0, None) if with_ids else ([], 0)
     out = [r.get("text", "") for r in todo]
+    source_ids = None
+    if len(todo) <= _common.STEER_RECEIPTS_MAX:
+        candidates = [r.get("steer_line_id") if isinstance(r, dict) else None for r in todo]
+        if (all(isinstance(value, str) and len(value) == 32
+                and all(c in "0123456789abcdef" for c in value) for value in candidates)
+                and len(set(candidates)) == len(candidates)):
+            source_ids = tuple(candidates)
     new_seen = seen + len(todo)
     tmp = Path(cursor + f".{os.getpid()}.tmp")
     tmp.write_text(str(new_seen), encoding="utf-8")
     os.replace(tmp, cursor)
-    return out, len(todo)
+    return (out, len(todo), source_ids) if with_ids else (out, len(todo))
 
 def _frozen_committed(r, old, new_nodes):
     """fb 034849a23af94418: ids whose committed bake an amend keeps verbatim — ONLY nodes

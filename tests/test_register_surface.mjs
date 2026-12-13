@@ -164,11 +164,13 @@ const sdkMod = A.stub
   sdkMod.host.state.focusedStoredSessionId.set('')
 }
 {
-  const i = src.indexOf('function WorkflowsPane()')
+  // r4:landing: the pane now takes a { landing } prop (the canvas container
+  // passes it), so the body starts at the first ') {' after the name.
+  const i = src.indexOf('function WorkflowsPane(')
   assert.ok(i >= 0, 'WorkflowsPane exists')
   // bd_2026-11-13-yjp grew the pane head (qc/retry/stale chip) — the window is
   // now measured to the function end (brace match), not a fixed 800 chars.
-  let depth = 0, end = src.indexOf('{', i + 'function WorkflowsPane()'.length)
+  let depth = 0, end = src.indexOf(') {', i) + 2
   for (; end < src.length; end++) {
     if (src[end] === '{') depth++
     else if (src[end] === '}' && --depth === 0) { end++; break }
@@ -254,7 +256,8 @@ function rectsFor(defs) {
   const svg1 = Edges({ nodes, rects: rectsFor(nodes), states, gate: null, admitted: new Set(['edge:a>b']) })
   const gb = svg1.props.children.filter(x => x && x.type === 'g').find(g => g.key === 'a->b')
   const pb = gb.props.children.filter(c => c && c.type === 'path')[0]
-  assert.equal(pb.props.className, 'wf-edge-flow', 'the admitted in-flight route marches via the registered class')
+  assert.equal(pb.props.className, 'wf-route-draw', 'the admitted route draws in once via the registered class (RC11 — the marching flow is dead)')
+  assert.equal(pb.props.pathLength, 1, 'the draw-in normalizes route length (one 360ms sweep)')
   for (const g of svg1.props.children.filter(x => x && x.type === 'g' && x.key !== 'a->b'))
     assert.equal(g.props.children.filter(c => c && c.type === 'path')[0].props.className, undefined, `${g.key}: only the admitted route animates`)
 }

@@ -12,6 +12,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { FANOUT_LIVE_24 } from './fixtures/fanout-live-24.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -160,6 +161,37 @@ const load = run => {
     c.every(r => r.metrics === null) && c[0].status === 'failed' && c[1].status === 'done',
     JSON.stringify(c.map(r => [r.status, r.metrics])))
 }
+// RC11 synthetic 24-arm read-model specimen: the sparse metrics map has
+// verified live rows for all six dispatched arms. Missing metrics still mean
+// pending; started events alone cannot promote a missing row. Finished raw
+// statuses and the engine's cancelled-shaped failure remain authoritative.
+{
+  const live = FANOUT_LIVE_24
+  const def = live.graph.nodes.find(n => n.id === 'fan')
+  const rows = fanItems(def, live.nodes.fan, live.events)
+  const expected = [...Array(10).fill('done'), 'failed', 'failed', ...Array(6).fill('running'),
+    'cancelled', ...Array(5).fill('pending')]
+  check('synthetic 24-arm specimen: verified sparse live metrics and explicit statuses survive',
+    rows.length === 24 && rows.map(r => r.status).join(',') === expected.join(','),
+    JSON.stringify(rows.map(r => r.status)))
+  const c = fanCounts(rows)
+  check('synthetic 24-arm specimen: exact success, terminal, cancelled and pending census',
+    c.total === 24 && c.done === 10 && c.failed === 2 && c.running === 6 &&
+      c.cancelled === 1 && c.pending === 5 && c.terminal === 13,
+    JSON.stringify(c))
+  const sparse = fanItems(def, { ...live.nodes.fan,
+    item_metrics: Object.fromEntries([12, 13, 14, 15, 16].map(index => [index, { live: 1 }]))
+  }, live.events)
+  const sparseCounts = fanCounts(sparse)
+  check('sparse verified metrics: a started arm missing its row stays pending',
+    live.events.some(e => e.event === 'item.started' && e.index === 17) && sparse[17].status === 'pending',
+    JSON.stringify({ started: live.events.some(e => e.event === 'item.started' && e.index === 17), status: sparse[17].status }))
+  check('sparse verified metrics: exact census does not infer liveness from starts',
+    sparseCounts.total === 24 && sparseCounts.done === 10 && sparseCounts.failed === 2 &&
+      sparseCounts.running === 5 && sparseCounts.cancelled === 1 && sparseCounts.pending === 6 &&
+      sparseCounts.terminal === 13,
+    JSON.stringify(sparseCounts))
+}
 // 9. RC ch4 (bd_2026-11-13-33h) MF1 synthetic regression — CLEARLY SYNTHETIC:
 //    parent done + raw child 'partial', no borrowed metrics. The frozen shelf
 //    fixture (research ui2/synthesis/fixtures-real/20261122-121032-wave6-council.json,
@@ -182,7 +214,7 @@ const load = run => {
   check('mf1: child metrics stay null while the parent has vitals', rows.every(r => r.metrics === null), JSON.stringify(rows.map(r => r.metrics)))
   const c = fanCounts(rows)
   check('mf1: partial is terminal in its OWN bucket', c.terminal === 2 && c.partial === 1 && c.done === 1 && c.failed === 0, JSON.stringify(c))
-  check('mf1: the ended census is 2/2 ended nodes with the partial spelled out', fanSummary(c) === '2/2 ended nodes ·1 partial', fanSummary(c))
+  check('mf1: the ended census is 2/2 ended nodes with the partial spelled out', fanSummary(c) === '2/2 ended nodes · 1 partial', fanSummary(c))
   const proj = fanProjection({ id: 'runMF', graph: { nodes: [def] }, nodes: { synthmf1: st } }, { synthmf1: rows })
   check('mf1 projection: child identity carries the RAW status', proj.states['synthmf1.1']?.status === 'partial', JSON.stringify(proj.states))
   check('mf1 projection: the parent keeps the aggregate, not the reverse', proj.states.synthmf1?.status === 'done' && proj.nodes.some(n => n.id === 'synthmf1'))
@@ -206,7 +238,7 @@ const load = run => {
   check('census: cancelled rides its own neutral bucket', c.cancelled === 1 && c.failed === 1, JSON.stringify(c))
   const summed = c.done + c.failed + (c.cancelled || 0) + c.skipped + c.stopped + (c.partial || 0) + c.running + c.pending
   check('census: every row lands in exactly one bucket; terminal is exact', summed === c.total && c.terminal === 4, JSON.stringify(c))
-  check('census: fanSummary is the exact census sentence', fanSummary(c) === '4/4 ended nodes ·1 cancelled ·1 partial, 1 failed', fanSummary(c))
+  check('census: fanSummary is the exact census sentence', fanSummary(c) === '4/4 ended nodes · 1 cancelled · 1 partial · 1 failed', fanSummary(c))
 }
 // 11. threshold ladder: 0/3 -> 2/3 -> ack (SAME fraction) -> 3/3, driven by
 //     two same-instant finishes then one late arrival. No fabricated 1/3 ever

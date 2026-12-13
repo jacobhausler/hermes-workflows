@@ -2465,9 +2465,13 @@ export const Fragment = 'Fragment'
     let el;
     try { el = mod.PolishStyles(); }
     catch (e) { die(EX.preflight, `staged plugin has no mountable PolishStyles: ${String(e && e.message || e).slice(0, 200)}`); }
-    const identity = { 'data-plugin': el?.props?.['data-plugin'], href: el?.props?.href };
+    // RC11 parity lap: the digest identity rides data-href — a style with a
+    // real href is a LINKED sheet whose children Chromium never parses (the
+    // poisoned-sheet root cause); the data-* attribute keeps identity without
+    // the link semantics.
+    const identity = { 'data-plugin': el?.props?.['data-plugin'], 'data-href': el?.props?.['data-href'] };
     if (el?.type !== 'style' || typeof identity['data-plugin'] !== 'string'
-        || !/^[\w-]+\.\d+\.css$/.test(String(identity.href))) {
+        || !/^[\w-]+\.\d+\.css$/.test(String(identity['data-href']))) {
       die(EX.preflight, `staged plugin does not emit a digest style identity, got ${JSON.stringify(identity)}`);
     }
     return identity;
@@ -2481,9 +2485,9 @@ export const Fragment = 'Fragment'
 // exact attribute equality — the digest value is interpolated as data, and a
 // stale hand-bumped or unrelated sheet can never satisfy it.
 export function recordStyleProbe(style) {
-  return `(() => { const p = ${JSON.stringify(style['data-plugin'])}; const h = ${JSON.stringify(style.href)};` +
+  return `(() => { const p = ${JSON.stringify(style['data-plugin'])}; const h = ${JSON.stringify(style['data-href'])};` +
     ` return !!Array.from(document.querySelectorAll('style')).find(s =>` +
-    ` s.getAttribute('data-plugin') === p && s.getAttribute('href') === h); })()`;
+    ` s.getAttribute('data-plugin') === p && s.getAttribute('data-href') === h); })()`;
 }
 
 // The FULL record-page proof as ONE expression, evaluated against ONE DOM
@@ -4424,7 +4428,7 @@ async function main() {
           if (!recordUp) await sleep(400);
         }
         if (!recordUp) die(EX.api, `the deepest counted row never opened the seeded record page — no DOM carried the hoisted style ${JSON.stringify(expectedStyle)} AND [data-graph-run="${seeded.ids[0]}"] (shot refused)`);
-        shots.push({ surface: 'pane_workflows', state: `record page for ${deepest} opened by runQuery(id): seeded id ${seeded.ids[0]} proven on the emitted sheet ${expectedStyle.href}`,
+        shots.push({ surface: 'pane_workflows', state: `record page for ${deepest} opened by runQuery(id): seeded id ${seeded.ids[0]} proven on the emitted sheet ${expectedStyle['data-href']}`,
                      ...(await shoot(cdp, A.outDir, '05-coverage-record-page.png')) });
 
         // 06 ERROR with cached data: KILL the fork — the fixture rows read

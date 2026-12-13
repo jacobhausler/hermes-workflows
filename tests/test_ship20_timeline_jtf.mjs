@@ -33,7 +33,7 @@ const walk = node => Array.isArray(node)
 
 const code = [
   constGrab('EDGE_TONE'), constGrab('NODE_TONE'), constGrab('timelineTone'),
-  grab('fmtDur'), grab('parseTime'), grab('Timeline')
+  grab('fmtDur'), grab('parseTime'), grab('formatTimelineOffset'), grab('Timeline')
 ].join('\n')
 
 function render(detail, sel = null) {
@@ -45,7 +45,7 @@ function render(detail, sel = null) {
     'useValue', 'useTick', 'cn', 'box', 'label', 'Vitals', 'jsx', 'jsxs',
     '$selNode', '$fanItem', '$fanExpanded', 'ItemChips', 'Fragment',
     'function box(c,...k){return k.length===1?jsx("div",{className:c,children:k[0]}):jsxs("div",{className:c,children:k})} ' +
-    'function label(s){return jsx("div",{children:s})} ' +
+    'const useState = v => [v, () => {}], useRef = () => ({}), useId = () => "test", useEffect = () => {}, TimelineAxis = () => null; ' +
     code + '; return Timeline'
   )(
     () => sel, () => {},
@@ -94,12 +94,18 @@ const frozen = JSON.stringify(spine)
   assert.equal(JSON.stringify(spine), frozen, 'the recorded event rows are byte-identical after render')
 }
 
-// ---- clocks are named apart: axis = event-spine run wall; rows = child wall --
+// ---- clocks are named apart: axis = event-spine run wall; rows name the
+// span THAT ROW recorded (item 16, 2026-12-11: the blanket child-wall tooltip
+// is gone — a refused row says node.failed, a held gate says gate wall) ------
 {
   const { tree } = render({ id: 'r1', status: 'held', held_gate: { id: 'g' }, events: spine.slice(0, 3), nodes: {} })
   const ts = titles(tree)
   assert.ok(ts.includes('run wall span (first → last event)'), 'axis total is the event-spine run wall, named so it cannot be the header clock')
-  assert.ok(ts.includes('child wall (node.started → node.finished)'), 'row durations are child walls, not the run clock')
+  assert.ok(ts.some(t => /^child wall \(node\.started → node\.failed · error_class=provider_400\) · \d\d:\d\d:\d\d → \d\d:\d\d:\d\d$/.test(t)),
+    'the refused row names its own close event and error_class — the blanket phrase would have called this a node.finished wall')
+  assert.ok(ts.some(t => t.startsWith('gate wall (gate.held → awaiting release)')),
+    'the held gate row names the gate span and its open end')
+  assert.ok(!ts.includes('child wall (node.started → node.finished)'), 'no blanket tooltip outlives the per-span truth')
 }
 
 console.log('ALL PASS: Timeline — recorded spine only, raw refusal/park, settled=recorded release, clocks named apart, selection exact')

@@ -13392,7 +13392,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # lines at spawn so the LIVE child can pull them via the inbox tool; the HWM
     # fixes what this spawn could possibly see — evidence, not vibes.
     try:
-        steer_file, steer_cur, steer_hwm = _steer_bake(run, node, index, spawn_no)
+        steer_graph_revision = getattr(byid, "steer_graph_revision", None)
+        steer_file, steer_cur, steer_hwm = _steer_bake(
+            run, node, index, spawn_no, graph_revision=steer_graph_revision)
     except OSError as e:   # B1 is an add-on: a bake failure must never kill the spawn
         log(run, "steer.bake.error", node=node["id"], error=f"{type(e).__name__}: {e}")
         steer_file, steer_cur, steer_hwm = "", "", 0
@@ -13416,6 +13418,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                HERMES_WF_STEER_HWM=str(steer_hwm),
                HERMES_WF_STEER_NODE=str(node["id"]),
                HERMES_WF_STEER_SPAWN=str(spawn_no),
+               # HOLD49 #3: this is the exact graph snapshot used by the runner;
+               # an unprovable snapshot is deliberately carried as empty.
+               HERMES_WF_STEER_GRAPH_REVISION=steer_graph_revision or "",
                HERMES_WF_RUN_ID=run.name,
                # est-2ek.1.666 belt-braces: the runner's own pid, so a child that
                # follows the contract can see verifiably (via child_parent_watch)
@@ -15659,7 +15664,7 @@ def drain_inbox(run, consumed):
         out.setdefault(msg["node"], []).append(msg["text"])
     return out
 
-def _steer_bake(run, node, index, spawn_no):
+def _steer_bake(run, node, index, spawn_no, graph_revision=None):
     """B1 (feedback #13/#40): at spawn, copy every inbox line addressed to this
     node into a per-spawn file and return (path, cursor_path, hwm). The HWM is
     the inbox line count at bake time: lines appended after this spawn are NOT
@@ -15706,13 +15711,21 @@ def _steer_bake(run, node, index, spawn_no):
             # later lanes told '5 turns left' against max_turns=26).
             drained += 1
             continue
-        recs.append({"i": i, "text": msg["text"]})
+        rec = {"i": i, "text": msg["text"]}
+        line_id = msg.get("steer_line_id")
+        if (isinstance(line_id, str) and len(line_id) == 32
+                and all(c in "0123456789abcdef" for c in line_id)):
+            rec["steer_line_id"] = line_id
+        recs.append(rec)
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
     tmp.write_text("\n".join(json.dumps(r) for r in recs) + ("\n" if recs else ""), encoding="utf-8")
     os.replace(tmp, path)   # atomic: the child either sees the full bake or none
     cur.write_text("0", encoding="utf-8")
-    log(run, "steer.baked", node=node["id"], spawn_no=spawn_no, n_lines=len(recs),  # #17
-        drained_cues=drained, mechanism="bake-at-spawn")
+    bake_event = {"node": node["id"], "spawn_no": spawn_no, "n_lines": len(recs),
+                  "drained_cues": drained, "mechanism": "bake-at-spawn"}
+    if isinstance(graph_revision, str) and re.fullmatch(r"[0-9]+:[0-9a-f]{16}", graph_revision):
+        bake_event["graph_revision"] = graph_revision
+    log(run, "steer.baked", **bake_event)  # #17
     return str(path), str(cur), hwm
 
 def skey_for(run, byid, node, index=None):
@@ -18159,6 +18172,7 @@ class Run:
     def __init__(self, run):
         self.run = run
         self.sha = None
+        self.steer_graph_revision = None
         self.reload()
     def reload(self):
         # est-sy342.50 (review): name the BYTES loaded. The applied-amend door
@@ -18172,15 +18186,21 @@ class Run:
             data = (self.run / "graph.json").read_bytes()
             self.graph = json.loads(data.decode("utf-8"))
             self.sha = hashlib.sha256(data).hexdigest()[:16]
+            # HOLD49 #3: bind steer receipts to this exact loaded snapshot; a
+            # mid-amend graph/ledger pair stays unknown in wfcommon.
+            self.steer_graph_revision = wfcommon.graph_revision_for_snapshot(self.run, data)
         except (OSError, ValueError):
             self.graph = jload(self.run / "graph.json")
             self.sha = None
+            self.steer_graph_revision = None
         self.nodes = wfcommon.workflow_nodes(self.graph)
         # MemoById: the table carries its OWN efp memo for its whole life (the
         # efp sharing law — one frozen graph per load, pure values). An amend
         # or reload builds a NEW table and therefore a NEW memo, so no read can
         # ever pair a memo with a different table than the one that filled it.
         self.byid = wfcommon.MemoById({n["id"]: n for n in self.graph["nodes"]})
+        # Steer-only provenance follows the immutable byid snapshot into each spawn.
+        self.byid.steer_graph_revision = self.steer_graph_revision
 
 
 def _load_watchdog():

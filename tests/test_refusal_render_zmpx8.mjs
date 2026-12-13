@@ -80,7 +80,7 @@ const code = [
   constGrab('defaultTabFor'), constGrab('unk'), constGrab('factText'), constGrab('logBase'), constGrab('attemptNo'),
   grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
   constGrab('fanCounts'), constGrab('fanSummary'),
-  grab('useNodeLogTail'), grab('NodePanel')
+  grab('useNodeLogTail'), grab('modelOf'), grab('modelChip'), grab('NodePanel')
 ].join('\n')
 
 function render({ detail, sel, fanItem = null, tab = null }) {

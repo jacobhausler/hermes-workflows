@@ -16,9 +16,17 @@ const grab = name => {
 }
 const jsx = (type, props) => ({ type, props })
 const jsxs = jsx
+// RC11 round 3: the record branch lives behind RecordSurface now, so the walker
+// renders child function-components one level down (element stubs stay inert).
+// The @origin / LIVE / Vitals laws this file guards are unchanged — they just
+// read through the component the page now mounts.
 const walk = node => Array.isArray(node)
   ? node.flatMap(walk)
-  : node && typeof node === 'object' ? [node, ...Object.values(node.props || {}).flatMap(walk)] : []
+  : node && typeof node === 'object'
+    ? [node,
+       ...(typeof node.type === 'function' ? walk(node.type(node.props || {})) : []),
+       ...Object.values(node.props || {}).flatMap(walk)]
+    : []
 const texts = node => walk(node).flatMap(n => typeof n === 'string' ? [n] : typeof n.props?.children === 'string' ? [n.props.children] : [])
 
 // -- ItemChips: running chip with metrics missing entirely + read-once -------
@@ -26,7 +34,7 @@ const $fanItem = { set() {} }
 const EDGE_TONE = { done: 'D', failed: 'F', running: 'R', held: 'H', skipped: 'S', pending: 'P' }
 const idleS = m => (m && m.last_activity ? 5 : null)
 const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE', 'idleTone', 'idleS', 'kfmt', 'countCell',
-  `const activityOf = m => ({ idle: m && m.last_activity ? 5 : null, ts: undefined })\n${grab('ItemChips')}; return { ItemChips }`)(jsx, jsxs, $fanItem, 'Dot', EDGE_TONE, () => 'TONE', idleS, String,
+  `const activityOf = m => ({ idle: m && m.last_activity ? 5 : null, ts: undefined })\n${grab('modelOf')}\n${grab('modelChip')}\n${grab('ItemChips')}; return { ItemChips }`)(jsx, jsxs, $fanItem, 'Dot', EDGE_TONE, () => 'TONE', idleS, String,
   (n, fb) => Number.isSafeInteger(n) && n >= 0 ? String(n) : fb)
 {
   let reads = 0
@@ -51,7 +59,7 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
 // -- ItemDetail: metrics missing entirely -------------------------------------
 {
   const { ItemDetail } = new Function('jsx', 'box', 'label', 'Dot', 'Badge', 'Vitals', 'fmtDur', 'fmtOutput', 'EDGE_TONE',
-    `${grab('ItemDetail')}; return { ItemDetail }`)(jsx, t => jsx('div', { children: t }), () => 'lbl', 'Dot', 'Badge', 'Vitals', () => '1s', x => x, EDGE_TONE)
+    `${grab('modelOf')}\n${grab('modelChip')}\n${grab('ItemDetail')}; return { ItemDetail }`)(jsx, t => jsx('div', { children: t }), () => 'lbl', 'Dot', 'Badge', 'Vitals', () => '1s', x => x, EDGE_TONE)
   const nodes = walk(ItemDetail({ row: { index: 0, status: 'running', label: 'a', goal: 'g' }, compact: true }))
   assert.ok(!nodes.some(n => n.type === 'Vitals'), 'no Vitals when metrics missing')
   assert.ok(!texts(nodes).some(t => t.startsWith('last:')), 'no last: line when metrics missing')
@@ -66,7 +74,7 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
     // RC ch4: MiniGraph consults the run-keyed fan selectors before laying
     // out; the harness supplies the REAL selector/projection code (none of
     // which needs fanCounts — the rows are inputs, not derived here).
-    `${grab('fanOpenFor')}\n${grab('fanProjection')}\n${grab('fanItems')}\n${grab('itemLabel')}\n${grab('renderGoal')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\nconst activityOf = m => ({ idle: m && m.last_activity ? 5 : null, ts: undefined })\n${grab('admitEdgeFlow')}\n${grab('MiniGraph')}; return { MiniGraph }`)(
+    `${grab('fanOpenFor')}\n${grab('fanProjection')}\n${grab('fanItems')}\n${grab('itemLabel')}\n${grab('renderGoal')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\nconst activityOf = m => ({ idle: m && m.last_activity ? 5 : null, ts: undefined })\n${grab('admitEdgeFlow')}\n${grab('modelOf')}\n${grab('modelChip')}\n${grab('MiniGraph')}; return { MiniGraph }`)(
     jsx, jsxs, () => null, () => null, {}, 'Dot', EDGE_TONE,
     Object.fromEntries(Object.entries(EDGE_TONE).map(([k, v]) => [k, { color: v, borderColor: v, shadow: null, shadowHover: null, pulseMs: null, calm: true, ui: 'muted', gate: null, breathe: null }])),
     (def, states) => states[def.id]?.status || 'pending',
@@ -87,7 +95,9 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
 // -- Timeline rail: node row present with NO metrics row ----------------------
 {
   const { Timeline } = new Function('useValue', 'useTick', 'parseTime', 'jsx', 'jsxs', 'box', 'timelineTone', 'fmtDur', 'cn',
-    '$selNode', '$fanItem', 'Vitals', `${grab('Timeline')}; return { Timeline }`)(
+    '$selNode', '$fanItem', 'Vitals',
+    `const useState = v => [v, () => {}], useRef = () => ({}), useId = () => 'test', useEffect = () => {}, TimelineAxis = () => null;
+    ${grab('formatTimelineOffset')}\n${grab('Timeline')}; return { Timeline }`)(
     () => null, () => {}, x => Date.parse(x), jsx, jsxs, (t, ...k) => jsx('div', { children: k }),
     () => 'TONE', () => '1s', (...xs) => xs.join(' '), {}, { set() {} }, 'Vitals')
   const render = nodes => Timeline({
@@ -138,14 +148,67 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   ].join('\n')
   // bd_2026-11-13-cj2: WorkflowsPage mounts the real marked nav block
   const navBlock = src.match(/\/\/ BEGIN stored-session-nav\n([\s\S]*?)\/\/ END stored-session-nav/)[0].replace(/^export /gm, '')
+  // RC11 reskin: /workflows no longer auto-opens runs[0] — the canvas lands on
+  // the ONE fleet pane and the record header (this file's asserted surface)
+  // renders only on deliberate navigation. The harness therefore navigates:
+  // $selRun carries 'r1' and useValue answers it for the $selRun atom only
+  // (useWorkflowRoute's $selNode read stays null). The module identifiers the
+  // page now references ride verbatim from plugin.js — ID_OK (the validity gate
+  // that decides the record branch) and the unknown-metrics law
+  // countCell/exactCount/idleS/idleCell, so the LIVE span EXECUTES instead of
+  // being stubbed away. WorkflowsPane and SkeletonRows are sibling surfaces
+  // (their laws ride test_pane_render_uncapped.mjs / test_census_full_fetch_yjp.mjs)
+  // and bind like the page's other child components.
+  const moduleLaws = [
+    grab('graphDoorRun'),
+    src.match(/^const ID_OK = [^\n]+/m)[0],
+    src.match(/^const countCell = [^\n]+/m)[0],
+    src.match(/^const exactCount = [^\n]+/m)[0],
+    src.match(/^const idleS = [\s\S]*?^\}/m)[0],
+    src.match(/^const idleCell = [^\n]+/m)[0],
+  ].join('\n')
+  let sel = 'r1'
+  let record = detail
+  const selRunAtom = { get: () => sel, set: v => { sel = v } }
   const { WorkflowsPage } = new Function('useQuery', 'useValue', '$selRun', 'listQuery', 'runQuery', 'box', 'Dot', 'statusLabel',
     'Vitals', 'Badge', 'GraphView', 'Drawer', 'Timeline', 'EmptyState', 'ScrollArea', 'RunRow', 'Fragment', 'jsx', 'jsxs', 'runHeaderModel', 'PolishStyles', 'originLabel', 'runStatusLabel',
-    `${l8iResolver}\n${navBlock}\nconst $selNode = {}, useEffect = () => {}, useRef = () => ({ current: null })\n${grab('WorkflowsPage')}; return { WorkflowsPage }`)(
-    q => (q.queryKey?.[2] === 'run' ? { data: detail } : { data: { runs: [{ id: 'r1', status: 'running' }] } }),
-    () => null, { get() { return null }, set() {} }, () => ({ queryKey: ['x', 'runs'] }), id => ({ queryKey: ['x', 'run', id] }),
+    'WorkflowsPane', 'SkeletonRows', 'RETRY_PILL',
+    // RC11 round 3: the record branch moved behind RecordSurface (one row of
+    // header, one banner, one summary, one tab strip). The @origin law this
+    // file guards lives IN that header now, so the harness slices the whole
+    // record cluster and binds the identifiers their bodies read — the same
+    // law, one level deeper.
+    `${l8iResolver}\n${navBlock}\n${moduleLaws}\nconst $selNode = {}, $fanItem = {}, $askGate = {}, useEffect = () => {}, useRef = () => ({ current: null }), useState = init => [init, () => {}]` +
+      // RC11 round 3: the record branch moved behind RecordSurface (one header
+      // row, one banner, one summary, one tab strip), so the @origin / LIVE /
+      // header-Vitals laws this file guards now live one level down. The
+      // harness slices the whole record cluster and binds the identifiers
+      // their bodies read — inert where the identifier is a formatter, real
+      // where a law depends on its output.
+      `\nconst NODE_TONE = ${JSON.stringify(NODE_TONE_H)}` +
+      `\nconst WF_VIEWS = ['Graph', 'Timeline', 'Conversation']` +
+      `\nconst useTick = () => {}` +
+      `\nconst wfDebugOn = () => false` +
+      `\nconst parseTime = v => (typeof v === 'number' ? v : v ? Date.parse(v) || null : null)` +
+      `\n${terminalLaw[0]}` +
+      `\n${grab('runClock')}` +
+      `\nconst ago = () => 'unknown'` +
+      `\nconst fmtDur = ms => ms + 'ms'` +
+      `\nconst usd = v => '$' + v` +
+      `\nconst tokenMag = v => String(v)` +
+      `\nconst hasRecordedActivity = () => false` +
+      `\nconst activityLabel = () => 'Running · activity unknown'` +
+      `\nconst statusGlyph = () => '.'` +
+      `\nconst HELD_GLYPH = '\\u25c7'` +
+      `\nconst motionBridge = { alloc: () => null }` +
+      `\n${['RecordSurface', 'IncidentBanner', 'RunSummary', 'ViewTabs', 'ConversationPane', 'useWidthTier'].map(grab).join('\n')}` +
+      `\n${grab('WorkflowsPage')}; return { WorkflowsPage }`)(
+    q => (q.queryKey?.[1] === 'run' ? { data: record } : { data: { runs: [{ id: 'r1', status: 'running' }] } }),
+    a => (a === selRunAtom ? sel : null), selRunAtom, () => ({ queryKey: ['x', 'runs'] }), id => ({ queryKey: ['x', 'run', id] }),
     (t, ...k) => jsx('div', { children: k }), 'Dot', s => s, 'Vitals', 'Badge', 'GraphView', 'Drawer', 'Timeline',
     'EmptyState', 'ScrollArea', 'RunRow', 'Fragment', jsx, jsxs, runHeaderModel, 'PolishStyles', originLabel,
-    r => (r && r.status) || '—')
+    r => (r && r.status) || '—',
+    'WorkflowsPane', 'SkeletonRows', {})
   const nodes0 = walk(WorkflowsPage())
   // Deep review #156 A2 flip: "originator on every row" is the law — an
   // unattributable run shows the honest word, never silence and never a
@@ -158,6 +221,29 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   const nodes = walk(WorkflowsPage())
   assert.ok(!nodes.some(n => n.type === 'Vitals'), 'header shows no Vitals when run.metrics is absent')
   assert.ok(!texts(nodes).some(t => / live$/.test(t)), 'header shows no live count when metrics absent')
+  // The RC11 chrome renders a LIVE span on every running record, so pin the
+  // span itself: with no metrics row it says the honest dash — the word moved
+  // case, the law did not (item #12: never fabricate 0).
+  // (walk visits each element once per ancestor, so texts() repeats — the
+  // LIVE span identity is asserted over the UNIQUE renderings.)
+  const live0 = [...new Set(texts(nodes).filter(t => /(^|\s)LIVE\s/.test(t)))]
+  assert.equal(live0.length, 1, `running record with missing metrics renders exactly one LIVE span: ${live0}`)
+  assert.equal(live0[0], 'LIVE — · IDLE —', 'no metrics row => the LIVE span says —, never fabricates 0')
+  // Positive control (real metrics): the numeric live count and Vitals mount —
+  // the dash above comes from absent data, not from a dead asserted path.
+  record = { ...detail, metrics: { live: 3, tokens_out: 12 } }
+  const nodesM = walk(WorkflowsPage())
+  assert.ok(nodesM.some(n => n.type === 'Vitals'), 'positive control: header Vitals mount when a metrics row exists')
+  const liveM = [...new Set(texts(nodesM).filter(t => /(^|\s)LIVE\s/.test(t)))]
+  assert.equal(liveM.length, 1, `record with metrics renders one LIVE span: ${liveM}`)
+  assert.equal(liveM[0], 'LIVE 3 · IDLE —', `positive control: the real live count renders: ${liveM[0]}`)
+  record = detail
+  // RC11 landing: with no selection the ONE fleet pane owns the canvas
+  // (re-roll cause 1) — it mounts without crashing and paints no record header.
+  sel = null
+  const landing = walk(WorkflowsPage())
+  assert.ok(landing.some(n => n.type === 'WorkflowsPane'), 'unselected /workflows mounts the fleet pane')
+  assert.ok(!texts(landing).some(t => /(^|\s)LIVE\s/.test(t)), 'landing paints no record header')
 }
 
 console.log('ALL PASS: metrics-missing renders unknown, never throws, never fabricates 0')

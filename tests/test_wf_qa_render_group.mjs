@@ -145,7 +145,7 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   assert.equal(c.cancelled, 2, 'WF-02: fanCounts has a cancelled bucket')
   assert.equal(c.terminal, 3, 'WF-02: cancelled IS terminal')
   const s = fanSummary(c)
-  assert.ok(s.includes('·2 cancelled'), `WF-02: the summary names cancelled: ${s}`)
+  assert.equal(s, '3/3 ended nodes · 2 cancelled', 'WF-02: the summary counts cancelled items as terminal and names them separately')
   assert.ok(!s.includes('failed'), `WF-02: no 'failed' word without a real failure: ${s}`)
   // the ratified no-cancelled shape is untouched (the contract test's exact keys)
   assert.deepEqual(fanCounts([{ status: 'done' }, { status: 'failed' }, { status: 'skipped' }, { status: 'running' }, { status: 'pending' }]),
@@ -200,7 +200,7 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   const panel = new Function(
     'useValue', 'useState', 'useTick', 'useQuery', 'api', 'ID_OK', 'Q', '$selNode', '$fanItem',
     'ItemChips', 'box', 'label', 'statusLabel', 'fmtOutput', 'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', 'jsx', 'jsxs',
-    code + '\n' + grab('NodePanel') + '; return NodePanel'
+    code + '\n' + grab('modelOf') + '\n' + grab('modelChip') + '\n' + grab('NodePanel') + '; return NodePanel'
   )(
     a => (a && a.sel ? { runId: 'r1', nodeId: 'a' } : null),
     () => [null, () => {}],
@@ -245,40 +245,28 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   assert.ok(t2.includes('crashed'), 'WF-03: a real error_class renders verbatim')
 }
 
-// ====================== WF-04/WF-05 the terminal fold ============================
+// ====================== WF-04/WF-05 composer collection boundary ==================
 {
-  const mk = (id, i) => ({ id, name: id, status: 'done', owner: { session_id: 'S1' }, started: `2026-09-26T04:0${i}:00Z`, updated: `2026-09-26T04:0${i}:00Z` })
-  const many = [...Array(7)].map((_, i) => mk(`t${i}`, i))
-  const s = mod.splitRuns(many)
-  assert.equal(s.cleanTotal, 7, '2.1 (D5): the fold label reports the true CLEAN count')
-  sdkMod.host.state.focusedSessionId.set('S1')
-  sdkMod.ledger.list = { runs: many, total: 7, counts: { running: 0 } }
-  mod.$trayGate.set(true)
-  mod.$trayOpen.set({ expanded: true, openRun: null })
-  mod.$trayFold.set(null)
-  // 2.1: the fold moved INTO the collection (a child component) — render
-  // function children before reading text/keys (this walker stays pure).
-  const expand = n => Array.isArray(n) ? n.flatMap(expand)
-    : n == null || typeof n !== 'object' ? [n]
-    : typeof n.type === 'function' ? expand(n.type(n.props))
-    : [{ ...n, kids: expand(n.props?.children ?? null) }]
-  const flat = n => Array.isArray(n) ? n.flatMap(flat) : n == null || typeof n !== 'object' ? [] : [...(typeof n.props?.children === 'string' ? [n.props.children] : []), ...flat(n.props?.children)]
-  const strip = mod.SessionStrip()
-  void expand; void flat
+  const runs = [
+    { id: 'held', name: 'Held review', status: 'held', owner: { session_id: 'S1' }, started: '2026-09-26T04:00:00Z' },
+    { id: 'partial', name: 'Partial review', status: 'partial', owner: { session_id: 'S1' }, started: '2026-09-26T04:01:00Z' },
+    { id: 'running', name: 'Active review', status: 'running', owner: { session_id: 'S1' }, started: '2026-09-26T04:02:00Z' },
+    { id: 'finished', name: 'Finished history', status: 'done', owner: { session_id: 'S1' }, started: '2026-09-26T03:00:00Z' }
+  ]
   const renderAll = x => Array.isArray(x) ? x.map(renderAll)
     : x && typeof x === 'object' ? (typeof x.type === 'function' ? renderAll(x.type(x.props)) : { ...x, props: { ...x.props, children: renderAll(x.props?.children ?? null) } }) : x
-  const tree = renderAll(strip)
+  const tree = renderAll(mod.RunTray({
+    runs, sid: 'S1', trayOpen: { expanded: true, openRun: null }, trayRef: { current: null }, trayEnabled: true,
+    onToggleHeader: () => {}, onToggleRow: () => {}, onOpenPane: () => {}
+  }))
   const txt = texts(tree).join('|')
-  assert.ok(/▸ 7 finished/.test(txt), `WF-05 (2.1): the collection fold reads ▸ + the true count: ${txt.slice(0, 160)}`)
-  const foldBtn = walk(tree).find(n => n.type === 'button' && texts(n).join('').includes('finished'))
-  assert.ok(foldBtn, 'the fold toggle exists')
-  foldBtn.props.onClick() // $trayFold.set(true) on the real in-memory atom
-  const openTree = renderAll(mod.SessionStrip())
-  const open = texts(openTree).join('|')
-  assert.ok(/▾ 7 finished/.test(open), `WF-05: expanded flips the chevron to ▾: ${open.slice(0, 160)}`)
-  const shown = walk(openTree).filter(n => typeof n.key === 'string' && n.key.startsWith('rr-t')).length
-  assert.equal(shown, 7, 'WF-04 (2.1, D5): opening reveals the ENTIRE counted set — no five-row slice, no +N remainder affordance')
-  assert.ok(!/\+\d+ more finished/.test(open), 'the old "+K more" affordance for the fold is deleted, not parked')
+  assert.ok(txt.includes('2 of 3 runs need you · 1 held · 1 partial'),
+    `R12: the caption names all three pills and the two attention rows separately: ${txt}`)
+  const shown = walk(tree).filter(n => n.props?.className === 'wf-tray-row')
+  assert.deepEqual(shown.map(n => n.props['data-tray-row']), ['held', 'partial', 'running'],
+    'R12: the composer collection shows held/partial/running and excludes clean history')
+  assert.equal(walk(tree).filter(n => n.props?.className === 'wf-tray-finished').length, 0,
+    'R12: no terminal-history fold or group remains in the composer tray')
 }
 
 // ============================ WF-06 labeled clocks ==============================
@@ -290,10 +278,10 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   const [first] = inlineHeader({ id: 'x', name: 'x', status: 'running', nodes_done: 1, nodes_total: 2 }, 33000)
   assert.ok(first.some(x => /^run \d+s$/.test(x)), `WF-06: the card header clock is labeled run: ${first}`)
   assert.ok(!first.some(x => /^\d+s$/.test(x)), `WF-06: no unlabeled clock remains: ${first}`)
-  assert.match(src, /children: `run \$\{hdr\.elapsedLabel\}`/, 'WF-06: the record header clock is labeled run')
-  assert.match(src, /children: `node \$\{dur\}`/, 'WF-06: the node-card clock is labeled node')
-  assert.match(src, /title: 'child wall \(node\.started → node\.finished\)'/, 'WF-06: the timeline row names the child-wall source')
-  assert.match(src, /title: 'run wall span \(first → last event\)'/, 'WF-06: the timeline axis total names the run-wall source')
+  assert.match(src, /children: `run \$\{runClock\(detail\)\.label \|\| '—'\}`/, 'WF-06: the record header clock is labeled run (item 6 moved the row; the word stayed)')
+  assert.match(src, /`node \$\{dur\}`/, 'WF-06: the node-card clock is labeled node')
+  // The Timeline leg of WF-06 is exercised through its rendered clocks in
+  // test_rc11_item16_axis_tooltip.mjs: settled/live run range versus row evidence.
 }
 
 // ============================ WF-07 census reads data.total =====================
@@ -310,13 +298,14 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   }
   const tree = mod.WorkflowsPane()
   const t = texts(tree).join('|')
-  // 2.1 (D16, P25): the census sentence is the FLEET ROW — Live/Done/
-  // Unowned/Asks, run-derived; the whole-census total keeps its honest job in
-  // the coverage rider (shortfall pins: test_census_full_fetch_yjp).
-  const line = t.split('|').find(x => x.startsWith('Live '))
-  assert.ok(line, 'the fleet census row exists')
-  assert.equal(line, 'Live 1 · Done 0 · Unowned 0',
-    'P25: the census answers the fleet row from records, never a "?" when the payload speaks')
+  // 2.1 (D16, P25) → RC11 round 1 (REVISIONS item 9): the census counts ride
+  // the FILTER CHIPS — same run-derived exactness law, new carrier. The
+  // whole-census total keeps its honest job in the coverage rider (shortfall
+  // pins: test_census_full_fetch_yjp).
+  const chips = t.split('|').filter(x => /^(All|Held|Interrupted|Running|Finished) \d+$/.test(x))
+  assert.deepEqual(chips, ['All 1', 'Held 0', 'Interrupted 0', 'Running 1', 'Finished 0'],
+    'P25: the census answers the chip row from records, never a "?" when the payload speaks')
+  assert.ok(!t.includes('Live ·'), 'the deleted strip leaves no census grammar behind')
 }
 
 // ============================ WF-09 no COST $0.0000 =============================
@@ -352,4 +341,4 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
 }
 
 rmSync(tmp, { recursive: true, force: true })
-console.log('ALL PASS test_wf_qa_render_group (cancelled-neutral, no raw unknown, fold affordance + chevron flip, labeled clocks, census total, no $0.0000)')
+console.log('ALL PASS test_wf_qa_render_group (cancelled-neutral, no raw unknown, active composer collection boundary, labeled clocks, census total, no $0.0000)')

@@ -51,9 +51,25 @@ assert.ok(!/host\.|ctxRest|api\(/.test(grab('fleetCensus')),
   'the census is pure over the run index — no window door is pretended, none called')
 
 // -- copy law: the labels are the study set (ui2 FINAL.md copy audit) ----------
-const pane = src.slice(src.indexOf('export function WorkflowsPane'))
-for (const label of ['Live', 'Done', 'Unowned', 'Asks'])
-  assert.ok(pane.includes(label), `${label} rides the census row`)
+// RC11 round 1 (REVISIONS item 9): the hygiene strip is DELETED, not layered,
+// and the run-derived census rides the FILTER CHIPS. The chip set is the study
+// row now — All/Held/Interrupted/Running/Finished, 1:1 with the list sections
+// — and the superseded bucket words are audited out of the rendered pane.
+const pane = src.slice(src.indexOf('function WorkflowsPane('))
+for (const label of ['All', 'Held', 'Interrupted', 'Running', 'Finished'])
+  assert.ok(pane.includes(label), `${label} rides the chip census row`)
+for (const dead of ['Unowned', 'Window census', 'HygieneStrip', 'Live ·', 'Asks ·'])
+  assert.ok(!pane.includes(dead), `'${dead}' left with the strip — no second census grammar survives`)
+// REVISIONS item 17: the deck's self-disclaimers are bench copy, not product
+// copy. The row's provenance tier is deleted outright — launcher attribution
+// rides line 1 as an 11px '@handle' chip — so no bench word survives in the
+// fleet pane. Three surfaces outside this pane still carry bench copy (the
+// graph's 'No synthetic graph data implied.', the Thinking fold's '— chars',
+// the budget banner's 'INERT · budget'); they are the copy sweep's own items
+// (RC-17, rounds 2-4) and are deliberately not patched from this round.
+for (const bench of ['REAL ENGINE', 'REAL SEED', 'HISTORICAL REPLAY', 'Read only / proposal',
+  'distinct states', 'ILLUSTRATIVE', 'Illustrative', 'INERT', 'synthetic', '— chars'])
+  assert.ok(!pane.includes(bench), `'${bench}' is bench provenance — deleted, not re-tiered`)
 assert.ok(!/\borphan\b/i.test(pane), "'orphan' is not a category label anywhere in the pane")
 
-console.log('ship20 fleet-census model pins: OK (2.1 fleetCensus, D17 deletion, copy audit)')
+console.log('ship20 fleet-census model pins: OK (2.1 fleetCensus, D17 deletion, chip-census copy audit)')

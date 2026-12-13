@@ -114,7 +114,7 @@ const council = childStatuses => ({
   check('mf1 page mount: partial is terminal in its OWN bucket',
     c.terminal === 6 && c.partial === 1 && c.done === 5 && c.failed === 0, JSON.stringify(c))
   check('mf1 page mount: the exact ended census spells the partial out',
-    fanSummary(c) === '6/6 ended nodes ·1 partial', fanSummary(c))
+    fanSummary(c) === '6/6 ended nodes · 1 partial', fanSummary(c))
 }
 
 // 4. unchanged historical files: the frozen shelf fixture is pinned by SHA and
@@ -204,7 +204,7 @@ const council = childStatuses => ({
   const stoppedRows = fanItems(def, { status: 'stopped', output: { all_results:
     [{ status: 'done' }, { status: 'done' }, { status: 'failed', error_class: 'cancelled', error: 'cancelled: stop' }] } }, [])
   check('ladder honesty: the ended census stays a separate sentence',
-    fanSummary(fanCounts(stoppedRows)) === '3/3 ended nodes ·1 cancelled', fanSummary(fanCounts(stoppedRows)))
+    fanSummary(fanCounts(stoppedRows)) === '3/3 ended nodes · 1 cancelled', fanSummary(fanCounts(stoppedRows)))
 }
 
 // ---- stub-JSX DOM section -----------------------------------------------------
@@ -222,7 +222,7 @@ const texts = node => walk(node).flatMap(x => {
   return one(c)
 })
 
-const MB_SHIM = 'const motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }'
+const MB_SHIM = 'const motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), observe: () => true, phaseDelay: () => undefined }'
 const calls = []
 const atom = name => ({ set: v => calls.push([name, v]) })
 const $selNode = atom('selNode'), $fanItem = atom('fanItem'), $fanExpanded = atom('fanExpanded')
@@ -239,7 +239,7 @@ const { MiniGraph } = new Function(
   `${[grab('fanItems'), grab('itemLabel'), grab('renderGoal'), constGrab('fanCounts'),
     grab('fanRowPartition'), grab('fanProjection'), grab('fanOpenFor'), grab('nodeState'),
     grab('depthMap'), grab('columnGroups'), grab('bandRows'),
-    constGrab('ATTEMPT_TICK'), grab('attemptTicks'), grab('FanStack'), grab('MiniGraph'),
+    constGrab('ATTEMPT_TICK'), grab('attemptTicks'), grab('FanStack'), grab('MiniGraph'), grab('modelOf'), grab('modelChip'),
     grab('admitEdgeFlow'), grab('activityOf'), constGrab('idleS'), MB_SHIM].join('\n')}
    return { MiniGraph }`
 )(jsx, jsxs, () => ({ current: null }), () => null, { set: () => {} }, 'Dot', NODE_TONE,
@@ -390,11 +390,11 @@ const { FanStack, attemptTicks } = new Function(
     'useValue', 'useRef', 'useState', 'useCardRects', 'Edges', 'EmptyState', 'NodeCard',
     'fanItems', 'fanCounts', 'fanRowPartition', 'depthMap', '$selNode', '$fanItem', '$fanExpanded',
     'useCanvasWidth', 'columnGroups', 'bandRows', 'CARD_W', 'NODE_TONE', 'edgeFlowPolicy', 'gateAnswerFor',
-    `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection'].map(grab).join('\n')}
+    `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection', 'modelOf', 'modelChip', 'marksInView', 'markCueText', 'readMarkCensus', 'useMarkCensus', 'MarkCue'].map(grab).join('\n')}
     const useEffect = () => {}, navRestore = () => null
     ${grab('useGraphCamera')}
      ${grab('fanPageProjection')}
-     ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\n
+     ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), observe: () => true, phaseDelay: () => undefined }\nconst MotionLedger = 'MotionLedger' // r4:motion: the instrument's ledger is a component (an element type here)\n
      ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
   )(jsx, jsxs, box, (...xs) => xs.filter(Boolean).join(' '), 'Dot', 'Vitals', s => s || 'unknown',
     ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,

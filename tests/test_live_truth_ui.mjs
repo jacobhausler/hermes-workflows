@@ -38,6 +38,17 @@ const retry = verified({ 0: { live: 1 } }, [
   { node: 'a', index: 0, event: 'item.started' }
 ])
 assert.equal(retry[0].status, 'running', 'current verified live attempt beats old finish')
+const finished = verified({ 0: { live: 1 } }, [
+  { node: 'a', index: 0, event: 'item.started' },
+  { node: 'a', index: 0, event: 'item.finished', status: 'done' }
+])
+assert.equal(finished[0].status, 'done', 'final item.finished beats stale live metrics')
+const restarted = verified({ 0: { live: 1 } }, [
+  { node: 'a', index: 0, event: 'item.started' },
+  { node: 'a', index: 0, event: 'item.finished', status: 'done' },
+  { node: 'a', index: 0, event: 'item.started' }
+])
+assert.equal(restarted[0].status, 'running', 'a later item.started supersedes the finish')
 const committed = verified({ 0: { live: 1 }, 1: { live: 0 } }, starts,
   { all_results: [{ status: 'done', output: 'saved' }, { status: 'failed', error: 'saved error' }] })
 assert.deepEqual(committed.map(r => r.status), ['done', 'failed'], 'committed terminal results survive metrics')
@@ -48,7 +59,8 @@ const jsx = (type, props) => ({ type, props })
 const jsxs = jsx
 const box = (_, ...children) => ({ type: 'box', props: { children } })
 const { Timeline } = new Function('useValue', 'useTick', 'parseTime', 'jsx', 'jsxs', 'box', 'timelineTone', 'fmtDur', 'cn', '$selNode', '$fanItem',
-  `${grab('Timeline')}; return { Timeline }`)(() => null, () => {}, x => Date.parse(x), jsx, jsxs, box,
+  `const useState = v => [v, () => {}], useRef = () => ({}), useId = () => 'test', useEffect = () => {}, TimelineAxis = () => null;
+  ${grab('formatTimelineOffset')}\n${grab('Timeline')}; return { Timeline }`)(() => null, () => {}, x => Date.parse(x), jsx, jsxs, box,
   sp => sp.status === 'running' ? 'LIVE' : 'NOT-LIVE', () => '1s', (...xs) => xs.join(' '), {}, { set() {} })
 const detail = { id: 'old', status: 'interrupted', nodes: { a: { status: 'pending' } }, events: [
   { event: 'run.started', ts: '2026-01-01T00:00:00Z' },
@@ -56,7 +68,7 @@ const detail = { id: 'old', status: 'interrupted', nodes: { a: { status: 'pendin
 ] }
 const walk = node => Array.isArray(node) ? node.flatMap(walk) : node && typeof node === 'object' ? [node, ...Object.values(node.props || {}).flatMap(walk)] : []
 const { ItemDetail } = new Function('jsx', 'box', 'label', 'Dot', 'Badge', 'Vitals', 'fmtDur', 'fmtOutput', 'EDGE_TONE', 'activityOf',
-  `${grab('ItemDetail')}; return { ItemDetail }`)(jsx, box, x => x, 'Dot', 'Badge', 'Vitals', () => '1s', x => x, { failed: 'red' },
+  `${grab('modelOf')}\n${grab('modelChip')}\n${grab('ItemDetail')}; return { ItemDetail }`)(jsx, box, x => x, 'Dot', 'Badge', 'Vitals', () => '1s', x => x, { failed: 'red' },
   // 2.1: the pulse-gate dep rides as an inert stub; live/absence laws unchanged.
   m => ({ idle: null, ts: undefined, m }))
 const vitals = row => walk(ItemDetail({ row })).filter(x => x.type === 'Vitals')

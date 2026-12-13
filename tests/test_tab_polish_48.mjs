@@ -154,7 +154,11 @@ assert.equal(NODE_TONE.pending, NODE_TONE.waiting, "'waiting' (ask vocabulary) a
 // 2.1 (D10/D11): the pulseMs/gate/breathe COLUMNS LEAVE the table with the
 // keyframes they named — the colour/calm laws are untouched; admitted motion
 // rides the registered --dur-* sheet, not per-row literals.
-const REQUIRED_FIELDS = ['color', 'borderColor', 'shadow', 'calm', 'ui']
+// RC11 (16-sparse, parity lap): the shadow column leaves the same way — the
+// glow branch is deleted, not layered. NodeCard renders boxShadow:'none'
+// beside a computed glow nobody read; card motion is the admitted glyph
+// pulse only, so a glow FIELD could only ever fork a lie.
+const REQUIRED_FIELDS = ['color', 'borderColor', 'calm', 'ui']
 for (const s of new Set(CARD_STATES)) {
   for (const f of REQUIRED_FIELDS) {
     assert.ok(f in NODE_TONE[s], `NODE_TONE.${s} carries '${f}'`)
@@ -163,8 +167,10 @@ for (const s of new Set(CARD_STATES)) {
 // intensity axis: the calm column is the SAME table entry's second column
 {
   const t = NODE_TONE.running
-  assert.ok(typeof t.color === 'string' && t.color.includes('--ui-accent'), 'running colour rides the accent theme var')
-  assert.ok(typeof t.shadow === 'string' && t.shadow.length > 0, 'running carries a glow shadow')
+  assert.ok(typeof t.color === 'string' && t.color.includes('--wf-status-running'),
+    'running colour rides the RC11 accent floor (the generation blue, mapped at theme-var level)')
+  assert.ok(!('shadow' in t) && !('shadowHover' in t),
+    'RC11 (16-sparse): the glow columns are gone — motion at a card is the admitted glyph pulse, never a shadow')
   assert.ok(!('pulseMs' in t) && !('gate' in t) && !('breathe' in t),
     '2.1: the pulse period LEFT the table for the registered --dur-pulse-* tokens')
   assert.equal(t.calm, false, 'running is not calm')
@@ -176,19 +182,20 @@ for (const s of new Set(CARD_STATES)) {
   assert.ok(!/keyframes wf-gate-nag|keyframes wf-breathe/.test(mod.MOTION_CSS),
     'the 1600ms nag and the pending breathe are deleted, not shimmed')
 }
-// terminal calm is a HARD law: shadow null AND calm for EVERY terminal state
-// in the table, not only the three the issue names (2.1: the pulseMs column
-// is gone with the keyframes it named — calm is enforced by the empty motion).
+// terminal calm is a HARD law: NO glow field AND calm for EVERY terminal
+// state in the table, not only the three the issue names (2.1: the pulseMs
+// column is gone with the keyframes it named — calm is enforced by the empty
+// motion; RC11: the shadow column left the same way).
 for (const s of ['done', 'failed', 'stopped', 'skipped']) {
   assert.ok(NODE_TONE[s], `NODE_TONE covers terminal '${s}' too`)
-  assert.equal(NODE_TONE[s].shadow, null, `${s}: flat — no glow (shadow null)`)
+  assert.ok(!('shadow' in NODE_TONE[s]), `${s}: flat — the glow column is deleted, not layered`)
   assert.ok(!('pulseMs' in NODE_TONE[s]) && !('gate' in NODE_TONE[s]) && !('breathe' in NODE_TONE[s]),
     `${s}: no motion fields survive to fork a period`)
   assert.equal(NODE_TONE[s].calm, true, `${s} is calm`)
 }
-// failed stays LOUD at a glance: a red-tinted static glow (not the shadow
-// field, which the calm law pins to null — the loudness rides borderColor)
-assert.ok(NODE_TONE.failed.borderColor.includes('--ui-danger'), 'failed keeps the danger tint')
+// failed stays LOUD at a glance: a red-tinted static border (not a glow,
+// which is gone — the loudness rides borderColor)
+assert.ok(NODE_TONE.failed.borderColor.includes('--wf-status-failed'), 'failed keeps the rose tint')
 assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_TONE.failed.borderColor),
   'failed tint is a real red colour (rgba()/color-mix), not a bare var')
 
@@ -203,11 +210,23 @@ assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_
   const done = { id: 'r', name: 'r', status: 'done', started: '2026-09-26T04:00:00Z', updated: '2026-09-26T04:05:00Z' }
   assert.equal(mod.pillModel(live).tone, NODE_TONE.running, 'pillModel(running).tone IS the table entry (parity)')
   assert.equal(mod.pillModel(done).tone, NODE_TONE.done, 'pillModel(done).tone IS the table entry (parity)')
-  // no palette fork: the pill's colour equals the historical EDGE_TONE value
+  // no palette fork: wire colours equal the EDGE_TONE value; the WORD tones
+  // RC11 splits onto the registered --wf-status-* floors (16/19/23 packs:
+  // text on #0d1014 measures differently than a 1px stroke). Both roles stay
+  // extracted from a token table — never invented inline at a call site.
   const edgeToneSrc = decl('EDGE_TONE')
+  const stateTokSrc = decl('WF_STATE_TOKENS')
+  // r4:tone (O-2): EVERY word tone is a registered --wf-status-* token — done
+  // and pending included. Round 3 let the settled word borrow the wire tier
+  // (EDGE_TONE.done -> the hairline) and 'Finished' measured 1.44:1.
+  const wordFloor = { running: '--wf-status-running', held: '--wf-status-held', failed: '--wf-status-failed',
+    done: '--wf-status-finished', pending: '--wf-status-neutral' }
   for (const s of ['running', 'done', 'held', 'failed', 'pending']) {
-    assert.ok(edgeToneSrc.includes(NODE_TONE[s].color), `NODE_TONE.${s}.color equals the EDGE_TONE.${s} value (extracted, not invented)`)
+    const floor = wordFloor[s]
+    assert.ok(stateTokSrc.includes(floor) && NODE_TONE[s].color.includes(floor),
+      `NODE_TONE.${s}.color reads its registered status token ${floor} (extracted, not invented)`)
   }
+  assert.ok(!edgeToneSrc.includes(NODE_TONE.done.color), 'the finished WORD is not the finished WIRE')
   // 2b. Dot keeps its ui tone, and it rides the table: running keeps the
   // animate-pulse span (pre-existing behaviour), every other state renders
   // exactly ONE StatusDot whose tone IS the table's ui column.
@@ -231,19 +250,23 @@ assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_
     assert.equal(plain.length, 1, `Dot(${status}) still renders one StatusDot`)
     assert.equal(plain[0].props.tone, ui, `Dot(${status}) StatusDot tone comes from NODE_TONE.${status}.ui`)
   }
-  // 2c. edgeTone speaks the table for the whole matrix
-  const edgeTone = new Function(`const NODE_TONE=this.__t;${decl('edgeTone')};return edgeTone`).bind({ __t: NODE_TONE })()
+  // 2c. edgeTone speaks the table for the whole matrix — live states in their
+  // word tone, the SETTLED and QUEUED wires in the quiet wire tier (r4:tone:
+  // item 5's quiet wire survives the word fix; the wire reads EDGE_TONE).
+  const EDGE_TONE = new Function(`${decl('EDGE_TONE')};return EDGE_TONE`)()
+  const edgeTone = new Function(`const NODE_TONE=this.__t, EDGE_TONE=this.__e;${decl('edgeTone')};return edgeTone`).bind({ __t: NODE_TONE, __e: EDGE_TONE })()
   const matrix = [
-    [['failed', 'pending'], NODE_TONE.failed], [['failed', 'running'], NODE_TONE.failed],
-    [['held', 'pending'], NODE_TONE.held],
-    [['done', 'pending'], NODE_TONE.held], [['done', 'running'], NODE_TONE.done],
-    [['skipped', 'pending'], NODE_TONE.skipped],
-    [['running', 'pending'], NODE_TONE.running],
-    [['pending', 'pending'], NODE_TONE.pending]
+    [['failed', 'pending'], NODE_TONE.failed.color], [['failed', 'running'], NODE_TONE.failed.color],
+    [['held', 'pending'], NODE_TONE.held.color],
+    [['done', 'pending'], NODE_TONE.held.color], [['done', 'running'], EDGE_TONE.done],
+    [['skipped', 'pending'], NODE_TONE.skipped.color],
+    [['running', 'pending'], NODE_TONE.running.color],
+    [['pending', 'pending'], EDGE_TONE.pending]
   ]
-  for (const [[up, down], tone] of matrix) {
-    assert.equal(edgeTone(up, down), tone.color, `edgeTone(${up},${down}) === NODE_TONE.${up}.color`)
+  for (const [[up, down], want] of matrix) {
+    assert.equal(edgeTone(up, down), want, `edgeTone(${up},${down}) reads its tier (${want})`)
   }
+  assert.ok(EDGE_TONE.done.includes('--wf-wire-done'), 'the finished wire stays the quiet wire tier')
   // 2d. timelineTone too
   const timelineTone = new Function(`const NODE_TONE=this.__t, EDGE_TONE=NODE_TONE;${decl('timelineTone')};return timelineTone`).bind({ __t: NODE_TONE })()
   assert.equal(timelineTone({ status: 'pending' }), NODE_TONE.pending.color, 'timelineTone(pending) from the table')
@@ -265,22 +288,22 @@ assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_
 {
   assert.equal(typeof mod.edgeFlowPolicy, 'function', 'edgeFlowPolicy is an exported pure decision')
   assert.deepEqual(mod.edgeFlowPolicy('running', 'pending', false),
-    { flow: false, shimmer: false, dead: false, dash: '6 4' },
-    '2.1 (D13/P20): a running upstream WITHOUT admission reads calm-dashed — status alone is false transfer')
+    { flow: false, shimmer: false, dead: false, dash: null },
+    'RC11 (F2): a running upstream rides a SOLID 2px wire — the marching flow is deleted; status alone was false transfer and so was the march')
   assert.deepEqual(mod.edgeFlowPolicy('running', 'pending', false, true, true),
-    { flow: true, shimmer: false, dead: false, dash: '6 4' }, 'the ADMITTED in-flight edge marches (registered --dur-flow class)')
+    { flow: false, shimmer: false, dead: false, dash: null }, 'admission cannot revive the deleted flow: the one-shot draw-in rides the path element, not the policy')
   assert.deepEqual(mod.edgeFlowPolicy('done', 'running', true, true, true),
-    { flow: false, shimmer: true, dead: false, dash: '6 4' }, 'items_from edge shimmers ONLY at the admitted arrival moment (a null dash would be an invisible shimmer) while the consumer runs')
+    { flow: false, shimmer: false, dead: false, dash: null }, 'the items_from arrival shimmer is gone: a done→running data wire is solid')
   assert.deepEqual(mod.edgeFlowPolicy('done', 'running', true),
-    { flow: false, shimmer: false, dead: false, dash: null }, '2.1: data edge at a running consumer WITHOUT admission stays calm too')
+    { flow: false, shimmer: false, dead: false, dash: null }, 'data wire stays solid without admission too')
   assert.deepEqual(mod.edgeFlowPolicy('done', 'pending', true),
     { flow: false, shimmer: false, dead: false, dash: null }, 'items_from edge is calm when the consumer is NOT running')
   assert.deepEqual(mod.edgeFlowPolicy('done', 'done', true),
     { flow: false, shimmer: false, dead: false, dash: null }, 'terminal consumer = no shimmer (calm law)')
   assert.deepEqual(mod.edgeFlowPolicy('failed', 'pending', false),
-    { flow: false, shimmer: false, dead: true, dash: '3 3' }, 'failed upstream = dead dashed, never animated')
+    { flow: false, shimmer: false, dead: true, dash: '3 4' }, 'RC11: failed upstream = dead dashed 3/4, never animated')
   assert.deepEqual(mod.edgeFlowPolicy('pending', 'pending', false),
-    { flow: false, shimmer: false, dead: false, dash: '2 4' }, 'pending edges keep the faint dotted look')
+    { flow: false, shimmer: false, dead: false, dash: '3 4' }, 'RC11: pending carries dashed 3/4 (the faint-dot relic is gone)')
   assert.deepEqual(mod.edgeFlowPolicy('stopped', 'pending', true),
     { flow: false, shimmer: false, dead: false, dash: null }, 'stopped consumer never shimmers')
   assert.ok(/policy\s*=|policy\./.test(decl('Edges')), 'Edges renders from edgeFlowPolicy (no second copy of the flow rule)')
@@ -301,11 +324,11 @@ assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_
   // spelling) is false, blocked_by is non-empty, so the ok→join edge is dead
   // too, with the same dash the failed→join edge gets.
   assert.deepEqual(mod.edgeFlowPolicy('done', 'pending', false, false),
-    { flow: false, shimmer: false, dead: true, dash: '3 3' }, 'doomed join: ok→join dead-dashes too (F5)')
+    { flow: false, shimmer: false, dead: true, dash: '3 4' }, 'doomed join: ok→join dead-dashes too (F5; RC11 dash 3/4)')
   assert.deepEqual(mod.edgeFlowPolicy('failed', 'pending', false, false),
-    { flow: false, shimmer: false, dead: true, dash: '3 3' }, 'doomed join: bad→join stays dead')
+    { flow: false, shimmer: false, dead: true, dash: '3 4' }, 'doomed join: bad→join stays dead (RC11 dash 3/4)')
   assert.deepEqual(mod.edgeFlowPolicy('blocked', 'pending', false, false),
-    { flow: false, shimmer: false, dead: true, dash: '3 3' }, 'doomed join: a blocked settled upstream is dead as well')
+    { flow: false, shimmer: false, dead: true, dash: '3 4' }, 'doomed join: a blocked settled upstream is dead as well (RC11 dash 3/4)')
   assert.deepEqual(mod.edgeFlowPolicy('done', 'running', false, false),
     { flow: false, shimmer: false, dead: false, dash: null }, 'readiness only speaks for pending downstreams')
   assert.ok(/canRun/.test(decl('edgeFlowPolicy')) && /canRunNow/.test(decl('Edges')),
@@ -320,11 +343,15 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
 {
   // running: accent glow + the live dot pulse; NO breathe/gate animation
   const run = render(cardProps(NODES[0], STATES.gen, null))
-  assert.equal(run.props.style.boxShadow, NODE_TONE.running.shadow, 'running card glow IS NODE_TONE.running.shadow')
+  assert.equal(run.props.style.boxShadow, 'none', 'RC11 (F3): the running card carries NO glow — motion is admitted at the glyph only')
   assert.equal(run.props.style.borderColor, NODE_TONE.running.borderColor, 'running border from the table')
   assert.ok(!run.props.style.animation, 'running card itself carries no CSS animation (the glow + dot pulse are enough)')
   const pulseDots = findBy(run, n => /wf-pulse-fresh|wf-pulse-quiet/.test(String(n.props?.className || '')))
   assert.ok(pulseDots.length >= 1, 'running card with a fresh stamp pulses the live glyph on admitted registered timing')
+  // r4:motion (item 18): ONLY the glyph pulses — exactly one pulsing node on
+  // the card, and it is the running chevron, never the vitals seconds word.
+  assert.equal(pulseDots.length, 1, 'one admitted pulse per running card')
+  assert.equal(pulseDots[0].props.children, '\u203a', 'the pulse rides the running glyph (›), not a number')
   // held-at-gate: slow BORDER LUMINANCE pull via the admitted sheet class (P18).
   const held = render(cardProps(NODES[2], {}, GATE))
   assert.ok(String(held.props.className).includes('wf-attention'),
@@ -332,28 +359,31 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.ok(held.props.style.borderColor, 'held border colour from the table')
   // waiting (pending): the breathe is DEAD (DESIGN rejected list) — static dashed mark + word
   const wait = render(cardProps(NODES[3], {}, null))
-  assert.equal(wait.props.style.borderStyle, 'dashed', 'waiting outline is dashed')
+  assert.equal(wait.props.style.borderStyle, 'solid', 'RC11: waiting (pending) is a calm SOLID mark with the \u22ef glyph \u2014 the dashed ghost is deleted')
   assert.ok(!/wf-/.test(String(wait.props.className || '')) && !wait.props.style.animation,
     'waiting renders its static truth: no breathe, no admitted motion')
   // terminal: NOTHING animates, no glow (calm flat) — except failed's red tint
   const doneCard = render(cardProps(NODES[0], { status: 'done', ms: 1200 }, null))
-  assert.ok(!doneCard.props.style.boxShadow, 'done card is flat (no glow)')
+  assert.ok(!doneCard.props.style.boxShadow || doneCard.props.style.boxShadow === 'none', 'done card is flat (no glow \u2014 RC11 reads the literal none)')
   assert.ok(!doneCard.props.style.animation, 'done card has no animation')
   assert.ok(!/animate-|wf-pulse/.test(JSON.stringify(textOf(doneCard)) + findBy(doneCard, n => /wf-pulse|animate-/.test(String(n.props?.className || ''))).length.toString().replace('0', '')),
     'done card has no pulsing dot (terminal stops every animation)')
   const failedCard = render(cardProps(NODES[0], { status: 'failed', ms: 1200 }, null))
-  assert.ok(!failedCard.props.style.boxShadow, 'failed stays flat too (shadow law) — the tint rides borderColor')
+  assert.ok(!failedCard.props.style.boxShadow || failedCard.props.style.boxShadow === 'none', 'failed stays flat too (shadow law) \u2014 the tint rides borderColor')
   assert.ok(!failedCard.props.style.animation, 'failed card has no animation')
   assert.equal(failedCard.props.style.borderColor, NODE_TONE.failed.borderColor, 'failed keeps the red tint so a dead node reads loud')
   const stoppedCard = render(cardProps(NODES[0], { status: 'stopped', ms: 1200 }, null))
-  assert.ok(!stoppedCard.props.style.boxShadow && !stoppedCard.props.style.animation, 'stopped is calm flat')
-  // hover lift + stronger selected ring (inline styles only)
+  assert.ok((!stoppedCard.props.style.boxShadow || stoppedCard.props.style.boxShadow === 'none') && !stoppedCard.props.style.animation, 'stopped is calm flat')
+  // RC11 (16-sparse, parity lap): the hover LIFT is deleted, not layered —
+  // the frame carries no translateY at a card and no shadow deepening; the
+  // admitted motion at a card is the glyph pulse only.
   const hov = render(cardProps(NODES[0], STATES.gen, null, false, true))
-  assert.ok(/translateY\(-\d+(?:\.\d+)?px\)/.test(hov.props.style.transform || ''), 'hover lifts the card (translateY)')
-  assert.equal(hov.props.style.boxShadow, NODE_TONE.running.shadowHover, 'hover deepens the shadow to the table value')
+  assert.ok(!hov.props.style.transform, 'hover does not lift — the translateY is gone with the glow it rode')
+  assert.equal(hov.props.style.boxShadow, 'none', 'RC11 (F3): hover deepens nothing — cards declare no shadow, ever')
   const sel = render(cardProps(NODES[0], STATES.gen, null, true))
-  assert.ok(sel.props.style.boxShadow.includes('inset 0 0 0 1px'), 'selected ring rides boxShadow as an inset ring (pill F8 precedent, not border)')
-  assert.ok(sel.props.style.boxShadow.includes('1px'), 'selected ring is stronger than a 0px stroke')
+  assert.equal(sel.props.style.boxShadow, 'none', 'RC11: selection is a SURFACE, not an inset ring (the pill-law converged here too)')
+  assert.equal(sel.props.style.background, 'var(--wf-selected)', 'selected card rides the SELECTED surface token')
+  assert.equal(sel.props.style.borderColor, 'var(--wf-selected-border)', 'the selected border is the table-sourced selected edge')
   // 2.1 (D12/G8-078): the unregistered 120/160ms inspection transition is DELETED —
   // the DESIGN matrix row 'Telemetry / selection / reframe' sets motion to None;
   // hover lift and the selection ring stay, and they change INSTANTLY.
@@ -449,7 +479,7 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   const ps = mod.PolishStyles()
   const styleEl = render(ps)
   assert.equal(styleEl.type, 'style', 'PolishStyles renders a <style> element')
-  assert.match(String(styleEl.props.href), /hermes-workflows\.\d+\.css$/, 'href carries a numeric version for React 19 href-precedence dedupe')
+  assert.match(String(styleEl.props['data-href']), /hermes-workflows\.\d+\.css$/, 'RC11: the digest identity rides data-href (a real href would LINK the sheet and kill its children); the numeric shape survives')
   const css = styleEl.props.children
   const mediaAt = css.indexOf('prefers-reduced-motion')
   const kfAt = css.indexOf('@keyframes')
@@ -462,7 +492,10 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.ok(css.includes('wf-attention') && css.includes('wf-pulse'),
     'the hoisted keyframes are the same animation names the admitted classes invoke (one vocabulary)')
   assert.ok(/@keyframes\s+[A-Za-z0-9_-]+\s*\{[^}]*border-color/.test(css), 'the gate nag keyframe animates border-color')
-  assert.ok(!/position:\s*fixed/.test(css) && !/html\s*\{|body\s*\{/.test(css),
+  // The guard is about ELEMENT selectors. Round 2's type tiers ship as
+  // classes (.wf-body is the 13px tier), so the pattern anchors: a bare
+  // 'html {'/'}body {' is banned, '.wf-body {' is plugin-owned.
+  assert.ok(!/position:\s*fixed/.test(css) && !/(^|[}\s])(html|body)\s*\{/.test(css),
     'the injector styles only plugin-owned classes (no global page styles)')
 }
 
@@ -487,10 +520,20 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   sdkMod.queries.list = { runs: [{ id: 'r', name: 'my run', status: 'running', owner: { session_id: 'S1' }, started }] }
   sdkMod.queries.run = { id: 'r', name: 'my run', status: 'running', started,
     graph: { nodes: NODES }, nodes: STATES, gate: GATE, owner: { session_id: 'S1' }, events: [] }
+  // RC11 re-roll (cause 1): the record opens only on deliberate navigation —
+  // the test selects the run the way a click does (the atom), then renders.
+  mod.$selRun.set('r')
   const page = mod.WorkflowsPage()
   assert.ok(page, 'WorkflowsPage renders with a selected run')
-  const bars = findBy(page, n => n.props?.style?.background && /gradient/.test(String(n.props.style.background)))
-  assert.ok(bars.length >= 1, 'the tab header strip renders the state-keyed gradient accent bar')
+  // RC11 (F3): the gradient plate is deleted. RC11 round 4: the 1px accent
+  // strip that replaced it is deleted too — three record frames read it as an
+  // unexplained second top rule — and the run's state colour rides the ONE
+  // header row's status word (item 6: 'the status word is the first coloured
+  // text in the row'), on a registered tone var, either family.
+  const bars = findBy(page, n => n.props?.style?.height === 1 && /var\(--(?:ui|wf)-/.test(String(n.props.style.background)))
+  assert.equal(bars.length, 0, 'no 1px accent strip above the header (no gradient plate, no second top rule)')
+  const word = findBy(page, n => n.props?.className === 'wf-rec-status' && /var\(--(?:ui|wf)-/.test(String(n.props?.style?.color)))
+  assert.ok(word.length >= 1, 'the header status word carries the state tone (registered tone var)')
   const stripText = textOf(page)
   assert.ok(stripText.includes('my run'), 'strip names the run')
   assert.ok(/animate-pulse/.test(
@@ -511,9 +554,15 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   // bracket-digit Tailwind: ONLY the #48-approved pre-existing allow-list
   // 2.1 (D18): max-w-[8rem] dies with the truncated fact column; the 13px
   // fact baseline rides an inline style, not a novel bracket class.
-  const ALLOWED_BRACKET = ['text-[0.6875rem]']
+  // RC-20 (REVISIONS item 24) deleted the last arbitrary-value size class:
+  // every tier rides a sheet class now, so the allow-list is empty.
+  const ALLOWED_BRACKET = []
   const seen = new Set()
-  for (const m of src.matchAll(/className: '([^']*)'|className: cn\(([^)]*)\)/g)) {
+  // Class lists reach the DOM three ways in this file: a className literal, a
+  // cn(...) call, and box('...') — the file's own helper, whose first argument is
+  // the whole class list. Scanning only the first two let an arbitrary value
+  // through (text-[0.8125rem] at the receipt pill), so both guards name all three.
+  for (const m of src.matchAll(/className: '([^']*)'|className: cn\(([^)]*)\)|box\('([^']*)'/g)) {
     const body = (m[1] || m[2] || '')
     for (const c of body.split(/[\s'",+]+/)) if (/\[[0-9]/.test(c)) seen.add(c)
   }
@@ -524,7 +573,11 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   // className — all live animation rides the hoisted, admitted sheet. Comment
   // mentions of the old class name are history, not shipped bytes.
   const anim = new Set()
-  for (const m of src.matchAll(/className: '([^']*)'|className: cn\(([^)]*)\)/g)) {
+  // Class lists reach the DOM three ways in this file: a className literal, a
+  // cn(...) call, and box('...') — the file's own helper, whose first argument is
+  // the whole class list. Scanning only the first two let an arbitrary value
+  // through (text-[0.8125rem] at the receipt pill), so both guards name all three.
+  for (const m of src.matchAll(/className: '([^']*)'|className: cn\(([^)]*)\)|box\('([^']*)'/g)) {
     const body = (m[1] || m[2] || '')
     for (const c of body.split(/[\s'",+]+/)) if (/^animate-/.test(c)) anim.add(c)
   }
@@ -578,21 +631,29 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   const pillEl = canary.Pill({ run: { id: 'p', name: 'p', status: 'held' }, sid: 'S', open: true, onToggle: () => {} })
   assert.equal(pillEl.props.style.border, `1px solid ${CANARY.held.borderColor}`,
     'F3: Pill border IS NODE_TONE.held.borderColor — table perturbation moves it (no hardcoded stroke-secondary)')
-  assert.ok(String(pillEl.props.style.boxShadow).includes(CANARY.held.color),
-    'F3: Pill open ring colour comes from the table too')
+  // RC11: the open ring became a SURFACE — the pressed state rides the
+  // SELECTED token; the border still comes from the perturbed table above.
+  assert.equal(pillEl.props.style.boxShadow, 'none', 'RC11: the open pill carries no ring')
+  assert.match(String(pillEl.props.style.background), /--wf-selected/, 'the pressed pill rides the SELECTED surface token')
 
   // F3 · Dot's running branch consults the table BEFORE its early return.
   const dot = canary.Dot({ status: 'running' })
-  assert.equal(dot.props.style.background, CANARY.running.color,
+  // RC11 (22/parity): the running identity is the chevron GLYPH — text wears
+  // the tone via color, the retired dot wore it via background. The law binds
+  // unchanged: perturbing the table moves the rendered glyph.
+  assert.equal(dot.props.style.color, CANARY.running.color,
     'F3: Dot(running) colour IS NODE_TONE.running.color at render time (no frozen bg-(--ui-accent) early-return)')
   assert.ok(!/animate-|wf-pulse/.test(dot.props.className), '2.1: bare Dot(running) is static (unknown activity); the colour law above still binds')
 
   // F3 · dead arrowhead follows NODE_TONE.failed like the failed stroke does.
   // RC ch4: mkEdges also needs the route-identity pair (real cycle from the
   // canary module, so the canary table probe still moves strokes+heads).
-  const mkEdges = table => new Function('jsx', 'jsxs', 'useId', 'NODE_TONE', 'edgeFlowPolicy', 'routeTint', 'ROUTE_TINTS',
+  // r4:tone: the settled/queued wires read the WIRE table (EDGE_TONE), so the
+  // harness hands it a canary wire table too — perturbing it moves those wires.
+  const WIRE = { done: 'var(--canary-wire-done)', pending: 'var(--canary-wire-pending)' }
+  const mkEdges = table => new Function('jsx', 'jsxs', 'useId', 'NODE_TONE', 'EDGE_TONE', 'edgeFlowPolicy', 'routeTint', 'ROUTE_TINTS',
     `${grabFn('routeEdge')}\n${grabFn('edgeTone')}\n${grabFn('nodeState')}\n${grabFn('Edges')}; return Edges`)(
-    jsx, jsxs, () => 'probe-0', table, mod.edgeFlowPolicy, canary.routeTint, canary.ROUTE_TINTS)
+    jsx, jsxs, () => 'probe-0', table, WIRE, mod.edgeFlowPolicy, canary.routeTint, canary.ROUTE_TINTS)
   const deadEdges = mkEdges(C)({
     nodes: [{ id: 'a' }, { id: 'b', after: ['a'] }],
     rects: { a: { x: 0, y: 0, w: 100, h: 40 }, b: { x: 260, y: 0, w: 100, h: 40 } },
@@ -603,17 +664,19 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.equal(deadMarker.props.fill, CANARY.failed.color,
     'F3: dead arrowhead fill follows NODE_TONE.failed.color (stroke and head move together)')
 
-  // F3 · NodeCard selection ring rides the table (was a stray --ui-accent).
+  // RC11: selection is a SURFACE, not a status-tinted ring (the #48 F3
+  // color-mix ring law was superseded by the SELECTED token).
   const selCard = canary.NodeCard({ runId: 'r', def: { id: 'x', type: 'agent' }, st: { status: 'done' }, gate: null, owner: {}, events: [], selected: true })
-  assert.ok(String(selCard.props.style.boxShadow).includes(CANARY.done.color),
-    'F3: selected NodeCard ring colour is the table value (color-mix of tone.color)')
+  assert.equal(selCard.props.style.boxShadow, 'none', 'RC11: the selected card carries no tinted ring')
+  assert.equal(selCard.props.style.background, 'var(--wf-selected)', 'RC11: selected rides the SELECTED surface token')
 
   // F3 · MiniGraph open fan-out pill border rides the table too.
   // RC ch4: the pill's isOpen law is `openDef?.id === def.id` (openDef came
   // through fanOpenFor, run-keyed) — the harness feeds the already-resolved
   // openDef for the same run the pill strip belongs to.
   const openPillFn = new Function('jsx', 'jsxs', 'nodeState', 'states', 'gate', 'detail', 'fanOpen', 'openDef', 'Dot', 'MINI', 'NODE_TONE', 'FanStack',
-    `${grabFn('nodeState')}\n${constArrow('const pill = def =>')}\nreturn pill`)(
+    // RC11 O-3: the pill's model word rides the two module helpers.
+    `${grabFn('nodeState')}\n${grabFn('modelOf')}\n${grabFn('modelChip')}\n${constArrow('const pill = def =>')}\nreturn pill`)(
     jsx, jsxs, (def, st, g) => (st[def.id] || {}).status || 'pending', { gen: { status: 'running' } }, null, { id: 'r' },
     { runId: 'r', nodeId: 'gen' }, { id: 'gen', fanout: {} }, () => jsx('i', {}), { pillH: 22 }, C, props => props.children)
   const openLabel = openPillFn({ id: 'gen', type: 'agent', fanout: { items: [1] } })
@@ -640,10 +703,10 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
     // 2.1 (D14/G8-077): the shimmer is the admitted CSS class on --dur-flow —
     // the SMIL <animate> child (unregistered 0.9s) is deleted; base renders
     // zero animation children and zero animation classes.
-    assert.equal(f4paths[0].props.className, 'wf-edge-flow',
-      'F4: an admitted data edge at the consumer\'s running moment carries the registered march class')
+    assert.equal(f4paths[0].props.className, 'wf-route-draw',
+      'RC11: an admitted data edge draws in ONCE via the registered route class (the march is dead)')
     assert.equal(findBy(f4paths[0], n => n.type === 'animate').length, 0, 'F4: no SMIL child survives anywhere')
-    assert.equal(f4paths[0].props.stroke, CANARY.running.color, 'shimmer stroke rides the perturbed table')
+    assert.equal(f4paths[0].props.stroke, WIRE.done, 'RC11 + r4:tone: the arrival shimmer is gone — a done\u2192running wire reads the quiet WIRE tier from the perturbed wire table, never the word tone')
     assert.match(String(f4paths[0].props.markerEnd), /-live\)/, 'shimmer edge keeps the live marker')
     const plain = E({ nodes: f4nodes, rects: f4rects, states: { gen: { status: 'done' }, fan: { status: 'running' } }, dataEdges: [] })
     const plainGroups = plain.props.children.filter(n => n.type === 'g')
@@ -672,14 +735,14 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
     assert.ok(okEdge && badEdge, 'F5: diamond renders both feeding routes')
     for (const [label, g] of [['ok->join', okEdge], ['bad->join', badEdge]]) {
       const sp = g.props.children.filter(c => c.type === 'path')[0]
-      assert.equal(sp.props.strokeDasharray, '3 3', `F5: ${label} carries the dead dash`)
+      assert.equal(sp.props.strokeDasharray, '3 4', `F5: ${label} carries the dead dash (RC11 3/4)`)
       assert.match(String(sp.props.markerEnd), /-dead\)/, `F5: ${label} carries the dead marker`)
       assert.equal(findBy(sp, n => n.type === 'animate').length, 0, `F5: ${label} never animates`)
     }
     // control: with no failed sibling the ok->join route is a calm ready route
     const ready = mkEdges(C)({ nodes: dnodes, rects: drects, states: { ok: { status: 'done' }, bad: { status: 'done' }, join: {} } })
     const readyOk = ready.props.children.filter(n => n.type === 'g').find(n => n.key === 'ok->join')
-    assert.notEqual(readyOk.props.children.filter(c => c.type === 'path')[0].props.strokeDasharray, '3 3', 'F5 control: a READY join does not dead-dash (readiness, not pessimism)')
+    assert.notEqual(readyOk.props.children.filter(c => c.type === 'path')[0].props.strokeDasharray, '3 4', 'F5 control: a READY join does not dead-dash (readiness, not pessimism)')
   }
 
   // F5 superseded by RC ch4 (bd_2026-11-13-33h): FanStack's policy mapping

@@ -50,6 +50,8 @@ regex:^(DOT, HY|OTHER|UNDER|BEDROCK_DOT, BEDROCK_HY) =
 tests/test_forbidden_route_identity_e0yqy.py:26
 # Quota identity fixture: Anthropic '.'->'-' folding is only exercised by a claude-prefixed id (neutral model name; every other line is scrub-clean).
 tests/test_door_quota_route_identity_rq169.py:53
+# Desktop parity with the quota identity fixture: only this synthetic provider-prefixed form exercises punctuation folding.
+regex:^  const punctuationModel = 'claude-synthetic-3\.5-preview'$
 tests/test_fatal_quota_24.py
 tests/test_tiers.py
 tests/test_model_preflight_0924.py

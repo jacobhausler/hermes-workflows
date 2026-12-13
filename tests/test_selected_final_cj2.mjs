@@ -95,11 +95,14 @@ async function witness(view, nodeId, index) {
     tab.onClick()
     const after = show(view)
     assert.ok(buttons(after).find(p => p.children === name).style.border.includes('--ui-accent'), `active ${name}`)
-    const body = after.props.children[1].props.children.props.children[1]
+    // RC11 round 3 (item 23): the panel is ONE column — [strip, facts, payload]
+    // — and the payload column is [tab strip, log head, body]. The old 2fr/3fr
+    // split put the tab column at children[1]; the column rework moved it last.
+    const body = after.props.children[2]
     const full = norm(text(body))
     tabs[name] = { text: full, body: norm(full.replace(/^(Log Output Prompt Final) /i, '')).replace(/ (Log Output Prompt Final) /gi, ' ') }
     // The Final body pre sits in its `final`-labelled section inside the tab
-    // column (after.children[1]). The Output dump is itself a JSON pre whose
+    // column (after.children[2]). The Output dump is itself a JSON pre whose
     // nested keys can read 'final', and other sections carry their own pres,
     // so the section is bounded by its label and the next one.
     if (name === 'Final') {
@@ -112,7 +115,10 @@ async function witness(view, nodeId, index) {
     }
   }
   const tree = show(view)
-  const badges = [...walk(tree.props.children[0])].filter(x => x.type === 'Badge').map(text)
+  // RC11 round 3 (RC-15/S2): the strip row wears the status WORD (the lowercase
+  // tinted span), not a Badge duplicating it — the pin reads the word.
+  const badges = [...walk(tree.props.children[0])]
+    .filter(x => x.type === 'span' && x.props?.style?.textTransform === 'lowercase').map(text)
   const chat = buttons(tree).find(p => p.children === 'Open recorded conversation')
   if (chat) await chat.onClick()
   return { tabs, badges, title, finalTone, calls: [...calls] }

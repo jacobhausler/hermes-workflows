@@ -1,9 +1,9 @@
 // Session workflow tray above the composer (#230): the shipped #22 tray is
 // aligned to the owner's PICTURED density — collapsed default is ONE slim
 // row `[chevron] N running workflows`, expand-in-place renders THICK per-run
-// rows (name, status dot, nodes_done/nodes_total + mini progress bar, current
-// running node id, gate-question snippet when held, elapsed), a run-row click
-// opens the EXISTING shared MiniGraph for THAT run, and terminal runs leave
+// rows (name, status, exact progress/facts, current running node id, elapsed),
+// held decisions stay on the fleet row, a tray row offers one Open handoff, a
+// run-row click opens the EXISTING shared MiniGraph for THAT run, and terminal runs leave
 // the tray with NO 60 s recap window (the owner's screenshot template has
 // none; the pure trayRecap model stays for pane-side parity, the tray itself
 // never renders it). Same idiom as test_run_tray.mjs: fake run ledgers +
@@ -131,18 +131,27 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   assert.ok(live.length >= active.length, 'the live set holds every splitRuns active row')
 }
 
-// -- 3. pictured density: `N running workflows` over the live set -------------------
+// -- 3. pictured density: approved attention-first collection caption ------------
 {
   const runs = [
     mk('h1', 'held', 'S1'),
+    mk('p1', 'partial', 'S1'),
     mk('b1', 'running', 'S1'),
-    mk('b2', 'running', 'S1'),
-    mk('f1', 'done', 'S1'),   // terminal -> NOT counted, NEVER lingers
+    mk('f1', 'done', 'S1'),   // clean history remains outside the composer collection
   ]
   const label = trayRunningLabel(runs)
-  assert.equal(label.count, 3, 'count is the LIVE set (held + running); terminal runs leave')
-  assert.match(label.line, /^3 running workflows$/, `pictured line, got: ${label.line}`)
-  assert.equal(trayRunningLabel([]).line, '0 running workflows', 'empty live set reads 0 running workflows (never fabricated)')
+  assert.equal(runs.length, 4, 'source rows include one history record beside three collection rows')
+  assert.equal(label.count, 3, 'caption count is the held/partial/running collection, excluding clean history')
+  // REVISIONS item 14 + review #51: the leading number is the ACTIVE pill
+  // total; the attention count is stated separately so one running row never
+  // reads as needing the operator ("3 need you" over 2 attention rows + 1 run).
+  assert.equal(label.line, '2 of 3 runs need you · 1 held · 1 partial', `mixed tray caption, got: ${label.line}`)
+  assert.equal(trayRunningLabel([mk('h1', 'held', 'S1'), mk('b1', 'running', 'S1'), mk('b2', 'running', 'S1')]).line,
+    '1 of 3 runs needs you · 1 held', 'a single attention row keeps its singular verb and the full total')
+  assert.equal(trayRunningLabel([mk('h1', 'held', 'S1'), mk('p1', 'partial', 'S1')]).line, '2 runs need you · 1 held · 1 partial',
+    'held + partial use the exact attention-first copy')
+  assert.equal(trayRunningLabel([mk('b1', 'running', 'S1')]).line, '1 active run', 'no attention -> N active runs, no echo breakdown')
+  assert.equal(trayRunningLabel([]).line, 'No active runs', 'empty set reads No active runs (never a fabricated count)')
   // No 60 s recap window on the tray: finished-only ledgers are hidden AT ONCE
   // at any wall clock (trayRecap remains a pure pane-side model, untouched).
   // est-z717: trayShouldShow's SECOND arg is now the settings gate (the old
@@ -173,17 +182,19 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   const collapsed = mod.RunTrayRow({ runs: mod.trayScoping([mk('b1', 'running', 'S1'), mk('f1', 'done', 'S1')], 'S1'), expanded: false })
   assert.ok(collapsed, 'collapsed tray row renders')
   const txt = textOf(collapsed)
-  assert.match(txt, /1 running workflows/, `collapsed row reads the pictured density, got: ${txt}`)
+  assert.match(txt, /1 active run\b/, `collapsed row reads the honest caption, got: ${txt}`)
   assert.equal(txt.trim().split(/\s+/).filter(t => t === '▾' || t === '▴').length, 1,
     'exactly ONE chevron on the slim row')
   assert.ok(/▾/.test(txt), 'collapsed chevron points down (flipChevron(false) === ▾)')
   assert.equal(flipChevron(false), '▾'); assert.equal(flipChevron(true), '▴')
   assert.equal(flipChevron('▴'), '▾', 'flipChevron flips the current glyph (pure transition fn)')
-  // Inline styles only (purged Tailwind): no className on the collapsed row.
+  // Purged-Tailwind law: no host utility class on the row. RC11 r4: the band
+  // rides the PLUGIN's own sheet class (.wf-tray-head, injected with the
+  // plugin), never a Tailwind utility the host build could purge.
   const row = collapsed.type === 'div' || typeof collapsed.type === 'string' ? collapsed : null
   assert.ok(row, 'collapsed row is a plain element')
-  assert.equal(row.props.className, undefined, 'collapsed slim row uses INLINE styles only (no Tailwind class)')
-  assert.ok(row.props.style, 'collapsed row carries inline styles')
+  assert.equal(row.props.className, 'wf-tray-head', 'collapsed row uses the plugin sheet class only (no Tailwind utility)')
+  assert.match(src, /\.wf-tray-head \{[^}]*min-height: var\(--wf-touch\)/, 'the sheet rule carries the 44px band')
   // Every colour on the collapsed row reads the ONE --ui var table.
   const flat = JSON.stringify(collapsed)
   for (const m of flat.matchAll(/color:\s*["']([^"']+)["']/g)) {
@@ -191,7 +202,7 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   }
 }
 
-// -- 5. expand-in-place: THICK rows with name, dot, x/y + bar, node id, snippet, elapsed --
+// -- 5. expand-in-place: rows keep name, status, x/y + facts, node id, elapsed --
 {
   globalThis.__stubRuns = [
     mk('h1', 'held', 'S1', { started: '2026-10-05T03:40:00Z', nodes_done: 1, nodes_total: 3, nodes: { prep: { status: 'done' }, go: { status: 'held' }, post: { status: 'pending' } }, held_gate: { id: 'go', question: 'Ship the cut to prod?', options: ['ship', 'hold'] } }),
@@ -206,37 +217,36 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   assert.ok(txt.includes('b1') && txt.includes('h1'), 'expanded tray names each live run')
   assert.ok(txt.includes('2/5'), 'thick row shows nodes_done/nodes_total')
   assert.ok(txt.includes('→ c'), 'thick row shows the CURRENT running node id')
-  assert.ok(txt.includes('Ship the cut'), 'held row shows the gate-question snippet')
+  assert.ok(!txt.includes('Ship the cut'), 'the tray does not duplicate the held question')
+  assert.equal(findBy(open, n => typeof n.type === 'function' && n.type.name === 'GateActions').length, 0,
+    'the expanded tray is a handoff, not a second gate decision surface')
   assert.ok(/\d+m( \d+s)?/.test(txt), 'thick row shows elapsed time')
-  // 2.1 (P13/D6): the invented 0% bar stub is replaced by the PROGRESS RING —
-  // stroke fill speaks the ratio ONLY when known, beside the exact x/y text.
+  // The visible held/running rows keep their exact facts; clean completion is
+  // history and stays in Workflows rather than entering the composer collection.
   const byKey = key => findBy(open, n => n.key === key)
-  const rings = findBy(open, n => n.type === 'svg')
-  assert.ok(rings.length >= 2, `every thick row carries a progress ring (2 live rows) — saw ${rings.length}`)
-  const arcs = findBy(open, n => n.type === 'circle' && String(n.props?.strokeDasharray || '').includes(' '))
-  assert.equal(arcs.length, 3, 'one measured arc per KNOWN ratio — the visible clean row counts too (d1: 3/3)')
-  // The clean run stays counted: ≤6 clean rows render directly (N05 bucket).
+  assert.equal(findBy(open, n => n.type === 'svg').length, 0, 'tray rows carry no progress ring (ratio = x/y text)')
+  assert.ok(!txt.includes('3/3'), 'the clean history row and its metrics are absent from the tray')
+  assert.equal(findBy(open, n => n.props?.className === 'wf-tray-row').some(n => n.props['data-tray-row'] === 'd1'), false,
+    'the clean run does not render in the composer collection')
   assert.ok(!txt.includes('last run done'), 'NO 60 s recap window on the tray')
-  const doneRows = findBy(open, n => n.key === 'rr-d1')
-  assert.equal(doneRows.length, 1, '2.1 (N05): clean work within the fold limit renders — never silently gone')
   // Click 2: the row click opens the EXISTING shared MiniGraph for THAT run —
   // the runQuery key equals the clicked id (stub records it).
   const rowClick = keyed(open, 'rr-b1')[0]
   assert.ok(rowClick, 'b1 thick row rendered')
   rowClick.props.onClick({ stopPropagation: () => {} })
-  const mini = findBy(open, n => typeof n.type === 'function' && n.type.name === 'MiniGraph')
-  assert.equal(mini.length, 1, 'exactly one accordion-opened row renders the shared MiniGraph')
+  // RC11 r4 (RC-17 node-strip pill law): the accordion body is the text-only
+  // chain (TrayChain) for THAT run, not the Dot/connector MiniGraph.
+  const mini = findBy(open, n => typeof n.type === 'function' && n.type.name === 'TrayChain')
+  assert.equal(mini.length, 1, 'exactly one accordion-opened row renders the node chain')
   assert.equal(globalThis.__stubLastRunId, 'b1', 'runQuery key equals the CLICKED run id')
-  assert.ok(txt.includes('open ↗'), 'row keeps the bigger-pane escalation')
+  assert.ok(byKey('open').some(n => n.props?.children === 'Open'), 'row keeps the bigger-pane escalation (one ghost Open)')
   globalThis.__stubOverrides = null
 }
 
 // -- 6. dedupe via the REAL SessionStrip render (item 5) ----------------------------
 {
   sdkReload: {
-    // DirectiveCard + pill rail stay as they are; exactly ONE GateActions per
-    // held run across the WHOLE strip (tray owns the release surface; the
-    // rail keeps suppressGates).
+    // DirectiveCard + pill rail stay as they are; tray rows expose Open only.
     const runs = [
       mk('h1', 'held', 'S1', { held_gate: { id: 'g1', question: 'Ship?', options: ['a'] } }),
       mk('h2', 'held', 'S1', { started: '2026-10-05T03:30:00Z', held_gate: { id: 'g2', question: 'Deploy?', options: ['a'] } }),
@@ -246,12 +256,20 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
     globalThis.__stubOverrides = new Map([[mod.$trayOpen, { expanded: true, openRun: null }], [mod.$trayGate, true]])
     const tree = SessionStrip()
     const ga = findBy(tree, n => typeof n.type === 'function' && n.type.name === 'GateActions')
-    assert.equal(ga.length, 2, 'exactly ONE GateActions per held run (2 held runs -> 2 release surfaces, no dupes)')
+    assert.equal(ga.length, 0, 'no GateActions are duplicated inside the expanded tray')
+    assert.equal(findBy(tree, n => n.props?.className === 'wf-tray-open' && n.props?.children === 'Open').length, 3,
+      'each of the three active tray items has exactly one Open handoff')
+    const fleetRow = mod.PaneRow({ run: mk('fleet-gate', 'held', 'S1', {
+      held_gate: { id: 'fleet-g', question: 'Fleet decision?', options: ['approve', 'hold'] }
+    }), thisChat: false })
+    assert.equal(findBy(fleetRow.props.title, n => typeof n.type === 'function' && n.type.name === 'GateActions').length, 1,
+      'the fleet held row still owns the real gate decisions')
+    assert.ok(textOf(fleetRow.props.title).includes('Fleet decision?'), 'the fleet row still presents the exact gate question')
     const rail = findBy(tree, n => typeof n.type === 'function' && n.type.name === 'PillRail')
     assert.equal(rail.length, 1, 'the pill rail stays mounted, untouched, beside the tray')
-    // 2.1 (D3): the suppressGates PLUMBING is deleted — the pill simply owns
-    // no release surface anymore; one GateActions per held run, on the tray.
-    assert.ok(!('suppressGates' in rail[0].props), 'the second-surface suppressor is deleted, not left inert')
+    // 2.1 (D3): the pill remains only a navigation surface; gate decisions
+    // stay with the fleet row and are not duplicated by either tray row.
+    assert.ok(!('suppressGates' in rail[0].props), 'the retired second-surface suppressor stays deleted')
     assert.equal(findBy(tree, n => typeof n.type === 'function' && n.type.name === 'DirectiveCard').length, 0,
       'SessionStrip renders no DirectiveCard (the in-transcript card stays transcript-side, untouched)')
     assert.match(src, /TRANSCRIPT_DIRECTIVE_AREA/, 'DirectiveCard registration untouched (transcript directives area)')
@@ -319,7 +337,7 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
   assert.deepEqual(norm(mirror.RunTrayRow(props)), norm(mod.RunTrayRow(props)),
     'mirror collapsed row renders the SAME tree as plugin.js (design-doc truth)')
   const mTxt = textOf(mirror.RunTrayRow(props))
-  assert.match(mTxt, /1 running workflows/, 'mirror collapsed row reads the pictured density too')
+  assert.match(mTxt, /1 active run\b/, 'mirror collapsed row reads the honest caption too')
   assert.ok(/▾/.test(mTxt), 'mirror collapsed chevron points down')
   // Thick rows render through the mirror too (real bodies, not null).
   const thick = mirror.RunTrayRunRow({ run: mk('b1', 'running', 'S1', { nodes_done: 2, nodes_total: 5 }), band: 'building', open: false })
@@ -327,7 +345,7 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
   assert.match(textOf(thick), /2\/5/, 'mirror thick row shows node progress')
 }
 
-// -- 9. review #233 (zap @7e1cce8): blank-sid root parity + rail release surface -----
+// -- 9. review #233 (zap @7e1cce8): blank-sid root parity + fleet gate ownership -----
 {
   // Root parity at blank sid: the mount owner pre-scopes under the
   // focus-degraded law and hands RunTray sid ''. The mirror must render the
@@ -346,9 +364,9 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
   const p1 = { runs, sid: 'S1', trayOpen: null, trayRef: { current: null }, trayEnabled: true }
   assert.equal(ws(mirror.RunTray(p1)), ws(mod.RunTray(p1)), 'nonblank-sid parity control')
 
-  // Rail release surface: the rail suppresses gate controls ONLY while the
-  // tray actually supplies them (enabled + expanded). Disabled, unanswered
-  // settings, or a collapsed tray -> the rail keeps the inline release.
+  // Fleet rows own gate decisions. The session strip and its tray are
+  // navigation/handoff surfaces, so they never mount GateActions regardless
+  // of the tray setting or disclosure state.
   const held = [
     mk('h1', 'held', 'S1', { held_gate: { id: 'g1', question: 'Ship?', options: ['a'] } }),
     mk('b1', 'running', 'S1'),
@@ -363,19 +381,18 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
   ]) {
     globalThis.__stubOverrides = overrides
     const tree = SessionStrip()
-    // 2.1 (D3/P08): the rail carries NO release surface at all — the
-    // suppressor prop is dead plumbing; gate release lives on the expanded
-    // tray row and on the record page's gate card.
     assert.ok(!('suppressGates' in railOf(tree).props), `${label}: no suppressor prop — nothing to suppress`)
-    assert.equal(gaOf(tree), 0, `${label}: the collapsed strip shows no inline release (it is not a second surface)`)
+    assert.equal(gaOf(tree), 0, `${label}: the session strip is not a gate decision surface`)
   }
   globalThis.__stubOverrides = new Map([[mod.$trayGate, true], [mod.$trayOpen, { expanded: true, openRun: null }]])
   const exp = SessionStrip()
-  // 2.1 (D3): expanded — the tray row IS the release; the rail never had one.
+  // Expanded rows still expose only their Open handoff.
   assert.ok(!('suppressGates' in railOf(exp).props), 'gate on + expanded: no suppressor prop exists')
-  assert.equal(gaOf(exp), 1, 'gate on + expanded: exactly one release action (the held tray row, no duplicate)')
+  assert.equal(gaOf(exp), 0, 'gate on + expanded: GateActions remains absent from the tray')
+  assert.equal(findBy(exp, n => n.props?.className === 'wf-tray-open' && n.props?.children === 'Open').length, 2,
+    'the two active items each retain one Open handoff')
   globalThis.__stubOverrides = null
 }
 
 rmSync(tmp, { recursive: true, force: true })
-console.log('ALL PASS test_session_tray (live-set model + splitRuns parity, cron/owner law, pictured `N running workflows` density, slim collapsed row + flipChevron, thick rows w/ bar+node id+snippet+elapsed, MiniGraph for the clicked run, dedupe GateActions, collapse laws, single implementation)')
+console.log('ALL PASS test_session_tray (live-set model + splitRuns parity, cron/owner law, honest caption, slim collapsed row + flipChevron, exact row facts, text-only chain, one Open per tray item, gate decisions stay on fleet, collapse laws, single implementation)')

@@ -180,8 +180,13 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
   assert.ok(texts.includes('4/7'), 'pill shows done/total')
   const pills = findBy(tree, n => typeof n.type === 'function' && n.type.name === 'Pill')
   assert.equal(pills.length, 2, 'one Pill per live run')
-  const dots = pills.flatMap(p => findBy(render(p), n => typeof n.type === 'function' && /Dot$/.test(n.type.name)))
-  assert.equal(dots.length, 2, 'every pill leads with a Dot ([Dot][short name][done/total])')
+  // RC11 round 4 (RC-17, REVISIONS item 14): the pill is ONE 13px line led by
+  // the status GLYPH in tone ink — the Dot lead is retired with the
+  // two-baseline anatomy ([glyph][name][· word][· done/total]).
+  const glyphs = pills.flatMap(p => findBy(render(p), n => n.key === 'glyph'))
+  assert.equal(glyphs.length, 2, 'every pill leads with its status glyph ([glyph][short name][done/total])')
+  assert.equal(pills.flatMap(p => findBy(render(p), n => typeof n.type === 'function' && /Dot$/.test(n.type.name))).length, 0,
+    'no Dot on the pill (status is glyph + word, item 14)')
 
   // 2.1 (P08/D3): the pill-embedded GateActions is DELETED — the pill is a
   // glance surface; gate RELEASE lives on the expanded tray row (pinned in
@@ -306,9 +311,12 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
   const st = openEl?.props?.style || {}   // the ring lives on the Pill div itself
   assert.ok(typeof st.border === 'string' && st.border.includes('1px solid') && !st.border.includes('box-shadow'),
     'border is a clean 1px stroke, never a concatenated box-shadow string (F8)')
-  assert.ok(st.boxShadow && st.boxShadow.includes('inset 0 0 0 1px'), 'open pill gets the inset ring via boxShadow (F8)')
+  // RC11 (F8 successor): the inset ring is dead — the open pill is a PRESSED
+  // surface (--wf-selected); boxShadow stays off; the border stays clean.
+  assert.equal(st.boxShadow, 'none', 'open pill carries no ring — the selected surface does (RC11)')
+  assert.match(String(st.background), /--wf-selected/, 'open pill rides the SELECTED surface token')
   const closed = mod.Pill({ run: heldP, sid: 'S1', open: false, onToggle: () => {} })
-  assert.ok(closed?.props?.style?.boxShadow === undefined, 'closed pill has no ring')
+  assert.equal(closed?.props?.style?.boxShadow, 'none', 'closed pill carries no ring either')
 }
 
 console.log('ALL PASS test_pill_rail (railModel ordering/cap/overflow/progress, PillRail row + GateActions, SessionStrip integration)')

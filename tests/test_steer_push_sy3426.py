@@ -499,11 +499,13 @@ out, gw, r2 = under_gateway("sy3426-timeout", [("sess-sy3426-t", 9, None)],
 lines = inbox_lines(r2)
 check("b/real timeout in the client: queued fallback, exactly one inbox line in today's shape",
       len(gw.calls) == 1 and len(lines) == 1 and lines[0]["node"] == "b"
-      and lines[0]["text"] == "under the wire" and set(lines[0]) == {"node", "text", "at"},
+      and lines[0]["text"] == "under the wire" and set(lines[0]) == {"node", "text", "at", "steer_line_id"}
+      and len(lines[0]["steer_line_id"]) == 32,
       json.dumps([gw.calls, lines]))
 check("b/real timeout: steer.queued says so (push_timed_out) and the reply keeps queue wording",
       any(e["event"] == "steer.queued" and e.get("push_reason") == "push timed out"
-          and e.get("push_timed_out") is True for e in steer_events(r2))
+          and e.get("push_timed_out") is True and len(lines) == 1
+          and e.get("steer_line_id") == lines[0]["steer_line_id"] for e in steer_events(r2))
       and out.get("ok") is True and out.get("delivery", "").startswith("queued"),
       json.dumps([out, steer_events(r2)]))
 # est-sy342.81 B1 (verdict 7540452481): the appended reply text on a TIMED-OUT
