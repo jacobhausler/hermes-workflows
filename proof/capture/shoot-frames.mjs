@@ -22,6 +22,7 @@ import crypto from 'node:crypto'
 import { TRAY_GEOM } from './tray-geom.mjs'
 import { FRAME11_ENGINE_INPUTS } from './frame11-proof.mjs'
 import { FRAME11_PAYLOAD_ROUTE, generateFreshDemoSteer } from './fresh-demo-steer.mjs'
+import { DRAWER_MODE, drawerTrackLaw, nearestClearPx, occludedCards } from './ladder-laws.mjs'
 
 const ROOT = process.cwd()
 const OUT = (() => {
@@ -117,8 +118,8 @@ export const FRAMES = [
   { frame: '19-lifecycle-gallery.png', state: 'fleet', run: 'demo-sparse12', open: true, ...D, theme: 'dark',
     notes: 'O-2 product record: visible status words and tones on the 12-node sweep and fleet rail. Not a bench gallery or a full status-token census.' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', ladder: true,
-    panelWidths: [640, 720, 792, 1440, 2560],
-    notes: 'O-2 product record: selected lanes panel reflowed on the same run/page at 640, 720, 792, 1440, and 2560px without forced scrolling; each width has a separate PNG and measured tier, drawer/stack placement, and whole-panel-in-viewport bounds. The 1440 main shot also retains the gate-answer interaction and saved receipts.' },
+    panelWidths: [640, 720, 792, 1440, 1800, 2560],
+    notes: 'O-2 product record: selected lanes panel reflowed on the same run/page at 640, 720, 792, 1440, 1800 (the intermediate xwide column) and 2560px without forced scrolling; each width has a separate PNG and a measured tier, drawer mode, drawer track, canvas reserve and card-occlusion census (R7:169-177: wide is a 380px overlay the canvas reserves, xwide/xxwide are columns at R7\u2019s 420 floor / the exact 520 step; nothing may paint a card under the panel). The 1440 main shot also drives the real answer door: the sign card\u2019s Answer in detail control opens the modal, [data-gate-opt=approve] is pressed by pointer, one fixture POST {gate_id:sign, answer:approve} lands, the receipt takes focus and Back stays visible.' },
   { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark',
     notes: 'O-1 product route: the held record under no-preference. motion_probe names the admitted wf-attention animation. The main shot does not scroll the header away (R4-4); instrument_text and the separately hashed instrument shot come from the same record. The timed glyph pair is r5-pulse-pair in --set battle. '
       + 'est-1wyu9 [30]: demo-hold\u2019s nodes carry no model/route in the fixture payload, so the cards\u2019 '
@@ -775,19 +776,27 @@ const RECORD_TOP = `(() => {
 // positions (read, never written), row geometry against the graph viewport,
 // drawer placement and the saved receipts are all read back and asserted
 // before the exposure lands.
+//
+// R7:169-177 geometry: the wide drawer is a 380px OVERLAY that sits INSIDE the
+// canvas plate, so "the drawer intersects the canvas box" is the shipped law.
+// The probe therefore reports the painted CARD boxes and the canvas reserve,
+// and ladder-laws.mjs rules on occlusion — never on box intersection.
 const LADDER_PROBE = `(() => {
   const graph = document.querySelector('.wf-rec-canvas')
   const gr = graph.getBoundingClientRect()
   const cam = graph.querySelector('[style*="translate"]')
-  const rows = {}
+  const body = document.querySelector('.wf-rec-body')
+  const drawer = document.querySelector('.wf-rec-drawer')
+  const dr = drawer && drawer.getBoundingClientRect()
+  const box = r => ({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) })
+  const rows = {}, cards = []
   for (const n of document.querySelectorAll('[data-node]')) {
     const r = n.getBoundingClientRect()
     const k = n.getAttribute('data-node')
     rows[k] = { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
       in_graph_viewport: r.bottom > gr.y && r.top < gr.bottom && r.right > gr.x && r.left < gr.right }
+    cards.push({ node: k, box: box(r) })
   }
-  const drawer = document.querySelector('.wf-rec-drawer')
-  const dr = drawer && drawer.getBoundingClientRect()
   const a = document.activeElement
   const scrollables = []
   for (let n = a === document.body ? document.documentElement : a; n; n = n.parentElement) {
@@ -797,13 +806,40 @@ const LADDER_PROBE = `(() => {
     }
   }
   return JSON.stringify({
+    viewport: { w: innerWidth, h: innerHeight },
+    tier: body ? body.getAttribute('data-wf-width') : null,
+    drawer_mode: body ? body.getAttribute('data-wf-drawer') : null,
     active_tag: a ? a.tagName : null,
     active_gate_receipt: a && a.closest ? (a.closest('[data-gate-receipt]')?.getAttribute('data-gate-receipt') ?? null) : null,
     cam_transform: cam ? cam.style.transform : null,
-    scrollables, rows,
+    scrollables, rows, cards,
+    canvas: box(gr),
+    canvas_reserve_px: graph ? Math.round(parseFloat(getComputedStyle(graph).paddingRight) || 0) : null,
+    drawer: dr ? box(dr) : null,
     receipts: [...document.querySelectorAll('[data-gate-receipt]')].map(e => e.getAttribute('data-gate-receipt')),
-    drawer_overlaps_canvas: !!(dr && dr.x < gr.right - 1 && gr.x < dr.right - 1),
     toasts: [...document.querySelectorAll('.wf-fixture-toast')].map(t => (t.textContent || '').trim().slice(0, 170))
+  })
+})()`
+// The answer door the card tier opens (plugin :3861-3883 sets the ask; the
+// record's GateModal paints it): the probe reads the dialog, its question,
+// every declared option with its ANNOUNCED label and painted box, and the
+// in-place receipt after an answer.
+const LADDER_DOOR = `(() => {
+  const door = document.querySelector('[data-wf-modal="gate"]')
+  const box = el => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } }
+  const norm = s => String(s || '').replace(/\\s+/g, ' ').trim()
+  const receipt = door && door.querySelector('[data-gate-receipt]')
+  const a = document.activeElement
+  return JSON.stringify({
+    present: !!door,
+    role: door ? door.getAttribute('role') : null,
+    // A true boolean attribute renders as '' in the fixture's micro-React
+    // (stubs/react.mjs:134 — HTML boolean-attribute semantics), so presence is
+    // normalised to 'true' rather than read as a string payload.
+    aria_modal: door && door.hasAttribute('aria-modal') ? (door.getAttribute('aria-modal') || 'true') : null,
+    question: door ? norm(door.querySelector('.wf-gate-q')?.textContent) : null,
+    options: door ? [...door.querySelectorAll('[data-gate-opt]')].map(e => ({ opt: e.getAttribute('data-gate-opt'), label: norm(e.textContent), box: box(e), disabled: !!e.disabled })) : [],
+    receipt: receipt ? { target: receipt.getAttribute('data-gate-receipt'), focused: a === receipt, tab: receipt.tabIndex, text: norm(receipt.textContent).slice(0, 260) } : null
   })
 })()`
 const PANEL_LAYOUT_PROBE = `(() => {
@@ -828,6 +864,13 @@ const PANEL_LAYOUT_PROBE = `(() => {
   }
   const placement = drawer ? 'drawer-column'
     : panel?.closest('.wf-rec-canvas') ? 'canvas-stack' : 'missing'
+  // R7:169-177 — the width sweep rules on CARD occlusion, not on canvas-box
+  // intersection: the wide overlay lives inside the plate by design.
+  const cards = [...document.querySelectorAll('[data-node]')].map(n => {
+    const r = n.getBoundingClientRect()
+    return { node: n.getAttribute('data-node'),
+      box: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) } }
+  })
   return JSON.stringify({
     viewport: { width: innerWidth, height: innerHeight },
     tier: body?.getAttribute('data-wf-width') || null,
@@ -840,36 +883,103 @@ const PANEL_LAYOUT_PROBE = `(() => {
     panel_header_in_view: !!(sr && sr.width > 0 && sr.height > 0 && sr.top >= 0 && sr.bottom <= innerHeight && sr.left >= 0 && sr.right <= innerWidth),
     panel_top_in_view: !!(sr && sr.width > 0 && sr.height > 0 && sr.bottom > 0 && sr.top < innerHeight && sr.right > 0 && sr.left < innerWidth),
     canvas_rect: box(canvas),
+    canvas_padding_right: canvas ? Math.round(parseFloat(getComputedStyle(canvas).paddingRight) || 0) : null,
     drawer_rect: box(drawer),
+    cards,
     active_tag: active?.tagName || null,
     scrollables
   })
 })()`
 async function ladderScene() {
   const fail = m => { throw new Error('ladder: ' + m) }
+  // A real pointer press through CDP at the control's own centre, after the
+  // hit-test proves the point lands inside it: a synthetic .click() answers
+  // even when the control is covered, which is the one thing this ladder is
+  // here to rule out.
+  const pointerClick = async sel => {
+    const loc = await evalJson(`(() => {
+      const e = document.querySelector(${JSON.stringify(sel)})
+      if (!e) return null
+      const b = e.getBoundingClientRect()
+      const x = b.x + b.width / 2, y = b.y + b.height / 2
+      const hit = document.elementFromPoint(x, y)
+      return { x, y, hit: hit ? hit.tagName : null, ok: !!hit && (e === hit || e.contains(hit)) }
+    })()`)
+    if (!loc || !loc.ok) return loc
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', { type, x: loc.x, y: loc.y, button: 'left', clickCount: 1 })
+    }
+    await sleep(480)
+    return loc
+  }
+  const fixturePosts = async () => JSON.parse(await evalAsync(
+    `(async () => { window.__fxSdk = window.__fxSdk || await import('./stubs/sdk.mjs'); return JSON.stringify(window.__fxSdk.backend.posts || []) })()`))
   const g = JSON.parse(await evalJson(LADDER_PROBE))
   if (g.active_tag !== 'BODY') fail(`open focus owner is ${g.active_tag}/${g.active_gate_receipt} — a settled receipt took focus on mount`)
   if (g.cam_transform !== 'translate(0px, 0px) scale(1)') fail('camera moved: ' + g.cam_transform)
   if (g.scrollables.some(s => s.scrollTop !== 0)) fail('open scroll nonzero: ' + JSON.stringify(g.scrollables))
-  if (g.drawer_overlaps_canvas) fail('drawer overlays the canvas')
+  // R7:169-177 — at this frame's width the drawer is an OVERLAY painted over
+  // the plate's empty right band, so "inside the canvas box" is the law, not a
+  // defect. What must hold is the cure: the canvas reserves the drawer's exact
+  // width, and no painted CARD is under the panel. The retired
+  // `drawer_overlaps_canvas` check failed the shipped geometry itself.
+  const trackLaw = drawerTrackLaw(g.tier, { mode: g.drawer_mode, track: g.drawer ? g.drawer.w : null, canvasReserve: g.canvas_reserve_px })
+  if (!trackLaw.ok) fail(trackLaw.reason)
+  const occluded = occludedCards(g.cards, g.drawer)
+  if (occluded.length) fail('cards painted under the drawer: ' + JSON.stringify(occluded))
+  const clear = nearestClearPx(g.cards, g.drawer)
+  if (!(clear > 0)) fail(`nearest card is ${clear}px from the drawer edge`)
   const need = ['plan', 'lanes', 'lanes.0', 'lanes.1', 'lanes.2', 'lanes.3', 'lanes.4', 'lanes.5']
   const clipped = need.filter(k => !g.rows[k] || !g.rows[k].in_graph_viewport)
   if (clipped.length) fail('clipped above/behind the graph viewport: ' + clipped.join(','))
-  // The interaction: answer the held sign gate through its real handler.
-  const clicked = await evalJson(`(() => {
-    const b = [...document.querySelectorAll('button')].find(x => (x.textContent || '').trim() === 'approve')
-    if (!b) return 'no approve option painted'
-    b.click(); return 'clicked' })()`)
-  if (clicked !== 'clicked') fail(String(clicked))
-  await new Promise(r => setTimeout(r, 600))
-  const post = JSON.parse(await evalJson(LADDER_PROBE))
-  if (!post.receipts.includes('ship')) fail('seeded ship receipt vanished')
-  if (!post.receipts.includes('sign')) fail('answered sign gate rendered no receipt')
-  if (!post.toasts.some(t => /Answer saved · Approve/.test(t))) fail('no save toast: ' + JSON.stringify(post.toasts))
-  if (post.active_gate_receipt !== 'sign') fail(`answer transition did not focus the new receipt (active ${post.active_tag}/${post.active_gate_receipt})`)
+  // The interaction: OPEN the held sign gate from its card control, then pick
+  // the ANNOUNCED approve option in the door that opens. The retired selector
+  // matched textContent === 'approve' on the OPEN page; the card tier paints
+  // 'Answer in detail ▸' and the door labels its options 'Approve', so that
+  // match could never fire and the answer was never driven.
+  const postsBefore = (await fixturePosts()).length
+  const opened = await pointerClick('[data-gate-detail="sign"]')
+  if (!opened) fail('no Answer in detail control painted on the held sign card')
+  if (!opened.ok) fail(`sign door control hit-test landed on ${opened.hit}`)
+  const door = JSON.parse(await evalJson(LADDER_DOOR))
+  if (!door.present) fail('the sign gate door did not open from the card control')
+  if (door.role !== 'dialog' || door.aria_modal !== 'true') fail(`door is ${door.role}/aria-modal=${door.aria_modal}, expected a modal dialog`)
+  if (!door.question) fail('the open door paints no question')
+  const approve = door.options.find(o => o.opt === 'approve')
+  if (!approve) fail('door paints no [data-gate-opt=approve]: ' + JSON.stringify(door.options.map(o => o.opt)))
+  if (approve.disabled) fail('the approve option is disabled on a held gate')
+  if (approve.label !== 'Approve') fail(`approve option is labelled ${JSON.stringify(approve.label)} — the announced label is 'Approve'`)
+  const picked = await pointerClick('[data-wf-modal="gate"] [data-gate-opt="approve"]')
+  if (!picked || !picked.ok) fail('approve option is not pointer-reachable: ' + JSON.stringify(picked))
+  await sleep(240)
+  const posts = (await fixturePosts()).slice(postsBefore)
+  if (posts.length !== 1) fail(`expected exactly one fixture POST for the answer, saw ${posts.length}: ${JSON.stringify(posts)}`)
+  const post = posts[0]
+  if (post.path !== '/runs/demo-hold/gate' || post.body?.gate_id !== 'sign' || post.body?.answer !== 'approve') {
+    fail('the answer did not release the sign gate: ' + JSON.stringify(post))
+  }
+  const after = JSON.parse(await evalJson(LADDER_PROBE))
+  if (!after.receipts.includes('ship')) fail('seeded ship receipt vanished')
+  if (!after.receipts.includes('sign')) fail('answered sign gate rendered no receipt')
+  if (!after.toasts.some(t => /Answer saved · Approve/.test(t))) fail('no save toast: ' + JSON.stringify(after.toasts))
+  if (after.active_gate_receipt !== 'sign') fail(`answer transition did not focus the new receipt (active ${after.active_tag}/${after.active_gate_receipt})`)
+  const answered = JSON.parse(await evalJson(LADDER_DOOR))
+  if (!answered.receipt || answered.receipt.target !== 'sign' || !answered.receipt.focused) {
+    fail('the door did not focus its own sign receipt: ' + JSON.stringify(answered.receipt))
+  }
+  const occludedAfter = occludedCards(after.cards, after.drawer)
+  if (occludedAfter.length) fail('the answered state paints cards under the drawer: ' + JSON.stringify(occludedAfter))
   const back = await evalJson(RECORD_TOP)
   if (!back || !back.visible) fail('back button not visible without forced scroll')
-  return { at_open: g, after_answer: post, back_button: back }
+  return {
+    at_open: { viewport: g.viewport, tier: g.tier, drawer_mode: g.drawer_mode, drawer: g.drawer,
+      canvas: g.canvas, canvas_reserve_px: g.canvas_reserve_px, drawer_track_law: trackLaw.reason,
+      occluded, nearest_clear_px: clear, rows: g.rows },
+    door, answered, posts,
+    after_answer: { receipts: after.receipts, toasts: after.toasts, active_gate_receipt: after.active_gate_receipt,
+      occluded: occludedAfter },
+    back_button: back
+  }
 }
 fs.mkdirSync(OUT, { recursive: true })
 const rows = []
@@ -993,20 +1103,31 @@ for (const f of TABLE) {
     // forced to reveal the panel. Each width gets its own measured PNG.
     if (Array.isArray(f.panelWidths)) {
       panelWidths = []
-      const heightFor = { 640: 1024, 720: 1024, 792: 1024, 1440: 1000, 2560: 1200 }
-      const expectedTier = { 640: 'narrow', 720: 'compact', 792: 'compact', 1440: 'wide', 2560: 'xxwide' }
+      const heightFor = { 640: 1024, 720: 1024, 792: 1024, 1440: 1000, 1800: 1100, 2560: 1200 }
+      const expectedTier = { 640: 'narrow', 720: 'compact', 792: 'compact', 1440: 'wide', 1800: 'xwide', 2560: 'xxwide' }
       for (const width of f.panelWidths) {
         const height = heightFor[width] || f.h
         await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
         await sleep(400)
         const layout = JSON.parse(await evalJson(PANEL_LAYOUT_PROBE))
-        const columnExpected = ['wide', 'xwide', 'xxwide'].includes(layout.tier)
-        const expectedPlacement = columnExpected ? 'drawer-column' : 'canvas-stack'
+        // R7:169-177 — wide OVERLAYS (380px track, the canvas reserves it),
+        // xwide/xxwide are columns (R7's 420 floor / the exact 520 step at
+        // >=2200), narrow/compact stack the panel under the canvas. 1800 is the
+        // INTERMEDIATE column regime (1500-2199): the ladder measures it rather
+        // than skipping from 1440 to 2560. No tier may paint a card under the
+        // panel — card occlusion, never canvas-box intersection.
+        const tier = expectedTier[width]
+        const mode = DRAWER_MODE[tier]
+        const track = layout.drawer_rect ? layout.drawer_rect.width : null
+        const trackLaw = drawerTrackLaw(layout.tier, { mode: layout.drawer_mode, track, canvasReserve: layout.canvas_padding_right })
+        const occluded = occludedCards(layout.cards, layout.drawer_rect)
         const checks = {
           selected_node: layout.selected_node === f.node,
-          tier_matches_width: layout.tier === expectedTier[width],
-          drawer_placement_matches_tier: layout.drawer_mode === (columnExpected ? 'column' : 'stack') &&
-            layout.placement === expectedPlacement,
+          tier_matches_width: layout.tier === tier,
+          drawer_placement_matches_tier: layout.drawer_mode === mode &&
+            layout.placement === (mode === 'stack' ? 'canvas-stack' : 'drawer-column'),
+          drawer_track_matches_law: trackLaw.ok,
+          zero_card_occlusion: occluded.length === 0,
           selected_panel_inside_viewport: !!layout.panel_rect &&
             layout.panel_rect.x >= 0 && layout.panel_rect.y >= 0 &&
             layout.panel_rect.right <= width && layout.panel_rect.bottom <= height,
@@ -1014,7 +1135,9 @@ for (const f of TABLE) {
         }
         const image = path.join(OUT, f.frame.replace(/\.png$/, `.width-${width}.png`))
         const capturedPanel = await shotTo(image)
-        panelWidths.push({ width, height, expected_tier: expectedTier[width], layout, checks,
+        panelWidths.push({ width, height, expected_tier: tier, expected_drawer_mode: mode, layout,
+          drawer_track_px: track, drawer_track_law: trackLaw.reason, canvas_reserve_px: layout.canvas_padding_right,
+          occluded_cards: occluded, checks,
           all_checks_met: Object.values(checks).every(Boolean), shot: image, shot_sha256: capturedPanel.sha256 })
         companions.push({ role: 'selected-panel-width', viewport: { w: width, h: height },
           shot: image, shot_sha256: capturedPanel.sha256 })
