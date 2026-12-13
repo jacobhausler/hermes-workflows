@@ -7051,6 +7051,13 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
   // Item 3: the answer tier is the gate's own shape, not a guess.
   const tier = held && gate ? gateAnswerTier(gate) : null
   const dwell = held && gate ? gateDwell(gate, null, run.events) : null
+  const openAnswerDoor = e => { e?.stopPropagation?.(); (onAsk || open)(run) }
+  const answerKeyDown = e => {
+    if (!['Enter', ' ', 'Spacebar'].includes(String(e.key || ''))) return
+    e.preventDefault()
+    e.stopPropagation()
+    openAnswerDoor(e)
+  }
   const ask = !held || !gate ? null : hasReceipt
     ? jsx('button', {
         type: 'button', onClick: e => { e?.stopPropagation?.(); gateViewAction(run.id, gate.id).onClick() },
@@ -7065,7 +7072,8 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
       ? jsx('button', {
           type: 'button',
           title: tier.options.length ? 'This hold carries more to weigh — open the answer' : 'No answer options recorded — open the answer',
-          onClick: e => { e?.stopPropagation?.(); (onAsk || open)(run) },
+          onClick: openAnswerDoor,
+          onKeyDown: answerKeyDown,
           className: 'wf-fleet-ask',
           style: { cursor: 'pointer', height: 'var(--wf-touch)', minWidth: 'var(--wf-touch)', padding: '0 12px',
             borderRadius: 'var(--wf-radius-control)', fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', textAlign: 'center',

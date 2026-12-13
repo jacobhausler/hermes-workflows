@@ -135,7 +135,15 @@ assert.equal(find(compactRow.props.title, node => node === answerButton).length,
   'the compact action is outside PanelListRow’s row-select button content')
 assert.equal(find(compactRow.props.meta, node => node === answerButton).length, 1,
   'the compact action uses the sibling meta action slot')
+let keyPrevented = false
+let keyStopped = false
+globalThis.__asked = null
+answerButton.props.onKeyDown({ key: 'Enter', preventDefault: () => { keyPrevented = true }, stopPropagation: () => { keyStopped = true } })
+assert.equal(globalThis.__asked, run, 'Enter opens the exact held run from the action button')
+assert.equal(keyPrevented, true, 'Enter suppresses duplicate native activation')
+assert.equal(keyStopped, true, 'Enter does not bubble to row selection')
 let stopped = false
+globalThis.__asked = null
 answerButton.props.onClick({ stopPropagation: () => { stopped = true } })
 assert.equal(globalThis.__asked, run, 'Answer… opens the exact held run')
 assert.equal(stopped, true, 'answer click does not trigger row navigation')
