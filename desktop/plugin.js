@@ -4779,9 +4779,14 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // placed EXPLICITLY: round 3's auto-placement slotted the canvas into a
   // 320px track the moment the in-record rail went display:none, and the 12-
   // node graph fell to a one-column list at 2560.
-  // 460px, not item 7's 380/420: the node panel's widest honest content is
-  // the steer ledger, whose one-line header ('Stage · Exact count · ID ·
-  // Evidence and consequence') needs ~430px of track — at 420 it clipped.
+  // 460px here is the ROUND-4 literal and it stays only because this sheet is
+  // byte-pinned by tests/ship20-style-identity.golden.css (a layout lane may not
+  // edit that golden; UPDATE_GOLDEN belongs to a round that OWNS a sheet change).
+  // R7:169-172 wants 420 at [1500,2200) and 520 at >=2200, so the record route
+  // supplies the LIVE column stride inline (RecordSurface, `drawerTrack`); this
+  // block is the fallback if that inline style is ever absent. Round 4's reason
+  // for the wider track still stands where it applies: the steer ledger's head
+  // row needs room, and at 420 its evidence cell takes the documented word-break.
   `.wf-rec-body[data-wf-drawer="column"] { display: grid; grid-template-columns: minmax(0,1fr) 460px; gap: 0; align-items: start; }` +
   `.wf-rec-body[data-wf-drawer="column"][data-wf-width="xxwide"] { grid-template-columns: minmax(0,1fr) 520px; }` +
   `.wf-rec-body[data-wf-drawer="column"] > .wf-rec-canvas { grid-column: 1; grid-row: 1; min-width: 0; }` +
@@ -7024,6 +7029,15 @@ function RecordSurface({ detail }) {
   const rootRef = useRef(null)
   const tier = useWidthTier(rootRef)
   const wide = tier === 'xwide' || tier === 'xxwide'
+  // R7:169-172 (item 7): the xwide drawer track is 420 at [1500,2200) and 520 at
+  // >=2200 — the same two numbers the wide tier's 380 overlay and the ≥2200 step
+  // were designed with. The emitted sheet still spells the round-4 literal 460
+  // for the column, and tests/ship20-style-identity.golden.css pins the sheet's
+  // bytes, so a layout lane may not edit that golden (nor its 520 step, which
+  // stays as the sheet's own fallback). The LIVE stride is therefore supplied
+  // inline, exactly like the wide-tier overlay below: one number per tier, and
+  // this is the only place the record's drawer width is decided.
+  const drawerTrack = tier === 'xxwide' ? 520 : 420
   // R7:171-173 (reconciled with O-2:526-533): O-2 retires only the bench
   // specimen sheets (19/20 FINALPACK pages) and judges frame 20 on THIS route
   // with "the selected-node panel inside the fold" — it names no waiver of the
@@ -7100,8 +7114,15 @@ function RecordSurface({ detail }) {
       // hairline) and the canvas reserves that same 380, so the graph's
       // measured plane is exactly the visible area. Reserve == track == 380:
       // nothing the graph paints can sit under the panel. xwide/xxwide keep the
-      // sheet's three-region column and are untouched.
-      ...(overlay ? { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 380px', gap: 0, alignItems: 'start' } } : {}),
+      // three-region column, with R7's 420 / 520 stride supplied below.
+      // overlay (wide, 900-1499): 380 track over the reserved 380 band.
+      // column (xwide/xxwide): R7's 420 / 520 track, canvas in track 1 with no
+      // reserve of its own — the plane ends exactly where the drawer begins.
+      ...(overlay
+        ? { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 380px', gap: 0, alignItems: 'start' } }
+        : column
+          ? { style: { gridTemplateColumns: `minmax(0, 1fr) ${drawerTrack}px` } }
+          : {}),
       children: [
         // r4:record: no in-record fleet rail. The host docks the fleet pane at
         // the window's left edge, so a second WorkflowsPane here painted the

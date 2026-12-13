@@ -413,10 +413,44 @@ check('xwide/xxwide keep the three-region column — the overlay is 900-1499 onl
     const [body] = find(surface, e => e.props?.className === 'wf-rec-body')
     assert.equal(body.props['data-wf-width'], width >= 2200 ? 'xxwide' : 'xwide', `tier at ${width}`)
     assert.equal(body.props['data-wf-drawer'], 'column', `R7's three-region column survives at ${width}`)
-    assert.equal(body.props.style, undefined, `the column keeps the sheet's tracks at ${width} (no inline template)`)
+    // R7:169-172 — 420 at [1500,2200), 520 at >=2200. The stride is INLINE: the
+    // emitted sheet's 460 literal is byte-pinned by the style-identity golden and
+    // a layout lane may not edit that golden, so the sheet is a fallback only.
+    const want = width >= 2200 ? 520 : 420
+    const style = body.props.style || {}
+    assert.equal(style.gridTemplateColumns, `minmax(0, 1fr) ${want}px`,
+      `R7's ${want}px drawer track at ${width}: ${style.gridTemplateColumns}`)
+    assert.equal(px(String(style.gridTemplateColumns).split(' ').at(-1)), want, `the track parses as ${want}px at ${width}`)
+    // The column needs no reserve: the drawer is a TRACK, so the canvas's own
+    // plane already ends where the drawer begins. A paddingRight here would
+    // reserve the drawer twice and hand the graph a narrower plane than it paints.
+    const [canvas] = find(surface, e => e.props?.className === 'wf-rec-canvas')
+    assert.equal(canvas.props.style, undefined,
+      `the column canvas reserves nothing — the track is the separation at ${width}: ${JSON.stringify(canvas.props.style)}`)
     const drawers = find(surface, e => /\bwf-rec-drawer\b/.test(e.props?.className || ''))
     assert.equal(drawers.length, 1, `one drawer region at ${width}`)
     assert.equal(drawers[0].props.style, undefined, `the xwide drawer keeps the sheet's sticky rule at ${width}`)
+  }
+  mod.$selNode.set(null); mod.$selRun.set(null); sdk.queries.run = null
+})
+check('R7 drawer stride: the 1500 and 2200 tier boundaries pick 420 then 520', () => {
+  // The numbers R7 names, at the two edges — one tier measurement each side.
+  for (const [width, tier, stride] of [[1499, 'wide', 380], [1500, 'xwide', 420],
+    [2199, 'xwide', 420], [2200, 'xxwide', 520]]) {
+    const surface = surfaceAt(width)
+    const [body] = find(surface, e => e.props?.className === 'wf-rec-body')
+    assert.equal(body.props['data-wf-width'], tier, `tier at ${width} is ${tier}`)
+    const style = body.props.style || {}
+    const cols = String(style.gridTemplateColumns || '')
+    const track = px(cols.split(' ').at(-1))
+    assert.equal(track, stride, `R7's drawer track at ${width} is ${stride}px: ${cols || '(sheet fallback)'}`)
+    if (tier === 'wide') {
+      // At 900-1499 the panel only exists with a pick, and it OVERLAYS: the
+      // track and the canvas reserve are one number (380), never 420/520.
+      const [canvas] = find(surface, e => e.props?.className === 'wf-rec-canvas')
+      assert.equal(px(`${canvas.props.style?.paddingRight}px`), track,
+        `the wide overlay reserves exactly its track at ${width} (${canvas.props.style?.paddingRight} vs ${track})`)
+    }
   }
   mod.$selNode.set(null); mod.$selRun.set(null); sdk.queries.run = null
 })
@@ -425,8 +459,15 @@ check('the overlay geometry is inline; the golden-pinned sheet gains no rule', (
     'no overlay selector was added to the emitted stylesheet (tests/ship20-style-identity.golden.css pins its bytes)')
   assert.match(src, /\.wf-rec-body\[data-wf-drawer="column"\] > \.wf-rec-drawer \{[^}]*border-left: 1px solid var\(--wf-rule\)/,
     'the xwide column rule is untouched')
+  // The sheet still carries the round-4 460 literal BECAUSE the golden pins those
+  // bytes; the live 420/520 is inline. Both facts are asserted so a later round
+  // cannot quietly promote the fallback back to the law (or edit the golden here).
   assert.match(src, /\.wf-rec-body\[data-wf-drawer="column"\] \{ display: grid; grid-template-columns: minmax\(0,1fr\) 460px/,
-    'the xwide track is untouched')
+    'the golden-pinned sheet keeps its literal (byte-pinned; not the live stride)')
+  assert.match(src, /const drawerTrack = tier === 'xxwide' \? 520 : 420/,
+    "the live column stride is R7's 420 / 520, supplied inline")
+  assert.ok(!/data-wf-drawer="column"\][^{]*\{[^}]*420px/.test(src),
+    'no 420 literal was added to the emitted sheet (the fix is inline, the golden stays byte-identical)')
 })
 
 // -- M6 (frame 20): the compact summary strip must not clip its facts ---------
