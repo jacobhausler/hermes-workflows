@@ -1142,12 +1142,15 @@ for (const f of TABLE) {
           const consumed = source.get(attempt.consumed_event_line)
           if (attempt.spawn !== attempt.attempt - 1 ||
               !queued || queued.event !== 'steer.queued' || queued.node !== 'tune' ||
-              queued.graph_revision !== attempt.graph_revision ||
+              queued.graph_revision !== attempt.queue_graph_revision ||
+              queued.steer_line_id !== attempt.steer_line_id ||
               !started || started.event !== 'node.started' || started.node !== 'tune' ||
               !baked || baked.event !== 'steer.baked' || baked.node !== 'tune' ||
-              baked.spawn_no !== attempt.spawn ||
+              baked.spawn_no !== attempt.spawn || baked.graph_revision !== attempt.graph_revision ||
               !consumed || consumed.event !== 'steer.consumed' || consumed.node !== 'tune' ||
               String(consumed.spawn) !== String(attempt.spawn) ||
+              consumed.graph_revision !== attempt.graph_revision ||
+              !consumed.steer_line_ids?.includes(attempt.steer_line_id) ||
               !(attempt.queue_event_line < attempt.node_started_event_line &&
                 attempt.node_started_event_line < attempt.baked_event_line &&
                 attempt.baked_event_line < attempt.consumed_event_line)) {

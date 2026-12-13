@@ -33,6 +33,39 @@ from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
 
+def graph_revision_for_snapshot(run_dir, data):
+    """Return the canonical revision for the exact graph bytes a runner loaded.
+
+    An amend appends its ledger row before atomically replacing graph.json. If
+    the last row's new graph does not re-serialize to `data`, the pair was read
+    mid-amend and the revision is unknown rather than a mixed seq/hash token.
+    """
+    if not isinstance(data, bytes):
+        return None
+    sha = hashlib.sha256(data).hexdigest()[:16]
+    ledger = Path(run_dir) / "amends.jsonl"
+    try:
+        text = ledger.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return f"0:{sha}"
+    except OSError:
+        return None
+    rows = [line for line in text.splitlines() if line.strip()]
+    if not rows:
+        return f"0:{sha}"
+    try:
+        last = json.loads(rows[-1])
+        graph = last.get("new") if isinstance(last, dict) else None
+        if not isinstance(graph, dict):
+            return None
+        expected = json.dumps(graph, ensure_ascii=False, indent=2).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+    if expected != data:
+        return None
+    return f"{len(rows)}:{sha}"
+
+
 def graph_revision(run_dir):
     """Canonical run graph token: amendment-line count plus graph-byte digest.
 
@@ -9124,29 +9157,20 @@ _STEER_RECEIPT_STAGE = {"steer.queued": "queued", "steer.delivered": "delivered"
 
 
 def steer_receipt_index(r, names):
-    """RC11 CG-10: the ONE events.jsonl read behind every node's steer
-    receipts in a response — {name: {"rows": [...], "total": n}} for the
-    requested node names only (memory is bounded by len(names) x
-    STEER_RECEIPTS_MAX, whatever the log's size). A receipt is a recorded
-    `steer.*` row addressed to the node; its id is `e<line>`, the row's
-    1-based PHYSICAL line in the append-only log (its one writer only
-    appends, so the line never moves; a torn or corrupt line still owns its
-    number). Only identity/time/stage ride — {id, stage, at, n, spawn} —
-    never the text, its length, the session id, the ack or the push reason.
-    Total order: newest first = descending line number, because the line IS
-    the receipt's identity and the writer appends in recording order (ts has
-    one-second resolution and ties). Not receipts: a zero-line bake (the
-    runner logs one per spawn whether or not anything was steered), and a
-    bake/pull row whose spawn has no bake file of THIS name — the runner logs
-    a fan-out item's bake and pull under the parent id with no index, so
-    they can be attributed to neither the parent nor an item (items stay
-    counts-only). An unreadable log answers {} (counts only, nothing
-    invented)."""
+    """Read one bounded steer-event projection for the requested node names.
+
+    Receipt rows stay newest-first and counts remain exact. Attempt attribution
+    is stricter: queued rows bind only through their opaque inbox-row identity to
+    an actual consumed event; bake order alone never identifies a queue. The
+    source-id and projected receipt/history windows are each capped at
+    STEER_RECEIPTS_MAX, so memory does not grow with the event log.
+    """
     want = {str(n) for n in names}
     out = {}
     history = {}
-    pending = {}
-    attempt_revisions = {}
+    queued_sources = {}
+    consumed_sources = {}
+    source_unknown = set()
 
     def revision_token(value):
         if not isinstance(value, str):
@@ -9156,6 +9180,16 @@ def steer_receipt_index(r, names):
                 or any(c not in "0123456789abcdef" for c in digest)):
             return None
         return value
+
+    def source_lines(ev, count):
+        values = ev.get("steer_line_ids")
+        if (type(count) is not int or count <= 0 or not isinstance(values, list)
+                or len(values) != count or len(values) > STEER_RECEIPTS_MAX
+                or any(not isinstance(value, str) or len(value) != 32
+                       or any(c not in "0123456789abcdef" for c in value) for value in values)
+                or len(set(values)) != len(values)):
+            return None
+        return tuple(values)
 
     def remember(name, row, attempt=None, graph_revision=None):
         entry = {"id": row["id"], "stage": row["stage"], "line": int(row["id"][1:])}
@@ -9195,12 +9229,12 @@ def steer_receipt_index(r, names):
                 if stage in ("queued", "delivered"):
                     row["n"] = 1   # the door writes exactly one line per steer call
                     if stage == "queued":
-                        graph_revision = revision_token(ev.get("graph_revision"))
-                        remember(name, row, graph_revision=graph_revision)
-                        queue = {"id": row["id"], "graph_revision": graph_revision}
-                        queued = pending.setdefault(name, [])
-                        queued.append(queue)
-                        del queued[:-STEER_RECEIPTS_MAX]
+                        steer_line_id = ev.get("steer_line_id")
+                        if (isinstance(steer_line_id, str) and len(steer_line_id) == 32
+                                and all(c in "0123456789abcdef" for c in steer_line_id)):
+                            sources = queued_sources.setdefault(name, [])
+                            sources.append((line_no, row["id"], steer_line_id))
+                            del sources[:-STEER_RECEIPTS_MAX]
                 else:
                     count = ev.get("n_lines" if stage == "baked" else "pulled")
                     spawn = ev.get("spawn_no" if stage == "baked" else "spawn")
@@ -9212,21 +9246,18 @@ def steer_receipt_index(r, names):
                     row["n"] = count if type(count) is int else None
                     row["spawn"] = spawn
                     attempt = spawn + 1
-                    if stage == "baked":
-                        queued = pending.pop(name, [])
-                        revisions = [item["graph_revision"] for item in queued]
-                        if revisions and all(revisions) and len(set(revisions)) == 1:
-                            graph_revision = revisions[0]
-                            revisions_by_attempt = attempt_revisions.setdefault(name, {})
-                            revisions_by_attempt[attempt] = graph_revision
-                            if len(revisions_by_attempt) > STEER_RECEIPTS_MAX:
-                                del revisions_by_attempt[min(revisions_by_attempt)]
-                        for item in queued:
-                            source = history.get(name, {}).get(item["id"])
-                            if source is not None:
-                                source["attempt"] = attempt
-                    else:
-                        graph_revision = attempt_revisions.get(name, {}).get(attempt)
+                    graph_revision = revision_token(ev.get("graph_revision"))
+                    if stage == "consumed":
+                        exact_sources = source_lines(ev, count)
+                        if exact_sources is None:
+                            source_unknown.add(name)
+                        else:
+                            sources = consumed_sources.setdefault(name, [])
+                            sources.append((line_no, spawn, exact_sources, graph_revision))
+                            if len(sources) > STEER_RECEIPTS_MAX:
+                                del sources[:-STEER_RECEIPTS_MAX]
+                                source_unknown.add(name)
+                if attempt is not None:
                     remember(name, row, attempt=attempt, graph_revision=graph_revision)
                 slot = out.setdefault(name, {"rows": [], "total": 0})
                 slot["total"] += 1
@@ -9234,7 +9265,27 @@ def steer_receipt_index(r, names):
                 del slot["rows"][:-STEER_RECEIPTS_MAX]
     except OSError:
         return {}
+
     for name, slot in out.items():
+        # A queued line can have been baked before its queue event was appended.
+        # Match it only to a consumed event naming the same original inbox row.
+        if name not in source_unknown:
+            queued = queued_sources.get(name, [])
+            by_source = {}
+            for _line, receipt_id, steer_line_id in queued:
+                by_source.setdefault(steer_line_id, []).append(receipt_id)
+            kept = {row["id"] for row in slot["rows"]}
+            for _event_line, receipt_id, steer_line_id in queued:
+                if receipt_id not in kept or len(by_source[steer_line_id]) != 1:
+                    continue
+                matches = [item for item in consumed_sources.get(name, [])
+                           if steer_line_id in item[2]]
+                if not matches:
+                    continue
+                consumed = min(matches, key=lambda item: item[0])
+                remember(name, {"id": receipt_id, "stage": "queued"},
+                         attempt=consumed[1] + 1, graph_revision=consumed[3])
+
         slot["rows"].reverse()
         kept = {row["id"] for row in slot["rows"]}
         attributed = [entry for ident, entry in history.get(name, {}).items() if ident in kept]

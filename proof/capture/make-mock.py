@@ -287,45 +287,104 @@ def make_steer_proof(door, owner, env):
     consumed_rows = [(line, ev) for line, ev in parsed
                      if ev.get("event") == "steer.consumed" and ev.get("node") == "tune"
                      and type(ev.get("pulled")) is int and ev["pulled"] > 0]
+    inbox_by_id = {}
+    for inbox_index, raw in enumerate((r / "inbox.jsonl").read_text(encoding="utf-8").splitlines()):
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            continue
+        line_id = msg.get("steer_line_id") if isinstance(msg, dict) else None
+        if isinstance(line_id, str):
+            inbox_by_id.setdefault(line_id, []).append((inbox_index, msg))
+    queue_by_id = {}
+    for queue_line, queue_ev in queue_rows:
+        queue_by_id.setdefault(queue_ev.get("steer_line_id"), []).append((queue_line, queue_ev))
+    consumed_by_id = {}
+    for consumed_line, consumed_ev in consumed_rows:
+        ids = consumed_ev.get("steer_line_ids")
+        pulled = consumed_ev.get("pulled")
+        if (type(pulled) is not int or not isinstance(ids, list) or len(ids) != pulled
+                or len(ids) > wfcommon.STEER_RECEIPTS_MAX
+                or any(not isinstance(value, str) for value in ids)
+                or len(set(ids)) != len(ids)):
+            continue
+        for line_id in ids:
+            consumed_by_id.setdefault(line_id, []).append((consumed_line, consumed_ev))
     queue_by_attempt = {}
     for queue_line, queue_ev in queue_rows:
-        following = next(((line, ev) for line, ev in bake_rows if line > queue_line), None)
-        if following is None:
+        line_id = queue_ev.get("steer_line_id")
+        if (not isinstance(line_id, str) or len(queue_by_id.get(line_id, [])) != 1
+                or len(inbox_by_id.get(line_id, [])) != 1):
             continue
-        spawn_no = following[1].get("spawn_no")
-        if type(spawn_no) is int and spawn_no >= 0:
-            queue_by_attempt[spawn_no + 1] = (queue_line, queue_ev)
+        inbox_index, inbox_msg = inbox_by_id[line_id][0]
+        if inbox_msg.get("node") != "tune" or inbox_msg.get("text") not in (prior_cue, current_cue):
+            continue
+        baked_sources = []
+        for _bake_line, bake_ev in bake_rows:
+            spawn = bake_ev.get("spawn_no")
+            if type(spawn) is not int or spawn < 0:
+                continue
+            bake_path = r / "steer" / f"tune.a{spawn}.jsonl"
+            try:
+                records = [json.loads(row) for row in bake_path.read_text(encoding="utf-8").splitlines()
+                           if row.strip()]
+            except (OSError, ValueError):
+                continue
+            if any(isinstance(record, dict) and record.get("steer_line_id") == line_id
+                   and record.get("i") == inbox_index for record in records):
+                baked_sources.append(spawn)
+        matches = consumed_by_id.get(line_id, [])
+        if not matches or not baked_sources:
+            continue
+        first_line, first_event = min(matches, key=lambda item: item[0])
+        spawn = first_event.get("spawn")
+        spawn = spawn if type(spawn) is int else int(spawn) if (
+            isinstance(spawn, str) and spawn.isdecimal()) else None
+        if spawn is None or spawn not in baked_sources:
+            continue
+        queue_by_attempt.setdefault(spawn + 1, []).append(
+            (queue_line, queue_ev, first_line, first_event, line_id))
     attempts = []
-    for attempt_no, graph_revision in ((1, revision_two), (2, revision_three)):
+    for attempt_no, expected_revision in ((1, revision_two), (2, revision_three)):
         spawn_no = attempt_no - 1
-        queued = queue_by_attempt.get(attempt_no)
+        queued_rows = queue_by_attempt.get(attempt_no, [])
+        queued = queued_rows[0] if len(queued_rows) == 1 else None
         baked = next(((line, ev) for line, ev in bake_rows
                       if ev.get("spawn_no") == spawn_no), None)
         consumed = next(((line, ev) for line, ev in consumed_rows
                          if str(ev.get("spawn")) == str(spawn_no)), None)
         if not queued or not baked or not consumed:
             raise SystemExit(f"frame-11 source log lacks the genuine attempt-{attempt_no} steer transition")
-        if queued[1].get("graph_revision") != graph_revision:
-            raise SystemExit(f"attempt {attempt_no} queue event does not name its real graph revision")
-        if not queued[0] < baked[0] < consumed[0]:
-            raise SystemExit(f"attempt {attempt_no} event order is not queue → bake → consume")
+        queue_line, queue_ev, first_consumed_line, first_consumed_event, line_id = queued
+        if (queue_ev.get("graph_revision") != expected_revision
+                or baked[1].get("graph_revision") != expected_revision
+                or consumed[1].get("graph_revision") != expected_revision):
+            raise SystemExit(f"attempt {attempt_no} queue/bake/consume source revisions are not exact")
+        if not (queue_line < baked[0] < consumed[0]) or first_consumed_event is not consumed[1]:
+            raise SystemExit(f"attempt {attempt_no} source order or consumed-line binding is inconsistent")
         if str(consumed[1].get("spawn")) != str(baked[1].get("spawn_no")):
             raise SystemExit(f"attempt {attempt_no} consumption is not bound to its baked spawn")
+        if line_id not in consumed[1].get("steer_line_ids", []):
+            raise SystemExit(f"attempt {attempt_no} consumed event omits its queued line identity")
         if consumed[1].get("pulled") != (1 if attempt_no == 1 else 2):
             raise SystemExit(f"attempt {attempt_no} source pull count differs from its real inbox result")
         started = next(((line, ev) for line, ev in parsed
-                        if queued[0] < line < baked[0]
+                        if queue_line < line < baked[0]
                         and ev.get("event") == "node.started" and ev.get("node") == "tune"), None)
         if started is None:
             raise SystemExit(f"attempt {attempt_no} has no node.started source event before its bake")
         attempts.append({
             "attempt": attempt_no,
-            "graph_revision": graph_revision,
-            "queue_event_line": queued[0],
+            "graph_revision": baked[1]["graph_revision"],
+            "queue_graph_revision": queue_ev.get("graph_revision"),
+            "steer_line_id": line_id,
+            "inbox_line": inbox_by_id[line_id][0][0],
+            "queue_event_line": queue_line,
             "node_started_event_line": started[0],
             "baked_event_line": baked[0],
             "consumed_event_line": consumed[0],
-            "queued_receipt_id": f"e{queued[0]}",
+            "first_consumed_event_line": first_consumed_line,
+            "queued_receipt_id": f"e{queue_line}",
             "baked_receipt_id": f"e{baked[0]}",
             "consumed_receipt_id": f"e{consumed[0]}",
             "spawn": spawn_no,
@@ -349,7 +408,7 @@ def make_steer_proof(door, owner, env):
             row["n"] = 1
             if kind == "queued":
                 attempt_no = queue_attempts.get(line_no)
-                graph_revision = ev.get("graph_revision")
+                graph_revision = attempt_revisions.get(attempt_no)
         else:
             count = ev.get("n_lines" if kind == "baked" else "pulled")
             spawn = ev.get("spawn_no" if kind == "baked" else "spawn")
@@ -360,7 +419,7 @@ def make_steer_proof(door, owner, env):
             row["n"] = count if type(count) is int else None
             row["spawn"] = spawn
             attempt_no = spawn + 1
-            graph_revision = attempt_revisions.get(attempt_no)
+            graph_revision = ev.get("graph_revision")
         expected.append((line_no, row))
         if attempt_no is not None:
             history_row = {"id": row["id"], "stage": kind, "attempt": attempt_no}
@@ -414,7 +473,8 @@ def make_steer_proof(door, owner, env):
                 or (ev.get("node") == "tune" and event in (set(stage) | {"node.started", "node.finished"}))):
             item = {"line": line_no, "event": event}
             for key in ("node", "ts", "spawn_no", "n_lines", "drained_cues", "mechanism",
-                        "spawn", "pulled", "attempt", "rev", "sha", "graph_revision", "status", "error_class"):
+                        "spawn", "pulled", "steer_line_id", "steer_line_ids",
+                        "attempt", "rev", "sha", "graph_revision", "status", "error_class"):
                 if key in ev:
                     item[key] = ev[key]
             relevant.append(item)

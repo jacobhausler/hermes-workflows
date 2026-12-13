@@ -43,8 +43,8 @@ def _load(name, path):
 pin_env = _load("wf_spawn_isolation_762",
                 Path(__file__).parent / "fixtures" / "wf_spawn_isolation_762.py").pin_env
 
-HOME = Path(tempfile.mkdtemp(prefix="home-steer-cg10-", dir=str(ROOT)))
-atexit.register(shutil.rmtree, HOME, True)   # a RED assert must not strand the temp home in the repo
+HOME = Path(tempfile.mkdtemp(prefix="home-steer-cg10-"))
+atexit.register(shutil.rmtree, HOME, True)   # remove only this test's private temporary home
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ.update(pin_env({}, HOME / "workflows", home=HOME))
 api = _load("steer_cg10_dashboard", ROOT / "dashboard" / "plugin_api.py")
@@ -236,6 +236,105 @@ check(lv == {"receipts": [{"id": "e2", "stage": "delivered", "at": "2026-12-10T2
       f"R8 no inbox at all: the live-push receipt still shows, the counts stay absent (unknown), never zeros: {json.dumps(lv)}")
 check(door.act_status({"run_id": r3.name})["nodes"]["w"].get("steer") is None,
       "R9 status keeps the absent-inbox law (no steer fact)")
+
+# ---- R8c queue-to-consume provenance survives reversed event/bake order ----
+line_id = "a" * 32
+actual_rev = "2:" + "a" * 16
+queue_rev = "3:" + "b" * 16
+next_rev = "4:" + "c" * 16
+reverse_graph = {"name": "cg10-reversed", "nodes": [
+    {"id": "tune", "type": "agent", "goal": "tune"}]}
+r4 = mkrun("cg10-reversed", reverse_graph, {"tune": RUNNING})
+jl(r4 / "steer" / "tune.a0.jsonl",
+   [{"i": 0, "text": "actual first bake", "steer_line_id": line_id}])
+jl(r4 / "steer" / "tune.a1.jsonl",
+   [{"i": 0, "text": "later rebake", "steer_line_id": line_id}])
+jl(r4 / "events.jsonl", [
+    ev("23:00:01", "steer.baked", node="tune", spawn_no=0, n_lines=1,
+       graph_revision=actual_rev),
+    ev("23:00:02", "steer.queued", node="tune", chars=14,
+       steer_line_id=line_id, graph_revision=queue_rev),
+    ev("23:00:03", "steer.consumed", node="tune", spawn="0", pulled=1,
+       steer_line_ids=[line_id], graph_revision=actual_rev),
+    ev("23:00:04", "steer.baked", node="tune", spawn_no=1, n_lines=1,
+       graph_revision=next_rev),
+])
+reverse_steer = api._view(r4, full=True)["nodes"]["tune"]["steer"]
+reverse_history = {item["id"]: item for item in reverse_steer.get("attempt_history", [])}
+check(reverse_history.get("e2", {}).get("attempt") == 1
+      and reverse_history["e2"].get("graph_revision") == actual_rev,
+      "HOLD49 #3 a queue logged after bake a0 binds to its actual consumed a0 line and revision, not next bake a1")
+check(reverse_history.get("e2", {}).get("graph_revision") != queue_rev
+      and reverse_history.get("e4", {}).get("attempt") == 2,
+      "HOLD49 #3 queue-time revision stays distinct while the following bake remains attempt 2")
+
+# The door writes one opaque line identity into both the inbox row and queue event.
+queue_run = mkrun("cg10-queue-id", reverse_graph, {"tune": RUNNING})
+queue_revision = wfcommon.graph_revision(queue_run)
+queued_result = door.act_steer({"run_id": queue_run.name, "node": "tune",
+                                "text": CANARY + "-queued", "graph_revision": queue_revision})
+queue_msg = json.loads((queue_run / "inbox.jsonl").read_text(encoding="utf-8").splitlines()[0])
+queue_event = json.loads((queue_run / "events.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+check(queued_result.get("ok") is True
+      and queue_msg.get("steer_line_id") == queue_event.get("steer_line_id")
+      and len(queue_msg["steer_line_id"]) == 32,
+      "HOLD49 #3 queue action writes one opaque provenance id to the inbox and its event")
+
+# Duplicate queue events for one source token are ambiguous and stay unknown.
+r5 = mkrun("cg10-ambiguous", reverse_graph, {"tune": RUNNING})
+jl(r5 / "steer" / "tune.a0.jsonl",
+   [{"i": 0, "text": "ambiguous", "steer_line_id": line_id}])
+jl(r5 / "events.jsonl", [
+    ev("23:00:01", "steer.queued", node="tune", chars=1, steer_line_id=line_id),
+    ev("23:00:02", "steer.queued", node="tune", chars=1, steer_line_id=line_id),
+    ev("23:00:03", "steer.baked", node="tune", spawn_no=0, n_lines=1,
+       graph_revision=actual_rev),
+    ev("23:00:04", "steer.consumed", node="tune", spawn="0", pulled=1,
+       steer_line_ids=[line_id], graph_revision=actual_rev),
+])
+ambiguous = wfcommon.steer_receipt_index(r5, ["tune"])["tune"]
+check(not any(item.get("stage") == "queued" for item in ambiguous.get("attempt_history", [])),
+      "HOLD49 #3 duplicate queue identities remain unattributed instead of guessing")
+
+# ---- R8d the child pull event records exact line ids and the pinned spawn revision ----
+pull_run = mkrun("cg10-pull", reverse_graph, {"tune": RUNNING})
+pull_line_id = "d" * 32
+bake = pull_run / "steer" / "tune.a0.jsonl"
+cur = pull_run / "steer" / "tune.a0.cursor"
+jl(bake, [{"i": 0, "text": CANARY + "-pull", "steer_line_id": pull_line_id}])
+cur.write_text("0")
+legacy_cursor = pull_run / "steer" / "tune.a0.cursor.legacy"
+legacy_cursor.write_text("0")
+legacy_return = door._steer_lines(str(bake), str(legacy_cursor), 1)
+check(len(legacy_return) == 2 and legacy_return[0] == [CANARY + "-pull"]
+      and legacy_return[1] == 1,
+      "HOLD49 #3 legacy _steer_lines callers retain the two-value return")
+old_env = {key: os.environ.get(key) for key in (
+    "HERMES_WF_STEER_FILE", "HERMES_WF_STEER_CURSOR", "HERMES_WF_STEER_HWM",
+    "HERMES_WF_STEER_NODE", "HERMES_WF_STEER_SPAWN", "HERMES_WF_RUN_DIR",
+    "HERMES_WF_STEER_GRAPH_REVISION")}
+os.environ.update({
+    "HERMES_WF_STEER_FILE": str(bake), "HERMES_WF_STEER_CURSOR": str(cur),
+    "HERMES_WF_STEER_HWM": "1", "HERMES_WF_STEER_NODE": "tune",
+    "HERMES_WF_STEER_SPAWN": "0", "HERMES_WF_RUN_DIR": str(pull_run),
+    "HERMES_WF_STEER_GRAPH_REVISION": actual_rev,
+})
+try:
+    pulled = door.act_inbox({})
+finally:
+    for key, value in old_env.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+pull_events = [json.loads(line) for line in (pull_run / "events.jsonl").read_text().splitlines()]
+pull_event = pull_events[-1]
+check(pulled["steering"] == [CANARY + "-pull"] and cur.read_text() == "1",
+      "HOLD49 #3 pull still returns legacy steering and advances the cursor")
+check(pull_event.get("event") == "steer.consumed"
+      and pull_event.get("steer_line_ids") == [pull_line_id]
+      and pull_event.get("graph_revision") == actual_rev,
+      "HOLD49 #3 consumed receipt carries the actual bounded source id and runner revision")
 
 # ---- R10 one events read per response, independent of the steered-node count ----
 def events_opens(run):
