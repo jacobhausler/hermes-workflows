@@ -4834,10 +4834,12 @@ function useCardRects(canvasRef, deps, scaleRef) {
       const out = {}
       for (const c of el.querySelectorAll('[data-node]')) {
         const r = c.getBoundingClientRect()
-        // r5:layout: hb is the card's INK height — a held gate's question,
-        // ledger line and options overflow its box, and routeEdge must treat
-        // that ink as an obstacle (frame 20's trunk ran along sign's ledger
-        // line). Ports stay on h, the box, so wire anchors never move.
+        // r5:layout: hb is the card's INK height. It used to exceed the box
+        // because a held gate's question, ledger line and options hung below
+        // it; H2 bounds every plate at 96px now, so hb equals h for the shipped
+        // cards and routeEdge's ink obstacle is the box. The wider read stays:
+        // it costs one pass and fails safe if any surface ever paints outside
+        // its plate again.
         let bottom = r.bottom
         for (const d of c.querySelectorAll('*')) { const b = d.getBoundingClientRect(); if (b.height && b.bottom > bottom) bottom = b.bottom }
         out[c.dataset.node] = {
