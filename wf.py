@@ -149,9 +149,7 @@ def _route_receipt_bake(meta, node):
         if rec.get(node["id"]) == str(verified):
             return
         rec[node["id"]] = str(verified)
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2))
-        os.replace(tmp, p)
+        wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, indent=2))
     except OSError:
         pass                                   # receipt best-effort WRITE; the HOLD is strict
 
@@ -427,9 +425,7 @@ def _stale_route_receipt_clear(meta, node, spawn_no):
         if node["id"] not in rec:
             return False
         old = rec.pop(node["id"])
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2))
-        os.replace(tmp, p)
+        wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, indent=2))
     except OSError:
         return False
     log(run, "node.route_receipt_cleared", node=node["id"], cleared=old,
@@ -762,7 +758,8 @@ def emit(line):
 # <run>/spawn-ledger.jsonl rows {ts,pid,role,node,index,skey,purpose:'workflow-runner'}
 # (a `child` row also carries `attempt`: the dispatched title is
 # '{skey}#a{attempt}' and the est-orcj9.596 resume-strip gate vouches per
-# EXACT TITLE — skey AND attempt).
+# EXACT TITLE — skey AND attempt). `drive` is the lane's on-disk spawn number,
+# independent of the title's resume-attempt suffix.
 # make the runner's spawn tree LEGIBLE to an EXTERNAL reaper (core's
 # process_registry lives outside this repo — the plugin cannot change core; it
 # can only publish the exemption hint). SOLE-OWNER law: the ADMITTED runner
@@ -773,18 +770,19 @@ def emit(line):
 SPAWN_LEDGER_PURPOSE = "workflow-runner"
 
 def ledger_row(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None,
-               attempt=None):
+               attempt=None, drive=None):
     run = meta_or_run.get("_run") if isinstance(meta_or_run, dict) else meta_or_run
     row = {"ts": now(), "pid": pid, "role": role,
            "node": node, "index": index, "skey": skey,
            "purpose": SPAWN_LEDGER_PURPOSE}
     if attempt is not None:
         row["attempt"] = attempt   # est-orcj9.596 hold-2: which title this row vouches for
+    if drive is not None:
+        row["drive"] = drive
     if started_ns is not None:
         row["started_ns"] = started_ns
     try:
-        with open(Path(run) / "spawn-ledger.jsonl", "a") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        wfcommon.record_io.append(Path(run) / "spawn-ledger.jsonl", wfcommon._jsonl_blob(row))
     except Exception as e:
         try:
             log(run, "spawn.ledger.error", role=role, error=f"{type(e).__name__}: {e}")
@@ -1158,9 +1156,7 @@ def _evidence_amendments(run, trigger):
                     nd.mkdir(parents=True, exist_ok=True)
                     doc = {"node": nid, "from_efp": from_efp, "to_efp": to_efp,
                            "amendment_rev": rev, "trigger": trigger, "applied_at": now()}
-                    tmp = nd / ("amendment-applied.json.%s.tmp" % os.getpid())
-                    tmp.write_text(json.dumps(doc, ensure_ascii=False))
-                    os.replace(tmp, nd / "amendment-applied.json")
+                    wfcommon.record_io.write(nd / "amendment-applied.json", json.dumps(doc, ensure_ascii=False))
             removed = [nid for nid in old_byid if nid not in new_byid]
             with open(boundary, "a") as f:
                 f.write(json.dumps({"ts": now(), "event": "amendment.applied",
@@ -1265,12 +1261,8 @@ def _respawn_attempt_record(run, meta, byid):
             orphaned=verd["orphaned"], stale_spawns=stale)
         try:
             p = run / "side_effects.reconcile.json"
-            tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps({"attempt": attempt,
-                                       "reconciled": verd["reconciled"],
-                                       "orphaned": verd["orphaned"],
-                                       "at": now()}))
-            os.replace(tmp, p)                         # atomic: durable verdict
+            wfcommon.record_io.write(p, json.dumps({"attempt": attempt, "reconciled": verd["reconciled"],
+                                                      "orphaned": verd["orphaned"], "at": now()}))
         except OSError:
             pass
         # az9: the boot scan IS a reconcile pass — one audit row per respawn
@@ -1895,9 +1887,7 @@ def _lease_heartbeat(run):
         if rec.get("pid") != os.getpid():
             return                                   # someone else owns the lease now
         rec["at"] = time.time()
-        tmp = run / f"{wfcommon.RUNNER_LEASE}.{os.getpid()}.tmp"
-        tmp.write_text(json.dumps(rec))
-        os.replace(tmp, run / wfcommon.RUNNER_LEASE)  # atomic publish
+        wfcommon.record_io.write(run / wfcommon.RUNNER_LEASE, json.dumps(rec))
     except OSError:
         pass                                          # legibility, never fatal
 
@@ -1906,9 +1896,7 @@ def _write_lease(run):
     try:
         rec = {"pid": os.getpid(), "boottime": _proc_boottime(os.getpid()),
                "at": time.time()}
-        tmp = run / f"{wfcommon.RUNNER_LEASE}.{os.getpid()}.tmp"
-        tmp.write_text(json.dumps(rec))
-        os.replace(tmp, run / wfcommon.RUNNER_LEASE)  # atomic publish
+        wfcommon.record_io.write(run / wfcommon.RUNNER_LEASE, json.dumps(rec))
     except OSError:
         pass
 
@@ -2044,9 +2032,24 @@ def save_node(run, node, byid, rec):
     rec["fp_rule_version"] = FP_RULE_VERSION
     p = run / "nodes" / f"{node['id']}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f"{node['id']}.json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
-    os.replace(tmp, p)  # atomic: a completed node file is a committed fact
+    coerced = False
+
+    def stringify(value):
+        nonlocal coerced
+        coerced = True
+        return str(value)
+
+    wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=stringify))
+    if coerced:
+        keys = []
+        for key, value in rec.items():
+            try:
+                json.dumps(value, ensure_ascii=False)
+            except TypeError:
+                keys.append(clip_head_tail(_wake_safe(str(key)), 128))
+                if len(keys) == 3:
+                    break
+        log(run, "node.coerced", node=node["id"], keys=keys)
     _mint_suite_proof(run, node, rec, byid)   # est-2ek.1.603 (no-op unless declared)
     if rec.get("status") == "failed":
         _notify_node_failure(run, node["id"])
@@ -2240,9 +2243,7 @@ def _rework_face_save(run, nid, face):
         face.pop(_retired, None)
     p = _rework_face_path(run, nid)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(face, ensure_ascii=False, default=str))
-    os.replace(tmp, p)   # same atomic law as save_node: a face is a committed fact
+    wfcommon.record_io.write(p, json.dumps(face, ensure_ascii=False, default=str))
 
 def _rework_face_drop(run, nid):
     try:
@@ -3210,9 +3211,7 @@ def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, st
         rec["prompt_path"] = str(prompt_path)   # A1: the prompt as sent, durable in logs/
     p = run / "nodes" / f"{_node_file(node, index)}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
-    os.replace(tmp, p)  # atomic: a reader never sees a half-written spawn record
+    wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=str))
 
 # ---------- est-2ek.1.765: the canonical per-item COMMIT (single writer) ----------
 # Defect (evidence run 20261006-191154-zap-priority-peer-queue): the fan-out
@@ -3374,9 +3373,7 @@ def commit_item_record(run, node, byid, index, result):
     if index is not None and str(os.environ.get("WF_TEST_KILL_ITEM_AT_FINALIZE", "")) == str(index):
         os.kill(os.getpid(), signal.SIGKILL)
     np.parent.mkdir(parents=True, exist_ok=True)
-    tmp = np.with_name(f"{np.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
-    os.replace(tmp, np)   # atomic: the committed fact, or the prior record
+    wfcommon.record_io.write(np, json.dumps(rec, ensure_ascii=False, default=str))
     return rec
 
 def item_records_certified(run, node, byid, results, replayed=()):
@@ -3418,9 +3415,7 @@ def item_records_certified(run, node, byid, results, replayed=()):
                 "problem": (problem[:300] if problem else None),
                 "at": now()}
             np = run / "nodes" / f"{_node_file(node, i)}.json"
-            tmp = np.with_name(f"{np.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
-            os.replace(tmp, np)
+            wfcommon.record_io.write(np, json.dumps(rec, ensure_ascii=False, default=str))
         except Exception:
             pass
     for i, r in enumerate(results):
@@ -3759,7 +3754,7 @@ def _retry_sleep(backoff, i, raw):
 # The wait is polled and stop-aware, lives in the owning node's own lane
 # thread, and never serializes a sibling — the deadline is checked, never
 # slept past a shutdown.
-RETRY_WINDOW_FILE = wfcommon.RETRY_WINDOW_FILE  # name lives in wfcommon (runner_watchdog reads it via bind)
+RETRY_WINDOW_FILE = wfcommon.RETRY_WINDOW_FILE
 _WINDOW_LOCK = threading.Lock()      # the runner's own threads share one file
 
 def _runner_generation():
@@ -3854,6 +3849,12 @@ def _retry_window_load(run):
     v = jload(run / RETRY_WINDOW_FILE, {})
     return v if isinstance(v, dict) else {}
 
+def _retry_window_entry(run, key):
+    entry = _retry_window_load(run).get(key)
+    return (wfcommon.retry_window_entry(entry, wfcommon.retry_window_generation(run))
+            if isinstance(entry, dict) else entry)
+
+
 def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
     """Persist one node's window. est-sy342.122: the entry also carries
     `base` — the SPAWN NUMBER of the attempt whose death opened this window,
@@ -3876,7 +3877,8 @@ def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
         # est-9qhpf (B1): the ledger rides the clock — the entries persisted
         # here are what a refusal boot commits as attempts_log, so the
         # record-vs-ledger agreement (est-ja41) survives the restart seam.
-        cur = w.get(key)
+        generation = wfcommon.retry_window_generation(run)
+        cur = wfcommon.retry_window_entry(w.get(key), generation)
         cur = cur if isinstance(cur, dict) else {}
         cur_a, cur_b = cur.get("attempts"), cur.get("base")
         # Carry the base only across a window that still holds the grant it was
@@ -3887,7 +3889,7 @@ def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
                 and not _window_foreign(cur))
         b = cur_b if live else (base if type(base) is int else None)
         entry = {"deadline": float(deadline), "attempts": int(attempts),
-                 "log": list(entries or [])}
+                 "log": list(entries or []), "grant_epoch": generation}
         if b is not None:
             entry["base"] = b
         gen = _runner_generation()          # w3-08: whose grants these are
@@ -3897,9 +3899,7 @@ def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
         if type(kb) is int:                  # (the generation's own currency)
             entry["kernel_boot"] = kb
         w[key] = entry
-        tmp = run / (RETRY_WINDOW_FILE + ".tmp")
-        tmp.write_text(json.dumps(w))
-        os.replace(tmp, run / RETRY_WINDOW_FILE)
+        wfcommon.record_io.write(run / RETRY_WINDOW_FILE, json.dumps(w))
 
 def _retry_window_clear(run, key):
     if key is None or run is None:
@@ -3910,9 +3910,7 @@ def _retry_window_clear(run, key):
             return
         w.pop(key)
         if w:
-            tmp = run / (RETRY_WINDOW_FILE + ".tmp")
-            tmp.write_text(json.dumps(w))
-            os.replace(tmp, run / RETRY_WINDOW_FILE)
+            wfcommon.record_io.write(run / RETRY_WINDOW_FILE, json.dumps(w))
         else:
             try:
                 (run / RETRY_WINDOW_FILE).unlink()
@@ -3955,9 +3953,7 @@ def _retry_window_park_revert(run, key, entry, base):
         nd = {k: v for k, v in d.items() if k != "park_pending"}
         nd["base"] = base
         w[key] = nd
-        tmp = run / (RETRY_WINDOW_FILE + ".tmp")
-        tmp.write_text(json.dumps(w))
-        os.replace(tmp, run / RETRY_WINDOW_FILE)
+        wfcommon.record_io.write(run / RETRY_WINDOW_FILE, json.dumps(w))
 
 def _window_proven_respawns(run, node_id, index, entry):
     """est-sy342.122: the respawn count a restart may TRUST — the spawns the
@@ -4083,7 +4079,7 @@ def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
         return
     with _WINDOW_LOCK:
         w = _retry_window_load(run)
-        d = w.get(key)
+        d = wfcommon.retry_window_entry(w.get(key), wfcommon.retry_window_generation(run))
         if not isinstance(d, dict):
             return
         cur_b, cur_a = d.get("base"), d.get("attempts")
@@ -4115,9 +4111,7 @@ def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
         if nd == d:
             return
         w[key] = nd
-        tmp = run / (RETRY_WINDOW_FILE + ".tmp")
-        tmp.write_text(json.dumps(w))
-        os.replace(tmp, run / RETRY_WINDOW_FILE)
+        wfcommon.record_io.write(run / RETRY_WINDOW_FILE, json.dumps(w))
 
 def _retry_window_keep(meta, wkey, r):
     """est-9ceqc: the window survives iff the node settled on the same
@@ -4152,7 +4146,7 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
     seen = meta.setdefault("_window_gate_seen", set())
     first_sighting = wkey not in seen
     seen.add(wkey)
-    d = _retry_window_load(meta["_run"]).get(wkey)
+    d = _retry_window_entry(meta["_run"], wkey)
     if not isinstance(d, dict):
         return None
     if first_sighting and node is not None:
@@ -4389,9 +4383,7 @@ def _note_turn_tier(run, node_id, report_path, rec=_TURN_REC_UNSET):
     try:
         if tier_path.exists():
             return                      # lock law: exactly once, never rewritten
-        tmp = tier_path.with_name(tier_path.name + ".tmp")
-        tmp.write_text(json.dumps({"tier": tier, "via": str(node_id), "at": now()}))
-        os.replace(tmp, tier_path)
+        wfcommon.record_io.write(tier_path, json.dumps({"tier": tier, "via": str(node_id), "at": now()}))
     except Exception:
         pass
 
@@ -4495,10 +4487,11 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
             f.write(json.dumps({"node": node["id"], "index": index, "consumed": consumed,
                                 "turns_left": left, "max_turns": max_turns,
                                 "spawn": spawn_no, "at": now()}) + "\n")
-        with open(run / "inbox.jsonl", "a") as f:   # the ONE steer channel (act_steer's schema)
-            f.write(json.dumps({"node": node["id"], "index": index, "text": text,
-                                "budget_cue": True,
-                                "at": now()}) + "\n")
+        blob = wfcommon.inbox_line({"node": node["id"], "index": index, "text": text,
+                                    "budget_cue": True, "at": now()})
+        if blob is None:
+            return False
+        wfcommon.record_io.append(run / "inbox.jsonl", blob)
     except OSError:
         return False
     # The inbox alone cannot reach this live spawn (see _steer_bake). Best-effort
@@ -4549,9 +4542,7 @@ def _quota_note(model, marker, provider=None):
                  "marker": (marker or "")[:200]}
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(p.parent))
-        with os.fdopen(fd, "w") as f: json.dump(data, f)
-        os.replace(tmp, p)
+        wfcommon.record_io.write(p, json.dumps(data), mode=0o600)
     except Exception:
         pass
 
@@ -5666,21 +5657,12 @@ def _child_spoke(lp):
 def _heartbeat_path(lp):
     return lp.with_name(lp.name + ".alive")
 
-def _atomic_json(p, obj):
-    """Plain write+replace publish — no fsynced variant is needed (the fsyncs in
-    this file sit on the APPEND channels, not here). The tmp carries the WRITER's
-    pid so concurrent stampers can never interleave a half-write into each other's
-    tmp before the replace."""
-    tmp = Path(str(p) + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(obj))
-    os.replace(tmp, p)
-
 def _stamp_heartbeat(hb, pid):
     try:
         # est-g255 P255-3: the observed child's kernel start tick rides the
         # stamp (#80 occupant identity) — a recycled pid can never prove life.
-        _atomic_json(hb, {"pid": int(pid), "ts": round(time.time(), 3),
-                          "boottime": _proc_boottime(int(pid))})
+        wfcommon.record_io.write(hb, json.dumps({"pid": int(pid), "ts": round(time.time(), 3),
+                          "boottime": _proc_boottime(int(pid))}))
     except OSError:
         pass   # evidence only: a failed stamp never kills a spawn
 
@@ -5731,7 +5713,7 @@ def _seat_prune_ledger(seats, kind, name, row, reason):
         p = Path(seats) / ".pruned.jsonl"
         try:
             if p.exists() and p.stat().st_size > 1_048_576:
-                os.replace(p, Path(str(p) + ".1"))
+                p.replace(Path(str(p) + ".1"))
         except OSError:
             pass
         rec = {"ts": round(time.time(), 3), "pruner": os.getpid(),
@@ -5829,17 +5811,12 @@ def _seat_pool_cap(seats, seed=None, source=None):
             # cap — a re-seeded cap never inherits its old writer's
             # attribution. If this fails, don't mint at all.
             src.unlink(missing_ok=True)
-            tmp = f.with_name(f".cap.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-            tmp.write_text(str(seed), encoding="utf-8")
-            os.replace(str(tmp), str(f))   # atomic: readers never see a partial cap
+            wfcommon.record_io.write(f, str(seed))
             cap_v = seed
             try:  # w2N-14: provenance rides WITH the mint — knob, writer pid, instant
-                tmp2 = src.with_name(f".cap.src.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-                tmp2.write_text(
-                    f"{source or 'unknown'} {os.getpid()} "
-                    f"{datetime.now(timezone.utc).isoformat(timespec='seconds')}\n",
-                    encoding="utf-8")
-                os.replace(str(tmp2), str(src))
+                wfcommon.record_io.write(
+                    src, f"{source or 'unknown'} {os.getpid()} "
+                    f"{datetime.now(timezone.utc).isoformat(timespec='seconds')}\n")
             except OSError as e2:
                 print(f"WORKFLOW_SEAT_POOL_WARN .cap recorded but its provenance "
                       f"(.cap.src) was not: {e2}; the mint is unattributed until "
@@ -6468,14 +6445,12 @@ def _seat_queue_register(own, name, enq, uid):
         own.parent.mkdir(parents=True, exist_ok=True)
         if own.is_file():
             return True
-        tmp = own.with_name(own.name + ".tmp")
-        tmp.write_text(json.dumps({"pid": os.getpid(),
-                                   "boottime": _proc_boottime(os.getpid()),
-                                   "uuid": uid, "name": str(name),
-                                   "enqueued": round(enq, 3),
-                                   "ts": round(time.time(), 3),
-                                   "hb": round(time.time(), 3)}))
-        os.replace(tmp, own)
+        wfcommon.record_io.write(own, json.dumps({"pid": os.getpid(),
+                           "boottime": _proc_boottime(os.getpid()),
+                           "uuid": uid, "name": str(name),
+                           "enqueued": round(enq, 3),
+                           "ts": round(time.time(), 3),
+                           "hb": round(time.time(), 3)}))
         return True
     except OSError:
         return False
@@ -6489,9 +6464,7 @@ def _seat_queue_beat(own, last_hb):
     try:
         row = json.loads(own.read_text())
         row["hb"] = round(now_s, 3)
-        tmp = own.with_name(own.name + ".tmp")
-        tmp.write_text(json.dumps(row))
-        os.replace(tmp, own)
+        wfcommon.record_io.write(own, json.dumps(row))
     except (OSError, ValueError):
         pass
     return now_s
@@ -6686,11 +6659,9 @@ def _seat_acquire(seats, name, cap, bounded_s, on_wait=None, abort=None,
                                               # the cancel-setter takes pre-set
                                 return None
                             t = seats / f"{safe}.{os.getpid()}.{uid}.json"
-                            tmp = t.with_name(t.name + ".tmp")
-                            tmp.write_text(json.dumps({"pid": os.getpid(), "name": str(name),
-                                                       "boottime": _proc_boottime(os.getpid()),
-                                                       "ts": round(time.time(), 3)}))
-                            os.replace(tmp, t)
+                            wfcommon.record_io.write(t, json.dumps({
+                                "pid": os.getpid(), "name": str(name),
+                                "boottime": _proc_boottime(os.getpid()), "ts": round(time.time(), 3)}))
                             return t
                         if live >= cap and anc is None:
                             return _SEAT_UNSUPPORTED
@@ -6724,9 +6695,7 @@ def _seat_bind(ticket, child_pid):
         row = json.loads(ticket.read_text())
         row["child"] = int(child_pid)
         row["child_boottime"] = _proc_boottime(int(child_pid))
-        tmp = ticket.with_name(ticket.name + ".tmp")
-        tmp.write_text(json.dumps(row))
-        os.replace(tmp, ticket)
+        wfcommon.record_io.write(ticket, json.dumps(row))
     except (OSError, ValueError):
         pass
 
@@ -10166,8 +10135,7 @@ def _poll_registered_job(meta, node, byid):
                     if _proc_alive(int(member)) and _proc_boottime(int(member)) == mt]
             if not live:
                 break
-            tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(rec)); os.replace(tmp, p)
+            wfcommon.record_io.write(p, json.dumps(rec))
             time.sleep(.1)
         artifact = Path(rec["artifact"])
         if not artifact.resolve().is_relative_to(Path(run).resolve()):
@@ -10186,8 +10154,7 @@ def _poll_registered_job(meta, node, byid):
         result["detached_job"] = {k: rec[k] for k in
                                   ("pid", "boottime", "boot_id", "artifact", "log_path")}
         rec.update(status="harvested", result=result)
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec)); os.replace(tmp, p)
+        wfcommon.record_io.write(p, json.dumps(rec))
         log(run, "job.harvested", node=node["id"], pid=pid, status=result["status"])
         return result
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -10296,9 +10263,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             rec = jload(np) or {}
             rec["status"] = "adopted"
             rec["adopted_at"] = now()
-            tmp = np.with_name(f"{np.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
-            os.replace(tmp, np)
+            wfcommon.record_io.write(np, json.dumps(rec, ensure_ascii=False, default=str))
         except Exception:
             pass
     ms = int((time.time() - started_epoch) * 1000)
@@ -11841,7 +11806,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             log(run, "spawn.record.error", node=node["id"], error=f"{type(e).__name__}: {e}")
         # #8 spawn-ledger: the child is legible from the moment its spawn record is.
         ledger_row(meta, "child", proc.pid, node=node["id"], index=index, skey=skey, started_ns=started_ns,
-                   attempt=attempt)
+                   attempt=attempt, drive=spawn_no)
         evd = {"log_path": str(lp), "prompt_path": str(pp), "pid": proc.pid,
                "spawn_cmd": spawn_cmd, "started": started_iso, "started_ns": started_ns,
                "managed": bool(_managed), "spawn": spawn_no, **route}
@@ -12841,7 +12806,7 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
     # a boot that finds a spent cap re-spawns zero, so restarts cannot amplify
     # attempts past the node's bound.
     wkey = _retry_window_key(ev_kw)
-    _seed = _retry_window_load(run).get(wkey) if wkey else None
+    _seed = _retry_window_entry(run, wkey) if wkey else None
     if isinstance(_seed, dict) and type(_seed.get("attempts")) is int \
             and _seed["attempts"] > 0:
         ladder_attempts = _seed["attempts"]
@@ -13405,45 +13370,58 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
 
 
 def _front_gate_prior_attempt(run, nid, index):
-    """B1 (est-sy342.102, hold 7562226810): positive evidence that THIS run
-    holds a prior attempt for (node nid, fan index or None) — the ONLY thing
-    that lets the front gate fail closed on an UNREADABLE authority. An
-    unreadable state.db proves no OPEN row (its SELECTs raise), and a first
-    spawn has nothing to fence: refusing one strands a fresh node behind a
-    stub-seated or corrupt authority (the hosted ps8i9 / 3acn / sched_live
-    reds). B2 (hold 7563712027): this check gates the WHOLE front gate — the
-    caller evaluates it FIRST and never opens state.db without a prior
-    attempt, so a first spawn pays no lock-retry ladder even when the
-    authority deterministically raises (legI's stub schema). The carriers are
-    the ones the hold names, read off the run's own durable surface: a
-    committed node/item record, its redrive-history
-    archive (the persisted attempts_log lines), or a started event. Started
-    matching follows the writers' order: a fan item's own item.started lands
-    INSIDE spawn(), after the gate, so ANY matching item.started is a prior
-    generation; a solo node's node.started lands at 14511 BEFORE the ladder
-    chain, so only a SECOND row — a prior generation beside this drive's own —
-    proves a re-drive. A missing events.jsonl means nothing ever started; any
-    other read error fails closed (the ladder law keeps its teeth)."""
-    nodes = Path(run) / "nodes"
+    """Positive evidence for the owner-turn gate, before opening state.db.
+
+    A child ledger row is written only after Popen: drive 0 already proves
+    a prior spawn at the NEXT entry to this gate. Latest means append order,
+    not wall time (a same-second append or clock step changes neither order
+    nor authority). Node/history records also cover pre-Popen and legacy
+    cases. The started-event heuristic is only for pre-drive runs without a
+    stronger witness; newly created runs never infer a spawn from telemetry.
+    New runs carry that rule in spawn-ledger.drive, while the old run.json key
+    remains readable for runs created before the marker moved out of the frozen
+    public record.
+    """
+    run = Path(run)
     stem = nid if index is None else f"{nid}.{index}"
     try:
-        if (nodes / f"{stem}.json").exists() or \
-                (nodes / f"{stem}.redrive-history.jsonl").exists():
+        for name in (f"{stem}.json", f"{stem}.redrive-history.jsonl"):
+            try:
+                (run / "nodes" / name).stat()
+            except FileNotFoundError:
+                continue
             return True
-    except OSError:
-        return True
-    started = "node.started" if index is None else "item.started"
-    starts = 0
-    try:
+        prior = None
+        try:
+            for row in wfcommon.iter_jsonl_rows(run / "spawn-ledger.jsonl"):
+                if row.get("role") == "child" and row.get("node") == nid and row.get("index") == index:
+                    prior = row
+        except FileNotFoundError:
+            pass
+        if prior is not None:
+            drive = prior.get("drive")
+            return drive is None or (type(drive) is int and drive >= 0)
+        try:
+            (run / wfcommon.SPAWN_LEDGER_DRIVE_FILE).stat()
+        except FileNotFoundError:
+            pass
+        else:
+            return False
+        if (jload(run / "run.json", {}) or {}).get("spawn_ledger_drive") == 1:
+            return False
+        started = "node.started" if index is None else "item.started"
+        hits_left = 2 if index is None else 1
         for row in wfcommon.iter_event_rows(run):
             if row.get("event") == started and row.get("node") == nid and (
                     index is None or row.get("index") == index):
-                starts += 1
+                hits_left -= 1
+                if not hits_left:
+                    return True
     except FileNotFoundError:
         return False
     except OSError:
-        return True
-    return starts >= (1 if index is not None else 2)
+        return True                        # unreadable evidence: keep the fence
+    return False
 
 
 def _redrive_front_gate(meta, kind, ident, node):
@@ -13664,9 +13642,7 @@ def _steer_bake(run, node, index, spawn_no, graph_revision=None):
                 and all(c in "0123456789abcdef" for c in line_id)):
             rec["steer_line_id"] = line_id
         recs.append(rec)
-    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
-    tmp.write_text("\n".join(json.dumps(r) for r in recs) + ("\n" if recs else ""), encoding="utf-8")
-    os.replace(tmp, path)   # atomic: the child either sees the full bake or none
+    wfcommon.record_io.write(path, "\n".join(json.dumps(r) for r in recs) + ("\n" if recs else ""))
     cur.write_text("0", encoding="utf-8")
     bake_event = {"node": node["id"], "spawn_no": spawn_no, "n_lines": len(recs),
                   "drained_cues": drained, "mechanism": "bake-at-spawn"}
@@ -13787,10 +13763,8 @@ def _publish_fanout_inputs(run, lock, node, plans, width):
                 return set()                             # unrepresentable: retention lost
             if len(blob.encode("utf-8", errors="replace")) > _FANOUT_INPUTS_MAX_DOC:
                 return set()                             # over cap: retention lost, not guessed
-            tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
             try:
-                tmp.write_text(blob, encoding="utf-8")
-                os.replace(tmp, path)  # atomic: a reader sees the pruned or the full image
+                wfcommon.record_io.write(path, blob)
             except OSError:
                 try:
                     tmp.unlink(missing_ok=True)
@@ -13849,10 +13823,8 @@ def _publish_fanout_inputs(run, lock, node, plans, width):
         if len(blob.encode("utf-8", errors="replace")) > _FANOUT_INPUTS_MAX_DOC:
             return captured - {int(k) for k in entries_new}   # over cap — absent, not guessed
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
         try:
-            tmp.write_text(blob, encoding="utf-8")
-            os.replace(tmp, path)   # atomic: a reader sees the full capture or the old one
+            wfcommon.record_io.write(path, blob)
         except OSError:
             try:
                 tmp.unlink(missing_ok=True)
@@ -15147,9 +15119,7 @@ def _mint_suite_proof(run, node, rec, byid):
            "fp_rule_version": rec.get("fp_rule_version", FP_RULE_VERSION),
            "written_at": now()}
     p = wfcommon.suite_proof_token_path(run, node)
-    tmp = p.with_name(f"{node['id']}.suite-proof.json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(tok))
-    os.replace(tmp, p)   # atomic: a token is a committed fact like a node record
+    wfcommon.record_io.write(p, json.dumps(tok))
 
 def _set_abort_flag(run, node_id, source, reason=None):
     """WF-GRAFT-4 (est-f1w4u): persist the run's abort flag — run-dir
@@ -15162,9 +15132,7 @@ def _set_abort_flag(run, node_id, source, reason=None):
     p = run / "abort.json"
     rec = {"node": str(node_id), "source": str(source), "at": now(),
            "reason": (str(reason)[:300] if reason else None)}
-    tmp = p.with_name(f"abort.json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, ensure_ascii=False))
-    os.replace(tmp, p)   # atomic: durable abort fact
+    wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False))
 
 _abort_flag = wfcommon.run_abort_flag   # ONE read of the flag, shared with the read model
 
@@ -15399,7 +15367,7 @@ def _gate_skip_commit(run, gate, byid):
     by the wait-gate path, the plain-gate path and the pass-head when-false arm."""
     rec = wfcommon.gate_skip_output(gate.get("when"), efp(byid, gate))
     (run / "gates").mkdir(exist_ok=True)   # 5c37b19: a deleted gates/ degrades
-    (run / "gates" / f"{gate['id']}.json").write_text(json.dumps(rec))   # to a recreate, not a runner kill
+    wfcommon.record_io.write(run / "gates" / f"{gate['id']}.json", json.dumps(rec))
     save_node(run, gate, byid, {"status": "skipped" if gate.get("on_skip", "prune") == "prune" else "done", "output": rec})
     log(run, "gate.skipped", node=gate["id"], on_skip=gate.get("on_skip", "prune"))
     return rec
@@ -15531,13 +15499,20 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     (run / "gates").mkdir(exist_ok=True)
     pw_cfg = park_watch.config(wfcommon) if kind in ("check", "hold") else None
     ht = gate.get("hold_timeout") if hold else None
-    hm, hdef = {}, efp(byid, gate)
+    hdef = efp(byid, gate)
+    hm = (wfcommon.read_held_face(run, gate, byid) if hold else None)
+    _fresh_hold = hold and hm is None
+    if _fresh_hold:
+        hm = wfcommon.held_face(hdef, t0)
+
     def mirror(**extra):
         if hold:
             # The held marker IS the mirror; atomic: the keep-holding poll
             # rewrites it every 0.5 s and the dwell reader must never see a
             # torn file.
-            tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(hm)); os.replace(tmp, pk_path)
+            face = wfcommon.held_face(hdef, hm["since"], watch,
+                                      expired=hm.get("expired", False))
+            wfcommon.record_io.write(pk_path, json.dumps(face))
             return
         rec = {"_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION, "kind": kind, "attempt": attempt, "started": t0,
                "deadline": deadline, "next_at": None, "owner_routing": _routing_face, **last, **extra}
@@ -15547,21 +15522,15 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             rec["owner_warned"] = True
         if watch:
             rec["watch"] = dict(watch)
-        tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(rec)); os.replace(tmp, pk_path)
+        wfcommon.record_io.write(pk_path, json.dumps(rec))
+    watch = (hm.get("watch") or {}) if hold else {}
     if hold:
         # The held marker IS the hold's identity: a respawn re-derives the same
         # hold; an efp-invalid (amended) or since-less marker is a fresh hold.
         # With hold_timeout the seed is written BEFORE the wake (dwell reader);
         # an exiting hold with no watchdog never touches the file (pre-fold law).
-        _mk = jload(pk_path, {}) or {}
-        if record_efp_valid(_mk, byid, gate, "_def") and isinstance(_mk.get("since"), (int, float)):
-            hm = _mk
-        elif ht is not None or pw_cfg is not None:
-            # fresh hold: the stamp rides the IN-MEMORY marker — the expired/
-            # watchdog mirrors rewrite hm wholesale and must not drop the efp.
-            hm = {"since": t0, "_def": hdef, "fp_rule_version": FP_RULE_VERSION}
-            if ht is not None:
-                mirror()
+        if _fresh_hold and ht is not None:
+            mirror()
         # The owner wake — AFTER the marker write (dwell reader). Its verdict is
         # the entry strike clock: an undelivered/skipped wake is one strike.
         # est-sy342.36: the join lands an async gate.held ANNOUNCE for this same
@@ -15603,9 +15572,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                 or (_occ is not None and not (isinstance(_occ, dict) and _occ.get("_machine")))):
             p = run / "gates" / "machine" / f"{gate['id']}.json"
         p.parent.mkdir(exist_ok=True)
-        # pid-unique tmp: two park arms of the same run can race here.
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False)); os.replace(tmp, p)
+        wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False))
     # The persisted watchdog clock: a re-park inherits the elapsed window (a
     # restart must not buy a fresh park/hold); an efp-invalid mirror starts
     # clean — for a hold the clock rides INSIDE the held marker. An ENDED park
@@ -15615,17 +15582,16 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     # fresh park before its first dispatch — the same no-probe failure through
     # the watchdog door, including for a mirror the shipped build wrote, whose
     # only terminal evidence is `watch.settled`.
-    watch = {}
     if pw_cfg is not None:
-        _prev = hm if hold else (jload(pk_path, {}) or {})
+        _prev = (jload(pk_path, {}) or {}) if not hold else None
         if (record_efp_valid(_prev, byid, gate, "_def") and isinstance(_prev.get("watch"), dict)
                 and not _mirror_park_ended(_prev)):
             watch = {k: v for k, v in _prev["watch"].items() if k in ("blocked_since", "strikes")}
         if not isinstance(watch.get("blocked_since"), (int, float)):
-            watch["blocked_since"] = hm.get("since", t0) if hold else t0
+            watch["blocked_since"] = hm["since"] if hold else t0
             watch["strikes"] = 0
         if hold:
-            hm["watch"] = watch; hm["_def"], hm["fp_rule_version"] = hdef, FP_RULE_VERSION
+            hm["watch"] = watch
     _repark = False
     if not hold:
         # bd_2026-11-13-oaro: a re-park anchors to the FIRST park. A pump-driven
@@ -16023,9 +15989,7 @@ def close_budget_ledger(run, meta, capped, never):
     else:
         led["occurrences"] = [row]
     lp = run / "budget_ledger.json"
-    tmp = lp.with_name(f"budget_ledger.json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(led, ensure_ascii=False))
-    os.replace(tmp, lp)                     # atomic: durable ledger
+    wfcommon.record_io.write(lp, json.dumps(led, ensure_ascii=False))
     return led
 
 
@@ -16120,15 +16084,11 @@ def _run_on_exit(run, graph, meta, status):
     receipt = {"node": nid, "inputs": facts, "status": rec.get("status"),
                "output": rec.get("output"), "error_class": rec.get("error_class"), "error": rec.get("error")}
     target = run / "on_exit_receipt.md"
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text("# Workflow postmortem\n\n```json\n" + json.dumps(receipt, indent=2, default=str) + "\n```\n")
-    os.replace(tmp, target)
+    wfcommon.record_io.write(target, '# Workflow postmortem\n\n```json\n' + json.dumps(receipt, indent=2, default=str) + '\n```\n')
     if not any(e.get("event") == "on_exit.finished" for e in events):
         log(run, "on_exit.finished", node=nid, run_status=facts["run_status"],
             status=rec.get("status"), error_class=rec.get("error_class"), receipt=target.name)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({**claim, "phase": "finished"}))
-    os.replace(tmp, path)
+    wfcommon.record_io.write(path, json.dumps({**claim, 'phase': 'finished'}))
 
 
 class Run:
@@ -16564,7 +16524,7 @@ def main(run_id):
                 # memory is generation-scoped — after a reload the gate may
                 # park again on a new (or same) definition and must re-announce
                 # exactly once.
-                _announced_holds.clear(); _deferred_holds.clear()
+                _gate_phase.clear()
                 # E18: the amendment just consumed at this scheduler pass ships
                 # its promised nodes/<id>/amendment-applied.json + boundary.log
                 # evidence (idempotent per amends revision). bd_2026-11-13-oaro:
@@ -16674,14 +16634,28 @@ def main(run_id):
                                # sibling ladder still running the same id)
     _ready_rank = {}
     _pass_no = [0]
-    _announced_holds = set()
-    _deferred_holds = set()    # plain holds announced while lanes live
-    _parked_gates = set()      # wait gates parked by the OUTER pass right now
-                               # (est-sy342.31). A parked gate is pending BY
-                               # CONSTRUCTION, so a pump pass that re-picks it
-                               # returns before the spawn stage and the pump
-                               # never pumps — the pump skips these at the pick
-                               # and falls through to spawning siblings.
+    _gate_phase = {}           # (gate id, fingerprint) -> announced/deferred/parked
+
+    def _gate_transition(key, phase):
+        if phase is None:
+            _gate_phase.pop(key, None)
+        else:
+            _gate_phase[key] = phase
+
+    def _gate_key(gate, memo):
+        return gate["id"], efp(rs.byid, gate, memo=memo)
+
+    def _park(key, gate, *, kind=None, pump=None):
+        # The synchronous pump must look past its own park. No phase
+        # survives an unwind, even when the pump consumed a graph reload.
+        _gate_transition(key, "parked")
+        try:
+            if kind is None:
+                return park_gate(run, gate, rs.byid, consume_markers, pump=pump)
+            return park_gate(run, gate, rs.byid, consume_markers, kind=kind, pump=pump)
+        finally:
+            _gate_transition(key, None)
+
     _face_pumps = [0]          # #804 mf1: bounded terminal-pass pumps over an open face
     _POLL_S = 0.25
 
@@ -17138,7 +17112,7 @@ def main(run_id):
             continue
         # est-sy342.77 B1 (HOLD 7580849902): the re-entry also runs on a PUMP
         # pass, but only to UNWIND, never to serve — and only while the pump is
-        # inside a machine gate's park (`_parked_gates` non-empty, which is
+        # inside a machine gate's park (a wait gate is parked, which is
         # exactly "some wait gate is polling right now"). A machine gate that
         # parks WITH the pump around a deferred hold re-enters this pass-head
         # arm on every poll and never reaches the service point at all, so a
@@ -17148,7 +17122,7 @@ def main(run_id):
         # unwinding it would re-park over the same hold (the pick re-adds it
         # every pass) for churn, never for service.
         # CHURN-ONLY, NOT LOAD-BEARING (FU-6 of HOLD 7583887816): deleting the
-        # `_parked_gates` clause changes no OUTCOME — inside a hold's own pump
+        # machine-park clause changes no OUTCOME — inside a hold's own pump
         # park the arm's dwell test either keeps pumping (identical to the
         # closed arm) or sees the dwell landed, unwinds this park, and the
         # outer re-entry commits the same auto-release one pass later on the
@@ -17156,13 +17130,22 @@ def main(run_id):
         # bounded re-park cycle, so no leg reddens when it goes; the legs that
         # pin the pump-park shape itself are V (the pump's work mid-dwell),
         # W (the all-settled restriction) and Y (the degraded dwell face).
-        if _deferred_holds and (not pump_mode or _parked_gates):
+        for _key in list(_gate_phase):
+            if states.get(_key[0]) != "pending":
+                _gate_transition(_key, None)
+
+        def _phase(gate):
+            return _gate_phase.get(_gate_key(gate, fp_memo)) if _gate_phase else None
+
+        if ("deferred" in _gate_phase.values() and
+                (not pump_mode or any(phase == "parked" and "wait" in rs.byid[nid]
+                                      for (nid, _), phase in _gate_phase.items()))):
             _pre_maybe = [n for n in rs.nodes if wfcommon.kind(n).spawns is True
                           and states[n["id"]] == "pending"
                           and not _live_ids.get(n["id"])
                           and not n.get("consolidate")
                           and deps_ok(n) and deps_res(n)]
-            _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
+            _dh = next((n for n in rs.nodes if _phase(n) == "deferred"
                         and states.get(n["id"]) == "pending"), None)
             # est-sy342.106 item 2 (B2, HOLD 7561446440): the re-entry leads
             # the pick ONLY where leading is owed. A ready non-deferred gate is
@@ -17188,7 +17171,7 @@ def main(run_id):
                                and states[n["id"]] == "pending"
                                and deps_ok(n)
                                and (not n.get("requires") or deps_res(n))
-                               and n["id"] not in _deferred_holds), None)
+                               and _phase(n) != "deferred"), None)
             # est-sy342.77 REOPEN (hosted main run 48499512346 @5d95dfef):
             # `not _live()` is not quiescence. `_drive` commits the lane's
             # done record inside `run_agent_node` and pops its live-id only
@@ -17279,8 +17262,7 @@ def main(run_id):
                     # the disjunct the dwell test is `int(...) >= None`, a
                     # TypeError inside a pump pass. So the disjunct is kept as
                     # a defensive arm, not as a described live case.
-                    _hmk = jload(run / "gates" / f"{_dh['id']}.held.json", {}) or {}
-                    _hsn = _hmk.get("since") if isinstance(_hmk, dict) else None
+                    _hsn = wfcommon.held_since(run, _dh, rs.byid, memo=fp_memo)
                     _hht = _dh.get("hold_timeout")
                     if (wfcommon.gate_answer_valid(run, _dh, rs.byid) is not None
                             or _hht is None   # defensive: see the block above
@@ -17290,37 +17272,13 @@ def main(run_id):
                     _dh = None   # dwell running or face unreadable: keep pumping
                 if _dh is not None:
                     _dhid = _dh["id"]
-                    _deferred_holds.discard(_dhid)
+                    _dhkey = _gate_key(_dh, fp_memo)
                     _ans = wfcommon.gate_answer_valid(run, _dh, rs.byid)
                     if _ans is not None:
+                        _gate_transition(_dhkey, None)
                         _gate_release_commit(run, _dh, rs.byid, _ans)
                         continue
-                    # FU-4 of HOLD 7580849902: a pump pass inside this park
-                    # re-picks the hold (it is pending, and the pick's
-                    # pump-scope skip knows only `_parked_gates`) and re-adds
-                    # its id, so the id would outlive the release as a stale
-                    # member. It is inert TODAY — the only route that re-pends
-                    # a released gate is the reload, and the reload clears
-                    # `_deferred_holds` together with `_announced_holds`, which
-                    # is why a re-pended hold re-announces (leg Z pins that
-                    # re-announce) — but the pick SKIPS deferred ids, so a stale
-                    # member is exactly what would swallow the `gate.held`
-                    # announce (and the dwell re-seed, and the owner wake) if a
-                    # second re-pend route ever lands. Discard on every exit
-                    # path from the park: behaviour-neutral hygiene.
-                    try:
-                        _r = park_gate(run, _dh, rs.byid, consume_markers,
-                                       kind="hold",
-                                       # FU-1 (D1): the pump rides this park on
-                                       # purpose — the pump pass commits the
-                                       # sibling's `when`-false skip mid-dwell
-                                       # (leg V) and consumes the amended
-                                       # graph's reload here, not one outer
-                                       # pass after the dwell (leg Z dies with
-                                       # V under this mutant).
-                                       pump=(_pump if _live() else None))
-                    finally:
-                        _deferred_holds.discard(_dhid)
+                    _r = _park(_dhkey, _dh, kind="hold", pump=(_pump if _live() else None))
                     if _r == "stopped": return "stopped"
                     if _r == "held": return f"held at {_dhid}"
                     continue
@@ -17331,12 +17289,12 @@ def main(run_id):
         # or dict luck. This is scheduling over the declared DAG, not a data collapse.
         gate = next((n for n in rs.nodes if wfcommon.kind(n).spawns is False and states[n["id"]] == "pending"
                      and deps_ok(n) and (not n.get("requires") or deps_res(n))
-                     and n["id"] not in _deferred_holds
+                     and _phase(n) != "deferred"
                      # est-sy342.31: the pump looks PAST the gate its own park
                      # parked — it is pending by construction and would win the
                      # pick every pass. The outer pass still picks it (its park
                      # is already running; the skip is pump-scope only).
-                     and not (pump_mode and n["id"] in _parked_gates)), None)
+                     and not (pump_mode and _phase(n) == "parked")), None)
         if gate:
             missing = (_unmet_requires(gate, outputs, prov, byid=rs.byid)
                        if gate.get("requires") else [])
@@ -17385,12 +17343,8 @@ def main(run_id):
                 # already look past this gate. finally-discarded: once the park
                 # unwinds (release, failure, marker), the gate re-enters the
                 # pump pick exactly like any other pending gate.
-                _parked_gates.add(gate["id"])
-                try:
-                    res = park_gate(run, gate, rs.byid, consume_markers,
-                                    pump=(_pump if (_live() or _maybe) else None))
-                finally:
-                    _parked_gates.discard(gate["id"])
+                res = _park(_gate_key(gate, fp_memo), gate,
+                            pump=(_pump if (_live() or _maybe) else None))
                 if res == "stopped": return "stopped"
                 if res == "budget_exhausted": return res
                 continue   # released/failed/reloaded: top of loop recomputes states
@@ -17401,35 +17355,20 @@ def main(run_id):
             # sit inside a pump pass. The run parks/exits `held` only once the
             # rest of the graph can no longer progress; a release that lands
             # meanwhile reads exactly like an answer (pass-head commit).
-            _akey = (gate["id"], efp(rs.byid, gate, memo=fp_memo))
-            if _akey not in _announced_holds:
-                _announced_holds.add(_akey)
+            _akey = _gate_key(gate, fp_memo)
+            if _akey not in _gate_phase:
+                _gate_transition(_akey, "announced")
                 log(run, "gate.held", node=gate["id"],
                     question=wfcommon.gate_question(gate, rs.nodes),
                     options=gate.get("options"), context=gate.get("context"))
                 emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
                 (run / "gates").mkdir(exist_ok=True)
                 _hpath = run / "gates" / f"{gate['id']}.held.json"
-                _htmp = _hpath.with_suffix(".tmp")
-                # The dwell clock survives re-seeding (same law as park_gate's
-                # re-park inheritance): an efp-valid existing face keeps its
-                # `since` and its watchdog clock — the boot-time park watchdog
-                # floor exists precisely to fail a run on an AGED hold
-                # (test_park_watchdog), and a fresh re-seed on every announce
-                # would erase the age it must read. A definition move (efp
-                # mismatch) is a new hold and starts a clean clock.
-                _hprev = jload(_hpath, {}) or {}
-                if record_efp_valid(_hprev, rs.byid, gate, "_def"):
-                    _hsince = _hprev.get("since", time.time())
-                    _hwatch = _hprev.get("watch") if isinstance(_hprev.get("watch"), dict) else None
-                else:
-                    _hsince, _hwatch = time.time(), None
-                _hp = {"since": _hsince, "_def": _akey[1], "fp_rule_version": FP_RULE_VERSION}
-                if _hwatch is not None:
-                    _hp["watch"] = {k: v for k, v in _hwatch.items()
-                                    if k in ("blocked_since", "strikes")}
-                _htmp.write_text(json.dumps(_hp))
-                os.replace(_htmp, _hpath)
+                # Only a definition-valid face can carry a clock across re-entry.
+                _hp = wfcommon.read_held_face(run, gate, rs.byid, memo=fp_memo)
+                if _hp is None:
+                    _hp = wfcommon.held_face(_akey[1], time.time())
+                wfcommon.record_io.write(_hpath, json.dumps(_hp))
                 # est-sy342.36: the announce is the one gate.held seam whose
                 # verdict main discards — its send rides the same ONE bounded
                 # drain (the durable fact is the held face committed just
@@ -17451,7 +17390,7 @@ def main(run_id):
                 # able. The quiescent arm below keeps the inline park outer-
                 # pass-only: a nested park would stall the enclosing gate's
                 # own deadline.
-                _deferred_holds.add(gate["id"])
+                _gate_transition(_akey, "deferred")
             elif _live() or _maybe:
                 # bd_2026-11-13-oaro ruling 3: DEFER the park — announced, not
                 # parked; the id leaves the pick rotation so a second ready
@@ -17461,7 +17400,7 @@ def main(run_id):
                 # moving": work this very pass is about to launch counts
                 # (parking before it would strand siblings the hold must not
                 # touch).
-                _deferred_holds.add(gate["id"])
+                _gate_transition(_akey, "deferred")
             else:
                 # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13 amendment):
                 # the automatic owner wake is RUNNER-AUTHORED protocol text only —
@@ -17476,7 +17415,7 @@ def main(run_id):
                 # sprint101 #14 (WP-04 fold): the hold is ONE park — park_gate
                 # (kind="hold") serves timer/until_argv/hold_timeout; held.json is
                 # the read face; expiry auto-releases or logs gate.expired once.
-                res = park_gate(run, gate, rs.byid, consume_markers, kind="hold")
+                res = _park(_akey, gate, kind="hold")
                 if res == "stopped": return "stopped"
                 if res == "held": return f"held at {gate['id']}"
                 continue   # top of loop: the answer reads exactly like an operator release
@@ -17829,6 +17768,13 @@ def main(run_id):
                      reason.startswith("aborted by ") or
                      reason == "graph stuck")):
                 break
+            if _terminal_status(reason) == "failed":
+                # Publish while this runner still owns the lock, for every
+                # typed failed close. A summary is not the terminal verdict.
+                try:
+                    _write_summary(run, rs.graph, "failed", rs.nodes)
+                except Exception as e:
+                    print(f"summary.md unavailable: {type(e).__name__}", file=sys.stderr)
             # Terminal handoff fence: make liveness false BEFORE the final action
             # recheck. A racing door either spawns a successor or leaves durable
             # state for this process to re-admit and consume. Exactly one wins the
@@ -17910,8 +17856,9 @@ def main(run_id):
                 log(run, "on_exit.error", error=f"{type(exc).__name__}: {exc}")
     return reason
 
-def finalize(run, graph, status, skip_ledger=None):
-    nodes = wfcommon.workflow_nodes(graph)
+def _write_summary(run, graph, status, nodes):
+    failed = []
+    has_failure_detail = False
     lines = [f"# Workflow '{graph.get('name', 'workflow')}' — {status}"]
     # est-p318w: every node, graph order, status + output. Rendering only
     # done/partial LEAVES left a bare header whenever the sole leaf was
@@ -17926,12 +17873,36 @@ def finalize(run, graph, status, skip_ledger=None):
             # commit-with-note challenge — name it on the status line, never a
             # bare `done` (an unchallenged line stays main's bytes).
             _line += " (route_challenge)"
+        severity = rec.get("status")
+        if severity in ("failed", "partial"):
+            has_failure_detail = True
+            if severity == "failed":
+                failed.append(n["id"])
+            attempts = rec.get("attempts")
+            _line += (f" (error_class: {rec.get('error_class') or 'unknown'}; "
+                      f"attempts: {attempts if type(attempts) is int else 'unknown'})")
         lines.append(_line)
         if rec.get("output") is not None:
             lines.append("\n```json\n"
                          + json.dumps(rec.get("output"), ensure_ascii=False, indent=2, default=str)
                          + "\n```")
-    (run / "summary.md").write_text("\n".join(lines) + "\n")
+    # Structural dead ends and abort flags with no failed/partial node keep
+    # their existing no-summary contract; there is no failure detail to add.
+    if status == "failed" and not has_failure_detail:
+        return
+    started = wfcommon._iso_epoch((jload(run / "run.json", {}) or {}).get("started"))
+    duration = max(0, int(time.time() - started)) if started is not None else None
+    meters = wfcommon.fold_child_metrics(wfcommon.run_child_metrics(run, graph=graph).values()) or {}
+    tokens = f"{meters.get('tokens_in', 'unknown')}/{meters.get('tokens_out', 'unknown')}"
+    lines.extend([f"\nState: {status} (duration: {str(duration) + 's' if duration is not None else 'unknown'})",
+                  f"Tokens in/out: {tokens}; failed_nodes: {', '.join(failed) or 'none'}",
+                  "Next: redrive" if status == "failed" else "Next: status"])
+    wfcommon.record_io.write(run / "summary.md", "\n".join(lines) + "\n")
+
+
+def finalize(run, graph, status, skip_ledger=None):
+    nodes = wfcommon.workflow_nodes(graph)
+    _write_summary(run, graph, status, nodes)
     # est-orcj9.18.1: the skip ledger rides the run.done line (the debt check ran
     # before this call; every row here is PAID). Honest absence: no key without
     # rows; bounded by wfcommon.SKIP_LEDGER_ROW_CAP with rows_total naming the
@@ -18455,10 +18426,7 @@ if __name__ == "__main__":
             if _DOOR_PROBE_PASS_S is not None:      # carry it back OUT
                 try:
                     _dg_seats.mkdir(parents=True, exist_ok=True)
-                    _dg_tmp = _dg_slot.with_name(_dg_slot.name + ".tmp")
-                    _dg_tmp.write_text(
-                        f"{_dg_t0w + (_DOOR_PROBE_PASS_S - _dg_t0m):.6f}")
-                    os.replace(_dg_tmp, _dg_slot)
+                    wfcommon.record_io.write(_dg_slot, f'{_dg_t0w + (_DOOR_PROBE_PASS_S - _dg_t0m):.6f}')
                 except OSError:
                     pass              # an unwritable pool loses the spacing, not the verdict
         print(json.dumps({"ok": True, "door_enabled": _door_enabled(),

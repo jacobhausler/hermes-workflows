@@ -28,7 +28,7 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import fcntl, hashlib, importlib.util, json, os, re, shlex, subprocess, sys, threading, time
+import fcntl, hashlib, importlib.util, json, math, os, re, shlex, subprocess, sys, threading, time, uuid
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
@@ -245,12 +245,39 @@ def amend_commit_repair(run_dir):
                     return None        # a concurrent writer completed it
             except OSError:
                 return None
-            tmp = r / f"graph.json.{os.getpid()}.tmp"
-            tmp.write_bytes(want)
-            os.replace(tmp, p)
+            record_io.write(p, want)
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
     return graph_revision(r)
+
+
+class record_io:
+    """Publish already-encoded records. Claim/lock ordering stays with the caller."""
+
+    @staticmethod
+    def append(path, blob):
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o666)
+        try:
+            if os.write(fd, blob) != len(blob):
+                raise OSError(f"short append to {path}")
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def write(path, body, *, mode=0o666):
+        path = Path(path)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(body.encode("utf-8") if isinstance(body, str) else body)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
 
 
 def jload(p, default=None, *, object_pairs_hook=None):
@@ -314,14 +341,63 @@ def now_iso():
     """ONE event/wake timestamp shape: UTC, ISO-8601, second precision."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
+# Regular-file O_APPEND makes seek+write one operation. The cap bounds the
+# write, not PIPE_BUF (events and inbox are files, not pipes). Keep room for
+# large structured receipts without letting a single row grow without limit.
+RUN_LINE_CAP_B = 256 * 1024
+
+
+def _jsonl_blob(row, *, ensure_ascii=False):
+    return (json.dumps(row, ensure_ascii=ensure_ascii) + "\n").encode("utf-8")
+
+
+def _event_blob(row):
+    blob = _jsonl_blob(row)
+    if len(blob) <= RUN_LINE_CAP_B:
+        return blob
+    # Keep the identity and small typed fields. One oversized text field can
+    # spend the remainder; never slice encoded JSON or silently retag a row.
+    clipped = {"fields_clipped": True}
+    large = []
+    for key, value in row.items():
+        if key == "fields_clipped":
+            continue
+        if len(_jsonl_blob({key: value})) <= 4096:
+            clipped[key] = value
+            if len(_jsonl_blob(clipped)) <= RUN_LINE_CAP_B:
+                continue
+            del clipped[key]
+        if isinstance(value, str):
+            large.append((key, value))
+    if large:
+        key, value = large[0]
+        # Binary search in characters, but measure the escaped UTF-8 bytes.
+        lo, hi = 0, min(len(value), RUN_LINE_CAP_B)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            clipped[key] = value[:mid] + "…"
+            if len(_jsonl_blob(clipped)) <= RUN_LINE_CAP_B:
+                lo = mid
+            else:
+                hi = mid - 1
+        if lo:
+            clipped[key] = value[:lo] + "…"
+        else:
+            clipped.pop(key, None)
+    return _jsonl_blob(clipped)
+
+
+def inbox_line(row):
+    """Steering is an instruction: refuse oversize text instead of clipping it."""
+    blob = _jsonl_blob(row, ensure_ascii=True)
+    return blob if len(blob) <= RUN_LINE_CAP_B else None
+
+
 def append_event_lines(run_dir, events):
-    """The ONE append shape of <run>/events.jsonl: one json.dumps line (default
-    separators, ensure_ascii=False, UTF-8) per event dict. Bulk form for
-    pre-stamped scenes (the door's silent-death reaper); single emissions funnel
-    through append_event."""
-    with open(Path(run_dir) / "events.jsonl", "a", encoding="utf-8") as f:
-        for ev in events:
-            f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    """Append complete event rows, one capped O_APPEND write per row."""
+    path = Path(run_dir) / "events.jsonl"
+    for ev in events:
+        record_io.append(path, _event_blob(ev))
 
 def append_event(run_dir, event, **fields):
     """The ONE events.jsonl writer: appends one line
@@ -338,7 +414,11 @@ def iter_event_rows(run_dir):
     line — skipping is pure corruption tolerance). OSError propagates: the
     generator opens lazily on the first next(), so callers guard consumption
     with their own try/except OSError, same law as the writers' silence."""
-    with open(Path(run_dir) / "events.jsonl", encoding="utf-8") as stream:
+    return iter_jsonl_rows(Path(run_dir) / "events.jsonl")
+
+
+def iter_jsonl_rows(path):
+    with Path(path).open("rb") as stream:
         for line in stream:
             try:
                 row = json.loads(line)
@@ -5356,7 +5436,23 @@ def quote_json_parse_error(text, exc):
 
 PROC_LOCKS_PATH_ENV = "WF_PROC_LOCKS_PATH"   # test seam; default /proc/locks verbatim
 RUNNER_LEASE = "runner.lease"                # admission identity record (wf.py writes)
-RETRY_WINDOW_FILE = "retry-window.json"      # est-9ceqc transient-retry ledger: one file two ends (wf.py writes, watchdog zeroes grants)
+RETRY_WINDOW_FILE = "retry-window.json"      # Runner owns entries; P40 advances a separate epoch.
+RETRY_WINDOW_GEN = "retry-window.gen"
+
+
+def retry_window_generation(run):
+    value = jload(Path(run) / RETRY_WINDOW_GEN)
+    return value if type(value) is int and value >= 0 else 0
+
+
+def retry_window_entry(entry, generation):
+    # The pacer and attempt history survive P40. A pre-epoch row belongs to
+    # generation zero, including old rows that cannot read /proc.
+    if isinstance(entry, dict):
+        epoch = entry.get("grant_epoch")
+        if (epoch if type(epoch) is int else 0) < generation:
+            return {**entry, "attempts": 0}
+    return entry
 LEASE_STALE_S = 120.0                        # a live runner heartbeats 'at' every loop
 LOCK_PROBE_CHILD = (
     # opens WITHOUT O_CREAT (read-path no-litter law: a missing file is honest
@@ -5799,6 +5895,34 @@ def record_efp_valid(rec, byid, node, field="efp", memo=None):
                                       (type(rec["fp_rule_version"]) is int and rec["fp_rule_version"] in FP_RULES)) and fingerprint_valid(
         rec.get(field), lambda rule: efp(byid, node, rule=rule, memo=memo), rec.get("fp_rule_version"))
 
+def _held_epoch(value):
+    return type(value) in (int, float) and 0 <= value < math.inf
+
+
+def held_face(fingerprint, since, watch=None, *, expired=False):
+    face = {"since": since, "_def": fingerprint, "fp_rule_version": FP_RULE_VERSION}
+    if isinstance(watch, dict) and _held_epoch(watch.get("blocked_since")):
+        strikes = watch.get("strikes", 0)
+        if type(strikes) is int and strikes >= 0 and not watch.get("settled"):
+            face["watch"] = {"blocked_since": watch["blocked_since"], "strikes": strikes}
+    if expired:
+        face["expired"] = True             # no-default expiry is logged once per hold
+    return face
+
+
+def read_held_face(run, gate, byid, *, memo=None):
+    raw = jload(Path(run) / "gates" / f"{gate['id']}.held.json")
+    if record_efp_valid(raw, byid, gate, "_def", memo=memo) and _held_epoch(raw.get("since")):
+        return held_face(efp(byid, gate, memo=memo), raw["since"], raw.get("watch"),
+                         expired=raw.get("expired") is True)
+    return None
+
+
+def held_since(run, gate, byid, *, memo=None):
+    face = read_held_face(run, gate, byid, memo=memo)
+    return face["since"] if face is not None else None
+
+
 # ---------- the run record: register, verdict vocabulary, ONE exit writer ----------
 # The run directory is the product's central data structure; before this block
 # its shape lived only in prose ("ONE writer per canonical record") and the same
@@ -5814,11 +5938,14 @@ def record_efp_valid(rec, byid, node, field="efp", memo=None):
 # the AST scan can prove. `nodes/`, `gates/` and derived sub-paths are their own
 # ledgers; helper-built dynamic names (tmp files, node ids) are outside the scan
 # and say so in their call sites.
+SPAWN_LEDGER_DRIVE_FILE = "spawn-ledger.drive"
+SPAWN_LEDGER_DRIVE_FORMAT = "spawn-ledger-drive/v1\n"
 RUN_ARTIFACTS = {
     # artifact                     writers                       reapers
     "graph.json":                (("__init__.py", "wfcommon.py"), ()),
     "run.json":                  (("__init__.py", "orphan_watch.py"), ()),
     "wake_protocol":             (("__init__.py",),             ()),
+    SPAWN_LEDGER_DRIVE_FILE:      (("__init__.py",),             ()),
     "events.jsonl":              (("wfcommon.py",),             ()),
     "amends.jsonl":              (("__init__.py",),             ()),
     "inbox.jsonl":               (("__init__.py", "wf.py"),     ()),
@@ -5833,7 +5960,9 @@ RUN_ARTIFACTS = {
     "stop.request":              (("__init__.py",),             ("wf.py",)),
     "stop.request.consumed":     (("__init__.py",),             ("wf.py",)),
     "redrive.request":           (("runner_watchdog.py",),      ("runner_watchdog.py", "__init__.py")),
-    "retry-window.json":         (("wf.py", "runner_watchdog.py"), ("wf.py",)),
+    "runner.lock":               (("wf.py", "runner_watchdog.py"), ()),
+    "retry-window.json":         (("wf.py",),                   ("wf.py",)),
+    "retry-window.gen":          (("runner_watchdog.py",),      ()),
     "budget_ledger.json":        (("wf.py",),                   ()),
     "on_exit.json":              (("wf.py",),                   ()),
     "on_exit_receipt.md":        (("wf.py",),                   ()),
@@ -5914,9 +6043,7 @@ def write_runner_exit_record(r, rec):
     failed write is diagnostics loss, never a reason to die differently."""
     try:
         p = Path(r) / "runner_exit.json"
-        tmp = p.with_name(f"runner_exit.json.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False))
-        os.replace(tmp, p)
+        record_io.write(p, json.dumps(rec, ensure_ascii=False))
         return True
     except Exception:
         return False
@@ -9004,9 +9131,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                 if rec.get("error_class") == "seat_wait":
                     clock["queue_elapsed_s"] = rec["ms"] / 1000 if isinstance(rec.get("ms"), (int, float)) else None
             if held and held.get("id") == nid:
-                hm = jload(r / "gates" / f"{nid}.held.json", {}) or {}
-                since = hm.get("since") if record_efp_valid(hm, byid, n, "_def") else None
-                elapsed = max(0, clock_now - since) if isinstance(since, (int, float)) else None
+                since = held_since(r, n, byid)
+                elapsed = max(0, clock_now - since) if since is not None else None
                 timeout = n.get("hold_timeout")
                 remaining = max(0, timeout - elapsed) if isinstance(timeout, (int, float)) and elapsed is not None else None
                 clock["phase"] = "held"
@@ -11774,9 +11900,7 @@ def bake_route_receipts(run, graph):
                 wrote = True
         if wrote:
             run.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2))
-            os.replace(tmp, p)
+            record_io.write(p, json.dumps(rec, ensure_ascii=False, indent=2))
     except OSError:
         pass                                   # receipt write best-effort; the HOLD is strict
     return wrote

@@ -2015,8 +2015,7 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
                 else:
                     diff[fname] = "changed"
         dwell = None
-        hm = jload(run / "gates" / f"{gate_id}.held.json", {}) or {}
-        since = hm.get("since") if isinstance(hm, dict) else None
+        since = wfcommon.held_since(run, gdef, byid) if gdef is not None else None
         held_at = None
         if isinstance(since, (int, float)):
             # est-sy342.11 item 2: the hold's OWN entry timestamp, ISO UTC,

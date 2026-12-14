@@ -183,6 +183,13 @@ check("abort target: run.blocked carries the abort verdict",
       any(e.get("event") == "run.blocked" and e.get("error_class") == "aborted"
           for e in evs))
 check("abort target: the read model reads failed", status(r) == "failed", status(r))
+summary_path = r / "summary.md"
+summary = summary_path.read_text() if summary_path.is_file() else ""
+dead = rec(r, "dead") or {}
+check("abort target: the failed close banks actionable summary details",
+      f"## dead — failed (error_class: {dead.get('error_class')}; attempts: {dead.get('attempts')})" in summary
+      and "State: failed" in summary and "failed_nodes: dead" in summary
+      and summary.endswith("Next: redrive\n"), summary[-300:])
 
 # ---- 5. fanout items:[] (items_from resolving empty) with NO else-arm => flag + failed ----
 r = fresh("ab-fo-empty", [
