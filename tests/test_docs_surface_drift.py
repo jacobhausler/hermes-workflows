@@ -278,25 +278,38 @@ HISTORY_MARK = "doc-refs: historical"
 
 
 def packed_members(source_root: Path = root) -> set:
-    """The shipped member set, from the packer's OWN selection.
-
-    `scripts/pack.py:collect_sources()` is the single source of truth for what
-    travels in the ZIP (explicit files + the tests/references globs, minus the
-    declared source-only rows), so this sweep cannot drift from the pack. A
-    released root ships no packer: there the extracted tree IS the member
-    list, because the files a reader has are exactly the members.
-    """
+    """Resolve against the approved source inventory, never arbitrary local files."""
     packer = source_root / "scripts" / "pack.py"
     if packer.is_file():
         name = "_hw_pack_members_probe"
         spec = importlib.util.spec_from_file_location(name, packer)
         assert spec is not None and spec.loader is not None, f"packer not loadable from {packer}"
         mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
         spec.loader.exec_module(mod)
-        return {rel for rel, _ in mod.collect_sources()}
-    return {p.relative_to(source_root).as_posix()
-            for p in source_root.rglob("*") if p.is_file() and ".git" not in p.parts}
+        if (source_root / ".git").exists():
+            return {rel for rel, _ in mod.collect_sources()}
+        # A clean git archive has no index. It must reproduce the same path digest.
+        paths = sorted(p.relative_to(source_root).as_posix() for p in source_root.rglob("*")
+                       if p.is_file() and "__pycache__" not in p.relative_to(source_root).parts
+                       and not mod._denied(p.relative_to(source_root).as_posix()))
+        if mod._member_digest(paths) != mod.APPROVED_MEMBERS_SHA256:
+            raise ValueError("tree is not verifiable: source archive differs from approved membership")
+        return set(paths)
+
+    # A release ZIP carries the source ledger, not the checkout-only builder.
+    ledger = source_root / "SHA256SUMS"
+    if not ledger.is_file():
+        raise ValueError("tree is not verifiable: missing package ledger SHA256SUMS")
+    members = set()
+    for row in ledger.read_text(encoding="utf-8").splitlines():
+        digest, _, rel = row.partition("  ")
+        if (not re.fullmatch(r"[0-9a-f]{64}", digest) or not rel or Path(rel).is_absolute()
+                or ".." in Path(rel).parts or rel in members or not (source_root / rel).is_file()):
+            raise ValueError(f"invalid or missing package member: {rel!r}")
+        members.add(rel)
+    if not {"README.md", "AGENTS.md", "SKILL.md"} <= members:
+        raise ValueError("tree is not verifiable: incomplete documentation ledger")
+    return members
 
 
 def _is_placeholder(token: str) -> bool:
@@ -410,6 +423,22 @@ check("9e a member, a member directory and an external URL all resolve",
               " [y](docs/x.md)") == [],
       _misses("AGENTS.md", "`tests/test_real.py` `tests/` [x](https://example.com/a.md)"
               " [y](docs/x.md)"))
+
+
+# Local files left by users or previous runs cannot satisfy a package link.
+with tempfile.TemporaryDirectory() as stage:
+    package = Path(stage)
+    shipped = {"README.md", "SKILL.md", "AGENTS.md"}
+    for filename in shipped | {"extra.md"}:
+        (package / filename).touch()
+    try:
+        packed_members(package)
+    except ValueError as exc:
+        check("9f missing inventory fails closed", "missing package ledger" in str(exc))
+    else:
+        check("9f missing inventory fails closed", False)
+    (package / "SHA256SUMS").write_text("".join("0" * 64 + "  " + name + "\n" for name in sorted(shipped)))
+    check("9g unlisted local files cannot satisfy links", packed_members(package) == shipped)
 
 
 class DocsSurfaceDrift(unittest.TestCase):
