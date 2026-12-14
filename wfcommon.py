@@ -12132,10 +12132,6 @@ def door_tail(path, cap=DOOR_SIZE_CAP):
 # writer that dies takes its degraded view with it, and the next writer
 # re-derives truth from the file (which a degraded writer only ever shrinks).
 _DOOR_DEGRADED = {}
-# No door_degraded() predicate: the dict above IS the state and every reader
-# tests it directly (`str(p) in _DOOR_DEGRADED` — door_view and the append path
-# below), so a wrapper was one call nothing shipped called (w1-20). The degraded
-# WRITER's observable behavior is pinned through door_view's "unknown" signal.
 
 
 def door_view(path=None, now=None):
