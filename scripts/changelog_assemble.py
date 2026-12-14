@@ -28,15 +28,12 @@ VERBS
        --adjudication-ledger F, the ledger at F must carry no open row (see
        ADJUDICATION LEDGER). Exit 1 unless the cut may proceed — this is the
        line the release inventory reports, separate from the byte-hygiene lines.
-  fold  [--dir D] [--changelog C] [--keep] [--repo R] [--current V]
-       validate the directory exactly as `check` does, then insert the assembled
-       block at the top of the `## Unreleased` section and delete the consumed
-       fragments (`--keep` leaves them). A bad fragment fails the fold; it is
-       never silently consumed. Every other byte of the changelog is untouched.
-       A NON-EMPTY fold additionally refuses (before writing anything) when
-       `v<floor>` already exists in refs/tags or on origin: the collision with a
-       published identity is caught here, before the optional `git push --tags`
-       could meet it as a refusal an operator might "fix" with `git tag -f`.
+  fold  [--dir D] [--changelog C] [--keep] [--archive] [--repo R] [--current V]
+       validate, insert above existing Unreleased entries, then unlink consumed
+       fragments (`--keep` leaves them). `--archive` starts moving whole older
+       release blocks to the sibling archive; later folds continue rotation.
+       A tag on origin or a local tag away from HEAD refuses a new fold. A
+       local-only tag at HEAD reports how to resume publication without a fold.
 
 NAMING  `<PR-number>.md` once the number exists, otherwise `<lane-token>.md`
         (stem = 2-6 digits, or a letter followed by 1-40 [A-Za-z0-9._-] chars).
@@ -44,11 +41,10 @@ NAMING  `<PR-number>.md` once the number exists, otherwise `<lane-token>.md`
         keys first, ascending, then the rest by key — so the assembled order is a
         function of the directory alone, never of filesystem walk order.
 
-IDEMPOTENCE  the consumed fragment files are the guard, and they are the honest
-        one: `fold` with an empty directory changes nothing at all, and `fold`
-        REFUSES (exit 1, no write) when a fragment's rendered entry already appears
-        in the changelog, so a re-run after a partial merge cannot post an entry
-        twice. No state file, no sidecar — the directory is the state.
+IDEMPOTENCE  publish the changelog before unlinking fragments. A retry consumes
+        exact whole entries already in Unreleased, unless `--keep` was set;
+        partial matches and historical duplicates still refuse. An empty fold
+        writes nothing. The archive is written first so no crash can drop history.
 
 ONE ENTRY PER FRAGMENT, prose only: no `##` heading, no nested list (a list marker
 indented under another line — top-level bullet lines are legal: render re-indents
@@ -57,7 +53,8 @@ conflict markers. `check` enforces exactly that and nothing more, and `fold` run
 the same refusals before inserting or consuming anything.
 
 BUMP LAW (the machine-checkable versioning law; gauntlet-2 w2N-01/-03). A
-fragment's FIRST line may be `bump: patch|minor|major`; absence means patch.
+fragment's FIRST line may be `bump: patch|minor|major`. The body supplies a
+minimum class; an explicit label can raise it but cannot lower it.
 A line that IS exactly that header shape but sits below line 1 is REFUSED by
 `check`/`fold` (est-sy342.97): the class is read from line 1 only, so a header
 under the title would fold into the entry as literal prose (`bump: patch` in
@@ -343,6 +340,10 @@ def head_sha(repo: Path) -> str | None:
     return None
 
 
+def _local_tag(repo: Path, name: str):
+    return _git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{name}^{{}}")
+
+
 def tag_state(name: str, repo: Path) -> dict:
     """Where release identity `name` already lives: state 'refs' / 'origin'
     (present, peeled commit carried), 'free' (PROVEN absent from both), or
@@ -353,7 +354,7 @@ def tag_state(name: str, repo: Path) -> dict:
     if r is None or r.returncode != 0:
         return {"state": "unknown", "peeled": None, "detail": f"{repo} is not a git repository"}
     ref = f"refs/tags/{name}"
-    r = _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{}}")
+    r = _local_tag(repo, name)
     if r is None or r.returncode not in (0, 1):
         return {"state": "unknown", "peeled": None, "detail": "local tag lookup failed"}
     local = ({"state": "refs", "peeled": r.stdout.strip(), "detail": f"local {ref}"}
@@ -369,15 +370,18 @@ def tag_state(name: str, repo: Path) -> dict:
     for line in r.stdout.splitlines():
         if not line.strip():
             continue
-        sha, ref = line.split(maxsplit=1)
-        if ref == f"refs/tags/{name}":
+        sha, found = line.split(maxsplit=1)
+        if found == ref:
             plain = sha
-        elif ref == f"refs/tags/{name}^{{}}":
+        elif found == f"{ref}^{{}}":
             peeled = sha
     if plain is None and peeled is None:
         return local or {"state": "free", "peeled": None,
                          "detail": f"{name} absent from refs/tags and origin"}
-    return {"state": "origin", "peeled": peeled or plain, "detail": f"origin refs/tags/{name}"}
+    origin = {"state": "origin", "peeled": peeled or plain, "detail": f"origin {ref}"}
+    if local and local["peeled"] != origin["peeled"]:
+        origin["local_peeled"] = local["peeled"]
+    return origin
 
 
 def _floor_of(dirn: Path, cur: str | None) -> str | None:
@@ -458,8 +462,10 @@ def release_plan(dirn: Path, repo: Path, current: str | None = None,
     head = head_sha(repo)
     declared = tag_state(f"v{cur}", repo) if cur else {"state": "unknown", "peeled": None,
                                                        "detail": "current version unreadable"}
-    reissue = (declared["state"] in ("refs", "origin") and bool(declared["peeled"])
-               and bool(head) and declared["peeled"] != head)
+    displaced = [(declared["state"], declared["peeled"])] if declared["state"] in ("refs", "origin") else []
+    if declared.get("local_peeled"):
+        displaced.append(("refs", declared["local_peeled"]))
+    displaced = [(where, sha) for where, sha in displaced if sha and head and sha != head]
     floor_tag = tag_state(f"v{floor}", repo) if floor else None
 
     refusals: list[str] = list(bad)
@@ -467,9 +473,9 @@ def release_plan(dirn: Path, repo: Path, current: str | None = None,
         refusals.append("version unknown: plugin.yaml or CODE_VERSION unreadable — cannot decide release identity")
     elif cur != code:
         refusals.append(f"parity drift: plugin.yaml {cur} vs wfcommon.CODE_VERSION {code}")
-    if reissue:
+    for where, sha in displaced:
         refusals.append(
-            f"re-issue: v{cur} is {declared['state']} at {(declared['peeled'] or '?')[:12]} but HEAD is "
+            f"re-issue: v{cur} is {where} at {sha[:12]} but HEAD is "
             f"{(head or '?')[:12]} — the version string names two trees; do not move the existing tag")
     if floor_tag["state"] == "refs" if floor_tag else False:
         refusals.append(f"floor collision: v{floor} already in refs/tags (peeled {(floor_tag['peeled'] or '?')[:12]})")
@@ -493,8 +499,15 @@ def release_plan(dirn: Path, repo: Path, current: str | None = None,
     return {"current": cur or None, "code_version": code or None,
             "parity": ("ok" if cur == code else "drift") if cur and code else "unknown",
             "bumps": bumps, "bump": worst, "next": floor,
-            "head": head, "declared_tag": declared, "reissue": reissue,
+            "head": head, "declared_tag": declared, "reissue": bool(displaced),
             "floor_tag": floor_tag, "adjudication": adj, "ok": not refusals, "refusals": refusals}
+
+
+def _publication_resume(name: str, state: dict, head: str | None) -> str | None:
+    if state["state"] == "refs" and head and state["peeled"] == head:
+        warning = " (origin unverified)" if state.get("origin_unverified") else ""
+        return f"already cut: local {name} matches HEAD{warning}; publish with git push origin refs/tags/{name}"
+    return None
 
 
 def fold_gate(dirn: Path, repo: Path, current: str) -> str | None:
@@ -503,9 +516,10 @@ def fold_gate(dirn: Path, repo: Path, current: str) -> str | None:
     if not floor:
         return None
     st = tag_state(f"v{floor}", repo)
-    if st["state"] == "refs" and st["peeled"] and st["peeled"] == head_sha(repo):
-        warning = " (origin unverified)" if st.get("origin_unverified") else ""
-        return f"already cut: local v{floor} matches HEAD{warning}; publish with git push origin refs/tags/v{floor}"
+    if st["state"] == "refs":
+        resume = _publication_resume(f"v{floor}", st, head_sha(repo))
+        if resume:
+            return resume
     if st["state"] in ("refs", "origin"):
         reason = ("a published identity cannot be re-issued" if st["state"] == "origin"
                   else "the local tag does not resolve to HEAD; do not move it")
@@ -560,8 +574,17 @@ def _fold(dirn: Path, changelog: Path, keep: bool, current: str | None,
         raise Violation("refusing to fold — " + "; ".join(bad))
     paths = dict(fragments(dirn))
     if not paths:
+        # After a real cut there is no pending floor; only look up origin if
+        # the declared tag already exists locally at HEAD.
+        if repo is not None and (cur := resolve_current(current)):
+            name = f"v{cur}"
+            local = _local_tag(repo, name)
+            if local is not None and local.returncode == 0 and local.stdout.strip() == head_sha(repo):
+                resume = _publication_resume(name, tag_state(name, repo), local.stdout.strip())
+                if resume:
+                    return [], resume
         return [], "nothing to fold"
-    pairs = _rendered(dirn)
+    pairs = [(stem, entry(path.read_text(encoding="utf-8"))) for stem, path in paths.items()]
     if not changelog.is_file():
         raise Violation(f"changelog not found: {changelog}")
     if repo is not None:

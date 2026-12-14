@@ -209,6 +209,13 @@ check("a local-only tag at HEAD reports done and the exact push, without mutatin
       and "git push origin refs/tags/v2.0.0" in r.stdout
       and (d / "CHANGELOG.md").read_text() == CHANGELOG
       and (d / "changelog.d" / "coll.md").is_file(), r)
+# The actual tag-before-push retry runs after the fragments have been consumed.
+done = fdir({"README.md": "no pending fragments\n"})
+r = cli("fold", "--dir", str(done), "--changelog", str(d / "CHANGELOG.md"),
+        "--repo", str(rMatch), "--current", "2.0.0")
+check("after consuming fragments, the declared local tag at HEAD still resumes the push",
+      r.returncode == 0 and "git push origin refs/tags/v2.0.0" in r.stdout
+      and (d / "CHANGELOG.md").read_text() == CHANGELOG, r)
 # Once origin holds the same identity, refs must not mask it.
 git(rMatch, "push", "-q", "origin", "refs/tags/v2.0.0")
 r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
@@ -220,7 +227,7 @@ check("a published tag stays a refusal even when the local tag matches HEAD",
 r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
         "--repo", str(rO), "--current", "1.4.13")
 check("a free floor folds clean and prints the floor",
-      r.returncode == 0 and "- feat: floor is free" in (d / "CHANGELOG.md").read_text()
+      r.returncode == 0 and "- fix: floor is free" in (d / "CHANGELOG.md").read_text()
       and "floor v1.4.14" in (r.stdout + r.stderr), r.stdout + r.stderr)
 d2 = tmp()
 (d2 / "changelog.d").mkdir()
