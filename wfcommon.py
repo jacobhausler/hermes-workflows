@@ -28,7 +28,7 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import hashlib, json, os, re, shlex, subprocess, sys, time
+import fcntl, hashlib, json, os, re, shlex, subprocess, sys, time
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
@@ -58,7 +58,7 @@ def graph_revision_for_snapshot(run_dir, data):
         graph = last.get("new") if isinstance(last, dict) else None
         if not isinstance(graph, dict):
             return None
-        expected = json.dumps(graph, ensure_ascii=False, indent=2).encode("utf-8")
+        expected = graph_json_bytes(graph)
     except (TypeError, ValueError):
         return None
     if expected != data:
@@ -83,6 +83,69 @@ def graph_revision(run_dir):
     except OSError:
         pass
     return f"{seq}:{hashlib.sha256(data).hexdigest()[:16]}"
+
+def graph_json_bytes(graph):
+    """THE graph.json serializer: the amend write, the "did it land?" test and
+    the runner's boot repair all ride this one encoding, so a landed-graph test
+    can never be a second encoding of the same intent (w2-29)."""
+    try:
+        return json.dumps(graph, ensure_ascii=False, indent=2).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+
+
+def amend_commit_repair(run_dir):
+    """w2-29 (D44): amends.jsonl is appended BEFORE graph.json is atomically
+    replaced, so a crash between the two leaves a ledger row naming a graph that
+    never landed. COMPLETION, never rollback: re-apply the last COMPLETE row's
+    `new` bytes through tmp+replace under the door's own graph.lock, so a boot
+    that reconciles can never race an amend in flight. A TORN tail is not
+    reconciled (the line it swallowed may carry a later graph). Idempotent.
+    Returns the repaired revision, or None when there was nothing to do."""
+    r = Path(run_dir)
+    rows, torn = [], False
+    try:
+        text = (r / "amends.jsonl").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            torn = True
+            break
+        if not isinstance(row, dict):
+            torn = True
+            break
+        rows.append(row)
+    if torn or not rows or not isinstance(rows[-1].get("new"), dict):
+        return None
+    want = graph_json_bytes(rows[-1]["new"])
+    if want is None:
+        return None
+    p = r / "graph.json"
+    try:
+        if p.read_bytes() == want:
+            return None
+    except OSError:
+        return None
+    with (r / "graph.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            try:
+                if p.read_bytes() == want:
+                    return None        # a concurrent writer completed it
+            except OSError:
+                return None
+            tmp = r / f"graph.json.{os.getpid()}.tmp"
+            tmp.write_bytes(want)
+            os.replace(tmp, p)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    return graph_revision(r)
+
 
 def jload(p, default=None, *, object_pairs_hook=None):
     # est-7hp3f: explicit UTF-8 — a locale (C) decode would raise
@@ -6468,10 +6531,36 @@ def explain_stale(r, nid, index=None):
                 return f"stale because {x}: {', '.join(fields)} changed at {ts}"
     return "stale: definition drift (no amend on record)"
 
+def _machine_answer_paths(r, gate_id):
+    """The machine default's OWN slots (w2-33): the primary
+    `gates/<id>.machine.json`, and the non-colliding `gates/machine/<id>.json`
+    a legal dotted id forces — for a gate actually named `review.machine` that
+    first name is its OPERATOR file, so the runner routes around it."""
+    return (r / "gates" / f"{gate_id}.machine.json",
+            r / "gates" / "machine" / f"{gate_id}.json")
+
+
 def gate_answer_valid(r, gate, byid, memo=None, legacy_memo=None):
+    """The ONE answer read (w2-33): the OPERATOR file is authoritative, and the
+    machine default — which now has its own slot, written only by the runner's
+    park — is the fallback. Both are efp-bound and both must carry the machine
+    provenance before a machine slot is believed, so an operator answer for a
+    dotted neighbour can never be read as this gate's default."""
     ans = jload(r / "gates" / f"{gate['id']}.json")
-    if ans is None:
-        return None
+    if ans is not None:
+        hit = _gate_answer_checked(r, gate, byid, ans, memo, legacy_memo)
+        if hit is not None:
+            return hit
+    for cand in _machine_answer_paths(r, gate["id"]):
+        mach = jload(cand)
+        if isinstance(mach, dict) and mach.get("_machine"):
+            hit = _gate_answer_checked(r, gate, byid, mach, memo, legacy_memo)
+            if hit is not None:
+                return hit
+    return None
+
+
+def _gate_answer_checked(r, gate, byid, ans, memo=None, legacy_memo=None):
     if record_efp_valid(ans, byid, gate, "_def", memo=memo):
         return ans
     if "fp_rule_version" in ans:
@@ -7226,6 +7315,29 @@ _FAN_DEFAULT_RACE_OPTOUT = (
     "ledger must not drop a lane), or an explicit \"quorum\" to name the bar "
     "(advisory, execution unchanged)"
 )
+
+
+def fan_quorum_face(fo, n_wave):
+    """The ONE arithmetic for a fan-out's commit bar (w3-09): (mode, race,
+    quorum, bar). The runner schedules from `quorum` — the pre-existing variable,
+    byte-for-byte, INCLUDING its wait-all reading (a wait-all wave still commits
+    partial credit at the majority bar; that is the #12b law and it is not this
+    refactor's to change) — and the door echoes `bar`, the number a reader should
+    see: the whole wave for a wait-all, the bar otherwise.
+
+    The ruled default (bd_2026-11-13-eh1) is UNCHANGED: n>=3 with no authored
+    policy RACES at the implicit majority (n//2+1), `quorum_mode:"all"` waits for
+    every item, an explicit `quorum` keeps its exact pre-flip bar, n<=2 waits."""
+    explicit = fo.get("quorum")
+    wait_all = fo.get("quorum_mode") == "all"
+    auto_race = (explicit is None and not wait_all
+                 and n_wave >= FANOUT_DEFAULT_RACE_MIN_ITEMS)
+    quorum = explicit or (n_wave // 2 + 1)
+    if explicit is not None:
+        return "explicit", True, quorum, quorum
+    if auto_race:
+        return "race", True, quorum, quorum
+    return "all", False, quorum, n_wave
 
 
 def fan_default_race_warnings(nodes):

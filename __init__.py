@@ -578,6 +578,14 @@ def _death_anchor(r):
         return None
 
 
+def _run_death_claim(r):
+    """w3-07 (T09 linkage): the ONE claimed slot for a runner generation's
+    death — beside the per-node interruption receipts, never runner_exit.json,
+    which belongs to the runner alone. Directory-scoped so a run-id-shaped node
+    id keeps its own `interruptions/<id>.json`."""
+    return r / "interruptions" / "runner" / f"{r.name}.json"
+
+
 def _reap_silent_death(r):
     """#8 fix-law item 2 (crash-visibility): make a silent runner death loud
     BEFORE a door respawn replaces it. The incident shape: runner + children die
@@ -689,17 +697,27 @@ def _reap_silent_death(r):
                 tmp.write_text(json.dumps(receipt))
                 os.replace(tmp, ir)
         if reason.startswith("crashed (no exit record)"):
-            # The door reaper is the SECOND process that can hold this pen; it
-            # writes through the ONE writer and the ONE record builder, so the
-            # receipt carries the same typed `outcome` the runner's own close
-            # would have stamped (w1-13/w3-07 seam). "interrupted" is the
-            # vocabulary's resumable class: the run has work left and a
-            # replacement runner may adopt it.
-            receipt = _common.runner_exit_record(
-                "interrupted: silent runner death", graph,
-                error_class="crashed", prev_pid=pid, observed_reason=reason)
-            if not saved_rx.get("reason"):
-                _common.write_runner_exit_record(r, receipt)
+            # w3-07/D24 (joint closure with T09): the DOOR does not author a
+            # runner verdict. This receipt used to be written to
+            # runner_exit.json, which made `runner_exit_read` return a door
+            # synthesis as a valid graph-bound verdict — two writers for the one
+            # artifact the typed-outcome order and the write-site register are
+            # built on — and its body sat under `except Exception: pass`, so the
+            # fabrication could also fail invisibly. The death observation now
+            # lands in the claim slot beside the per-node interruption receipts,
+            # keyed to the runner generation it observed. Collision-free by
+            # construction: `interruptions/runner/` is a directory, so a
+            # run-id-shaped NODE id can still own `interruptions/<run>.json`.
+            receipt = {"reason": "interrupted: silent runner death", "error_class": "crashed",
+                       "prev_pid": pid, "observed_reason": reason, "at": now_iso,
+                       "graph_fingerprint": _common.graph_fingerprint(graph),
+                       "fp_rule_version": _common.FP_RULE_VERSION}
+            rp = _run_death_claim(r)
+            if not saved_rx.get("reason") and not rp.exists():
+                rp.parent.mkdir(parents=True, exist_ok=True)
+                tmp = rp.with_name(f"{rp.name}.{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(receipt))
+                os.replace(tmp, rp)
         _strip = lambda e: json.dumps({k: v for k, v in e.items() if k != "ts"},
                                       sort_keys=True)
         seen = set()
@@ -1077,7 +1095,7 @@ WORKFLOW_PARAMS = {
         "run_context_template": {"type": "object", "description": "dispatch (optional): the per-item run_context template. String leaves may embed `{item}` (the item key) or `{item.field}` (one field of an object item; non-strings ride as canonical JSON text); an unknown or malformed field ask refuses THAT item typed (`dispatch_item_template`), never the batch. Containers recurse for placeholder purposes, but run's own law stays whole: the run_context map admits only non-empty string VALUES, so a template carrying a dict/int/list leaf refuses that ONE item with run's own typed message (propagated verbatim, never softened) — the portable template is a map of string leaves. The materialized dict then binds exactly what `run` binds — graph `params` contracts and {run.KEY} placeholders included; dispatch adds no second binder."},
         "lane_key_template": {"type": "string", "description": "dispatch (optional): per-item lane key; may embed `{item}`/`{item.field}` like the context template. DEFAULT derives `<team>/dispatch-<slug>-<sha12-of-item-key>` (or no team prefix) so a re-dispatch of an unfinished item dedupes to one held-dedup row naming the incumbent — run's lane law verbatim. Pass the EMPTY STRING to disable dedup (every dispatch spawns)."},
         "wait_s": {"type": "number", "description": "dispatch (optional, default 120 — the gate's own red-park ceiling — capped at 600): the ONE batch park's budget, shared across the whole call and taken INSIDE the existing admission gate (_door_gate_wait: its own park slice, re-read, and probe law, never a second scheduler). It bounds the door-wait only; seat-wait and dedup rows report immediately (the seat pool's own pacing lives in the runners). 0 is the no-park shape."},
-        "no_park": {"type": "boolean", "description": "dispatch (optional, default false): true = fan-and-report for scheduler callers — read the door/seat truth once per item, admit what passes NOW, report the rest as held rows; the call never sleeps. Re-invoke to retry: the derived lane key makes the retry dedupe-safe."},
+        "no_park": {"type": "boolean", "description": "dispatch (optional, default false): true = fan-and-report for scheduler callers — read the door/seat truth once per item, admit what passes NOW, report the rest as held rows; the call never sleeps. Re-invoke to retry: the derived lane key dedupes a retry only while the item's incumbent run is UNFINISHED — once it reaches a terminal status (done/partial/failed/stopped) a re-dispatch admits a NEW run."},
     },
     "required": ["action"],
 }
@@ -3094,7 +3112,7 @@ def act_save(args):
     # policy races at the implicit majority, and the author learns the tail can
     # drop at SAVE time, not only at launch. Node-level truth is the EXPANDED
     # graph (a fan inside an include is a fan the shelf will launch).
-    _warn.extend(_common.fan_default_race_warnings(_expanded))
+    _warn.extend(_fan_race_advisories(_expanded))
     # est-kg3y s12: only an ENVELOPE entry declares a contract (meta is where
     # params live), so only it can disagree with its refs. A bare entry's
     # contract is wholly derived from refs — a bound bare save stays warning-free
@@ -3738,7 +3756,7 @@ def act_validate(args):
     # default RACE (n>=3 cancels its un-started items at the implicit majority)
     # — the author learns the tail can drop BEFORE launch, on the same channel.
     # Advisory, never a refusal: the default race and its cancels are unchanged.
-    warnings.extend(_common.fan_default_race_warnings(graph))
+    warnings.extend(_fan_race_advisories(graph))
     if warnings:
         out["warnings"] = warnings
     return out
@@ -4407,6 +4425,33 @@ def _node_id_warnings(graph):
     return warnings
 
 
+def _fan_race_advisories(graph):
+    """ONE composition site for the est-orcj9.604 implicit-fan-race advisory
+    (w3-09). Save, validate, run and amend each used to recompose the same row
+    set inline; the rule now lives at one seam, so a change to what the author
+    is told cannot land on three faces and miss the fourth."""
+    return _common.fan_default_race_warnings(graph)
+
+
+def _fan_quorum_echo(graph):
+    """The effective commit bar each fan-out node will run with (w3-09), echoed
+    in the run reply so the number is a fact, not something the author infers
+    from the advisory paragraph. Literal `items` only: an `items_from` wave is
+    sized at launch and this door never guesses the count (the advisory still
+    warns on it). Same arithmetic as the runner — wfcommon.fan_quorum_face."""
+    rows = {}
+    for n in graph.get("nodes") or []:
+        if not isinstance(n, dict):
+            continue
+        fo = n.get("fanout")
+        if not isinstance(fo, dict) or not isinstance(fo.get("items"), list):
+            continue
+        n_wave = len(fo["items"])
+        mode, _race, _quorum, bar = _common.fan_quorum_face(fo, n_wave)
+        rows[n["id"]] = {"items": n_wave, "quorum": bar, "mode": mode}
+    return rows
+
+
 def _launch_warnings(args, graph, lib_name):
     """One advisory composer for the launch path (act_run dry_run preview and
     _create_run): node-id advice (s12), the #475 wall-invariant law, the
@@ -4416,7 +4461,7 @@ def _launch_warnings(args, graph, lib_name):
     is set only when this list is non-empty."""
     return (_node_id_warnings(graph) + _common.wall_invariant_warnings(graph)
             + _common.agent_goal_placeholder_warnings(graph)  # est-orcj9.44: warn, never refuse
-            + _common.fan_default_race_warnings(graph)        # est-orcj9.604: the default race is named, not silent
+            + _fan_race_advisories(graph)                     # est-orcj9.604: the default race is named, not silent
             + _unlabeled_shelf_warnings(args, graph, lib_name))
 
 
@@ -4812,6 +4857,9 @@ def act_run(args, *, _start_echo=False):
             warnings = warnings + [_depth_knob_warning(_knob_invalid, _depth_cap)]
         if warnings:
             out["run_warnings"] = warnings
+        _fq = _fan_quorum_echo(graph)      # w3-09: the bar, not just the paragraph
+        if _fq:
+            out["fan_quorum"] = _fq
         if _new_depth > 1:                 # nested preview: the level + the parent
             out["depth"] = _new_depth      # (a depth-1 preview keeps the historic
             out["parent_run_id"] = _parent_run   # key set byte-identical)
@@ -5123,6 +5171,9 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     warnings = _launch_warnings(args, graph, lib_name)   # #475 + l8i, one composer
     if warnings:
         out["run_warnings"] = warnings
+    _fq = _fan_quorum_echo(graph)          # w3-09: echo the bar this wave runs under
+    if _fq:
+        out["fan_quorum"] = _fq
     return out
 
 _steer_state = _common._steer_state  # O2 re-export alias (moved to wfcommon): act_status keeps resolving via the door; bound via _common so a foreign `wfcommon` on sys.path can never hijack it
@@ -6099,6 +6150,41 @@ def _gate_option_error(gate, gate_id, answer):
                     f"a scoped answer is spelled '<option>: <detail>'; nothing was answered"}]
     return _refusal(rows, ok=False, options=pool)
 
+def _graph_json_bytes(graph):
+    """THE graph.json serializer lives in wfcommon: the amend write, the "did it
+    land?" test and the runner's boot repair are ONE encoding (w2-29)."""
+    return _common.graph_json_bytes(graph)
+
+
+def _amend_commit_repair(r):
+    """The two-file commit's reconcile law is wfcommon's, so the runner's boot
+    consumes the same body this door calls (w2-29 / D44)."""
+    return _common.amend_commit_repair(r)
+
+
+def _append_amend_row(r, row):
+    """Append ONE amends.jsonl row and make it a LINE (w2-29). The row is the
+    commit's INTENT and lands before graph.json, so a crash mid-write leaves a
+    partial line — and the next append landing flush against it would merge two
+    intents into one unparseable record. Terminate an unterminated tail first,
+    then append+fsync, so a landed row is a durable, complete record before the
+    graph replace that completes the commit."""
+    with (r / "amends.jsonl").open("a+b") as fh:
+        try:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() > 0:
+                fh.seek(-1, os.SEEK_END)
+                if fh.read(1) != b"\n":
+                    fh.write(b"\n")
+        except OSError:
+            pass
+        fh.write((json.dumps(row) + "\n").encode("utf-8"))
+        try:
+            fh.flush()
+            os.fsync(fh.fileno())
+        except OSError:
+            pass
+
 
 def _release_core(r, gate_id, answer, ui=False):
     """ONE gate-answer path for tool and UI. Write only if absent or stale.
@@ -6935,10 +7021,31 @@ def act_diff(args):
     return act_amend(dict(args or {}, dry_run=True))
 
 
+_STOP_CONSUMED = "stop.request.consumed"
+
+
+def _stop_committed(r):
+    """True when a run.stopped verdict already sits on the record (w2-27): the
+    ask a `stop.request` beside it carries has been HONORED, so the marker is
+    residue. This is the one signal that separates residue from a stop still
+    pending consumption (act_stop only writes the marker on a non-terminal run,
+    so a marker with no committed verdict is live work that must keep winning)."""
+    try:
+        return any(row.get("event") == "run.stopped" for row in _common.iter_event_rows(r))
+    except OSError:
+        return False
+
+
 def act_amend(args):
     r, bad = _require_run(args)
     if bad:
         return bad
+    # w2-29 (D44): reconcile the two-file commit BEFORE any read of the graph.
+    # The ledger row lands first, so a crash between it and the graph replace
+    # leaves a row naming a graph that never landed; completing it here means
+    # the patch base, the preview and the CAS head all read the ONE graph the
+    # ledger names. Never a dry_run write: this completes an EARLIER commit.
+    _repaired = _amend_commit_repair(r)
     _patch = args.get("patch")
     if _patch is not None and (args.get("graph") or args.get("graph_path")):
         return {"error": "patch and graph/graph_path are exclusive — patch edits the "
@@ -7092,7 +7199,7 @@ def act_amend(args):
     # ADDS a no-policy racing fan names the dropped tail on the dry_run preview
     # AND on the applied echo (key `amend_warnings`, set only when non-empty —
     # the #475 no-empty-key law every other warnings site keeps).
-    _race_rows = _common.fan_default_race_warnings(new)
+    _race_rows = _fan_race_advisories(new)
     # est-sy342.38 (PR #809 followup): the reset class is CERTAINED by the
     # runner state the preview observed — no "may", no silent survival.
     # will_reset_running names only real resets (moved def / dead spawn record
@@ -7146,6 +7253,8 @@ def act_amend(args):
             out["amend_warnings"] = _race_rows
         if _full:
             out["graph_diff"] = _graph_unified_diff(old, new)
+        if _repaired:
+            out["graph_commit_repaired"] = _repaired
         return out
     # est-orcj9.141 (reworked per the #786 review): the author-error guard, scoped
     # to COLLATERAL. A def edit the amendment itself makes IS the expressed
@@ -7203,15 +7312,15 @@ def act_amend(args):
         # exist yet (a detached run's first amend: the door creates it with
         # its own graph.amended row) therefore costs nothing: the watch
         # reads from byte zero and only rows naming THIS request can credit.
-        (r / "amends.jsonl").open("a").write(
-            json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                        "old": jload(r / "graph.json"), "new": new,
-                        # #19: the row names the head it was written against and
-                        # whether the caller pinned it (cas:true = refused-if-stale).
-                        "base_revision": _base_rev,
-                        "cas": args.get("graph_revision") is not None}) + "\n")
+        _append_amend_row(r, {
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "old": jload(r / "graph.json"), "new": new,
+            # #19: the row names the head it was written against and
+            # whether the caller pinned it (cas:true = refused-if-stale).
+            "base_revision": _base_rev,
+            "cas": args.get("graph_revision") is not None})
         tmp = r / f"graph.json.{os.getpid()}.tmp"
-        tmp.write_text(json.dumps(new, ensure_ascii=False, indent=2))
+        tmp.write_bytes(_graph_json_bytes(new))
         os.replace(tmp, r / "graph.json")
         _new_rev = _graph_revision(r)
         # est-sy342.50 (review round 3): the FULL new revision is the identity
@@ -7272,6 +7381,20 @@ def act_amend(args):
     # (content identifies bytes, not an amend). Atomic replace: the runner
     # reads the content, and a truncate-then-write could hand it an empty
     # identity and forfeit a real observation.
+    # w2-27 (D22): the stop request is a ONE-GENERATION marker. A committed
+    # run.stopped already honored it — the marker act_stop leaves behind ("the
+    # stop is inert for this run") is residue, and the replacement runner would
+    # consume it as a brand-new stop, ending the amended run at its first
+    # boundary with no diagnostic (amend+wait is the DOCUMENTED continue verb).
+    # Rename it into the one fixed consumed slot BEFORE the restart handoff, so
+    # the next generation finds nothing to honor and the next consume clears it.
+    # A stop with no committed verdict is pending work: it stays and wins.
+    _stop_resid = r / "stop.request"
+    if _stop_resid.exists() and _stop_committed(r):
+        try:
+            os.replace(_stop_resid, r / _STOP_CONSUMED)
+        except OSError:
+            pass
     _rq = r / f"restart.request.{os.getpid()}.tmp"
     _rq.write_text(_new_rev or "1")
     os.replace(_rq, r / "restart.request")
@@ -7350,6 +7473,7 @@ def act_amend(args):
             **({"lane_wreckage": _lane_wreckage} if _lane_wreckage else {}),
             **({"knobs_frozen": _knobs_frozen} if _knobs_frozen else {}),
             **({"amend_warnings": _race_rows} if _race_rows else {}),
+            **({"graph_commit_repaired": _repaired} if _repaired else {}),
             **preview}
 
 def act_stop(args):
@@ -7458,11 +7582,26 @@ def act_kill(args):
     kd = r / "kill"
     kd.mkdir(exist_ok=True)
     marker = kd / f"{nid}.json"
-    marker.write_text(json.dumps({"node": nid, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}))
+    # w2-26 (R2-13): the marker is BOUND TO THE DEFINITION it killed. An
+    # identity-free marker is permanent, so redrive relaunched the lane and the
+    # fresh spawn died on arrival — every later generation of the same node id
+    # re-killed. The stamp is the target's OWN efp: the current def when the
+    # graph still carries it, else the spawn record's (a node an amendment
+    # dropped is still a legal kill target — overwatch O-9). amend/redrive move
+    # the identity and the marker stops applying by construction; a legacy
+    # marker without a stamp keeps the old meaning (always honored).
+    _kbyid = {n.get("id"): n for n in graph.get("nodes") or [] if isinstance(n, dict)}
+    _ktgt = _kbyid.get(nid)
+    _kefp = (_common.efp(_kbyid, _ktgt) if _ktgt is not None
+             else (jload(r / "nodes" / f"{nid}.json", {}) or {}).get("efp"))
+    _kstamp = {"efp": _kefp, "fp_rule_version": _common.FP_RULE_VERSION} if _kefp else {}
+    marker.write_text(json.dumps({"node": nid,
+                                  "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                  **_kstamp}))
     return {"ok": True, "node": nid,
             "note": "lane kill recorded; the live runner SIGKILLs this node's in-flight children "
                     "within ~2s and the node finishes failed with error_class=killed; sibling nodes "
-                    "and the run continue. The kill marker stays for this run: a killed lane stays killed."
+                    "and the run continue. An explicit redrive of this failed lane retires its kill marker."
                     # est-orcj9.121: and the KILLED lane's canonical gateway turn is dialled to
                     # a stop — one lane's custody only; the sibling lanes keep their turns.
                     + _gateway_cancel_suffix(custody)}
@@ -7638,6 +7777,11 @@ def act_redrive(args):
                              "under the efp override rule",
                     "drifted": drifted, "re_drive": re_drive,
                     "preserved": [p["node"] + (f".{p['item']}" if "item" in p else "") for p in preserved]}
+        # An explicit retry retires the kill for the failed lane, even when its
+        # fingerprint stays the same. Clear it before dropping the failed
+        # receipt so a door crash still leaves the retry eligible.
+        for nid in re_drive:
+            (r / "kill" / f"{nid}.json").unlink(missing_ok=True)
         if mode == "new-fingerprint-rerun":
             re_drive += drifted                   # staleness law re-runs them; bytes stay cold
         for p in deletes:
@@ -8054,14 +8198,14 @@ def act_dispatch(args):
         if door_blocked:
             row.update(state="held", reason="door-wait",
                        **({"detail": door_err} if door_err else {}),
-                       hint="re-dispatch when the door cools; the derived lane key makes the retry dedup-safe")
+                       hint="re-dispatch when the door cools; the derived lane key dedupes only against an UNFINISHED incumbent, so a re-dispatch after this item's run finished admits a NEW run")
             counts["held"] += 1
             rows.append(row)
             continue
         if seat_blocked:
             row.update(state="held", reason="seat-wait",
                        seats=seats_view,
-                       hint="re-dispatch later; the derived lane key makes the retry dedup-safe")
+                       hint="re-dispatch later; the derived lane key dedupes only against an UNFINISHED incumbent, so a re-dispatch after this item's run finished admits a NEW run")
             counts["held"] += 1
             rows.append(row)
             continue
@@ -8362,6 +8506,22 @@ def _gc_exit_reason(d):
     return "unreadable"
 
 
+def _gc_husk_reason(d):
+    """w2-31 + w3-07: the death's own record when one exists. The claim file
+    (interruptions/runner/<run>.json — the door reaper's ONE claim writer, beside
+    the per-node receipts) names what killed the run; a run reaped before the
+    claim moved keeps its node-shaped slot readable. Without either, the cut row
+    states the honest absence. Never a receipt the door FABRICATES: the husk
+    proof is the dead lease, and this is only the reason column."""
+    for claim in (_common.jload(d / "interruptions" / "runner" / f"{d.name}.json"),
+                  _common.jload(d / "interruptions" / f"{d.name}.json")):
+        if isinstance(claim, dict):
+            for key in ("reason", "observed_reason"):
+                if claim.get(key):
+                    return f"husk (no runner exit): {claim[key]}"
+    return "husk (no runner exit; lease proven dead)"
+
+
 def _gc_meta_files(d):
     """The metadata set to tar: every file in the run dir except the work/
     subtree, *.corpus/ subtrees, oversized singletons, and lock identity
@@ -8550,9 +8710,10 @@ def _gc_int_arg(args, name, default):
 def act_gc(args):
     """The ONE bounded reap-or-commit verb (est-orcj9.305). Default dry-run;
     apply:true cuts. Deletion is gated THREE ways: only dirs matching the
-    run-id shape ^\\d{8}-\\d{6}-, only dirs whose runner_exit.json is PRESENT
-    (terminality by presence; reason recorded, never matched), only past the
-    grace window. Metadata is tarred with a verified sha256 before any cut;
+    run-id shape ^\\d{8}-\\d{6}-, only TERMINAL dirs (an exit receipt's
+    presence, or — w2-31 — its PROVEN absence: no runner_exit.json and the
+    admission lease proven dead; the reason is recorded, never matched), only
+    past the grace window. Metadata is tarred with a verified sha256 before any cut;
     the folded size-cap law additionally prunes payload shapes from over-cap
     dirs. The lane pass audits worktrees DECLARED in terminal graphs and
     prunes only MERGED-and-clean linked worktrees. Everything else is
@@ -8603,7 +8764,7 @@ def act_gc(args):
     counts = {"scanned": 0, "terminal": 0, "non_run_id": 0, "protected": 0,
               "live_or_husk": 0, "in_grace": 0, "work_cut": 0, "whole_cut": 0,
               "payload_cut": 0, "archive_failed": 0, "symlinks_skipped": 0,
-              "already_reaped": 0}
+              "already_reaped": 0, "husk_dead": 0}
     report = {"non_run_id": [], "live_or_husk": [], "protected": [],
               "roots_absent": roots_absent}
     cuts = []
@@ -8644,14 +8805,31 @@ def act_gc(args):
                 counts["protected"] += 1
                 report["protected"].append({"run_id": d.name, "by": "pin"})
                 continue
+            _by_absence = False
             if not (d / "runner_exit.json").exists():
-                counts["live_or_husk"] += 1
-                if len(report["live_or_husk"]) < _GC_REPORT_CAP:
-                    report["live_or_husk"].append(
-                        {"run_id": d.name, "age_days": round(_gc_age_days(d), 1)})
-                continue
+                # w2-31 (D45): "terminality is the PRESENCE of runner_exit.json"
+                # left the exact class a crash creates immortal — a run nobody
+                # waits on never gains a receipt, so the reap loop's end state
+                # was unreachable. Absence is terminal when the ADMISSION LEASE
+                # proves the holder dead (the same two-proof read the lock heal
+                # consumes: pid+boottime, then heartbeat; anything unproven
+                # reads live) AND the dir is past the cut windows below. A
+                # legacy dir (lease absent) is unproven: reported, never cut.
+                _lease_v, _ = _common._lease_state(d)
+                if _lease_v != "dead":
+                    counts["live_or_husk"] += 1
+                    if len(report["live_or_husk"]) < _GC_REPORT_CAP:
+                        report["live_or_husk"].append(
+                            {"run_id": d.name, "age_days": round(_gc_age_days(d), 1),
+                             # what the husk test consumed: absence is only as
+                             # good as its proof, and an unproven hung husk
+                             # names why it was spared
+                             "proof": _lease_v})
+                    continue
+                _by_absence = True
+                counts["husk_dead"] += 1
             counts["terminal"] += 1
-            reason = _gc_exit_reason(d)
+            reason = _gc_husk_reason(d) if _by_absence else _gc_exit_reason(d)
             try:
                 graph = json.loads((d / "graph.json").read_text(
                     encoding="utf-8", errors="replace"))

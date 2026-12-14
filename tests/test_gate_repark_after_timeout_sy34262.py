@@ -297,7 +297,7 @@ if {"1", "2", "3"} & LEGS:
     check(len(rel) == 1, f"the gate released by check (the runner's own release row): {rel}")
     check(len(ts(run, "gate.wait_timeout", "w")) == 2,
           "exactly the two real walls timed out (no same-second zero-probe re-timeout)")
-    ans = jload(run / "gates" / "w.json")
+    ans = jload(run / "gates" / "w.json") or jload(run / "gates" / "w.machine.json")   # w2-33: machine slot
     check((ans.get("owner_routing") or {}).get("via") == "callback",
           "the released answer still names HOW the routing was earned")
 
