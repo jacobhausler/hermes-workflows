@@ -158,9 +158,14 @@ class EngineNextCut(unittest.TestCase):
                 ("rewrite", "rewrite: tighten line two", "rewrite", "publish")):
             with self.subTest(answer=answer):
                 graph = self.example("gated-publish.workflow")
+                answers = {
+                    "draft": {"artifact": "note", "draft": "three lines"},
+                    "publish": {"result": "published"},
+                    "rewrite": {"result": "rewrite-requested", "handoff": "tighten"},
+                }
                 for n in graph["nodes"]:
                     if n["type"] == "agent":
-                        n["goal"] = 'JSON:{"result":"' + n["id"] + '"}'
+                        n["goal"] = "JSON:" + json.dumps(answers.get(n["id"], {"ok": True}))
                 self.assertEqual(wfcommon.validate_graph_errors(graph["nodes"]), [])
                 run = self.run_graph("gated-" + tag, graph)
                 self.step(run, "WORKFLOW_HELD")
