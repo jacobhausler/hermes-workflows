@@ -105,6 +105,26 @@ R9 **Private strings** — `scripts/make_public.py` (where present) exits 0; no
 R10 **Migration safety** — persisted shapes (`ctx.storage`, run dirs, JSON files)
     keep loading old data; migration lives in the normalizer with a test on the old form.
 
+## How the agent rules are checked
+
+This table follows `AGENTS.md` §4c. A focused check covers the behavior named
+here, not every judgment under that rule. Review-only rules still apply.
+
+| Rule | Check or review |
+|---|---|
+| 1. Lane scope and forward-only history | Review the diff and history against the lane order. |
+| 2. Write-first | Review the lane's commits and receipts. A final diff cannot prove when the work was banked. |
+| 3. Targeted tests, full suite at merge | Check the lane's test receipt. Hosted CI runs the full suite for the candidate commit. |
+| 4. Private strings | Run the source checkout's `scripts/make_public.py` scrub audit. |
+| 5. Skill portability and length | Run `tests/test_skill_docs.py`. |
+| 6. Desktop SDK boundary | Run `hermes plugins validate .` and `tests/test_11_ui_imports.mjs` under the suite's Node invocation. Review what those checks cannot cover. |
+| 7. Standard library and lazy host imports | Run `tests/test_private_core_imports.py` for the private-import allow-list. Review dependency changes separately. |
+| 8. Report unknown values honestly | Review changed read paths. Require a focused test of missing input when the change touches that behavior. |
+| 9. Receipts enumerate facts | In review, re-derive totals from the cited rows. `tests/test_admission_ledger_rows_104.py` checks counts for the mechanic admission ledger only. |
+| 10. Fingerprint and shelf provenance | `tests/test_skill_shelf_save_4ut.py` checks save provenance. Review any change to where a fingerprint is written. |
+| 11. Example diagrams | `tests/test_diagram_law.py` checks freshness in the checkout's suite. |
+| 12. Total order | `tests/test_tiebreak_law_1n7gx.py` checks named ordering sites. Review each new sort and require its own proof. |
+
 ## What happens after you open the PR
 
 1. A review comment appears: one `file:line` per finding and a
