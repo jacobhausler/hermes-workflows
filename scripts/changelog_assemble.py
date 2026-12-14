@@ -503,11 +503,45 @@ def release_plan(dirn: Path, repo: Path, current: str | None = None,
             "floor_tag": floor_tag, "adjudication": adj, "ok": not refusals, "refusals": refusals}
 
 
-def _publication_resume(name: str, state: dict, head: str | None) -> str | None:
-    if state["state"] == "refs" and head and state["peeled"] == head:
-        warning = " (origin unverified)" if state.get("origin_unverified") else ""
-        return f"already cut: local {name} matches HEAD{warning}; publish with git push origin refs/tags/{name}"
-    return None
+def _publication_resume(name: str, state: dict, head: str | None,
+                        repo: Path, dirn: Path, current: str) -> str | None:
+    """Advise publication only when HEAD contains the complete named release cut."""
+    if (state["state"] != "refs" or not head or state["peeled"] != head
+            or fragments(dirn)):
+        return None
+    version = name.removeprefix("v")
+    if current != version:
+        return None
+    committed_manifest = _git(repo, "show", f"{head}:plugin.yaml")
+    committed_changelog = _git(repo, "show", f"{head}:CHANGELOG.md")
+    core = _core()
+    if (committed_manifest is None or committed_manifest.returncode != 0
+            or committed_changelog is None or committed_changelog.returncode != 0
+            or core is None):
+        return None
+    try:
+        manifest_version = core.manifest_version(committed_manifest.stdout)
+    except Exception:
+        return None
+    if manifest_version != version:
+        return None
+    releases = list(RELEASE_HEADER.finditer(committed_changelog.stdout))
+    if not releases or releases[0].group(1) != version:
+        return None
+    first_end = releases[1].start() if len(releases) > 1 else len(committed_changelog.stdout)
+    if not committed_changelog.stdout[releases[0].end():first_end].strip():
+        return None
+    warning = " (origin unverified)" if state.get("origin_unverified") else ""
+    return f"already cut: local {name} matches HEAD{warning}; publish with git push origin refs/tags/{name}"
+
+
+def _release_tags_at_head(repo: Path, head: str) -> list[str] | None:
+    """List release-version tags at HEAD; None means the inspection failed."""
+    result = _git(repo, "tag", "--points-at", head)
+    if result is None or result.returncode != 0:
+        return None
+    return sorted(name for name in result.stdout.splitlines()
+                  if re.fullmatch(r"v\d+\.\d+\.\d+", name))
 
 
 def fold_gate(dirn: Path, repo: Path, current: str) -> str | None:
@@ -516,12 +550,10 @@ def fold_gate(dirn: Path, repo: Path, current: str) -> str | None:
     if not floor:
         return None
     st = tag_state(f"v{floor}", repo)
-    if st["state"] == "refs":
-        resume = _publication_resume(f"v{floor}", st, head_sha(repo))
-        if resume:
-            return resume
     if st["state"] in ("refs", "origin"):
         reason = ("a published identity cannot be re-issued" if st["state"] == "origin"
+                  else "the local tag is at HEAD but a completed matching cut is not proven; do not publish or move it"
+                  if st["peeled"] == head_sha(repo)
                   else "the local tag does not resolve to HEAD; do not move it")
         raise Violation(
             f"refusing to fold: v{floor} already exists ({st['detail']}, peeled "
@@ -574,15 +606,34 @@ def _fold(dirn: Path, changelog: Path, keep: bool, current: str | None,
         raise Violation("refusing to fold — " + "; ".join(bad))
     paths = dict(fragments(dirn))
     if not paths:
-        # After a real cut there is no pending floor; only look up origin if
-        # the declared tag already exists locally at HEAD.
-        if repo is not None and (cur := resolve_current(current)):
-            name = f"v{cur}"
-            local = _local_tag(repo, name)
-            if local is not None and local.returncode == 0 and local.stdout.strip() == head_sha(repo):
-                resume = _publication_resume(name, tag_state(name, repo), local.stdout.strip())
-                if resume:
-                    return [], resume
+        # A no-fragment retry may advise publication only after confirming that
+        # the sole release tag at HEAD matches the committed release identity.
+        if repo is not None:
+            head = head_sha(repo)
+            if head:
+                tags = _release_tags_at_head(repo, head)
+                if tags is None:
+                    raise Violation("refusing to resume publication: cannot inspect release tags at HEAD")
+                if tags:
+                    cur = resolve_current(current)
+                    if not cur:
+                        raise Violation("refusing to resume publication: current release version is unknown")
+                    expected = f"v{cur}"
+                    if tags != [expected]:
+                        raise Violation(
+                            f"refusing to resume publication: release tag(s) at HEAD ({', '.join(tags)}) "
+                            f"do not match the declared version {expected}")
+                    state = tag_state(expected, repo)
+                    if state["state"] == "origin":
+                        raise Violation(
+                            f"refusing to resume publication: {expected} is already published; "
+                            "a published identity cannot be re-issued")
+                    resume = _publication_resume(expected, state, head, repo, dirn, cur)
+                    if resume:
+                        return [], resume
+                    raise Violation(
+                        f"refusing to resume publication: {expected} at HEAD does not prove a "
+                        "completed matching cut (committed plugin version and changelog release heading required)")
         return [], "nothing to fold"
     pairs = [(stem, entry(path.read_text(encoding="utf-8"))) for stem, path in paths.items()]
     if not changelog.is_file():
