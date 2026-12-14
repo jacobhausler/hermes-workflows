@@ -98,6 +98,22 @@ class MachineGateAnswer(unittest.TestCase):
         answer = wf.wfcommon.gate_answer_valid(run, gate, byid)
         self.assertEqual((answer or {}).get('answer'), 'default')
 
+    def test_machine_answer_blocks_later_operator_release(self):
+        gate = {'id': 'review', 'type': 'gate', 'question': 'Which?',
+                'options': ['default', 'operator'], 'hold_timeout': 60,
+                'default_option': 'default'}
+        run = self.scene(gate)
+        byid = {'review': gate}
+        self.assertEqual(self.park(run, gate, byid), 'released')
+        machine = wf.wfcommon.gate_answer_valid(run, gate, byid)
+        self.assertEqual((machine or {}).get('answer'), 'default')
+        refused = {'ok': False, 'error': 'gate already answered (current graph)'}
+        self.assertEqual(door._release_core(run, 'review', 'operator'), refused)
+        self.assertFalse((run / 'gates' / 'review.json').exists())
+        wf._gate_release_commit(run, gate, byid, machine)
+        self.assertEqual(door._release_core(run, 'review', 'operator'), refused)
+        self.assertFalse((run / 'gates' / 'review.json').exists())
+
     def test_dotted_gate_id_keeps_its_own_operator_answer(self):
         gate = {'id': 'review', 'type': 'gate', 'question': 'Which?',
                 'options': ['default'], 'hold_timeout': 60, 'default_option': 'default'}
