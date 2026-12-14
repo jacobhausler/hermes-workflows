@@ -235,6 +235,76 @@ def leg_catalog_isolation():
     return True
 
 
+def leg_null_provider_slice_isolated():
+    """A malformed provider slice cannot erase a different provider or open a pin."""
+    door = _load_door()
+    rows = {"openrouter": None, "anthropic": [{"access_token": "fixture-only"}]}
+    core = types.ModuleType("hermes_cli")
+    core.__path__ = []
+    auth = types.ModuleType("hermes_cli.auth")
+    auth.PROVIDER_REGISTRY = {
+        "anthropic": types.SimpleNamespace(api_key_env_vars=(), auth_type="api_key")
+    }
+    auth.read_credential_pool = lambda: rows
+    auth.has_usable_secret = lambda _name: False
+    auth.AuthError = type("AuthError", (Exception,), {})
+    auth.resolve_qwen_runtime_credentials = lambda **_kwargs: {}
+    auth.get_provider_auth_state = lambda _slug: {}
+    auth.get_external_process_provider_status = lambda _slug: {"configured": False}
+
+    config = types.ModuleType("hermes_cli.config")
+    config.load_config_readonly = lambda: {"providers": {"yardlocal": {}}}
+    config.is_provider_enabled = lambda _row: True
+    models = types.ModuleType("hermes_cli.models")
+    models.static_catalog = lambda slug: ["claude-fixture"] if slug == "anthropic" else []
+    models.fetch_openrouter_models = lambda **_kwargs: []
+    model_switch = types.ModuleType("hermes_cli.model_switch")
+    model_switch._scoped_key_env = lambda name: name
+    model_switch._declared_model_ids = lambda value: [value] if isinstance(value, str) else list(value or [])
+    providers = types.ModuleType("hermes_cli.model_switch_providers")
+    providers._has_fast_aws_sdk_signal = lambda: False
+    agent = types.ModuleType("agent")
+    agent.__path__ = []
+    anthropic_credentials = types.ModuleType("agent.anthropic_credentials")
+    anthropic_credentials.read_claude_code_credentials = lambda: None
+    anthropic_credentials.read_hermes_oauth_credentials = lambda: None
+    vertex = types.ModuleType("agent.vertex_adapter")
+    vertex.has_vertex_credentials = lambda: False
+
+    core.auth, core.config, core.models = auth, config, models
+    core.model_switch, core.model_switch_providers = model_switch, providers
+    modules = {
+        "agent": agent,
+        "agent.anthropic_credentials": anthropic_credentials,
+        "agent.vertex_adapter": vertex,
+        "hermes_cli": core,
+        "hermes_cli.auth": auth,
+        "hermes_cli.config": config,
+        "hermes_cli.models": models,
+        "hermes_cli.model_switch": model_switch,
+        "hermes_cli.model_switch_providers": providers,
+    }
+    graph = {"nodes": [{"id": "fixture", "type": "agent", "model": "opaque-model",
+                        "provider": "truly-missing-provider"}]}
+    failures = []
+    with patch.dict(sys.modules, modules):
+        with patch.object(door, "model_tiers", lambda: {}):
+            with patch.object(door, "_seat_model_cfg", lambda: {"default": "seat-default", "aliases": {}}):
+                for malformed in (None, 17):
+                    rows["openrouter"] = malformed
+                    credentialed, _vendors, provenance = door._credentialed_provider_catalog()
+                    refused = door._provider_unrouted_claims(graph, pins_only=True)
+                    if credentialed != {"anthropic"} or provenance.get("source") == door._CRED_CATALOG_UNAVAILABLE:
+                        failures.append(f"slice={type(malformed).__name__}: unrelated credential lost or catalog unavailable")
+                    if not refused or "truly-missing-provider" not in " ".join(refused.get("bad", [])):
+                        failures.append(f"slice={type(malformed).__name__}: unknown pin admitted")
+    if failures:
+        print("FAIL: " + "; ".join(failures))
+        return False
+    print("PASS: null and scalar provider slices preserve Anthropic evidence and refuse unknown pins")
+    return True
+
+
 def load_lint():
     """Return (module, None), or (None, reason) when the core here has no lint.
 
@@ -264,6 +334,8 @@ def load_lint():
 
 def main():
     if not leg_catalog_isolation():
+        sys.exit(1)
+    if not leg_null_provider_slice_isolated():
         sys.exit(1)
 
     lint, skip_reason = load_lint()
