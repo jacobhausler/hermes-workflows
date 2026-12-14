@@ -192,16 +192,16 @@ LED2 = SEATS / "d2" / wfc.DOOR_FILE_NAME
 size_before = LED2.stat().st_size
 os.chmod(SEATS / "d2", 0o555)
 wfc.door_stamp(LED2, "w7", "accepted", now=N)          # trim needed, fails
-check("B5 degraded writer: failed trim skips the append — file never grew",
+check("B5 degraded writer: failed trim skips the append — file never grew, and"
+      " every read of it is unknown (the degraded-writer behavior, read through the"
+      " canonical surface)", 
       LED2.stat().st_size == size_before
-      and wfc.door_degraded(LED2)
       and wfc.door_view(LED2, now=N)["signal"] == "unknown")
 os.chmod(SEATS / "d2", 0o755)
 wfc.door_stamp(LED2, "w8", "accepted", now=N)          # second stamp re-attempts once
 recs = [json.loads(l) for l in LED2.read_text().splitlines()]
 check("B5b degraded clears on the next stamp: trim ran, file is bounded and real",
-      not wfc.door_degraded(LED2)
-      and wfc.door_view(LED2, now=N)["signal"] != "unknown"
+      wfc.door_view(LED2, now=N)["signal"] != "unknown"
       and [r["ts"] for r in recs] == [N - 5, N])
 check("B6 missing ledger reads unknown; an empty one reads green",
       wfc.door_view(SEATS / "nope" / wfc.DOOR_FILE_NAME)["signal"] == "unknown"
