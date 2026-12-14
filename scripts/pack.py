@@ -220,7 +220,6 @@ DENIED_PREFIXES = (
     "receipts/",
     "scripts/ui2-proof/",
     "scripts/vendor/",
-    "slim30/",
     "tests/11-",
     "tests/fixtures/11-",
     "tests/fixtures/replay/",
@@ -354,10 +353,10 @@ DENIED_PATHS = frozenset({
 # scripts/liveness_shadow.py, 3 docs, tests/lib/plugin_harness.mjs, 40 .py
 # tests, 3 .mjs tests), 4 mode rows (LICENSE and two tests 755->644, wf.py
 # 644->755). ZIP 0755 set = 3 (tests/fake, tests/fake-b1, wf.py), index-derived.
-# Daylight review (20865010): remove only AGENTS.md. Against the previous
-# approved tree 513be8cb, #35 also adds tests/test_declared_status_pin_w1214.py
-# (the fragment is already denied). No retained mode changes; 718 members.
-APPROVED_MEMBERS_SHA256 = "2fd8e814e4ef2514effc496368557ed5e7ede41c2b60a6f360f14661153a53f3"
+# Against 513be8cb: contributor instructions stay in the repository; add
+# tests/test_declared_status_pin_w1214.py and tests/test_isolation_readback.py.
+# Both run against packaged code. No retained mode changes; 719 members.
+APPROVED_MEMBERS_SHA256 = "69e00fe436d96ac21c2dfd06bef6c4dd9699cae928bcecc1d4f6aa02f07f7b5a"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
