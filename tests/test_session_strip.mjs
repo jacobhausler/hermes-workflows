@@ -120,10 +120,12 @@ assert.ok(!/role:\s*'link'/.test(src.slice(src.indexOf('function DirectiveBody')
 // pairs with host.state.focusedSessionId ($focusedRuntimeId, sdk index.ts:668);
 // owner.ui_session_id pairs with host.state.focusedStoredSessionId. A swapped pair
 // renders nothing forever — assert the source wires them same-shape.
-const stripSrc = src.slice(src.indexOf('export function SessionStrip'), src.indexOf('export function SessionStrip') + 2600)
+// review33 B1 gave SessionStrip two owned lists over one census (rail vs tray),
+// so the pairing lock reads the shared `ownedFor` closure the same way.
+const stripSrc = src.slice(src.indexOf('export function SessionStrip'), src.indexOf('export function SessionStrip') + 4200)
 assert.ok(/const runtimeSid = useValue\(focusAtom\(host\?\.state\?\.focusedSessionId\)\)/.test(stripSrc),
   'owner.session_id (runtime shape) must pair with host.state.focusedSessionId (feature-detected)')
-assert.ok(/ownedRuns\(data\?\.runs \|\| \[\], runtimeSid \|\| ''\, storedSid \|\| ''\)/.test(stripSrc),
+assert.ok(/ownedRuns\(list, runtimeSid \|\| ''\, storedSid \|\| ''\)/.test(stripSrc),
   'ownedRuns args must be (runtime, stored), never (stored, runtime)')
 
 // -- 6. RED ON BASE (bug #23): the SDK exposes the focused-chat atoms ONLY under

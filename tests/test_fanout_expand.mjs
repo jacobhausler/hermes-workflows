@@ -63,14 +63,18 @@ const { GraphView } = new Function(
   'fanItems', 'fanCounts', 'fanRowPartition', 'depthMap', '$selNode', '$fanItem', '$fanExpanded',
   'useCanvasWidth', 'columnGroups', 'bandRows', 'CARD_W', 'NODE_TONE', 'edgeFlowPolicy',
   `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection', 'modelOf', 'modelChip', 'marksInView', 'markCueText', 'readMarkCensus', 'useMarkCensus', 'MarkCue'].map(grab).join('\n')}
+
     const useEffect = () => {}, navRestore = () => null
     ${grab('useGraphCamera')}
-   ${grab('fanPageProjection')}
+
    const motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), observe: () => true, phaseDelay: () => undefined }\n   const MotionLedger = 'MotionLedger' // r4:motion: the instrument's ledger is a component (an element type here)\n   ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\n${'const MOTION_TOKENS=' + JSON.stringify(MOTION_TOKENS_TBL)}\n${constGrab('tokenMs')}\n
 ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
 )(jsx, jsxs, box, cn, 'Dot', 'Vitals', s => s || 'unknown', ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,
    useValue, () => ({ current: null }), init => [typeof init === 'function' ? init() : init, () => {}], () => ({}), 'Edges', 'EmptyState',
-   props => jsx('div', { 'data-node-stub': props.def.id }),
+   // review33 R4: the card body SELECTS (like every card); the FanStack badge is
+   // the expansion control. The stub mirrors the real card's click, so a card
+   // click that toggled expansion would show up as a fanExpanded call below.
+   props => jsx('div', { 'data-node-stub': props.def.id, onClick: () => $selNode.set({ runId: props.runId, nodeId: props.def.id }) }),
    fanItemsFn.fanItems, fanItemsFn.fanCounts,
    rows => ({ committed: (rows || []).filter(r => r.recorded), live: (rows || []).filter(r => !r.recorded) }),
    nodes => new Map(nodes.map(n => [n.id, (n.after || []).length ? 1 : 0])),
@@ -159,6 +163,28 @@ const pureLive = { ...detail(starts), nodes: { ...detail(starts).nodes, f: { sta
 assert.deepEqual(itemBtns(view({ runId: 'r', nodeId: 'f' }, pureLive)).map(b => `r/f/${b.key}`).sort(),
   ['r/f/0', 'r/f/1', 'r/f/2'], 'pure live membership remains complete and unique')
 
+// A dynamic crew before its first finish must not expand into a second summary.
+for (const count of [9, 24]) {
+  const crew = detail(Array.from({length: count}, (_, index) => ({node:'f', index, event:'item.started'})))
+  crew.graph = { nodes: [nodes[0], {id:'f', after:['prep'], fanout:{items_from:'prep.items'}}] }
+  const closed = view(null, crew)
+  click(badgeOf(closed))
+  const target = calls.find(([key]) => key === 'fanExpanded')[1]
+  const buttons = itemBtns(view(target, crew))
+  assert.equal(buttons.length, count)
+  buttons.forEach((button, index) => {
+    assert.equal(button.props['data-item-identity'], `r/f/${index}`)
+    click(button)
+    assert.deepEqual(calls.find(([key]) => key === 'fanItem')[1], {runId:'r', nodeId:'f', index})
+  })
+  click(walk(closed).find(n => n.props?.['data-node-stub'] === 'f'))
+  // review33 R4: a card click selects the node; expansion is the badge's job, so
+  // the card never moves fanExpanded off the target state.
+  assert.deepEqual(calls.find(([key]) => key === 'selNode')[1], { runId: 'r', nodeId: 'f' })
+  assert.equal(calls.find(([key]) => key === 'fanExpanded'), undefined,
+    'a fan card click never toggles expansion (R4: the FanStack badge does)')
+}
+
 // Synthetic Council shape and MF1 status split, through the actual page mount.
 const critics = { id: 'critics', after: ['charter'], fanout: { goal: 'c {index}', items: Array.from({ length: 6 }, () => ({})) } }
 const council = { id: 'council', graph: { nodes: [{ id: 'charter' }, critics,
@@ -167,11 +193,19 @@ const council = { id: 'council', graph: { nodes: [{ id: 'charter' }, critics,
     Array.from({ length: 6 }, (_, i) => ({ status: i === 1 ? 'partial' : 'done' })) } } }, events: [] }
 const page = view(null, council)
 const edges = walk(page).find(x => x.type === 'Edges').props
-assert.equal(edges.nodes.length, 10, 'Council page has ten identities before expansion')
-assert.equal(edges.nodes.reduce((n, d) => n + (d.after?.length || 0), 0), 14, 'Council page has fourteen dependencies')
+assert.equal(edges.nodes.length, 4, 'finished workers stay folded until requested')
+assert.equal(edges.nodes.reduce((n, d) => n + (d.after?.length || 0), 0), 3, 'only authored dependencies on the canvas')
 assert.equal(edges.states.critics.status, 'done', 'parent keeps aggregate')
-assert.deepEqual(edges.states['critics.1'], { status: 'partial' }, 'child cannot borrow parent status or vitals')
-const child = walk(page).find(x => x.props?.['data-node'] === 'critics.1')
+assert.equal(itemBtns(page).length, 0)
+click(badgeOf(page))
+const openCouncil = view(calls.find(([key]) => key === 'fanExpanded')[1], council)
+assert.equal(itemBtns(openCouncil).length, 6)
+click(walk(openCouncil).find(n => n.props?.['data-node-stub'] === 'critics'))
+assert.deepEqual(calls.find(([key]) => key === 'selNode')[1], { runId: 'council', nodeId: 'critics' },
+  'the fan card selects its node on the canvas too')
+assert.equal(calls.find(([key]) => key === 'fanExpanded'), undefined,
+  'expansion is unchanged by the card click — only the badge and Group details move it')
+const child = itemBtns(openCouncil)[1]
 assert.match(JSON.stringify(child), /partial/)
 click(walk(child).find(x => x.type === 'button'))
 assert.deepEqual(calls, [['fanItem', { runId: 'council', nodeId: 'critics', index: 1 }],

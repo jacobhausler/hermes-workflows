@@ -336,4 +336,61 @@ assert.notEqual(pathsOf(deadGroup)[0].props.markerEnd, pathsOf(groupsOf(page.svg
   assert.equal(crossings2, crossings, 'crossing measurement is deterministic (re-render idempotent)')
 }
 if(process.argv.includes('--fixture')) writeFileSync(fileURLToPath(new URL('../edge-fixture.json',import.meta.url)),JSON.stringify(page,null,2))
-console.log('edge routing PASS: real skip-column graph, page/mini, resize, scroll, chain, missing measurements, failed tone and markers, RC route identity (6-alias cycle, static overlay, echoes, titles), HOLD#51 production-palette chroma (skipped never reads as running; running/held/failed keep it; state-driven, not index-driven), Council projection (10/14/28) with measured crossings')
+
+// -- review33 F4 / ruling R5: the fan-group ink bottom is a REPO PINNED law ------
+// The PR's routing cure is `useCardRects` reading a card's ink bottom up to its
+// [data-fan-group] bottom (so an open fan's workers are inside the obstacle),
+// plus the ResizeObserver list that re-measures the group. Before it, the fan's
+// return wire routed at the CARD's bottom and crossed every open worker. The
+// cure had zero repo coverage (M1 reddened only the review's own probe), so it
+// is pinned here on a fake rect map.
+{
+  let measured = {}
+  // 1. the REAL hook, over a fake DOM: a card inside a [data-fan-group] whose
+  //    workers hang below it measures hb = group bottom - card top (320), not
+  //    the card's own 80.
+  const loadHook = ResizeObserverStub => new Function('useState', 'useEffect', 'ResizeObserver',
+    `${grab('useCardRects')}; return useCardRects`)(
+    init => [init, v => { measured = v }], fn => { fn() }, ResizeObserverStub)
+  const groupEl = { getBoundingClientRect: () => ({ top: 100, bottom: 420, left: 20, right: 188, width: 168, height: 320 }) }
+  const cardEl = {
+    dataset: { node: 'fan' },
+    getBoundingClientRect: () => ({ top: 100, bottom: 180, left: 20, right: 188, width: 168, height: 80 }),
+    closest: sel => (sel === '[data-fan-group]' ? groupEl : null),
+    querySelectorAll: () => []
+  }
+  const observed = []
+  const planeEl = {
+    getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 1000, right: 1000, width: 1000, height: 1000 }),
+    querySelectorAll: sel => (sel === '[data-node]' ? [cardEl] : [groupEl, cardEl])
+  }
+  // the observer list is the second half of the cure: the group must re-measure
+  const realUseCardRects = loadHook(class { constructor() {} observe(el) { observed.push(el) } disconnect() {} })
+  realUseCardRects({ current: planeEl }, [], { current: { scale: 1 } })
+  assert.deepEqual(measured.fan, { x: 20, y: 100, w: 168, h: 80, hb: 320 },
+    'the fan card ink runs to the GROUP bottom (420 - 100 = 320), not the card box (80)')
+  assert.ok(measured.fan.hb > measured.fan.h, 'hb exceeds h exactly when workers hang below the card')
+  assert.ok(observed.includes(groupEl), 'the [data-fan-group] is observed, so an open/collapsed group re-measures')
+
+  // 2. routeEdge over that rect map: a band-wrap return wire (source right of
+  //    the fan, target below it) routes its trunk BELOW the group bottom —
+  //    under the open workers — instead of across them.
+  const R = {
+    fan: { x: 20, y: 100, w: 168, h: 80, hb: 320 },   // group bottom = 420
+    right: { x: 400, y: 100, w: 168, h: 80 },         // source card, same band
+    below: { x: 20, y: 460, w: 168, h: 80 }           // target, under the group
+  }
+  const route = new Function(`${grab('routeEdge')}; return routeEdge`)()
+  const d = route(400, 140, 188, 500, R, ['right', 'below'])
+  const trunk = Number(/V (\d+)/.exec(d)?.[1])
+  assert.ok(Number.isFinite(trunk), `the wire routed with a trunk row: ${d}`)
+  assert.ok(trunk > 420, `the return trunk lands below the group bottom (420), got ${trunk}: ${d}`)
+  // and the same wire on the PRE-CURE rect map (hb = card bottom) trunks at the
+  // card's own bottom and crosses the worker band — the mutation this pins.
+  const old = { ...R, fan: { ...R.fan, hb: 80 } }
+  const oldTrunk = Number(/V (\d+)/.exec(route(400, 140, 188, 500, old, ['right', 'below']))?.[1])
+  assert.ok(oldTrunk < 420,
+    `pre-cure rects route the trunk inside the worker band (got ${oldTrunk}) — the cure is what keeps it out`)
+}
+
+console.log('edge routing PASS: real skip-column graph, page/mini, resize, scroll, chain, missing measurements, failed tone and markers, RC route identity (6-alias cycle, static overlay, echoes, titles), HOLD#51 production-palette chroma (skipped never reads as running; running/held/failed keep it; state-driven, not index-driven), Council projection (10/14/28) with measured crossings, fan-group ink bottom + band-wrap trunk below the group')

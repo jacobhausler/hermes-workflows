@@ -91,8 +91,8 @@ const pane = mod.WorkflowsPane()
 const t = textsOf(pane)
 // RC11 round 1 (REVISIONS item 9): the hygiene strip is deleted — the census
 // rides the FILTER CHIPS, one chip per section, the count welded to the label.
-const chipText = buttons(pane).map(b => String(b.props.children)).filter(x => /^(All|Held|Interrupted|Running|Finished) \d+$/.test(x))
-assert.deepEqual(chipText, ['All 4', 'Held 1', 'Interrupted 1', 'Running 1', 'Finished 1'],
+const chipText = buttons(pane).map(b => String(b.props.children)).filter(x => /^(Running|Held|Interrupted|Done) \d+$/.test(x))
+assert.deepEqual(chipText, ['Running 1', 'Held 1', 'Interrupted 1', 'Done 1'],
   'the chip row answers the run-derived census in section order (RC11 chip-count law)')
 assert.ok(!/\bUnowned\b|\bLive ·|\bAsks ·/.test(t), 'no second census grammar survives the strip deletion')
 // Item 9's zero tier: a bucket with no runs keeps its chip, dimmed and live.
@@ -102,11 +102,11 @@ globalThis.__stubRuns = [
     held_gate: { id: 'g', question: 'Ship it?', options: ['approve'] } }
 ]
 const pane9 = mod.WorkflowsPane()
-const chips9 = buttons(pane9).filter(b => /^(All|Held|Interrupted|Running|Finished) \d+$/.test(String(b.props.children)))
+const chips9 = buttons(pane9).filter(b => /^(Running|Held|Interrupted|Done) \d+$/.test(String(b.props.children)))
 assert.deepEqual(chips9.map(b => String(b.props.children)),
-  ['All 1', 'Held 1', 'Interrupted 0', 'Running 0', 'Finished 0'],
+  ['Running 0', 'Held 1', 'Interrupted 0', 'Done 0'],
   'a zero bucket still answers its chip with a zero, not a gap in the row')
-assert.deepEqual(chips9.map(b => b.props.style.opacity), [1, 1, 0.55, 0.55, 0.55],
+assert.deepEqual(chips9.map(b => b.props.style.opacity), [0.55, 1, 0.55, 0.55],
   'zero-count chips ride at .55 opacity')
 assert.ok(chips9.every(b => typeof b.props.onClick === 'function'),
   'and every one of them is still clickable (a zero filter is a filter you can select)')

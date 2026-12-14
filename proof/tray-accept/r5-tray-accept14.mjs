@@ -455,27 +455,32 @@ try {
     check(`no notices without a count (${name})`, !ext.notices_without_count.length, ext.notices_without_count)
     // Caption truth (REVISIONS item 14 + review #51): "N of M runs need you"
     // states the pill total M and the attention count N separately, so a mixed
-    // tray never reads as if every running row needs the operator. Held and
-    // partial are the explicit attention clauses, never a fabricated running
+    // tray never reads as if every running row needs the operator. Held,
+    // partial, failed and interrupted are the attention clauses (review33 R1
+    // restored failed/interrupted to the tray), never a fabricated running
     // count. Mirror of trayRunningLabel()'s copy rule.
     const cap = ext.caption || ''
     const heldCount = ext.rows.filter(r => /held/i.test(r.status?.text || '')).length
     const partialCount = ext.rows.filter(r => /partial/i.test(r.status?.text || '')).length
+    const failedCount = ext.rows.filter(r => /failed/i.test(r.status?.text || '')).length
+    const interruptedCount = ext.rows.filter(r => /interrupted/i.test(r.status?.text || '')).length
     const total = ext.rows.length
-    const need = heldCount + partialCount
+    const need = heldCount + partialCount + failedCount + interruptedCount
     const headTxt = !need ? `${total} active ${total === 1 ? 'run' : 'runs'}`
       : need === total ? `${total} runs ${total === 1 ? 'needs' : 'need'} you`
-      : `${need} of ${total} runs ${need === 1 ? 'needs' : 'need'} you`
+      : `${need} of ${total} runs need you`
     const parts = []
     if (heldCount) parts.push(`${heldCount} held`)
     if (partialCount) parts.push(`${partialCount} partial`)
+    if (failedCount) parts.push(`${failedCount} failed`)
+    if (interruptedCount) parts.push(`${interruptedCount} interrupted`)
     const expectCap = [headTxt, ...parts].join(' · ')
     const capMatch = /^(\d+)(?: of (\d+))? runs? (?:need|needs) you/.exec(cap) || []
     const history = ext.rows.find(r => r.id === 'demo-steer')
     const active = ext.rows.find(r => r.id === 'demo-model')
     check(`caption truthful (${name})`,
       cap === expectCap && Number(capMatch[2] || capMatch[1]) === total && Number(capMatch[1]) === need,
-      { cap, expectCap, rows: total, heldCount, partialCount })
+      { cap, expectCap, rows: total, heldCount, partialCount, failedCount, interruptedCount })
     check(`clean-finished history absent; running row stays Open (${name})`,
       !history && !!active && /Running/i.test(active.status?.text || '') && /^Open$/.test(active.open?.text || ''),
       { history: history || null, active: active || null })

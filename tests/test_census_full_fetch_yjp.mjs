@@ -271,8 +271,8 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   // 2.1 (D16, P25) → RC11 round 1 (REVISIONS item 9): the census row is
   // deleted and its run-derived counts ride the FILTER CHIPS. The exactness
   // law is unchanged; only the carrier moved.
-  const chip = [...new Set(texts(tree).split(' | ').filter(x => /^(All|Held|Interrupted|Running|Finished) \d+$/.test(x)))]
-  assert.deepEqual(chip, ['All 100', 'Held 0', 'Interrupted 0', 'Running 0', 'Finished 100'],
+  const chip = [...new Set(texts(tree).split(' | ').filter(x => /^(Running|Held|Interrupted|Done) \d+$/.test(x)))]
+  assert.deepEqual(chip, ['Running 0', 'Held 0', 'Interrupted 0', 'Done 100'],
     'the chips answer the census from the cached payload, in section order')
   assert.doesNotMatch(texts(tree), /Live ·|\bUnowned\b|\bAsks ·/, 'the superseded census grammar is deleted with the strip')
   // RC11 round 4 (RC-11, REVISIONS item 25): the stale chip became the
@@ -291,7 +291,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
 // loaded rows are DISTINCT facts on one honest line.
 {
   const tree = mount({ data: { runs: FLEET100, total: 237, loaded: 100, counts: { running: 0 } } })
-  assert.match(texts(tree), /Finished 100/)
+  assert.match(texts(tree), /Done 100/)
   assert.match(texts(tree), /loaded 100 of 237/,
     'counted total stays 237 while loaded reports 100 (F4 honesty rides the coverage rider)')
 }
@@ -301,7 +301,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   const tree = mount({ data: { runs: FLEET100 } })
   // 2.1: with data in hand the census reads the LOADED rows; an unknown
   // TOTAL stays unavailable — no 'of M' may be fabricated.
-  assert.match(texts(tree), /Finished 100/)
+  assert.match(texts(tree), /Done 100/)
   assert.doesNotMatch(texts(tree), /loaded \d+ of \d+/, 'unknown totals stay unavailable — never fabricated')
 }
 
@@ -356,7 +356,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
     'an unknown-total cap clip is VISIBLE, without claiming unread rows')
   assert.doesNotMatch(texts(tree), /more exist/,
     'a reached page cap is not an existence proof (recover-the-four review HOLD)')
-  assert.match(texts(tree), /Finished · 3000/, 'RC11 sentence-case band: the loaded rows stay rendered — truncation hides them neither')
+  assert.match(texts(tree), /Done · 3000/, 'RC11 sentence-case band: the loaded rows stay rendered — truncation hides them neither')
 }
 {
   // The cap under a lying total: ONE honest disclosure (loaded of total), no

@@ -106,7 +106,7 @@ export const FRAMES = [
       + 'est-1wyu9 [22]: the RUN row is a run-level handoff (item 14: name \u00b7 glyph status \u00b7 facts \u00b7 Open) '
       + 'and carries no model \u2014 a run whose nodes route differently would be overclaimed by one chip. The '
       + 'model rides the O-3 node summary one level down, the 44px chain pill: measured on the same head in '
-      + 'r5-o3-tray-640 (plan \u2018served cedar-reviewer-5-2\u2019, tune \u2018serving meridian-reasoner-5-5\u2026\u2019, '
+      + 'r5-o3-tray-640 (plan \u2018cedar-reviewer-5-2\u2019, tune \u2018meridian-reasoner-5-5\u2026\u2019, '
       + 'title \u2018configured local-demo/worker-next\u2019). This frame opens demo-hold, whose nodes carry no '
       + 'model/route, so the absence here is data-absence, not hidden data.' },
   { frame: '18-inchat-expanded.png', state: 'inchat-expanded', run: 'demo-hold', ...D, theme: 'dark', scene: 'inchat-composer',
@@ -128,7 +128,7 @@ export const FRAMES = [
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-model', open: true, instrument: 'companion', debug: true, ...D, theme: 'dark', motion: 'reduce',
     notes: 'O-1 product route: the RUNNING model-routing specimen (demo-model) under prefers-reduced-motion: reduce emulation — matchMedia true, admitted classes resolve to none (motion_probe), header chrome intact (not scrolled); the debug instrument footer reads 0 active · 0 reserved · reduced true (system) in instrument_text and on the companion shot 22-reduced-motion.instrument.png: the calm render with identical words. '
       + 'est-1wyu9 [31]: the chips carry their qualifier and a readable short id \u2014 measured on this PNG as '
-      + '\u2018served cedar-reviewer-5-2\u2019 (plan) and \u2018serving meridian-reasoner-5-5\u2026\u2019 (tune) \u2014 so '
+      + '\u2018cedar-reviewer-5-2\u2019 (plan) and \u2018meridian-reasoner-5-5\u2026\u2019 (tune) \u2014 so '
       + 'no bare model string remains. The configured/served mismatch with the full id, provider and attempt is '
       + 'witnessed on the expanded detail chip in r5-o3-panel-1440 (same head): \u2018serving openrouter/anthropic/'
       + 'meridian-reasoner-5-5-20261201-preview-extended-context · openrouter · attempt 2 · configured local-demo/worker-next\u2019.' },
@@ -1415,15 +1415,15 @@ for (const f of TABLE) {
       const modelText = m => String(m.text || '').split(String.fromCharCode(10)).join(' ').trim()
       const full = retry.some(m => modelText(m).includes(`${long} · openrouter · attempt 2 · configured local-demo/worker-next`))
       const proved = {
-        // O-3 compact cards deliberately label the observed phase and shorten
+        // O-3 compact cards keep phase in the tooltip and shorten
         // the family name; exact identity/provider/attempt/pin stay in detail.
-        compact: retry.some(m => modelText(m).includes(`serving ${compactName}`) &&
+        compact: retry.some(m => modelText(m) === compactName && m.title.startsWith('serving ') &&
           !modelText(m).includes('20261201') && m.context.includes('tune') && m.context.toLowerCase().includes('running')) &&
-          models.models.some(m => modelText(m).includes('served cedar-reviewer-5-2') && m.context.includes('plan') && m.context.toLowerCase().includes('finished')),
+          models.models.some(m => modelText(m) === 'cedar-reviewer-5-2' && m.title.startsWith('served ') && m.context.includes('plan') && m.context.toLowerCase().includes('finished')),
         detail: full,
         fan: full && models.picked?.includes('Evidence 14')
           && models.arms.map(a => modelText({ text:a.model })).join('|') ===
-            'serving worker-next|serving meridian-reasoner-5-5…|serving meridian-reasoner-5-5|',
+            'worker-next|meridian-reasoner-5-5…|meridian-reasoner-5-5|',
         tray: retry.some(m => /\btune\b/.test(m.tray?.text || '') && m.tray?.label?.includes(long) && m.tray.height >= 44)
       }[f.models]
       if (!proved || probe.toasts.some(t => /fixture error/i.test(t))) throw new Error(`O-3 witness absent: ${f.models}`)

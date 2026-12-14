@@ -85,9 +85,11 @@ export const Fragment='Fragment'
   const ownedRows = mod.ownedRuns(rows, 'stored-1')
   assert.deepEqual(ownedRows.map(row => row.id),
     ['held-run','partial-run','running-run','finished-run','failed-run'], 'collection ownership remains bound to this chat')
-  assert.deepEqual(mod.trayRunningLabel(ownedRows).line, '2 of 3 runs need you · 1 held · 1 partial',
-    'caption states the collection total (3 pills) and the attention count (2) separately')
-  const collectionRows = ownedRows.filter(row => ['held','partial','running'].includes(row.status))
+  // review33 R1: the tray is the ATTENTION set — held/partial PLUS failed (and
+  // interrupted); clean-finished history (done) stays in Workflows.
+  assert.deepEqual(mod.trayRunningLabel(ownedRows).line, '3 of 4 runs need you · 1 held · 1 partial · 1 failed',
+    'caption states the collection total (4 attention pills) and every attention clause it counts')
+  const collectionRows = ownedRows.filter(row => ['held','partial','failed','interrupted','running'].includes(row.status))
   assert.equal(mod.trayShouldShow({ rows: collectionRows }, false), false, 'settings false keeps the collection hidden')
   assert.equal(mod.trayShouldShow({ rows: collectionRows }, 'true'), false, 'only literal true enables the collection')
   assert.equal(mod.trayShouldShow({ rows: collectionRows }, true), true, 'a non-empty approved collection mounts when enabled')
@@ -107,10 +109,10 @@ export const Fragment='Fragment'
     return found
   }
   const caption = walk(tree, node => node.props?.className === 'wf-tray-caption')[0]
-  assert.equal(caption?.props.children, '2 of 3 runs need you · 1 held · 1 partial')
+  assert.equal(caption?.props.children, '3 of 4 runs need you · 1 held · 1 partial · 1 failed')
   const trayRows = walk(tree, node => node.props?.className === 'wf-tray-row')
-  assert.deepEqual(trayRows.map(row => row.props['data-tray-row']), ['held-run','partial-run','running-run'],
-    'held/partial attention and running rows remain; terminal history stays in Workflows')
+  assert.deepEqual(trayRows.map(row => row.props['data-tray-row']), ['held-run','partial-run','failed-run','running-run'],
+    'held/partial/failed attention and running rows remain; clean-finished history stays in Workflows')
   assert.equal(walk(tree, node => node.props?.className === 'wf-tray-finished').length, 0,
     'the composer collection does not grow a terminal-history section')
   for (const row of trayRows) {

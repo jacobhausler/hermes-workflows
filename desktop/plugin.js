@@ -410,15 +410,7 @@ export function fanProjection(detail, statesByNode) {
   return { nodes: [...nodes, ...childNodes], states, childRows: statesByNode }
 }
 
-function fanPageProjection(detail) {
-  // The page shows committed children even before expansion. Live event-only
-  // rows stay in the stack's item list; fanProjection enforces recorded-only.
-  const rowsByNode = new Map()
-  for (const def of detail.graph?.nodes || []) {
-    if (def.fanout) rowsByNode.set(def.id, fanItems(def, detail.nodes?.[def.id], detail.events))
-  }
-  return fanProjection(detail, rowsByNode)
-}
+
 
 // ---- vitals: dense spend + liveness ----------------------------------------------
 // Backend joins each child's state.db sessions row (title = wf:<run>:<node>[:<i>]:<efp8>)
@@ -966,7 +958,8 @@ function Vitals({ m, live, size, cost, wall, mid, words = false }) {
     }))
   }
   return jsx('span', {
-    style: { display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: fs, lineHeight: 1, whiteSpace: 'nowrap', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+    style: { display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: fs, lineHeight: 1, whiteSpace: 'nowrap', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums',
+      ...(words && mid ? { maxWidth: '100%', flexWrap: 'wrap', columnGap: 3, verticalAlign: 'middle' } : null) },
     children: jsxs(Fragment, { children: kids })
   })
 }
@@ -2523,38 +2516,47 @@ export function trayLiveModel(runs) {
 }
 
 // R12 tray membership follows the approved product clauses: held, partial and
-// running stay reachable; clean/failed history and unrelated pending states do
-// not occupy the composer collection. `partial` is the explicit REVISIONS item
-// 14 attention exception; Spec 17's clean terminal history remains absent.
+// running stay reachable, and review33 R1 adds the ended-but-attention rows —
+// a failed or interrupted run is still the operator's to pick up. Clean
+// finished history (done/stopped/cancelled, and a terminal `pending`) does not
+// occupy the composer collection. `partial` is the explicit REVISIONS item 14
+// attention exception; Spec 17's clean terminal history remains absent.
 function trayCollectionModel(runs) {
   const source = (runs || []).filter(Boolean)
   const held = source.filter(r => r.status === 'held')
   const partial = sortByUpdatedDesc(source.filter(r => r.status === 'partial'))
+  const failed = sortByUpdatedDesc(source.filter(r => r.status === 'failed'))
+  const interrupted = sortByUpdatedDesc(source.filter(r => r.status === 'interrupted'))
   const running = trayOrder(source).filter(r => r.status === 'running')
-  return { held, partial, running, rows: [...held, ...partial, ...running] }
+  return { held, partial, failed, interrupted, running,
+    rows: [...held, ...partial, ...failed, ...interrupted, ...running] }
 }
 
 /** REVISIONS item 14: the caption count equals the collection pills. The
- *  leading number is the ACTIVE pill total; the attention total (held +
- *  partial) is stated separately whenever a running row keeps the collection
- *  larger than the attention set — a mixed tray must never read as if every
- *  running row needs the operator. Held/partial-only collections keep the
- *  approved attention copy; running-only collections use the neutral active
- *  count. */
+ *  leading number is the ACTIVE pill total; the attention total (held + partial
+ *  + failed + interrupted) is stated separately whenever a running row keeps
+ *  the collection larger than the attention set — a mixed tray must never read
+ *  as if every running row needs the operator. Held/partial-only collections
+ *  keep the approved attention copy; running-only collections use the neutral
+ *  active count. The 'N of M runs' form always reads 'need you' (review33 B1
+ *  singular-verb defect: '1 of 2 runs needs you' disagreed with its own noun);
+ *  only the '1 run' form keeps 'needs'. */
 export function trayRunningLabel(runs) {
   const model = trayCollectionModel(runs)
   const count = model.rows.length
-  const need = model.held.length + model.partial.length
+  const need = model.held.length + model.partial.length + model.failed.length + model.interrupted.length
   if (!count) return { count, need, line: 'No active runs' }
   const noun = `${count === 1 ? 'run' : 'runs'}`
   const head = !need
     ? `${count} active ${noun}`
     : need === count
       ? `${count} ${noun} ${count === 1 ? 'needs' : 'need'} you`
-      : `${need} of ${count} runs ${need === 1 ? 'needs' : 'need'} you`
+      : `${need} of ${count} runs need you`
   const parts = []
   if (model.held.length) parts.push(`${model.held.length} held`)
   if (model.partial.length) parts.push(`${model.partial.length} partial`)
+  if (model.failed.length) parts.push(`${model.failed.length} failed`)
+  if (model.interrupted.length) parts.push(`${model.interrupted.length} interrupted`)
   return { count, need, line: [head, ...parts].join(' · ') }
 }
 
@@ -2730,9 +2732,11 @@ export function TrayChain({ runId, detail }) {
   return jsx('div', { className: 'wf-tray-chain', children: kids })
 }
 
-/** The tray family root: one settings-gated collection of held, partial and
- *  running rows. Terminal history and unrelated states stay in Workflows; the
- *  composer collection remains empty/unmounted when no approved row exists. */
+/** The tray family root: one settings-gated collection of held, partial,
+ *  failed, interrupted and running rows — the ATTENTION set SessionStrip
+ *  derives from the census (review33 R1). Clean terminal history stays in
+ *  Workflows; the composer collection remains empty/unmounted when no
+ *  attention row exists. */
 export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggleRow, onOpenPane, trayEnabled }) {
   const scoped = sid
     ? trayScoping(runs, sid)
@@ -2768,6 +2772,8 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
               children: [
                 ...bucket(col.held),
                 ...bucket(col.partial),
+                ...bucket(col.failed),
+                ...bucket(col.interrupted),
                 ...bucket(col.running)
               ]
             })
@@ -2793,7 +2799,18 @@ export function SessionStrip() {
   const railOpen = useValue($railOpen)
   const trayState = useValue($trayOpen)
   const railAll = useValue($railAllExpanded)
-  const owned0 = ownedRuns(data?.runs || [], runtimeSid || '', storedSid || '')
+  // ONE census, TWO admissions (review33 B1, ruling R1). The rail is the
+  // in-play surface: running|held|pending AND not terminal. The tray is the
+  // ATTENTION surface: the same in-play rows PLUS the ended-but-attention rows
+  // (partial/failed/interrupted), whose follow-up is still the operator's, and
+  // never the clean-finished history (done/stopped/cancelled). Handing one list
+  // to both surfaces deleted `partial` from the tray by construction and broke
+  // the committed tray-accept witness.
+  const census = data?.runs || []
+  const inPlay = census.filter(r =>
+    (r?.status === 'running' || r?.status === 'held' || r?.status === 'pending') && !runIsTerminal(r))
+  const endedAttention = r => r?.status === 'partial' || r?.status === 'failed' || r?.status === 'interrupted'
+  const attention = census.filter(r => inPlay.includes(r) || endedAttention(r))
   // #230 focus-degradation law: the tray accumulates by the run's OWN
   // ownership stamp. On packaged apps / SDK shapes where neither focused-chat
   // atom answers (both read null/blank) an owned live run would render
@@ -2802,11 +2819,13 @@ export function SessionStrip() {
   // preserved: a blank ledger, an all-terminal ledger, or blank-owner
   // (cron) runs still derive nothing and the strip stays hidden.
   const degradedSid = runtimeSid || storedSid ? ''
-    : ((data?.runs || []).find(r => r && !runIsTerminal(r) && r?.owner?.session_id)
-        ?.owner?.session_id || '')
-  const owned = (owned0.length || !degradedSid)
-    ? owned0
-    : ownedRuns(data?.runs || [], degradedSid, '')
+    : (census.find(r => r && !runIsTerminal(r) && r?.owner?.session_id)?.owner?.session_id || '')
+  const ownedFor = list => {
+    const own = ownedRuns(list, runtimeSid || '', storedSid || '')
+    return (own.length || !degradedSid) ? own : ownedRuns(list, degradedSid, '')
+  }
+  const ownedRail = ownedFor(inPlay)
+  const ownedTray = ownedFor(attention)
   const pairKey = runtimeSid || storedSid || degradedSid
   // H1 (06-toast) LIFETIME: the strip below renders only while a pair OWNS
   // runs. On a cold mount the first commit has no owned rows (skeleton/pending
@@ -2814,7 +2833,7 @@ export function SessionStrip() {
   // rows arrive — so the dock-band effect must key on the rendered lifetime
   // too, or a late-arriving strip never attaches its observer (frame 06's
   // covered pill came back in the cold 1440/640 runs).
-  const stripMounted = !!(pairKey && owned.length)
+  const stripMounted = !!(pairKey && ownedTray.length)
   const expanded = railOpen && railOpen.sid === pairKey ? railOpen.runId : null
   const trayExpanded = !!(trayState && trayState.expanded)
   const railRef = useRef(null)
@@ -2872,7 +2891,7 @@ export function SessionStrip() {
     ro.observe(el)
     return () => { ro.disconnect(); $toastLift.set(0) }
   }, [pairKey, stripMounted])
-  if (!pairKey || !owned.length) return null
+  if (!pairKey || !ownedTray.length) return null
   const openRun = id => { $selRun.set(id); host.navigate('/workflows') }
   return jsxs('div', {
     ref: railRef,
@@ -2905,13 +2924,13 @@ export function SessionStrip() {
       // The composer collection is settings-gated; explicit history stays
       // reachable from the Workflows view rather than being mixed into this tray.
       jsx(RunTray, {
-        runs: owned, sid: pairKey, trayOpen: trayState, trayRef, trayEnabled: trayGate,
+        runs: ownedTray, sid: pairKey, trayOpen: trayState, trayRef, trayEnabled: trayGate,
         onToggleHeader: () => $trayOpen.set(trayState && trayState.expanded ? null : toggleTray(trayState, null)),
         onToggleRow: id => $trayOpen.set(toggleTray(trayState, id)),
         onOpenPane: openRun
       }, 'run-tray'),
       jsx(PillRail, {
-        runs: owned, sid: pairKey, railOpen,
+        runs: ownedRail, sid: pairKey, railOpen,
         expanded: !!railAll,
         onToggleExpanded: () => $railAllExpanded.set(railAll ? null : pairKey),
         onPill: id => $railOpen.set(toggleRail(railOpen, pairKey, id)),
@@ -3741,6 +3760,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // only when the node actually recorded something.
   const hasVitals = !!m && hasRecordedActivity(m)
   const cardFact = fc ? fanCardCounts(fc) : dur ? `node ${dur}` : st?.error_class && st.error_class !== 'unknown' ? st.error_class : ''
+  const inlineStatus = !contentGate && !cardFact && !def.optional && !def.profile
   // #48: every visual decision reads the ONE tone table. 2.1 (P18/N06): the
   // running card carries the fresh/quiet ADMITTED glyph pulse (known activity
   // only); held nags with the slow registered border-luminance pull when
@@ -3846,10 +3866,14 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             // SDK atom is set/useValue only; a read via .get() throws inside
             // the handler and the click dies silently (non-stack nodes never
             // opened the panel). Never call .get() on an atom.
+            // review33 R4: every card class opens its facts on click. A fan
+            // card used to swap click-to-expand for click-to-select with no
+            // visible cue; expansion lives on the FanStack badge and the
+            // expanded group's own `Group details →` control instead.
             'data-graph-pill': true,
             onClick: () => $selNode.set(selected ? null : { runId, nodeId: def.id }),
             className: 'w-full cursor-pointer text-left hover:text-foreground',
-            style: { padding: contentGate ? '4px 18px 2px' : '14px 18px', background: 'none', border: 'none' },
+            style: { padding: contentGate ? '4px 18px 2px' : '8px 12px', minHeight: contentGate ? undefined : 44, background: 'none', border: 'none' },
             children: [
               box(
                 'flex items-center gap-1.5',
@@ -3872,7 +3896,9 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 // Item 4: the name is 13/600 — the card's first reading order
                 // position earns the size; the ×N count is its own muted word
                 // beside it, never a bracketed suffix inside the name.
-                box('min-w-0 flex-1 truncate wf-card-name', def.id),
+                box('min-w-0 truncate wf-card-name', def.id),
+                inlineStatus ? jsx('span', { className: 'wf-micro', style: { color: ink, flexShrink: 0 }, children: String(statusLabel(status)).toLowerCase() }) : null,
+                inlineStatus ? modelChip(model, 'card') : null,
                 fc ? jsx('span', {
                   key: 'x', style: { flexShrink: 0, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
                   title: `${fc.total} fan-out items`, children: `×${fc.total}`
@@ -3884,7 +3910,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 // line with an ellipsis and the whole string in `title=`, so
                 // the plate is bounded by construction rather than clipped by
                 // an overflow rule.
-                contentGate ? box(
+                inlineStatus ? null : contentGate ? box(
                   'mt-1 flex items-baseline gap-1.5 min-w-0',
                   jsx('span', { className: 'wf-micro', style: { color: ink, flexShrink: 0 },
                     children: String(statusLabel(status)).toLowerCase() }),
@@ -3924,7 +3950,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
               // line at all rather than a row of dashes (item 4's ≤1 em-dash).
               // A content-bearing gate spends this space on its answer row —
               // vitals never grow a bounded plate.
-              hasVitals && !contentGate ? box('mt-1', jsx(Vitals, { m, live: status === 'running', size: 'xs', cost: true, words: true, mid: `${runId}:${def.id}` })) : null,
+              hasVitals && !contentGate ? box('mt-1', jsx(Vitals, { m, live: status === 'running', size: 'xs', cost: m.cost > 0, words: true, mid: `${runId}:${def.id}` })) : null,
               // RC11 (F3): attempt scars are deleted — the footer ledger
               // already speaks the exact count (Vitals' '↻N' word).
               null
@@ -4493,7 +4519,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // Item 2's rail anatomy: one 32px count line in place of the chip row.
   `.wf-fleet-count { display: none; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-count { display: flex; align-items: center; min-height: 32px; padding: 0 12px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-pills, [data-wf-width="narrow"] .wf-fleet-search { display: none; }\n` +
+  // (review33 F9) The old narrow hide for .wf-fleet-pills/.wf-fleet-search is
+  // DELETED, not layered: the rail lists its pills in the count-line grid and
+  // renders no filter band at all, so the rule could only ever match nothing.
   // Item 2 (wide): the content column is 1400px max, left-anchored — a 1440
   // window does not get 1400px of ledger stretched across it.
   `[data-wf-width="wide"] .wf-fleet-list { max-width: 1400px; }\n` +
@@ -5023,7 +5051,10 @@ export function modelOf(def, m, opts = {}) {
 /** The model word for a modelOf view. Compact modes ('card', 'pill', 'cell')
  *  show a short model family with a visible serving/served/configured marker;
  *  the full identity always rides the title and the detail line. It gives way
- *  FIRST when the row is tight, so the node name and status are never hidden. */
+ *  FIRST when the row is tight, so the node name and status are never hidden.
+ *  O-3 (est-1wyu9) is product law: a configured pin must never read like an
+ *  observed model — the leading word is what keeps a screenshot (and a
+ *  non-hovering reader) honest, so no compact mode drops it. */
 export function modelChip(view, mode = 'card') {
   if (!view) return null
   const cfg = view.kind === 'configured'
@@ -5082,7 +5113,8 @@ function useCardRects(canvasRef, deps, scaleRef) {
         // cards and routeEdge's ink obstacle is the box. The wider read stays:
         // it costs one pass and fails safe if any surface ever paints outside
         // its plate again.
-        let bottom = r.bottom
+        // Keep ports on the parent; route return wires below its open workers.
+        let bottom = c.closest?.('[data-fan-group]')?.getBoundingClientRect().bottom ?? r.bottom
         for (const d of c.querySelectorAll('*')) { const b = d.getBoundingClientRect(); if (b.height && b.bottom > bottom) bottom = b.bottom }
         out[c.dataset.node] = {
           x: (r.left - base.left) / k, y: (r.top - base.top) / k, w: r.width / k, h: r.height / k,
@@ -5094,7 +5126,7 @@ function useCardRects(canvasRef, deps, scaleRef) {
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
-    for (const c of el.querySelectorAll('[data-node]')) ro.observe(c)
+    for (const c of el.querySelectorAll('[data-node], [data-fan-group]')) ro.observe(c)
     return () => ro.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)
@@ -5635,7 +5667,8 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
     // regardless (item 22's purge law says layout facts never lean on a scanned
     // utility class, and appearance:none is not something the utility provides).
     style: {
-      width: 182, background: picked === row.index ? 'var(--wf-btn-fill, var(--wf-card-lift))' : 'var(--wf-card-lift)', opacity: 1,
+      width: '100%', minWidth: 0, minHeight: 44, padding: '7px 10px', cursor: 'pointer', boxSizing: 'border-box', borderRadius: 'var(--wf-radius-card)',
+      background: picked === row.index ? 'var(--wf-btn-fill, var(--wf-card-lift))' : 'var(--wf-card-lift)', opacity: 1,
       appearance: 'none', WebkitAppearance: 'none', color: 'inherit', font: 'inherit',
       ...(picked === row.index ? { borderColor: 'var(--wf-neutral)', boxShadow: '0 0 0 1px var(--wf-neutral)' } : null)
     },
@@ -5797,7 +5830,8 @@ export function GraphView({ detail }) {
   const fanPicked = useValue($fanItem)
   const expanded = useValue($fanExpanded)
   const canvasRef = useRef(null)
-  const { nodes, states } = fanPageProjection(detail)
+  const nodes = detail.graph?.nodes || []
+  const states = detail.nodes || {}
   const isExpanded = def => !!expanded && expanded.runId === detail.id && expanded.nodeId === def.id
   // While expanded, item statuses move mid-run: re-measure so edges track the
   // growing item column (the item-keyed render below keeps scroll position).
@@ -5859,17 +5893,16 @@ export function GraphView({ detail }) {
       className: 'relative flex shrink-0 flex-col items-start',
       style: { zIndex: 1, gap: 48 },
       children: defs.flatMap(def => {
-        if (def._fanChild) {
-          const { parent, row } = def._fanChild
-          return [jsx('div', {
-            'data-node': def.id,
-            children: jsx(ItemCard, {
-              runId: detail.id, def: { id: parent }, row, picked: picked(parent), ms: fmtDur(row.ms),
-              nodeSelected: sel?.runId === detail.id && sel?.nodeId === parent
-            })
-          }, def.id)]
-        }
+
         const st = states[def.id]
+        const fm = fanMeta(def)
+        const rows = fm?.rows || []
+        const exp = isExpanded(def)
+        const toggle = () => {
+          if (sel?.runId === detail.id && sel.nodeId === def.id) $selNode.set(null)
+          $fanExpanded.set(exp ? null : { runId: detail.id, nodeId: def.id })
+          $fanItem.set(null)
+        }
         const card = jsx('div', {
           'data-node': def.id,
           onMouseEnter: () => setHoverId(def.id),
@@ -5885,66 +5918,27 @@ export function GraphView({ detail }) {
             selected: sel?.runId === detail.id && sel?.nodeId === def.id
           })
         }, def.id)
-        const fm = fanMeta(def)
         if (!fm) return [card]
-        const exp = isExpanded(def)
-    // The stack retired its ghost links (attempt ticks are
-        // static), so it no longer consumes the flow policy — the live/
-        // dataFlow props and their GraphView-side derivation went with them.
         const stack = jsx(FanStack, {
           count: fm.count, terminal: fm.terminal, expanded: exp, children: card,
-          onToggleExpand: () => {
-            $fanExpanded.set(exp ? null : { runId: detail.id, nodeId: def.id })
-            if (exp) $fanItem.set(null)
-          }
+          onToggleExpand: rows.length ? toggle : undefined
         }, def.id)
-        // Expanded: compact per-item cards as siblings BELOW the stack —
-        // never inside the [data-node] rect, so edges keep landing on the
-        // stack's front card. Keyed by item index: late arrivals mount at
-        // the end and never shift the rows already on screen.
-        if (!exp) return [stack]
-        // Item 5 (RC-16): more than six arms do NOT paint six-plus cards — the
-        // canvas gets ONE fan card carrying the counts sentence and a status bar
-        // with one segment per arm (the deck's 24-segment bar; the segment IS
-        // the arm, so the bar is the census and the card stays ≤120px tall).
-        // The arms themselves open as the 182×66 grid in the drawer, where the
-        // operator clicks. Six or fewer arms still read as individual cards —
-        // at that number the cards ARE the picture. The container pads 16px
-        // around the bbox so the wires land on the box, not on a card edge.
-        if (fm.rows.length > 6) {
-          return [stack, jsx('div', {
-            className: 'wf-fan-collapsed',
-            style: { padding: 16, marginLeft: -16 },
-            children: jsxs('div', {
-              style: { maxWidth: 'var(--wf-card-w)', minWidth: 220, borderRadius: 'var(--wf-radius-card)',
-                background: 'var(--wf-card-lift)', border: '1px solid var(--wf-hairline-strong)', padding: '10px 12px' },
-              children: [
-                jsxs('div', { className: 'wf-card-name', style: { display: 'flex', gap: 6, alignItems: 'baseline' }, children: [
-                  jsx('span', { children: def.id }),
-                  jsx('span', { style: { color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'var(--wf-numerals)' },
-                    children: `×${fm.rows.length}` })
-                ] }),
-                jsx('div', { className: 'wf-micro text-(--ui-text-tertiary)', children: fanCardCounts(fanCounts(fm.rows)) }),
-                // One segment per arm, in the arm's own tone — the bar IS the
-                // census, and a 24-arm fan reads it in one glance.
-                jsx('div', { className: 'wf-fan-bar', 'aria-hidden': true, children: fm.rows.map(r => {
-                  const st0 = String(r.status || 'pending').toLowerCase()
-                  return jsx('span', { title: `${r.index} ${st0}`,
-                    style: { background: (EDGE_TONE[st0] || EDGE_TONE.pending) } }, r.index)
-                }) })
-              ]
-            })
-          }, 'items')]
-        }
-        return [stack, jsxs('div', {
-          className: 'flex flex-col items-start',
-          style: { gap: 24, marginTop: -16, padding: 16, marginLeft: -16 },
-          children: fanRowPartition(fm.rows).live.map(r =>
-            jsx(ItemCard, {
+        // Results change worker facts, not the graph's dependency edges.
+        return [jsxs('div', {
+          'data-fan-group': def.id, style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 6 },
+          children: [stack, exp && rows.length ? jsxs('div', {
+            role: 'group', 'aria-label': `${def.id} workers`,
+            style: { display: 'grid', minWidth: 0, gap: 6, paddingLeft: 10, borderLeft: '2px solid var(--wf-hairline-strong)' },
+            children: [jsx('button', {
+              type: 'button', className: 'wf-micro', style: { justifySelf: 'start', cursor: 'pointer', color: 'var(--ui-text-secondary)', padding: '4px 0', background: 'none', border: 'none' },
+              onClick: () => { $fanItem.set(null); $selNode.set({ runId: detail.id, nodeId: def.id }) },
+              children: 'Group details →'
+            }), ...rows.map(r => jsx(ItemCard, {
               runId: detail.id, def, row: r, picked: picked(def.id), ms: fmtDur(r.ms),
               nodeSelected: sel?.runId === detail.id && sel?.nodeId === def.id
-            }, r.index))
-        }, 'items')]
+            }, r.index))]
+          }) : null]
+        }, def.id)]
       })
     }, `col-${d}`)
   // N03: the OUTER div scrolls/holds focus; the PLANE (canvasRef) carries the
@@ -6039,22 +6033,23 @@ export function GraphView({ detail }) {
 
 function formatTimelineOffset(ms) {
   if (ms === 0) return '0'
-  if (ms < 1000) return `${ms}ms`
-  const hours = Math.floor(ms / 3600000)
-  const minutes = Math.floor(ms / 60000) % 60
-  const seconds = (ms % 60000) / 1000
+  if (ms < 1000) return '<1s'
+  const whole = Math.round(ms / 1000)
+  const hours = Math.floor(whole / 3600)
+  const minutes = Math.floor(whole / 60) % 60
+  const seconds = whole % 60
   return [hours && `${hours}h`, minutes && `${minutes}m`, seconds && `${seconds}s`].filter(Boolean).join(' ')
 }
 
 function TimelineAxis({ total }) {
   const track = useRef(null)
   const [layout, setLayout] = useState(null)
-  const steps = [500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 10800000, 21600000, 43200000, 86400000, 604800000]
+  const steps = [1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 10800000, 21600000, 43200000, 86400000, 604800000]
   const week = steps[steps.length - 1]
   const step = steps.find(s => total / s <= 6) ?? Math.ceil(total / (5 * week)) * week
   const offsets = [0]
-  for (let off = step; off < total; off += step) offsets.push(off)
-  if (offsets.length === 1 && total > 1) offsets.push(Math.floor(total / 2))
+  // Keep the exact endpoint, not an interior tick with the same rounded label.
+  for (let off = step; off < Math.round(total / 1000) * 1000; off += step) offsets.push(off)
   if (total > 0) offsets.push(total)
 
   const x = off => off / (total || 1)
@@ -8107,7 +8102,10 @@ export function hasContentBelow(el) {
 export function WorkflowsPane({ landing = false } = {}) {
   const { data, error, isFetching, dataUpdatedAt } = useQuery(listQuery())
   const qc = useQueryClient()
-  const [filter, setFilter] = useState('All')
+  const [hidden, setHidden] = useState([])
+  // review33 F9/R5: the scope line names WHAT is hidden, never a bare ratio
+  // ('filtered 3/4 categories' read as a status, not as the hidden set).
+  const filter = hidden.length ? `hidden: ${hidden.join(', ')}` : 'All'
   // r5:layout (26 med): the row backing the open record wears the selection
   // plate (--wf-selected under --wf-selected-border, the active chip's pair),
   // so the rail says which run the record beside it is.
@@ -8321,27 +8319,20 @@ export function WorkflowsPane({ landing = false } = {}) {
     ? displayRuns.filter(r => r && [displayTitle(r), r.name, r.id, r.origin].some(v => String(v || '').toLowerCase().includes(q)))
     : displayRuns
   const fleet = fleetModel(shown, null)
-  // REVISIONS item 9 (RC-02): the hygiene strip is deleted and its census
-  // rides the FILTER CHIPS — the Held chip gets the count and the ask door at
-  // once, and the run-derived numbers keep their exactness law (a bucket
-  // count is the length of its own list; no payload, no number). Zero-count
-  // chips ride at .55 opacity and stay clickable, the title says why. The
-  // active state is --wf-selected (S4), not the pressed --wf-elevated fill.
-  const chipCount = name => {
-    if (!data) return '?'
-    const list = name === 'All' ? shown : fleet[({ Held: 'held', Interrupted: 'interrupted', Running: 'running', Finished: 'finished' })[name]]
-    return String((list || []).length)
-  }
-  const pill = name => {
-    const n = chipCount(name)
-    const active = name === filter
+  const sections = [
+    ['Running', fleet.running], ['Held', fleet.held],
+    ['Interrupted', fleet.interrupted], ['Done', fleet.finished]
+  ]
+  const pill = ([name, list]) => {
+    const n = data ? String(list.length) : '?'
+    const active = !hidden.includes(name)
     return jsx('button', {
       type: 'button', 'aria-pressed': active,
-      onClick: () => setFilter(name),
-      title: n === '0' ? `No ${name.toLowerCase()} runs in this census — the filter is still live` : `Show ${name.toLowerCase()} runs`,
+      onClick: () => setHidden(prev => prev.includes(name) ? prev.filter(x => x !== name) : [...prev, name]),
+      title: `${active ? 'Hide' : 'Show'} ${name === 'Interrupted' ? 'interrupted, failed, stopped and partial' : name.toLowerCase()} runs`,
       style: {
-        cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
-        height: 'var(--wf-touch)', padding: '0 12px', borderRadius: 'var(--wf-radius-control)',
+        cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+        height: tier === 'narrow' ? 32 : 'var(--wf-touch)', padding: tier === 'narrow' ? '0 4px' : '0 12px', borderRadius: 999,
         fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums', fontWeight: 600,
         border: `1px solid ${active ? 'var(--wf-selected-border)' : 'var(--wf-chip-border)'}`,
         // r4:tone (02 delta 7): an idle chip sits on the canvas plate — invisible
@@ -8372,12 +8363,6 @@ export function WorkflowsPane({ landing = false } = {}) {
       color: 'var(--ui-text-secondary)', outline: 'none'
     }
   }, 'fleet-search')
-  const sections = [
-    ['Held', fleet.held],
-    ['Interrupted', fleet.interrupted],
-    ['Running', fleet.running],
-    ['Finished', fleet.finished]
-  ]
   // Item 3's keyboard tier, SCOPED to the list container — no global keydown
   // listener (the ⌘K law, test_fanout_expand). j/k walk the row focus, 'a'
   // jumps to the first row carrying an answer surface, Enter opens (the row IS
@@ -8399,7 +8384,7 @@ export function WorkflowsPane({ landing = false } = {}) {
     const ro = new ResizeObserver(measureFade)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [tier, runs.length, filter, query, data])
+  }, [tier, runs.length, hidden, query, data])
   // The focused row is the event's OWN target — the active-element getter is
   // off-limits (the SDK-only law bans reaching past the element tree the
   // plugin was handed; test_tab_polish_48 audits the raw bytes).
@@ -8431,6 +8416,9 @@ export function WorkflowsPane({ landing = false } = {}) {
     const next = key === 'j' ? Math.min(rows.length - 1, cur + 1) : Math.max(0, (cur < 0 ? 0 : cur) - 1)
     rows[next]?.focus()
   }
+  // review33 F7/R5: a band paints only for a NON-EMPTY section at every tier —
+  // the narrow rail used to paint 'Held · 0 / Interrupted · 0' bands the base
+  // never had (the pill grid above already carries the zeros).
   const group = (title, list) => (list.length
     ? [
         // RC11 (01/23 band law): a 42px inset band, sentence-case 'Held · 2'
@@ -8470,7 +8458,7 @@ export function WorkflowsPane({ landing = false } = {}) {
     // chip row after the strip deletion).
     children: [jsxs('span', {
       className: 'wf-fleet-chip-row',
-      children: [pill('All'), ...sections.map(([name]) => pill(name))]
+      children: sections.map(pill)
     }, 'fleet-filter-chips'), search]
   }, 'fleet-pills')
   const matchingLine = jsx('span', {
@@ -8480,28 +8468,23 @@ export function WorkflowsPane({ landing = false } = {}) {
     // fragment tree (the same contract the render pins read).
     children: `${data ? `${shown.length} runs` : 'runs unknown'} · counts exact · magnitudes 2 s.f. · missing —${coverage || ''}`
   }, 'fleet-matching')
-  // REVISIONS item 2's rail anatomy: no chips, no search, no bands — one
-  // 32px count line, and the list. r4:landing (item 25): with no payload it
-  // says 'counting…' (pending is not zero, and it is not 'unknown' either —
-  // the answer is on its way); an answered-empty census beside the landing
-  // is ONE 44px 'No runs yet' line — the landing carries the cluster, and on
-  // the landing itself the cluster is the whole message (no line at all).
   const censusEmpty = !!data && !runs.length && !(typeof total === 'number' && total > 0)
-  const countLine = censusEmpty && landing
-    ? null
-    : censusEmpty && deferToLanding
-      ? jsx('div', {
-          className: 'wf-fleet-count wf-fleet-count-empty',
-          title: Array.isArray(data.roots) && data.roots.length ? `roots: ${data.roots.join(', ')}` : undefined,
-          children: 'No runs yet'
-        }, 'count-empty')
-      : box('wf-fleet-count', data
-        ? `${fleet.held.length} held · ${fleet.running.length} running · ${fleet.interrupted.length} interrupted · ${fleet.finished.length} done`
-        : (error ? 'runs unknown' : 'counting…'))
+  const countLine = !data ? box('wf-fleet-count', error ? 'runs unknown' : 'counting…') : tier === 'narrow' ? jsx('div', {
+    role: 'group', 'aria-label': 'Visible workflow categories',
+    style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(112px, 100%), 1fr))', gap: 4, padding: '6px 8px', flexShrink: 0 },
+    children: sections.map(pill)
+  }, 'rail-filters') : null
+  const visibleSections = sections.filter(([name]) => !hidden.includes(name))
   const content = anyRows
-    ? sections
-      .filter(([name]) => filter === 'All' || filter === name)
-      .flatMap(([title, list]) => group(title, list))
+    ? (visibleSections.length
+      ? visibleSections.flatMap(([title, list]) => group(title, list))
+      // review33 F8/R5: hiding all four pills must never paint an empty column
+      // with no explanation — say what was hidden and how to get it back.
+      : [jsx('span', {
+        className: 'wf-fleet-nocats',
+        style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', padding: '8px 2px' },
+        children: 'No categories shown. Turn a status pill back on.'
+      }, 'categories-none')])
     : data
       // F4 (ASTRA REVIEW-2): a TRUTHY payload is not an answered-empty census.
       // A POSITIVE counted census with ZERO loaded rows renders an honest
@@ -8611,10 +8594,7 @@ export function WorkflowsPane({ landing = false } = {}) {
           style: (tier === 'narrow' || toastReserve)
             ? { ...(tier === 'narrow' ? { height: '100%' } : null), ...(toastReserve ? { paddingBottom: toastReserve } : null) }
             : undefined,
-          // r4:landing (item 25, spec 14/15 'absent on this frame'): no chip
-          // census while the first read is pending or the census answered
-          // empty — a row of zeros (or '?') is census chrome with no census.
-          children: [...(censusPending || censusEmpty ? [] : [filterBand, matchingLine]), ...content]
+          children: [...(!data || tier === 'narrow' ? [] : [filterBand, matchingLine]), ...content]
         })
       }),
       // RC11 overlay pack (03/06): the arrival toast is nonmodal (no scrim);

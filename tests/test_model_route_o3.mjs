@@ -93,7 +93,7 @@ const agent = extra => ({ id: 'a', type: 'agent', model: 'worker-next', provider
   // first attempt: no attempt word (attempt 1 is the default, not news).
   assert.ok(!modelChip(modelOf(agent(), route('m/x', { phase: 'settled' })), 'detail').props.children.includes('attempt'))
 
-  // configured-only fallback: labelled, never bare.
+  // configured-only fallback: labelled, never bare (O-3 est-1wyu9).
   const k = modelOf(agent(), null)
   assert.equal(k.kind, 'configured')
   const kc = modelChip(k, 'card')

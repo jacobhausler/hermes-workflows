@@ -173,15 +173,30 @@ check('detach: the strip unmounting disconnects its observer and clears the band
   const ro = observers[0]
   assert.equal(ro.disconnected, false)
 
-  // running -> held(with no owned rows left) : the strip detaches
-  setCensus([])
+  // History stays in the list after settlement, but cannot keep the dock open.
+  // review33 R1: only CLEAN-finished history unmounts the strip — an ended-but-
+  // attention row (failed/partial/interrupted) keeps the tray mounted, which is
+  // exactly the composer-attention law B1 restored.
+  setCensus(['stopped', 'done', 'cancelled'].map(status => run(status, { status })))
   const gone = draw(cells)
-  assert.equal(gone.tree, null, 'the strip unmounts with its last owned row')
+  assert.equal(gone.tree, null, 'clean-finished history unmounts the strip with its last owned row')
   live.tree.props.ref.current = null          // React detaches the ref before effects
   assert.equal(gone.queue.length, 1, 'the lifetime flip re-runs the effect to release it')
   commit(gone.queue)
   assert.equal(ro.disconnected, true, 'the observer dies with its element (no detached observe)')
   assert.equal(mod.$toastLift.get(), 0, 'the band clears, so the toast returns to its 28px inset')
+})
+
+check('an attention-ended ledger keeps the strip mounted (R1)', () => {
+  const cells = []
+  setCensus(null)
+  commit(draw(cells).queue)
+  for (const status of ['failed', 'partial', 'interrupted']) {
+    setCensus([run(status, { status, terminal: status !== 'interrupted' })])
+    const held = draw(cells)
+    assert.ok(held.tree && held.tree.props.ref, `a ${status} run is ended-but-attention: the strip stays mounted`)
+    commit(held.queue)
+  }
 })
 
 check('no viewport: the band falls back to the measured strip height', () => {
