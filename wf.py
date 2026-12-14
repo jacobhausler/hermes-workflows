@@ -5695,6 +5695,35 @@ RESUME_LINE = "Do not redo finished work; continue from the state above."
 # existing graph re-drives byte-identically at the record level. Applies to the
 # build shape: an explicit `shape: "build"` or a declared `repo:` lane; the golden
 # solo graphs declare neither and stay EMPTY (their prompt files are frozen bytes).
+#
+# w1-05: the journal-replay aid and its write-up are declared SOURCE_ONLY in
+# pack.py — they never travel in the release ZIP — so their availability is
+# probed ONCE beside the plugin (also for staged runner copies, never from the
+# lane cwd) and everything that names them goes through it. A packed lane is
+# told the exits it actually has instead of being sent to a script its root does
+# not carry. The repo-relative path is ONE literal so the presence probe and the
+# rendered text can never disagree (and so it stays a path, not a spec-load
+# target: the pack law in tests/test_packaging.py pins root-module `*.py`
+# literals to ZIP members).
+_LANE_RECOVERY_AID = "scripts/lane_recover.py"
+_LANE_RECOVERY_DOC = "scripts/lane-recovery.md"
+
+
+def _lane_aid_available():
+    """Is the journal-replay aid beside this installation? (Presence only.)"""
+    return os.path.isfile(_COMMON_PATH.parent / _LANE_RECOVERY_AID)
+
+
+def _lane_replay_clause(run_name, node_id):
+    """The ONE replay sentence for journaled tool calls: names the aid only where
+    it exists, and the running-run exits everywhere (w1-05)."""
+    if _lane_aid_available():
+        return f"replay with {_LANE_RECOVERY_AID} --run {run_name} --node {node_id}"
+    return ("replay from the durable work dir and any banked corpus in the run dir — the "
+            "journal-replay script is in-repo only, not shipped in the release pack — "
+            "then resume or amend the run")
+
+
 LANE_HYGIENE_LINES = (
     "## Lane hygiene (machine preamble)",
     "- NEVER run `git checkout <base> -- <paths>` or `git restore --source=<base> <paths>` "
@@ -5709,11 +5738,17 @@ LANE_HYGIENE_LINES = (
     "- Retry after a dead attempt: `git worktree add -b lane/<name> <path>` dies outright once "
     "the dead attempt's branch exists. Inspect `git log --oneline origin/main..lane/<name>`, "
     "then reuse it (`git worktree add <path> lane/<name>`, no `-b`), or clear the stale "
-    "registration (`git worktree prune`) and reset it (`git branch -f lane/<name> origin/main`); "
-    "measured refusal texts and the exits are in scripts/lane-recovery.md.",
-    "- Your session's tool calls are journaled: worst case `scripts/lane_recover.py` "
-    "(--profile/--skey or --run/--node) replays your write_file/patch calls into a "
-    "restore dir. Name that exit in your final message if you are dying with an unbanked tree.",
+    "registration (`git worktree prune`) and reset it (`git branch -f lane/<name> origin/main`)"
+    + (f"; measured refusal texts and the exits are in {_LANE_RECOVERY_DOC}."
+       if os.path.isfile(_COMMON_PATH.parent / _LANE_RECOVERY_DOC) else "."),
+    (f"- Your session's tool calls are journaled: worst case `{_LANE_RECOVERY_AID}` "
+     "(--profile/--skey or --run/--node) replays your write_file/patch calls into a "
+     "restore dir. Name that exit in your final message if you are dying with an unbanked tree."
+     if _lane_aid_available() else
+     "- Your session's tool calls are journaled, but the journal-replay script is in-repo only "
+     "— not shipped in the release pack. The exits that exist here: your durable work dir, any "
+     "banked corpus in the run dir, then resume or amend. Name those in your final message if "
+     "you are dying with an unbanked tree."),
     "- Reload/apply notes: record ONE sanctioned reload form per deployment, verified live "
     "against that deployment; never present `curl -X POST /-/reload` as an SIGHUP equivalent "
     "— it answers 403 when web.enable-lifecycle=false and silently misleads the next operator.",
@@ -15081,7 +15116,7 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
     # 'lane dirty after commit-time review'). Probe the SAME scan the boot assert
     # uses — BEFORE the backoff wait, BEFORE the budget draw, BEFORE the spawn.
     # Dirty lane -> typed lane_wreckage naming the banking paths, the #131 corpse
-    # pointer and scripts/lane_recover.py; the dead attempt's evidence (banked,
+    # pointer and, where it exists, the journal-replay aid; the dead attempt's evidence (banked,
     # harvest, attempts_log) rides the refusal untouched. Clean lane (or no
     # `repo:` declaration — scan-free — or git unable to answer — fail open) ->
     # today's resume, byte-identical.
@@ -15111,8 +15146,7 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
                             f"that wreckage and the commit-time lane review would refuse it "
                             f"(incomplete_work); bank the WIP first: `{o['bank_cmd']}` or save a "
                             f"patch at {o['bank_patch']}; the dead attempt's journaled tool writes "
-                            f"replay with scripts/lane_recover.py --run {Path(run).name}"
-                            f" --node {o['node']}"
+                            + _lane_replay_clause(Path(run).name, o["node"])
                             + (f"; its work dir is banked at {r['banked']}"
                                if r.get("banked") else
                                "; no corpus bank was written (see the node.banked event)")))
@@ -17818,7 +17852,9 @@ def _boot_lane_assert(run, nodes, skip_committed=False):
     node with this SAME function BEFORE spending the re-drive — a lane still dirty
     mid-write is the commit-time refusal the re-drive would walk into, so the rung
     is refused typed (node.retry_refused, error_class lane_wreckage) naming the
-    banking paths, the #131 corpse bank, and scripts/lane_recover.py instead.
+    banking paths, the #131 corpse bank, and the journal-replay aid where it
+    exists (w1-05: the aid ships in the repo only, so a packed root is told the
+    exits it actually has instead).
     Since est-sy342.21 the scan BODY lives in wfcommon.lane_wreckage_scan — the
     door's amend/wait/status responses call the same function, so the verdict the
     owner reads and the refusal the boot makes are the same predicate over the
