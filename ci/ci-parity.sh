@@ -102,7 +102,10 @@ EOF
 # The command payload is already transported by crun. Passing the body on
 # that channel lets the local .ci-job-* scratch stay ignored and unsynced.
 crun run --name "$JOB" --include-untracked --image ubuntu:24.04 -- bash -c "$(< "$JS")" \
-  | awk -v result="$RESULT" '/^CI_PARITY=(GREEN|RED)$/ {print > result} {print; fflush()}'
+  | awk -v result="$RESULT" '
+      /^CI_PARITY=(GREEN|RED)$/ {last=$0}
+      {print; fflush()}
+      END {if (last != "") print last > result}'
 rc=${PIPESTATUS[0]}
 mark=
 [[ ! -f "$RESULT" ]] || read -r mark < "$RESULT"

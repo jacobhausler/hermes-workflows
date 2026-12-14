@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Forgejo CI lane contract (est-mwm7b): .forgejo/workflows/ci.yml mirrors the
-GitHub gates on the estate runner without any hosted action.
+"""Forgejo CI lane contract (est-mwm7b): the trunk workflow owns the gates.
+The generated GitHub mirror keeps its own hosting adapter. Job labels and
+ordered step names, then the entire generated file, must match the projection.
 
 Pinned, in the order the checks run: no job container; ledgers travel through
 the forge's generic package registry and no step names an absolute host path;
@@ -935,10 +936,5 @@ check("…and that red rides the checkout key: the same tree with the key flippe
 # est-mwm7b.13 FU-6: the sweep's docstring line 1 read "ledger-ledger versions".
 check("the sweep docstring names the ledger once", "ledger-ledger" not in (ledger_sweep.__doc__ or ""))
 
-def test_forgejo_ci_contract():
-    assert not fails, ", ".join(fails)
-
-
 print(f"FAILS: {', '.join(fails) if fails else 'none'}")
-if __name__ == "__main__":
-    sys.exit(1 if fails else 0)
+sys.exit(1 if fails else 0)
