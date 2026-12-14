@@ -1,8 +1,13 @@
 # What needs configuration?
 
-Install the plugin and restart the service that hosts its API. The starter
-graphs use the model already configured in your Hermes profile. You do not
-need plugin-specific settings or a modified gateway.
+Install the plugin and restart the service that hosts its API. The bundled
+library starters (`library/general/`) use the model already configured in your
+Hermes profile; they need no plugin-specific settings and no modified gateway.
+One shipped example graph is not zero-config:
+`examples/review/blind-council.workflow.json` pins the capability classes
+`council_a` and `council_b`, which are not model ids of their own — bind them
+under `settings.models` (see `examples/README.md`), or validation refuses that
+graph by name.
 
 ## Plugin and host
 
