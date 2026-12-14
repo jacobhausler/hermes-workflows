@@ -70,8 +70,10 @@ check("on_fail on gate rejected (closed key set)",
 check("on_fail on echo rejected",
       "unknown key" in (V([agent("a"), {"id": "e", "type": "echo", "after": ["a"],
                                         "output": {}, "on_fail": "skip"}]) or ""))
+check("on_fail:'abort' accepted on agent (the second closed keyword arm)",
+      V([agent("a"), agent("b", ["a"], on_fail="abort")]) is None)
 check("on_fail unknown target rejected",
-      "must be 'skip' or an existing node id"
+      "must be 'skip', 'abort', or an existing node id"
       in (V([agent("a", on_fail="ghost")]) or ""))
 check("on_fail gate target rejected",
       "must be an agent node"

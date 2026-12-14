@@ -1,7 +1,8 @@
 # Node budgets
 
 Leave `max_turns`/`timeout` unset and name a `shape`; the runner fills them from the
-measured p95 presets in `wfcommon.SHAPE_PRESETS` (the single source; measured 2026-09-25):
+shape presets in `wfcommon.SHAPE_PRESETS` (the single source; the table below is pinned
+to it by `tests/test_budgets_doc_sync.py`):
 
 | shape | max_turns | timeout |
 |---|---|---|
@@ -10,10 +11,21 @@ measured p95 presets in `wfcommon.SHAPE_PRESETS` (the single source; measured 20
 | review | 65 | 2400 |
 | publish | 75 | 1500 |
 
+**What the numbers are.** They are the p95 of *successful* agent nodes in the
+2026-09-25 census (80 runs, 219 successful agent nodes; per-shape samples recon 97,
+build 62, review 57, publish 3). The population excludes cap/timeout deaths by
+construction, so each row is a **lower bound** for the nodes it governs, and a p95
+over 3 observations is not a p95 — the **publish row is provisional**. There is no
+tracked re-derivation script or run id behind the census; a change to any row owes
+one. An unshaped node takes the build row's numbers (a budget bucket, not a claim
+that the node is a build lane); the pooled p95 over all 219 nodes is not recoverable
+from per-shape p95s plus sample counts, so it is not offered as a default.
+
 Set `max_turns`/`timeout` explicitly only with a measured reason. `validate` returns
 non-fatal `warnings` when an agent's effective `max_turns` is below its shape's p95
-preset (the default shape is `build`). A named shape wins over graph defaults;
-an explicit node cap wins over both. Warnings do not change caps or reject the graph.
+preset (an unshaped node is sized from the build row). A named shape wins over graph
+defaults; an explicit node cap wins over both. Warnings do not change caps or reject
+the graph.
 
 A lane node whose result is consumed downstream must end with bare JSON as its last
 message and exit 0. State that exit hygiene in its goal: persist the work before the

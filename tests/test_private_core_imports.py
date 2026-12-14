@@ -76,9 +76,10 @@ ALLOW_LIST = {
         "_nearest_effort: except Exception -> None (caller skips the ladder step)",
     # --- hermes_cli.model_switch: alias resolution mirrors the picker's.
     ("wfcommon.py", "hermes_cli.model_switch.DIRECT_ALIASES"):
-        "alias_provider_pair: except Exception -> (None, None) (alias treated as raw)",
+        "alias_resolution: except Exception -> core-unavailable stage, (None, None) pair "
+        "(alias treated as raw; the refusal names the defect, w2-20)",
     ("wfcommon.py", "hermes_cli.model_switch._ensure_direct_aliases"):
-        "alias_provider_pair: same guard, same fallback",
+        "alias_resolution: same guard, same fallback",
     # --- agent.auxiliary_client: liveness pings need call_llm's route_info;
     # the public ctx.llm (agent.plugin_llm) lacks it and gates provider
     # overrides behind trust flags — switching would change the #25
