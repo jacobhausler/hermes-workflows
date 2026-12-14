@@ -50,6 +50,8 @@ import importlib
 import importlib.util
 import re
 import sys
+import threading
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -156,6 +158,125 @@ ALLOW_LIST = {
 }
 
 
+def _load_door():
+    """Import this repo's ``__init__.py`` under a private module name."""
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    spec = importlib.util.spec_from_file_location(
+        "door_cache_only_legs", REPO_ROOT / "__init__.py")
+    door = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(door)
+    return door
+
+
+def _core_catalog_modules():
+    """``(agent.models_dev, hermes_cli.model_catalog)`` or ``(None, None)``."""
+    try:
+        from agent import models_dev as md
+        from hermes_cli import model_catalog as mc
+        return md, mc
+    except Exception:
+        return None, None
+
+
+def leg_cache_only_race():
+    """Overlapping ``_catalogs_cache_only`` contexts must restore the ORIGINALS.
+
+    Captured outside ``_CRED_CATALOG_LOCK``, the second caller saves the first
+    caller's cache-only wrapper as its "original", restores that wrapper on exit,
+    and the process reads cache-only catalogs until restart.
+    """
+    md, mc = _core_catalog_modules()
+    if md is None:
+        print("SKIP: cache-only race leg — core modules agent.models_dev / "
+              "hermes_cli.model_catalog are not importable on this host")
+        return True
+    orig_fetch, orig_catalog = md.fetch_models_dev, mc.get_catalog
+    door = _load_door()
+
+    a_in, b_started = threading.Event(), threading.Event()
+    errors = []
+
+    def worker_a():
+        try:
+            with door._catalogs_cache_only():
+                a_in.set()
+                b_started.wait(30)      # B is at (or past) the lock entry now
+                time.sleep(0.4)         # stay inside long enough to be captured
+        except Exception as exc:
+            errors.append(("A", repr(exc)))
+
+    def worker_b():
+        try:
+            b_started.set()
+            with door._catalogs_cache_only():
+                pass
+        except Exception as exc:
+            errors.append(("B", repr(exc)))
+
+    ta = threading.Thread(target=worker_a, daemon=True)
+    ta.start()
+    if not a_in.wait(30):
+        print("FAIL: cache-only race leg — thread A never entered the context")
+        return False
+    tb = threading.Thread(target=worker_b, daemon=True)
+    tb.start()
+    ta.join(60)
+    tb.join(60)
+
+    leaked = []
+    if md.fetch_models_dev is not orig_fetch:
+        leaked.append("agent.models_dev.fetch_models_dev left as "
+                      f"{getattr(md.fetch_models_dev, '__name__', '?')}")
+    if mc.get_catalog is not orig_catalog:
+        leaked.append("hermes_cli.model_catalog.get_catalog left as "
+                      f"{getattr(mc.get_catalog, '__name__', '?')}")
+    # Never leave a failed leg's leak behind for the rest of this process.
+    md.fetch_models_dev, mc.get_catalog = orig_fetch, orig_catalog
+    if errors or leaked:
+        print(f"FAIL: cache-only race leg — overlapping contexts left core patched "
+              f"({leaked or errors})")
+        return False
+    print("PASS: cache-only race leg — after overlapping contexts both core "
+          "attributes are the ORIGINALS (fetch_models_dev, get_catalog)")
+    return True
+
+
+def leg_cache_only_shim_active():
+    """Inside one context, the registry read is the cache-only face."""
+    md, _mc = _core_catalog_modules()
+    if md is None:
+        print("SKIP: cache-only shim leg — agent.models_dev not importable on this host")
+        return True
+    door = _load_door()
+    orig = md.fetch_models_dev
+    seen = []
+
+    def recorder(force_refresh=False, *, allow_network=True):
+        seen.append(allow_network)
+        return {"models": {}}
+
+    md.fetch_models_dev = recorder
+    try:
+        with door._catalogs_cache_only() as active:
+            shim_installed = md.fetch_models_dev is not recorder
+            md.fetch_models_dev(False)
+        restored = md.fetch_models_dev is recorder
+    finally:
+        md.fetch_models_dev = orig
+    if active is not True or not shim_installed:
+        print("SKIP: cache-only shim leg — no patch surface on this host "
+              f"(yielded {active!r}, shim_installed={shim_installed})")
+        return True
+    if not seen or seen[0] is not False or not restored:
+        print(f"FAIL: cache-only shim leg — recorded allow_network={seen!r} "
+              f"restored={restored} (want allow_network=False recorded once)")
+        return False
+    print("PASS: cache-only shim leg — inside the context fetch_models_dev(False) "
+          "lands with allow_network=False and the context yields True")
+    return True
+
+
 def load_lint():
     """Return (module, None), or (None, reason) when the core here has no lint.
 
@@ -184,6 +305,13 @@ def load_lint():
 
 
 def main():
+    # Shim legs first: they pin the repair4/catalog-race cure in __init__.py.
+    legs_ok = leg_cache_only_race()
+    legs_ok = leg_cache_only_shim_active() and legs_ok
+    if not legs_ok:
+        print("FAIL: _catalogs_cache_only legs red (see the FAIL lines above)")
+        sys.exit(1)
+
     lint, skip_reason = load_lint()
     if lint is None:
         print(f"SKIP-reason: {skip_reason}; private-import contract check deferred "

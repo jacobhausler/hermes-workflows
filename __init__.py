@@ -2257,30 +2257,32 @@ def _catalogs_cache_only():
     those instead of refusing the read: a cold host gets the rows core can serve without
     I/O and stays fail-open, and no submit ever waits on an external route. Serialized:
     the swaps are module attributes, so a concurrent submit must not see the raw window."""
-    patches = []
-    try:
-        from agent import models_dev as _md
-        _fetch = _md.fetch_models_dev
-
-        def _dev_cache_only(force_refresh: bool = False, *, allow_network: bool = True) -> dict:
-            return _fetch(force_refresh, allow_network=False)
-        patches.append((_md, "fetch_models_dev", _fetch, _dev_cache_only))
-    except Exception:
-        pass                                   # no core registry to gate
-    try:
-        from hermes_cli import model_catalog as _mc
-        _get_catalog = _mc.get_catalog
-
-        def _catalog_cache_only(*, force_refresh: bool = False) -> dict:
-            data, mtime = _mc._read_disk_cache()
-            return _mc._remember(data, mtime) if data is not None else {}
-        patches.append((_mc, "get_catalog", _get_catalog, _catalog_cache_only))
-    except Exception:
-        pass                                   # no core manifest to gate
-    if not patches:
-        yield False
-        return
+    # Capture under the lock: an attribute swapped by another thread must never be
+    # saved as this frame's "original", or the cache-only wrapper becomes permanent.
     with _CRED_CATALOG_LOCK:
+        patches = []
+        try:
+            from agent import models_dev as _md
+            _fetch = _md.fetch_models_dev
+
+            def _dev_cache_only(force_refresh: bool = False, *, allow_network: bool = True) -> dict:
+                return _fetch(force_refresh, allow_network=False)
+            patches.append((_md, "fetch_models_dev", _fetch, _dev_cache_only))
+        except Exception:
+            pass                               # no core registry to gate
+        try:
+            from hermes_cli import model_catalog as _mc
+            _get_catalog = _mc.get_catalog
+
+            def _catalog_cache_only(*, force_refresh: bool = False) -> dict:
+                data, mtime = _mc._read_disk_cache()
+                return _mc._remember(data, mtime) if data is not None else {}
+            patches.append((_mc, "get_catalog", _get_catalog, _catalog_cache_only))
+        except Exception:
+            pass                               # no core manifest to gate
+        if not patches:
+            yield False
+            return
         for mod, name, _orig, cached in patches:
             setattr(mod, name, cached)
         try:
