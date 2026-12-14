@@ -26,16 +26,18 @@ malformed, or under-covered) the split is the historical position slice I::N.
 Either way the union law holds. The manifest is a HINT, never a gate, and the
 merge only REPORTS lane cost — refreshing the manifest stays the generator's
 job, because that is where its raise-citation law lives.
-A COMPLETED shard pass also writes done.json
-({complete:true,total:N}); a ledger without its marker is an interrupted run.
+Completed serial, shard, and merged passes write done.json
+({complete:true,total:N,subject:...}); the marker names the checkout HEAD (or
+hashes the discovered cases when there's no Git checkout). A ledger without
+its marker cannot prove it ran to completion.
 `--merge DIR [DIR...]` fuses shard out-dirs back into the SAME contract the
-serial pass emits: every named dir must carry a complete (marker-present),
-non-empty ledger — a missing/incomplete/empty shard turns the merge red, so a
-crashed lane can never masquerade as a green slice (#112 extended to lanes);
-rows fuse and the admission + exit law is identical to the serial pass.
+serial pass emits: every named dir must carry a complete, non-empty ledger.
+Under GITHUB_RUN_ATTEMPT, a stamped shard from another attempt is refused;
+a shard without an attempt stamp is reported as legacy. Rows fuse and the
+admission + exit law is identical to the serial pass.
 
 Pass-gate admission contract (#17): with --baseline <exits.json> (a prior run's
-ledger, e.g. the clean base SHA), the run additionally writes admission.json
+ledger paired with its subject-stamped done.json), the run writes admission.json
 next to exits.json carrying the EXACT red identities (test name + exit code)
 split into introduced vs pre-existing, plus fixed reds. The gate never waives
 anything: only a fully checked integrated SHA with zero reds (base or fix) is green; pre-existing reds land in blocking_base_reds for a linked fix
@@ -63,6 +65,7 @@ core rides sys.path via site-packages, and tests import hermes_constants
 directly or fall back per their own contract), exactly as the suite already
 pins HERMES_HOME/WF_RUNS_ROOT rather than trusting the caller.
 """
+import hashlib
 import json
 import os
 import re
@@ -72,13 +75,10 @@ import time
 from collections import Counter
 from pathlib import Path
 
-# ci-P1 (NEXTGEN-CI (d), S6 run-attempt law): the ledger grows run_attempt
-# ADDITIVELY — the done.json marker carries it when the runner exports
-# GITHUB_RUN_ATTEMPT (every Actions job does); a local pass keeps its exact
-# historical shape (no key), and no existing key changes meaning. Stale-ledger
-# detection (rollup demands attempt == current run_attempt) is the consumer's
-# job; the suite only stamps.
+# ci-P1: Actions writes a run_attempt stamp; local invocations do not.
 _RUN_ATTEMPT = os.environ.get('GITHUB_RUN_ATTEMPT')
+_ATTEMPT = (int(_RUN_ATTEMPT) if _RUN_ATTEMPT is not None
+            and re.fullmatch(r'[0-9]+', _RUN_ATTEMPT) else None)
 
 # est-jggzt (#592): the per-file wall is the suite's last line of defence against
 # a HUNG case, not a performance budget. The old inline 90s sat below the measured
@@ -131,8 +131,26 @@ def skip_reason(path, rc):
     return lines[-1] if lines and _SKIP_LINE.match(lines[-1]) else None
 
 
-def attempt_fields():
-    return {'run_attempt': int(_RUN_ATTEMPT)} if _RUN_ATTEMPT and _RUN_ATTEMPT.isdigit() else {}
+def discover_paths(tests_dir):
+    return [p for ext in ('py', 'mjs') for p in sorted(tests_dir.rglob(f'test_*.{ext}'))
+            if p.is_file()]
+
+
+def tree_subject(root):
+    if (root / '.git').exists():  # also true for the .git file in a linked worktree
+        try:
+            return subprocess.check_output(['git', 'rev-parse', '--verify', 'HEAD'],
+                                           cwd=root, stderr=subprocess.DEVNULL,
+                                           text=True, timeout=15).strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # Fixture and unpacked trees have no HEAD. Name the case input bytes, not
+    # their temp path or any logs/receipts in the tree.
+    digest = hashlib.sha256()
+    for path in discover_paths(root / 'tests'):
+        digest.update(os.fsencode(path.relative_to(root)) + b'\0')
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return 'tests-sha256:' + digest.hexdigest()
 
 
 def write_json_atomic(target, obj):
@@ -143,19 +161,34 @@ def write_json_atomic(target, obj):
     os.replace(tmp, target)
 
 
-def load_baseline(path):
-    """Read a prior ledger into {test: exit}. Contract is exact identities, so
-    an unreadable/malformed baseline is a hard error (exit 2), never a silent
-    fallback that could launder an introduced red as pre-existing."""
+def read_completed_ledger(path, *, require_subject=False):
+    """Read matching exits and completion receipts; old shards may lack a subject."""
+    marker_path = path.with_name('done.json')
+    rows = json.loads(path.read_text())
+    if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get('test'), str)
+            or 'exit' not in row for row in rows):
+        raise ValueError('ledger rows malformed')
     try:
-        rows = json.loads(Path(path).read_text())
-        if not isinstance(rows, list):
-            raise ValueError('ledger is not a list')
-        for row in rows:
-            if not isinstance(row, dict) or 'test' not in row or 'exit' not in row:
-                raise ValueError(f'ledger row missing test/exit: {row!r}')
+        marker = json.loads(marker_path.read_text())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f'{marker_path}: {exc}') from exc
+    if (not isinstance(marker, dict) or marker.get('complete') is not True
+            or type(marker.get('total')) is not int or marker['total'] != len(rows)):
+        raise ValueError(f'{marker_path} must mark complete:true and total:{len(rows)}')
+    if require_subject or 'subject' in marker:
+        subject = marker.get('subject')
+        if not isinstance(subject, str) or not subject.strip():
+            raise ValueError(f'{marker_path} lacks a tree subject')
+    return rows, marker
+
+
+def load_baseline(path):
+    """Read a prior ledger into {test: exit}, refusing incomplete evidence."""
+    try:
+        rows, _ = read_completed_ledger(path, require_subject=True)
         return {row['test']: int(row['exit']) for row in rows}
-    except Exception as exc:
+    except (OSError, ValueError, TypeError, OverflowError) as exc:
         print(f'suite: baseline ledger unusable ({path}): {type(exc).__name__}: {exc}',
               flush=True)
         raise SystemExit(2)
@@ -368,6 +401,10 @@ def invalidate_receipts():
         (out / 'admission.json').unlink(missing_ok=True)
         (out / 'exits.json').unlink(missing_ok=True)
         (out / 'done.json').unlink(missing_ok=True)
+        # Only entries this suite could have named, not caller-owned logs.
+        for log in out.glob('test_*.log'):
+            if log.name.endswith(('.py.log', '.mjs.log')) and (log.is_symlink() or log.is_file()):
+                log.unlink(missing_ok=True)
 
 
 # #112: validate the invocation BEFORE any out-dir side effects — an invalid
@@ -389,7 +426,7 @@ else:
     base_reds = None
 
 
-def receipt_tail(_rows, merged=False):
+def receipt_tail(_rows, subject, merged=False):
     """Write the same final receipts for serial, shard, and merge modes."""
     skips = {row['test']: row['reason'] for row in _rows
              if row['exit'] == SKIP_EXIT and row.get('skipped') is True and row.get('reason')}
@@ -403,9 +440,9 @@ def receipt_tail(_rows, merged=False):
     # this marker with total == len(ledger rows); a shard that died mid-pass is RED,
     # never a green slice.
     write_json_atomic(out / 'done.json',
-                      {'complete': True, 'total': len(_rows),
+                      {'complete': True, 'total': len(_rows), 'subject': subject,
                        **({'shard': f'{_shard[0]}/{_shard[1]}'} if _shard else {}),
-                       **attempt_fields()})
+                       **({'run_attempt': _ATTEMPT} if _ATTEMPT is not None else {})})
     if adm['zero_discovery']:
         print(f'suite: zero cases discovered under {root / "tests"} — refusing green', flush=True)
     print(f'TOTAL {len(_rows)} FAIL {len(reds)}'
@@ -428,27 +465,26 @@ def receipt_tail(_rows, merged=False):
 # contract, and a fused pass must satisfy every serial law (complete, non-empty
 # shards only; disjoint rows; identical admission + exit code).
 if _merge_dirs:
+    if _RUN_ATTEMPT is not None and _ATTEMPT is None:
+        print('suite: merge refused: GITHUB_RUN_ATTEMPT must be an integer', flush=True)
+        invalidate_receipts()
+        raise SystemExit(2)
     _rows, _problems, _lane_costs = [], [], []
     for _d in _merge_dirs:
-        _led, _mark = Path(_d) / 'exits.json', Path(_d) / 'done.json'
+        _led = Path(_d) / 'exits.json'
         try:
-            _srows = json.loads(_led.read_text())
-            if not isinstance(_srows, list) or any(
-                    not isinstance(_r, dict) or 'test' not in _r or 'exit' not in _r
-                    for _r in _srows):
-                raise ValueError('ledger rows malformed')
-        except Exception as _exc:
+            _srows, _mk = read_completed_ledger(_led)
+        except (OSError, ValueError) as _exc:
             _problems.append(f'shard ledger unusable ({_led}): {type(_exc).__name__}: {_exc}')
             continue
-        try:
-            _mk = json.loads(_mark.read_text())
-            if _mk.get('complete') is not True or int(_mk.get('total', -1)) != len(_srows):
-                _problems.append(f'shard marker mismatch ({_mark}): {_mk!r}')
+        if _ATTEMPT is not None:
+            _mark = _led.with_name('done.json')
+            if 'run_attempt' not in _mk:
+                print(f'suite: shard marker ({_mark}): legacy shape without run_attempt', flush=True)
+            elif type(_mk['run_attempt']) is not int or _mk['run_attempt'] != _ATTEMPT:
+                _problems.append(f'shard marker ({_mark}): run_attempt={_mk["run_attempt"]!r} '
+                                 f'does not match GITHUB_RUN_ATTEMPT={_ATTEMPT}')
                 continue
-        except Exception as _exc:
-            _problems.append(f'shard done.json marker missing/incomplete ({_mark}): '
-                             f'{type(_exc).__name__}: {_exc}')
-            continue
         if not _srows:
             _problems.append(f'zero-discovery shard ({_led}) — a lane that ran '
                              'nothing is not a pass (#112)')
@@ -474,6 +510,9 @@ if _merge_dirs:
         raise SystemExit(2)
     _rows.sort(key=lambda r: r['test'])
     out.mkdir(parents=True, exist_ok=True)
+    # A crash during the merged write must not pair new rows with an old marker.
+    (out / 'done.json').unlink(missing_ok=True)
+    _subject = tree_subject(root)
     write_json_atomic(out / 'exits.json', _rows)
     # est-3p1ax: lane-cost telemetry, not a new authority. The fused ledger is
     # the observation; the manifest that drives the next split is written by
@@ -494,22 +533,23 @@ if _merge_dirs:
     elif _lane_costs:
         print('suite: lane case-time unknown (a lane reported no per-case timings)',
               flush=True)
-    receipt_tail(_rows, merged=True)
+    receipt_tail(_rows, _subject, merged=True)
 
 tests_dir = root / 'tests'
-py = sorted(p for p in tests_dir.rglob('test_*.py') if p.is_file())
-js = sorted(p for p in tests_dir.rglob('test_*.mjs') if p.is_file())
-_dupes = sorted(n for n, count in Counter(p.name for p in py + js).items() if count > 1)
+paths = discover_paths(tests_dir)
+_dupes = sorted(n for n, count in Counter(p.name for p in paths).items() if count > 1)
 if _dupes:
     print('suite: duplicate case basenames: ' + ', '.join(_dupes), flush=True)
     invalidate_receipts()
     raise SystemExit(2)
-cases = [[sys.executable, str(p)] for p in py] + [['node', '--experimental-strip-types', str(p)] for p in js]
+cases = [[sys.executable, str(p)] if p.suffix == '.py' else
+         ['node', '--experimental-strip-types', str(p)] for p in paths]
 
 out.mkdir(parents=True, exist_ok=True)
 ledger = out / 'exits.json'
 # Reset the prior receipts before writing this invocation's per-case ledger.
 invalidate_receipts()
+_subject = tree_subject(root)
 rows = []
 write_json_atomic(ledger, [])
 
@@ -656,4 +696,4 @@ for argv in cases:
     print(f'{name}: {rc}', flush=True)
     if reason is not None:
         print(f'suite: SKIP {name} — {reason}', flush=True)
-receipt_tail(rows)
+receipt_tail(rows, _subject)
