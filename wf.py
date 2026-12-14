@@ -16129,10 +16129,10 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             explicit_quorum = fo.get("quorum")
             n_wave = len(items)
             wait_all = fo.get("quorum_mode") == "all"
-            auto_race = (explicit_quorum is None and not wait_all
-                         and n_wave >= wfcommon.FANOUT_DEFAULT_RACE_MIN_ITEMS)
-            race = explicit_quorum is not None or auto_race
-            quorum = explicit_quorum or (n_wave // 2 + 1)
+            # ONE arithmetic, shared with the door's echo (_fan_quorum_echo):
+            # a second copy here is exactly how the advisory and the runner
+            # drift apart (w3-09). mode/race/quorum, in that order.
+            _qmode, race, quorum = wfcommon.fan_quorum_face(fo, n_wave)
             # est-06xk (#123) drain-with-deadline, widened by the flip:
             # `quorum_drain_s` (door-validated number >= 0) bounds the in-flight
             # SIGKILL by drain_s seconds on ANY racing wave — stragglers already

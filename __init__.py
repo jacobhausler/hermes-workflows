@@ -2922,7 +2922,7 @@ def act_save(args):
     # policy races at the implicit majority, and the author learns the tail can
     # drop at SAVE time, not only at launch. Node-level truth is the EXPANDED
     # graph (a fan inside an include is a fan the shelf will launch).
-    _warn.extend(_common.fan_default_race_warnings(_expanded))
+    _warn.extend(_fan_race_advisories(_expanded))
     # est-kg3y s12: only an ENVELOPE entry declares a contract (meta is where
     # params live), so only it can disagree with its refs. A bare entry's
     # contract is wholly derived from refs — a bound bare save stays warning-free
@@ -3330,7 +3330,7 @@ def act_validate(args):
     # default RACE (n>=3 cancels its un-started items at the implicit majority)
     # — the author learns the tail can drop BEFORE launch, on the same channel.
     # Advisory, never a refusal: the default race and its cancels are unchanged.
-    warnings.extend(_common.fan_default_race_warnings(graph))
+    warnings.extend(_fan_race_advisories(graph))
     if warnings:
         out["warnings"] = warnings
     return out
@@ -3999,6 +3999,33 @@ def _node_id_warnings(graph):
     return warnings
 
 
+def _fan_race_advisories(graph):
+    """ONE composition site for the est-orcj9.604 implicit-fan-race advisory
+    (w3-09). Save, validate, run and amend each used to recompose the same row
+    set inline; the rule now lives at one seam, so a change to what the author
+    is told cannot land on three faces and miss the fourth."""
+    return _common.fan_default_race_warnings(graph)
+
+
+def _fan_quorum_echo(graph):
+    """The effective commit bar each fan-out node will run with (w3-09), echoed
+    in the run reply so the number is a fact, not something the author infers
+    from the advisory paragraph. Literal `items` only: an `items_from` wave is
+    sized at launch and this door never guesses the count (the advisory still
+    warns on it). Same arithmetic as the runner — wfcommon.fan_quorum_face."""
+    rows = {}
+    for n in graph.get("nodes") or []:
+        if not isinstance(n, dict):
+            continue
+        fo = n.get("fanout")
+        if not isinstance(fo, dict) or not isinstance(fo.get("items"), list):
+            continue
+        n_wave = len(fo["items"])
+        mode, _race, quorum = _common.fan_quorum_face(fo, n_wave)
+        rows[n["id"]] = {"items": n_wave, "quorum": quorum, "mode": mode}
+    return rows
+
+
 def _launch_warnings(args, graph, lib_name):
     """One advisory composer for the launch path (act_run dry_run preview and
     _create_run): node-id advice (s12), the #475 wall-invariant law, the
@@ -4008,7 +4035,7 @@ def _launch_warnings(args, graph, lib_name):
     is set only when this list is non-empty."""
     return (_node_id_warnings(graph) + _common.wall_invariant_warnings(graph)
             + _common.agent_goal_placeholder_warnings(graph)  # est-orcj9.44: warn, never refuse
-            + _common.fan_default_race_warnings(graph)        # est-orcj9.604: the default race is named, not silent
+            + _fan_race_advisories(graph)                     # est-orcj9.604: the default race is named, not silent
             + _unlabeled_shelf_warnings(args, graph, lib_name))
 
 
@@ -4488,6 +4515,9 @@ def act_run(args):
             warnings = warnings + [_depth_knob_warning(_knob_invalid, _depth_cap)]
         if warnings:
             out["run_warnings"] = warnings
+        _fq = _fan_quorum_echo(graph)      # w3-09: the bar, not just the paragraph
+        if _fq:
+            out["fan_quorum"] = _fq
         if _new_depth > 1:                 # nested preview: the level + the parent
             out["depth"] = _new_depth      # (a depth-1 preview keeps the historic
             out["parent_run_id"] = _parent_run   # key set byte-identical)
@@ -4797,6 +4827,9 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     warnings = _launch_warnings(args, graph, lib_name)   # #475 + l8i, one composer
     if warnings:
         out["run_warnings"] = warnings
+    _fq = _fan_quorum_echo(graph)          # w3-09: echo the bar this wave runs under
+    if _fq:
+        out["fan_quorum"] = _fq
     return out
 
 _steer_state = _common._steer_state  # O2 re-export alias (moved to wfcommon): act_status keeps resolving via the door; bound via _common so a foreign `wfcommon` on sys.path can never hijack it
@@ -6832,7 +6865,7 @@ def act_amend(args):
     # ADDS a no-policy racing fan names the dropped tail on the dry_run preview
     # AND on the applied echo (key `amend_warnings`, set only when non-empty —
     # the #475 no-empty-key law every other warnings site keeps).
-    _race_rows = _common.fan_default_race_warnings(new)
+    _race_rows = _fan_race_advisories(new)
     # est-sy342.38 (PR #809 followup): the reset class is CERTAINED by the
     # runner state the preview observed — no "may", no silent survival.
     # will_reset_running names only real resets (moved def / dead spawn record

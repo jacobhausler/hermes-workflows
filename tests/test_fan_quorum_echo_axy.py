@@ -46,7 +46,8 @@ class FanAdvisory(unittest.TestCase):
         self.enterContext(patch.object(door, '_route_liveness_ping', return_value=[]))
 
     def rows(self, out):
-        return [w for w in out.get('run_warnings', []) if isinstance(w, dict)
+        got = list(out.get('run_warnings') or []) + list(out.get('warnings') or [])
+        return [w for w in got if isinstance(w, dict)
                 and 'implicit majority' in w.get('msg', '')]
 
     def test_one_composition_site(self):
@@ -79,9 +80,11 @@ class FanAdvisory(unittest.TestCase):
             self.assertEqual(self.rows(out), [], f'{label}: an authored policy was nagged')
 
     def test_items_from_has_no_concrete_echo(self):
-        node = wave()
+        node = dict(wave(), after=['scan'])
         node['fanout'] = {'items_from': 'scan.items', 'goal': 'Sweep {item}'}
-        out = door.act_run({'graph': graph(node), 'dry_run': True})
+        out = door.act_run({'graph': graph({'id': 'scan', 'type': 'agent', 'goal': 'list'}, node),
+                            'dry_run': True})
+        self.assertTrue(out.get('ok'), out)
         self.assertNotIn('fan_quorum', out)          # sized at launch, never guessed
         self.assertEqual(len(self.rows(out)), 1)     # the advisory still warns
 

@@ -6781,6 +6781,26 @@ _FAN_DEFAULT_RACE_OPTOUT = (
 )
 
 
+def fan_quorum_face(fo, n_wave):
+    """The ONE arithmetic for a fan-out's commit bar (w3-09): (mode, race,
+    quorum). The door echoes this face in the run reply and the runner schedules
+    from it, so the number an author reads is the number the wave runs under.
+
+    The ruled default (bd_2026-11-13-eh1) is UNCHANGED here: n>=3 with no
+    authored policy RACES at the implicit majority (n//2+1), `quorum_mode:"all"`
+    waits for every item, an explicit `quorum` keeps its exact pre-flip bar, and
+    n<=2 waits for every item (majority and wait-all coincide at 1-of-1)."""
+    explicit = fo.get("quorum")
+    wait_all = fo.get("quorum_mode") == "all"
+    auto_race = (explicit is None and not wait_all
+                 and n_wave >= FANOUT_DEFAULT_RACE_MIN_ITEMS)
+    if explicit is not None:
+        return "explicit", True, explicit
+    if auto_race:
+        return "race", True, n_wave // 2 + 1
+    return "all", False, n_wave
+
+
 def fan_default_race_warnings(nodes):
     """est-orcj9.604: advisory {node, field, msg} rows for every fan-out that
     takes the IMPLICIT race — no `quorum` and no `quorum_mode` authored. The
