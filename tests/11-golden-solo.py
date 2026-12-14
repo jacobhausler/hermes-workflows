@@ -133,6 +133,15 @@ def normalize(value, paths):
         if isinstance(value.get('graph_revision'), str):
             _rev = re.sub(r'(^\d+:)[0-9a-f]{16}$', r'\1<REV>', value['graph_revision'])
             value = dict(value, graph_revision=_rev)
+        if isinstance(value.get('graph_fingerprint'), str) and 'reason' in value:
+            # w1-12/w2-15 sanctioned delta: the ONE run-verdict vocabulary stamps a
+            # TYPED `outcome` beside the free-prose `reason` on the runner_exit
+            # record and on the read model's verdict block (both are graph-bound:
+            # fingerprint + reason, which is what scopes this drop). The frozen
+            # v1.0.15 baseline predates the vocabulary; presence, the prose->typed
+            # mapping and the historical reads are proven by
+            # tests/test_verdict_vocabulary.py, not by the golden.
+            value = {k: v for k, v in value.items() if k != 'outcome'}
         if "all_results" in value and "items" in value:
             # est-sy342.42 sanctioned delta: the fan aggregate no longer ships the
             # `items` second copy — the stored copy is the certified all_results
@@ -215,6 +224,13 @@ def normalize(value, paths):
                                         # are unchanged (legs B/D of the pin file). PRESENCE and the
                                         # verdict law are proven by
                                         # tests/test_child_managed_sy342_127.py, not by the golden.
+                 'observed_at',         # w2-23 sanctioned delta: the read model's liveness
+                                        # stamp — the door's own wall clock, minted per read and
+                                        # advanced BY DESIGN (a read is an observation, so its time
+                                        # cannot be frozen). The frozen v1.0.15 baseline predates the
+                                        # stamp; its shape and advance law are proven by
+                                        # tests/test_liveness_stamp_pyn.py (and compared-around in
+                                        # tests/test_wait_payload_76.py), not by the golden.
                  'session_id','ui_session_id'}}   # harness session stamp = owner provenance, volatile
     if isinstance(value, list):
         # est-sy342.127 sanctioned delta: the `chat --help` capability probes

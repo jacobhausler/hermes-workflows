@@ -4856,9 +4856,15 @@ def act_run(args, *, _start_echo=False):
     bad = _team_args_error(args)          # 1.1 (RATIFY F1/F3): team / lane_key shapes
     if bad:
         return bad
+    # The NAME law is the structural validator's own ("name must be a
+    # non-empty string", wfcommon.validate_structural_graph), enforced by the
+    # admission pipeline below. A pre-pipeline fast check used to shadow it;
+    # w2-09 then moved validation behind that check, so a blank/None name
+    # short-circuited with a bare scalar refusal and CONCEALED the graph's and
+    # nodes' defect rows (pre-pipeline, _validation_error ran first and the
+    # caller saw them). One grammar, one envelope: the name rides the effective
+    # graph into the same validator as every other defect.
     name = args.get("name", graph.get("name", "workflow"))
-    if not isinstance(name, str) or not name.strip():
-        return {"error": "run name must be a non-empty string"}
     graph = dict(graph, name=name)
 
     def _bind(g, ctx):

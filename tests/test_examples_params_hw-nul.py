@@ -12,6 +12,7 @@ appear on the examples map, and ride the pack include list (an unshipped example
 is invisible to every install). Run directly: prints PASS lines, exits nonzero
 on the first broken contract.
 """
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -91,7 +92,28 @@ check(not any(gate_ids & set(n.get("after") or []) for n in nodes.values()),
 readme = (ROOT / "examples" / "README.md").read_text(encoding="utf-8")
 check("build/admission-lap.workflow.json" in readme,
       "the examples map carries the row (an unmapped example is invisible)")
-check("admission-lap" in (ROOT / "scripts" / "pack.py").read_text(encoding="utf-8"),
-      "pack.py ships the example (an unshipped example is invisible to every install)")
+# Membership is the builder's own authority (scripts/pack.py member_paths: the
+# Git index minus the denylist, which also enforces the reviewed-membership
+# digest), never a grep of pack.py's SOURCE for the example's name: the source
+# carries no include table to grep, so a name-grep reads "unshipped" for an
+# example that is a member. Ask the builder what it ships.
+def shipped_members():
+    spec = importlib.util.spec_from_file_location("pack_hwnul", ROOT / "scripts" / "pack.py")
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"pack builder not loadable from {ROOT / 'scripts' / 'pack.py'}")
+    pack = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pack)
+    return set(pack.member_paths(ROOT))
+
+
+EXAMPLE_REL = "examples/build/admission-lap.workflow.json"
+try:
+    members = shipped_members()
+except Exception as exc:  # noqa: BLE001 — an unreadable membership is not a pass
+    check(False, "pack.py ships the example (an unshipped example is invisible to every install)",
+          f"membership unreadable: {type(exc).__name__}: {exc}")
+check(EXAMPLE_REL in members,
+      "pack.py ships the example (an unshipped example is invisible to every install)",
+      f"{EXAMPLE_REL} absent from the {len(members)}-member pack set")
 
 print(f"ALL PASS ({ok} hw-nul contracts)")
