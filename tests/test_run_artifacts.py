@@ -277,31 +277,37 @@ class ReadFaultRegister(unittest.TestCase):
     def setUp(self):
         if str(HERE) not in sys.path:
             sys.path.insert(0, str(HERE))
-        wfcommon.read_faults()   # drain any earlier process-wide fault rows
+        if hasattr(wfcommon, "read_faults"):
+            wfcommon.read_faults()   # drain any earlier process-wide fault rows
         self.tmp = tempfile.TemporaryDirectory(prefix="wf-faultreg-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
 
+    def _faults(self):
+        self.assertTrue(hasattr(wfcommon, "read_faults"),
+                        "wfcommon.read_faults is missing")
+        return wfcommon.read_faults()
+
     def test_absent_is_not_corrupt_and_read_clears(self):
         missing = self.root / "missing.json"
         self.assertEqual(wfcommon.jload(missing, {"d": 1}), {"d": 1})
-        self.assertEqual(wfcommon.read_faults(), [])
+        self.assertEqual(self._faults(), [])
         bad = self.root / "bad.json"
         bad.write_text("{not json", encoding="utf-8")
         self.assertEqual(wfcommon.jload(bad, {"d": 2}), {"d": 2})
-        faults = wfcommon.read_faults()
+        faults = self._faults()
         self.assertEqual(len(faults), 1, faults)
         self.assertEqual(faults[0]["path"], str(bad))
         self.assertEqual(faults[0]["error"], "JSONDecodeError")
-        self.assertEqual(wfcommon.read_faults(), [])
+        self.assertEqual(self._faults(), [])
 
     def test_not_a_directory_is_absence_and_named_errors_are_faults(self):
         regular = self.root / "regular"
         regular.write_text("x", encoding="utf-8")
         self.assertIsNone(wfcommon.jload(regular / "child.json"))
-        self.assertEqual(wfcommon.read_faults(), [])
+        self.assertEqual(self._faults(), [])
         wfcommon.jload(self.root)      # IsADirectoryError: unreadable, not absent
-        faults = wfcommon.read_faults()
+        faults = self._faults()
         self.assertEqual(len(faults), 1, faults)
         self.assertEqual(faults[0]["error"], "IsADirectoryError")
 
@@ -310,10 +316,10 @@ class ReadFaultRegister(unittest.TestCase):
             p = self.root / f"bad{i}.json"
             p.write_text("{", encoding="utf-8")
             wfcommon.jload(p)
-        faults = wfcommon.read_faults()
+        faults = self._faults()
         self.assertEqual(len(faults), 16)
         self.assertEqual(faults[-1]["path"], str(self.root / "bad24.json"))
-        self.assertEqual(wfcommon.read_faults(), [])
+        self.assertEqual(self._faults(), [])
 
 
 class DoorCorruptState(unittest.TestCase):
@@ -344,13 +350,20 @@ class DoorCorruptState(unittest.TestCase):
         import wf_test_isolation
         wf_test_isolation.install(self.door)
         self.common = self.door._common
-        self.common.read_faults()
+        if hasattr(self.common, "read_faults"):
+            self.common.read_faults()
 
     def tearDown(self):
         try:
-            self.common.read_faults()
+            if hasattr(self.common, "read_faults"):
+                self.common.read_faults()
         except Exception:
             pass
+
+    def _faults(self):
+        self.assertTrue(hasattr(self.common, "read_faults"),
+                        "door wfcommon.read_faults is missing")
+        return self.common.read_faults()
 
     def seed(self, rid, nodes=None):
         r = self.runs / rid
@@ -413,7 +426,7 @@ class DoorCorruptState(unittest.TestCase):
         self.assertIn("graph.json", out.get("error", ""))
         self.assertIn("JSONDecodeError", out.get("error", ""))
         self.assertFalse((r / "gates" / "g.json").exists())
-        self.common.read_faults()
+        self._faults()
         self.assertIs(self.door._gate_committed(r, "g"), True)
 
     def test_doctor_version_publishes_corrupt_install_json(self):
@@ -421,11 +434,11 @@ class DoorCorruptState(unittest.TestCase):
         d.mkdir()
         (d / "plugin.yaml").write_text("name: faults\nversion: 1.2.3\n", encoding="utf-8")
         (d / "install.json").write_text(json.dumps({"version": "1.2.3"}), encoding="utf-8")
-        self.common.read_faults()
+        self._faults()
         clean = self.door.act_doctor_version({"plugin_dir": str(d)})
         self.assertNotIn("corrupt", clean)
         (d / "install.json").write_text("{torn", encoding="utf-8")
-        self.common.read_faults()
+        self._faults()
         bad = self.door.act_doctor_version({"plugin_dir": str(d)})
         self.assertTrue(bad.get("corrupt"), bad)
         self.assertTrue(any(x["path"].endswith("install.json") for x in bad["corrupt"]),
