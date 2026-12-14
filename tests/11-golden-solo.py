@@ -222,6 +222,17 @@ def normalize(value, paths):
                                         # are unchanged (legs B/D of the pin file). PRESENCE and the
                                         # verdict law are proven by
                                         # tests/test_child_managed_sy342_127.py, not by the golden.
+                 'outcome',             # w1-12 (T09, hwsep-w1) sanctioned delta: `runner_exit.json`,
+                                        # the run.json verdict block and the status/origin reply now
+                                        # carry the ONE typed verdict beside the free prose `reason`,
+                                        # and the frozen v1.0.15 baseline predates the vocabulary.
+                                        # The value is a pure FUNCTION of `reason`
+                                        # (wfcommon.verdict_outcome), which stays under comparison,
+                                        # so the typed twin adds no independent fact to freeze; a
+                                        # historical record reading exactly like a stamped one is why
+                                        # absence is not a diff either. The vocabulary table, the ONE
+                                        # writer/reader agreement and the historical-read law are
+                                        # proven by tests/test_verdict_vocabulary.py, not by the golden.
                  'session_id','ui_session_id'}}   # harness session stamp = owner provenance, volatile
     if isinstance(value, list):
         # est-sy342.127 sanctioned delta: the `chat --help` capability probes
