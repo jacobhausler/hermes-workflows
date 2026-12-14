@@ -50,7 +50,11 @@ Fail-closed law (ported from the retired scripts/graph_path_ban.py): git
 failure, an unresolvable sha, unparsable status output, truncated rename
 records, a changed
 .py whose new content no longer parses, or any allowlist inconsistency =>
-exit 2 with a loud FAIL-CLOSED row, never green.
+exit 2 with a loud FAIL-CLOSED row, never green. The one git warning that is
+not a reason to distrust the scan is the rename-limit advisory on very large
+deltas: it means rename detection was skipped, so the warning is surfaced and
+the same diff is retried once with the exact diff.renameLimit git asked for;
+any other stderr, or a warning/failure on the retry, still fails closed.
 
   exit 0  no new host effects in the delta (or every finding allowlisted)
   exit 1  findings not covered by the allowlist evidence — the bump aborts
@@ -77,6 +81,15 @@ SCANNED_SUFFIXES = (".py", ".pyi", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs"
 
 _STATUS_RE = re.compile(r"^[A-Z]{1,2}[0-9]{0,3}!?$")  # git name-status: A M D T U X B, R100/C75, optional ! (unmerged)
 _HEX_RE = re.compile(r"^[0-9a-fA-F]{4,64}$")
+
+# Git's rename-limit advisory is a pair of exact lines. Anything else on
+# stderr remains untrusted (fail closed); these patterns are deliberately
+# anchored to the whole line, never a blanket "warning:" filter.
+_RENAME_SKIP_RE = re.compile(
+    r"^warning: (?:inexact|exhaustive) rename detection was skipped due to too many files\.$")
+_RENAME_ADVICE_RE = re.compile(
+    r"^warning: you may want to set your diff\.renameLimit variable to at least "
+    r"(\d+)(?: in order to detect renames| and retry the command)\.?$")
 
 # Line-level detectors: (rule id, regex, why it matters). Comment lines (the
 # first non-space character is #) do not fire — prose in a code file is not an
@@ -130,6 +143,21 @@ def resolve_sha(repo_dir, sha):
     return out if _HEX_RE.match(out) else None
 
 
+def _rename_limit_from_warning(stderr):
+    """The diff.renameLimit git asked for, or None when stderr is anything
+    other than git's exact two-line rename-limit advisory. Exact shape matters:
+    a damaged-object or broken-ref warning must still fail closed."""
+    lines = [ln.strip() for ln in stderr.decode("utf-8", "replace").splitlines()
+             if ln.strip()]
+    if len(lines) != 2 or not _RENAME_SKIP_RE.match(lines[0]):
+        return None
+    m = _RENAME_ADVICE_RE.match(lines[1])
+    if not m:
+        return None
+    needed = int(m.group(1))
+    return needed if needed > 0 else None
+
+
 def changed_files(repo_dir, old_sha, new_sha):
     """Records of `git diff -z --name-status old..new` as (status, path,
     new_path|None).
@@ -146,8 +174,22 @@ def changed_files(repo_dir, old_sha, new_sha):
                    f"{old_sha}..{new_sha}")
     if r.returncode != 0:
         return None
-    if (getattr(r, "stderr", None) or b"").strip():
-        return None  # git warned (broken refs in the range, damaged objects) — untrusted
+    stderr = getattr(r, "stderr", None) or b""
+    if stderr.strip():
+        needed = _rename_limit_from_warning(stderr)
+        if needed is None:
+            return None  # git warned (broken refs in the range, damaged objects) — untrusted
+        # Rename detection was skipped: the record set is not trustworthy for
+        # the est-gbim both-endpoints law. Keep the warning visible, then ask
+        # git for a complete diff with the exact limit it reported. The retry
+        # must itself be silent and successful or the scan fails closed.
+        sys.stderr.write(stderr.decode("utf-8", "replace"))
+        r = _git_bytes(repo_dir, "-c", f"diff.renameLimit={needed}",
+                       "diff", "-z", "--name-status", f"{old_sha}..{new_sha}")
+        if r.returncode != 0:
+            return None
+        if (getattr(r, "stderr", None) or b"").strip():
+            return None
     fields = r.stdout.split(b"\0")
     if fields and fields[-1] == b"":
         fields.pop()  # trailing NUL terminator
