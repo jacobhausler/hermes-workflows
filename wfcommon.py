@@ -28,10 +28,86 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import fcntl, hashlib, json, os, re, shlex, subprocess, sys, time
+import fcntl, hashlib, importlib.util, json, os, re, shlex, subprocess, sys, threading, time
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
+
+# ---------- by-path sibling loading: the ONE loader ----------
+# The plugin is installed as loose files and every half loads its siblings by
+# PATH (the plugin is exec'd from a file path; a real `import wfcommon` would
+# bind a generic top-level name into the host's sys.modules — the import-purity
+# law, tests/test_import_purity_133387.py). The by-path load is therefore
+# forced; what is NOT forced is 24 hand-typed spec/exec dances carrying three
+# memo idioms and two fallback laws. These two functions are the one of each.
+_SIBLINGS = {}                     # (str(path), alias) -> module | None (a miss is remembered)
+_SIBLINGS_LOCK = threading.Lock()
+
+
+def sibling_path(name, beside=None):
+    """`<name>.py` beside `beside` (default: this module's directory), else the
+    sys.path-provided file of that NAME that ships beside a wfcommon.py. A
+    runner COPY executed with no sibling beside it (door copies, fake-home
+    stagings) is the case the second law serves; the co-located wfcommon.py is
+    the plugin-dir proof, so a bare host module that happens to share the name
+    (outcome, park_watch) never wins. Returns the beside-path when nothing
+    resolves: the caller's error names the place it looked."""
+    here = Path(beside) if beside is not None else Path(__file__).resolve().parent
+    cand = here / name
+    if cand.is_file():
+        return cand
+    for ent in list(sys.path):
+        try:
+            p = Path(ent or ".") / name
+            if p.is_file() and (Path(ent or ".") / "wfcommon.py").is_file():
+                return p
+        except Exception:
+            continue
+    return cand
+
+
+def load_sibling(path, alias, *, required=False, binder=None, memo=True):
+    """Load the module at `path` under the private `alias`; ONE failure law.
+
+    None = the file is absent or the load faulted — the honest-degradation
+    shape every OPTIONAL sibling keeps (the caller maps it to not-available,
+    never a raise). required=True is the broken-pack shape instead: an absent
+    file raises RuntimeError naming the path, and a fault WHILE loading
+    propagates as itself — the caller's own traceback/refusal text is the
+    truth, never a false green.
+
+    `binder` is handed the fresh module once, before it is cached: a sibling
+    that holds a reference to THIS wfcommon binds here, and a binder fault
+    makes the sibling unusable (None), never a half-bound module. `memo=False`
+    is for callers that keep their own cache (a test seam patches it), so the
+    memo table can never outrank the seam.
+    """
+    p = Path(path).resolve()
+    key = (str(p), alias)
+    if memo:
+        with _SIBLINGS_LOCK:
+            if key in _SIBLINGS:
+                return _SIBLINGS[key]
+    mod = None
+    try:
+        if p.is_file():
+            spec = importlib.util.spec_from_file_location(alias, p)
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                if binder is not None:
+                    binder(mod)
+    except Exception:
+        if required:
+            raise
+        mod = None
+    if mod is None and required:
+        raise RuntimeError(f"required sibling {p} is absent or unloadable")
+    if memo:
+        with _SIBLINGS_LOCK:
+            _SIBLINGS[key] = mod
+    return mod
+
 
 def graph_revision_for_snapshot(run_dir, data):
     """Return the canonical revision for the exact graph bytes a runner loaded.
@@ -160,7 +236,10 @@ def jload(p, default=None, *, object_pairs_hook=None):
         return default
 
 RUNNER_INT_SETTINGS = {
+    # [measured] 256 KB: knee of the 906 KB/~14 s and 400 KB/~53 s scans;
+    #   largest committed output on the shelves ~158 KB.
     "WF_HARVEST_SCAN_MAX_BYTES": (256 * 1024, True),
+    # [measured] 2982 ms (slowest honest arg-parse death, n=36) + ~17 %.
     "WF_CONFIG_INPUT_WINDOW_MS": (3500, False),
 }
 
@@ -1969,13 +2048,23 @@ def consolidate_tally(n_items, finals, inflight=0, pending_batch=None):
                         and not pending_batch else "consolidated_partial")}
 
 # ---------- est-fanout-straggler (sys-nxrhxo): the census-earned cohort floor ----------
-# Two independent offices measured their run shelves before picking the constant:
-# 36 cohorts (tail-past-cohort-median: median 153s, p90 5,693s; 16/36 >5min) and
-# 34 cohorts / 808 children at the >=10-item cut (p90 max/median 4.0, worst drag
-# 3,183s). GRACE_S=180 sits above the healthy-median tail of BOTH censuses. It is
-# an ENGINE CONSTANT, not an author knob (peer ruling: a threshold the timed party
-# can tune is culture, not a sign); a `fanout.straggler_grace_s` key is promoted
-# ONLY if a future census shows misfires — added at the census, not pre-hung.
+# GRACE_S=180 is a TAIL-WAKE THRESHOLD and it sits INSIDE the measured tail, not
+# above it — the two censuses (36 and 34 cohorts on the 2026-11 run shelves; the
+# second at the >=10-item cut, 808 children) say so plainly: the tail past the
+# cohort median ran 153 s at the MEDIAN and 5,693 s at p90, 16 of 36 cohorts
+# carried a tail past 5 min, p90 max/median 4.0, worst drag 3,183 s. So 180 s
+# clears the median tail by 27 s and is far under p90: a cohort whose straggler
+# is simply slow WILL be named at 3 minutes, by design — the cost of a wake that
+# turns out unnecessary is one owner turn, while a floor above p90 would sit past
+# five minutes and make the observation useless for exactly the cohorts it exists
+# to name. It is an ENGINE CONSTANT, not an author knob (peer ruling: a
+# threshold the timed party can tune is culture, not a sign); a
+# `fanout.straggler_grace_s` key is promoted ONLY when a census shows the floor
+# misfiring, and that census is now countable: every wake that names an item
+# which then commits within ONE grace window of the wake logs
+# `fanout.straggler_misfire` (the `fanout.stragglers` row carries floor_s and
+# oldest_open_age_s), so the evidence for a change is in the run ledgers — added
+# at the census, not pre-hung.
 STRAGGLER_GRACE_S = 180
 
 # ---------- bd_2026-11-13-eh1: the flipped fan-out default (2.0) ----------
@@ -2068,12 +2157,21 @@ def _budget_preset(node):
 
 def _budget_cap_errors(spec):
     # Node budgets and graph defaults share the same limits and diagnostics.
-    for k, hi in (("timeout", 86400), ("max_turns", 200)):
+    for k, hi in (("timeout", MAX_TIMEOUT_S), ("max_turns", MAX_MAX_TURNS)):
         v = spec.get(k)
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
                               or v <= 0 or v > hi):
             yield k, f"{k} {v!r} exceeds cap {hi} (must be a number in (0, {hi}])"
 
+
+# The OUTERMOST bound a graph may name for these two knobs — [hard cap]s, not
+# tuned numbers: a day is the widest wall a node's own timer can express and 200
+# the widest loop before the turn report becomes noise, and BOTH validator sites
+# (defaults + node) refuse a declared value above them instead of clamping it, so
+# an author's number always means what it says or the graph is rejected. They are
+# named once because two literals drifted before (w2-07 verified them identical).
+MAX_TIMEOUT_S = 86400          # [hard cap] one day: the widest expressible wall
+MAX_MAX_TURNS = 200            # [hard cap] turns per agent node
 
 def _defaults_errors(d):
     """Per-key rules for a graph-level `defaults:` block — the SAME checks a node key
@@ -8376,6 +8474,13 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # A census caller (act_list, dashboard _list_runs) passes the batched probe
     # result in so the whole listing costs ONE probe child, not one per row
     # (PR #47 round-3 sibling gap: 50 rows spawned 50 children).
+    # w2-23: the ONE observation instant. Every liveness fact this payload
+    # publishes (runner_live, runner_lock, the seat waits, the clocks) is true
+    # AS OF this stamp, and the stamp rides the payload — "how fresh is this
+    # runner_live?" is a property of the payload, never of the call site that
+    # happens to know when it asked. One clock read per derivation, so the
+    # fields cannot disagree with each other about the instant they describe.
+    observed_at = time.time()
     _lock_state = lock_state if lock_state is not None else runner_lock_state(r)
     live = runner_alive(r, lock_state=_lock_state)
     # The writer commits node records before publishing its exit receipt.
@@ -8653,7 +8758,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         if states[n["id"]] == "done" and _died_but_harvested(n, recs[n["id"]])]
     accounting = {}
     if telemetry:
-        clock_now = time.time()
+        clock_now = observed_at          # the same instant the liveness read used
         ledger, ledger_coverage = _clock_ledger(r, nodes)
         ledger_available = ledger_coverage["status"] == "read"
         for n in graph["nodes"]:
@@ -8736,6 +8841,13 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
            # respawn it then abandoned (the R6 regression shape). Consumers
            # that need liveness use THIS field.
            "runner_live": live,
+           # w2-23: when `runner_live` (and every other liveness-observed field
+           # here) was read — WHOLE epoch seconds, same clock as run.json
+           # `started`. Whole seconds because a payload's size must not drift
+           # with its own freshness stamp (the output-budget arithmetic reads
+           # payload_bytes); freshness beyond a second is not what this field is
+           # for. The derivation's float instant above still feeds the clocks.
+           "observed_at": int(observed_at),
            # #44: the ONE lock observation this state was derived from, published
            # so the door never re-probes (wedged = Errno 11 + kernel ledger proves
            # zero holders + lease dead — the recoverable wedge; see runner_alive).
@@ -9294,8 +9406,7 @@ def _exact_title_lookup(r, nid, index, title):
     (started_at, rowid). Unreadable homes, id-less historical schemas and
     missing rows all return the computed absence — fail closed, never the
     superseded chat."""
-    home = node_child_home(r, nid, str(index))
-    db = (Path(home) if home else hermes_home()) / "state.db"
+    db = state_db(node_child_home(r, nid, str(index)))
     try:
         c, cols, exp_sel = _sessions_ro_conn(db)
         try:
@@ -10862,6 +10973,89 @@ def skey_node_prefixes(run_id, node_id):
     return tuple(base + ":" for base in skey_bases(run_id, node_id))
 
 
+# ---------- state.db: the ONE door onto the host's sessions table ----------
+# Five runtime call sites used to open `home/state.db` themselves and each
+# carried its own slice of the schema assumption (the door's depth join and its
+# delete fence, the steer-push fence, the runner's billed-model join, the
+# metrics fold). The tables and columns any reader may touch are named HERE,
+# once: sessions(id, title, ended_at, runtime_generation, expiry_finalized) and
+# session_model_usage(session_id, task, model, api_call_count). Every read is
+# read-only, single-shot, and maps doubt to the caller's declared honest
+# absence — never a raise into status/wait/release/stop.
+
+def state_db(home=None):
+    """Path of the host state.db under `home` (default: this seat's home)."""
+    return (Path(home) if home else hermes_home()) / "state.db"
+
+
+def state_db_ro(db, timeout=0.5):
+    """The ONE read-only open (`file:<db>?mode=ro`, uri, busy timeout).
+    Raises whatever sqlite3.connect raises — a caller that wants silence
+    guards it; a caller with a refusal text of its own words that."""
+    import sqlite3
+    return sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=timeout)
+
+
+def session_title(session_id, home=None):
+    """sessions.title for one session id, or None — no/half an id, no db, no
+    row, or a schema without id+title. A read FAULT raises: the callers differ
+    on what doubt means (the depth join says "unknown", the delete fence leaves
+    the verdict uncached and re-probes), so each declares its own."""
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    db = state_db(home)
+    if not db.exists():
+        return None
+    c = state_db_ro(db)
+    try:
+        cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
+        if not {"id", "title"} <= cols:
+            return None
+        row = c.execute("select title from sessions where id=?",
+                        (session_id,)).fetchone()
+    finally:
+        c.close()
+    title = row[0] if row else None
+    return title if isinstance(title, str) else None
+
+
+def session_open_rows(title, home=None, timeout=0.5):
+    """[(id, runtime_generation)] for the still-OPEN (ended_at null) rows of an
+    exact title. None = there is no state.db (the caller words that refusal
+    itself); a read fault raises, and the caller names the failure — a steer
+    must never mistake an unreadable db for "no such session"."""
+    db = state_db(home)
+    if not db.exists():
+        return None
+    c = state_db_ro(db, timeout=timeout)
+    try:
+        return c.execute(
+            "select id, runtime_generation from sessions "
+            "where title=? and ended_at is null", (title,)).fetchall()
+    finally:
+        c.close()
+
+
+def session_billed_models(skey, home=None):
+    """Distinct main-loop models billed under one child skey (the session row
+    whose title is exactly `skey`, or any `skey#a<attempt>` of it; auxiliary
+    tasks are not the node's served route). [] on a db fault — the record then
+    carries no `billed_models`, the pre-existing honest absence."""
+    import sqlite3
+    db = state_db(home)
+    try:
+        with state_db_ro(db) as c:
+            rows = c.execute(
+                "select distinct u.model from session_model_usage u "
+                "join sessions s on s.id=u.session_id "
+                "where (s.title=? or substr(s.title,1,?)=?) "
+                "and u.task='' and u.api_call_count>0",
+                (skey, len(skey) + 2, skey + "#a")).fetchall()
+    except (sqlite3.Error, OSError):
+        rows = []                 # older core / offline DB: existing law
+    return [str(m) for (m,) in rows if m]
+
+
 # ---------- live child metrics (state.db join) ----------
 # Children run with `--continue wf:<run>:<node>[:<i>]:<efp8>#a<attempt>`, so each child's
 # sessions row carries that key as its title. One read-only query per view returns every
@@ -10886,8 +11080,7 @@ def _sessions_ro_conn(db):
     persistence/sqlite/_schema_ddl.py). Raises whatever sqlite3 raises (including the
     instant OperationalError a ro reader faces on a writer's hot journal), after
     closing its own connection if the pragma fails."""
-    import sqlite3
-    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+    c = state_db_ro(db)
     try:
         cols = [x[1] for x in c.execute("pragma table_info(sessions)")]
     except Exception:
@@ -10904,8 +11097,7 @@ def child_metrics(run_id, home=None, skey=None):
     rows that can land under that skey, so `.get(skey)` is identical to the run-wide
     fold's entry while the query SEEKs idx_sessions_title_unique, not the whole table."""
     import sqlite3
-    home = Path(home) if home else hermes_home()
-    db = home / "state.db"
+    db = state_db(home)
     if not db.exists():
         return {}
     out = {}
@@ -11710,13 +11902,10 @@ def door_tail(path, cap=DOOR_SIZE_CAP):
 # writer that dies takes its degraded view with it, and the next writer
 # re-derives truth from the file (which a degraded writer only ever shrinks).
 _DOOR_DEGRADED = {}
-
-
-def door_degraded(path):
-    """True while THIS process treats `path` as degraded: appends are skipped,
-    and every read of it is `unknown` (fail-open blind spawn, strictly less
-    disk pressure than today, never more)."""
-    return str(path) in _DOOR_DEGRADED
+# No door_degraded() predicate: the dict above IS the state and every reader
+# tests it directly (`str(p) in _DOOR_DEGRADED` — door_view and the append path
+# below), so a wrapper was one call nothing shipped called (w1-20). The degraded
+# WRITER's observable behavior is pinned through door_view's "unknown" signal.
 
 
 def door_view(path=None, now=None):

@@ -61,37 +61,23 @@ _common_spec.loader.exec_module(wfcommon)
 # est-imp1z (WF-GRAFT-2): the pure output classifier (exit-0-is-not-success) rides
 # the same purity law as wfcommon — spec-loaded PRIVATELY under a prefixed module
 # name, bound by path from __file__; no generic 'outcome' name ever joins a host
-# sys.modules (the import-purity probe pins it).
-_OUTCOME_PATH = Path(__file__).resolve().parent / "outcome.py"
-if not _OUTCOME_PATH.is_file():
-    # A copy of this runner executed beside no sibling (door copies, fake-home
-    # stagings): resolve a sys.path-provided outcome.py the same way the wfcommon
-    # fallback above does — but ONLY one shipped beside a wfcommon.py (a bare
-    # 'outcome' is a common host-module name; the co-located wfcommon.py is the
-    # plugin-dir proof the fallback demands).
-    for _ent in list(sys.path):
-        try:
-            _cand = Path(_ent) / "outcome.py"
-            if _cand.is_file() and (Path(_ent) / "wfcommon.py").is_file():
-                _OUTCOME_PATH = _cand
-                break
-        except Exception:
-            continue
-assert _OUTCOME_PATH.is_file(), f"missing plugin sibling outcome.py (looked at {_OUTCOME_PATH})"
-_outcome_spec = importlib.util.spec_from_file_location("_hermes_workflows_outcome_runner", _OUTCOME_PATH)
-assert _outcome_spec is not None and _outcome_spec.loader is not None
-_outcome = importlib.util.module_from_spec(_outcome_spec)
-_outcome_spec.loader.exec_module(_outcome)
+# sys.modules (the import-purity probe pins it). It is REQUIRED: a runner with no
+# classifier cannot settle a child at all. The dir resolved above is the
+# plugin-dir proof, so a runner copy executed beside no sibling (door copies,
+# fake-home stagings) binds outcome from it.
+_HERE = Path(__file__).resolve().parent
+_outcome = wfcommon.load_sibling(
+    wfcommon.sibling_path("outcome.py", beside=_HERE),
+    "_hermes_workflows_outcome_runner", required=True)
 # SLIM-30 WP-06: the park watchdog kernel is a stdlib-only sibling shipped in
 # every pack (scripts/pack.py) — the old lazy guarded import only degraded a
-# half-install the estate never produces. Same purity law as wfcommon/outcome;
-# the dir resolved above is the plugin-dir proof, so a runner copy executed
-# beside no sibling (door copies, fake-home stagings) binds park_watch from it.
-_pw_spec = importlib.util.spec_from_file_location(
-    "_hermes_workflows_park_watch", _OUTCOME_PATH.parent / "park_watch.py")
-assert _pw_spec is not None and _pw_spec.loader is not None
-park_watch = importlib.util.module_from_spec(_pw_spec)
-_pw_spec.loader.exec_module(park_watch)
+# SLIM-30 WP-06: the park watchdog kernel is a stdlib-only sibling shipped in
+# every pack (scripts/pack.py) — the old lazy guarded import only degraded a
+# half-install the estate never produces. Same purity law and same resolution
+# law as outcome, one site over.
+park_watch = wfcommon.load_sibling(
+    wfcommon.sibling_path("park_watch.py", beside=_HERE),
+    "_hermes_workflows_park_watch", required=True)
 # Internal helpers use the private wfcommon instance by qualification; never
 # import the generic top-level module. A name is bound below ONLY when an
 # in-repo consumer addresses it as `wf.<name>` (w2-21): that is either a test
@@ -725,18 +711,8 @@ def _stamp_served(meta, result, node=None, index=None):
             # sessions.model is only the FINAL route. Core's per-call usage table
             # preserves every main-loop model even when a later --continue switches
             # back to the pin. Auxiliary tasks are not this node's served route.
-            import sqlite3
-            try:
-                db = Path(_route_home(result)) / "state.db"
-                with sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5) as c:
-                    rows = c.execute(
-                        "select distinct u.model from session_model_usage u "
-                        "join sessions s on s.id=u.session_id "
-                        "where (s.title=? or substr(s.title,1,?)=?) "
-                        "and u.task='' and u.api_call_count>0",
-                        (skey, len(skey) + 2, skey + "#a")).fetchall()
-            except (sqlite3.Error, OSError):
-                rows = []                 # older core / offline DB: existing law
+            # The ONE state.db door owns the schema and the fault policy ([]).
+            rows = [(m,) for m in wfcommon.session_billed_models(skey, home=_route_home(result))]
             if rows:   # est-2ek.1.774: the record names every main-loop model billed
                 result["billed_models"] = [str(m) for (m,) in rows if m]
             if not result.get("route_challenge"):
@@ -1910,9 +1886,10 @@ def _terminal_digest(run, graph=None):
     """The compact terminal facts for a run.done/run.partial/run.failed wake.
 
     The wake text alone forced a follow-up `status` on the most common
-    journey (the agent-cost recon: an 18.8 KB status for a 40-node run —
-    88% of journey J1's bytes — existed ONLY because run.done carried no
-    digest). This is the runner-COMPUTED, inert, JSON-quoted pointer payload
+    journey (the agent-cost recon of 2026-12-07: an 18.8 KB status for the
+    lane's 40-node fixture run — 88 % of journey J1's bytes on that same
+    fixture, one run, its own measurement — existed ONLY because run.done
+    carried no digest). This is the runner-COMPUTED, inert, JSON-quoted pointer payload
     (#501/est-mnd position, see the authority-law block above): counts by
     node disposition plus the failed/partial node ids with their error_class
     — the harvest death cause a repair/amend decision needs (counts carry
@@ -2051,22 +2028,6 @@ def _wake_identity(run, event, key, graph=None, rev=None):
     # silent and retries of one decision still dedupe.
     return f"{event}|unmapped:r{rev}"
 
-def _load_sibling(mod_name, fname):
-    """One lazy spec-load of an optional sibling file: None = absent or
-    unloadable — the honest-degradation shape, same law at every site."""
-    try:
-        _p = Path(__file__).resolve().parent / fname
-        if not _p.is_file():
-            return None
-        _spec = importlib.util.spec_from_file_location(mod_name, _p)
-        if _spec is None or _spec.loader is None:
-            return None
-        _mod = importlib.util.module_from_spec(_spec)
-        _spec.loader.exec_module(_mod)
-        return _mod
-    except Exception:
-        return None
-
 _NODE_TELEMETRY = None
 _NODE_TELEMETRY_TRIED = False
 
@@ -2079,7 +2040,9 @@ def _node_telemetry():
     if _NODE_TELEMETRY_TRIED:
         return _NODE_TELEMETRY
     _NODE_TELEMETRY_TRIED = True
-    _NODE_TELEMETRY = _load_sibling("_hermes_workflows_node_telemetry", "node_telemetry.py")
+    _NODE_TELEMETRY = wfcommon.load_sibling(
+        _HERE / "node_telemetry.py",
+        "_hermes_workflows_node_telemetry", memo=False)
     return _NODE_TELEMETRY
 
 def _wake_tid(run_name, event, disc):
@@ -2153,7 +2116,9 @@ def _native_wake():
     with _WAKE_NATIVE_INIT_LOCK:
         if _WAKE_NATIVE_TRIED:
             return _WAKE_NATIVE
-        _WAKE_NATIVE = _load_sibling("_hermes_workflows_wake_native", "wake_native.py")
+        _WAKE_NATIVE = wfcommon.load_sibling(
+            _HERE / "wake_native.py",
+            "_hermes_workflows_wake_native", memo=False)
         _WAKE_NATIVE_TRIED = True
         return _WAKE_NATIVE
 
@@ -2171,12 +2136,10 @@ def _notice_spool():
     with _NOTICE_SPOOL_INIT_LOCK:
         if _NOTICE_SPOOL_TRIED:
             return _NOTICE_SPOOL
-        _NOTICE_SPOOL = _load_sibling("_hermes_workflows_notice_spool", "notice_spool.py")
-        if _NOTICE_SPOOL is not None:
-            try:
-                _NOTICE_SPOOL.bind(wfcommon)
-            except Exception:
-                _NOTICE_SPOOL = None
+        _NOTICE_SPOOL = wfcommon.load_sibling(
+            _HERE / "notice_spool.py",
+            "_hermes_workflows_notice_spool", memo=False,
+            binder=lambda m: m.bind(wfcommon))
         _NOTICE_SPOOL_TRIED = True
         return _NOTICE_SPOOL
 
@@ -2331,6 +2294,20 @@ WAKE_DEBOUNCE_WINDOW_S = 2.0
 # Only the repeat-prone mid-flight observation class coalesces; terminal and
 # gate wakes are single-instance-per-decision and unchanged.
 _WAKE_COALESCE = frozenset({"fanout.stragglers"})
+
+
+def _straggler_misfire(fired_at, index, fired_open, misfired, now, grace_s):
+    """w3-23 misfire census, the ONE rule: this completion is a MISFIRE of the
+    straggler floor when the wake NAMED this item (`index in fired_open`) and it
+    committed within ONE grace window of the wake (`now - fired_at <= grace_s`).
+    Pure — the clock is an argument — so the census rule is checkable without a
+    wall-clock race, and the boundary (exactly one window) is a stated choice:
+    the item landed inside the observation the wake exists to make. One row per
+    (wake, item): a re-armed wave carries a fresh census and counts its own.
+    The constant and the promotion rule: wfcommon.STRAGGLER_GRACE_S.
+    """
+    return (fired_at is not None and index in fired_open
+            and index not in misfired and now - fired_at <= grace_s)
 
 def _wake_debounce_dir(run):
     return run / "wake-debounce"
@@ -5081,7 +5058,10 @@ _DECODER = json.JSONDecoder()   # #111: stdlib decoder replaces the hand-written
 # braces ~53 s, and node timeout wraps communicate() not parse. Guard: above
 # this byte size the scan is skipped when no fence can be parsed, and the
 # caller gets the honest fallback / honest error naming the limit. Tune per
-# seat with WF_HARVEST_SCAN_MAX_BYTES. NEVER reintroduce a candidate-count cap.
+# seat with WF_HARVEST_SCAN_MAX_BYTES (default [measured]: 256 KB — the two shapes
+# that motivated the guard were 906 KB of pseudo-JSON (~14 s) and 400 KB of braces
+# (~53 s); the largest committed output measured on the shelves is ~158 KB).
+# NEVER reintroduce a candidate-count cap.
 # Snapshot raw process settings as before; parse only when a feature needs one.
 _RUNNER_ENV = {name: os.environ.get(name) for name in wfcommon.RUNNER_INT_SETTINGS}
 
@@ -6457,7 +6437,10 @@ def _note_turn_tier(run, node_id, report_path, rec=_TURN_REC_UNSET):
 # generation DRAINS the inbox line (never re-baked into the steer file, never
 # re-fed into the respawn prompt), so a stale 'budget left: N' can never lie
 # against a fresh budget.
-BUDGET_CUE_MARGIN = 5        # run.json meta `budget_cue_margin` overrides
+BUDGET_CUE_MARGIN = 5        # [chosen] turns of runway before the cap: enough for
+#                              one commit/push plus a fenced answer, small enough
+#                              that a 20-turn node is not cued at half its budget.
+#                              run.json meta `budget_cue_margin` overrides
 BUDGET_CUE_POLL_S = 1.0      # counter-read cadence while a capped spawn is live
 
 def _budget_cue_margin(meta):
@@ -6776,7 +6759,8 @@ def _classify_rc_output(out):
 # it from the slowest honest arg-parse-class death seen on the estate (2982 ms
 # + ~17% headroom). The OUT-window harvest twins (jam8 T9, tmuu (d)) are
 # window-relative so the control keeps its meaning on any host. Set
-# WF_CONFIG_INPUT_WINDOW_MS to retime without a code change.
+# WF_CONFIG_INPUT_WINDOW_MS to retime without a code change (default [measured]:
+# 3500 ms, one read in wfcommon.RUNNER_INT_SETTINGS).
 _CONFIG_INPUT_TOKENS = ("unknown provider", "not a known provider",
                         "provider not found", "no provider named")
 
@@ -7159,14 +7143,12 @@ def _session_has_messages(skey, home=None):
     never a guess."""
     if not skey:
         return None
-    import sqlite3
-    home = Path(home) if home else hermes_home()
-    db = home / "state.db"
+    db = wfcommon.state_db(home)                    # the ONE state.db path law
     if not db.exists():
         return None
     title = f"{skey}#a0"   # every spawn is a fresh skey; the re-drive resumes '<skey>#a0'
     try:
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        c = wfcommon.state_db_ro(db)
         try:
             if not c.execute("select 1 from sessions where title=? limit 1", (title,)).fetchone():
                 return None   # no sessions row: honest absence, not a dead session
@@ -7217,12 +7199,11 @@ def _titled_session_row_read(title, home=None):
     if not title:
         return None, False
     import sqlite3
-    home = Path(home) if home else hermes_home()
-    db = home / "state.db"
+    db = wfcommon.state_db(home)                    # the ONE state.db path law
     if not db.exists():
         return None, False
     try:
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        c = wfcommon.state_db_ro(db)
         try:
             return bool(c.execute(
                 "select 1 from sessions where title=? limit 1",
@@ -7279,7 +7260,7 @@ def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
             homes.append(Path(h))
     unknown = False
     for h in homes:
-        if not (h / "state.db").exists():
+        if not wfcommon.state_db(h).exists():
             continue                        # definitive absence at this home
         r, transient = _titled_session_row_read(title, h)
         if r is None:
@@ -7641,6 +7622,11 @@ def _metered_remaining(r):
     ms = r.get("ms") if isinstance(r.get("ms"), (int, float)) else 0
     return max(0.0, wall - ms / 1000.0)
 
+# [chosen] 120 s, deliberately the same width as FIRST_MESSAGE_S and deliberately
+# NOT the same constant: this bounds how stale a log/session write may be and
+# still count as "working" for the ONE extension (#11) — a minute of slack over the
+# 30 s heartbeat cadence the child writes, so a slow fold between tools still reads
+# as alive. Merging the two would tie the kill law to the grace law.
 _LOG_ACTIVITY_WINDOW_S = 120
 
 def _log_recent(lp, created):
@@ -7670,6 +7656,13 @@ def _session_recent(run, title, home=None):
     la = (row or {}).get("last_activity")
     return isinstance(la, (int, float)) and time.time() - la <= _LOG_ACTIVITY_WINDOW_S
 
+# [chosen] 120 s: twice the slowest honest cold start on the estate shelves at
+# the time (a first model call under a cold provider handshake), and short enough
+# that a genuinely wedged spawn costs one two-minute slot rather than a wall. A
+# run-level default, NEVER an author key (tier law: the timed party does not set
+# the clock). The same 120 sits beside it as _LOG_ACTIVITY_WINDOW_S — a SEPARATE
+# law (how recent a write must be to extend a wall), not a shared constant: this
+# one kills silence, that one rewards evidence.
 FIRST_MESSAGE_S = 120  # run-level default; NEVER an author key (tier law)
 
 def _first_message_s(meta):
@@ -9232,8 +9225,7 @@ def _lane_turn_rows(skey, home=None):
     if not (isinstance(skey, str) and skey):
         return [], "ok"
     hi = skey[:-1] + ";" if skey.endswith(":") else skey + "#b"
-    home = Path(home) if home else hermes_home()
-    db = Path(home) / "state.db"
+    db = wfcommon.state_db(home)                    # the ONE state.db path law
     if not db.exists():
         return None, "absent"
     rows = None
@@ -9256,7 +9248,7 @@ def _lane_turn_rows(skey, home=None):
         # unreadable authority, which refuses (fail-closed stays true) but
         # names the wrong reason.
         try:
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            c = wfcommon.state_db_ro(db)
             try:
                 # F1 (est-sy342.102): tool_call_count rides the row read — a
                 # turn parked in one long tool call shows no api delta and
@@ -9606,15 +9598,14 @@ def _end_run_turns(meta, why="term"):
     run = meta.get("_run")
     if run is None:
         return
-    db = Path(hermes_home()) / "state.db"
+    db = wfcommon.state_db()                        # the ONE state.db path law
     if not db.exists():
         return
-    import sqlite3
     lo = f"wf:{Path(run).name}:"
     rows = None
     for _try in range(12):      # same hot-journal law as _lane_turn_rows
         try:
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            c = wfcommon.state_db_ro(db)
             try:
                 rows = c.execute("select id, title from sessions where ended_at is null "
                                  "and title >= ? and title < ?",
@@ -11805,18 +11796,17 @@ def _gateway_turn_settle(title, home, wait_deadline=None):
     # est-sy342.113 B1(2): a MISSING state.db is DEFINITE absence — the same
     # honest-absence law `_lane_turn_rows` applies (`absent` before any
     # retry). Retrying it is what stalled every spawn of the fan-storm red.
-    if not (home / "state.db").exists():
+    if not wfcommon.state_db(home).exists():
         out["phase"] = "store_absent"
         return out
 
     def _title_rows():
-        import sqlite3
         # DEFAULT busy timeout (5 s) on purpose: every writer here is the
         # gateway itself, and a settle poll that blocks briefly IS the
         # wait. A short timeout turns every contended tick into a lost
         # tick — measured on the banked fixture, where a 0.5 s poll let
         # the leg give up while the pump was merely mid-commit.
-        con = sqlite3.connect(f"file:{home / 'state.db'}?mode=ro", uri=True)
+        con = wfcommon.state_db_ro(wfcommon.state_db(home), timeout=5.0)  # sqlite3 default
         try:
             return con.execute(
                 "select id, ended_at from sessions where title = ?",
@@ -15900,14 +15890,8 @@ def capture_fanout_inputs_batch(run, lock, node, byid, items):
     return {i: sk for i, sk, _ in plans if i in published}
 
 
-# ---------- est-fanout-straggler (sys-nxrhxo): the census-earned cohort floor ----------
-# Two independent offices measured their run shelves before picking the constant:
-# 36 cohorts (tail-past-cohort-median: median 153s, p90 5,693s; 16/36 >5min) and
-# 34 cohorts / 808 children at the >=10-item cut (p90 max/median 4.0, worst drag
-# 3,183s). GRACE_S=180 sits above the healthy-median tail of BOTH censuses. It is
-# an ENGINE CONSTANT, not an author knob (peer ruling: a threshold the timed party
-# can tune is culture, not a sign); a `fanout.straggler_grace_s` key is promoted
-# ONLY if a future census shows misfires — added at the census, not pre-hung.
+# The straggler floor lives in wfcommon: see wfcommon.STRAGGLER_GRACE_S (the ONE
+# statement of the census, the constant and the misfire-counter rule).
 
 
 def run_agent_node(run, meta, byid, node, outputs, steering):
@@ -16090,6 +16074,13 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # amend re-drive builds a fresh wave with a fresh ledger.
             launch_ts = {}
             census = {"finish": [], "dur": [], "fired": None,
+                      # w3-23: the misfire census — the instant a wake fired, the
+                      # item indices that wake NAMED, and which of them already
+                      # have a misfire row. A straggler named by a wake that then
+                      # commits within one grace window is the evidence a future
+                      # census needs to move STRAGGLER_GRACE_S (wfcommon's
+                      # constant block names the counting rule).
+                      "fired_at": None, "fired_open": set(), "misfired": set(),
                       # SLIM-30 WP-20 (A6): the wake fires ONCE per driven wave — the
                       # latch is wave-local (a respawn or re-drive builds a fresh wave and
                       # re-arms it; "retry is the straggler's second home" rides the wave,
@@ -16149,6 +16140,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         #             disc -> fresh AUDIT row only: the wake rides
                         #             the once-per-wave latch below.
                     census["fired"] = disc
+                    census["fired_at"] = time.time()
+                    census["fired_open"] = set(v["open"])
                     notice_new = not census["notified"]   # once per driven wave;
                     census["notified"] = True             # the coalescer eats bursts
                     silent = [j for j in v["open"] if j not in census["injected"]]
@@ -16158,14 +16151,25 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         noticed=notice_new)
                     if notice_new:
                         notify(run, "fanout.stragglers", key=disc, node=nid)
-            def _straggler_tick(r):
+            def _straggler_tick(r, index):
                 # A completing item records ITS completion, then re-evaluates the
                 # cohort — the event a wake names already carries this item (this
                 # runs right after its item.finished).
                 with strag_lock:
-                    census["finish"].append(time.time())
+                    now = time.time()
+                    census["finish"].append(now)
                     if isinstance(r.get("ms"), (int, float)):
                         census["dur"].append(r["ms"] / 1000.0)
+                    # w3-23 misfire counter: this item was NAMED by a wake and
+                    # committed inside one grace window of it — the floor did not
+                    # need to fire for this cohort. One row per (wake, item); a
+                    # re-armed wave (fresh census) can count its own.
+                    if _straggler_misfire(census["fired_at"], index,
+                                          census["fired_open"], census["misfired"],
+                                          now, grace_s):
+                        census["misfired"].add(index)
+                        log(run, "fanout.straggler_misfire", node=nid, index=index,
+                            within_s=round(now - census["fired_at"], 3), grace_s=grace_s)
                 _straggler_eval()
             def _straggler_wait_s():
                 # Crossing wait (wfperf/notify lane: notify): the verdict is a
@@ -16761,7 +16765,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # est-fanout-straggler: cohort census tick AFTER the canonical
                 # event — the ledger a wake names already carries this completion.
                 try:
-                    _straggler_tick(r)
+                    _straggler_tick(r, i)
                 except Exception as e:   # an observation never disturbs the wave
                     log(run, "item.commit.error", node=nid, index=i,
                         error=f"straggler-watch: {type(e).__name__}: {e}")
@@ -18175,13 +18179,7 @@ def _load_watchdog():
     """The ONE loader of the sibling runner_watchdog (by-path sibling law;
     pack.py ships the full tree - an absent sibling is a broken install).
     None only where the file is absent: the tick verb's honest refusal."""
-    spec = importlib.util.spec_from_file_location(
-        "_hw_watchdog", Path(__file__).resolve().parent / "runner_watchdog.py")
-    if spec is None or spec.loader is None:
-        return None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return wfcommon.load_sibling(_HERE / "runner_watchdog.py", "_hw_watchdog", memo=False)
 
 
 def blocked_legibility(nodes, states, blocked):
@@ -20109,6 +20107,21 @@ def _notify_terminal_exhausted(run, event, tid, tids=None):
 _DOOR_MOD_NAME = "_hermes_workflows_door_cli"   # private bind, same law as _COMMON_PATH above
 
 
+def _door_module(verb):
+    """The CLI verbs' ONE door load (validate/redrive/dispatch/gc): the sibling
+    __init__.py, privately under `_DOOR_MOD_NAME`. A lone wf.py copy (no door
+    beside it) is the verb's own honest refusal, printed with its prefix; a
+    door that faults WHILE loading still raises, so the verb's own traceback is
+    the truth (never a false green, never a mislabelled "absent")."""
+    path = _HERE / "__init__.py"
+    if not path.is_file():
+        print(f"{verb}: no door module beside this runner (install the plugin dir, "
+              "not a lone wf.py copy)")
+        return None
+    return wfcommon.load_sibling(path, _DOOR_MOD_NAME, required=True, memo=False)
+
+
+
 def _cli_validate(argv):
     """`wf.py validate [--json] <graph.json>` — the door's validate pipeline on argv.
 
@@ -20145,15 +20158,10 @@ def _cli_validate(argv):
     if not graph_path.is_file():
         print(f"validate: not a readable file: {paths[0]}")
         return 2
-    _spec = importlib.util.spec_from_file_location(
-        _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-    if _spec is None or _spec.loader is None:
-        print("validate: no door module beside this runner (install the plugin dir, "
-              "not a lone wf.py copy)")
-        return 2
-    door = importlib.util.module_from_spec(_spec)
     try:
-        _spec.loader.exec_module(door)
+        door = _door_module("validate")
+        if door is None:
+            return 2
         res = door.act_validate({"graph_path": str(graph_path)})
     except Exception as e:   # the door itself faulted: no verdict, never a false green
         print(f"validate: door pipeline did not run: {type(e).__name__}: {e}")
@@ -20331,14 +20339,9 @@ if __name__ == "__main__":
                       "(usage: wf.py redrive <run_id> [--mode=same-fingerprint-resume|"
                       "new-fingerprint-rerun])")
                 sys.exit(2)
-        _rd_spec = importlib.util.spec_from_file_location(
-            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-        if _rd_spec is None or _rd_spec.loader is None:
-            print("redrive: no door module beside this runner (install the plugin dir, "
-                  "not a lone wf.py copy)")
+        _rd_door = _door_module("redrive")
+        if _rd_door is None:
             sys.exit(2)
-        _rd_door = importlib.util.module_from_spec(_rd_spec)
-        _rd_spec.loader.exec_module(_rd_door)
         _rd_out = json.loads(_rd_door.handle(_rd))
         if not _rd_out.get("ok"):
             print(f"REFUSED {sys.argv[2]} ({_rd_out.get('error_type', 'refused')}: "
@@ -20370,14 +20373,9 @@ if __name__ == "__main__":
             print(f"dispatch: spec file unreadable: {_dpe}")
             sys.exit(2)
         _dp = dict(_dp_spec_obj, action="dispatch")
-        _dp_spec = importlib.util.spec_from_file_location(
-            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-        if _dp_spec is None or _dp_spec.loader is None:
-            print("dispatch: no door module beside this runner (install the plugin dir, "
-                  "not a lone wf.py copy)")
+        _dp_door = _door_module("dispatch")
+        if _dp_door is None:
             sys.exit(2)
-        _dp_door = importlib.util.module_from_spec(_dp_spec)
-        _dp_spec.loader.exec_module(_dp_door)
         _dp_out = json.loads(_dp_door.handle(_dp))
         print(json.dumps(_dp_out, ensure_ascii=False, default=str))
         if _dp_out.get("error"):
@@ -20505,14 +20503,9 @@ if __name__ == "__main__":
                       "[--grace-days=N] [--age-days=N] [--cap-bytes=N] "
                       "[--cold-store=PATH] [--runs-root=PATH]... [--protect=NAME]... [--json])")
                 sys.exit(2)
-        _gc_spec = importlib.util.spec_from_file_location(
-            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-        if _gc_spec is None or _gc_spec.loader is None:
-            print("gc: no door module beside this runner (install the plugin dir, "
-                  "not a lone wf.py copy)")
+        _gc_door = _door_module("gc")
+        if _gc_door is None:
             sys.exit(2)
-        _gc_door = importlib.util.module_from_spec(_gc_spec)
-        _gc_spec.loader.exec_module(_gc_door)
         _gc_out = json.loads(_gc_door.handle(_gc))
         if not _gc_out.get("ok"):
             print(f"REFUSED ({_gc_out.get('error_type', 'error')}: {_gc_out.get('error')})")

@@ -317,7 +317,11 @@ with door_env() as spawned:
               "budget" not in stD and "error" not in stD
               and set(stD) == {"run_id", "name", "status", "accounting", "failed_nodes",
                                "held_gate", "nodes", "graph", "runner_live", "runner_exit", "runner_lock",
-                               "started", "owner", "done", "skipped", "total"}, sorted(stD))
+                               "started", "owner", "done", "skipped", "total",
+                               # w2-23: the read model's own observation instant —
+                               # an ADDITIVE contract key, pinned here so any other
+                               # extra key still reddens this leg.
+                               "observed_at"}, sorted(stD))
 
 # ---- LEG E: est-y938s — TWO cap closures, merge-on-write ledger --------------
 # The defect (P3 from the PR #529 review): the terminal hook OVERWROTE

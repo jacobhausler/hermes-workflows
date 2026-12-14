@@ -687,15 +687,10 @@ def _wake_transport():
     if _WAKE_NATIVE_TRIED:
         return _WAKE_NATIVE
     _WAKE_NATIVE_TRIED = True
-    try:
-        p = Path(__file__).resolve().parent / "wake_native.py"
-        spec = importlib.util.spec_from_file_location("_notice_spool_wake_native", p)
-        if spec is not None and spec.loader is not None:
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            _WAKE_NATIVE = mod
-    except Exception:
-        _WAKE_NATIVE = None
+    common = _COMMON
+    _WAKE_NATIVE = (common.load_sibling(Path(__file__).resolve().parent / "wake_native.py",
+                                        "_hermes_workflows_wake_native", memo=False)
+                    if common is not None else None)
     return _WAKE_NATIVE
 
 

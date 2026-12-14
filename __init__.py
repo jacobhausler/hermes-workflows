@@ -30,29 +30,21 @@ kind = _common.kind   # the door consults the ONE node-kind table (wfcommon.NODE
 
 # bd_2026-11-13-9i1: the `start` verb's synthesizer — bound by path like its
 # siblings, and handed this door's own wfcommon so one YAML policy serves both.
-_ws_spec = importlib.util.spec_from_file_location("_hermes_workflows_wfstart",
-                                                  Path(__file__).resolve().parent / "wfstart.py")
-assert _ws_spec is not None and _ws_spec.loader is not None
-_wfstart = importlib.util.module_from_spec(_ws_spec)
-_ws_spec.loader.exec_module(_wfstart)
-_wfstart.bind_wfcommon(_common)
-# PR-4: orphan-held awareness — advisory session-lifecycle observers (docs/orphan-held.md).
-_ow_spec = importlib.util.spec_from_file_location("_hermes_workflows_orphan_watch",
-                                                  Path(__file__).resolve().parent / "orphan_watch.py")
-assert _ow_spec is not None and _ow_spec.loader is not None
-_orphan_watch = importlib.util.module_from_spec(_ow_spec)
-_ow_spec.loader.exec_module(_orphan_watch)
-_orphan_watch.bind(_common)
+# PR-4: orphan-held awareness — advisory session-lifecycle observers
+# (docs/orphan-held.md).
 # est-i9bn0 H: the mid-turn notice spool — runner notices reach a BUSY owner
 # inside the turn (tool-result digest, once per window), and turn-end leftovers
 # fold into ONE wake. Door-owned module bound by path like its siblings; every
 # handler below is fail-open (a fault returns None, never damages a tool call).
-_ns_spec = importlib.util.spec_from_file_location("_hermes_workflows_notice_spool",
-                                                  Path(__file__).resolve().parent / "notice_spool.py")
-assert _ns_spec is not None and _ns_spec.loader is not None
-_notice_spool = importlib.util.module_from_spec(_ns_spec)
-_ns_spec.loader.exec_module(_notice_spool)
-_notice_spool.bind(_common)
+_wfstart = _common.load_sibling(Path(__file__).resolve().parent / "wfstart.py",
+                                "_hermes_workflows_wfstart", required=True,
+                                binder=lambda m: m.bind_wfcommon(_common))
+_orphan_watch = _common.load_sibling(Path(__file__).resolve().parent / "orphan_watch.py",
+                                     "_hermes_workflows_orphan_watch", required=True,
+                                     binder=lambda m: m.bind(_common))
+_notice_spool = _common.load_sibling(Path(__file__).resolve().parent / "notice_spool.py",
+                                     "_hermes_workflows_notice_spool", required=True,
+                                     binder=lambda m: m.bind(_common))
 
 
 def _coerce_graph(graph):
@@ -4594,21 +4586,9 @@ def _depth_session_join(session_id):
     if not isinstance(session_id, str) or not session_id:
         return None, "unknown"
     try:
-        import sqlite3
-        db = _common.hermes_home() / "state.db"
-        if not db.exists():
-            return None, "unknown"
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
-        try:
-            cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
-            row = (c.execute("select title from sessions where id=?",
-                             (session_id,)).fetchone()
-                   if {"id", "title"} <= cols else None)
-        finally:
-            c.close()
+        title = _common.session_title(session_id)   # the ONE state.db door
     except Exception:
         return None, "unknown"
-    title = row[0] if row else None
     if not isinstance(title, str):
         return None, "unknown"            # no row: nothing proven
     if not title.startswith(_WF_TITLE_PREFIX):
@@ -5418,6 +5398,12 @@ def act_status(args, _derived=None):
         # unreadable ledger reports signal "unknown", never a fabricated value
         # (4c.8). Absent the opt-in key, the payload is byte-identical.
         out["door"] = _common.door_view(_common.door_ledger_path())
+    # w2-23: the instant `runner_live`/`runner_lock` hold at — the read model
+    # stamps its own observation, so freshness is a payload fact, never an
+    # inference from when the consumer happened to call. Honest absence: a
+    # state dict without the stamp gains no key.
+    if st.get("observed_at") is not None:
+        out["observed_at"] = st["observed_at"]
     if "accounting" in st:
         out["accounting"] = st["accounting"]
     if "budget" in st:
@@ -6003,8 +5989,9 @@ def act_wait(args):
     # The wait-poll gate (perf lane wait-poll): the base loop re-derived the
     # ENTIRE read model every 2 s inside the gateway (~17 ms + one lock-probe
     # child per tick, up to the 330 s self-yield) and noticed a finished run
-    # only at the next tick (measured: median 1.96 s / worst 2.19 s after
-    # runner_exit.json landed). A tick now costs ONE stat — the exit receipt's
+    # only at the next tick (measured on 2.4.1, 2026-12-09, by the perf lane's
+    # repeated waits: median 1.96 s / worst 2.19 s after runner_exit.json landed
+    # — the lane recorded that spread, not its n). A tick now costs ONE stat — the exit receipt's
     # (mtime_ns, size), see _wait_receipt_sig — and a full derivation happens
     # when (a) the receipt moved, so a finished run is noticed within the next
     # sub-second tick at ANY point in the wait, or (b) _WAIT_FULL_S passed
@@ -6321,43 +6308,26 @@ def _wake_native():
     cannot be loaded — the seam maps that to not-delivered, never a raise."""
     global _WAKE_NATIVE
     if _WAKE_NATIVE is None:
-        try:
-            _wn_spec = importlib.util.spec_from_file_location(
-                "_hermes_workflows_wake_native",
-                Path(__file__).resolve().parent / "wake_native.py")
-            if _wn_spec is None or _wn_spec.loader is None:
-                return None
-            _mod = importlib.util.module_from_spec(_wn_spec)
-            _wn_spec.loader.exec_module(_mod)
-            _WAKE_NATIVE = _mod
-        except Exception:
-            return None
+        _WAKE_NATIVE = _common.load_sibling(Path(__file__).resolve().parent / "wake_native.py",
+                                            "_hermes_workflows_wake_native", memo=False)
     return _WAKE_NATIVE
 
 def _steer_session_row(title):
     """The state.db half of the steer-push fence (est-sy342.6 R2): exactly one
     open (ended_at null) sessions row under the launched title, carrying its
     runtime_generation. Returns ((session_id, generation), None) or
-    (None, the honest reason). Read-only through the ONE sessions-ro site; any
-    DB failure is a reason, never a raise — a locked or unreadable seat DB
-    means the push does not happen and the queue path serves (a profile-
-    routed child's row lives in another home: no row here, same safe
+    (None, the honest reason). Read-only through the ONE state.db door
+    (wfcommon.session_open_rows — that module owns the schema, this call site
+    owns the wording); any DB failure is a reason, never a raise — a locked or
+    unreadable seat DB means the push does not happen and the queue path serves
+    (a profile-routed child's row lives in another home: no row here, same safe
     degradation to the queue)."""
-    import sqlite3
     try:
-        db = Path(_common.hermes_home()) / "state.db"
-        if not db.exists():
-            return None, "no state.db under the seat home"
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True,
-                            timeout=STEER_PUSH_DB_TIMEOUT_S)
-        try:
-            rows = c.execute(
-                "select id, runtime_generation from sessions "
-                "where title=? and ended_at is null", (title,)).fetchall()
-        finally:
-            c.close()
+        rows = _common.session_open_rows(title, timeout=STEER_PUSH_DB_TIMEOUT_S)
     except Exception as exc:
         return None, f"state.db lookup failed ({type(exc).__name__})"
+    if rows is None:
+        return None, "no state.db under the seat home"
     if not rows:
         return None, "no open session row for the launched title"
     if len(rows) > 1:
@@ -7615,18 +7585,9 @@ def _watchdog_module():
     tree copy. redrive CONSUMES this module's `redrive.request` continuation
     and its P40 grant ledger — one authority for both file shapes, no second
     scheduler and no second copy of the constant next to the tick's."""
-    try:
-        spec = importlib.util.spec_from_file_location(
-            "_hermes_workflows_runner_watchdog",
-            Path(__file__).resolve().parent / "runner_watchdog.py")
-        if spec is None or spec.loader is None:
-            return None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        mod.bind(_common)
-        return mod
-    except Exception:
-        return None
+    return _common.load_sibling(Path(__file__).resolve().parent / "runner_watchdog.py",
+                                "_hermes_workflows_runner_watchdog", memo=False,
+                                binder=lambda m: m.bind(_common))
 
 def _receipt_at(rec):
     """When a preserved receipt landed, read from the keys a record ACTUALLY
@@ -9450,30 +9411,19 @@ def _fence_session_root(session_id):
         return None if v is False else v
     v = False          # False = rides (cached); None = transient doubt (not cached)
     try:
-        import sqlite3
-        db = _common.hermes_home() / "state.db"
-        if db.exists():
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
-            try:
-                cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
-                row = (c.execute("select title from sessions where id=?",
-                                 (session_id,)).fetchone()
-                       if {"id", "title"} <= cols else None)
-            finally:
-                c.close()
-            title = row[0] if row else None
-            if isinstance(title, str) and title.startswith("wf:"):
-                skey = title.split("#a", 1)[0]   # metrics' own key split
-                parts = skey.split(":")
-                if len(parts) >= 4:              # wf, run, node, at least one tail segment
-                    try:
-                        run = _common.find_run(_valid_run_id(parts[1]))
-                        v = (_fence_node_work_root(run, skey, parts[2])
-                             if (run / "run.json").is_file() else False)
-                    except ValueError:           # a title segment no run id can be
-                        v = False
-            else:
-                v = False
+        title = _common.session_title(session_id)   # the ONE state.db door
+        if isinstance(title, str) and title.startswith("wf:"):
+            skey = title.split("#a", 1)[0]   # metrics' own key split
+            parts = skey.split(":")
+            if len(parts) >= 4:              # wf, run, node, at least one tail segment
+                try:
+                    run = _common.find_run(_valid_run_id(parts[1]))
+                    v = (_fence_node_work_root(run, skey, parts[2])
+                         if (run / "run.json").is_file() else False)
+                except ValueError:           # a title segment no run id can be
+                    v = False
+        else:
+            v = False
     except Exception:
         v = None
     if v is None:
@@ -9645,12 +9595,10 @@ def register(ctx):
     # schema, and fail-open rule: node_telemetry.py (the docstring is its man
     # page). Cost: one module exec (defs only) + two os.environ reads.
     try:
-        _nt_spec = importlib.util.spec_from_file_location(
-            "_hermes_workflows_node_telemetry", HERE / "node_telemetry.py")
-        if _nt_spec is None or _nt_spec.loader is None:
+        _node_telemetry = _common.load_sibling(HERE / "node_telemetry.py",
+                                               "_hermes_workflows_node_telemetry")
+        if _node_telemetry is None:
             raise RuntimeError("node_telemetry.py not loadable")
-        _node_telemetry = importlib.util.module_from_spec(_nt_spec)
-        _nt_spec.loader.exec_module(_node_telemetry)
         _node_telemetry.register_observer_hooks(ctx)
     except Exception:
         pass  # fail-open: telemetry absent, plugin intact

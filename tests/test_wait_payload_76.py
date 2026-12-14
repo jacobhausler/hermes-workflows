@@ -352,6 +352,14 @@ def door_bytes(x):
     return json.dumps(x, ensure_ascii=False, default=str)   # the door's own serialization (handle())
 
 
+def quiet_bytes(x):
+    """door_bytes minus the liveness stamp. `observed_at` (w2-23) advances by
+    DESIGN on every read — it IS the freshness of the runner_live field — so the
+    quiet-payload equality below compares every other byte, which is what the
+    baseline the wire-byte legs need actually claims."""
+    return door_bytes({k: v for k, v in x.items() if k != "observed_at"})
+
+
 def door_ser(x):
     return len(door_bytes(x))
 
@@ -372,9 +380,10 @@ def settle(rid_, args=None, deadline_s=60):
     while True:
         s = door.act_status(dict({"run_id": rid_}, **(args or {})))
         cur = door_bytes(s)
-        if s.get("status") == "done" and not s.get("runner_live") and cur == prev:
+        if s.get("status") == "done" and not s.get("runner_live") \
+                and quiet_bytes(s) == prev:
             return s, cur
-        prev = cur
+        prev = quiet_bytes(s)
         if time.monotonic() >= end:
             raise AssertionError(f"run {rid_} did not settle: {cur[:200]}")
         time.sleep(0.25)
@@ -483,8 +492,9 @@ check("(b) detail=full ships NO output_budget receipt",
 #     apart from the fields only wait can add.
 wa = door.act_wait({"run_id": rid_a, "timeout": 0})
 wa_cmp = {k: v for k, v in wa.items() if k not in ("timeout_note", "note")}
-check("(c) wait on a terminal run == status on that run, whole answer, on the wire",
-      wa_cmp.get("status") == "done" and door_bytes(wa_cmp) == def_a_bytes,
+check("(c) wait on a terminal run == status on that run, whole answer, on the wire"
+      " (the liveness stamp excluded: two reads observe at two different instants)",
+      wa_cmp.get("status") == "done" and quiet_bytes(wa_cmp) == quiet_bytes(def_a),
       f"wait={len(door_bytes(wa_cmp))} status={len(def_a_bytes)}")
 
 # (d) a declared result node: with a large sibling it stays inline and the echo
@@ -734,18 +744,20 @@ if _dm is None:
     print("NOTE (g) wire-byte compare vs origin/main skipped: origin/main unresolvable in this checkout")
 else:
     _main_ans = door_bytes(_dm.act_status({"run_id": rid_g}))
-    check("(g) small terminal answer is byte-for-byte origin/main's act_status answer for the same run",
-          _main_ans == res_g_bytes,
+    check("(g) small terminal answer is origin/main's act_status answer for the same run,"
+          " byte-for-byte apart from the additive liveness stamp (w2-23)",
+          _main_ans == quiet_bytes(res_g),
           f"len(main)={len(_main_ans)} len(head)={len(res_g_bytes)}")
 
 # (h) boundary: an answer at or under the budget is returned untouched and
 #     knob-invariant; at EXACTLY the budget it carries no receipt.
-_g_base = unpointed(rid_g)[1]
+_g_s, _g_base = unpointed(rid_g)
 os.environ["WORKFLOW_STATUS_BUDGET"] = str(len(_g_base))
 edge_g, edge_g_bytes = settle(rid_g)
 del os.environ["WORKFLOW_STATUS_BUDGET"]
 check("(h) an under-budget answer is knob-invariant on the wire, and at exactly the budget it ships untouched with no receipt",
-      edge_g_bytes == _g_base == res_g_bytes and "output_budget" not in edge_g,
+      quiet_bytes(edge_g) == quiet_bytes(_g_s) == quiet_bytes(res_g)
+      and "output_budget" not in edge_g,
       f"edge={len(edge_g_bytes)} base={len(_g_base)} receipt={edge_g.get('output_budget')}")
 
 # (i) an over-budget answer with NOTHING pointable (every pointer bigger than
@@ -761,7 +773,7 @@ os.environ["WORKFLOW_STATUS_BUDGET"] = str(len(np_base_bytes) - 5)
 np_small, np_small_bytes = settle(rid_np)
 del os.environ["WORKFLOW_STATUS_BUDGET"]
 check("(i) over budget with nothing to point: no receipt, answer exactly as it ships today",
-      "output_budget" not in np_small and np_small_bytes == np_base_bytes,
+      "output_budget" not in np_small and quiet_bytes(np_small) == quiet_bytes(np_base),
       json.dumps(np_small.get("output_budget"))[:120])
 
 # (j) item 2: a committed output that is a dict CONTAINING a key named

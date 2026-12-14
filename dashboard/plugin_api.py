@@ -756,11 +756,8 @@ if router is not None:
             if _key not in _PROOF_FAIL_ONCE_DONE:
                 _PROOF_FAIL_ONCE_DONE.add(_key)
                 return {"ok": False, "error": "proof: transient (bench fail-once)"}
-        import importlib.util
-        spec = importlib.util.spec_from_file_location(
-            "_hermes_workflows_door", Path(__file__).resolve().parent.parent / "__init__.py")
-        door = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(door)
+        door = _workflow_common().load_sibling(
+            _PLUGIN_ROOT / "__init__.py", "_hermes_workflows_door", required=True)
         res = door._release_core(r, body.get("gate_id"), body.get("answer", ""), ui=True)
         try:
             _delay = int(os.environ.get("UI2_PROOF_GATE_POST_DELAY_MS", "0") or "0")
