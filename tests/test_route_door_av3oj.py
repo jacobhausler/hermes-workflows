@@ -433,14 +433,16 @@ class RawCatalogProviderPin(unittest.TestCase):
         cfg_mod.is_provider_enabled = lambda row: row.get("enabled", True)
         self.catalog_calls = []
 
-        def openrouter(*, cache_only=False):
-            self.catalog_calls.append(cache_only)
+        def openrouter_disk():
+            self.catalog_calls.append('disk')
             return [(mid, "") for row in self.ROWS if row["slug"] == "openrouter"
                     for mid in row["models"]]
 
         pkg.config = cfg_mod
         pkg.models = types.SimpleNamespace(
-            fetch_openrouter_models=openrouter,
+            _read_openrouter_catalog_disk=openrouter_disk,
+            fetch_openrouter_models=lambda **kwargs: self.fail('even cache_only can refresh'),
+            OPENROUTER_MODELS=[('bundled/vendor', '')],
             static_catalog=lambda slug: next(r["models"] for r in self.ROWS if r["slug"] == slug))
         pkg.model_switch = types.SimpleNamespace(
             _declared_model_ids=lambda value: [value] if isinstance(value, str) else list(value or []))
@@ -485,9 +487,19 @@ class RawCatalogProviderPin(unittest.TestCase):
         self.assertIn("provider_unrouted", seen, seen)
         for known in ("anthropic", "openrouter", "yardlocal"):
             self.assertIn(known, seen, seen)
-        # The core snapshot API must be used in its strictly offline mode.
+        # Even a cache_only network API call can schedule a daemon refresh.
         self.assertTrue(self.catalog_calls)
-        self.assertTrue(all(flag is True for flag in self.catalog_calls))
+        self.assertEqual({'disk'}, set(self.catalog_calls))
+
+    def test_cold_and_stale_router_reads_never_schedule_refresh(self):
+        models = sys.modules['hermes_cli'].models
+        stale = types.SimpleNamespace(curated=[('snapshot/model', '')], in_ttl=False)
+        for snap, expected in ((None, 'bundled'), (stale, 'snapshot')):
+            with self.subTest(expected=expected), patch.object(
+                    models, '_read_openrouter_catalog_disk', return_value=snap):
+                providers, vendors, _ = door._credentialed_provider_catalog()
+                self.assertIn('openrouter', providers)
+                self.assertIn(expected, vendors)
 
     def test_newly_authenticated_vendor_can_be_pinned_without_restarting(self):
         # An aggregator's vendor is initially refused, then accepted as its own

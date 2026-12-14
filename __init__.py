@@ -2373,7 +2373,18 @@ def _credentialed_provider_catalog():
         rows = {}
         for slug in _offline_core_provider_ids(cfg):
             if slug == "openrouter":
-                names = [mid for mid, _ in core_models.fetch_openrouter_models(cache_only=True)]
+                # Even cache_only schedules a refresh on Hermes 1.0.4.
+                # Read only the local snapshot (a list on older hosts).
+                read_disk = getattr(core_models, "_read_openrouter_catalog_disk", None)
+                try:
+                    snapshot = read_disk() if callable(read_disk) else None
+                except (OSError, TypeError, ValueError, AttributeError):
+                    snapshot = None
+                curated = getattr(snapshot, "curated", snapshot)
+                if not isinstance(curated, list) or not curated:
+                    curated = getattr(core_models, "OPENROUTER_MODELS", ())
+                names = [pair[0] for pair in curated if isinstance(pair, (list, tuple))
+                         and len(pair) == 2 and isinstance(pair[0], str)]
             elif slug == "nous":
                 from hermes_cli.model_switch_providers import _free_tier_nous_row
                 row = _free_tier_nous_row({"name": "Nous", "models": core_models.static_catalog(slug)})
