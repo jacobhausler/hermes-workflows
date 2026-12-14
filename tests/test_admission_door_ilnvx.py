@@ -194,7 +194,7 @@ os.chmod(SEATS / "d2", 0o555)
 wfc.door_stamp(LED2, "w7", "accepted", now=N)          # trim needed, fails
 check("B5 degraded writer: failed trim skips the append — file never grew, and"
       " every read of it is unknown (the degraded-writer behavior, read through the"
-      " canonical surface)", 
+      " canonical surface)",
       LED2.stat().st_size == size_before
       and wfc.door_view(LED2, now=N)["signal"] == "unknown")
 os.chmod(SEATS / "d2", 0o755)
