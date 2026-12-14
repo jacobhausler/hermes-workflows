@@ -239,14 +239,13 @@ def _roots_for(run=None):
     if run is not None:
         _add(Path(run).parent / ".notice-spool")
     if _COMMON is not None:
-        try:
-            _add(_COMMON.runs_root() / ".notice-spool")
-        except Exception:
-            pass
-        try:
-            _add(_COMMON.launch_runs_root() / ".notice-spool")
-        except Exception:
-            pass
+        # the pair's two halves, each INDEPENDENTLY guarded: a failing settings
+        # read must never hide the launch root, and vice versa (spool is best-effort).
+        for _half in (_COMMON.runs_root, _COMMON.launch_runs_root):
+            try:
+                _add(_half() / ".notice-spool")
+            except Exception:
+                pass
     return out
 
 

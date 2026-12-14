@@ -878,7 +878,7 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "dispatch", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions reach the owner session inside its own turn — batched tool-result digests while busy, one folded wake at turn end; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); dispatch=batch; list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "dispatch", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions reach the owner session inside its own turn — batched tool-result digests while busy, one folded wake at turn end; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); dispatch=batch; list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries the `example` KEY: the rule's minimal accepting fragment when one is banked for that row's node kind, null otherwise (a kind-mismatched fragment is never served); doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
         "run_id": {"type": "string", "description": "Run id (required for every action except run/start/dispatch/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
@@ -923,7 +923,7 @@ WORKFLOW_PARAMS = {
         "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, changed_fields (per-node changed FIELD names with value sizes), will_rerun, unchanged, invalidate_committed} ONLY — nothing is written, the runner is not touched; the models/routes echoes and the unified graph_diff are the detail:'full' surface (est-sy342.51: the default rows cover changed/added nodes only, so a preview scales with the amendment, not the graph). Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
         "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
         "accept_invalidate": {"type": ["boolean", "array"], "items": {"type": "string"}, "description": "amend: acknowledge the COLLATERAL receipts the write would newly invalidate — committed done/partial records whose own def the amendment does NOT edit but which get re-driven anyway (ancestor drift, re-pointing). Receipts on nodes the amendment's own def edits cover are AUTO-ACKED (the edit is the expressed intent; rows come classified `ack:\"def-edit\"`), and defaults-only amends gate on NOTHING (the blast radius compares author bytes, not post-bake churn — see references/operations.md §Amend for the efp consequence of churned defaults). Uncowered collateral refuses before graph.json/amends.jsonl/restart.request (error_type amend_invalidate_needs_ack) naming every receipt, unless this names them: true acks the whole set; a list of node ids must name every un-acked id. Records already stale under the current graph head (aftermath of an earlier acked amend) never re-gate. dry_run/diff previews the classified set as invalidate_committed; append-only amends need none."},
-        "timeout": {"type": "number", "description": "wait: max seconds to block while a runner is live (default 600, capped 1800). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
+        "timeout": {"type": "number", "description": f"wait: max seconds to block while a runner is live (default {_common.WAIT_BLOCK_DEFAULT_S}, capped {_common.WAIT_BLOCK_CAP_S}). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
         "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact for every non-terminal run (running, pending, held, interrupted) — those waits carry output pointers (keys+bytes) only. A terminal answer ships outputs inline UNLESS doing so would exceed the status budget (WORKFLOW_STATUS_BUDGET, default 80,000); then the largest outputs are pointed (result node last) and detail=\"full\" ships the bytes. amend/diff: 'full' returns today's payload — the unified graph_diff and per-node models/routes rows for EVERY node; the default preview stays small (est-sy342.51): lists + changed_fields (names+sizes) + route rows for changed/added nodes only."},
         "seats": {"type": "boolean", "description": "status: true attaches door:{signal, ewma_per_min, convoy_recent, create_recent, ledger_path} — the W0 admission door's ONE canonical answer to 'is the door open?', read from the shared create-rate ledger tail (est-ilnvx; est-sy342.34: create_failed outcomes arm the storm signal too, counted in create_recent). Unreadable ledger reads signal:unknown; the door never fabricates a number."},
         "plugin_dir": {"type": "string", "description": "doctor_version only: the plugin directory to read plugin.yaml/install.json from (default: this install's own dir). No other action reads it."},
@@ -1212,8 +1212,18 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
         else:
             near = _did_you_mean(m, sorted(set(tiers) | known))
             hint = f" — did you mean {near}?" if near else ""
+            # w2-20: name the stage the lookup exhausted. A guarded-import
+            # failure is an INSTALL DEFECT and must never read as "no such
+            # alias" — the operator would chase a typo that does not exist.
+            _stage = _common.alias_resolution(requested_model, seat, tiers, known)[2]
+            _why = {"core-unavailable":
+                    " (the installed core alias table is UNREADABLE — an install "
+                    "defect, not a missing alias)",
+                    "miss": " (the core alias table was read and has no such entry)"
+                    }.get(_stage, "")
             return (f"node {n['id']!r}: unknown model {m!r}{hint} — not a tier, alias, or "
-                    f"provider/model id; tiers: {sorted(tiers)}; aliases: {sorted(known)}", None, None)
+                    f"provider/model id{_why}; tiers: {sorted(tiers)}; "
+                    f"aliases: {sorted(known)}", None, None)
         # provider INHERITED from the model's alias when the node sets model but not
         # provider: a 'provider/model'-prefixed seat alias, a tier target, or a core
         # model_aliases entry carries its own route (the 19 "model X not supported when
@@ -2213,10 +2223,9 @@ def _legacy_twin_roots(resolved, subdir=None):
     dir. Every site that probes resolved-then-legacy (library shelf, lane
     registry, run census) takes its roots from here — the pair shape is never
     re-typed per site, so the sites can never drift apart again."""
-    legacy = _common.launch_runs_root()
-    if subdir:
-        legacy /= subdir
-    return [resolved] if legacy == resolved else [resolved, legacy]
+    roots = _common.runs_roots(resolved)
+    tail = [roots[1] / subdir] if subdir else [roots[1]]
+    return list(dict.fromkeys([roots[0]] + tail))
 
 def _valid_run_id(run_id):
     """run_dir's strict id law as its own step: ids double as directory names —
@@ -2364,8 +2373,9 @@ def _lane_shelf_guard(p):
     # own-shelf exemption and the S3 save lands); deleting CLAUSE B turns T5 RED
     # too (nothing vetoes the shared-shelf landing).
     def _stamped_runs_root():
-        override = os.environ.get("WF_RUNS_ROOT", "")
-        return Path(override) if override else _common.launch_runs_root()
+        # the runner's own stamp law, from the ONE accessor: WF_RUNS_ROOT wins,
+        # else the launch root (w2-19: no second env parse here).
+        return _common.launch_runs_root()
     raw_root = _stamped_runs_root()
     try:
         root_r = str(Path(str(raw_root)).resolve())
@@ -3274,8 +3284,7 @@ def act_validate(args):
                                            default_provider=(graph.get("defaults") or {}).get("provider"))
     if err:
         return {"ok": False, "error": err,
-                "errors": [{"node": None, "field": "model", "msg": err,
-                            "example": None}]}
+                "errors": [_common.refusal(err, field="model")]}
     out = {"ok": True, "errors": [], "resolved_routes": _routes_echo(routes),
            "hint": "validated only — nothing pinged or written; run it: workflow run graph=..."}
     # est-vj8m (#256 ask 2), UNION with s12 (#421): shape-p95 budget advisory
@@ -3673,7 +3682,7 @@ def _identity_stamps(args, graph, lib_name=None):
     launcher = _common.launcher_profile()
     if launcher != "default":
         out["dispatched_by"] = launcher
-    if launcher != "default" or os.environ.get("WF_RUNS_ROOT") \
+    if launcher != "default" or _common.runs_root_overridden() \
             or _common.settings_runs_root() is not None:
         out["launch_root"] = str(runs_root())
     for key in ("team", "lane_key"):
@@ -5492,7 +5501,7 @@ def _wait_foreign(args, st, resolved_via):
     resolved_via warning as the sibling status read."""
     note = ("run lives under a sibling root — this wait is read-only: resume/write "
             "verbs (wait-resume, release, amend, stop) must be issued from the owning home")
-    cap = min(float(args.get("timeout", 600)), 1800)
+    cap = min(float(args.get("timeout", _common.WAIT_BLOCK_DEFAULT_S)), _common.WAIT_BLOCK_CAP_S)
     t0 = time.time()
     while st["status"] in ("running", "pending") and st.get("runner_live"):
         if time.time() - t0 > cap:
@@ -5571,12 +5580,12 @@ def act_wait(args):
                 top_alive = bool(st.get("runner_live"))
         if not top_alive:
             _respawn_runner(r)  # only this explicit wait resumes unfinished work
-    cap = min(float(args.get("timeout", 600)), 1800)
-    # fb-validator-duo (2026-09-26): the clamp stays (harness deadline guard), but a
-    # silent cut is a papercut — echo it in the result when it bites.
-    raw_timeout = args.get("timeout", 600)
-    clamp_note = (f"timeout clamped to 1800s (requested {raw_timeout})"
-                  if float(raw_timeout) > 1800 else None)
+    # fb-validator-duo (2026-09-26): echo the clamp when it bites.
+    raw_timeout = args.get("timeout", _common.WAIT_BLOCK_DEFAULT_S)
+    requested = float(raw_timeout)
+    cap = min(requested, _common.WAIT_BLOCK_CAP_S)
+    clamp_note = (f"timeout clamped to {_common.WAIT_BLOCK_CAP_S}s (requested {raw_timeout})"
+                  if requested > _common.WAIT_BLOCK_CAP_S else None)
     def _echo(out):
         if clamp_note and isinstance(out, dict) and "error" not in out:
             out["timeout_note"] = clamp_note
@@ -8189,11 +8198,9 @@ def act_gc(args):
                              "nothing was cut",
                     "error_type": "gc_bad_arg"}
     else:
-        roots = [_common.runs_root()]
-        legacy = _common.launch_runs_root()
-        if legacy != roots[0]:
-            roots.append(legacy)   # the same pair list() reads: profile-scoped doors
-                                   # must reap the launch-root husks too
+        roots = _common.runs_root_list()   # the same pair list() reads:
+                                   # profile-scoped doors must reap the
+                                   # launch-root husks too
     roots_absent = [str(r) for r in roots if not r.is_dir()]
     roots = [r for r in roots if r.is_dir()]
     cold = Path(str(args.get("cold_store") or (roots[0] / "gc-archive"))).expanduser() \

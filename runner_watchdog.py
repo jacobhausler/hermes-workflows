@@ -334,13 +334,13 @@ def _prune_lanes(states):
     Under the entry's own lock, re-read after claiming it, so a concurrent
     relaunch (which rewrites the entry) is never clobbered."""
     removed = []
-    roots = [Path(_COMMON.runs_root())]
+    # resolved-first pair from the ONE constructor; a launch-half failure still
+    # leaves the resolved root (the tick must not die over the twin).
+    primary = Path(_COMMON.runs_root())
     try:
-        legacy = Path(_COMMON.launch_runs_root())
-        if legacy != roots[0]:
-            roots.append(legacy)
+        roots = [Path(r) for r in _COMMON.runs_root_list(primary)]
     except Exception:
-        pass
+        roots = [primary]
     for root in roots:
         for p in sorted((root / "lanes").glob("*.json")):
             lock = p.with_suffix(".lock")

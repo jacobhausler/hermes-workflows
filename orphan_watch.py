@@ -58,27 +58,22 @@ def _now():
 
 def enabled():
     """Default ON (`orphan_watch` owner setting; only an explicit false-ish value disables)."""
+    if _COMMON is None:
+        return True
     try:
-        v = _COMMON.owner_setting("orphan_watch")
+        return _COMMON.flag_value(_COMMON.owner_setting("orphan_watch"), default=True)
     except Exception:
         return True
-    if v is None:
-        return True
-    if isinstance(v, str):
-        return v.strip().lower() not in ("0", "false", "no", "off")
-    return bool(v)
 
 
 def _roots():
+    # resolved-first pair from the ONE constructor; a launch-half failure still
+    # leaves the resolved root (this watcher is advisory, never fatal).
     primary = Path(_COMMON.runs_root())
-    roots = [primary]
     try:
-        legacy = Path(_COMMON.launch_runs_root())
-        if legacy != primary:
-            roots.append(legacy)
+        return [Path(r) for r in _COMMON.runs_root_list(primary)]
     except Exception:
-        pass
-    return roots
+        return [primary]
 
 
 def index_path():
