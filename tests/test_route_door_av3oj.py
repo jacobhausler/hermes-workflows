@@ -357,13 +357,13 @@ class CoreCredentialReadFallback(unittest.TestCase):
 
     def test_unavailable_core_module_pins_the_fallback(self):
         absent = {"hermes_cli": None, "hermes_cli.config": None,
-                  "hermes_cli.model_switch_providers": None}
+                  "hermes_cli.models": None}
         with patch.dict(sys.modules, absent):
             ids, vendors, prov = door._credentialed_provider_catalog()
         self.assertEqual(set(), ids)
         self.assertEqual(set(), vendors)
         self.assertEqual(door._CRED_CATALOG_UNAVAILABLE, prov.get("source"), prov)
-        # renamed: hermes_cli.config is importable, model_switch_providers is not.
+        # renamed: hermes_cli.config is importable, the local catalog API is not.
         pkg = types.ModuleType("hermes_cli")
         cfg_mod = types.ModuleType("hermes_cli.config")
         cfg_mod.load_config_readonly = lambda: {"providers": {"yardlocal": {}}}
@@ -372,6 +372,11 @@ class CoreCredentialReadFallback(unittest.TestCase):
             ids2, vendors2, prov2 = door._credentialed_provider_catalog()
         self.assertEqual((set(), set()), (ids2, vendors2))
         self.assertEqual(door._CRED_CATALOG_UNAVAILABLE, prov2.get("source"), prov2)
+
+    def test_opaque_explicit_pin_survives_unavailable_catalog(self):
+        with patch.object(door, "_configured_provider_ids", return_value={"yardlocal"}), \
+             patch.object(door, "_credentialed_provider_catalog", unavailable_catalog):
+            self.assertTrue(door._provider_claim_ok("provider-not-known-to-this-core"))
 
 
 class RawCatalogProviderPin(unittest.TestCase):
@@ -425,20 +430,27 @@ class RawCatalogProviderPin(unittest.TestCase):
         pkg = types.ModuleType("hermes_cli"); pkg.__path__ = []
         cfg_mod = types.ModuleType("hermes_cli.config")
         cfg_mod.load_config_readonly = lambda: dict(self.CFG)
-        msp = types.ModuleType("hermes_cli.model_switch_providers")
+        cfg_mod.is_provider_enabled = lambda row: row.get("enabled", True)
+        self.catalog_calls = []
 
-        def list_authenticated_providers(**kw):
-            self.catalog_kw = kw
-            return [dict(r) for r in self.ROWS]
-        msp.list_authenticated_providers = list_authenticated_providers
+        def openrouter(*, cache_only=False):
+            self.catalog_calls.append(cache_only)
+            return [(mid, "") for row in self.ROWS if row["slug"] == "openrouter"
+                    for mid in row["models"]]
+
         pkg.config = cfg_mod
-        pkg.model_switch_providers = msp
+        pkg.models = types.SimpleNamespace(
+            fetch_openrouter_models=openrouter,
+            static_catalog=lambda slug: next(r["models"] for r in self.ROWS if r["slug"] == slug))
+        pkg.model_switch = types.SimpleNamespace(
+            _declared_model_ids=lambda value: [value] if isinstance(value, str) else list(value or []))
         fake = patch.dict(sys.modules, {"hermes_cli": pkg, "hermes_cli.config": cfg_mod,
-                                        "hermes_cli.model_switch_providers": msp})
+                                        "hermes_cli.models": pkg.models,
+                                        "hermes_cli.model_switch": pkg.model_switch})
         fake.start()
         self.addCleanup(fake.stop)
-        self.catalog_kw = {}
-        for target, value in (("model_tiers", lambda: {}),
+        for target, value in (("_offline_core_provider_ids", lambda _: {r["slug"] for r in self.ROWS}),
+                              ("model_tiers", lambda: {}),
                               ("_provider_listing", lambda p: None),
                               ("_spawn_runner", lambda r: None)):
             p = patch.object(door, target, value, create=True)
@@ -473,9 +485,37 @@ class RawCatalogProviderPin(unittest.TestCase):
         self.assertIn("provider_unrouted", seen, seen)
         for known in ("anthropic", "openrouter", "yardlocal"):
             self.assertIn(known, seen, seen)
-        # the raw rows DID flow through the plugin's own classification (offline form)
-        self.assertIs(True, self.catalog_kw.get("non_blocking_catalogs"))
-        self.assertIs(False, self.catalog_kw.get("probe_custom_providers"))
+        # The core snapshot API must be used in its strictly offline mode.
+        self.assertTrue(self.catalog_calls)
+        self.assertTrue(all(flag is True for flag in self.catalog_calls))
+
+    def test_newly_authenticated_vendor_can_be_pinned_without_restarting(self):
+        # An aggregator's vendor is initially refused, then accepted as its own
+        # provider as soon as the core status changes, with no mutation of the row.
+        self.test_vendor_namespace_is_refused_as_an_explicit_pin()
+        self.ROWS = [*self.ROWS, {"slug": "anthropic", "models": ["claude-x"]}]
+        self.record = {"provider": "anthropic", "model": "claude-x"}
+        out = door.act_run({"graph": {"name": "raw-native", "nodes": [
+            agent_node("a", provider="anthropic", model="claude-x")]}, "dry_run": True})
+        self.assertIsNone(out.get("error"), out)
+        self.assertEqual([("anthropic", "claude-x")], self.pings)
+
+    def test_configured_router_is_a_literal_namespace_not_a_vendor_pin(self):
+        self.ROWS = []
+        self.CFG = {"providers": {
+            "yardlocal": {"models": {"localvendor/name": {}}},
+            "disabled": {"enabled": False, "models": "hiddenvendor/name"},
+        }}
+        ids, vendors, _ = door._credentialed_provider_catalog()
+        self.assertEqual({"yardlocal"}, ids)
+        self.assertEqual({"localvendor"}, vendors)
+        self.assertFalse(self.catalog_calls)
+
+    def test_configured_names_extend_catalog_before_aggregator_classification(self):
+        self.CFG = {"providers": {"openrouter": {"models": "bare-model"}}}
+        ids, vendors, _ = door._credentialed_provider_catalog()
+        self.assertEqual({"openrouter"}, ids)
+        self.assertEqual(set(), vendors)  # the authenticated row is no longer all compound
 
     def _assert_stock_pin_passes(self):
         n = agent_node("a", provider="openrouter", model="qwen38-next")

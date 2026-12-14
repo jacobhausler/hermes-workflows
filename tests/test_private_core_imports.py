@@ -51,8 +51,11 @@ import importlib.util
 import re
 import sys
 import threading
-import time
+import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import Empty, Queue
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -95,32 +98,27 @@ ALLOW_LIST = {
     ("__init__.py", "hermes_cli.models.cached_provider_model_ids"):
         "_provider_listing and the ping child's catalog leg: except Exception -> "
         "None -> _alive_after_echo degrades to liveness: unknown, never dead/block",
-    # --- est-av3oj W3-S1 (c′): the door ASKS core for the credential half instead of
-    # keeping a second list (plan §5: the provider registry is the one place). No
-    # public plugin surface covers the picker's authenticated list.
-    ("__init__.py", "hermes_cli.model_switch_providers.list_authenticated_providers"):
-        "_credentialed_provider_catalog: except Exception -> _CRED_CATALOG_UNAVAILABLE "
-        "provenance -> _provider_door_refusal returns None (fail-open: the seat keeps "
-        "today's prefix-only rule and launches), pinned by "
-        "test_route_door_av3oj.test_unavailable_core_module_pins_the_fallback",
-    # --- agent.models_dev: the SAME catalog read's cache gate. The picker's registry
-    # read is network-allowed by default and `non_blocking_catalogs` does not cover it,
-    # so the door asks core for the registry on its documented cache-only face
-    # (`allow_network=False`) while the picker runs: curated/cached rows, never a
-    # submit-path request. A cold host keeps the rows core can serve without I/O and
-    # stays fail-open; no public plugin surface exposes the registry read.
-    ("__init__.py", "agent.models_dev"):
-        "`_catalogs_cache_only` swaps `fetch_models_dev` for its `allow_network=False` "
-        "face around `list_authenticated_providers`, restored in `finally`; any import "
-        "failure -> the caller's own `except Exception` -> _CRED_CATALOG_UNAVAILABLE",
-    # --- hermes_cli.model_catalog: the SAME read's curated-row seam. `get_catalog()`
-    # blocks on a manifest fetch (8 s × two URLs) when the profile has no disk copy, so
-    # the submit path waited on the model-catalog mirrors too. The gate serves the disk
-    # cache only ({} when absent) and restores the real reader in `finally`.
-    ("__init__.py", "hermes_cli.model_catalog"):
-        "`_catalogs_cache_only` swaps `get_catalog` for a disk-cache-only shim "
-        "(`_read_disk_cache` + `_remember`) around the picker read; any import failure "
-        "-> the caller's own `except Exception` -> _CRED_CATALOG_UNAVAILABLE",
+    # est-av3oj W3-S1: no public plugin API exposes refresh-free provider status.
+    # These lazy imports share the _CRED_CATALOG_UNAVAILABLE fallback, exercised
+    # with missing and renamed core modules in test_route_door_av3oj.py.
+    ("__init__.py", "hermes_cli.auth"):
+        "offline provider registry, credential-store and refresh-free status readers; never get_auth_status",
+    ("__init__.py", "hermes_cli.models"):
+        "static_catalog and OpenRouter snapshot only, never the network-backed provider list",
+    ("__init__.py", "hermes_cli.model_switch._scoped_key_env"):
+        "only the calling profile's key evidence may credit a provider",
+    ("__init__.py", "hermes_cli.model_switch._declared_model_ids"):
+        "core's config model shapes feed offline aggregator namespace classification",
+    ("__init__.py", "hermes_cli.model_switch_providers._has_fast_aws_sdk_signal"):
+        "structural AWS credential evidence, without SDK instance metadata probes",
+    ("__init__.py", "hermes_cli.model_switch_providers._free_tier_nous_row"):
+        "a guest's welcome row must not expand into the full Portal catalog",
+    ("__init__.py", "agent.anthropic_credentials.read_claude_code_credentials"):
+        "honors core's external-credential adoption law without refreshing",
+    ("__init__.py", "agent.anthropic_credentials.read_hermes_oauth_credentials"):
+        "local Anthropic OAuth file instead of provider status that can refresh",
+    ("__init__.py", "agent.vertex_adapter.has_vertex_credentials"):
+        "local ADC/config evidence, without retrieving a token",
     # --- hermes_cli.process_identity: the Darwin-side identity probe for the
     # bd_2026-11-13-kwb core-registry handoff (process_birth: the kernel start
     # psutil reports identically in every process, #140580). No public surface
@@ -169,111 +167,141 @@ def _load_door():
     return door
 
 
-def _core_catalog_modules():
-    """``(agent.models_dev, hermes_cli.model_catalog)`` or ``(None, None)``."""
-    try:
-        from agent import models_dev as md
-        from hermes_cli import model_catalog as mc
-        return md, mc
-    except Exception:
-        return None, None
-
-
-def leg_cache_only_race():
-    """Overlapping ``_catalogs_cache_only`` contexts must restore the ORIGINALS.
-
-    Captured outside ``_CRED_CATALOG_LOCK``, the second caller saves the first
-    caller's cache-only wrapper as its "original", restores that wrapper on exit,
-    and the process reads cache-only catalogs until restart.
-    """
-    md, mc = _core_catalog_modules()
-    if md is None:
-        print("SKIP: cache-only race leg — core modules agent.models_dev / "
-              "hermes_cli.model_catalog are not importable on this host")
-        return True
-    orig_fetch, orig_catalog = md.fetch_models_dev, mc.get_catalog
+def leg_catalog_isolation():
+    """Two workflow reads can overlap, with an unrelated core reader in flight."""
     door = _load_door()
+    entered = Queue()
+    release = threading.Event()
 
-    a_in, b_started = threading.Event(), threading.Event()
-    errors = []
+    def parked():
+        entered.put(None)
+        if not release.wait(15):
+            raise TimeoutError("unrelated reader never finished")
 
-    def worker_a():
+    def old_picker(**_):
+        parked()
+        return [{"slug": "router", "models": ["vendor/model"]}]
+
+    def new_status(*_):
+        parked()
+        return {"router"}
+
+    def registry(force_refresh=False, *, allow_network=True):
+        return {"network_allowed": allow_network}
+
+    def manifest():
+        return {"original": True}
+
+    agent = types.ModuleType("agent")
+    cli = types.ModuleType("hermes_cli")
+    agent.models_dev = types.SimpleNamespace(fetch_models_dev=registry)
+    cli.model_catalog = types.SimpleNamespace(get_catalog=manifest, _read_disk_cache=lambda: (None, 0))
+    cli.model_switch_providers = types.SimpleNamespace(list_authenticated_providers=old_picker)
+    cli.model_switch = types.SimpleNamespace(_declared_model_ids=lambda value: list(value or []))
+    cli.config = types.SimpleNamespace(load_config_readonly=lambda: {}, is_provider_enabled=lambda _: True)
+    cli.models = types.SimpleNamespace(static_catalog=lambda _: ["vendor/model"])
+    modules = {"agent": agent, "agent.models_dev": agent.models_dev, "hermes_cli": cli}
+    modules.update({f"hermes_cli.{name}": getattr(cli, name) for name in
+                    ("model_catalog", "model_switch_providers", "model_switch", "config", "models")})
+
+    def unrelated_read():
         try:
-            with door._catalogs_cache_only():
-                a_in.set()
-                b_started.wait(30)      # B is at (or past) the lock entry now
-                time.sleep(0.4)         # stay inside long enough to be captured
-        except Exception as exc:
-            errors.append(("A", repr(exc)))
+            entered.get(timeout=5)
+            # These are ordinary core reads, not participants in the workflow's policy.
+            reader = (agent.models_dev.fetch_models_dev, cli.model_catalog.get_catalog)
+            observed = (reader[0] is registry, reader[1] is manifest, reader[0](), reader[1]())
+            try:
+                entered.get(timeout=5)
+                return observed, True
+            except Empty:
+                return observed, False
+        finally:
+            release.set()
 
-    def worker_b():
-        try:
-            b_started.set()
-            with door._catalogs_cache_only():
-                pass
-        except Exception as exc:
-            errors.append(("B", repr(exc)))
-
-    ta = threading.Thread(target=worker_a, daemon=True)
-    ta.start()
-    if not a_in.wait(30):
-        print("FAIL: cache-only race leg — thread A never entered the context")
-        return False
-    tb = threading.Thread(target=worker_b, daemon=True)
-    tb.start()
-    ta.join(60)
-    tb.join(60)
-
-    leaked = []
-    if md.fetch_models_dev is not orig_fetch:
-        leaked.append("agent.models_dev.fetch_models_dev left as "
-                      f"{getattr(md.fetch_models_dev, '__name__', '?')}")
-    if mc.get_catalog is not orig_catalog:
-        leaked.append("hermes_cli.model_catalog.get_catalog left as "
-                      f"{getattr(mc.get_catalog, '__name__', '?')}")
-    # Never leave a failed leg's leak behind for the rest of this process.
-    md.fetch_models_dev, mc.get_catalog = orig_fetch, orig_catalog
-    if errors or leaked:
-        print(f"FAIL: cache-only race leg — overlapping contexts left core patched "
-              f"({leaked or errors})")
-        return False
-    print("PASS: cache-only race leg — after overlapping contexts both core "
-          "attributes are the ORIGINALS (fetch_models_dev, get_catalog)")
+    with patch.dict(sys.modules, modules), patch.object(door, "_offline_core_provider_ids", new_status, create=True):
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            workers = [pool.submit(door._credentialed_provider_catalog) for _ in range(2)]
+            reader = pool.submit(unrelated_read)
+            observed, overlapped = reader.result(timeout=12)
+            results = [worker.result(timeout=12)[:2] for worker in workers]
+        expected = (True, True, {"network_allowed": True}, {"original": True})
+        if observed != expected or not overlapped or results != [({"router"}, {"vendor"})] * 2:
+            print(f"FAIL: unrelated catalog reader={observed!r}, overlapped={overlapped}, reads={results!r}")
+            return False
+        if (agent.models_dev.fetch_models_dev, cli.model_catalog.get_catalog) != (registry, manifest):
+            print("FAIL: catalog function replacement outlived workflow reads")
+            return False
+    print("PASS: concurrent catalog reads overlap without changing an unrelated core reader")
     return True
 
 
-def leg_cache_only_shim_active():
-    """Inside one context, the registry read is the cache-only face."""
-    md, _mc = _core_catalog_modules()
-    if md is None:
-        print("SKIP: cache-only shim leg — agent.models_dev not importable on this host")
-        return True
+def leg_null_provider_slice_isolated():
+    """A malformed provider slice cannot erase a different provider or open a pin."""
     door = _load_door()
-    orig = md.fetch_models_dev
-    seen = []
+    rows = {"openrouter": None, "anthropic": [{"access_token": "fixture-only"}]}
+    core = types.ModuleType("hermes_cli")
+    core.__path__ = []
+    auth = types.ModuleType("hermes_cli.auth")
+    auth.PROVIDER_REGISTRY = {
+        "anthropic": types.SimpleNamespace(api_key_env_vars=(), auth_type="api_key")
+    }
+    auth.read_credential_pool = lambda: rows
+    auth.has_usable_secret = lambda _name: False
+    auth.AuthError = type("AuthError", (Exception,), {})
+    auth.resolve_qwen_runtime_credentials = lambda **_kwargs: {}
+    auth.get_provider_auth_state = lambda _slug: {}
+    auth.get_external_process_provider_status = lambda _slug: {"configured": False}
 
-    def recorder(force_refresh=False, *, allow_network=True):
-        seen.append(allow_network)
-        return {"models": {}}
+    config = types.ModuleType("hermes_cli.config")
+    config.load_config_readonly = lambda: {"providers": {"yardlocal": {}}}
+    config.is_provider_enabled = lambda _row: True
+    models = types.ModuleType("hermes_cli.models")
+    models.static_catalog = lambda slug: ["claude-fixture"] if slug == "anthropic" else []
+    models.fetch_openrouter_models = lambda **_kwargs: []
+    model_switch = types.ModuleType("hermes_cli.model_switch")
+    model_switch._scoped_key_env = lambda name: name
+    model_switch._declared_model_ids = lambda value: [value] if isinstance(value, str) else list(value or [])
+    providers = types.ModuleType("hermes_cli.model_switch_providers")
+    providers._has_fast_aws_sdk_signal = lambda: False
+    agent = types.ModuleType("agent")
+    agent.__path__ = []
+    anthropic_credentials = types.ModuleType("agent.anthropic_credentials")
+    anthropic_credentials.read_claude_code_credentials = lambda: None
+    anthropic_credentials.read_hermes_oauth_credentials = lambda: None
+    vertex = types.ModuleType("agent.vertex_adapter")
+    vertex.has_vertex_credentials = lambda: False
 
-    md.fetch_models_dev = recorder
-    try:
-        with door._catalogs_cache_only() as active:
-            shim_installed = md.fetch_models_dev is not recorder
-            md.fetch_models_dev(False)
-        restored = md.fetch_models_dev is recorder
-    finally:
-        md.fetch_models_dev = orig
-    if active is not True or not shim_installed:
-        print("SKIP: cache-only shim leg — no patch surface on this host "
-              f"(yielded {active!r}, shim_installed={shim_installed})")
-        return True
-    if not seen or seen[0] is not False or not restored:
-        print(f"FAIL: cache-only shim leg — recorded allow_network={seen!r} "
-              f"restored={restored} (want allow_network=False recorded once)")
+    core.auth, core.config, core.models = auth, config, models
+    core.model_switch, core.model_switch_providers = model_switch, providers
+    modules = {
+        "agent": agent,
+        "agent.anthropic_credentials": anthropic_credentials,
+        "agent.vertex_adapter": vertex,
+        "hermes_cli": core,
+        "hermes_cli.auth": auth,
+        "hermes_cli.config": config,
+        "hermes_cli.models": models,
+        "hermes_cli.model_switch": model_switch,
+        "hermes_cli.model_switch_providers": providers,
+    }
+    graph = {"nodes": [{"id": "fixture", "type": "agent", "model": "opaque-model",
+                        "provider": "truly-missing-provider"}]}
+    failures = []
+    with patch.dict(sys.modules, modules):
+        with patch.object(door, "model_tiers", lambda: {}):
+            with patch.object(door, "_seat_model_cfg", lambda: {"default": "seat-default", "aliases": {}}):
+                for malformed in (None, 17):
+                    rows["openrouter"] = malformed
+                    credentialed, _vendors, provenance = door._credentialed_provider_catalog()
+                    refused = door._provider_unrouted_claims(graph, pins_only=True)
+                    if "anthropic" not in credentialed or provenance.get("source") == door._CRED_CATALOG_UNAVAILABLE:
+                        failures.append(f"slice={type(malformed).__name__}: Anthropic credential lost or catalog unavailable")
+                    if not refused or "truly-missing-provider" not in " ".join(refused.get("bad", [])):
+                        failures.append(f"slice={type(malformed).__name__}: unknown pin admitted")
+    if failures:
+        print("FAIL: " + "; ".join(failures))
         return False
-    print("PASS: cache-only shim leg — inside the context fetch_models_dev(False) "
-          "lands with allow_network=False and the context yields True")
+    print("PASS: null and scalar provider slices preserve Anthropic evidence and refuse unknown pins")
     return True
 
 
@@ -305,11 +333,9 @@ def load_lint():
 
 
 def main():
-    # Shim legs first: they pin the repair4/catalog-race cure in __init__.py.
-    legs_ok = leg_cache_only_race()
-    legs_ok = leg_cache_only_shim_active() and legs_ok
-    if not legs_ok:
-        print("FAIL: _catalogs_cache_only legs red (see the FAIL lines above)")
+    if not leg_catalog_isolation():
+        sys.exit(1)
+    if not leg_null_provider_slice_isolated():
         sys.exit(1)
 
     lint, skip_reason = load_lint()

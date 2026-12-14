@@ -7,7 +7,7 @@ state (one runner process per run, detached out of the caller's tree at spawn #8
 """
 import asyncio
 import contextlib
-import importlib.util, json, math, os, re, select, shutil, stat, subprocess, sys, threading, time
+import importlib.util, json, math, os, re, select, shutil, stat, subprocess, sys, time
 import fcntl, hashlib, uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1282,8 +1282,8 @@ def _provider_pin_surface():
     provider ids core reports as credentialed. A routing aggregator's vendor namespaces
     are NOT provider claims and never enter this set (est-2ek.1.46) — `anthropic/…` is a
     model literal, `provider: anthropic` is a claim this set answers. An EMPTY surface
-    means the seat declared no provider surface at all, so the pin passes: absence of
-    evidence never blocks (#25).
+    means the seat declared no provider surface or core could not answer, so the pin
+    passes: absence of evidence never blocks (#25).
 
     The door's REFUSAL law is not here: `_provider_unrouted_claims` owns it, and it adds
     two things this set cannot express — the vendor half (a `provider/` model prefix may
@@ -1296,7 +1296,7 @@ def _provider_pin_surface():
     declared = set(_configured_provider_ids())
     cred, _vendors, prov = _credentialed_provider_catalog()
     if prov.get("source") == _CRED_CATALOG_UNAVAILABLE:
-        return declared
+        return set()  # agree with the launch gate: an incomplete catalog cannot disprove a pin
     return declared | {str(x) for x in (cred or set())}
 
 
@@ -2233,61 +2233,81 @@ def _seat_model_cfg():
         pass
     return out
 
-_CRED_CATALOG_UNAVAILABLE = "core list_authenticated_providers unavailable (not importable, or the read raised)"
+_CRED_CATALOG_UNAVAILABLE = "core offline provider catalog unavailable"
 
-_CRED_CATALOG_LOCK = threading.RLock()   # reentrant: a nested read in one thread must not self-deadlock
 
-@contextlib.contextmanager
-def _catalogs_cache_only():
-    """Run core's provider-catalog reads on their cache-only faces, never a request.
+def _offline_core_provider_ids(cfg):
+    """Local credential evidence, not a login check or an interactive picker read."""
+    from hermes_cli import auth
+    from hermes_cli.model_switch import _scoped_key_env
+    from hermes_cli.model_switch_providers import _has_fast_aws_sdk_signal
+    from agent.anthropic_credentials import read_claude_code_credentials, read_hermes_oauth_credentials
+    from agent.vertex_adapter import has_vertex_credentials
 
-    Core's picker opens with `fetch_models_dev()` at the network-allowed default and its
-    curated rows ride `model_catalog.get_catalog()`, which blocks on a manifest fetch
-    (`DEFAULT_FETCH_TIMEOUT` 8 s, two URLs) whenever the profile has no disk copy. So a
-    read documented as "curated/cached catalogs, no live endpoint probes" opened three
-    external routes on any host without those caches — models.dev plus the two
-    model-catalog mirrors, measured 1.0-6.0 s cold here and up to the fetch timeouts on
-    a degraded link — and `non_blocking_catalogs=True` governs only the PER-PROVIDER
-    catalogs, not these two. Both have a documented cache-only face (`allow_network=False`
-    for the registry; disk-cache-only `get_catalog` below), so the door asks through
-    those instead of refusing the read: a cold host gets the rows core can serve without
-    I/O and stays fail-open, and no submit ever waits on an external route. Serialized:
-    the swaps are module attributes, so a concurrent submit must not see the raw window."""
-    # Capture under the lock: an attribute swapped by another thread must never be
-    # saved as this frame's "original", or the cache-only wrapper becomes permanent.
-    with _CRED_CATALOG_LOCK:
-        patches = []
+    # list_available_providers() looks local but calls live auth status: Nous can
+    # refresh a grant and the AWS SDK can probe metadata. load_pool() can run
+    # provider-owned seed hooks. Read the registry and persisted evidence instead.
+    store = auth.read_credential_pool()
+    model_cfg = cfg.get("model")
+    model_cfg = model_cfg if isinstance(model_cfg, dict) else {}
+
+    def has_key(names):
+        return any(auth.has_usable_secret(_scoped_key_env(name)) for name in names if name)
+
+    def stored(slug):
+        entries = store.get(slug)
+        if not isinstance(entries, (list, tuple)):
+            return False
+        for row in entries:
+            if not isinstance(row, dict) or row.get("last_status") == "dead":
+                continue
+            source = str(row.get("source") or "")
+            if source.startswith("env:"):
+                if has_key((source[4:],)):  # don't credit a pooled copy of a removed env key
+                    return True
+            elif row.get("access_token") or row.get("agent_key"):
+                return True
+        return False
+
+    ids = set()
+    for slug, provider in auth.PROVIDER_REGISTRY.items():
+        if has_key(provider.api_key_env_vars) or stored(slug):
+            ids.add(slug)
+        elif provider.auth_type.startswith("oauth"):
+            # The state reader retains core's profile/root ownership rules. No
+            # refresh is attempted here; quota/expiry belong to route liveness.
+            state = auth.get_provider_auth_state(slug) or {}
+            tokens = state.get("tokens") or state
+            if isinstance(tokens, dict) and (tokens.get("access_token") or tokens.get("refresh_token")):
+                ids.add(slug)
+        elif provider.auth_type == "aws_sdk" and _has_fast_aws_sdk_signal():
+            ids.add(slug)
+        elif provider.auth_type == "vertex" and has_vertex_credentials():
+            ids.add(slug)
+        elif provider.auth_type == "external_process" and auth.get_external_process_provider_status(slug).get("configured"):
+            ids.add(slug)
+
+    # The OpenRouter API-key special case is not in core's auth registry.
+    if has_key(("OPENROUTER_API_KEY",)) or stored("openrouter"):
+        ids.add("openrouter")
+    if "anthropic" not in ids and (read_hermes_oauth_credentials() or read_claude_code_credentials()):
+        ids.add("anthropic")
+    if "qwen-oauth" not in ids:
         try:
-            from agent import models_dev as _md
-            _fetch = _md.fetch_models_dev
+            # Legacy Qwen CLI credentials live outside Hermes's auth store.
+            if auth.resolve_qwen_runtime_credentials(refresh_if_expiring=False).get("api_key"):
+                ids.add("qwen-oauth")
+        except auth.AuthError:
+            pass
 
-            def _dev_cache_only(force_refresh: bool = False, *, allow_network: bool = True) -> dict:
-                return _fetch(force_refresh, allow_network=False)
-            patches.append((_md, "fetch_models_dev", _fetch, _dev_cache_only))
-        except Exception:
-            pass                               # no core registry to gate
-        try:
-            from hermes_cli import model_catalog as _mc
-            _get_catalog = _mc.get_catalog
+    slug = str(model_cfg.get("provider") or "").strip().lower()
+    key_env = model_cfg.get("key_env") or model_cfg.get("api_key_env")
+    if slug in {"custom", "lmstudio"} and model_cfg.get("base_url"):
+        ids.add(slug)
+    elif (slug == "openrouter" or slug in auth.PROVIDER_REGISTRY) and has_key((key_env,)):
+        ids.add(slug)
+    return ids
 
-            def _catalog_cache_only(*, force_refresh: bool = False) -> dict:
-                data, mtime = _mc._read_disk_cache()
-                return _mc._remember(data, mtime) if data is not None else {}
-            patches.append((_mc, "get_catalog", _get_catalog, _catalog_cache_only))
-        except Exception:
-            pass                               # no core manifest to gate
-        if not patches:
-            yield False
-            return
-        try:
-            # Inside the try: a setattr that raises must not leave an earlier
-            # shim installed with no owning frame (same law as the capture).
-            for mod, name, _orig, cached in patches:
-                setattr(mod, name, cached)
-            yield True
-        finally:
-            for mod, name, orig, _cached in patches:
-                setattr(mod, name, orig)
 
 def _credentialed_provider_catalog():
     """(provider_ids, aggregator_vendor_ids, provenance) — the credential half of the
@@ -2300,8 +2320,9 @@ def _credentialed_provider_catalog():
     provenance and the caller keeps today's prefix-only law — absence of evidence never
     blocks, the same fail-open contract the #25 liveness gate runs on. Re-read per submit,
     never cached: a credential that appears at 14:00 must be visible to the 14:01 launch.
-    The read is the picker's non-blocking form (curated/cached catalogs, no live endpoint
-    probes) so a degraded provider cannot stall a submit.
+    Use local status and offline model lists, never the interactive picker: its
+    non-blocking mode can still touch the network, including background refreshes.
+    No core function is replaced, even briefly.
 
     A routing AGGREGATOR — a row whose whole catalog is `vendor/model` ids (openrouter
     class, and this estate's Portal row) — comes back in BOTH sets: its own slug is a
@@ -2316,29 +2337,43 @@ def _credentialed_provider_catalog():
     """
     as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
-        from hermes_cli.config import load_config_readonly
-        from hermes_cli.model_switch_providers import list_authenticated_providers
-        # est-av3oj c′ review: the picker read runs with core's registry on its
-        # cache-only face, so this submit-time verb never opens an external route.
-        with _catalogs_cache_only():
-            rows = list_authenticated_providers(
-                user_providers=(load_config_readonly() or {}).get("providers") or {},
-                probe_custom_providers=False, non_blocking_catalogs=True)
+        from hermes_cli import models as core_models
+        from hermes_cli.config import is_provider_enabled, load_config_readonly
+        from hermes_cli.model_switch import _declared_model_ids
+
+        cfg = load_config_readonly() or {}
+        declared = {str(slug).strip().lower(): row for slug, row in (cfg.get("providers") or {}).items()
+                    if isinstance(row, dict)}
+        # Static model lists are already local. OpenRouter keeps its bundled
+        # snapshot separately; this reader does not warm a cold cache.
+        rows = {}
+        for slug in _offline_core_provider_ids(cfg):
+            if slug == "openrouter":
+                names = [mid for mid, _ in core_models.fetch_openrouter_models(cache_only=True)]
+            elif slug == "nous":
+                from hermes_cli.model_switch_providers import _free_tier_nous_row
+                row = _free_tier_nous_row({"name": "Nous", "models": core_models.static_catalog(slug)})
+                if row is None:
+                    continue
+                names = row["models"]
+            else:
+                names = core_models.static_catalog(slug)
+            rows[slug] = list(names)
+        for slug, row in declared.items():
+            if not is_provider_enabled(row):
+                rows.pop(slug, None)
+                continue
+            names = _declared_model_ids(row.get("models"))
+            default = row.get("default_model") or row.get("model")
+            if isinstance(default, str):
+                names.extend(part.strip() for part in default.split(",") if part.strip())
+            rows.setdefault(slug, []).extend(names)
+        vendors = {mid.partition("/")[0] for names in rows.values()
+                   if names and all("/" in mid for mid in names) for mid in names}
     except Exception:
         return set(), set(), {"source": _CRED_CATALOG_UNAVAILABLE, "as_of": as_of}
-    ids: set[str] = set()
-    vendors: set[str] = set()
-    for row in rows or []:
-        slug = str((row or {}).get("slug") or "").strip().lower()
-        if not slug:
-            continue
-        models = [str(mid).strip().lower() for mid in ((row or {}).get("models") or [])
-                  if str(mid).strip()]
-        compounds = [mid for mid in models if "/" in mid]
-        ids.add(slug)                             # an authenticated row is a credential, any shape
-        if models and len(compounds) == len(models):
-            vendors |= {mid.partition("/")[0] for mid in compounds}   # routing aggregator
-    return ids, vendors, {"source": "core list_authenticated_providers", "as_of": as_of}
+    return set(rows), vendors, {"source": "core local provider status and offline catalogs", "as_of": as_of}
+
 
 def _configured_provider_ids():
     """The seat's own `providers:` table keys, lowercase-free (hermes_cli read, empty on
