@@ -435,13 +435,16 @@ def _unknown_arg_error(args):
     answered 'run_id required', never naming the typo. Every verb is measured
     against its own ACTION_ARG_KEYS row (the table its enum and help derive from),
     so a cross-verb key is refused too, with the nearest accepted spelling named.
+    The retired-and-inert keys of _ACTION_INERT_KEYS are the one exception: they are
+    dropped in silence exactly as 2.7.x dropped them.
     """
     verb = args.get("action")
     allowed = ACTION_ARG_KEYS.get(verb)
     if allowed is None:
         return None
     unknown = sorted(k for k in args
-                     if k != "action" and k not in allowed and k not in _ACTION_PRIVATE_KEYS)
+                     if k != "action" and k not in allowed and k not in _ACTION_PRIVATE_KEYS
+                     and k not in _ACTION_INERT_KEYS)
     if not unknown:
         return None
     rows = [{"node": None, "field": k,
@@ -960,6 +963,14 @@ def _spawn_runner_legacy(argv, env, log):
 # shared schema documents: `runid` is refused by `status` because status reads
 # `run_id`, and that is the whole point.
 _ACTION_PRIVATE_KEYS = frozenset({"_session_id"})   # door-injected, never public
+# 2.7.x compatibility, NEVER grammar: keys the tool object accepted and IGNORED before
+# the table closed. They are absent from ACTION_ARG_KEYS and from WORKFLOW_PARAMS on
+# purpose (the launcher is owner vocabulary — `_hermes_bin()` reads the owner setting
+# then HERMES_WF_HERMES_BIN; a tool argument has never chosen an executable), so a
+# caller that still sends one must be tolerated and dropped, never refused: a refusal
+# breaks every 2.7.x caller that passes `hermes_bin` and reading the value would hand a
+# model the launcher identity the trust note forbids. Refusing it was the regression.
+_ACTION_INERT_KEYS = frozenset({"hermes_bin"})
 ACTION_ARG_KEYS = {
     "run": ("graph", "graph_path", "from", "name", "run_context", "retry_backoff",
             "retry_budget", "lane_key", "team", "dry_run"),
