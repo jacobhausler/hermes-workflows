@@ -28,7 +28,7 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import hashlib, json, os, re, shlex, subprocess, sys, time
+import fcntl, hashlib, json, os, re, shlex, subprocess, sys, time
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
@@ -58,7 +58,7 @@ def graph_revision_for_snapshot(run_dir, data):
         graph = last.get("new") if isinstance(last, dict) else None
         if not isinstance(graph, dict):
             return None
-        expected = json.dumps(graph, ensure_ascii=False, indent=2).encode("utf-8")
+        expected = graph_json_bytes(graph)
     except (TypeError, ValueError):
         return None
     if expected != data:
@@ -83,6 +83,69 @@ def graph_revision(run_dir):
     except OSError:
         pass
     return f"{seq}:{hashlib.sha256(data).hexdigest()[:16]}"
+
+def graph_json_bytes(graph):
+    """THE graph.json serializer: the amend write, the "did it land?" test and
+    the runner's boot repair all ride this one encoding, so a landed-graph test
+    can never be a second encoding of the same intent (w2-29)."""
+    try:
+        return json.dumps(graph, ensure_ascii=False, indent=2).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+
+
+def amend_commit_repair(run_dir):
+    """w2-29 (D44): amends.jsonl is appended BEFORE graph.json is atomically
+    replaced, so a crash between the two leaves a ledger row naming a graph that
+    never landed. COMPLETION, never rollback: re-apply the last COMPLETE row's
+    `new` bytes through tmp+replace under the door's own graph.lock, so a boot
+    that reconciles can never race an amend in flight. A TORN tail is not
+    reconciled (the line it swallowed may carry a later graph). Idempotent.
+    Returns the repaired revision, or None when there was nothing to do."""
+    r = Path(run_dir)
+    rows, torn = [], False
+    try:
+        text = (r / "amends.jsonl").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            torn = True
+            break
+        if not isinstance(row, dict):
+            torn = True
+            break
+        rows.append(row)
+    if torn or not rows or not isinstance(rows[-1].get("new"), dict):
+        return None
+    want = graph_json_bytes(rows[-1]["new"])
+    if want is None:
+        return None
+    p = r / "graph.json"
+    try:
+        if p.read_bytes() == want:
+            return None
+    except OSError:
+        return None
+    with (r / "graph.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            try:
+                if p.read_bytes() == want:
+                    return None        # a concurrent writer completed it
+            except OSError:
+                return None
+            tmp = r / f"graph.json.{os.getpid()}.tmp"
+            tmp.write_bytes(want)
+            os.replace(tmp, p)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    return graph_revision(r)
+
 
 def jload(p, default=None, *, object_pairs_hook=None):
     # est-7hp3f: explicit UTF-8 — a locale (C) decode would raise

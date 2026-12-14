@@ -18364,6 +18364,17 @@ def main(run_id):
                                      and not isinstance(_meta_depth, bool)
                                      and _meta_depth >= 1 else 1)
     os.environ["WF_RUN_ID"] = str(run_id)
+    # w2-29 (D44): the amend ledger row lands before the graph replace, so a boot
+    # that reads graph.json without reconciling can run a graph the ledger no
+    # longer names (the crash shape nobody waited on). Complete the pair BEFORE
+    # the first read; a repair that fails leaves today's bytes and never blocks
+    # the boot. The repair takes the door's own graph.lock, so a door amend in
+    # flight serializes with it. (No event name is invented here: the runner-side
+    # vocabulary belongs to the EVENT_CLASSES table owner.)
+    try:
+        wfcommon.amend_commit_repair(run)
+    except Exception:
+        pass
     if not jload(run / "graph.json", {}):
         emit(f"WORKFLOW_FAILED {run_id} (no graph.json)")
         _notify_terminal(run, "run.failed", key="pre-start: no graph.json")
