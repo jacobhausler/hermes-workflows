@@ -6341,8 +6341,7 @@ _STDOUT_CAP_TOKENS = _CAP_TOKENS[:3]
 # pinned BOTH ways by tests/test_docs_hw-3c2.py — a class added without a row,
 # or an invented row, fails the build. AGENTS.md §3d cites this set as THE
 # closed set, so tests/test_error_classes_exhaustive_vb65.py refuses a committed
-# class ever falling out of it (observed-only pins miss unwalked paths). The
-# tags below name only the bead that minted each class; the law rides the row.
+# class ever falling out of it (observed-only pins miss unwalked paths).
 # The closed set is wfcommon.RETRY_LAW's key set — ONE table carrying each
 # class's retry rungs (w2-01). ERROR_CLASSES stays the frozenset every consumer
 # and the doc/death-table pins read; the roster itself is no longer re-typed here.
