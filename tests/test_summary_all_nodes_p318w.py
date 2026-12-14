@@ -78,5 +78,23 @@ check("prepare's pr_url is readable from the summary", PREP["pr_url"] in summary
 check("peer_review's verdict is readable from the summary", '"verdict": "decision"' in summary)
 
 shutil.rmtree(HOME, ignore_errors=True)
+check("summary records the finished run state", "State: done (" in summary)
+check("summary records run tokens and failed nodes", "Tokens in/out:" in summary and "failed_nodes: none" in summary)
+check("the next verb on a completed run is read-only", "Next: status" in summary)
+
+# A non-JSON value cannot arrive from the fake CLI; exercise the commit
+# boundary directly after the real runner test.
+sys.path.insert(0, str(PLUGIN))
+import wf
+
+node = {"id": "path-value", "type": "echo", "output": {}}
+wf.save_node(r, node, {node["id"]: node}, {"status": "done", "output": {"path": Path("local-value")}})
+coercions = [row for row in wf.wfcommon.iter_event_rows(r) if row.get("event") == "node.coerced"]
+check("one coercion names only its top-level key", len(coercions) == 1 and
+      coercions[0].get("node") == "path-value" and coercions[0].get("keys") == ["output"] and
+      "local-value" not in json.dumps(coercions))
+check("the commit retains the coerced value", json.loads((r / "nodes/path-value.json").read_text())["output"]
+      == {"path": "local-value"})
+
 print("TOTAL FAIL", len(FAILS))
 sys.exit(1 if FAILS else 0)
