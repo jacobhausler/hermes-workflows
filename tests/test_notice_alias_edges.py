@@ -52,6 +52,17 @@ class AliasEdges(unittest.TestCase):
         self.assertEqual(spool._closure(self.root, 'live'), {'live'})
         self.assertEqual(json.loads(legacy.read_text(encoding='utf-8')), old)
 
+    def test_legacy_and_edge_stores_compose_in_one_chain(self):
+        # The upgrade path: an old binary keeps appending to aliases.json while
+        # a new one writes edge files. Neither writer may hide the other.
+        (self.root / 'aliases.json').write_text(json.dumps({'a': 'b'}),
+                                                encoding='utf-8')
+        spool._note_alias(self.root, 'b', 'c')
+        self.assertEqual(spool._closure(self.root, 'a'), {'a', 'b', 'c'})
+        self.assertEqual(spool._closure(self.root, 'c'), {'b', 'c'})
+        # A pre-upgrade edge is still visible after the process reloads.
+        self.assertEqual(spool._alias_map(self.root), {'a': 'b', 'b': 'c'})
+
     def test_cap_prunes_the_least_recent_edge_not_the_replaced_edge(self):
         with patch.object(spool, 'ALIAS_CAP', 2):
             spool._note_alias(self.root, 'a', 'first-a')
