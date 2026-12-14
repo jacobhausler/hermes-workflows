@@ -267,10 +267,15 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   globalThis.__stubOverrides = null
   assert.equal(SessionStrip(), null, 'zero runs -> tray hidden')
 
-  // terminal-only ledger -> the tray row renders nothing (RunTray null)
-  const terminalOnly = [mk('d1', 'done', 'S1'), mk('f1', 'failed', 'S1'), mk('s1', 'stopped', 'S1')]
+  // terminal-only ledger -> the tray row renders nothing (RunTray null).
+  // review33 R1: `failed` is an ATTENTION row now, so the clean-finished set is
+  // done/stopped/cancelled only — a failed run keeps its composer row.
+  const terminalOnly = [mk('d1', 'done', 'S1'), mk('s1', 'stopped', 'S1'), mk('c1', 'cancelled', 'S1')]
   assert.equal(mod.RunTray({ runs: terminalOnly, sid: 'S1', trayOpen: null, trayRef: { current: null } }), null,
-    'terminal-only ledger -> zero rows -> the tray renders nothing')
+    'clean-finished-only ledger -> zero rows -> the tray renders nothing')
+  const failedOnly = mod.RunTray({ runs: [mk('f1', 'failed', 'S1')], sid: 'S1', trayOpen: null,
+    trayRef: { current: null }, trayEnabled: true })
+  assert.notEqual(failedOnly, null, 'a failed run is ended-but-attention: its tray row stays reachable (R1)')
 
   // Settings OFF leaves the always-on PillRail but hides the optional tray.
   globalThis.__stubRuns = [mk('b1', 'running', 'S1', { nodes_done: 2, nodes_total: 5 })]
@@ -289,7 +294,7 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   ]
   globalThis.__stubOverrides = new Map([[mod.$trayGate, true]])
   const collapsed = SessionStrip()
-  assert.match(textOf(collapsed), /1 of 2 runs needs you · 1 held/, 'collapsed caption separates the attention count from the pill total')
+  assert.match(textOf(collapsed), /1 of 2 runs need you · 1 held/, 'collapsed caption separates the attention count from the pill total (plural noun -> plural verb)')
   assert.ok(/▾|▴/.test(textOf(collapsed)), 'the row has the disclosure chevron')
   assert.ok(!textOf(collapsed).includes('⌬'), 'the collapsed row is not the #22 pulse-glyph shape')
   assert.ok(!/3 runs · 1 building · 1 held/.test(textOf(collapsed)), 'the #22 aggregate label is retired')
@@ -314,7 +319,7 @@ assert.equal(typeof RunTrayRow, 'function', 'RunTrayRow is exported')
   assert.equal(gateActions.length, 0, 'expanded tray rows do not offer duplicate gate decisions')
   assert.ok(!openTxt.includes('Ship?'), 'the held question is not duplicated in the tray')
   assert.ok(!openTxt.includes('×'), 'no ack-away × — terminal history stays outside this collection')
-  assert.match(openTxt, /1 of 2 runs needs you · 1 held/, 'expanded caption still matches the collection rows')
+  assert.match(openTxt, /1 of 2 runs need you · 1 held/, 'expanded caption still matches the collection rows')
   assert.ok(!/steer/.test(openTxt) && !/⏹/.test(openTxt),
     'steer/stop buttons are ABSENT — no such plugin surface exists today (degrade, do not invent one)')
   // a stale openRun from a collapsed tray never leaks a MiniGraph into the

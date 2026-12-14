@@ -147,7 +147,7 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   // reads as needing the operator ("3 need you" over 2 attention rows + 1 run).
   assert.equal(label.line, '2 of 3 runs need you · 1 held · 1 partial', `mixed tray caption, got: ${label.line}`)
   assert.equal(trayRunningLabel([mk('h1', 'held', 'S1'), mk('b1', 'running', 'S1'), mk('b2', 'running', 'S1')]).line,
-    '1 of 3 runs needs you · 1 held', 'a single attention row keeps its singular verb and the full total')
+    '1 of 3 runs need you · 1 held', 'a single attention row keeps the "of N runs" plural noun and verb agreement (review33 B1: was "needs you")')
   assert.equal(trayRunningLabel([mk('h1', 'held', 'S1'), mk('p1', 'partial', 'S1')]).line, '2 runs need you · 1 held · 1 partial',
     'held + partial use the exact attention-first copy')
   assert.equal(trayRunningLabel([mk('b1', 'running', 'S1')]).line, '1 active run', 'no attention -> N active runs, no echo breakdown')

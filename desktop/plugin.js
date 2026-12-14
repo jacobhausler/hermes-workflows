@@ -2516,38 +2516,47 @@ export function trayLiveModel(runs) {
 }
 
 // R12 tray membership follows the approved product clauses: held, partial and
-// running stay reachable; clean/failed history and unrelated pending states do
-// not occupy the composer collection. `partial` is the explicit REVISIONS item
-// 14 attention exception; Spec 17's clean terminal history remains absent.
+// running stay reachable, and review33 R1 adds the ended-but-attention rows —
+// a failed or interrupted run is still the operator's to pick up. Clean
+// finished history (done/stopped/cancelled, and a terminal `pending`) does not
+// occupy the composer collection. `partial` is the explicit REVISIONS item 14
+// attention exception; Spec 17's clean terminal history remains absent.
 function trayCollectionModel(runs) {
   const source = (runs || []).filter(Boolean)
   const held = source.filter(r => r.status === 'held')
   const partial = sortByUpdatedDesc(source.filter(r => r.status === 'partial'))
+  const failed = sortByUpdatedDesc(source.filter(r => r.status === 'failed'))
+  const interrupted = sortByUpdatedDesc(source.filter(r => r.status === 'interrupted'))
   const running = trayOrder(source).filter(r => r.status === 'running')
-  return { held, partial, running, rows: [...held, ...partial, ...running] }
+  return { held, partial, failed, interrupted, running,
+    rows: [...held, ...partial, ...failed, ...interrupted, ...running] }
 }
 
 /** REVISIONS item 14: the caption count equals the collection pills. The
- *  leading number is the ACTIVE pill total; the attention total (held +
- *  partial) is stated separately whenever a running row keeps the collection
- *  larger than the attention set — a mixed tray must never read as if every
- *  running row needs the operator. Held/partial-only collections keep the
- *  approved attention copy; running-only collections use the neutral active
- *  count. */
+ *  leading number is the ACTIVE pill total; the attention total (held + partial
+ *  + failed + interrupted) is stated separately whenever a running row keeps
+ *  the collection larger than the attention set — a mixed tray must never read
+ *  as if every running row needs the operator. Held/partial-only collections
+ *  keep the approved attention copy; running-only collections use the neutral
+ *  active count. The 'N of M runs' form always reads 'need you' (review33 B1
+ *  singular-verb defect: '1 of 2 runs needs you' disagreed with its own noun);
+ *  only the '1 run' form keeps 'needs'. */
 export function trayRunningLabel(runs) {
   const model = trayCollectionModel(runs)
   const count = model.rows.length
-  const need = model.held.length + model.partial.length
+  const need = model.held.length + model.partial.length + model.failed.length + model.interrupted.length
   if (!count) return { count, need, line: 'No active runs' }
   const noun = `${count === 1 ? 'run' : 'runs'}`
   const head = !need
     ? `${count} active ${noun}`
     : need === count
       ? `${count} ${noun} ${count === 1 ? 'needs' : 'need'} you`
-      : `${need} of ${count} runs ${need === 1 ? 'needs' : 'need'} you`
+      : `${need} of ${count} runs need you`
   const parts = []
   if (model.held.length) parts.push(`${model.held.length} held`)
   if (model.partial.length) parts.push(`${model.partial.length} partial`)
+  if (model.failed.length) parts.push(`${model.failed.length} failed`)
+  if (model.interrupted.length) parts.push(`${model.interrupted.length} interrupted`)
   return { count, need, line: [head, ...parts].join(' · ') }
 }
 
@@ -2723,9 +2732,11 @@ export function TrayChain({ runId, detail }) {
   return jsx('div', { className: 'wf-tray-chain', children: kids })
 }
 
-/** The tray family root: one settings-gated collection of held, partial and
- *  running rows. Terminal history and unrelated states stay in Workflows; the
- *  composer collection remains empty/unmounted when no approved row exists. */
+/** The tray family root: one settings-gated collection of held, partial,
+ *  failed, interrupted and running rows — the ATTENTION set SessionStrip
+ *  derives from the census (review33 R1). Clean terminal history stays in
+ *  Workflows; the composer collection remains empty/unmounted when no
+ *  attention row exists. */
 export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggleRow, onOpenPane, trayEnabled }) {
   const scoped = sid
     ? trayScoping(runs, sid)
@@ -2761,6 +2772,8 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
               children: [
                 ...bucket(col.held),
                 ...bucket(col.partial),
+                ...bucket(col.failed),
+                ...bucket(col.interrupted),
                 ...bucket(col.running)
               ]
             })
@@ -2786,10 +2799,18 @@ export function SessionStrip() {
   const railOpen = useValue($railOpen)
   const trayState = useValue($trayOpen)
   const railAll = useValue($railAllExpanded)
-  // Both composer surfaces show work in play. Fleet owns history and recovery.
-  const inPlay = (data?.runs || []).filter(r =>
+  // ONE census, TWO admissions (review33 B1, ruling R1). The rail is the
+  // in-play surface: running|held|pending AND not terminal. The tray is the
+  // ATTENTION surface: the same in-play rows PLUS the ended-but-attention rows
+  // (partial/failed/interrupted), whose follow-up is still the operator's, and
+  // never the clean-finished history (done/stopped/cancelled). Handing one list
+  // to both surfaces deleted `partial` from the tray by construction and broke
+  // the committed tray-accept witness.
+  const census = data?.runs || []
+  const inPlay = census.filter(r =>
     (r?.status === 'running' || r?.status === 'held' || r?.status === 'pending') && !runIsTerminal(r))
-  const owned0 = ownedRuns(inPlay, runtimeSid || '', storedSid || '')
+  const endedAttention = r => r?.status === 'partial' || r?.status === 'failed' || r?.status === 'interrupted'
+  const attention = census.filter(r => inPlay.includes(r) || endedAttention(r))
   // #230 focus-degradation law: the tray accumulates by the run's OWN
   // ownership stamp. On packaged apps / SDK shapes where neither focused-chat
   // atom answers (both read null/blank) an owned live run would render
@@ -2798,10 +2819,13 @@ export function SessionStrip() {
   // preserved: a blank ledger, an all-terminal ledger, or blank-owner
   // (cron) runs still derive nothing and the strip stays hidden.
   const degradedSid = runtimeSid || storedSid ? ''
-    : (inPlay.find(r => r.owner?.session_id)?.owner.session_id || '')
-  const owned = (owned0.length || !degradedSid)
-    ? owned0
-    : ownedRuns(inPlay, degradedSid, '')
+    : (census.find(r => r && !runIsTerminal(r) && r?.owner?.session_id)?.owner?.session_id || '')
+  const ownedFor = list => {
+    const own = ownedRuns(list, runtimeSid || '', storedSid || '')
+    return (own.length || !degradedSid) ? own : ownedRuns(list, degradedSid, '')
+  }
+  const ownedRail = ownedFor(inPlay)
+  const ownedTray = ownedFor(attention)
   const pairKey = runtimeSid || storedSid || degradedSid
   // H1 (06-toast) LIFETIME: the strip below renders only while a pair OWNS
   // runs. On a cold mount the first commit has no owned rows (skeleton/pending
@@ -2809,7 +2833,7 @@ export function SessionStrip() {
   // rows arrive — so the dock-band effect must key on the rendered lifetime
   // too, or a late-arriving strip never attaches its observer (frame 06's
   // covered pill came back in the cold 1440/640 runs).
-  const stripMounted = !!(pairKey && owned.length)
+  const stripMounted = !!(pairKey && ownedTray.length)
   const expanded = railOpen && railOpen.sid === pairKey ? railOpen.runId : null
   const trayExpanded = !!(trayState && trayState.expanded)
   const railRef = useRef(null)
@@ -2867,7 +2891,7 @@ export function SessionStrip() {
     ro.observe(el)
     return () => { ro.disconnect(); $toastLift.set(0) }
   }, [pairKey, stripMounted])
-  if (!pairKey || !owned.length) return null
+  if (!pairKey || !ownedTray.length) return null
   const openRun = id => { $selRun.set(id); host.navigate('/workflows') }
   return jsxs('div', {
     ref: railRef,
@@ -2900,13 +2924,13 @@ export function SessionStrip() {
       // The composer collection is settings-gated; explicit history stays
       // reachable from the Workflows view rather than being mixed into this tray.
       jsx(RunTray, {
-        runs: owned, sid: pairKey, trayOpen: trayState, trayRef, trayEnabled: trayGate,
+        runs: ownedTray, sid: pairKey, trayOpen: trayState, trayRef, trayEnabled: trayGate,
         onToggleHeader: () => $trayOpen.set(trayState && trayState.expanded ? null : toggleTray(trayState, null)),
         onToggleRow: id => $trayOpen.set(toggleTray(trayState, id)),
         onOpenPane: openRun
       }, 'run-tray'),
       jsx(PillRail, {
-        runs: owned, sid: pairKey, railOpen,
+        runs: ownedRail, sid: pairKey, railOpen,
         expanded: !!railAll,
         onToggleExpanded: () => $railAllExpanded.set(railAll ? null : pairKey),
         onPill: id => $railOpen.set(toggleRail(railOpen, pairKey, id)),

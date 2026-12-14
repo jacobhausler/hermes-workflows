@@ -7,7 +7,8 @@ composer surface box), CONTAIN (pills, chips and Open inside the column and
 viewport), HANDOFF (exactly one Open per expanded row, no inline gate-answer
 controls), 44px pill button and node targets, a 13px text floor inside the tray, YIELD at
 640 (name ellipsises before status/Open), caption truth (the approved attention-first copy counts
-visible held/partial/running rows; clean-finished history is absent), no dangling dashes,
+visible held/partial/failed/interrupted attention rows beside the running ones; clean-finished
+history is absent), no dangling dashes,
 and O-3 chain-chip truth — across three widths plus same-page reflow legs in both
 directions. Its fresh 1440→640 access leg asserts the active `demo-model` Open is visible
 when the short fixture list fits, or uses real CDP wheel input when clipped; native Tab
