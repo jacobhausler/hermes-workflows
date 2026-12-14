@@ -706,6 +706,22 @@ check('band wrap clears a gate card\'s overflowing body (hb), ports still on h',
   const bandTexts = tree => find(tree, e => e.props?.className === 'wf-fleet-band').map(e => e.props.children)
   const pills = tree => find(tree, e => e.type === 'button' && e.props['aria-pressed'] != null)
 
+  check('narrow rail scrolls directly and selects through one full-row button', () => {
+    sdk.queries.list = { runs: ['stopped', 'held', 'running', 'done'].map(status => ({ id: status, name: status, status })) }
+    const tree = narrow.WorkflowsPane({})
+    assert.deepEqual(bandTexts(tree), ['Running · 1', 'Held · 1', 'Interrupted · 1', 'Done · 1'])
+    assert.equal(find(tree, e => e.type === sdk.ScrollArea).length, 0, 'no second SDK viewport around the scrolling rail')
+    const [list] = find(tree, e => e.props?.className?.split(' ').includes('wf-fleet-list'))
+    assert.equal(typeof list.props.onScroll, 'function')
+    const row = narrow.PaneRow({widthTier: 'narrow', run: {id: 'stop', name: 'A long title', status: 'stopped'}})
+    assert.equal(row.type, 'button')
+    assert.equal(row.props.style.height, '100%')
+    assert.equal(find(row.props.children, e => e.type === 'button').length, 0)
+    row.props.onClick()
+    assert.equal(narrow.$selRun.get(), 'stop')
+    sdk.queries.list = {runs: []}
+  })
+
   check('narrow rail paints no zero-count band (F7)', () => {
     sdk.queries.list = { runs: ['running', 'held', 'done'].map((status, i) => ({ id: `r${i}`, name: `r${i}`, status })) }
     const tree = narrow.WorkflowsPane({})

@@ -8016,15 +8016,8 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
           row: true, runId: run.id, gate, owner: run.owner, answered: null, events: run.events || [],
           onSaved: saved => { if (typeof onSaved === 'function') onSaved(run, saved) }
         }, gateReceiptKey(run) || 'row-ask')
-  return jsx(PanelListRow, {
-    active: false,
-    // RC11 (F3, two-line anatomy): no lead COLUMN — the glyph rides the
-    // status word on line 2, in the status tone. The slot is still filled:
-    // PanelListRow's grid has a fixed lead track, and passing nothing shifts
-    // the title block one track left (measured: identity 18px wide, every
-    // label one word per line). A zero-width span keeps the tracks honest.
-    lead: jsx('span', { 'aria-hidden': true, style: { width: 0 } }),
-    title: jsxs('span', {
+  const rail = widthTier === 'narrow'
+  const identity = jsxs('span', {
       className: 'wf-fleet-identity',
       children: [
         jsxs('span', {
@@ -8061,7 +8054,7 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
               className: 'wf-fleet-held-status',
               children: `${HELD_GLYPH} Held${dwell ? ` · ${dwell}` : ''}`
             }, 'held-status') : null,
-            widthTier === 'compact' ? null : ask
+            rail || widthTier === 'compact' ? null : ask
           ]
         }),
         // The held question is a distinct, primary line; status is in the
@@ -8088,9 +8081,21 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
                 shownFact ? jsx('span', { className: 'wf-fleet-run' + (quietFact ? ' is-quiet' : ''), style: { color: 'var(--ui-text-secondary)' }, children: fact }) : null
               ]
             }),
-        ledgerLine
+        rail ? null : ledgerLine
       ]
-    }),
+    })
+  // The SDK's single-line row centers both lines inside a short button.
+  // Give the rail one full-height hit target; the record owns gate actions.
+  if (rail) return jsx('button', {
+    type: 'button', 'data-row-key': run.id, onClick: open, title: displayTitle(run),
+    style: { display: 'flex', alignItems: 'center', width: '100%', height: held ? 'auto' : '100%', minHeight: held ? 48 : 0,
+      boxSizing: 'border-box', padding: held ? '5px 8px' : '0 8px', border: 0, background: 'none',
+      color: 'inherit', font: 'inherit', lineHeight: 1.3, textAlign: 'left', cursor: 'pointer' },
+    children: identity
+  }, run.id)
+  return jsx(PanelListRow, {
+    active: false, title: identity,
+    lead: jsx('span', { 'aria-hidden': true, style: { width: 0 } }),
     // ≥900: the ledger's four right-aligned columns beside the 44px open
     // square; <900 the ledger gives way to the inline value line. The host
     // PanelListRow puts `title` inside its row-select <button>. At compact the
@@ -8445,7 +8450,8 @@ export function WorkflowsPane({ landing = false } = {}) {
     const from = e.target
     const cur = rows.findIndex(r => r === from || (from && from.contains && from.contains(r)) || r.contains(from))
     const next = key === 'j' ? Math.min(rows.length - 1, cur + 1) : Math.max(0, (cur < 0 ? 0 : cur) - 1)
-    rows[next]?.focus()
+    const target = tier === 'narrow' ? rows[next]?.querySelector('button') : rows[next]
+    target?.focus()
   }
   // review33 F7/R5: a band paints only for a NON-EMPTY section at every tier —
   // the narrow rail used to paint 'Held · 0 / Interrupted · 0' bands the base
@@ -8467,7 +8473,8 @@ export function WorkflowsPane({ landing = false } = {}) {
         // React's jsx(type, props, key) takes NO positional children — the
         // row element rides props.children or the wrapper renders empty.
         ...list.map(r => jsx('div', {
-          className: 'wf-fleet-row', tabIndex: 0, 'aria-current': openRun === r.id ? 'true' : undefined,
+          className: 'wf-fleet-row', tabIndex: tier === 'narrow' ? undefined : 0, 'aria-current': openRun === r.id ? 'true' : undefined,
+          style: tier === 'narrow' ? { flexShrink: 0 } : undefined,
           children: jsx(PaneRow, {
             run: r, thisChat: owned.has(r.id), onAsk: openAskDoor, widthTier: tier,
             receipt: receiptFor(r), onSaved: recordGateAnswer
@@ -8610,7 +8617,9 @@ export function WorkflowsPane({ landing = false } = {}) {
       // census row exists on this pane.
       countLine,
       staleChip,
-      jsx(ScrollArea, {
+      // The rail's own list handles scrolling, the fade and keyboard focus.
+      // A second viewport here traps wheel and touch inside a table-sized child.
+      jsx(tier === 'narrow' ? 'div' : ScrollArea, {
         className: 'min-h-0 flex-1',
         // .wf-fleet-list is the sheet's hook for the rail's scroll + bottom
         // fade (RC-28) — a clipped row must read as continuation.
