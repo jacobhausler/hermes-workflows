@@ -3493,6 +3493,18 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                             if head not in anc:
                                 E(nid, "when", f"when ref {tok!r} head {head!r} is not an existing "
                                                f"node in its `after` ancestry (when must descend from it)")
+                            elif admission:
+                                # w2-06: a gate's committed field set is closed; an
+                                # unknown field would resolve to None at fire time and
+                                # silently prune this branch. Refuse at submit (the
+                                # runtime sentinel is rejected — historical persisted
+                                # graphs re-validate with admission=False and are never
+                                # stranded by this new rule, PR #280 R10).
+                                _segs = tok.split(".")
+                                if len(_segs) >= 3:
+                                    _issue = gate_when_ref_issue(tok, head, byid_of.get(head), _segs[2])
+                                    if _issue is not None and _issue[0] == "unknown_field":
+                                        E(nid, "when", _issue[1])
                         elif tok == META_REF_HEAD or tok.startswith(META_REF_HEAD + "."):
                             # #459 G6: on the `when` surface a meta-headed token IS
                             # the record atom (output refs carry the `out.` prefix
@@ -7344,7 +7356,8 @@ def wait_spec_ok(w):
 # until_argv callback ("callback") distinguishable from the timer/auto-
 # release rides ("timer"/"auto_release") that carry routing as plain
 # run-owner metadata without ever dispatching a probe.
-GATE_OUT_COMMON = frozenset({"answer", "_def", "fp_rule_version", "at",
+GATE_OUT_COMMON = frozenset({"answer", "answer_detail", "answer_raw",
+                             "_def", "fp_rule_version", "at",
                              "_machine", "_ui", "owner_routing"})
 
 
@@ -7387,6 +7400,35 @@ def gate_committed_fields(node):
 
 def gate_can_pass_skip(node):
     return bool(node.get("when")) and node.get("on_skip") == "pass"
+
+
+def gate_when_ref_issue(tok, head_id, head, seg):
+    """The ONE gate-head `when` ref lint case source (w1-10/w2-06).
+
+    Returns (kind, msg) for `out.<head_id>.<seg>` when the head is a gate, else
+    None. `kind == "unknown_field"` is the submit-refusal case: the gate output
+    field set is closed (gate_committed_fields), so the ref can never resolve
+    to data and an equality would silently prune the branch. `pass_skip_answer`
+    is conditional absence (answer is unavailable when the gate skips with
+    on_skip=pass) — advisory only. Both validate_graph_warnings and the
+    submission validator read THIS row builder, so the two surfaces can never
+    drift."""
+    if not isinstance(head, dict) or head.get("type") != "gate":
+        return None
+    fields = gate_committed_fields(head)
+    if fields is None or not seg:
+        return None
+    if seg not in fields:
+        return ("unknown_field",
+                f"when ref {tok!r}: {head_id!r} is a gate — no committed gate record "
+                f"(release or when-skip) carries a {seg!r} field (the gate output "
+                f"field set is closed: {sorted(fields)}) — the ref resolves to None "
+                f"and this branch is dead if it requires that field")
+    if seg == "answer" and gate_can_pass_skip(head):
+        return ("pass_skip_answer",
+                f"when ref {tok!r}: answer is unavailable when {head_id!r} skips with "
+                f"on_skip=pass; it is only present on release")
+    return None
 
 
 _RE_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
@@ -7605,18 +7647,11 @@ def validate_graph_warnings(nodes):
                     continue
                 if head.get("type") == "gate":
                     # Malformed wait has no known output shape; validation owns it.
-                    fields = gate_committed_fields(head)
-                    if fields is not None and parts[2] not in fields:
-                        out.append({"node": nid, "field": "when",
-                                    "msg": f"when ref {tok!r}: {parts[1]!r} is a gate — no "
-                                           f"committed gate record (release or when-skip) carries a "
-                                           f"{parts[2]!r} field (the gate output field set is closed: "
-                                           f"{sorted(fields)}) — the ref resolves to None and "
-                                           "this branch is dead if it requires that field"})
-                    elif fields is not None and parts[2] == "answer" and gate_can_pass_skip(head):
-                        out.append({"node": nid, "field": "when",
-                                    "msg": f"when ref {tok!r}: answer is unavailable when {parts[1]!r} "
-                                           "skips with on_skip=pass; it is only present on release"})
+                    parts_segs = parts[2:] if len(parts) >= 3 else []
+                    if parts_segs:
+                        issue = gate_when_ref_issue(tok, parts[1], head, parts[2])
+                        if issue is not None:
+                            out.append({"node": nid, "field": "when", "msg": issue[1]})
                     continue
                 miss = undeclared_seg(head.get("schema"), parts[2:])
                 if miss is not None:

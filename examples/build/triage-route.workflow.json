@@ -148,7 +148,7 @@
         "hold",
         "dismiss"
       ],
-      "context": "Urgent set and evidence are in the classify output above (## Inputs). Owner-escalation channel: {run.owner_notify}. Escalation means surfacing the item to the operator, not silently acting on it. Release law: 'act' must state WHAT is authorized (e.g. 'act: refund pw-101 up to $50') — a bare 'act' with no authorization is treated as not-approved by the executor. 'hold' parks the urgent set for the owner unactioned; 'dismiss' closes the escalation — neither touches the items.",
+      "context": "Urgent set and evidence are in the classify output above (## Inputs). Owner-escalation channel: {run.owner_notify}. Escalation means surfacing the item to the operator, not silently acting on it. Release law: 'act' must state WHAT is authorized (e.g. 'act: refund pw-101 up to $50') — a bare 'act' with no authorization is treated as not-approved by the executor. The gate record commits the closed option token in `answer` and preserves the authorization text in `answer_detail`/`answer_raw`. 'hold' parks the urgent set for the owner unactioned; 'dismiss' closes the escalation — neither touches the items.",
       "when": "out.classify.has_urgent == True",
       "on_skip": "prune",
       "skip_ok": true
@@ -161,7 +161,7 @@
       ],
       "max_turns": 8,
       "shape": "build",
-      "goal": "The operator answered the escalation gate with an option and reason (see ## Inputs from 'escalate'). If the released option is NOT 'act', do nothing to the items: reply {\"acted\": [], \"skipped\": \"not approved: <option>\"} and stop.\nIf it IS 'act': execute exactly and only what the operator's release reason AUTHORIZED (named in the release text) for the urgent items (in the classify payload above / gate context). If the release says bare 'act' with no concrete authorization, execute nothing: reply {\"acted\": [], \"skipped\": \"'act' carried no authorization — owner must name what to do\"} and surface it. Record per item what was done and the evidence.\nReply with ONLY fenced json {\"acted\": [{\"id\": \"<id>\", \"action\": \"<what was done>\", \"evidence\": \"<command/output>\"}], \"skipped\": \"<reason or empty>\"}",
+      "goal": "The operator answered the escalation gate with a structured record in ## Inputs: escalate.answer is the released option (closed token), escalate.answer_detail is the scope text after '<option>:' (null for a bare option), and escalate.answer_raw is the literal release text. Read the option from escalate.answer, never parse it out of prose. If the released option is NOT 'act', do nothing to the items: reply {\"acted\": [], \"skipped\": \"not approved: <option>\"} and stop.\nIf it IS 'act': execute exactly and only what the operator's release scope AUTHORIZED (escalate.answer_detail; a bare 'act' with empty authorization executes nothing) for the urgent items (in the classify payload above / gate context). If the release says bare 'act' with no concrete authorization, execute nothing: reply {\"acted\": [], \"skipped\": \"'act' carried no authorization — owner must name what to do\"} and surface it. Record per item what was done and the evidence.\nReply with ONLY fenced json {\"acted\": [{\"id\": \"<id>\", \"action\": \"<what was done>\", \"evidence\": \"<command/output>\"}], \"skipped\": \"<reason or empty>\"}",
       "schema": {
         "type": "object",
         "properties": {
@@ -180,7 +180,10 @@
         ]
       },
       "inputs": [
-        "classify"
+        "classify",
+        "escalate.answer",
+        "escalate.answer_detail",
+        "escalate.answer_raw"
       ]
     },
     {

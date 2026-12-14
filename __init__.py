@@ -6230,6 +6230,31 @@ def _gate_committed(r, gate_id, byid=None):
             and _common.node_rec(r, gate, byid)[0] in ("done", "skipped"))
 
 
+def _gate_answer_fields(gate, answer):
+    """The committed answer fields for one operator release (w2-05).
+
+    A gate that declares NO options keeps free-form text untouched: the answer
+    is a contract, not a missing list, so the literal text stays in `answer`
+    (no split fields are invented). A gate WITH declared options commits the
+    closed option member in `answer` — the field every shipped `when` equality
+    branches on — and preserves the operator's literal text in `answer_raw`,
+    with the scope payload after '<option>:' in `answer_detail` (None for an
+    exact member). `_gate_option_error` has already proven the leading token is
+    a declared option before this runs."""
+    options = gate.get("options")
+    if not isinstance(options, list) or not options:
+        return {"answer": answer}
+    text = str(answer or "").strip()
+    for opt in options:
+        o = str(opt)
+        if text == o:
+            return {"answer": o, "answer_detail": None, "answer_raw": answer}
+        if text.startswith(o + ":"):
+            return {"answer": o, "answer_detail": text[len(o) + 1:].strip(),
+                    "answer_raw": answer}
+    return {"answer": answer}
+
+
 def _gate_option_error(gate, gate_id, answer):
     """hwsep-tnz w2-13: a gate's declared options are a CLOSED choice.
 
@@ -6314,11 +6339,18 @@ def _release_core(r, gate_id, answer, ui=False):
     gate = byid.get(gate_id)
     if not gate or gate.get("type") != "gate":
         return {"ok": False, "error": "no such gate node in this run"}
-    old = jload(r / "gates" / f"{gate_id}.json")
-    current = _common.gate_answer_valid(r, gate, byid) if old is not None else None
-    if current is not None and (ui or current.get("_machine") or current.get("answer") != answer
-                                or _gate_committed(r, gate_id, byid)):
-        return {"ok": False, "error": "gate already answered (current graph)"}
+    # w2-09: the merged read (operator slot first, machine slot fallback) is
+    # authoritative on EVERY release attempt, not only when an operator file
+    # already exists. A hold-expiry machine default therefore counts as
+    # answered and a later operator release cannot duplicate it.
+    current = _common.gate_answer_valid(r, gate, byid)
+    if current is not None:
+        cur_raw = current.get("answer_raw")
+        if not isinstance(cur_raw, str):
+            cur_raw = current.get("answer")
+        if (ui or current.get("_machine") or cur_raw != answer
+                or _gate_committed(r, gate_id, byid)):
+            return {"ok": False, "error": "gate already answered (current graph)"}
     # #152 fail-closed compat check (mixed-version door/runner skew): the respawn
     # this release may trigger runs THIS door's bundled wf.py — so this door's
     # validator IS the respawner's admission validator. If it refuses the
@@ -6339,7 +6371,7 @@ def _release_core(r, gate_id, answer, ui=False):
     _opt = _gate_option_error(gate, gate_id, answer)
     if _opt:
         return _opt
-    rec = {"answer": answer, "_def": efp(byid, gate),
+    rec = {**_gate_answer_fields(gate, answer), "_def": efp(byid, gate),
            "fp_rule_version": _common.FP_RULE_VERSION,
            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     if ui: rec["_ui"] = True
