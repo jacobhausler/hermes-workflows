@@ -2032,7 +2032,24 @@ def save_node(run, node, byid, rec):
     rec["fp_rule_version"] = FP_RULE_VERSION
     p = run / "nodes" / f"{node['id']}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=str))
+    coerced = False
+
+    def stringify(value):
+        nonlocal coerced
+        coerced = True
+        return str(value)
+
+    wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=stringify))
+    if coerced:
+        keys = []
+        for key, value in rec.items():
+            try:
+                json.dumps(value, ensure_ascii=False)
+            except TypeError:
+                keys.append(clip_head_tail(_wake_safe(str(key)), 128))
+                if len(keys) == 3:
+                    break
+        log(run, "node.coerced", node=node["id"], keys=keys)
     _mint_suite_proof(run, node, rec, byid)   # est-2ek.1.603 (no-op unless declared)
     if rec.get("status") == "failed":
         _notify_node_failure(run, node["id"])
