@@ -2753,7 +2753,8 @@ def _unbound_gate_argv_refs(graph):
 
 def _expand_includes_at_door(graph):
     """The single door choke point for composite graphs (design: expand BEFORE
-    _validation_error, apply_graph_defaults and _bind_run_context, on run/amend/save).
+    _validation_error, apply_graph_defaults and _bind_run_context — every graph verb,
+    including validate, comes through _admission, which calls this first).
     Returns (graph_out, notes, provenance, bad_response):
       - a graph WITHOUT an `include` key passes through byte-identical with empty
         notes/provenance and no response (no-op: an amended already-expanded run
