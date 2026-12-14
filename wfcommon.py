@@ -674,6 +674,39 @@ def _expand_config_values(obj):
         return [_expand_config_values(item) for item in obj]
     return obj
 
+
+def wake_http_endpoint():
+    """Resolve the wake HTTP rung as (url, key, session header) or None.
+
+    WF_WAKE_SINK_PORT is the test/sidecar override. Otherwise the active profile's
+    expanded api_server config takes precedence over environment fallbacks.
+    """
+    port = os.environ.get("WF_WAKE_SINK_PORT", "").strip()
+    if port:
+        return f"http://127.0.0.1:{port}/wake", "", "X-Hermes-Session-Id"
+    try:
+        cfg = _yaml_load((hermes_home() / "config.yaml").read_text()) or {}
+    except Exception:
+        cfg = {}
+    platforms = cfg.get("platforms") if isinstance(cfg, dict) else None
+    api = _expand_config_values(platforms.get("api_server") or {}) if isinstance(platforms, dict) else {}
+    if not isinstance(api, dict):
+        api = {}
+    host = str(api.get("host") or os.environ.get("API_SERVER_HOST") or "127.0.0.1")
+    if host in ("0.0.0.0", "::", "*"):
+        host = "127.0.0.1"
+    try:
+        port = str(int(str(api.get("port") or os.environ.get("API_SERVER_PORT") or 8642)))
+    except (TypeError, ValueError):
+        return None
+    key = str(api.get("key") or os.environ.get("API_SERVER_KEY") or "")
+    if not key:
+        return None  # core refuses session continuation without a key
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"http://{host}:{port}/v1/chat/completions", key, "X-Hermes-Session-Id"
+
+
 def _no_unresolved_ref(label, raw):
     """A surviving `${...}` after expansion means the referenced var is unset (or a
     non-env source): core keeps such templates verbatim, so EVERY reader must refuse

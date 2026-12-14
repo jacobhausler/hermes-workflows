@@ -661,45 +661,8 @@ def _wake_transport():
     return _WAKE_NATIVE
 
 
-def _legacy_endpoint():
-    """api_server endpoint resolution identical to wf._wake_endpoint (the one
-    duplication of the wake transport, and the bead's convergence note retires
-    it the day core exposes a batchable notice submit)."""
-    common = _COMMON
-    port = os.environ.get("WF_WAKE_SINK_PORT", "").strip()
-    if port:
-        return f"http://127.0.0.1:{port}/wake", "", "X-Hermes-Session-Id"
-    if common is None:
-        return None
-    try:
-        cfg = common._yaml_load((common.hermes_home() / "config.yaml").read_text()) or {}
-    except Exception:
-        cfg = {}
-    if not isinstance(cfg, dict):
-        cfg = {}
-    platforms = cfg.get("platforms")
-    if not isinstance(platforms, dict):
-        platforms = {}
-    api = common._expand_config_values(platforms.get("api_server") or {})
-    if not isinstance(api, dict):
-        api = {}
-    host = str(api.get("host") or os.environ.get("API_SERVER_HOST") or "127.0.0.1")
-    if host in ("0.0.0.0", "::", "*"):
-        host = "127.0.0.1"
-    try:
-        port = str(int(str(api.get("port") or os.environ.get("API_SERVER_PORT") or 8642)))
-    except (TypeError, ValueError):
-        return None
-    key = str(api.get("key") or os.environ.get("API_SERVER_KEY") or "")
-    if not key:
-        return None
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"
-    return f"http://{host}:{port}/v1/chat/completions", key, "X-Hermes-Session-Id"
-
-
 def _post_legacy(sid, text, tid, timeout=None):
-    ep = _legacy_endpoint()
+    ep = _COMMON.wake_http_endpoint() if _COMMON is not None else None
     if ep is None:
         return False
     url, secret, hdr = ep

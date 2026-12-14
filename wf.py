@@ -1726,42 +1726,7 @@ def _crash_gen(run):
     return gen
 
 def _wake_endpoint():
-    """Where to POST a wake, host config first (mirrors the api_server adapter's own
-    precedence: config platforms.api_server host/port win over the env fallbacks;
-    key: config `key` > API_SERVER_KEY; `${VAR}` refs expand exactly like core's own
-    loader and an IPv6 host gets its URL brackets). WF_WAKE_SINK_PORT — the ONE
-    environment hook, test/sidecar-only (the regression test and the dogfood rig
-    stand a local sink up on it; a production host never sets it) — short-circuits
-    the endpoint. Returns (url, key, header-path) or None when the host runs no
-    reachable API server."""
-    port = os.environ.get("WF_WAKE_SINK_PORT", "").strip()
-    if port:
-        return f"http://127.0.0.1:{port}/wake", "", "X-Hermes-Session-Id"
-    try:
-        cfg = wfcommon._yaml_load((wfcommon.hermes_home() / "config.yaml").read_text()) or {}
-    except Exception:
-        cfg = {}                                  # F3: an unreadable config degrades, never crashes
-    if not isinstance(cfg, dict):
-        cfg = {}                                  # F3: garbage config root degrades, never crashes
-    platforms = cfg.get("platforms")
-    if not isinstance(platforms, dict):
-        platforms = {}                            # F3: `platforms: [1]` is not a mapping
-    api = wfcommon._expand_config_values(platforms.get("api_server") or {})
-    if not isinstance(api, dict):
-        api = {}                                  # F3: `api_server: [1]` is not a mapping
-    host = str(api.get("host") or os.environ.get("API_SERVER_HOST") or "127.0.0.1")
-    if host in ("0.0.0.0", "::", "*"):
-        host = "127.0.0.1"
-    try:
-        port = str(int(str(api.get("port") or os.environ.get("API_SERVER_PORT") or 8642)))
-    except (TypeError, ValueError):
-        return None
-    key = str(api.get("key") or os.environ.get("API_SERVER_KEY") or "")
-    if not key:
-        return None   # session continuation is 403-gated without it (core's own rule)
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"                        # F2: a bare IPv6 host needs URL brackets
-    return f"http://{host}:{port}/v1/chat/completions", key, "X-Hermes-Session-Id"
+    return wfcommon.wake_http_endpoint()
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Credentials must NEVER ride a redirect (NEW blocker): urlopen's default
