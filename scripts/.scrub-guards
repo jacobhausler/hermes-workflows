@@ -250,3 +250,9 @@ tests/test_route_door_av3oj.py
 # other "jacob" occurrence is ever covered.
 regex:^.*https://github\.com/jacobhausler/hermes-workflows/(blob|issues)/
 regex:^hermes plugins install jacobhausler/hermes-workflows$
+
+# Public provider IDs from upstream hermes_cli/auth.py PROVIDER_REGISTRY,
+# not site model pins. Only these complete statements may match; a trailing
+# value or comment must still fail the audit.
+regex:^\s*external_cli = "qwen-oauth"$
+regex:^\s*elif slug == "nous":$

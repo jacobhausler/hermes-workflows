@@ -256,7 +256,7 @@ def leg_null_provider_slice_isolated():
     config.load_config_readonly = lambda: {"providers": {"yardlocal": {}}}
     config.is_provider_enabled = lambda _row: True
     models = types.ModuleType("hermes_cli.models")
-    models.static_catalog = lambda slug: ["claude-fixture"] if slug == "anthropic" else []
+    models.static_catalog = lambda slug: ["fixture-model"] if slug == "anthropic" else []
     models.fetch_openrouter_models = lambda **_kwargs: []
     model_switch = types.ModuleType("hermes_cli.model_switch")
     model_switch._scoped_key_env = lambda name: name

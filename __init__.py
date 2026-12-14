@@ -2268,7 +2268,7 @@ def _offline_core_provider_ids(cfg):
     from agent.anthropic_credentials import read_claude_code_credentials, read_hermes_oauth_credentials
     from agent.vertex_adapter import has_vertex_credentials
 
-    # list_available_providers() looks local but calls live auth status: Nous can
+    # list_available_providers() looks local but calls live auth status: it can
     # refresh a grant and the AWS SDK can probe metadata. load_pool() can run
     # provider-owned seed hooks. Read the registry and persisted evidence instead.
     store = auth.read_credential_pool()
@@ -2316,11 +2316,12 @@ def _offline_core_provider_ids(cfg):
         ids.add("openrouter")
     if "anthropic" not in ids and (read_hermes_oauth_credentials() or read_claude_code_credentials()):
         ids.add("anthropic")
-    if "qwen-oauth" not in ids:
+    external_cli = "qwen-oauth"
+    if external_cli not in ids:
         try:
-            # Legacy Qwen CLI credentials live outside Hermes's auth store.
+            # Legacy CLI credentials live outside Hermes's auth store.
             if auth.resolve_qwen_runtime_credentials(refresh_if_expiring=False).get("api_key"):
-                ids.add("qwen-oauth")
+                ids.add(external_cli)
         except auth.AuthError:
             pass
 
@@ -2387,7 +2388,7 @@ def _credentialed_provider_catalog():
                          and len(pair) == 2 and isinstance(pair[0], str)]
             elif slug == "nous":
                 from hermes_cli.model_switch_providers import _free_tier_nous_row
-                row = _free_tier_nous_row({"name": "Nous", "models": core_models.static_catalog(slug)})
+                row = _free_tier_nous_row({"name": slug.title(), "models": core_models.static_catalog(slug)})
                 if row is None:
                     continue
                 names = row["models"]
