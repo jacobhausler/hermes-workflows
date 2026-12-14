@@ -37,6 +37,8 @@ tests/probe_*/
 # committed copies were litter (est-rmsro) — only the generator is tracked
 ci/*.sh
 !ci/ci-parity.sh
+# Local CI result; a fresh checkout must never inherit another run's verdict.
+/.ci-verdict
 
 # NFS silly-rename phantoms (f9439b2): keep out of every listing
 .nfs*
