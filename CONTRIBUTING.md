@@ -121,7 +121,7 @@ here, not every judgment under that rule. Review-only rules still apply.
 | 7. Standard library and lazy host imports | Run `tests/test_private_core_imports.py` for the private-import allow-list. Review dependency changes separately. |
 | 8. Report unknown values honestly | Review changed read paths. Require a focused test of missing input when the change touches that behavior. |
 | 9. Receipts enumerate facts | In review, re-derive totals from the cited rows. `tests/test_admission_ledger_rows_104.py` checks counts for the mechanic admission ledger only. |
-| 10. Fingerprint and shelf provenance | `tests/test_skill_shelf_save_4ut.py` checks save provenance. Review any change to where a fingerprint is written. |
+| 10. Fingerprint and shelf provenance | `tests/test_fp_rule_95d70102.py` checks versioned replay; `tests/test_provenance_contract_126.py` checks save provenance fields. Review any change to where a fingerprint is written. |
 | 11. Example diagrams | `tests/test_diagram_law.py` checks freshness in the checkout's suite. |
 | 12. Total order | `tests/test_tiebreak_law_1n7gx.py` checks named ordering sites. Review each new sort and require its own proof. |
 
