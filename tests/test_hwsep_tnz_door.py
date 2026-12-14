@@ -60,6 +60,8 @@ class DoorTests(DoorFixture):
         # Structural witness: no second enumeration of the verbs in the source.
         self.assertFalse('"enum": ["run", "start",' in (ROOT / "__init__.py").read_text(),
                          "schema independently enumerates the dispatch verbs")
+        # every row is advertised: the help line and the key row cannot drift
+        self.assertEqual(set(self.door._ACTION_HELP), set(self.door.ACTION_ARG_KEYS))
 
     def test_w1_07_action_help_is_one_line_per_verb(self):
         action = self.door.WORKFLOW_PARAMS["properties"]["action"]

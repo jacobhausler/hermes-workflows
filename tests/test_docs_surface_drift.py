@@ -158,9 +158,17 @@ def _mutated_door(extra_key: str):
         (tmp / f).write_bytes((root / f).read_bytes())
     p = tmp / "__init__.py"
     src = p.read_text(encoding="utf-8")
-    m = re.search(r"\bACTIONS\s*=\s*\{\s*", src)
-    assert m, "ACTIONS literal shape changed — update _mutated_door WITH the code"
-    src = src[:m.end()] + f'"{extra_key}": lambda a: True,\n           ' + src[m.end():]
+    # hwsep-tnz w1-06: the verb list is ACTION_ARG_KEYS, and dispatch derives from
+    # it, so the mutation adds the verb where the door now keeps it — a ROW plus a
+    # bound handler. (The old ACTIONS dict literal is gone; a mutation that only
+    # touched the enum would prove nothing, since no enum is hand-kept any more.)
+    m = re.search(r"\bACTION_ARG_KEYS\s*=\s*\{\s*", src)
+    assert m, "ACTION_ARG_KEYS table shape changed — update _mutated_door WITH the code"
+    src = src[:m.end()] + f'"{extra_key}": (),\n    ' + src[m.end():]
+    a = re.search(r"^ACTIONS\s*=.*\n", src, re.M)
+    assert a, "ACTIONS derivation shape changed — update _mutated_door WITH the code"
+    src = (src[:a.start()] + f"def act_{extra_key}(args):\n    return {{}}\n\n"
+           + src[a.start():])
     p.write_text(src, encoding="utf-8")
     return load_door(tmp)
 

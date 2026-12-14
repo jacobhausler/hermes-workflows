@@ -400,6 +400,65 @@ def _validation_error(graph, run_dir=None):
 
 HERE = Path(__file__).resolve().parent
 
+
+def _refusal(rows, *, error=None, **extra):
+    """ONE door refusal envelope (hwsep-tnz w2-08): {error, errors:[{node,field,msg,example}]}.
+
+    Rows are composed by the gate that fired (the resolver builds its own row), and
+    `example` is stamped HERE — one choke point, because the schema promises the key
+    on every row and no composer should have to remember it. `error` keeps the prose
+    existing callers already read; extra keys (ok=False, error_type, actions, ...)
+    ride beside it untouched.
+
+    INTEGRATION REQUIREMENT: this is the door-side placeholder for
+    `wfcommon.refusal()` (plan T04 = hwsep-vtz; that builder is not in this base).
+    When T04 lands, replace this body with a call to it — the shape here IS its
+    shape ({error, errors:[rows]}, example-stamped), so the swap is one line and no
+    second authority is created. Do not grow this into a formatter.
+    """
+    rows = _common.stamp_error_examples([dict(r) for r in rows])
+    head = error
+    if head is None:
+        if not rows:
+            head = "refused"
+        elif rows[0].get("node") is not None:
+            head = f"node {rows[0]['node']}: {rows[0]['msg']}"
+        else:
+            head = rows[0]["msg"]
+    out = {"error": head, "errors": rows}
+    out.update(extra)
+    return out
+
+
+def _arg_near_miss(verb, key):
+    near = _did_you_mean(key, ACTION_ARG_KEYS.get(verb) or ())
+    return f" — did you mean {near[0]!r}?" if near else ""
+
+
+def _unknown_arg_error(args):
+    """handle()'s per-action key law (hwsep-tnz w2-18): the tool object is CLOSED.
+
+    The node grammar refuses an unknown key by name (`_reject_unknown`); the tool
+    argument object used to accept and silently DROP one — `status` with `runid`
+    answered 'run_id required', never naming the typo. Every verb is measured
+    against its own ACTION_ARG_KEYS row (the table its enum and help derive from),
+    so a cross-verb key is refused too, with the nearest accepted spelling named.
+    """
+    verb = args.get("action")
+    allowed = ACTION_ARG_KEYS.get(verb)
+    if allowed is None:
+        return None
+    unknown = sorted(k for k in args
+                     if k != "action" and k not in allowed and k not in _ACTION_PRIVATE_KEYS)
+    if not unknown:
+        return None
+    rows = [{"node": None, "field": k,
+             "msg": f"{verb} takes no {k!r}{_arg_near_miss(verb, k)}; accepted keys: "
+                    + (", ".join(allowed) or "(none)")}
+            for k in unknown]
+    return _refusal(rows, error=f"unknown parameter(s) for action {verb!r}: "
+                                + ", ".join(f"{k!r}{_arg_near_miss(verb, k)}" for k in unknown))
+
 def _owner_setting_read(key):
     """THE owner-settings read (#41/#42 share it with hermes_bin): plugin-scoped
     ``_CTX.get_config`` -> ``plugins.entries.hermes-workflows.settings.<key>``. None
@@ -875,10 +934,87 @@ def _spawn_runner_legacy(argv, env, log):
 
 # ---------- tool schema ----------
 
+# ---------- the ONE action table (hwsep-tnz w1-06/w2-18) ----------
+# verb -> the argument keys that verb actually reads. The tool schema's enum, the
+# one-line verb help and handle()'s unknown-parameter refusal ALL derive from this
+# table, so a verb can never be advertised without its keys, nor accept a key its
+# row does not name. The schema's `action` enum used to be hand-typed 7,400 lines
+# above the dispatch dict while handle() refused an unknown ACTION and silently
+# dropped an unknown PARAMETER — the node grammar's _reject_unknown law with no
+# door-side twin. A key outside the row is now refused by name (with the nearest
+# accepted spelling) before dispatch.
+#
+# The rows are the keys each verb READS (AST census of args) — not every key the
+# shared schema documents: `runid` is refused by `status` because status reads
+# `run_id`, and that is the whole point.
+_ACTION_PRIVATE_KEYS = frozenset({"_session_id"})   # door-injected, never public
+ACTION_ARG_KEYS = {
+    "run": ("graph", "graph_path", "from", "name", "run_context", "retry_backoff",
+            "retry_budget", "lane_key", "team", "dry_run"),
+    "start": ("goal", "name", "team", "lane_key", "dry_run"),
+    "status": ("run_id", "lane_key", "detail", "seats"),
+    "wait": ("run_id", "lane_key", "detail", "seats", "timeout"),
+    "release": ("run_id", "gate_id", "answer", "graph_revision"),
+    "release_lock": ("run_id",),
+    "steer": ("run_id", "node", "text", "cmd", "graph_revision"),
+    "inbox": ("kind",),
+    "amend": ("run_id", "graph", "graph_path", "patch", "dry_run", "detail",
+              "graph_revision", "accept_invalidate"),
+    "diff": ("run_id", "graph", "graph_path", "patch", "dry_run", "detail",
+             "graph_revision", "accept_invalidate"),
+    "stop": ("run_id",),
+    "kill": ("run_id", "node"),
+    "redrive": ("run_id", "mode"),
+    "dispatch": ("graph", "graph_path", "from", "items", "run_context",
+                 "run_context_template", "name", "team", "lane_key",
+                 "lane_key_template", "wait_s", "no_park", "retry_backoff",
+                 "retry_budget", "dry_run"),
+    "list": (),
+    "save": ("graph", "graph_path", "run_id", "from", "name", "description",
+             "params", "tags", "owner", "source"),
+    "submit": ("graph", "graph_path", "from", "why_not_library", "lane"),
+    "library": ("name", "tags", "check"),
+    "doctor_version": ("plugin_dir",),
+    "validate": ("graph", "graph_path", "from", "run_id"),
+    "gc": ("apply", "grace_days", "age_days", "cap_bytes", "runs_roots",
+           "cold_store", "protect"),
+}
+
+# One line per verb, in table order: the schema costs ~6.7k tokens of context in
+# every session that mounts the tool, so per-verb law lives in SKILL.md /
+# references/, not on the `action` line.
+_ACTION_HELP = {
+    "run": "launch a graph",
+    "start": "goal or YAML spec in, smallest graph out",
+    "status": "read a run",
+    "wait": "observe or resume an idle runner",
+    "release": "answer a held gate",
+    "release_lock": "heal a proven wedged lock",
+    "steer": "text to a verified live child, else queued",
+    "inbox": "pull baked steering or list submissions",
+    "amend": "change a graph mid-flight",
+    "diff": "preview an amend, touch nothing",
+    "stop": "request stop",
+    "kill": "kill one lane",
+    "redrive": "resume or rerun a failed run",
+    "dispatch": "admit a batch",
+    "list": "list runs",
+    "save": "shelve a graph",
+    "submit": "submit a graph for study",
+    "library": "browse the shelf",
+    "doctor_version": "file truth vs process truth (door_matches_disk): equal versions "
+                      "do not prove equal code, so a same-version dev edit is invisible",
+    "validate": "check a graph offline",
+    "gc": "plan or apply retention",
+}
+ACTION_DESCRIPTION = "; ".join(f"{v}={_ACTION_HELP.get(v, '')}" for v in ACTION_ARG_KEYS)
+
 WORKFLOW_PARAMS = {
     "type": "object",
+    "additionalProperties": False,
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "dispatch", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions reach the owner session inside its own turn — batched tool-result digests while busy, one folded wake at turn end; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); dispatch=batch; list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries the `example` KEY: the rule's minimal accepting fragment when one is banked for that row's node kind, null otherwise (a kind-mismatched fragment is never served); doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "action": {"type": "string", "enum": list(ACTION_ARG_KEYS),
+                   "description": ACTION_DESCRIPTION},
         "run_id": {"type": "string", "description": "Run id (required for every action except run/start/dispatch/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
@@ -5717,11 +5853,20 @@ def _graph_lock(r):
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
 
+def _gate_committed(r, gate_id, byid=None):
+    if byid is None:
+        graph = jload(r / "graph.json") or {}
+        byid = {n["id"]: n for n in graph.get("nodes", [])}
+    gate = byid.get(gate_id)
+    # A read-model "skipped" can be derived before any node record commits.
+    return (gate is not None and gate.get("type") == "gate"
+            and _common.node_rec(r, gate, byid)[0] in ("done", "skipped"))
+
+
 def _release_core(r, gate_id, answer, ui=False):
-    """ONE gate-answer path for tool and UI. Stale answers never block: the answer
-    file is overwritten iff absent-or-stale; the gate re-holds unless the efp
-    matches. An answer NEVER lands on a run that is stopped or being stopped —
-    stop→release is serialized (test-locked), re-run/amend instead."""
+    """ONE gate-answer path for tool and UI. Write only if absent or stale.
+    The tool may re-drive the same uncommitted operator answer without rewriting
+    it. Stopped/stopping runs still refuse; amend or re-run to continue."""
     graph = jload(r / "graph.json")
     if not graph:
         return {"ok": False, "error": "unknown run"}
@@ -5732,7 +5877,9 @@ def _release_core(r, gate_id, answer, ui=False):
     if not gate or gate.get("type") != "gate":
         return {"ok": False, "error": "no such gate node in this run"}
     old = jload(r / "gates" / f"{gate_id}.json")
-    if old is not None and _common.gate_answer_valid(r, gate, byid) is not None:
+    current = _common.gate_answer_valid(r, gate, byid) if old is not None else None
+    if current is not None and (ui or current.get("_machine") or current.get("answer") != answer
+                                or _gate_committed(r, gate_id, byid)):
         return {"ok": False, "error": "gate already answered (current graph)"}
     # #152 fail-closed compat check (mixed-version door/runner skew): the respawn
     # this release may trigger runs THIS door's bundled wf.py — so this door's
@@ -5749,6 +5896,8 @@ def _release_core(r, gate_id, answer, ui=False):
             _off += f"; (+{len(_errs) - 5} more)"
         return {"ok": False,
                 "error": f"this door cannot drive this graph — drive it from its own tree ({_off})"}
+    if current is not None:
+        return {"ok": True, "already_answered": True, "at": current.get("at")}
     rec = {"answer": answer, "_def": efp(byid, gate),
            "fp_rule_version": _common.FP_RULE_VERSION,
            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
@@ -5786,15 +5935,15 @@ def act_release(args):
         res = _release_core(r, gate_id, args.get("answer", ""))
     if not res.get("ok"):
         return res
-    def _gate_committed():
-        return (((run_state(r) or {}).get("nodes", {}).get(gate_id) or {})
-                .get("status") in ("done", "skipped"))
-    mode = _resume_after_action(r, consumed=_gate_committed)
+    mode = _resume_after_action(r, consumed=lambda: _gate_committed(r, gate_id))
     # est-gexk5: promise the boundary commit only on the independent recheck
     # (est-3acn answers "consumed" on a terminal false-consume). WP-07 under
     # always-park (WP-R01): a parked runner consumes within one poll — two
     # arms; the down-copy promises nothing; auto_resumed names crash recovery.
-    if _gate_committed():
+    committed = _gate_committed(r, gate_id)
+    if res.get("already_answered"):
+        res["resume_mode"] = ("not_resumed" if mode == "consumed" and not committed else mode)
+    if committed:
         hint = "answer recorded; the runner committed it at its boundary; wake delivery is optional (ledger wake.jsonl), wait for inline observation"
     else:
         if mode == "respawned": res["auto_resumed"] = True
@@ -8342,11 +8491,9 @@ def act_gc(args):
     return out
 
 
-ACTIONS = {"run": act_run, "start": act_start, "status": act_status, "wait": act_wait, "release": act_release,
-           "release_lock": act_release_lock,
-           "steer": act_steer, "inbox": act_inbox, "amend": act_amend, "diff": act_diff, "stop": act_stop, "kill": act_kill, "redrive": act_redrive, "dispatch": act_dispatch, "list": act_list,
-           "save": act_save, "submit": act_submit, "library": act_library,
-           "doctor_version": act_doctor_version, "validate": act_validate, "gc": act_gc}
+# The dispatch map DERIVES from ACTION_ARG_KEYS: every verb's handler is `act_<verb>`,
+# so there is no second hand-kept verb list to drift against the enum (w1-06).
+ACTIONS = {verb: globals()[f"act_{verb}"] for verb in ACTION_ARG_KEYS}
 
 def handle(args, **kwargs):
     try:
@@ -8354,6 +8501,9 @@ def handle(args, **kwargs):
         if not fn:
             return json.dumps({"error": f"unknown action {args.get('action')!r}", "actions": sorted(ACTIONS)})
         bad = _owner_settings_error()   # #42: malformed owner settings fail-closed, never fall back
+        if bad:
+            return json.dumps(bad)
+        bad = _unknown_arg_error(args)  # w2-18: an unknown PARAMETER is refused by name
         if bad:
             return json.dumps(bad)
         # est-sy342.110 (#447): core's registry hands the calling session's id to
