@@ -101,6 +101,16 @@ def commit(repo: Path, name: str) -> str:
     return git(repo, "rev-parse", "HEAD").stdout.strip()
 
 
+def commit_files(repo: Path, files: dict[str, str], message: str) -> str:
+    for name, text in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    git(repo, "add", "--", *files)
+    git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
 def tag(repo: Path, name: str, annotated: bool = True) -> None:
     if annotated:
         git(repo, "-c", "tag.gpgsign=false", "tag", "-a", name, "-m", name)
@@ -204,18 +214,66 @@ check("the same refusal fires against a LOCAL ref pointing away from HEAD",
       r.stdout + r.stderr)
 r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
         "--repo", str(rMatch), "--current", "1.4.13")
-check("a local-only tag at HEAD reports done and the exact push, without mutating the tree",
-      r.returncode == 0 and "already cut" in r.stdout
-      and "git push origin refs/tags/v2.0.0" in r.stdout
+check("a local-only tag at HEAD with pending entries refuses publication advice",
+      r.returncode == 1 and "already exists" in r.stderr
+      and "git push" not in r.stdout + r.stderr
       and (d / "CHANGELOG.md").read_text() == CHANGELOG
-      and (d / "changelog.d" / "coll.md").is_file(), r)
-# The actual tag-before-push retry runs after the fragments have been consumed.
+      and (d / "changelog.d" / "coll.md").is_file(), r.stdout + r.stderr)
+
+# Exact U07 reproduction: current version is 2.7.3, pending patch makes 2.7.4,
+# but a local tag was prematurely placed at HEAD before folding the fragment.
+rPremature = make_repo(with_origin=True)
+base_changelog = ("# Changelog\n\n## Unreleased\n\n"
+                  "## 2.7.3\n\n- prior release\n")
+commit_files(rPremature, {
+    "plugin.yaml": "name: fixture\nversion: 2.7.3\n",
+    "CHANGELOG.md": base_changelog,
+}, "base release state")
+tag(rPremature, "v2.7.4")
+pending = fdir({"pending.md": "fix: not folded yet\n"})
+r = cli("fold", "--dir", str(pending), "--changelog", str(rPremature / "CHANGELOG.md"),
+        "--repo", str(rPremature), "--current", "2.7.3")
+check("U07 base repro: tag at HEAD plus an unfurled entry refuses, with no push advice",
+      r.returncode == 1 and "already exists" in r.stderr
+      and "git push" not in r.stdout + r.stderr
+      and (rPremature / "CHANGELOG.md").read_text() == base_changelog
+      and (pending / "pending.md").is_file(), r.stdout + r.stderr)
+
+# A no-fragment retry must still refuse when the tag name disagrees with the
+# version declared in the tagged commit, even if the caller supplies that name.
+rWrong = make_repo(with_origin=True)
+wrong_changelog = ("# Changelog\n\n## Unreleased\n\n"
+                   "## 2.7.4\n\n- release text\n")
+commit_files(rWrong, {
+    "plugin.yaml": "name: fixture\nversion: 2.7.3\n",
+    "CHANGELOG.md": wrong_changelog,
+}, "mismatched release state")
+tag(rWrong, "v2.7.4")
+empty = fdir({"README.md": "no pending fragments\n"})
+r = cli("fold", "--dir", str(empty), "--changelog", str(rWrong / "CHANGELOG.md"),
+        "--repo", str(rWrong), "--current", "2.7.4")
+check("a HEAD tag whose version disagrees with committed plugin.yaml refuses",
+      r.returncode == 1 and "resume" in r.stderr.lower()
+      and "git push" not in r.stdout + r.stderr, r.stdout + r.stderr)
+
+# A genuine completed cut carries the matching version and first release block
+# in the tagged commit; retry after interruption may advise publishing it.
+rDone = make_repo(with_origin=True)
+release_changelog = ("# Changelog\n\n## Unreleased\n\n"
+                     "## 2.0.0\n\n- landed release entry\n\n"
+                     "## 1.4.0\n\n- shipped entry\n")
+commit_files(rDone, {
+    "plugin.yaml": "name: fixture\nversion: 2.0.0\n",
+    "CHANGELOG.md": release_changelog,
+}, "completed release")
+tag(rDone, "v2.0.0")
 done = fdir({"README.md": "no pending fragments\n"})
-r = cli("fold", "--dir", str(done), "--changelog", str(d / "CHANGELOG.md"),
-        "--repo", str(rMatch), "--current", "2.0.0")
-check("after consuming fragments, the declared local tag at HEAD still resumes the push",
-      r.returncode == 0 and "git push origin refs/tags/v2.0.0" in r.stdout
-      and (d / "CHANGELOG.md").read_text() == CHANGELOG, r)
+r = cli("fold", "--dir", str(done), "--changelog", str(rDone / "CHANGELOG.md"),
+        "--repo", str(rDone), "--current", "2.0.0")
+check("a completed matching cut resumes publication after interruption",
+      r.returncode == 0 and "already cut" in r.stdout
+      and "git push origin refs/tags/v2.0.0" in r.stdout, r.stdout + r.stderr)
+
 # Once origin holds the same identity, refs must not mask it.
 git(rMatch, "push", "-q", "origin", "refs/tags/v2.0.0")
 r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
