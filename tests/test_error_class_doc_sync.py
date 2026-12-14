@@ -41,6 +41,10 @@ def check(name, cond, detail=""):
         fails += 1
 
 
+if not (ROOT / ".git").exists() and (ROOT / "SHA256SUMS").is_file():
+    print("SKIP-reason: AGENTS.md is repository-only; this pin runs in source trees.")
+    raise SystemExit(0)
+
 doc = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 sec = doc.split("### 3d.", 1)
 check("AGENTS.md has the §3d section", len(sec) == 2, "split anchor drifted")

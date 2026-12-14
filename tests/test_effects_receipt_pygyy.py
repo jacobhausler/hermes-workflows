@@ -251,9 +251,10 @@ class EffectReceipt(unittest.TestCase):
     # ---- (i) closed set + doc pins.
     def test_i_closed_set_doc_sync(self):
         self.assertIn("effect_receipt", wf.ERROR_CLASSES)
-        agents_md = (ROOT / "AGENTS.md").read_text()
-        self.assertIn("effect_receipt", agents_md,
-                      "AGENTS.md §3d pipe-list must carry the class")
+        if (ROOT / ".git").exists() or not (ROOT / "SHA256SUMS").is_file():
+            agents_md = (ROOT / "AGENTS.md").read_text()
+            self.assertIn("effect_receipt", agents_md,
+                          "AGENTS.md §3d pipe-list must carry the class")
         grammar = (ROOT / "references" / "grammar.md").read_text()
         self.assertIn("effect_receipt_unproven", grammar,
                       "grammar.md must document the refusal copy")
