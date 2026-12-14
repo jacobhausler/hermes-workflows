@@ -237,10 +237,15 @@ def main() -> None:
                       and all(root + n not in members for n in pack_ledger.SOURCE_ONLY_TESTS)
                       and all(pack_ledger.SOURCE_ONLY_TESTS[n].strip()
                               for n in pack_ledger.SOURCE_ONLY_TESTS))
+                # The rename law is about the EIGHT extracted files: each is
+                # nested once and no flat twin survives. New flat notice tests
+                # (sibling/alias pins) are not renames and are allowed.
+                _nested = {m.rsplit("/", 1)[-1] for m in members
+                           if m.startswith(root + "tests/notice/test_notice_")}
+                _flat = {m.rsplit("/", 1)[-1] for m in members
+                         if m.startswith(root + "tests/test_notice_")}
                 check("renamed notice tests are reachable at their new path (hwsep-awr), old flat names gone",
-                      sum(1 for m in members if m.startswith(root + "tests/notice/test_notice_"))
-                      == 8
-                      and not any(m.startswith(root + "tests/test_notice_") for m in members))
+                      len(_nested) == 8 and not (_nested & _flat))
             else:
                 print("SKIP pack-list repo-side half: no .git — running from an "
                       "unpacked ZIP/archive, where the premise does not exist")

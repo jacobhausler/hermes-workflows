@@ -27,6 +27,9 @@ SOURCE_ONLY_TESTS = {
     "tests/test_changelog_fragments_izi7.py",
     # crew2 wp-a (gauntlet-2 w2N-01/-02/-03): same shape as the izi7 row
     "tests/test_release_identity_crew2a.py",
+    # w1-05 (T13): asserts the packed lane preamble against pack.py's
+    # source-only roster; the builder and its roster never travel.
+    "tests/test_lane_hygiene_shipped_w105.py",
     # #298 review (R8 sibling sweep): same shape, source-only make_public.py
     "tests/test_scrub_yml_166b.py",
     # #248 r3 rebase onto main's #298: executes source-only make_public.py, reads scripts/scrub-list.txt
