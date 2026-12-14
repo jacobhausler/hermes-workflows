@@ -55,7 +55,7 @@ const agent = extra => ({ id: 'a', type: 'agent', model: 'worker-next', provider
     nodes: { a: { status: 'running', metrics: route(LONG) }, b: { status: 'held', metrics: route('bad-model') } } }
   const transcript = DirectiveStrip({ detail })
   assert.equal(chips(transcript).length, 1)
-  assert.equal(chipText(chips(transcript)[0]), 'serving meridian-reasoner-5-5…')
+  assert.equal(chipText(chips(transcript)[0]), 'meridian-reasoner-5-5…')
   assert.ok(texts(transcript).includes('a') && texts(transcript).includes('b'))
   const tray = TrayChain({ runId: 'r', detail })
   const buttons = walk(tray).filter(n => n.type === 'button')
@@ -93,12 +93,13 @@ const agent = extra => ({ id: 'a', type: 'agent', model: 'worker-next', provider
   // first attempt: no attempt word (attempt 1 is the default, not news).
   assert.ok(!modelChip(modelOf(agent(), route('m/x', { phase: 'settled' })), 'detail').props.children.includes('attempt'))
 
-  // configured-only fallback: labelled, never bare.
+  // Configured provenance stays accessible without taking row space.
   const k = modelOf(agent(), null)
   assert.equal(k.kind, 'configured')
   const kc = modelChip(k, 'card')
-  assert.ok(chipText(kc).startsWith('configured worker-next'), `configured label precedes the pin: ${chipText(kc)}`)
-  assert.equal(chipText(modelChip(k, 'pill')), 'cfg worker-next')
+  assert.equal(chipText(kc), 'worker-next')
+  assert.match(kc.props['aria-label'], /^configured worker-next/)
+  assert.equal(chipText(modelChip(k, 'pill')), 'worker-next')
   assert.equal(modelChip(k, 'detail').props.children, 'configured worker-next · local-demo · not observed')
   assert.match(kc.props.title, /not observed running$/)
   // a tier pin is still a pin.
@@ -160,7 +161,7 @@ const Vitals = () => null
   ] })
   const cs = chips(tree)
   assert.equal(cs.length, 2, 'two arms with routes -> two model words; the pending arm shows none')
-  assert.deepEqual(cs.map(chipText), ['serving meridian-reasoner-5-5', 'served worker-next'], 'each arm reads its OWN route')
+  assert.deepEqual(cs.map(chipText), ['meridian-reasoner-5-5', 'worker-next'], 'each arm reads its OWN route')
   assert.ok(texts(tree).includes('arm-2'), 'the arm without a route keeps its name')
 }
 
@@ -176,8 +177,8 @@ const Vitals = () => null
   const words = walk(tree).filter(n => n.props?.className === 'wf-fan-cell-word')
   assert.equal(words.length, 3)
   assert.equal(texts(words[0])[0], 'running', 'status word first — the model never displaces it')
-  assert.equal(chipText(chips(words[0])[0]), 'serving meridian-reasoner-5-5…')
-  assert.equal(chipText(chips(words[1])[0]), 'served other')
+  assert.equal(chipText(chips(words[0])[0]), 'meridian-reasoner-5-5…')
+  assert.equal(chipText(chips(words[1])[0]), 'other')
   assert.equal(words[2].props.children, 'done', 'no route -> the exact pre-O-3 word span (no model)')
 }
 
@@ -241,12 +242,12 @@ const Vitals = () => null
   const cs = chips(live)
   assert.equal(cs.length, 1)
   assert.equal(cs[0].props['data-model'], 'served')
-  assert.equal(chipText(cs[0]), 'serving meridian-reasoner-5-5', 'served != configured: the card names the served model')
+  assert.equal(chipText(cs[0]), 'meridian-reasoner-5-5', 'served != configured: the card names the served model')
   assert.ok(!texts(live).some(t => t.includes('worker-next')), 'the pin is not painted as the model that ran')
   assert.ok(texts(live).includes('score'), 'the node name stays')
   const pend = render(agent({ id: 'score' }), { status: 'pending' })
   assert.equal(chips(pend)[0].props['data-model'], 'configured', 'no attempt yet -> the pin, labelled')
-  assert.ok(chipText(chips(pend)[0]).startsWith('configured '))
+  assert.equal(chipText(chips(pend)[0]), 'worker-next')
   const fan = render(agent({ id: 'gen', fanout: { items_from: 'x' } }), { status: 'running', metrics: route('anthropic/meridian-reasoner-5-5') })
   assert.ok(chips(fan).every(c => c.props['data-model'] === 'configured'), 'a fan parent is never promoted to an observed identity')
   const gateCard = render({ id: 'ok', type: 'gate', model: 'x' }, { status: 'pending' })

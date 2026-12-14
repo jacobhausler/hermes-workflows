@@ -70,7 +70,7 @@ export const Fragment='Fragment'
   const modelChip = mod.modelChip(view, 'card')
   const textOf = node => node == null ? '' : Array.isArray(node) ? node.map(textOf).join(' ')
     : typeof node === 'object' ? textOf(node.props?.children) : String(node)
-  assert.equal(textOf(modelChip), 'serving meridian-reasoner-5-5…', 'joined node identity stays readable in compact detail')
+  assert.equal(textOf(modelChip), 'meridian-reasoner-5-5…', 'joined node identity stays readable in compact detail')
   assert.ok(modelChip.props.title.includes(`serving ${longModel} · openrouter · attempt 2 · configured local-demo/worker-next`),
     'full current-attempt provider and configured mismatch remain attributable')
   assert.equal(mod.modelChip(mod.modelOf({ id:'unknown', type:'agent' }, {})), null,

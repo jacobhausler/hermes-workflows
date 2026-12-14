@@ -34,12 +34,12 @@ const agent = { id: 'tune', type: 'agent', model: configured, provider: 'local-d
   const card = modelChip(view, 'card')
   assert.equal(view.kind, 'served')
   assert.equal(view.short, 'meridian-reasoner-5-5…')
-  assert.match(text(card), /^serving meridian-reasoner-5-5…$/)
+  assert.match(text(card), /^meridian-reasoner-5-5…$/)
   assert.equal(card.props['data-model'], 'served')
   assert.match(card.props.title, /^serving openrouter\/anthropic\/meridian-reasoner-5-5-20261201-preview-extended-context · openrouter · attempt 2 · configured local-demo\/worker-default$/)
   for (const mode of ['pill', 'cell']) {
     const chip = modelChip(view, mode)
-    assert.match(text(chip), /^serving meridian-reasoner-5-5…$/)
+    assert.match(text(chip), /^meridian-reasoner-5-5…$/)
     assert.ok(chip.props.style.minWidth === 0 && chip.props.style.overflow === 'hidden')
   }
   const detail = modelChip(view, 'detail')
@@ -85,13 +85,13 @@ const agent = { id: 'tune', type: 'agent', model: configured, provider: 'local-d
 // Settled execution and configured-only route use visible, distinct words.
 {
   const settled = modelOf(agent, { route: { ...served.route, phase: 'settled', attempt: 0 } })
-  assert.match(text(modelChip(settled, 'card')), /^served meridian-reasoner-5-5…$/)
+  assert.match(text(modelChip(settled, 'card')), /^meridian-reasoner-5-5…$/)
   assert.equal(modelChip(settled, 'detail').props.children,
     `served ${full} · openrouter · configured ${configured}`)
 
   const pin = modelOf(agent, null)
-  assert.equal(text(modelChip(pin, 'card')), 'configured worker-default')
-  assert.equal(text(modelChip(pin, 'pill')), 'cfg worker-default')
+  assert.equal(text(modelChip(pin, 'card')), 'worker-default')
+  assert.equal(text(modelChip(pin, 'pill')), 'worker-default')
   assert.equal(modelChip(pin, 'detail').props.children,
     'configured local-demo/worker-default · local-demo · not observed')
 }

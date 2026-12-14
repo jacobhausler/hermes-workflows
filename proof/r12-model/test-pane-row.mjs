@@ -76,7 +76,7 @@ export const Fragment='Fragment'
   assert.ok(chip, 'live run summary visibly carries its served route')
   assert.match(text(fact), /Running/)
   const factText = text(fact).replace(/\s+/g, ' ')
-  assert.ok(factText.includes('serving meridian-reasoner-5-5…'),
+  assert.ok(factText.includes('meridian-reasoner-5-5…'),
     `compact label is short but explicit: ${JSON.stringify(factText)}`)
   assert.equal(chip.props.title,
     `serving ${full} · openrouter · attempt 2 · configured local-demo/worker-next`)
@@ -84,7 +84,7 @@ export const Fragment='Fragment'
   const configuredRow = render({ ...base, execution: { ...execution, metrics: {} } })
   const configured = walk(configuredRow).find(n => n.props?.['data-model'] === 'configured')
   assert.ok(configured, 'configured-only identity is visibly labeled rather than implied served')
-  assert.ok(text(configured).replace(/\s+/g, ' ').includes('cfg worker-next'))
+  assert.ok(text(configured).replace(/\s+/g, ' ').includes('worker-next'))
   assert.ok(configured.props.title.includes('not observed'))
 
   const unknownRow = render(base)
