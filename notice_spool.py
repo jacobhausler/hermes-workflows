@@ -71,12 +71,6 @@ from pathlib import Path
 
 # ---------- tunables (single source; the window is owner-settable, H2) ----------
 WINDOW_S_DEFAULT = 60.0          # batched-lane digest window (owner setting)
-URGENT_EVENTS = frozenset({"run.failed", "node.action_required", "gate.held"})
-# est-sy342.92: the lifecycle CLOSE events — the ones whose per-notice text is
-# the owner's only pointer (dead_end / failed_delta rows, the terminal digest
-# ride it). The grouped digest line carries the newest one's text.
-TERMINAL_EVENTS = frozenset({"run.done", "run.failed", "run.partial",
-                             "run.stopped", "run.blocked"})
 ENTRY_CAP = 200                  # per-owner pending cap (sweep force-delivers)
 ENTRY_MAX_AGE_S = 6 * 3600.0     # age-out: forced fold delivery, never a drop
 MARKER_TTL_S = 900.0             # busy marker freshness (tool boundaries refresh)
@@ -551,19 +545,21 @@ def _settle(entry, route, fold=None):
 
 def _exit_reason_terminal(reason):
     """est-sy342.11 item 1 (HOLD 7577320839, B1): a runner_exit.json names a
-    TERMINAL close only when its `reason` is terminal under the SAME law as
-    wf.py's `_terminal_status` (done / stopped / 'crashed:' /
-    'blocked by failed ' / 'aborted by ' / 'graph stuck'). A plain hold gate
+    TERMINAL close only when its `reason` is terminal. A plain hold gate
     (no hold_timeout) parks and the runner exits 'held at <gate>' while the
     gate is STILL pending, so the file's existence alone is not terminality
-    proof — the spool would mark a live hold run_terminal. Mirrored here, not
-    imported: the runner imports the spool, never the reverse. FU-d may fold
-    the render-point sibling (`wf._gate_hold_staleness`) onto this helper;
-    keep the closed set in lockstep with `_terminal_status`."""
-    r = str(reason or "")
-    return (r in ("done", "stopped") or r.startswith("crashed:")
-            or r.startswith("blocked by failed ") or r.startswith("aborted by ")
-            or r == "graph stuck")
+    proof — the spool would mark a live hold run_terminal.
+
+    T09 w1-12: ONE law, no mirror. This is the terminal PROJECTION of
+    `wfcommon.verdict_outcome` — the same projection `wf._terminal_status`
+    (the on_exit postmortem) is, over the same run-verdict vocabulary. The
+    prose list that used to live here was a second decoder that had to be kept
+    in lockstep by comment; a new terminal reason now lands in one table.
+    `_COMMON` is bound before any delivery path runs (both loaders call bind
+    first) and an unbound spool has no entries to classify."""
+    if _COMMON is None:
+        return False
+    return _COMMON.verdict_outcome(reason) in ("done", "stopped", "failed", "crashed")
 
 
 def _gate_held_history(entry):
@@ -606,12 +602,9 @@ def _gate_held_history(entry):
         if (isinstance(exit_doc, dict)
                 and _exit_reason_terminal(exit_doc.get("reason"))):
             return f"run_terminal_at_{exit_doc.get('at') or '?'}"
-        for ev in reversed(common.tail_events(run, limit=400)):
-            e = ev.get("event") if isinstance(ev, dict) else None
-            if e in ("run.done", "run.failed", "run.partial"):
-                return f"run_terminal_at_{ev.get('ts') or '?'}"
-            if e in ("run.started", "run.resumed", "gate.released"):
-                break                       # live after the last lifecycle line
+        close = common.latest_gate_close_event(run)
+        if close is not None:
+            return f"run_terminal_at_{close.get('ts') or '?'}"
         return None
     except Exception:
         return None
@@ -665,7 +658,8 @@ def render(entries):
             # text. Newest = max by (ts, tid): a TOTAL order because tids are
             # instance-unique (collapse-to-one law — insertion order is not
             # relied on, and a tie on ts is broken by the id).
-            latest = max((g for g in group if g.get("event") in TERMINAL_EVENTS),
+            latest = max((g for g in group if _COMMON is not None
+                          and _COMMON.event_has_class(g.get("event"), "terminal")),
                          key=lambda g: (g.get("ts") or 0.0, g.get("tid") or ""),
                          default=None)
             if latest is not None and latest.get("text"):
@@ -705,45 +699,8 @@ def _wake_transport():
     return _WAKE_NATIVE
 
 
-def _legacy_endpoint():
-    """api_server endpoint resolution identical to wf._wake_endpoint (the one
-    duplication of the wake transport, and the bead's convergence note retires
-    it the day core exposes a batchable notice submit)."""
-    common = _COMMON
-    port = os.environ.get("WF_WAKE_SINK_PORT", "").strip()
-    if port:
-        return f"http://127.0.0.1:{port}/wake", "", "X-Hermes-Session-Id"
-    if common is None:
-        return None
-    try:
-        cfg = common._yaml_load((common.hermes_home() / "config.yaml").read_text()) or {}
-    except Exception:
-        cfg = {}
-    if not isinstance(cfg, dict):
-        cfg = {}
-    platforms = cfg.get("platforms")
-    if not isinstance(platforms, dict):
-        platforms = {}
-    api = common._expand_config_values(platforms.get("api_server") or {})
-    if not isinstance(api, dict):
-        api = {}
-    host = str(api.get("host") or os.environ.get("API_SERVER_HOST") or "127.0.0.1")
-    if host in ("0.0.0.0", "::", "*"):
-        host = "127.0.0.1"
-    try:
-        port = str(int(str(api.get("port") or os.environ.get("API_SERVER_PORT") or 8642)))
-    except (TypeError, ValueError):
-        return None
-    key = str(api.get("key") or os.environ.get("API_SERVER_KEY") or "")
-    if not key:
-        return None
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"
-    return f"http://{host}:{port}/v1/chat/completions", key, "X-Hermes-Session-Id"
-
-
 def _post_legacy(sid, text, tid, timeout=None):
-    ep = _legacy_endpoint()
+    ep = _COMMON.wake_http_endpoint() if _COMMON is not None else None
     if ep is None:
         return False
     url, secret, hdr = ep
@@ -1113,7 +1070,7 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
                  # text lands bearer-redacted (the wake.jsonl settle row mirrors
                  # it); template text carries no credential shapes anyway.
                  "text": _redact(text), "ts": _now(),
-                 "urgent": rec.get("event") in URGENT_EVENTS}
+                 "urgent": _COMMON.event_has_class(rec.get("event"), "urgent")}
         name = f"e-{int(entry['ts'] * 1e6):020d}-{tid}.json"
         # est-sy342.92: the dedupe read, the cap count and the write are ONE
         # critical section. The drain worker's scan and a forced inline drain

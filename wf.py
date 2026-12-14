@@ -986,11 +986,7 @@ _WAKE_TEMPLATES = {
 # run 20261016-172339-iron-gravity). Drift — a call site waking an event not
 # listed here — is a CLASS GAP: it still wakes on the fixed catch-all body
 # below and prints WORKFLOW_WAKE_UNMAPPED_EVENT; it never goes silent again.
-_WAKE_EVENTS = frozenset({"gate.held", "run.failed", "run.done", "run.partial", "node.action_required",
-                          # runner-emitted mid-flight class (est-fanout-straggler
-                          # sys-nxrhxo; registered at rebase onto the est-jbcrw
-                          # registry so the mapped template carries no alarm)
-                          "fanout.stragglers"})
+_WAKE_EVENTS = frozenset(_WAKE_TEMPLATES)
 
 # Fixed catch-all body — runner-authored like every template: the text table is
 # the only author, so AUTHORITY LAW r5 holds unchanged. The old fail-silent
@@ -1028,7 +1024,7 @@ def _wake_owner_text(run_id, event, run_dir=None, failed_node_logs=None, transit
         pointers += f" run_dir={json.dumps(str(run_dir))}"
     if failed_node_logs:
         pointers += f" failed_node_logs={json.dumps(list(failed_node_logs))}"
-    return (f"[runner-authored/v1] run_id={json.dumps(str(run_id))} "
+    return (f"[{_WAKE_TEXT_PROTOCOL}] run_id={json.dumps(str(run_id))} "
             f"event={json.dumps(event)}{pointers} \u2014 {body}")
 
 # ---------- wake-noise control: [SILENT] verdict + per-node wake tiers (WF-GRAFT-1) ----------
@@ -1068,7 +1064,8 @@ TEST_SCRATCH_META_KEY = "ephemeral_test"
 # the contract that makes `wait` unnecessary, and the only thing that may suppress a
 # run.done wake is the run's own declared verdict carrying SILENT_MARKER. A malformed
 # or optimistic tier can therefore never leave a run unreported at its boundary.
-_TIERED_WAKE_EVENTS = frozenset({"gate.held", "fanout.stragglers"})
+_TIERED_WAKE_EVENTS = frozenset(event for event, classes in wfcommon.EVENT_CLASSES.items()
+                               if "tiered" in classes)
 WAKE_TIER_DEFAULT = "full"
 
 
@@ -1695,42 +1692,7 @@ def _crash_gen(run):
     return gen
 
 def _wake_endpoint():
-    """Where to POST a wake, host config first (mirrors the api_server adapter's own
-    precedence: config platforms.api_server host/port win over the env fallbacks;
-    key: config `key` > API_SERVER_KEY; `${VAR}` refs expand exactly like core's own
-    loader and an IPv6 host gets its URL brackets). WF_WAKE_SINK_PORT — the ONE
-    environment hook, test/sidecar-only (the regression test and the dogfood rig
-    stand a local sink up on it; a production host never sets it) — short-circuits
-    the endpoint. Returns (url, key, header-path) or None when the host runs no
-    reachable API server."""
-    port = os.environ.get("WF_WAKE_SINK_PORT", "").strip()
-    if port:
-        return f"http://127.0.0.1:{port}/wake", "", "X-Hermes-Session-Id"
-    try:
-        cfg = wfcommon._yaml_load((wfcommon.hermes_home() / "config.yaml").read_text()) or {}
-    except Exception:
-        cfg = {}                                  # F3: an unreadable config degrades, never crashes
-    if not isinstance(cfg, dict):
-        cfg = {}                                  # F3: garbage config root degrades, never crashes
-    platforms = cfg.get("platforms")
-    if not isinstance(platforms, dict):
-        platforms = {}                            # F3: `platforms: [1]` is not a mapping
-    api = wfcommon._expand_config_values(platforms.get("api_server") or {})
-    if not isinstance(api, dict):
-        api = {}                                  # F3: `api_server: [1]` is not a mapping
-    host = str(api.get("host") or os.environ.get("API_SERVER_HOST") or "127.0.0.1")
-    if host in ("0.0.0.0", "::", "*"):
-        host = "127.0.0.1"
-    try:
-        port = str(int(str(api.get("port") or os.environ.get("API_SERVER_PORT") or 8642)))
-    except (TypeError, ValueError):
-        return None
-    key = str(api.get("key") or os.environ.get("API_SERVER_KEY") or "")
-    if not key:
-        return None   # session continuation is 403-gated without it (core's own rule)
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"                        # F2: a bare IPv6 host needs URL brackets
-    return f"http://{host}:{port}/v1/chat/completions", key, "X-Hermes-Session-Id"
+    return wfcommon.wake_http_endpoint()
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Credentials must NEVER ride a redirect (NEW blocker): urlopen's default
@@ -1741,11 +1703,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-_WAKE_SCHEMA = "wake-observe/v2"   # the ONLY schema the runner ever persists
-# v2 is v1 plus the FIRST-CLASS transition trio skey/rev/attempts (E12): the
-# dedupe law's own inputs are JSON fields, not substrings of a double-escaped
-# text payload. v1 rows stay readable forever (legacy string parse: the `|x:`
-# payload still rides the text and the identity, kept for one release).
+_WAKE_SCHEMA = "wake-observe/v2"   # ledger schema, independent of wire text
+_WAKE_TEXT_PROTOCOL = "runner-authored/v1"
+# The |x: discriminant is part of v1 wire text AND the persisted wake id.
+# Changing its encoding requires a new protocol and old-id dedupe; adding
+# first-class ledger fields neither changes nor sunsets the v1 identity.
 
 def _wake_opener():
     """Fresh no-redirect opener per call. Module-level would share urllib's
@@ -2057,16 +2019,17 @@ def _wake_identity(run, event, key, graph=None, rev=None):
       run.failed     -> the committed failed-node set + graph fingerprint + rev.
     A failed decision whose node records/graph cannot be read returns None:
     silence is safer than a duplicate paid owner turn."""
+    keyed_v1 = f"{event}|x:{key}" if key is not None else None
     if event == "node.action_required":
         # The commit observer captured the revision under graph.lock. Delivery
         # may invoke an owner amend, so never re-bind this transition to its head.
-        return f"{event}|x:{key}" if key is not None else None
+        return keyed_v1
     # rev may be handed in by a caller that already parsed the ledger for this
     # decision (notify shares ONE events.jsonl read across both consumers);
     # None reads it directly, exactly as before.
     rev = _wake_rev(run) if rev is None else rev
-    if key is not None:
-        return f"{event}|x:{key}|r{rev}"
+    if keyed_v1 is not None:
+        return f"{keyed_v1}|r{rev}"
     gfp = None
     try:
         gfp = graph_fingerprint(jload(run / "graph.json", {}) or {})
@@ -3445,7 +3408,7 @@ def _gate_hold_staleness(run, key, node, graph):
         unparseable record names no verdict, so both read live, in lockstep
         with the spool fold's `_exit_reason_terminal` mirror; a resume boot
         deletes the file), or the newest lifecycle fact in the bounded
-        events tail being run.done/run.failed/run.partial
+        events tail being a terminal event
         (a run.resumed or gate answer event after it means the run is live
         again — the tail adjudicates by the NEWEST fact, not by presence).
     """
@@ -3469,12 +3432,8 @@ def _gate_hold_staleness(run, key, node, graph):
         _exit_doc = jload(run / "runner_exit.json", None)
         if isinstance(_exit_doc, dict) and _terminal_status(_exit_doc.get("reason")):
             return "gate_hold_stale=run_terminal"
-        for ev in reversed(wfcommon.tail_events(run, limit=400)):
-            e = ev.get("event") if isinstance(ev, dict) else None
-            if e in ("run.done", "run.failed", "run.partial"):
-                return "gate_hold_stale=run_terminal"
-            if e in ("run.started", "run.resumed", "gate.released"):
-                break                       # live after the last lifecycle line
+        if wfcommon.latest_gate_close_event(run) is not None:
+            return "gate_hold_stale=run_terminal"
         return None
     except Exception:
         return None
@@ -3656,8 +3615,7 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     row is TRI-STATE: true/false/null = delivered/try-later/nowhere-ever;
     wake-observe/v2 rows additionally expose the transition trio
     ``skey``/``rev``/``attempts`` as first-class JSON fields — zero substring
-    parsing, while the legacy ``|x:`` payload stays in the text for one
-    release);
+    parsing; the ``|x:`` discriminant remains part of ``runner-authored/v1``);
     a duplicate of a SETTLED instance — delivered or nowhere-ever — writes
     nothing to the ledger and makes no POST, while a delivered:false row keeps
     the retry path open. SETTLING A REPLAY (est-sy342.73 item 1): "writes
@@ -5892,6 +5850,41 @@ def _retry_sleep(backoff, i, raw):
 RETRY_WINDOW_FILE = wfcommon.RETRY_WINDOW_FILE  # name lives in wfcommon (runner_watchdog reads it via bind)
 _WINDOW_LOCK = threading.Lock()      # the runner's own threads share one file
 
+def _runner_generation():
+    """This runner process's identity in the currency the admission lease
+    already publishes — pid plus the kernel boottime (a pid's starttime is
+    monotone across PID reuse, so boottime is what identifies the PROCESS
+    INSTANCE). `boottime` is None when /proc cannot be read: an entry then
+    carries no verified identity and every reader keeps the historical
+    reading rather than inventing a generation."""
+    pid = os.getpid()
+    return {"pid": pid, "boottime": _proc_boottime(pid)}
+
+
+def _window_foreign(entry):
+    """True when the retry-window entry's grants belong to ANOTHER runner
+    generation (w3-08).
+
+    The ledger is persisted across boots, so without a generation stamp a
+    resumed boot cannot tell its own spend from a predecessor's: the spawn-log
+    floor, `base` re-stamping, `park_pending` and the pre-billed `imminent`
+    raise all exist to reconcile that ambiguity after the fact. Stamping the
+    writer's generation on every save answers the question directly: both
+    identities known and DIFFERENT => the persisted grants are not this boot's,
+    the cap is unspent, and only the deadline paces it. An unstamped (legacy)
+    entry, or one side unverified, keeps the historical reading — the same
+    default the pre-fix tree gave every entry."""
+    if not isinstance(entry, dict):
+        return False
+    gen = entry.get("generation")
+    if not isinstance(gen, dict):
+        return False
+    now_boot, then_boot = _proc_boottime(os.getpid()), gen.get("boottime")
+    if type(now_boot) is not int or type(then_boot) is not int:
+        return False
+    return then_boot != now_boot
+
+
 def _retry_window_key(ev_kw):
     """Window key for a transient-ladder site: solo node -> <id>, fan-out item
     -> <id>#<index>. The consolidate.batch site (partner-keyed, batch-varying)
@@ -5936,12 +5929,16 @@ def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
         # opened with; attempts <= 0 says a generation boundary zeroed the
         # ledger, which is the P40 verdict that the old grants (and the logs
         # they left) are no longer this window's debt.
-        live = type(cur_a) is int and cur_a > 0 and type(cur_b) is int
+        live = (type(cur_a) is int and cur_a > 0 and type(cur_b) is int
+                and not _window_foreign(cur))
         b = cur_b if live else (base if type(base) is int else None)
         entry = {"deadline": float(deadline), "attempts": int(attempts),
                  "log": list(entries or [])}
         if b is not None:
             entry["base"] = b
+        gen = _runner_generation()          # w3-08: whose grants these are
+        if type(gen["boottime"]) is int:
+            entry["generation"] = gen
         w[key] = entry
         tmp = run / (RETRY_WINDOW_FILE + ".tmp")
         tmp.write_text(json.dumps(w))
@@ -6028,8 +6025,14 @@ def _window_proven_respawns(run, node_id, index, entry):
     Subtracting a base is what keeps the floor a WINDOW bound; a floor counted
     over the node's whole lifetime is what made `redrive` refuse (hosted reds
     at 4d827d0c: test_fan_redrive_preserve_sy342_40 X2/X3,
-    test_fan_storm_recovery_scf34 ACCEPT(4c))."""
+    test_fan_storm_recovery_scf34 ACCEPT(4c)).
+
+    w3-08: a window stamped by ANOTHER runner generation proves nothing about
+    this window — a predecessor's respawns are its own spend, so the floor is 0
+    and the persisted count alone decides (the est-9qhpf lifetime law)."""
     if not isinstance(entry, dict):
+        return 0
+    if _window_foreign(entry):
         return 0
     base, attempts = entry.get("base"), entry.get("attempts")
     if type(base) is not int or type(attempts) is not int or attempts <= 0:
@@ -6210,6 +6213,14 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
         usable = type(raw) is int and raw >= 0
         seed = raw if usable and raw > 0 else 0
         cap = _retry_caps(node)[0]
+        # w3-08: the generation stamp answers ONE question — whether the spawns
+        # on disk are proof about THIS window (`_window_proven_respawns` reads
+        # it and answers 0 for a predecessor's entry). The persisted ATTEMPT
+        # COUNT still stands as the lifetime record: the spent-cap refusal is
+        # the est-9qhpf safety across every seam
+        # (tests/test_lifetime_bound_redrive_9qhpf.py), and voiding it on a
+        # generation change would hand every redrive a fresh ladder it never
+        # earned. The deadline below paces whatever the count allows.
         # est-sy342.122: the spawn-log floor outranks the file when a SIGKILL
         # lost an increment between a rung's respawn and the next save — heal
         # the file and refuse on the proven count, so the boot neither fulfills
@@ -17868,22 +17879,19 @@ def _boot_lane_assert(run, nodes, skip_committed=False):
 
 def write_runner_exit(run, reason, detail=None, graph=None):
     """Write one verdict per runner process, tied to the graph snapshot it ran.
-    An amended graph makes this record visibly stale until a fresh runner exits."""
+    An amended graph makes this record visibly stale until a fresh runner exits.
+
+    The record's SHAPE and BYTES are wfcommon's (runner_exit_record +
+    write_runner_exit_record — the ONE writer both this close and the door
+    reaper go through), so the typed `outcome` beside the free prose `reason`
+    is stamped in one place and no reader has to re-decode the prose."""
     if _EXIT_WRITTEN[0]:
         return
     _EXIT_WRITTEN[0] = True
     snapshot = graph if graph is not None else jload(run / "graph.json")
-    rec = {"reason": reason, "at": now(),
-           "graph_fingerprint": graph_fingerprint(snapshot), "fp_rule_version": FP_RULE_VERSION}
-    if detail:
-        rec["detail"] = str(detail)[:300]
-    try:
-        p = run / "runner_exit.json"
-        tmp = p.with_name(f"runner_exit.json.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False))
-        os.replace(tmp, p)
-    except Exception:
-        pass  # an exit record is diagnostics, never a reason to die differently
+    wfcommon.write_runner_exit_record(
+        run, wfcommon.runner_exit_record(reason, snapshot, detail))
+    # an exit record is diagnostics, never a reason to die differently
 
 
 def close_budget_ledger(run, meta, capped, never):
@@ -17947,16 +17955,12 @@ def close_budget_ledger(run, meta, capped, never):
 
 
 def _terminal_status(reason):
-    if reason in ("done", "stopped"):
-        return reason
-    if str(reason).startswith("crashed:"):
-        return "crashed"
-    if str(reason).startswith("blocked by failed ") or str(reason).startswith("aborted by ") \
-            or reason == "graph stuck":
-        # WF-GRAFT-4: an aborted run is terminal-failed — the on_exit postmortem
-        # sees status=failed, never a hole where the verdict reads as neither.
-        return "failed"
-    return None
+    """The on_exit postmortem status: the TERMINAL subset of the ONE run-verdict
+    vocabulary (wfcommon.verdict_outcome) — no second prose decoder here. A
+    partial close and a resumable interruption run no postmortem, and the
+    debt-refusal close keeps its pre-fix no-postmortem contract (untyped)."""
+    _o = wfcommon.verdict_outcome(reason)
+    return _o if _o in ("done", "stopped", "failed", "crashed") else None
 
 
 def _run_on_exit(run, graph, meta, status):
@@ -18246,13 +18250,16 @@ def main(run_id):
     # test-locked B1 #7 shape, which re-drives cancelled nodes as pending) is
     # exactly what it looks like and always runs. A legitimate door-side resume
     # of a stopped run enters only through amend, which appends graph.amended
-    # (last event no longer run.stopped) AND writes restart.request AND
-    # re-fingerprints the graph (the runner_exit record goes stale) — all three
-    # clear this gate regardless of provenance. run_state is THE read model;
-    # the door's release refusal consults the same derivation (one truth, one
-    # read).
+    # (a trailing event, NOT a resume) AND writes restart.request AND
+    # re-fingerprints the graph (the runner_exit record goes stale). Since the
+    # status read now holds the stop until a real execution boundary (w2-15:
+    # run.started/resumed/released/reloaded/redriven), the REQUESTED restart is
+    # what tells this boot apart from a duplicate consumer — the one signal the
+    # amend itself writes. run_state is THE read model; the door's release
+    # refusal consults the same derivation (one truth, one read).
     if _spawned_by == run_id and \
             not (run / "stop.request").exists() and \
+            not (run / "restart.request").exists() and \
             (wfcommon.run_state(run) or {}).get("status") == "stopped" and \
             (not (jload(run / "graph.json") or {}).get("on_exit") or
              (jload(run / "on_exit.json", {}) or {}).get("phase") == "finished"):

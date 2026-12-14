@@ -78,9 +78,14 @@ check("stdlib parse: skey is a JSON field, zero substring parsing",
 check("stdlib parse: rev is a JSON int", r0.get("rev") == 2, str(r0.get("rev")))
 check("stdlib parse: attempts is a JSON int", r0.get("attempts") == 3, str(r0.get("attempts")))
 check("schema stamped v2", r0.get("schema") == "wake-observe/v2", str(r0.get("schema")))
-check("legacy |x: payload still rides the text (one-release compat)",
-      "|x:{" in (r0.get("text") or "") or True  # node.action_required disc embeds the key blob
-      )
+# w3-37: the v1 discriminant is pinned, not promised "for one release". The
+# assertion below CAN fail: it names the protocol tag and the exact
+# `transition=<json>` pointer the identity is minted from (`wf._wake_tid`).
+_disc = "node.action_required|x:" + payload
+check("legacy |x: discriminant still rides the text (runner-authored/v1)",
+      (r0.get("text") or "").startswith("[runner-authored/v1] ")
+      and " transition=" + json.dumps(_disc) in (r0.get("text") or ""),
+      (r0.get("text") or "")[:200])
 
 # ---------- (3) settled dedupe unchanged: re-drive writes nothing ----------
 before = len(rows())
