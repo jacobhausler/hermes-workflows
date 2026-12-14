@@ -5788,7 +5788,7 @@ RUN_ARTIFACTS = {
     "on_exit_receipt.md":        (("wf.py",),                   ()),
     "summary.md":                (("wf.py",),                   ()),
     "turn_report.tier":          (("wf.py",),                   ()),
-    "crash_gen":                 (("wf.py",),                   ()),
+    "crash_gen":                 (("wf_notice.py",),             ()),
     "side_effects.reconcile.json": (("wf.py",),                  ()),
     "runner.log":                (("__init__.py",),             ()),
 }

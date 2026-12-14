@@ -46,7 +46,11 @@ import wf  # noqa: E402
 import wfcommon  # noqa: E402
 
 MODULES = ("wf.py", "wfcommon.py", "__init__.py", "orphan_watch.py",
-           "runner_watchdog.py", "notice_spool.py", "park_watch.py", "cron_bridge.py")
+           "runner_watchdog.py", "notice_spool.py", "park_watch.py", "cron_bridge.py",
+           # T14: the notice funnel's body executes from the sibling — a
+           # run-root write there is still a run-root write (the register
+           # exists to cover every shipped module, extracted or not).
+           "wf_notice.py")
 ROOT_NAMES = {"r", "run", "run_dir"}
 WRITE_ATTRS = ("write_text", "write_bytes", "touch")
 REMOVE_ATTRS = ("unlink",)
