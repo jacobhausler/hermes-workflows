@@ -16,6 +16,8 @@ tests/test_docs_surface_drift.py. -->
   * Model chips keep their provenance word in every compact view — "serving", "served" or "configured"/"cfg" leads the model name, so a configured pin never reads like an observed model.
   * Clicking a fan card opens its facts again, like every other node card; the fan count badge and "Group details →" remain the expansion controls.
   * At the narrow rail the list no longer paints empty "Held · 0" bands, hiding every status pill says "No categories shown. Turn a status pill back on.", and the scope line names the categories that are hidden instead of a bare "3/4 categories".
+- A lane kill is bound to the definition it killed. The marker carries the node's fingerprint, so an amendment or redrive that gives the node a new definition retires it by itself and the amended lane relaunches normally instead of dying on arrival; a marker written before this rule keeps its old meaning, and the kill check now notices a changed definition from the graph's bytes rather than a file stamp that two rewrites can share.
+- The submit path's provider catalog read stays on core's cache-only faces, so it opens no external route on a host without those caches. The swap of those faces is captured, installed and restored under one lock: a submit never reads the raw window, and a failed install can no longer leave the serving process reading cache-only catalogs for the life of the process.
 ## 2.7.2 — 2026-12-13
 
 - desktop: the WORKFLOWS view ships the RC11 reskin — a complete visual
