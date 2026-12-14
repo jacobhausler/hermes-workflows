@@ -1719,6 +1719,16 @@ SHAPE_PRESETS = {
 }
 DEFAULT_SHAPE = "build"
 
+
+def _budget_cap_errors(spec):
+    # Node budgets and graph defaults share the same limits and diagnostics.
+    for k, hi in (("timeout", 86400), ("max_turns", 200)):
+        v = spec.get(k)
+        if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
+                              or v <= 0 or v > hi):
+            yield k, f"{k} {v!r} exceeds cap {hi} (must be a number in (0, {hi}])"
+
+
 def _defaults_errors(d):
     """Per-key rules for a graph-level `defaults:` block — the SAME checks a node key
     gets (numbers in range, reasoning from the enum, schema subset, provider needs
@@ -1731,13 +1741,8 @@ def _defaults_errors(d):
     for field, msg in _reject_unknown(d, DEFAULTS_KEYS, "defaults.{k}",
                                       "unknown key; allowed: {allowed_json}"):
         E(field, msg)
-    for k, hi in (("timeout", 86400), ("max_turns", 200)):
-        v = d.get(k)
-        if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
-                              or v <= 0 or v > hi):
-            # fb-validator-duo (2026-09-26): name the offending value AND the cap — the
-            # old message cited only the cap, so 'max_turns 240 vs 200' read as a riddle.
-            E(f"defaults.{k}", f"{k} {v!r} exceeds cap {hi} (must be a number in (0, {hi}])")
+    for k, msg in _budget_cap_errors(d):
+        E(f"defaults.{k}", msg)
     if d.get("reasoning") is not None and d["reasoning"] not in reasoning_levels():
         E("defaults.reasoning", f"reasoning {d['reasoning']!r} invalid; allowed: "
                                 f"{list(reasoning_levels())}")
@@ -2609,12 +2614,8 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                                          "({FIELD}) requires a fan-out node — nothing "
                                          "resolves the token on a solo/echo commit "
                                          "(drop the braces or fan the node out)")
-        for k, hi in (("timeout", 86400), ("max_turns", 200)):
-            v = n.get(k)
-            if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0 or v > hi):
-                # fb-validator-duo (2026-09-26): value AND cap in every numeric-bound
-                # rejection; the parenthetical is kept for substring-matchers.
-                E(nid, k, f"{k} {v!r} exceeds cap {hi} (must be a number in (0, {hi}])")
+        for k, msg in _budget_cap_errors(n):
+            E(nid, k, msg)
         for k in ("max_api_calls", "max_input_tokens"):
             # HW-CEIL: the ceiling knobs — non-negative ints (0 = any recorded
             # event kills); same door law as the numeric-knob family above.
