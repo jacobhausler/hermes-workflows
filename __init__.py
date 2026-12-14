@@ -938,7 +938,7 @@ WORKFLOW_PARAMS = {
         "run_context_template": {"type": "object", "description": "dispatch (optional): the per-item run_context template. String leaves may embed `{item}` (the item key) or `{item.field}` (one field of an object item; non-strings ride as canonical JSON text); an unknown or malformed field ask refuses THAT item typed (`dispatch_item_template`), never the batch. Containers recurse for placeholder purposes, but run's own law stays whole: the run_context map admits only non-empty string VALUES, so a template carrying a dict/int/list leaf refuses that ONE item with run's own typed message (propagated verbatim, never softened) — the portable template is a map of string leaves. The materialized dict then binds exactly what `run` binds — graph `params` contracts and {run.KEY} placeholders included; dispatch adds no second binder."},
         "lane_key_template": {"type": "string", "description": "dispatch (optional): per-item lane key; may embed `{item}`/`{item.field}` like the context template. DEFAULT derives `<team>/dispatch-<slug>-<sha12-of-item-key>` (or no team prefix) so a re-dispatch of an unfinished item dedupes to one held-dedup row naming the incumbent — run's lane law verbatim. Pass the EMPTY STRING to disable dedup (every dispatch spawns)."},
         "wait_s": {"type": "number", "description": "dispatch (optional, default 120 — the gate's own red-park ceiling — capped at 600): the ONE batch park's budget, shared across the whole call and taken INSIDE the existing admission gate (_door_gate_wait: its own park slice, re-read, and probe law, never a second scheduler). It bounds the door-wait only; seat-wait and dedup rows report immediately (the seat pool's own pacing lives in the runners). 0 is the no-park shape."},
-        "no_park": {"type": "boolean", "description": "dispatch (optional, default false): true = fan-and-report for scheduler callers — read the door/seat truth once per item, admit what passes NOW, report the rest as held rows; the call never sleeps. Re-invoke to retry: the derived lane key makes the retry dedupe-safe."},
+        "no_park": {"type": "boolean", "description": "dispatch (optional, default false): true = fan-and-report for scheduler callers — read the door/seat truth once per item, admit what passes NOW, report the rest as held rows; the call never sleeps. Re-invoke to retry: the derived lane key dedupes a retry only while the item's incumbent run is UNFINISHED — once it reaches a terminal status (done/partial/failed/stopped) a re-dispatch admits a NEW run."},
     },
     "required": ["action"],
 }
@@ -7766,14 +7766,14 @@ def act_dispatch(args):
         if door_blocked:
             row.update(state="held", reason="door-wait",
                        **({"detail": door_err} if door_err else {}),
-                       hint="re-dispatch when the door cools; the derived lane key makes the retry dedup-safe")
+                       hint="re-dispatch when the door cools; the derived lane key dedupes only against an UNFINISHED incumbent, so a re-dispatch after this item's run finished admits a NEW run")
             counts["held"] += 1
             rows.append(row)
             continue
         if seat_blocked:
             row.update(state="held", reason="seat-wait",
                        seats=seats_view,
-                       hint="re-dispatch later; the derived lane key makes the retry dedup-safe")
+                       hint="re-dispatch later; the derived lane key dedupes only against an UNFINISHED incumbent, so a re-dispatch after this item's run finished admits a NEW run")
             counts["held"] += 1
             rows.append(row)
             continue
