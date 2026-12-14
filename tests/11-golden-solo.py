@@ -163,6 +163,13 @@ def normalize(value, paths):
         return {k: normalize(v, paths) for k,v in sorted(value.items()) if k not in
                 {'ts','started','started_ns','ended','at','saved_at','ms','pid','run_id','started_at','last_activity','last_event_ts',
                  'last_activity_at','elapsed_s','elapsed_ms','last_heartbeat','created_at','duration_s',
+                 'observed_at',         # hwsep-pyn T13 (w2-23) sanctioned delta: the read answer now
+                                        # carries its OWN observation instant (whole epoch seconds) for
+                                        # the one liveness read it publishes — a wall clock exactly like
+                                        # 'started'/'at' above, so freezing it would freeze a volatile.
+                                        # Its PRESENCE, freshness (never a cached constant), one-read
+                                        # derivation and the door's derived-path carry are proven by
+                                        # tests/test_liveness_stamp_pyn.py, not by the golden.
                  'committed_at',        # est-2ek.1.765: per-item commit wall-clock (volatile stamp;
                                         # the est-2ek.1.765 fanout law COMMITTED the per-item records,
                                         # so their commit moment rides the record — volatile, like every
