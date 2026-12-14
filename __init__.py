@@ -7,7 +7,7 @@ state (one runner process per run, detached out of the caller's tree at spawn #8
 """
 import asyncio
 import contextlib
-import importlib.util, json, math, os, re, select, shutil, stat, subprocess, sys, time
+import importlib.util, json, math, os, re, select, shutil, stat, subprocess, sys, threading, time
 import fcntl, hashlib, uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -2217,6 +2217,56 @@ def _seat_model_cfg():
 
 _CRED_CATALOG_UNAVAILABLE = "core list_authenticated_providers unavailable (not importable, or the read raised)"
 
+_CRED_CATALOG_LOCK = threading.RLock()   # reentrant: a nested read in one thread must not self-deadlock
+
+@contextlib.contextmanager
+def _catalogs_cache_only():
+    """Run core's provider-catalog reads on their cache-only faces, never a request.
+
+    Core's picker opens with `fetch_models_dev()` at the network-allowed default and its
+    curated rows ride `model_catalog.get_catalog()`, which blocks on a manifest fetch
+    (`DEFAULT_FETCH_TIMEOUT` 8 s, two URLs) whenever the profile has no disk copy. So a
+    read documented as "curated/cached catalogs, no live endpoint probes" opened three
+    external routes on any host without those caches — models.dev plus the two
+    model-catalog mirrors, measured 1.0-6.0 s cold here and up to the fetch timeouts on
+    a degraded link — and `non_blocking_catalogs=True` governs only the PER-PROVIDER
+    catalogs, not these two. Both have a documented cache-only face (`allow_network=False`
+    for the registry; disk-cache-only `get_catalog` below), so the door asks through
+    those instead of refusing the read: a cold host gets the rows core can serve without
+    I/O and stays fail-open, and no submit ever waits on an external route. Serialized:
+    the swaps are module attributes, so a concurrent submit must not see the raw window."""
+    patches = []
+    try:
+        from agent import models_dev as _md
+        _fetch = _md.fetch_models_dev
+
+        def _dev_cache_only(force_refresh: bool = False, *, allow_network: bool = True) -> dict:
+            return _fetch(force_refresh, allow_network=False)
+        patches.append((_md, "fetch_models_dev", _fetch, _dev_cache_only))
+    except Exception:
+        pass                                   # no core registry to gate
+    try:
+        from hermes_cli import model_catalog as _mc
+        _get_catalog = _mc.get_catalog
+
+        def _catalog_cache_only(*, force_refresh: bool = False) -> dict:
+            data, mtime = _mc._read_disk_cache()
+            return _mc._remember(data, mtime) if data is not None else {}
+        patches.append((_mc, "get_catalog", _get_catalog, _catalog_cache_only))
+    except Exception:
+        pass                                   # no core manifest to gate
+    if not patches:
+        yield False
+        return
+    with _CRED_CATALOG_LOCK:
+        for mod, name, _orig, cached in patches:
+            setattr(mod, name, cached)
+        try:
+            yield True
+        finally:
+            for mod, name, orig, _cached in patches:
+                setattr(mod, name, orig)
+
 def _credentialed_provider_catalog():
     """(provider_ids, aggregator_vendor_ids, provenance) — the credential half of the
     door's provider catalog (est-av3oj W3-S1 c′). Core owns credential detection, so the
@@ -2246,9 +2296,12 @@ def _credentialed_provider_catalog():
     try:
         from hermes_cli.config import load_config_readonly
         from hermes_cli.model_switch_providers import list_authenticated_providers
-        rows = list_authenticated_providers(
-            user_providers=(load_config_readonly() or {}).get("providers") or {},
-            probe_custom_providers=False, non_blocking_catalogs=True)
+        # est-av3oj c′ review: the picker read runs with core's registry on its
+        # cache-only face, so this submit-time verb never opens an external route.
+        with _catalogs_cache_only():
+            rows = list_authenticated_providers(
+                user_providers=(load_config_readonly() or {}).get("providers") or {},
+                probe_custom_providers=False, non_blocking_catalogs=True)
     except Exception:
         return set(), set(), {"source": _CRED_CATALOG_UNAVAILABLE, "as_of": as_of}
     ids: set[str] = set()

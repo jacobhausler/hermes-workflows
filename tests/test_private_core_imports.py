@@ -101,6 +101,24 @@ ALLOW_LIST = {
         "provenance -> _provider_door_refusal returns None (fail-open: the seat keeps "
         "today's prefix-only rule and launches), pinned by "
         "test_route_door_av3oj.test_unavailable_core_module_pins_the_fallback",
+    # --- agent.models_dev: the SAME catalog read's cache gate. The picker's registry
+    # read is network-allowed by default and `non_blocking_catalogs` does not cover it,
+    # so the door asks core for the registry on its documented cache-only face
+    # (`allow_network=False`) while the picker runs: curated/cached rows, never a
+    # submit-path request. A cold host keeps the rows core can serve without I/O and
+    # stays fail-open; no public plugin surface exposes the registry read.
+    ("__init__.py", "agent.models_dev"):
+        "`_catalogs_cache_only` swaps `fetch_models_dev` for its `allow_network=False` "
+        "face around `list_authenticated_providers`, restored in `finally`; any import "
+        "failure -> the caller's own `except Exception` -> _CRED_CATALOG_UNAVAILABLE",
+    # --- hermes_cli.model_catalog: the SAME read's curated-row seam. `get_catalog()`
+    # blocks on a manifest fetch (8 s × two URLs) when the profile has no disk copy, so
+    # the submit path waited on the model-catalog mirrors too. The gate serves the disk
+    # cache only ({} when absent) and restores the real reader in `finally`.
+    ("__init__.py", "hermes_cli.model_catalog"):
+        "`_catalogs_cache_only` swaps `get_catalog` for a disk-cache-only shim "
+        "(`_read_disk_cache` + `_remember`) around the picker read; any import failure "
+        "-> the caller's own `except Exception` -> _CRED_CATALOG_UNAVAILABLE",
     # --- hermes_cli.process_identity: the Darwin-side identity probe for the
     # bd_2026-11-13-kwb core-registry handoff (process_birth: the kernel start
     # psutil reports identically in every process, #140580). No public surface
