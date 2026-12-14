@@ -398,6 +398,12 @@ INCLUDE_FILES = (
     # wfcommon include. Mandatory new-file pack-surface decision, explicit per
     # the no-wholesale law.
     "outcome.py",
+    # T14 / w1-15 (notice funnel extraction): wf.py executes wf_notice.py's bytes
+    # into its own namespace at import (the funnel body). Absent from the ZIP the
+    # runner dies at its load assert on EVERY packaged install — the same
+    # mandatory-new-file pack law as outcome.py above (the tests/test_packaging
+    # runtime-gap probe derives this from wf.py's own path literal).
+    "wf_notice.py",
 )
 INCLUDE_PATTERNS = ("tests/test_*.py", "tests/test_*.mjs", "references/*.md")
 EXECUTABLE_FILES = {"scripts/pack.py", "tests/fake", "tests/fake-b1",
