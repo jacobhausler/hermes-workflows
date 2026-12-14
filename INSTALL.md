@@ -171,9 +171,15 @@ Upgrade: stamp the previous file first, then copy over it.
     test ! -e plugin.js || mv plugin.js "plugin.js.pre-$(date +%Y%m%dT%H%M%S)"
     cp "$PACKAGE_DIR/desktop/plugin.js" plugin.js
 
-The desktop plugin watcher loads the changed file. Enable/check it in
-Settings → Plugins or Capabilities → Plugins; use Reload desktop plugins if
-needed. Two surfaces are opt-in on a fresh app: the live-run tray renders only
+For native Desktop, enable the plugin on the machine running the app. For
+Hermes 1.0.4 **Webapp**, put the same file under `desktop-plugins` in the
+home serving the Webapp, not on the browser's computer. The legacy dashboard
+does not render this page. Check plugin enablement in each browser profile:
+the Webapp remembers your choice locally. After upgrading, use **Reload
+desktop plugins** in the command palette or refresh the page. The Webapp
+does not watch edits to an already loaded file.
+
+Two surfaces are opt-in on a fresh app: the live-run tray renders only
 when the plugin's `tray` setting reads true (config key
 `plugins.entries.hermes-workflows.settings.tray`; an unanswered or unreachable
 settings read keeps it hidden — the under-composer pill strip is always on),
@@ -214,11 +220,11 @@ agent drives it.
 3. **Tool + skill registration.** The `workflow` tool answers in a fresh
    session on this profile; the skill is served by the plugin registration
    (no separate install step).
-4. **One live smoke.** Run a cheap single-node graph with `model`/`provider`
-   pinned to a route verified on this seat (an unset model rides the seat
-   default and surfaces as `provider_400`/`429` on every child), then
-   `wait` it to `done` and read its committed output. Prior receipts or
-   copied plugin bytes do not prove the newly loaded install.
+4. **One live smoke.** Configure a working model in Hermes, then run
+   `examples/basics/smoke.json` without extra model or provider flags. Verify
+   that `one`, both items of `fan`, and `two` finish and return actual results.
+   On Hermes 1.0.4, explicit route overrides can be refused when the child
+   resumes a titled session. Check actual model usage before relying on a pin.
 5. **Watchdog.** The first accepted launch arms one self-terminating core
    cron job, `hermes-workflows-tick` (`no_agent`, default cadence `every 2m`,
    tunable via `WF_TICK_SCHEDULE` or config `workflows.tick_schedule`); it
@@ -256,8 +262,8 @@ promise about parsing receipts written by a newer one.
 
    `hermes plugins list --enabled` must name the plugin again before the
    restart below.
-5. Desktop: `mv` the stamped `plugin.js.pre-<ts>` back into place (the
-   watcher hot-loads the restore; reload desktop plugins if the tab lags).
+5. Desktop or Webapp: `mv` the stamped `plugin.js.pre-<ts>` back into place
+   on the relevant host. Use **Reload desktop plugins** or refresh the Webapp.
 6. Restart the process hosting `hermes serve`.
 7. Re-run the Verification section: admission line fresh, `doctor_version`
    `live_version` reading the PRIOR release, one live smoke green.
