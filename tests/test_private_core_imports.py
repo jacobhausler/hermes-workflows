@@ -98,32 +98,27 @@ ALLOW_LIST = {
     ("__init__.py", "hermes_cli.models.cached_provider_model_ids"):
         "_provider_listing and the ping child's catalog leg: except Exception -> "
         "None -> _alive_after_echo degrades to liveness: unknown, never dead/block",
-    # --- est-av3oj W3-S1 (c′): the door ASKS core for the credential half instead of
-    # keeping a second list (plan §5: the provider registry is the one place). No
-    # public plugin surface covers the picker's authenticated list.
-    ("__init__.py", "hermes_cli.model_switch_providers.list_authenticated_providers"):
-        "_credentialed_provider_catalog: except Exception -> _CRED_CATALOG_UNAVAILABLE "
-        "provenance -> _provider_door_refusal returns None (fail-open: the seat keeps "
-        "today's prefix-only rule and launches), pinned by "
-        "test_route_door_av3oj.test_unavailable_core_module_pins_the_fallback",
-    # --- agent.models_dev: the SAME catalog read's cache gate. The picker's registry
-    # read is network-allowed by default and `non_blocking_catalogs` does not cover it,
-    # so the door asks core for the registry on its documented cache-only face
-    # (`allow_network=False`) while the picker runs: curated/cached rows, never a
-    # submit-path request. A cold host keeps the rows core can serve without I/O and
-    # stays fail-open; no public plugin surface exposes the registry read.
-    ("__init__.py", "agent.models_dev"):
-        "`_catalogs_cache_only` swaps `fetch_models_dev` for its `allow_network=False` "
-        "face around `list_authenticated_providers`, restored in `finally`; any import "
-        "failure -> the caller's own `except Exception` -> _CRED_CATALOG_UNAVAILABLE",
-    # --- hermes_cli.model_catalog: the SAME read's curated-row seam. `get_catalog()`
-    # blocks on a manifest fetch (8 s × two URLs) when the profile has no disk copy, so
-    # the submit path waited on the model-catalog mirrors too. The gate serves the disk
-    # cache only ({} when absent) and restores the real reader in `finally`.
-    ("__init__.py", "hermes_cli.model_catalog"):
-        "`_catalogs_cache_only` swaps `get_catalog` for a disk-cache-only shim "
-        "(`_read_disk_cache` + `_remember`) around the picker read; any import failure "
-        "-> the caller's own `except Exception` -> _CRED_CATALOG_UNAVAILABLE",
+    # est-av3oj W3-S1: no public plugin API exposes refresh-free provider status.
+    # These lazy imports share the _CRED_CATALOG_UNAVAILABLE fallback, exercised
+    # with missing and renamed core modules in test_route_door_av3oj.py.
+    ("__init__.py", "hermes_cli.auth"):
+        "offline provider registry, credential-store and refresh-free status readers; never get_auth_status",
+    ("__init__.py", "hermes_cli.models"):
+        "static_catalog and OpenRouter snapshot only, never the network-backed provider list",
+    ("__init__.py", "hermes_cli.model_switch._scoped_key_env"):
+        "only the calling profile's key evidence may credit a provider",
+    ("__init__.py", "hermes_cli.model_switch._declared_model_ids"):
+        "core's config model shapes feed offline aggregator namespace classification",
+    ("__init__.py", "hermes_cli.model_switch_providers._has_fast_aws_sdk_signal"):
+        "structural AWS credential evidence, without SDK instance metadata probes",
+    ("__init__.py", "hermes_cli.model_switch_providers._free_tier_nous_row"):
+        "a guest's welcome row must not expand into the full Portal catalog",
+    ("__init__.py", "agent.anthropic_credentials.read_claude_code_credentials"):
+        "honors core's external-credential adoption law without refreshing",
+    ("__init__.py", "agent.anthropic_credentials.read_hermes_oauth_credentials"):
+        "local Anthropic OAuth file instead of provider status that can refresh",
+    ("__init__.py", "agent.vertex_adapter.has_vertex_credentials"):
+        "local ADC/config evidence, without retrieving a token",
     # --- hermes_cli.process_identity: the Darwin-side identity probe for the
     # bd_2026-11-13-kwb core-registry handoff (process_birth: the kernel start
     # psutil reports identically in every process, #140580). No public surface
