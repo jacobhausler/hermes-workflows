@@ -17611,8 +17611,6 @@ def main(run_id):
             # restart/stop written by amend/stop before taking the parked verdict.
             _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))
             if _v is _REPASS: continue
-            if _terminal_status(_v) == "failed":
-                _write_summary(run, rs.graph, "failed", rs.nodes)
             _notice_last_boundary_drain(
                 run, rs.graph, f" ({','.join(n['id'] for n in failed)})", _v)
             return _v
@@ -17765,6 +17763,13 @@ def main(run_id):
                      reason.startswith("aborted by ") or
                      reason == "graph stuck")):
                 break
+            if _terminal_status(reason) == "failed":
+                # Publish while this runner still owns the lock, for every
+                # typed failed close. A summary is not the terminal verdict.
+                try:
+                    _write_summary(run, rs.graph, "failed", rs.nodes)
+                except Exception as e:
+                    print(f"summary.md unavailable: {type(e).__name__}", file=sys.stderr)
             # Terminal handoff fence: make liveness false BEFORE the final action
             # recheck. A racing door either spawns a successor or leaves durable
             # state for this process to re-admit and consume. Exactly one wins the
