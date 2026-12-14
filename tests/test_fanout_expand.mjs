@@ -66,7 +66,7 @@ const { GraphView } = new Function(
 
     const useEffect = () => {}, navRestore = () => null
     ${grab('useGraphCamera')}
-   ${grab('fanPageProjection')}
+
    const motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), observe: () => true, phaseDelay: () => undefined }\n   const MotionLedger = 'MotionLedger' // r4:motion: the instrument's ledger is a component (an element type here)\n   ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\n${'const MOTION_TOKENS=' + JSON.stringify(MOTION_TOKENS_TBL)}\n${constGrab('tokenMs')}\n
 ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
 )(jsx, jsxs, box, cn, 'Dot', 'Vitals', s => s || 'unknown', ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,
@@ -186,11 +186,16 @@ const council = { id: 'council', graph: { nodes: [{ id: 'charter' }, critics,
     Array.from({ length: 6 }, (_, i) => ({ status: i === 1 ? 'partial' : 'done' })) } } }, events: [] }
 const page = view(null, council)
 const edges = walk(page).find(x => x.type === 'Edges').props
-assert.equal(edges.nodes.length, 10, 'Council page has ten identities before expansion')
-assert.equal(edges.nodes.reduce((n, d) => n + (d.after?.length || 0), 0), 14, 'Council page has fourteen dependencies')
+assert.equal(edges.nodes.length, 4, 'finished workers stay folded until requested')
+assert.equal(edges.nodes.reduce((n, d) => n + (d.after?.length || 0), 0), 3, 'only authored dependencies on the canvas')
 assert.equal(edges.states.critics.status, 'done', 'parent keeps aggregate')
-assert.deepEqual(edges.states['critics.1'], { status: 'partial' }, 'child cannot borrow parent status or vitals')
-const child = walk(page).find(x => x.props?.['data-node'] === 'critics.1')
+assert.equal(itemBtns(page).length, 0)
+click(badgeOf(page))
+const openCouncil = view(calls.find(([key]) => key === 'fanExpanded')[1], council)
+assert.equal(itemBtns(openCouncil).length, 6)
+click(walk(openCouncil).find(n => n.props?.['data-node-stub'] === 'critics'))
+assert.deepEqual(calls.find(([key]) => key === 'fanExpanded'), ['fanExpanded', null])
+const child = itemBtns(openCouncil)[1]
 assert.match(JSON.stringify(child), /partial/)
 click(walk(child).find(x => x.type === 'button'))
 assert.deepEqual(calls, [['fanItem', { runId: 'council', nodeId: 'critics', index: 1 }],

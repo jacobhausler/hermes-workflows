@@ -54,15 +54,12 @@ const check = (label, cond, detail = '') => {
 
 const pureCode = [grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
   constGrab('fanCounts'), constGrab('fanSummary'),
-  grab('fanThreshold'), grab('fanRowPartition'), grab('fanProjection'), grab('fanPageProjection')].join('\n')
-const { fanItems, fanCounts, fanSummary, fanThreshold, fanRowPartition, fanProjection, fanPageProjection } =
-  new Function(`${pureCode}; return { fanItems, fanCounts, fanSummary, fanThreshold, fanRowPartition, fanProjection, fanPageProjection }`)()
-
-// 1. Scope guard (the review's HOLD): the at-rest page law stays MODULE-
-//    PRIVATE. #725's accepted shape moved it via GraphView's own mount, not
-//    via an export seam outside the MiniGraph/FanStrip/Edges regions.
-check('scope guard: fanPageProjection stays module-private (no export seam)',
-  !/export\s+function\s+fanPageProjection\s*\(/.test(src), 'export function fanPageProjection found')
+  grab('fanThreshold'), grab('fanRowPartition'), grab('fanProjection')].join('\n')
+const { fanItems, fanCounts, fanSummary, fanThreshold, fanProjection } =
+  new Function(`${pureCode}; return { fanItems, fanCounts, fanSummary, fanThreshold, fanProjection }`)()
+// MiniGraph still supports explicit committed-child projection.
+const fanPageProjection = detail => fanProjection(detail, new Map(detail.graph.nodes.filter(n => n.fanout)
+  .map(n => [n.id, fanItems(n, detail.nodes[n.id], detail.events)])))
 
 // ---- the Council shape (RC ch4 law: 10 identities, 14 projected deps) --------
 const critics6 = extra => ({
@@ -393,7 +390,7 @@ const { FanStack, attemptTicks } = new Function(
     `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection', 'modelOf', 'modelChip', 'marksInView', 'markCueText', 'readMarkCensus', 'useMarkCensus', 'MarkCue'].map(grab).join('\n')}
     const useEffect = () => {}, navRestore = () => null
     ${grab('useGraphCamera')}
-     ${grab('fanPageProjection')}
+
      ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), observe: () => true, phaseDelay: () => undefined }\nconst MotionLedger = 'MotionLedger' // r4:motion: the instrument's ledger is a component (an element type here)\n
      ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
   )(jsx, jsxs, box, (...xs) => xs.filter(Boolean).join(' '), 'Dot', 'Vitals', s => s || 'unknown',
@@ -415,14 +412,10 @@ const { FanStack, attemptTicks } = new Function(
   check('page mount: the canvas carries its exact run identity',
     page.props['data-graph-run'] === 'council')
   const edges = walk(page).find(x => x.type === 'Edges').props
-  check('page mount: Edges receive the ten identities before any expansion',
-    JSON.stringify(edges.nodes.map(n => n.id)) === JSON.stringify(COUNCIL_IDS),
-    edges.nodes.map(n => n.id).join(','))
-  check('page mount: fourteen dependencies ride the incumbent router',
-    edges.nodes.reduce((k, n) => k + (n.after?.length || 0), 0) === 14)
-  const child = walk(page).find(x => x.props?.['data-node'] === 'critics.1')
-  check('page mount: the projected child card renders its RAW status',
-    !!child && /partial/.test(JSON.stringify(child)))
+  check('collapsed fan preserves authored nodes and edges', edges.nodes.length === 4 && edges.nodes[2].after.join() === 'critics')
+  const expanded = view({runId:'council',nodeId:'critics'}, council(['done','partial']))
+  const child = walk(expanded).find(x => x.props?.['data-item-identity'] === 'council/critics/1')
+  check('expanded worker renders its raw status', !!child && /partial/.test(JSON.stringify(child)))
   calls.length = 0
   const btn = walk(child).find(x => x.type === 'button')
   btn.props.onClick({ stopPropagation: () => {} })
@@ -448,12 +441,12 @@ const { FanStack, attemptTicks } = new Function(
   const live0 = view(null, dynGraph(null, 2, 'running'))
   check('ladder mount 0/3: a live fan has NO projected child cards (chips stay under the stack)',
     idsOf(live0).length === 0, JSON.stringify(idsOf(live0)))
-  const ack = view(null, dynGraph([{ status: 'done' }, { status: 'done' }], 3, 'running'))
-  check('ladder mount 2/3 ack: raw attempt identities are exactly the committed pair',
-    JSON.stringify([...idsOf(ack)].sort()) === JSON.stringify(['r/f/0', 'r/f/1']), JSON.stringify(idsOf(ack)))
-  const done3 = view(null, dynGraph([{ status: 'done' }, { status: 'done' }, { status: 'done' }], 3, 'done'))
-  check('ladder mount 3/3: every attempt keeps its raw identity to the end',
-    JSON.stringify([...idsOf(done3)].sort()) === JSON.stringify(['r/f/0', 'r/f/1', 'r/f/2']), JSON.stringify(idsOf(done3)))
+  const open = {runId:'r',nodeId:'f'}
+  for (const n of [2, 3]) {
+    const d = dynGraph(Array.from({length:n}, () => ({status:'done'})), 3, n === 3 ? 'done' : 'running')
+    check('collapsed fan hides workers even after commit', idsOf(view(null,d)).length === 0)
+    check('expanded fan keeps all three identities through settlement', JSON.stringify(idsOf(view(open,d))) === JSON.stringify(['r/f/0','r/f/1','r/f/2']))
+  }
 
   const liveDetail = {
     id: 'live', graph: { nodes: [{ id: 'prep' }, { id: 'f', fanout: { goal: 'g {index}', items: [{}, {}] } }] },
