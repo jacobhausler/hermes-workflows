@@ -414,7 +414,11 @@ def iter_event_rows(run_dir):
     line — skipping is pure corruption tolerance). OSError propagates: the
     generator opens lazily on the first next(), so callers guard consumption
     with their own try/except OSError, same law as the writers' silence."""
-    with (Path(run_dir) / "events.jsonl").open("rb") as stream:
+    return iter_jsonl_rows(Path(run_dir) / "events.jsonl")
+
+
+def iter_jsonl_rows(path):
+    with Path(path).open("rb") as stream:
         for line in stream:
             try:
                 row = json.loads(line)

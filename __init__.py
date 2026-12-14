@@ -5113,6 +5113,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
             n += 1
     (r / "gates").mkdir(exist_ok=True)
     meta = {"name": graph.get("name", "workflow"), "hermes_bin": _hermes_bin(),
+            "spawn_ledger_drive": 1,
             "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "fp_rule_version": _common.FP_RULE_VERSION,
             # OWNER = the agent session that spawned the run. The desktop uses it to

@@ -758,7 +758,8 @@ def emit(line):
 # <run>/spawn-ledger.jsonl rows {ts,pid,role,node,index,skey,purpose:'workflow-runner'}
 # (a `child` row also carries `attempt`: the dispatched title is
 # '{skey}#a{attempt}' and the est-orcj9.596 resume-strip gate vouches per
-# EXACT TITLE — skey AND attempt).
+# EXACT TITLE — skey AND attempt). `drive` is the lane's on-disk spawn number,
+# independent of the title's resume-attempt suffix.
 # make the runner's spawn tree LEGIBLE to an EXTERNAL reaper (core's
 # process_registry lives outside this repo — the plugin cannot change core; it
 # can only publish the exemption hint). SOLE-OWNER law: the ADMITTED runner
@@ -769,18 +770,19 @@ def emit(line):
 SPAWN_LEDGER_PURPOSE = "workflow-runner"
 
 def ledger_row(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None,
-               attempt=None):
+               attempt=None, drive=None):
     run = meta_or_run.get("_run") if isinstance(meta_or_run, dict) else meta_or_run
     row = {"ts": now(), "pid": pid, "role": role,
            "node": node, "index": index, "skey": skey,
            "purpose": SPAWN_LEDGER_PURPOSE}
     if attempt is not None:
         row["attempt"] = attempt   # est-orcj9.596 hold-2: which title this row vouches for
+    if drive is not None:
+        row["drive"] = drive
     if started_ns is not None:
         row["started_ns"] = started_ns
     try:
-        with open(Path(run) / "spawn-ledger.jsonl", "a") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        wfcommon.record_io.append(Path(run) / "spawn-ledger.jsonl", wfcommon._jsonl_blob(row))
     except Exception as e:
         try:
             log(run, "spawn.ledger.error", role=role, error=f"{type(e).__name__}: {e}")
@@ -11787,7 +11789,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             log(run, "spawn.record.error", node=node["id"], error=f"{type(e).__name__}: {e}")
         # #8 spawn-ledger: the child is legible from the moment its spawn record is.
         ledger_row(meta, "child", proc.pid, node=node["id"], index=index, skey=skey, started_ns=started_ns,
-                   attempt=attempt)
+                   attempt=attempt, drive=spawn_no)
         evd = {"log_path": str(lp), "prompt_path": str(pp), "pid": proc.pid,
                "spawn_cmd": spawn_cmd, "started": started_iso, "started_ns": started_ns,
                "managed": bool(_managed), "spawn": spawn_no, **route}
@@ -13351,45 +13353,49 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
 
 
 def _front_gate_prior_attempt(run, nid, index):
-    """B1 (est-sy342.102, hold 7562226810): positive evidence that THIS run
-    holds a prior attempt for (node nid, fan index or None) — the ONLY thing
-    that lets the front gate fail closed on an UNREADABLE authority. An
-    unreadable state.db proves no OPEN row (its SELECTs raise), and a first
-    spawn has nothing to fence: refusing one strands a fresh node behind a
-    stub-seated or corrupt authority (the hosted ps8i9 / 3acn / sched_live
-    reds). B2 (hold 7563712027): this check gates the WHOLE front gate — the
-    caller evaluates it FIRST and never opens state.db without a prior
-    attempt, so a first spawn pays no lock-retry ladder even when the
-    authority deterministically raises (legI's stub schema). The carriers are
-    the ones the hold names, read off the run's own durable surface: a
-    committed node/item record, its redrive-history
-    archive (the persisted attempts_log lines), or a started event. Started
-    matching follows the writers' order: a fan item's own item.started lands
-    INSIDE spawn(), after the gate, so ANY matching item.started is a prior
-    generation; a solo node's node.started lands at 14511 BEFORE the ladder
-    chain, so only a SECOND row — a prior generation beside this drive's own —
-    proves a re-drive. A missing events.jsonl means nothing ever started; any
-    other read error fails closed (the ladder law keeps its teeth)."""
-    nodes = Path(run) / "nodes"
+    """Positive evidence for the owner-turn gate, before opening state.db.
+
+    A child ledger row is written only after Popen: drive 0 already proves
+    a prior spawn at the NEXT entry to this gate. Latest means append order,
+    not wall time (a same-second append or clock step changes neither order
+    nor authority). Node/history records also cover pre-Popen and legacy
+    cases. The started-event heuristic is only for pre-drive runs without a
+    stronger witness; newly created runs never infer a spawn from telemetry.
+    """
+    run = Path(run)
     stem = nid if index is None else f"{nid}.{index}"
     try:
-        if (nodes / f"{stem}.json").exists() or \
-                (nodes / f"{stem}.redrive-history.jsonl").exists():
+        for name in (f"{stem}.json", f"{stem}.redrive-history.jsonl"):
+            try:
+                (run / "nodes" / name).stat()
+            except FileNotFoundError:
+                continue
             return True
-    except OSError:
-        return True
-    started = "node.started" if index is None else "item.started"
-    starts = 0
-    try:
+        prior = None
+        try:
+            for row in wfcommon.iter_jsonl_rows(run / "spawn-ledger.jsonl"):
+                if row.get("role") == "child" and row.get("node") == nid and row.get("index") == index:
+                    prior = row
+        except FileNotFoundError:
+            pass
+        if prior is not None:
+            drive = prior.get("drive")
+            return drive is None or (type(drive) is int and drive >= 0)
+        if (jload(run / "run.json", {}) or {}).get("spawn_ledger_drive") == 1:
+            return False
+        started = "node.started" if index is None else "item.started"
+        hits_left = 2 if index is None else 1
         for row in wfcommon.iter_event_rows(run):
             if row.get("event") == started and row.get("node") == nid and (
                     index is None or row.get("index") == index):
-                starts += 1
+                hits_left -= 1
+                if not hits_left:
+                    return True
     except FileNotFoundError:
         return False
     except OSError:
-        return True
-    return starts >= (1 if index is not None else 2)
+        return True                        # unreadable evidence: keep the fence
+    return False
 
 
 def _redrive_front_gate(meta, kind, ident, node):
