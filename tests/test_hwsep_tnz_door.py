@@ -31,8 +31,12 @@ class DoorFixture(unittest.TestCase):
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory(prefix="tnz-door-"))
         self.root = Path(tmp) / "workflows"
+        # HERMES_SESSION_ID pinned empty so the orphan watcher is deliberately
+        # absent: an ambient host session id would make status_info observe a
+        # foreign session and revoke (orphan_watch.status_info:401).
         self.enterContext(patch.dict(os.environ, {"HOME": tmp, "HERMES_HOME": tmp,
                                                  "WF_RUNS_ROOT": str(self.root),
+                                                 "HERMES_SESSION_ID": "",
                                                  "HERMES_WF_HERMES_BIN": "offline"}))
         self.door = load("tnz_door", ROOT / "__init__.py")
         load("tnz_isolation", ROOT / "tests/wf_test_isolation.py").install(self.door)
