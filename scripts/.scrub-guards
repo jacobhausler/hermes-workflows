@@ -242,3 +242,11 @@ tests/proof-harness/fixtures/cli-identity/help.txt:214
 # nothing. File-scoped (not line-anchored) per the est-867 lesson — this file is meant to
 # be extended as the door gains legs.
 tests/test_route_door_av3oj.py
+
+# w1-09 (T03 docs): shipped pages name SOURCE-ONLY files by their public
+# repository URL, because those files do not travel in the ZIP. The owner path
+# is this project's own public address (the install command and the doc links
+# are load-bearing); the pattern is anchored to that exact host/path so no
+# other "jacob" occurrence is ever covered.
+regex:^.*https://github\.com/jacobhausler/hermes-workflows/(blob|issues)/
+regex:^hermes plugins install jacobhausler/hermes-workflows$
