@@ -15345,7 +15345,7 @@ def _gate_skip_commit(run, gate, byid):
     by the wait-gate path, the plain-gate path and the pass-head when-false arm."""
     rec = wfcommon.gate_skip_output(gate.get("when"), efp(byid, gate))
     (run / "gates").mkdir(exist_ok=True)   # 5c37b19: a deleted gates/ degrades
-    (run / "gates" / f"{gate['id']}.json").write_text(json.dumps(rec))   # to a recreate, not a runner kill
+    wfcommon.record_io.write(run / "gates" / f"{gate['id']}.json", json.dumps(rec))
     save_node(run, gate, byid, {"status": "skipped" if gate.get("on_skip", "prune") == "prune" else "done", "output": rec})
     log(run, "gate.skipped", node=gate["id"], on_skip=gate.get("on_skip", "prune"))
     return rec
@@ -15477,13 +15477,20 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     (run / "gates").mkdir(exist_ok=True)
     pw_cfg = park_watch.config(wfcommon) if kind in ("check", "hold") else None
     ht = gate.get("hold_timeout") if hold else None
-    hm, hdef = {}, efp(byid, gate)
+    hdef = efp(byid, gate)
+    hm = (wfcommon.read_held_face(run, gate, byid) if hold else None)
+    _fresh_hold = hold and hm is None
+    if _fresh_hold:
+        hm = wfcommon.held_face(hdef, t0)
+
     def mirror(**extra):
         if hold:
             # The held marker IS the mirror; atomic: the keep-holding poll
             # rewrites it every 0.5 s and the dwell reader must never see a
             # torn file.
-            wfcommon.record_io.write(pk_path, json.dumps(hm))
+            face = wfcommon.held_face(hdef, hm["since"], watch,
+                                      expired=hm.get("expired", False))
+            wfcommon.record_io.write(pk_path, json.dumps(face))
             return
         rec = {"_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION, "kind": kind, "attempt": attempt, "started": t0,
                "deadline": deadline, "next_at": None, "owner_routing": _routing_face, **last, **extra}
@@ -15494,20 +15501,14 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         if watch:
             rec["watch"] = dict(watch)
         wfcommon.record_io.write(pk_path, json.dumps(rec))
+    watch = (hm.get("watch") or {}) if hold else {}
     if hold:
         # The held marker IS the hold's identity: a respawn re-derives the same
         # hold; an efp-invalid (amended) or since-less marker is a fresh hold.
         # With hold_timeout the seed is written BEFORE the wake (dwell reader);
         # an exiting hold with no watchdog never touches the file (pre-fold law).
-        _mk = jload(pk_path, {}) or {}
-        if record_efp_valid(_mk, byid, gate, "_def") and isinstance(_mk.get("since"), (int, float)):
-            hm = _mk
-        elif ht is not None or pw_cfg is not None:
-            # fresh hold: the stamp rides the IN-MEMORY marker — the expired/
-            # watchdog mirrors rewrite hm wholesale and must not drop the efp.
-            hm = {"since": t0, "_def": hdef, "fp_rule_version": FP_RULE_VERSION}
-            if ht is not None:
-                mirror()
+        if _fresh_hold and ht is not None:
+            mirror()
         # The owner wake — AFTER the marker write (dwell reader). Its verdict is
         # the entry strike clock: an undelivered/skipped wake is one strike.
         # est-sy342.36: the join lands an async gate.held ANNOUNCE for this same
@@ -15559,17 +15560,16 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     # fresh park before its first dispatch — the same no-probe failure through
     # the watchdog door, including for a mirror the shipped build wrote, whose
     # only terminal evidence is `watch.settled`.
-    watch = {}
     if pw_cfg is not None:
-        _prev = hm if hold else (jload(pk_path, {}) or {})
+        _prev = (jload(pk_path, {}) or {}) if not hold else None
         if (record_efp_valid(_prev, byid, gate, "_def") and isinstance(_prev.get("watch"), dict)
                 and not _mirror_park_ended(_prev)):
             watch = {k: v for k, v in _prev["watch"].items() if k in ("blocked_since", "strikes")}
         if not isinstance(watch.get("blocked_since"), (int, float)):
-            watch["blocked_since"] = hm.get("since", t0) if hold else t0
+            watch["blocked_since"] = hm["since"] if hold else t0
             watch["strikes"] = 0
         if hold:
-            hm["watch"] = watch; hm["_def"], hm["fp_rule_version"] = hdef, FP_RULE_VERSION
+            hm["watch"] = watch
     _repark = False
     if not hold:
         # bd_2026-11-13-oaro: a re-park anchors to the FIRST park. A pump-driven
@@ -17348,23 +17348,10 @@ def main(run_id):
                 emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
                 (run / "gates").mkdir(exist_ok=True)
                 _hpath = run / "gates" / f"{gate['id']}.held.json"
-                # The dwell clock survives re-seeding (same law as park_gate's
-                # re-park inheritance): an efp-valid existing face keeps its
-                # `since` and its watchdog clock — the boot-time park watchdog
-                # floor exists precisely to fail a run on an AGED hold
-                # (test_park_watchdog), and a fresh re-seed on every announce
-                # would erase the age it must read. A definition move (efp
-                # mismatch) is a new hold and starts a clean clock.
-                _hprev = jload(_hpath, {}) or {}
-                if record_efp_valid(_hprev, rs.byid, gate, "_def"):
-                    _hsince = _hprev.get("since", time.time())
-                    _hwatch = _hprev.get("watch") if isinstance(_hprev.get("watch"), dict) else None
-                else:
-                    _hsince, _hwatch = time.time(), None
-                _hp = {"since": _hsince, "_def": _akey[1], "fp_rule_version": FP_RULE_VERSION}
-                if _hwatch is not None:
-                    _hp["watch"] = {k: v for k, v in _hwatch.items()
-                                    if k in ("blocked_since", "strikes")}
+                # Only a definition-valid face can carry a clock across re-entry.
+                _hp = wfcommon.read_held_face(run, gate, rs.byid, memo=fp_memo)
+                if _hp is None:
+                    _hp = wfcommon.held_face(_akey[1], time.time())
                 wfcommon.record_io.write(_hpath, json.dumps(_hp))
                 # est-sy342.36: the announce is the one gate.held seam whose
                 # verdict main discards — its send rides the same ONE bounded

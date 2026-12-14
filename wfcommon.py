@@ -28,7 +28,7 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import fcntl, hashlib, importlib.util, json, os, re, shlex, subprocess, sys, threading, time, uuid
+import fcntl, hashlib, importlib.util, json, math, os, re, shlex, subprocess, sys, threading, time, uuid
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
@@ -5895,6 +5895,34 @@ def record_efp_valid(rec, byid, node, field="efp", memo=None):
                                       (type(rec["fp_rule_version"]) is int and rec["fp_rule_version"] in FP_RULES)) and fingerprint_valid(
         rec.get(field), lambda rule: efp(byid, node, rule=rule, memo=memo), rec.get("fp_rule_version"))
 
+def _held_epoch(value):
+    return type(value) in (int, float) and 0 <= value < math.inf
+
+
+def held_face(fingerprint, since, watch=None, *, expired=False):
+    face = {"since": since, "_def": fingerprint, "fp_rule_version": FP_RULE_VERSION}
+    if isinstance(watch, dict) and _held_epoch(watch.get("blocked_since")):
+        strikes = watch.get("strikes", 0)
+        if type(strikes) is int and strikes >= 0 and not watch.get("settled"):
+            face["watch"] = {"blocked_since": watch["blocked_since"], "strikes": strikes}
+    if expired:
+        face["expired"] = True             # no-default expiry is logged once per hold
+    return face
+
+
+def read_held_face(run, gate, byid, *, memo=None):
+    raw = jload(Path(run) / "gates" / f"{gate['id']}.held.json")
+    if record_efp_valid(raw, byid, gate, "_def", memo=memo) and _held_epoch(raw.get("since")):
+        return held_face(efp(byid, gate, memo=memo), raw["since"], raw.get("watch"),
+                         expired=raw.get("expired") is True)
+    return None
+
+
+def held_since(run, gate, byid, *, memo=None):
+    face = read_held_face(run, gate, byid, memo=memo)
+    return face["since"] if face is not None else None
+
+
 # ---------- the run record: register, verdict vocabulary, ONE exit writer ----------
 # The run directory is the product's central data structure; before this block
 # its shape lived only in prose ("ONE writer per canonical record") and the same
@@ -9098,9 +9126,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                 if rec.get("error_class") == "seat_wait":
                     clock["queue_elapsed_s"] = rec["ms"] / 1000 if isinstance(rec.get("ms"), (int, float)) else None
             if held and held.get("id") == nid:
-                hm = jload(r / "gates" / f"{nid}.held.json", {}) or {}
-                since = hm.get("since") if record_efp_valid(hm, byid, n, "_def") else None
-                elapsed = max(0, clock_now - since) if isinstance(since, (int, float)) else None
+                since = held_since(r, n, byid)
+                elapsed = max(0, clock_now - since) if since is not None else None
                 timeout = n.get("hold_timeout")
                 remaining = max(0, timeout - elapsed) if isinstance(timeout, (int, float)) and elapsed is not None else None
                 clock["phase"] = "held"
