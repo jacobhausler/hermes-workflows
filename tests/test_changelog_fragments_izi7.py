@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -176,12 +177,14 @@ clg.fold(d / "changelog.d", d / "CHANGELOG.md")
 (d / "changelog.d" / "503.md").write_text("feat: fold me once\n")   # e.g. restored by a bad rebase
 folded_once = (d / "CHANGELOG.md").read_text()
 try:
-    clg.fold(d / "changelog.d", d / "CHANGELOG.md")
+    clg.fold(d / "changelog.d", d / "CHANGELOG.md", keep=True)
     refused = False
 except clg.Violation as exc:
     refused = "already folded" in str(exc)
-check("fold refuses to post an entry that is already in the changelog", refused)
-check("the refusal wrote nothing", (d / "CHANGELOG.md").read_text() == folded_once)
+check("fold --keep refuses to post an entry that is already in the changelog", refused)
+check("the refusal wrote and consumed nothing",
+      (d / "CHANGELOG.md").read_text() == folded_once
+      and (d / "changelog.d" / "503.md").is_file())
 shutil.rmtree(d)
 
 d = tree({"504.md": "feat: nowhere to go\n"}, "# Changelog\n\n## 1.4.0\n\n- shipped\n")
@@ -200,7 +203,81 @@ clg.fold(d / "changelog.d", d / "CHANGELOG.md", keep=True)
 check("fold --keep leaves the fragment for the next run", (d / "changelog.d" / "505.md").is_file())
 shutil.rmtree(d)
 
-# --- 5b. fold self-validates: a bad fragment fails the fold, it is not consumed --
+# --- 5a. real SIGKILL after publication and one unlink -------------------------
+def kill_at(event: str, name_index: int, name: str, *args: str) -> subprocess.CompletedProcess:
+    probe = """
+import os, runpy, signal, sys
+script, watched, index, name, *args = sys.argv[1:]
+def kill(event, paths):
+    if event == watched and os.path.basename(paths[int(index)]) == name:
+        os.kill(os.getpid(), signal.SIGKILL)
+sys.addaudithook(kill)
+sys.argv = [script, *args]
+runpy.run_path(script, run_name='__main__')
+"""
+    return subprocess.run([sys.executable, "-c", probe, str(SCRIPT), event,
+                           str(name_index), name, *args], capture_output=True, text=True, timeout=20)
+
+
+def fold_args(root: Path) -> tuple[str, ...]:
+    return ("fold", "--repo", str(root), "--dir", str(root / "changelog.d"),
+            "--changelog", str(root / "CHANGELOG.md"))
+
+
+d = tree({"530.md": "fix: crash witness A\n", "531.md": "fix: crash witness B\n",
+          "README.md": "not a fragment\n"}, CHANGELOG)
+killed = kill_at("os.remove", 0, "531.md", *fold_args(d))
+log = d / "CHANGELOG.md"
+folded = log.read_bytes()
+check("SIGKILL hit after atomic publication and one unlink",
+      killed.returncode == -signal.SIGKILL and b"crash witness B" in folded
+      and not (d / "changelog.d" / "530.md").exists() and (d / "changelog.d" / "531.md").is_file(),
+      killed)
+r = subprocess.run([sys.executable, str(SCRIPT), *fold_args(d)], capture_output=True, text=True, timeout=20)
+check("rerun consumes only the remaining fragment and leaves the published bytes identical",
+      r.returncode == 0 and "already folded: consumed 1" in r.stdout
+      and log.read_bytes() == folded and folded.count(b"crash witness B") == 1
+      and sorted(p.name for p in (d / "changelog.d").iterdir()) == ["README.md"], r)
+(d / "changelog.d" / "531.md").write_text("fix: crash witness B\n")
+(d / "changelog.d" / "532.md").write_text("fix: never folded\n")
+r = subprocess.run([sys.executable, str(SCRIPT), *fold_args(d)], capture_output=True, text=True, timeout=20)
+check("a partial match refuses and preserves both fragments and the changelog",
+      r.returncode == 1 and "already folded" in r.stderr and log.read_bytes() == folded
+      and (d / "changelog.d" / "531.md").exists() and (d / "changelog.d" / "532.md").exists(), r)
+shutil.rmtree(d)
+
+# --- 5b. archive is opt-in once, then rolls whole release blocks ----------------
+recent = "".join(f"## 2.7.{i} — 2026-12-14\n\n- note {i}\n\n" for i in range(5, 0, -1))
+older = "## [2.6.0] - 2026-12-13\n\n- old α\n\n## 2.5.0\n\n- older Ω\n"
+d = tree({"533.md": "fix: preserve archive across shutdown\n"}, CHANGELOG + "\n" + recent + older)
+# The existing test changelog has a 1.4.0 entry; build a descending release list.
+log = d / "CHANGELOG.md"
+log.write_text("# Changelog\n\n## Unreleased\n\n" + recent + older)
+archive = d / "CHANGELOG-archive.md"
+killed = kill_at("os.rename", 1, "CHANGELOG.md", *fold_args(d), "--archive")
+check("SIGKILL before main rename leaves original and archive, not lost history",
+      killed.returncode == -signal.SIGKILL and older in log.read_text()
+      and archive.is_file() and archive.read_text().endswith(older), killed)
+r = subprocess.run([sys.executable, str(SCRIPT), *fold_args(d), "--archive"],
+                   capture_output=True, text=True, timeout=20)
+log_text = log.read_text()
+check("archive recovery publishes one link, keeps five releases and preserves the older suffix once",
+      r.returncode == 0 and log_text.count("(CHANGELOG-archive.md)") == 1
+      and log_text.endswith(recent) and log_text.count("preserve archive across shutdown") == 1
+      and older not in log_text and archive.is_file() and archive.read_text().count(older) == 1, r)
+if r.returncode == 0:
+    before = log_text.replace("## Unreleased\n", "## Unreleased\n\n## 2.7.6\n")
+    log.write_text(before)
+    (d / "changelog.d" / "534.md").write_text("fix: later cut\n")
+    r = subprocess.run([sys.executable, str(SCRIPT), *fold_args(d)],
+                       capture_output=True, text=True, timeout=20)
+    oldest_recent = recent[recent.index("## 2.7.1"):]
+    check("once created, later folds rotate the next whole entry without repeating older history",
+          r.returncode == 0 and oldest_recent not in log.read_text()
+          and archive.read_text().endswith(oldest_recent + older), r)
+shutil.rmtree(d)
+
+# --- 5c. fold self-validates: a bad fragment fails the fold, it is not consumed --
 # est-0izi7 cert finding 2: `fold` used to run only `render`, so an empty or
 # illegal fragment was silently deleted and two fragments rendering to one entry
 # were double-posted. `fold` now runs the `check` refusals first and writes
@@ -261,10 +338,11 @@ check("self-proof: a conflict marker flips check() to nonzero",
 (d / "changelog.d" / "507.md").write_text("feat: mutation target\n")
 clg.fold(d / "changelog.d", d / "CHANGELOG.md")
 (d / "changelog.d" / "507.md").write_text("feat: mutation target\n")
-check("self-proof: a re-fold of the same text is refused, not duplicated",
-      subprocess.run([sys.executable, str(SCRIPT), "fold", "--dir", str(d / "changelog.d"),
-                      "--changelog", str(d / "CHANGELOG.md")],
-                     capture_output=True, text=True).returncode != 0)
+check("self-proof: a re-fold consumes the restored fragment without reposting it",
+      subprocess.run([sys.executable, str(SCRIPT), *fold_args(d)],
+                     capture_output=True, text=True).returncode == 0
+      and not (d / "changelog.d" / "507.md").exists()
+      and (d / "CHANGELOG.md").read_text().count("feat: mutation target") == 1)
 (d / "changelog.d" / "507.md").write_text("feat: mutation target\n  - nested after the fold law\n")
 check("self-proof: a nested list flips CLI fold to nonzero (fold self-validates at the CLI seam)",
       subprocess.run([sys.executable, str(SCRIPT), "fold", "--dir", str(d / "changelog.d"),
