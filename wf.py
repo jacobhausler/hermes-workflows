@@ -2321,7 +2321,7 @@ def _wake_deliver(rec, sid, text, tid, owner=None, run=None):
                 # fail closed: typed, try-later, NO legacy bypass for this row
                 rec["wake_attempts"] = attempt
                 rec["error"] = _wake_safe(f"native {oc}: {out.get('reason', '')}")
-                rec["error_class"] = f"native_{oc}"
+                rec["error_class"] = "native_refused" if oc == "refused" else "native_retry"
                 return False
             # unavailable: no ready canonical owner — legacy below, unchanged
     ep = _wake_endpoint()
@@ -2553,9 +2553,7 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
 #                        "dropped" row (est-sy342.48: a drop is a report at
 #                        write time, not a seal the ledger's own
 #                        delivered:false row already left re-drivable). The class
-#                        is the wake row's typed error_class closed set
-#                        (missing_endpoint | http_status | redirect |
-#                        timeout | transport | native_* | notify_prep).
+#                        is the optional wake row's error_class (WAKE_CLASSES).
 #                        notice.deferred promises an ARMED re-drive;
 #                        notice.drop reports that no retry was armed AT WRITE
 #                        TIME: the ledger leaves the instance re-drivable and
@@ -2570,6 +2568,10 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
 #                        accepted run states its drop risk, not a silent
 #                        orphan-outside later).
 
+# Producer vocabulary only; old ledger rows remain readable without validation.
+WAKE_CLASSES = frozenset({"missing_endpoint", "http_status", "redirect", "timeout",
+                          "transport", "native_refused", "native_retry", "notify_prep",
+                          "retry_exhausted", "spooled"})
 NOTICE_DIRNAME = "notices"
 NOTICE_SEEN_CAP = 200
 
