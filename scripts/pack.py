@@ -294,6 +294,7 @@ DENIED_PATHS = frozenset({
     "tests/test_release_zip_1nkx.py",
     "tests/test_version_truth_159.py",
     "tests/test_post_exit_strip_xwvu9.py",
+    "tests/test_lane_hygiene_shipped_w105.py",
     "tests/test_agent_experience_p01.py",
     "tests/test_bead_close_claim_13z1.py",
     "tests/test_bench_retention_4fy.mjs",
@@ -344,7 +345,7 @@ DENIED_PATHS = frozenset({
 # the integration lane's workdir, not in the package). Re-approval remains a
 # review act: compare `--list-members` byte-for-byte against the previous ZIP
 # before touching this line.
-APPROVED_MEMBERS_SHA256 = "94ddba4e42cf8e1555860ef6d3f58e72522f04847e762addfd3ed8d3b5ba972b"
+APPROVED_MEMBERS_SHA256 = "8c76ed3526316054d5b80f3484f24186de209d8c5b9bd55898c74bbfb833f448"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
@@ -370,6 +371,7 @@ SOURCE_ONLY_TESTS = {
     "tests/test_release_zip_1nkx.py": "rebuilds the release ZIP from the checkout-only builder",
     "tests/test_version_truth_159.py": "pins install.json provenance as the builder writes it",
     "tests/test_post_exit_strip_xwvu9.py": "asserts a runtime module lands in the built ZIP",
+    "tests/test_lane_hygiene_shipped_w105.py": "asserts the packed lane preamble against pack.py's source-only roster; the roster does not ship",
 }
 
 

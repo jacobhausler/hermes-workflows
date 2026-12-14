@@ -53,12 +53,17 @@ the package.
 def shipped():
     # The map ships inside the package, so it lists MEMBERS only: a link to a
     # source-only doc (the pack denylist) would dangle on every install. The
-    # membership set is the pack's own answer, never a second list.
+    # membership set is the pack's own answer in a checkout; in an unpacked
+    # release the files a reader has ARE the members (no builder travels).
     import importlib.util
-    spec = importlib.util.spec_from_file_location("_census_pack", ROOT / "scripts" / "pack.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    members = set(mod.member_paths(ROOT))
+    if (ROOT / ".git").exists():
+        spec = importlib.util.spec_from_file_location("_census_pack", ROOT / "scripts" / "pack.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        members = set(mod.member_paths(ROOT))
+    else:
+        members = {p.relative_to(ROOT).as_posix() for p in ROOT.rglob("*")
+                   if p.is_file() and ".git" not in p.parts}
     docs = sorted(p for p in (ROOT / "docs").rglob("*.md")
                   if str(p.relative_to(ROOT)) in members)
     refs = sorted(p for p in (ROOT / "references").glob("*.md")

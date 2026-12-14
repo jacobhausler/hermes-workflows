@@ -73,14 +73,12 @@ class SiblingHome(unittest.TestCase):
         self.assertIn("notify", wf_names)
 
     def test_pack_ships_the_sibling(self):
-        # Membership is the pack's own answer (the denylist model): ask it for
-        # the member set instead of parsing a hand table, so a rename of the
-        # membership mechanism cannot silently drop the sibling.
-        spec = importlib.util.spec_from_file_location(
-            "_t14_pack", BUILD / "scripts" / "pack.py")
-        pack = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(pack)
-        self.assertIn("wf_notice.py", set(pack.member_paths(BUILD)))
+        # The packer derives a REQUIRED runtime member from the runner's own
+        # sibling path literal (tests/test_packaging's runtime-gap probe reads
+        # exactly this), so pin the literal here without loading the
+        # checkout-only builder — a shipped test may not need scripts/pack.py.
+        wf_text = (BUILD / "wf.py").read_text(encoding="utf-8")
+        self.assertIn('sibling_path("wf_notice.py"', wf_text)
 
     def test_load_is_by_path_into_the_runner_namespace_and_purity_holds(self):
         decoy = ModuleType("wf_notice")

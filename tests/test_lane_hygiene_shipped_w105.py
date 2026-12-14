@@ -46,8 +46,12 @@ def _pack_roster():
     assert spec is not None and spec.loader is not None
     pack = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pack)
-    return ({Path(n).name for n in pack.SOURCE_ONLY_SCRIPTS}
-            | {Path(n).name for n in pack.SOURCE_ONLY_TESTS})
+    # Denylist model: a source-only script is any scripts/ row in DENIED_PATHS
+    # (the old SOURCE_ONLY_SCRIPTS table was folded into that one authority),
+    # and the test rows keep their reason ledger.
+    scripts = {Path(n).name for n in pack.DENIED_PATHS
+               if str(n).startswith("scripts/")}
+    return scripts | {Path(n).name for n in pack.SOURCE_ONLY_TESTS}
 
 
 class LaneRecoveryGuidance(unittest.TestCase):

@@ -158,7 +158,11 @@ def main() -> None:
                                       "scripts/wofify.py",
                                       # est-clrlx (PR #547): the release merge gate ships
                                       # beside its shipped test (est-4vnq finding-4 law).
-                                      "scripts/release_merge_gate.py"})
+                                      "scripts/release_merge_gate.py",
+                                      # T15 / w1-14: the read-only liveness-shadow census
+                                      # ships beside the read model it measures (the same
+                                      # finding-4 rule; wfcommon.liveness_shadow is the law).
+                                      "scripts/liveness_shadow.py"})
             # wf165d: the no-silent-middle half only has a premise in a REPO
             # checkout — the source-only scripts (make_public.py,
             # lane_recover.py) never travel inside the ZIP, so from the
