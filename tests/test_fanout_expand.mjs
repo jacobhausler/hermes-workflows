@@ -71,7 +71,10 @@ const { GraphView } = new Function(
 ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
 )(jsx, jsxs, box, cn, 'Dot', 'Vitals', s => s || 'unknown', ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,
    useValue, () => ({ current: null }), init => [typeof init === 'function' ? init() : init, () => {}], () => ({}), 'Edges', 'EmptyState',
-   props => jsx('div', { 'data-node-stub': props.def.id, onClick: props.onExpand }),
+   // review33 R4: the card body SELECTS (like every card); the FanStack badge is
+   // the expansion control. The stub mirrors the real card's click, so a card
+   // click that toggled expansion would show up as a fanExpanded call below.
+   props => jsx('div', { 'data-node-stub': props.def.id, onClick: () => $selNode.set({ runId: props.runId, nodeId: props.def.id }) }),
    fanItemsFn.fanItems, fanItemsFn.fanCounts,
    rows => ({ committed: (rows || []).filter(r => r.recorded), live: (rows || []).filter(r => !r.recorded) }),
    nodes => new Map(nodes.map(n => [n.id, (n.after || []).length ? 1 : 0])),
@@ -175,7 +178,11 @@ for (const count of [9, 24]) {
     assert.deepEqual(calls.find(([key]) => key === 'fanItem')[1], {runId:'r', nodeId:'f', index})
   })
   click(walk(closed).find(n => n.props?.['data-node-stub'] === 'f'))
-  assert.deepEqual(calls.find(([key]) => key === 'fanExpanded')[1], target)
+  // review33 R4: a card click selects the node; expansion is the badge's job, so
+  // the card never moves fanExpanded off the target state.
+  assert.deepEqual(calls.find(([key]) => key === 'selNode')[1], { runId: 'r', nodeId: 'f' })
+  assert.equal(calls.find(([key]) => key === 'fanExpanded'), undefined,
+    'a fan card click never toggles expansion (R4: the FanStack badge does)')
 }
 
 // Synthetic Council shape and MF1 status split, through the actual page mount.
@@ -194,7 +201,10 @@ click(badgeOf(page))
 const openCouncil = view(calls.find(([key]) => key === 'fanExpanded')[1], council)
 assert.equal(itemBtns(openCouncil).length, 6)
 click(walk(openCouncil).find(n => n.props?.['data-node-stub'] === 'critics'))
-assert.deepEqual(calls.find(([key]) => key === 'fanExpanded'), ['fanExpanded', null])
+assert.deepEqual(calls.find(([key]) => key === 'selNode')[1], { runId: 'council', nodeId: 'critics' },
+  'the fan card selects its node on the canvas too')
+assert.equal(calls.find(([key]) => key === 'fanExpanded'), undefined,
+  'expansion is unchanged by the card click — only the badge and Group details move it')
 const child = itemBtns(openCouncil)[1]
 assert.match(JSON.stringify(child), /partial/)
 click(walk(child).find(x => x.type === 'button'))

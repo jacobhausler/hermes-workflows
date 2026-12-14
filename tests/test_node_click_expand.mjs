@@ -111,6 +111,36 @@ headButton({ runId: 'r', def: fanDef, st: { status: 'done', output: null }, gate
 assert.deepEqual(sets, [{ runId: 'r', nodeId: 'fan' }],
   `fan card body click selects too, got ${JSON.stringify(sets)}`)
 
+// -- 2b. review33 R4: a fan card is NOT a different click class ------------------
+// The PR handed the fan card an expand handler (`onClick: onExpand || select`),
+// so one card class silently stopped opening its facts while every other card
+// still did. Expansion lives on the FanStack badge (and the expanded group's
+// `Group details →` control); the card body selects like every card.
+{
+  let expands = 0
+  const btn = headButton({ runId: 'r', def: fanDef, st: { status: 'done', output: null }, gate: null,
+    selected: false, owner: {}, events: [], onExpand: () => { expands++ }, fanExpanded: false })
+  sets.length = 0
+  btn.props.onClick()
+  assert.deepEqual(sets, [{ runId: 'r', nodeId: 'fan' }],
+    `a fan card click selects the node even when an expand handler is in props, got ${JSON.stringify(sets)}`)
+  assert.equal(expands, 0, 'the card body never toggles expansion — the FanStack badge owns that affordance')
+  assert.equal(btn.props['aria-expanded'], undefined,
+    'the card body does not claim a disclosure state it no longer controls')
+
+  // the real FanStack badge still toggles (the affordance R4 keeps)
+  const realFanStack = new Function('jsx', 'jsxs', 'ATTEMPT_TICK', 'NODE_TONE', 'EDGE_TONE',
+    'attemptTicks', `${grab('FanStack')}; return FanStack`)(
+    jsx, jsxs, { size: 3, gap: 2, max: 3 }, { pending: { color: 'gray' } }, { skipped: 'gray' },
+    count => Math.min(Math.max((count | 0) - 1, 0), 3))
+  let toggled = 0
+  const stack = realFanStack({ count: 2, terminal: 0, expanded: false, onToggleExpand: () => { toggled++ }, children: null })
+  const badge = walk(stack).find(n => n.type === 'button' && /Expand fan-out items/.test(n.props['aria-label'] || ''))
+  assert.ok(badge, 'the FanStack badge is the expansion control')
+  badge.props.onClick({ stopPropagation: () => {} })
+  assert.equal(toggled, 1, 'the badge toggles expansion')
+}
+
 // -- 3. the 96px enclosure holds for EVERY card, the held merge included ------
 // H2: a content-bearing gate used to escape the ceiling (`maxHeight: 'none'`)
 // and painted its question and stacked option column through later graph rows —

@@ -3713,7 +3713,7 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
   })
 }
 
-export function NodeCard({ runId, def, st, gate, selected, owner, events, answered = null, hovered = false, revision = null, onExpand, fanExpanded }) {
+export function NodeCard({ runId, def, st, gate, selected, owner, events, answered = null, hovered = false, revision = null }) {
   // S2's one-glyph law, kept LOCAL to the card: the harnesses that mount
   // NodeCard by extraction pass a fixed dependency list, and a shared glyph map
   // would have to join it. Same words as the fleet row's STATUS_GLYPH table.
@@ -3866,8 +3866,12 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             // SDK atom is set/useValue only; a read via .get() throws inside
             // the handler and the click dies silently (non-stack nodes never
             // opened the panel). Never call .get() on an atom.
-            'data-graph-pill': true, 'aria-expanded': onExpand ? !!fanExpanded : undefined,
-            onClick: onExpand || (() => $selNode.set(selected ? null : { runId, nodeId: def.id })),
+            // review33 R4: every card class opens its facts on click. A fan
+            // card used to swap click-to-expand for click-to-select with no
+            // visible cue; expansion lives on the FanStack badge and the
+            // expanded group's own `Group details →` control instead.
+            'data-graph-pill': true,
+            onClick: () => $selNode.set(selected ? null : { runId, nodeId: def.id }),
             className: 'w-full cursor-pointer text-left hover:text-foreground',
             style: { padding: contentGate ? '4px 18px 2px' : '8px 12px', minHeight: contentGate ? undefined : 44, background: 'none', border: 'none' },
             children: [
@@ -5908,7 +5912,6 @@ export function GraphView({ detail }) {
             // question with a later graph revision (est-iryzk stale door).
             revision: detail.graph_revision ?? null,
             answered: def.type === 'gate' ? gateAnswerFor(detail, def, st) : null,
-            onExpand: rows.length ? toggle : undefined, fanExpanded: exp,
             hovered: hoverId === def.id,
             selected: sel?.runId === detail.id && sel?.nodeId === def.id
           })
