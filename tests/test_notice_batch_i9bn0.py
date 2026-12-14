@@ -1494,4 +1494,18 @@ check("18 FU-g (T09): both helpers are PROJECTIONS of the ONE vocabulary — the
       f"parity={_parity18} split={_split18} lits={sorted(_lit18)}")
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
-sys.exit(0 if ok else 1)
+
+# Script mode keeps its exact contract. Under `python3 -m unittest <this
+# module>` (the T09 acceptance line runs three modules in one invocation) an
+# import must NOT sys.exit — that aborted the whole run before any other
+# module's tests executed — so the legs' verdict becomes an assertable case
+# instead, and the run's exit code still reflects them.
+if __name__ == "__main__":
+    sys.exit(0 if ok else 1)
+
+import unittest as _unittest19
+
+
+class BatchLegs(_unittest19.TestCase):
+    def test_every_leg_passed(self):
+        self.assertTrue(ok, "one or more batch legs printed FAIL (see the log above)")
