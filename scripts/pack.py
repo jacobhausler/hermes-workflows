@@ -356,6 +356,10 @@ INCLUDE_FILES = (
     # beside its test.
     "scripts/release_merge_gate.py",
     "scripts/suite.py",
+    # T15 / w1-14: the read-only liveness-shadow agreement census (explicit root,
+    # positive --limit). Stdlib-only; it reads wfcommon/orphan_watch/park_watch
+    # from the package root, so it ships beside them (source-only otherwise).
+    "scripts/liveness_shadow.py",
     "tests/fake",
     # B1 and its gitpin snapshot this fixture before generating the child copy.
     "tests/fake-b1",

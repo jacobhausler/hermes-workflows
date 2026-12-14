@@ -5406,6 +5406,12 @@ def act_status(args, _derived=None):
     # state dict without the stamp gains no key.
     if st.get("observed_at") is not None:
         out["observed_at"] = st["observed_at"]
+    if full:
+        # T15 (w1-14): the read-only liveness shadow — additive on the
+        # no-compaction verb ONLY (default reads stay byte-identical), and never
+        # an input to next/wait/the scheduler. It repairs nothing: the watchers
+        # stay authoritative until a census agrees for N consecutive runs.
+        out["liveness_shadow"] = _common.liveness_shadow(r, state=st)
     if "accounting" in st:
         out["accounting"] = st["accounting"]
     if "budget" in st:

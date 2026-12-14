@@ -8378,6 +8378,179 @@ def run_is_terminal(status):
     return status in RUN_TERMINAL
 
 
+# ---------- T15 / w1-14: the liveness shadow (read-only, additive) ----------
+# The three stuck states the estate's watchers own today — a dead runner with
+# unfinished work (runner_watchdog.tick), an orphan-held gate (orphan_watch),
+# an expired park (park_watch) — each live behind their own side effects. This
+# projection derives the SAME three answers from one observation, WITHOUT a
+# write, a repair, a reattach or a respawn, so a census can compare it with
+# the watchers over real runs before any watcher is ever deleted (nothing is
+# deleted in T15; the watchers stay authoritative).
+#
+# Evidence law: every slot is bool | None, and None means "insufficient or
+# unstable evidence" — never a guess. Clock is read once (the observation
+# instant); no module here mutates anything.
+#
+#   dead_runner  work pending/interrupted AND no verified live runner, with the
+#                lock free/absent. A held/wedged lock is NOT this state (the
+#                wedged heal path and the live holder are different facts), and
+#                the lease's heartbeat age NEVER overrides free-lock plus
+#                missing identity (a dying runner's last beat is not liveness).
+#   orphan_held  the CURRENT unanswered hold plus an orphan mark naming THAT
+#                gate and no revoke row at/after the mark: orphan_watch's own
+#                three guards, read without its reattach side effect.
+#   expired_park the park watchdog's verdict for the CURRENT efp-valid active
+#                park (park_watch.tick over a COPY of the persisted watch: one
+#                arithmetic, never a second decoder). No active park => False;
+#                no clock/config => None.
+
+def dead_runner_candidate(state):
+    """runner_watchdog's revival candidacy, ONE home: unfinished statuses the
+    wait/tick scope revives, with no verified live runner. The watched
+    conditions after this (wedged lock, red door, continuation) are the
+    watcher's own; the shadow publishes the wedged case as None instead."""
+    return bool(state) and state.get("status") in ("pending", "interrupted") \
+        and not state.get("runner_live")
+
+
+def _orphan_marker_fact(r):
+    """orphan_watch._read_marker's read half: the run's own marker file, then a
+    legacy run.json.orphan_at stamp. Never writes, never stamps."""
+    try:
+        raw = (Path(r) / "orphan_at").read_text(encoding="utf-8")
+    except OSError:
+        raw = None
+    if raw is not None:
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            return {"ts": data.get("ts"), "gate_id": data.get("gate_id")}
+        return {"ts": raw.strip() or None, "gate_id": None}
+    try:
+        meta = jload(Path(r) / "run.json", None)
+    except Exception:
+        meta = None
+    if isinstance(meta, dict) and meta.get("orphan_at"):
+        return {"ts": meta.get("orphan_at"), "gate_id": None}
+    return None
+
+
+def _orphan_index_rows(r):
+    try:
+        text = (Path(r).parent / "orphan-held.jsonl").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def _active_park(r, byid):
+    """(gate_id, mirror_name, rec, watch) for the CURRENT efp-valid park."""
+    for gate in byid.values():
+        if gate.get("type") != "gate":
+            continue
+        for name in ("parked", "held"):
+            rec = jload(Path(r) / "gates" / f"{gate['id']}.{name}.json")
+            if (isinstance(rec, dict) and isinstance(rec.get("watch"), dict)
+                    and record_efp_valid(rec, byid, gate, "_def")):
+                return gate["id"], name, rec, rec["watch"]
+    return None
+
+
+def liveness_shadow(r, *, state=None, lock_state=None, now=None):
+    """The read-only three-state projection (T15). Returns None only when the
+    run dir itself is unreadable; every slot inside is bool | None."""
+    r = Path(r)
+    now = time.time() if now is None else float(now)
+    st = state if state is not None else run_state(r, telemetry=False, lock_state=lock_state)
+    if not st:
+        return None
+    status = st.get("status")
+    lock = st.get("runner_lock") or (lock_state or (None,))[0]
+    lease, lease_detail = _lease_state(r)
+    basis = {"status": status, "runner_live": bool(st.get("runner_live")),
+             "runner_lock": lock, "lease": lease}
+    # --- dead runner -------------------------------------------------------
+    if run_is_terminal(status):
+        dead = False
+    elif st.get("runner_live"):
+        dead = False
+    elif lock == "wedged":
+        dead = None            # heal path owns it; not a plain dead runner
+    elif lock == "held":
+        dead = False           # a holder proved itself by the lock
+    elif dead_runner_candidate(st):
+        dead = True
+    elif status in ("running", "held"):
+        dead = False           # a live park/runner shape; no revival owed
+    else:
+        dead = None
+    basis["lease_detail"] = {k: lease_detail.get(k) for k in ("pid", "boottime")
+                             if isinstance(lease_detail, dict) and k in lease_detail}
+    # --- orphan-held -------------------------------------------------------
+    hg = (st.get("held_gate") or {}) if isinstance(st.get("held_gate"), dict) else {}
+    gate_id = hg.get("id")
+    fact = _orphan_marker_fact(r)
+    orphan = False
+    if fact is None:
+        basis["orphan"] = "no mark"
+    elif status != "held" or not gate_id:
+        basis["orphan"] = "not held now"
+    elif fact.get("gate_id") and fact["gate_id"] != gate_id:
+        basis["orphan"] = "mark names another gate"
+    else:
+        name = r.name
+        rows = _orphan_index_rows(r)
+        live_rows = [x for x in rows if not x.get("revoked")
+                     and x.get("run_id") == name and x.get("gate_id") == gate_id]
+        if live_rows:
+            orphan = True
+            basis["orphan"] = "index row"
+        else:
+            stamp = str(fact.get("ts") or "")
+            revoked = any(x.get("revoked") and x.get("run_id") == name
+                          and x.get("gate_id") == gate_id
+                          and str(x.get("ts") or "") >= stamp for x in rows)
+            orphan = not revoked
+            basis["orphan"] = "marker" if orphan else "revoked"
+    # --- expired park ------------------------------------------------------
+    graph = jload(r / "graph.json")
+    byid = {n["id"]: n for n in (graph or {}).get("nodes", []) if isinstance(n, dict) and n.get("id")}
+    park = _active_park(r, byid) if byid else None
+    expired = False
+    if park is not None:
+        gate_id_p, mirror, _rec, watch = park
+        pw = load_sibling(sibling_path("park_watch.py", beside=Path(__file__).resolve().parent),
+                          "_hermes_workflows_park_watch")
+        cfg = pw.config(sys.modules.get(__name__)) if pw is not None else None
+        if pw is None or cfg is None:
+            expired = None
+            basis["park"] = f"{gate_id_p}.{mirror}: watchdog unavailable/disabled"
+        elif not run_is_terminal(status):
+            # The watcher only ticks a park the CURRENT generation still holds;
+            # an unsettled mirror on a dead/terminal run is not this verdict.
+            reason = pw.tick(dict(watch), now, dispatch_failed=False,
+                             timeout_s=cfg[0], strikes_max=cfg[1])
+            expired = reason is not None
+            basis["park"] = f"{gate_id_p}.{mirror}: {reason or 'legitimate'}"
+        else:
+            basis["park"] = "run terminal"
+    else:
+        basis["park"] = "no active park"
+    return {"dead_runner": dead, "orphan_held": orphan, "expired_park": expired,
+            "observed_at": int(now), "basis": basis}
+
+
+
 def budget_tokens(m):
     """est-3acn: the RunBudget counter — every provider-metered token column
     state.db exposes (in/out/cache_read/reasoning), summed. One definition for

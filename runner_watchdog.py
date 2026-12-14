@@ -456,7 +456,7 @@ def tick(door=None):
             continue
         active += 1
         # Revival follows the module's TICK scope (the same as act_wait).
-        if st["status"] not in ("pending", "interrupted") or st.get("runner_live"):
+        if not _COMMON.dead_runner_candidate(st):
             continue
         if door_red:
             # est-ilnvx: red defers the respawn to the next tick. Nothing is
