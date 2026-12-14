@@ -4,7 +4,7 @@ This page takes you from an uninstalled plugin to one finished workflow. You
 will install the plugin, confirm the serving process loaded it, start a run,
 answer a gate, and read the result.
 
-Hermes Workflows 2.7.2 requires Hermes Agent 0.21.4 or newer, which is release
+Hermes Workflows 2.7.3 requires Hermes Agent 0.21.4 or newer, which is release
 v2026.9.21. It runs on stock Hermes. You do not need a patched core.
 
 ## Know which surface you are on
@@ -38,7 +38,7 @@ Check it first:
 hermes plugins info hermes-workflows
 ```
 
-When the pin is older than 2.7.2, use the ZIP in the next section or pass a
+When the pin is older than 2.7.3, use the ZIP in the next section or pass a
 release commit with `--ref`.
 
 ### From Git
@@ -90,7 +90,7 @@ hermes plugins list --plain --no-bundled
 ```
 
 Look for a row that names `hermes-workflows` and the version you installed. The
-ZIP in this guide installs 2.7.2.
+ZIP in this guide installs 2.7.3.
 
 In a fresh Hermes session, ask for the tool:
 

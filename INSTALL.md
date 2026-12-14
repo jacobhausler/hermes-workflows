@@ -1,4 +1,4 @@
-# Manual installation and rollback — Hermes Workflows 2.7.2
+# Manual installation and rollback — Hermes Workflows 2.7.3
 
 Version literals are hand-maintained at release preparation: the literals
 below name the release this guide documents, and a release ZIP ships these
@@ -51,15 +51,15 @@ extraction exits 1 by design — verify the ZIP first, then the contents.
 
     cd "$HOME"
     # 1. Pre-extract: the ZIP bytes only (row 1).
-    if command -v sha256sum >/dev/null; then head -n 1 hermes-workflows-2.7.2.zip.sha256 | sha256sum -c -; else head -n 1 hermes-workflows-2.7.2.zip.sha256 | shasum -a 256 -c -; fi
+    if command -v sha256sum >/dev/null; then head -n 1 hermes-workflows-2.7.3.zip.sha256 | sha256sum -c -; else head -n 1 hermes-workflows-2.7.3.zip.sha256 | shasum -a 256 -c -; fi
     PACKAGE_STAGE="$(mktemp -d "$HOME/hermes-workflows.XXXXXX")"
-    unzip -q "$HOME/hermes-workflows-2.7.2.zip" -d "$PACKAGE_STAGE"
-    PACKAGE_DIR="$PACKAGE_STAGE/hermes-workflows-2.7.2"
+    unzip -q "$HOME/hermes-workflows-2.7.3.zip" -d "$PACKAGE_STAGE"
+    PACKAGE_DIR="$PACKAGE_STAGE/hermes-workflows-2.7.3"
     # 2. Post-extract: every shipped source file ...
     (cd "$PACKAGE_DIR" && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
     # 3. Post-extract: the install.json row (row 2), whose sidecar path is
     #    archive-relative — rebind it to the file this directory now holds.
-    (cd "$PACKAGE_DIR" && tail -n 1 "$HOME/hermes-workflows-2.7.2.zip.sha256" | sed 's#  hermes-workflows-2.7.2/install.json#  install.json#' | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi)
+    (cd "$PACKAGE_DIR" && tail -n 1 "$HOME/hermes-workflows-2.7.3.zip.sha256" | sed 's#  hermes-workflows-2.7.3/install.json#  install.json#' | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi)
 
 Use `unzip` rather than Python `ZipFile.extractall` when running the tests: the
 archive stores executable modes (the git index's, not a hand list), but Python
@@ -145,7 +145,7 @@ Before the `mv`, call `workflow {"action":"list"}` and stop every live run with
 end, restart, and disable. If this host keeps the optional skill link, refresh
 it after the swap (it points at the directory, so `ln -sfn` re-points nothing;
 verify with `readlink`). Restart the process hosting `hermes serve`, then run
-Verification below — the version must read `2.7.2`, and the `BACKUP` path
+Verification below — the version must read `2.7.3`, and the `BACKUP` path
 belongs on the host receipt.
 
 A tracked install may alternatively run `hermes plugins update

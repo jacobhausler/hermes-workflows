@@ -7,7 +7,7 @@ for a condition. A background process runs the graph outside the chat turn and
 writes every result to a run directory. Hermes Desktop can draw the graph while
 it runs.
 
-Version 2.7.2. The plugin runs on stock Hermes Agent. No patched core is required.
+Version 2.7.3. The plugin runs on stock Hermes Agent. No patched core is required.
 
 A single agent turn has one context and one timeout. A graph splits a job into
 nodes with explicit dependencies, so a failure re-runs the affected node instead
@@ -32,7 +32,7 @@ Check it before you install:
 hermes plugins info hermes-workflows
 ```
 
-When the pin is older than 2.7.2, use the release ZIP or a Git commit.
+When the pin is older than 2.7.3, use the release ZIP or a Git commit.
 
 From a Git address:
 
