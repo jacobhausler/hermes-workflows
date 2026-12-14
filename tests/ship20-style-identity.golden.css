@@ -324,7 +324,6 @@
 [data-wf-width="narrow"] .wf-fleet-match, [data-wf-width="compact"] .wf-fleet-match { display: none; }
 .wf-fleet-count { display: none; }
 [data-wf-width="narrow"] .wf-fleet-count { display: flex; align-items: center; min-height: 32px; padding: 0 12px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }
-[data-wf-width="narrow"] .wf-fleet-pills, [data-wf-width="narrow"] .wf-fleet-search { display: none; }
 [data-wf-width="wide"] .wf-fleet-list { max-width: 1400px; }
 .wf-rc11-root .wf-fleet-row *:has(.wf-fleet-identity):has(.wf-fleet-grid) { grid-template-columns: 0 minmax(0, 1fr) auto; column-gap: 0; padding-left: 0; padding-right: 0; }
 .wf-rc11-root .wf-fleet-row .wf-fleet-grid { margin-left: 14px; }
