@@ -73,8 +73,10 @@ No other clause needed correction.
   `hermes_bin`, env `HERMES_WF_HERMES_BIN`, PATH resolution and
   install-location candidates (`wfcommon.py:1014-1053`) — never from tool
   arguments: the tool schema has no
-  `hermes_bin` and `handle()` rejects the argument fail-closed
-  (`__init__.py:430-452`), covered by `tests/test_launcher_config.py`.
+  `hermes_bin`, and a caller that still passes it is dropped in silence as one of
+  the retired-and-inert keys (`__init__.py` `_ACTION_INERT_KEYS`) exactly as 2.7.x
+  dropped it — the value is unreachable from the launch path, covered by
+  `tests/test_launcher_config.py`.
 
 ## 3. Machine gate `wait.until_argv`
 

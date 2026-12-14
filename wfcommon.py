@@ -163,9 +163,11 @@ def graph_revision(run_dir):
     return f"{seq}:{hashlib.sha256(data).hexdigest()[:16]}"
 
 def graph_json_bytes(graph):
-    """THE graph.json serializer: the amend write, the "did it land?" test and
-    the runner's boot repair all ride this one encoding, so a landed-graph test
-    can never be a second encoding of the same intent (w2-29)."""
+    """THE graph.json serializer: the amend write and the runner's boot repair
+    ride this one encoding. The "did it land?" test does NOT compare bytes — it
+    parses the landed CONTENT (`_graph_landed`, w2-29), because graph.json may
+    have been written by another encoder or hand-edited and the question is about
+    the GRAPH, not the whitespace (w2-29)."""
     try:
         return json.dumps(graph, ensure_ascii=False, indent=2).encode("utf-8")
     except (TypeError, ValueError):
