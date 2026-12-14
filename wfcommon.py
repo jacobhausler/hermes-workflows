@@ -362,7 +362,7 @@ def latest_gate_close_event(run):
     return None
 
 
-def latest_stop_event(run):
+def latest_stop_event(run, events_bytes=None):
     """The newest run.stopped since the last execution boundary, or None.
 
     A stop verdict is durable history the moment it is consumed: writers that
@@ -373,8 +373,20 @@ def latest_stop_event(run):
     run.partial keeps its own last-line rule: a graceful budget close is
     resumed through act_amend (which respawns the runner itself), not by the
     bare wait a status arm gates, so widening this scan to it would change
-    amend-then-resume behavior with no defect behind the change."""
-    for row in reversed(tail_events(run)):
+    amend-then-resume behavior with no defect behind the change.
+
+    `events_bytes`: the caller's OWN snapshot of <run>/events.jsonl. run_state
+    already reads the file whole for its verdict math (one read per
+    derivation, bd_2026-11-25-cj2), so handing that snapshot in keeps ONE
+    read per status call; the scan still resolves to the SAME bounded tail —
+    the last _EVENTS_TAIL_WINDOW bytes of that snapshot, exactly the window
+    tail_events's default budget takes off disk (wsr C5). Absent stays the
+    file read."""
+    if events_bytes is None:
+        rows = tail_events(run)
+    else:
+        rows = _tail_rows(events_bytes[-_EVENTS_TAIL_WINDOW:])
+    for row in reversed(rows):
         event = row.get("event")
         if event_has_class(event, "verdict_stop"):
             return row
@@ -384,6 +396,24 @@ def latest_stop_event(run):
 
 
 _EVENTS_TAIL_WINDOW = 64 * 1024
+
+def _tail_rows(data, limit=400):
+    """The ONE tail PARSE: the last `limit` whole lines of a raw bytes snapshot,
+    parsed in file order. A truncated or garbled line is skipped (only a torn
+    write or a concurrent append can produce one); decoded with
+    errors="replace" so one bad byte degrades the tail, never kills a caller.
+    Shared by tail_events (after its own bounded read) and by callers that
+    already hold the file's bytes — latest_stop_event's run_state snapshot."""
+    lines = data.decode("utf-8", "replace").splitlines()
+    out = []
+    for line in lines[-limit:]:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict):
+            out.append(ev)
+    return out
 
 def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):
     """The ONE tail-parseable-JSONL reader for <run>/events.jsonl (the read-side
@@ -423,16 +453,7 @@ def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):
             window *= 2
     except OSError:
         return []
-    lines = data.decode("utf-8", "replace").splitlines()
-    out = []
-    for line in lines[-limit:]:
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(ev, dict):
-            out.append(ev)
-    return out
+    return _tail_rows(data, limit)
 
 # est-3acn: `budget` (the RunBudget token cap) is budget policy, not committed
 # work: raising a cap must NEVER un-freeze committed nodes (that would re-drive
@@ -8667,9 +8688,15 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # taken: a verdict that depends on what writers will never write (a line
     # over the window, invalid UTF-8 before it) is not worth the saving —
     # the full strict read answers every byte shape identically to base.
+    # wsr C5: the BYTES are the one read; the stop scan below parses the same
+    # snapshot's bounded tail instead of opening the file a second time.
     try:
-        events_text = (r / "events.jsonl").read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
+        events_bytes = (r / "events.jsonl").read_bytes()
+    except OSError:
+        events_bytes = b""
+    try:
+        events_text = events_bytes.decode("utf-8")
+    except UnicodeError:
         events_text = ""
     outputs, states, nodes, recs = {}, {}, {}, {}
     for n in graph["nodes"]:
@@ -8742,7 +8769,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # execution boundary (started/resumed/released/reloaded) — late writers
     # (steer.queued, graph.amended, watchdog rows) no longer flip a stopped run
     # back to interrupted, and a genuine resume still ends the stop's authority.
-    _stop_row = latest_stop_event(r)
+    _stop_row = latest_stop_event(r, events_bytes=events_bytes)
     if _stop_row is not None:
         status = "stopped"
     elif (last or {}).get("event") == "run.partial":
