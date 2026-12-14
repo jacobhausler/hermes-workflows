@@ -8496,8 +8496,10 @@ export function WorkflowsPane({ landing = false } = {}) {
     className: 'wf-fleet-match',
     style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums', padding: '0 2px' },
     // ONE string: the census attribution is a single ledger line, never a
-    // fragment tree (the same contract the render pins read).
-    children: `${data ? `${shown.length} runs` : 'runs unknown'} · counts exact · magnitudes 2 s.f. · missing —${coverage || ''}`
+    // fragment tree (the same contract the render pins read). The count's noun
+    // is singular at exactly one row — the tray caption's law (review33 B1),
+    // one count, one noun: '1 run', never '1 runs'.
+    children: `${data ? `${shown.length} run${shown.length === 1 ? '' : 's'}` : 'runs unknown'} · counts exact · magnitudes 2 s.f. · missing —${coverage || ''}`
   }, 'fleet-matching')
   const censusEmpty = !!data && !runs.length && !(typeof total === 'number' && total > 0)
   const countLine = !data ? box('wf-fleet-count', error ? 'runs unknown' : 'counting…') : tier === 'narrow' ? jsx('div', {
