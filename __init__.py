@@ -225,7 +225,7 @@ def _model_policy_error(graph):
         return None
     _common.stamp_error_examples(errs)   # z79: rejection rows carry `example`
     first = errs[0]
-    return {"error": f"graph invalid: node {first['node']}: {first['msg']}", "errors": errs}
+    return _refusal(errs, error=f"graph invalid: node {first['node']}: {first['msg']}")
 
 
 def _input_graph(args, *, run_id=False, library=False):
@@ -393,10 +393,9 @@ def _validation_error(graph, run_dir=None):
     _reload_note = _common.door_reload_note()
     if _reload_note:
         _banner_ver += f" ({_reload_note})"
-    return {"error": f"graph invalid: {head}{_banner_ver}",
-            "error_class": "graph_invalid",
-            "door_version": _common.CODE_VERSION,
-            "errors": errs}
+    return _refusal(errs, error=f"graph invalid: {head}{_banner_ver}",
+                    error_class="graph_invalid",
+                    door_version=_common.CODE_VERSION)
 
 HERE = Path(__file__).resolve().parent
 
@@ -404,19 +403,20 @@ HERE = Path(__file__).resolve().parent
 def _refusal(rows, *, error=None, **extra):
     """ONE door refusal envelope (hwsep-tnz w2-08): {error, errors:[{node,field,msg,example}]}.
 
-    Rows are composed by the gate that fired (the resolver builds its own row), and
-    `example` is stamped HERE — one choke point, because the schema promises the key
-    on every row and no composer should have to remember it. `error` keeps the prose
-    existing callers already read; extra keys (ok=False, error_type, actions, ...)
-    ride beside it untouched.
+    This is the door's only envelope builder — graph validation, profile, model
+    policy, params, include and the launch guards all return through it, so a
+    machine consumer reads one shape. Rows are composed by `wfcommon.refusal`
+    (plan T04), the ONE row builder; `slot` is accepted as a composer-side alias
+    for `field` (the params contract's own spelling) and folded here rather than
+    at that call site. `error` keeps the prose head existing callers already
+    read; extra keys (ok=False, error_type, actions, routes, ...) ride beside it
+    untouched. Do not grow this into a formatter."""
 
-    INTEGRATION REQUIREMENT: this is the door-side placeholder for
-    `wfcommon.refusal()` (plan T04 = hwsep-vtz; that builder is not in this base).
-    When T04 lands, replace this body with a call to it — the shape here IS its
-    shape ({error, errors:[rows]}, example-stamped), so the swap is one line and no
-    second authority is created. Do not grow this into a formatter.
-    """
-    rows = _common.stamp_error_examples([dict(r) for r in rows])
+    rows = [_common.refusal(r.get("msg"), node=r.get("node"),
+                            field=r.get("field", r.get("slot")),
+                            example=r.get("example"), source=r.get("source"))
+            if isinstance(r, dict) else _common.refusal(str(r))
+            for r in rows]
     head = error
     if head is None:
         if not rows:
@@ -2680,9 +2680,8 @@ def _include_error_from_valueerror(e):
     node = "include:"
     if msg.startswith("include '") and "':" in msg[9:]:
         node = "include:" + msg[9:msg.index("':")]
-    return {"error": f"graph invalid: node {node}: {msg}",
-            "errors": [{"node": node, "field": "include", "msg": msg,
-                        "example": None}]}
+    return _refusal([{"node": node, "field": "include", "msg": msg}],
+                    error=f"graph invalid: node {node}: {msg}")
 
 def _unbound_include_refs(graph, provenance):
     """Fail-closed check for composite runs (live composite-run receipt, 2026-09-30): after include
@@ -3583,10 +3582,10 @@ def _bind_launch(graph, args, lib_name, includes):
         # is now ENFORCED, not merely promised.
         _bad = _validation_error(graph)
         if _bad:
-            return None, args, None, {
-                "error": "params contract: materialized graph invalid — " + str(_bad.get("error")),
-                "errors": _bad.get("errors") or [_bad.get("error")],
-                "field": "params", "error_type": "params_contract"}
+            return None, args, None, _refusal(
+                _bad.get("errors") or [_bad.get("error")],
+                error="params contract: materialized graph invalid — " + str(_bad.get("error")),
+                field="params", error_type="params_contract")
         args = dict(args, run_context=_params_eff)
         # The triple is meaningful only for the graph as SUBMITTED (pre-
         # materialization): row bytes + binding reproduce everything else.
@@ -4063,7 +4062,7 @@ def _profile_error(graph):
         return None
     _common.stamp_error_examples(errs)   # z79: rejection rows carry `example`
     first = errs[0]
-    return {"error": f"graph invalid: node {first['node']}: {first['msg']}", "errors": errs}
+    return _refusal(errs, error=f"graph invalid: node {first['node']}: {first['msg']}")
 
 _TEAM_ARG_CAPS = {"team": 64, "lane_key": 128}
 
@@ -4768,7 +4767,8 @@ def act_run(args, *, _start_echo=False):
         _vh = _common.version_handshake_error(graph.get("requires_plugin"),
                                               _common.plugin_version())
         if _vh:
-            return {"error": _vh}
+            return _refusal([{"node": None, "field": "requires_plugin", "msg": _vh}],
+                            error=_vh)
     # est-av3oj W3-S1 (c′)+(e door): a provider claim the seat cannot route refuses the
     # launch HERE — before the ping, the lane registry, the run dir and the first Popen —
     # rather than launching a child that dies on core's Unknown-provider banner. Ahead of
@@ -4776,7 +4776,8 @@ def act_run(args, *, _start_echo=False):
     # ladder at the door either (plan §12: the typed-error path refuses once).
     _pd = _provider_door_refusal(graph, routes)
     if _pd:
-        return {"error": _pd, "routes": _routes_echo(routes)}
+        return _refusal([{"node": None, "field": "provider", "msg": _pd}],
+                        error=_pd, routes=_routes_echo(routes))
     # FEEDBACK #152be7f7: warn-and-surface liveness ping (annotates `routes` in place;
     # never blocks — every failure path yields liveness='unknown' and the launch).
     _liveness_notes = _route_liveness_ping(routes)
@@ -4784,14 +4785,15 @@ def act_run(args, *, _start_echo=False):
     # (advisory cache; one recovery ping first, never pings on an offline seat).
     _q = _quota_refusal(graph, routes)
     if _q:
-        return {"error": _q}
+        return _refusal([{"node": None, "field": "model", "msg": _q}], error=_q)
     # #25: fail-closed pinned routes — an affirmatively dead or
     # fallback-ladder-surprised pinned route refuses the launch unless the node
     # opted into the ladder (require_route: false); alive-proved nodes bake
     # route_verified so the runner holds served_model to it at commit.
     _r = _route_enforcement(graph, routes, models=models)
     if _r:
-        return {"error": _r, "routes": _routes_echo(routes)}
+        return _refusal([{"node": None, "field": "route", "msg": _r}],
+                        error=_r, routes=_routes_echo(routes))
     # run dry_run — the amend dry_run shape on the launch path: every gate above
     # (validate, bind, profile, policy, model resolve, quota, route enforcement) has
     # run; return their verdict WITHOUT touching the lane registry, creating a run
@@ -6979,7 +6981,8 @@ def act_amend(args):
         _vh = _common.version_handshake_error(new.get("requires_plugin"),
                                               _common.plugin_version())
         if _vh:
-            return {"error": _vh}
+            return _refusal([{"node": None, "field": "requires_plugin", "msg": _vh}],
+                            error=_vh)
     # #42 fail-closed at the amend door too (same law as act_run): a malformed
     # owner settings.max_concurrency REFUSES the amend. The knob family is
     # LAUNCH-FROZEN (grammar: `amend` never re-bakes), so nothing downstream
@@ -7074,7 +7077,7 @@ def act_amend(args):
     # nodes keep their committed defs and are never re-gated — they already ran.
     _q = _quota_refusal(new, _routes, skip=_frozen)
     if _q:
-        return {"error": _q}
+        return _refusal([{"node": None, "field": "model", "msg": _q}], error=_q)
     _r = _route_enforcement(new, _routes, skip=_frozen, models=_models)
     if _r:
         return {"error": _r, "routes": _routes}
