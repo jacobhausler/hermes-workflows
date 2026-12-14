@@ -635,26 +635,26 @@ def _list_runs(offset=0, limit=100, *, _record=None):
 #       collapse benefit is CONCURRENT-ONLY (est-fj629, census-staggered
 #       finding w1-02): pollers inside one window pay ONE scan; a lone
 #       active-mode poller pays one scan per max(TTL, its poll interval).
-# Co-size (est-fj629): TTL = desktop live refetch (4000 ms,
-# desktop/plugin.js) + the measured worst-case scan at the census bound,
-# rounded up to the whole second. Artifact:
-# docs/measurements/census-scan-latency.json (schema
-# wf-census-scan-latency/v1; rerun scripts/bench_census_latency.py):
-# linear ~0.5 ms/dir, warm median 1.50 s / max 1.63 s at the 3000-dir
-# bound — the bound is the desktop's own walk cap, RUNS_MAX_PAGES(30) x
-# RUNS_PAGE_SIZE(100) — and 3.36 s at 2x it, measured on the loaded serve
-# host (load average ~17). 4.0 + 1.63 = 5.63 -> 6.0 s. The shipped 2.0 sat
-# BELOW the 4.0 poll, so
-# every live-mode poll cache-missed and the collapse bought nothing at the
-# tuned cadence (est-ey31s' own 1.06-1.29 s @ ~560 dirs had never been
-# carried to the 3000-dir bound). Duty cycle is now bounded by scan/TTL:
-# <=27% of one worker thread at the bound.
-# Freshness: ts stamps at scan START, so a snapshot is never older than TTL
-# regardless of scan duration (was: stamped after, letting scan time pad
-# the window). Run progress is polled data; 6 s staleness is at the
-# poll's own granularity, and the gate-release POST invalidates so a UI
-# action reflects on the very next read. The cache stores the full scan
-# RECORD; responses are built per request, so no shared mutable payload.
+# Chosen cache window: 6 s keeps concurrent scans coalesced and exceeds the
+# desktop's 4 s live poll. Basis: the SOURCE tree ships the census that sizes
+# this constant — scripts/bench_census_latency.py regenerates
+# docs/measurements/census-scan-latency.json (schema wf-census-scan-latency/v1)
+# — while the release pack ships NEITHER (scripts/pack.py: "not release
+# surface"), so the numbers this constant rests on ride here. At the
+# 3,000-dir page-walk bound (RUNS_MAX_PAGES x RUNS_PAGE_SIZE) the shipped
+# census measured 1.62 s first scan after seeding / 1.64 s warm worst of 5
+# repeats, linear to 3.36 s at 6,000; re-run on the 2.7.2 checkout: 1.37 s
+# first scan / 1.32 s warm worst of 3 (a faster host — the shipped figure is
+# the conservative one). Cold-scan bound: the walk is one directory read per
+# run dir, so a scan is bounded by 3,000 sequential metadata reads and grows
+# linearly in dirs; the only cold-ish figure measured is a first scan on a
+# freshly seeded tree. Dropping the OS page cache needs root, so a DEVICE-cold
+# scan is unmeasured and may exceed this window — missing the window costs
+# coalescing (duty cycle 1.0 for that walk), never freshness or correctness.
+# Freshness: the TTL is measured from scan start,
+# not completion (a slow scan can use up the window). Gate release invalidates
+# the cached census; callers page from one scan record without sharing a
+# mutable response.
 RUNS_CACHE_TTL = 6.0
 _monotonic = time.monotonic  # seam for time-free tests (behaviour, not source)
 _RUNS_CACHE = {"ts": 0.0, "data": None}
