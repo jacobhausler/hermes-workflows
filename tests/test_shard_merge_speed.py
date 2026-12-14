@@ -142,6 +142,10 @@ def test_merge_requires_current_attempt_for_stamped_shards():
             rc, log = run_suite([str(root), str(lane), '--shard', f'{i}/2'], attempt=2)
             assert rc == 0, log
         args = [str(root), str(merged), '--merge', str(a), str(b)]
+        rc, log = run_suite(args)
+        assert rc == 0, log
+        merged_done = json.loads((merged / 'done.json').read_text())
+        assert merged_done['run_attempt'] == 2, merged_done
         rc, log = run_suite(args, attempt=2)
         assert rc == 0 and ledger_of(merged) == {'test_a.py': 0, 'test_b.py': 0}, log
         marker = b / 'done.json'
@@ -153,8 +157,21 @@ def test_merge_requires_current_attempt_for_stamped_shards():
         assert not any((merged / f).exists() for f in ('done.json', 'exits.json', 'admission.json'))
         del done['run_attempt']
         marker.write_text(json.dumps(done))
+        rc, log = run_suite(args)
+        assert rc == 2 and 'attempt' in log.lower(), (rc, log)
+        assert not any((merged / f).exists()
+                       for f in ('done.json', 'exits.json', 'admission.json'))
         rc, log = run_suite(args, attempt=2)
         assert rc == 0 and str(marker) in log and 'legacy' in log, (rc, log)
+
+        # All-legacy attempt markers remain accepted without inventing a stamp.
+        marker_a = a / 'done.json'
+        done_a = json.loads(marker_a.read_text())
+        del done_a['run_attempt']
+        marker_a.write_text(json.dumps(done_a))
+        rc, log = run_suite(args)
+        assert rc == 0, log
+        assert 'run_attempt' not in json.loads((merged / 'done.json').read_text())
 
         # Stamped shards from different attempts must not combine even when
         # the merge invocation has no Actions attempt pin to compare against.
