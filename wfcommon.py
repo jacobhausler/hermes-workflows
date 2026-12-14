@@ -931,6 +931,18 @@ def launch_runs_root():
         Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes")) / "workflows")
 
 
+def valid_run_id(run_id):
+    """run_dir's strict id law as its own step: ids double as directory names —
+    no silent normalization. The door (read/write path) and the runner's CLI argv
+    admission both parse here, so a verb can never resolve an id the door refuses
+    (w2-17). Raises ValueError; the caller owns the refusal shape."""
+    rid = (run_id or "").strip()
+    if not rid or rid != "".join(c for c in rid if c.isalnum() or c in "-_.") \
+            or rid.startswith(".") or set(rid) == {"."}:
+        raise ValueError(f"invalid run_id {run_id!r}")
+    return rid
+
+
 def find_run(rid):
     """Locate a run dir by id: resolved runs_root() first; the launch root
     second (on a shared host it carries the default seat's CURRENT runs and the

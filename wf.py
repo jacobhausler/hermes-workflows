@@ -20141,6 +20141,23 @@ def _cli_validate(argv):
     return 0 if res.get("ok") else 1
 
 
+def _cli_run_id(raw):
+    """Argv admission for the CLI verbs (w2-17): the door's ONE id law, applied
+    BEFORE any path resolution. find_run deliberately answers the resolved path
+    for unknown ids (the create/resume shape callers rely on), so the parse step
+    cannot live there; a malformed id is an argv fault — typed refusal, the usage
+    exit code, and no lock or record touched in whatever dir '..' resolved to."""
+    try:
+        rid = wfcommon.valid_run_id(raw)
+    except ValueError:
+        rid = None
+    if rid != raw:      # None (refused) or whitespace-normalized: neither is exact
+        print(f"REFUSED {raw!r} (invalid run id — ids are directory names: "
+              "alphanumerics, '.', '_' and '-', never a leading dot)", file=sys.stderr)
+        sys.exit(2)
+    return rid
+
+
 if __name__ == "__main__":
     register_usage = "wf.py register-job <run_id> <node_id> <pid> <artifact> <log>"
     if len(sys.argv) == 7 and sys.argv[1] == "register-job":
@@ -20149,7 +20166,7 @@ if __name__ == "__main__":
         except ValueError:
             print(f"usage: {register_usage}", file=sys.stderr)
             sys.exit(2)
-        r = wfcommon.find_run(sys.argv[2])
+        r = wfcommon.find_run(_cli_run_id(sys.argv[2]))
         graph = jload(r / "graph.json") or {}
         byid = {n["id"]: n for n in graph.get("nodes", [])}
         n = byid.get(sys.argv[3])
@@ -20178,7 +20195,7 @@ if __name__ == "__main__":
     # safe-redrive-order) as one JSON line, computed from the journal on disk
     # alone, so a post-kill operator asks once and reads nothing from memory.
     if len(sys.argv) == 3 and sys.argv[1] == "recover":
-        _rc_run = wfcommon.find_run(sys.argv[2])
+        _rc_run = wfcommon.find_run(_cli_run_id(sys.argv[2]))
         _rc_graph = jload(_rc_run / "graph.json", {}) or {}
         if not _rc_graph.get("nodes"):
             print(f"REFUSED {sys.argv[2]} (unknown run — no graph.json)")
@@ -20187,7 +20204,7 @@ if __name__ == "__main__":
             _rc_run, {n["id"]: n for n in _rc_graph["nodes"]})))
         sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == "release-lock":
-        _rl_run = wfcommon.find_run(sys.argv[2])
+        _rl_run = wfcommon.find_run(_cli_run_id(sys.argv[2]))
         if not jload(_rl_run / "graph.json", {}):
             print(f"REFUSED {sys.argv[2]} (unknown run — no graph.json)")
             sys.exit(1)

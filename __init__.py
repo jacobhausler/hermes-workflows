@@ -2410,14 +2410,11 @@ def _legacy_twin_roots(resolved, subdir=None):
 
 def _valid_run_id(run_id):
     """run_dir's strict id law as its own step: ids double as directory names —
-    no silent normalization. The read resolver (_resolve_read_run) validates
-    the same bytes here, so a read can never answer an id the write door
-    refuses."""
-    rid = (run_id or "").strip()
-    if not rid or rid != "".join(c for c in rid if c.isalnum() or c in "-_.") \
-            or rid.startswith(".") or set(rid) == {"."}:
-        raise ValueError(f"invalid run_id {run_id!r}")
-    return rid
+    no silent normalization. The implementation is wfcommon.valid_run_id (the
+    runner's CLI argv admission calls the SAME function, w2-17); this door keeps
+    its own name so the read resolver below validates the same bytes here, so a
+    read can never answer an id the write door refuses."""
+    return _common.valid_run_id(run_id)
 
 def run_dir(run_id):
     """Strict: no silent normalization — ids double as directory names.

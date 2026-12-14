@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WF = ROOT / "wf.py"
-BAD_IDS = ("..", "../run", "a/b", "", "-lead", "a b")
+BAD_IDS = ("..", "../run", "a/b", "", "a b", ".hidden", "a\\b")
 
 
 def _spec(name, path):
@@ -100,9 +100,9 @@ class CliRunId(unittest.TestCase):
                          door._valid_run_id("run-20260101-abcd.e"))
         # The door's five call sites keep resolving through the moved function.
         tree = ast.parse((ROOT / "__init__.py").read_text(encoding="utf-8"))
-        body = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute)
-                and n.attr == "_valid_run_id"]
-        self.assertGreaterEqual(len(body), 5)
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Name) and n.func.id == "_valid_run_id"]
+        self.assertGreaterEqual(len(calls), 5)
 
 
 if __name__ == "__main__":
