@@ -13886,10 +13886,6 @@ def capture_fanout_inputs_batch(run, lock, node, byid, items):
     return {i: sk for i, sk, _ in plans if i in published}
 
 
-# The straggler floor lives in wfcommon: see wfcommon.STRAGGLER_GRACE_S (the ONE
-# statement of the census, the constant and the misfire-counter rule).
-
-
 def run_agent_node(run, meta, byid, node, outputs, steering):
     """NEVER raises: any unexpected error is committed as a node failure so the wave
     boundary and the runner's terminal event always happen (fleet-review F: silent death)."""

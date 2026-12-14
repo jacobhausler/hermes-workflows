@@ -1,14 +1,13 @@
 # Contributor checks (not ordinary user setup)
 
-The plugin code is stdlib-only and imports host modules lazily. Test from an isolated
-checkout, with fixture homes under the checkout or unique temporary directories
-there; never point tests at an active user's home, and use that checkout's own Python.
-The canonical suite command, the full gate block, the strict-admission rules, and the
-review checklist live **once** in
-[CONTRIBUTING.md](https://github.com/jacobhausler/hermes-workflows/blob/main/CONTRIBUTING.md)
-— read them there; this file keeps only the one recovery command that has no other
-home. An apparent bug gets a reproduction and a focused failing (RED) check before
-any fix.
+These checks require a source checkout, not an installed plugin. Test with
+that checkout's Python and a private fixture home. Never point tests at an
+active user's home. The plugin uses the Python standard library and imports
+host modules lazily.
+
+See the repository's [contributor checklist](https://github.com/jacobhausler/hermes-workflows/blob/main/CONTRIBUTING.md)
+for the suite command, required gates, and review rules. Reproduce a bug with
+a focused failing check before fixing it.
 
 ## Build-lane hygiene and lane recovery
 

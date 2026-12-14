@@ -105,6 +105,26 @@ R9 **Private strings** — `scripts/make_public.py` (where present) exits 0; no
 R10 **Migration safety** — persisted shapes (`ctx.storage`, run dirs, JSON files)
     keep loading old data; migration lives in the normalizer with a test on the old form.
 
+## How the agent rules are checked
+
+This table follows `AGENTS.md` §4c. A focused check covers the behavior named
+here, not every judgment under that rule. Review-only rules still apply.
+
+| Rule | Check or review |
+|---|---|
+| 1. Lane scope and forward-only history | Review the diff and history against the lane order. |
+| 2. Write-first | Review the lane's commits and receipts. A final diff cannot prove when the work was banked. |
+| 3. Targeted tests, full suite at merge | Check the lane's test receipt. Hosted CI runs the full suite for the candidate commit. |
+| 4. Private strings | Run the source checkout's `scripts/make_public.py` scrub audit. |
+| 5. Skill portability and length | Run `tests/test_skill_docs.py`. |
+| 6. Desktop SDK boundary | Run `hermes plugins validate .` and `tests/test_11_ui_imports.mjs` under the suite's Node invocation. Review what those checks cannot cover. |
+| 7. Standard library and lazy host imports | Run `tests/test_private_core_imports.py` for the private-import allow-list. Review dependency changes separately. |
+| 8. Report unknown values honestly | Review changed read paths. Require a focused test of missing input when the change touches that behavior. |
+| 9. Receipts enumerate facts | In review, re-derive totals from the cited rows. `tests/test_admission_ledger_rows_104.py` checks counts for the mechanic admission ledger only. |
+| 10. Fingerprint and shelf provenance | `tests/test_fp_rule_95d70102.py` checks versioned replay; `tests/test_provenance_contract_126.py` checks save provenance fields. Review any change to where a fingerprint is written. |
+| 11. Example diagrams | `tests/test_diagram_law.py` checks freshness in the checkout's suite. |
+| 12. Total order | `tests/test_tiebreak_law_1n7gx.py` checks named ordering sites. Review each new sort and require its own proof. |
+
 ## What happens after you open the PR
 
 1. A review comment appears: one `file:line` per finding and a
@@ -130,9 +150,17 @@ You are contributing on behalf of a user. Do this, in order:
 
 1. **Search first.** `gh pr list --search "<keywords>"` and `gh issue list --search`.
    An open PR on the same issue → stop and tell your user; don't race it.
-2. **Read `AGENTS.md`** in the repo root — the file map, the build rule, the invariants.
-   Navigate the code by that map: grep, or the navigation tool recorded in the repo's
-   own gates/review notes — along with that tool's committed-output rule, if any.
+2. **Read `AGENTS.md`** in the repo root for lane rules and invariants. For the
+   three backend entry points, start here:
+
+   | File | Start here for |
+   |---|---|
+   | `__init__.py` | The `workflow` tool: action schemas, dispatch, launch preflight, and response payloads. |
+   | `wf.py` | Runner execution: scheduling, child launch, retry, and outcome commits. |
+   | `wfcommon.py` | Shared code for both: graph validation, routing and settings, admission state, and run reads. It also writes shared state, such as the admission ledger. |
+
+   Find callers with `git grep` or the optional navigation tool above. Do not
+   commit generated navigation output.
 3. **Reproduce before fixing.** Point at the `file:line` where the bug manifests and
    show your fix changes that line's behaviour. A plausible rationale is not a repro.
 4. **Smallest diff that passes R1–R10.** Sibling evidence per R8. No drive-by

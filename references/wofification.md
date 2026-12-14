@@ -1,12 +1,10 @@
 # WOFification — converting a way-of-working repo into a shelf pack
 
-WOFification turns a *way-of-working repo* (skills tree, playbooks, agent
-personas, automation packs, guide docs) into a *pack*: converted wf/1 workflow
-graphs, adapted skills, and compact rules, ready to adopt with copy and
-`workflow save` lines. The five-lane conversion factory graph lives on the
-shelf (`wofification-factory`); this plugin ships the deterministic seam it
-runs on: `scripts/wofify.py`. Like the vaporized `wf_dialect.py` before it, it
-is authoring-time only and deliberately NOT a door action.
+Use this guide to turn a repository of skills, playbooks, or agent personas
+into a pack of workflow graphs, adapted skills, and rules. The conversion runs
+at authoring time. The shelf graph `wofification-factory` uses the bundled
+`scripts/wofify.py` helper. The helper is not a `workflow` tool action. After
+conversion, copy the skills and use `workflow save` to adopt the graphs.
 
 ## Pack layout (what every verb reads and writes)
 
