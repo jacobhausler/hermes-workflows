@@ -16502,7 +16502,7 @@ def main(run_id):
                 # memory is generation-scoped — after a reload the gate may
                 # park again on a new (or same) definition and must re-announce
                 # exactly once.
-                _announced_holds.clear(); _deferred_holds.clear()
+                _gate_phase.clear()
                 # E18: the amendment just consumed at this scheduler pass ships
                 # its promised nodes/<id>/amendment-applied.json + boundary.log
                 # evidence (idempotent per amends revision). bd_2026-11-13-oaro:
@@ -16612,14 +16612,28 @@ def main(run_id):
                                # sibling ladder still running the same id)
     _ready_rank = {}
     _pass_no = [0]
-    _announced_holds = set()
-    _deferred_holds = set()    # plain holds announced while lanes live
-    _parked_gates = set()      # wait gates parked by the OUTER pass right now
-                               # (est-sy342.31). A parked gate is pending BY
-                               # CONSTRUCTION, so a pump pass that re-picks it
-                               # returns before the spawn stage and the pump
-                               # never pumps — the pump skips these at the pick
-                               # and falls through to spawning siblings.
+    _gate_phase = {}           # (gate id, fingerprint) -> announced/deferred/parked
+
+    def _gate_transition(key, phase):
+        if phase is None:
+            _gate_phase.pop(key, None)
+        else:
+            _gate_phase[key] = phase
+
+    def _gate_key(gate, memo):
+        return gate["id"], efp(rs.byid, gate, memo=memo)
+
+    def _park(key, gate, *, kind=None, pump=None):
+        # The synchronous pump must look past its own park. No phase
+        # survives an unwind, even when the pump consumed a graph reload.
+        _gate_transition(key, "parked")
+        try:
+            if kind is None:
+                return park_gate(run, gate, rs.byid, consume_markers, pump=pump)
+            return park_gate(run, gate, rs.byid, consume_markers, kind=kind, pump=pump)
+        finally:
+            _gate_transition(key, None)
+
     _face_pumps = [0]          # #804 mf1: bounded terminal-pass pumps over an open face
     _POLL_S = 0.25
 
@@ -17076,7 +17090,7 @@ def main(run_id):
             continue
         # est-sy342.77 B1 (HOLD 7580849902): the re-entry also runs on a PUMP
         # pass, but only to UNWIND, never to serve — and only while the pump is
-        # inside a machine gate's park (`_parked_gates` non-empty, which is
+        # inside a machine gate's park (a wait gate is parked, which is
         # exactly "some wait gate is polling right now"). A machine gate that
         # parks WITH the pump around a deferred hold re-enters this pass-head
         # arm on every poll and never reaches the service point at all, so a
@@ -17086,7 +17100,7 @@ def main(run_id):
         # unwinding it would re-park over the same hold (the pick re-adds it
         # every pass) for churn, never for service.
         # CHURN-ONLY, NOT LOAD-BEARING (FU-6 of HOLD 7583887816): deleting the
-        # `_parked_gates` clause changes no OUTCOME — inside a hold's own pump
+        # machine-park clause changes no OUTCOME — inside a hold's own pump
         # park the arm's dwell test either keeps pumping (identical to the
         # closed arm) or sees the dwell landed, unwinds this park, and the
         # outer re-entry commits the same auto-release one pass later on the
@@ -17094,13 +17108,22 @@ def main(run_id):
         # bounded re-park cycle, so no leg reddens when it goes; the legs that
         # pin the pump-park shape itself are V (the pump's work mid-dwell),
         # W (the all-settled restriction) and Y (the degraded dwell face).
-        if _deferred_holds and (not pump_mode or _parked_gates):
+        for _key in list(_gate_phase):
+            if states.get(_key[0]) != "pending":
+                _gate_transition(_key, None)
+
+        def _phase(gate):
+            return _gate_phase.get(_gate_key(gate, fp_memo)) if _gate_phase else None
+
+        if ("deferred" in _gate_phase.values() and
+                (not pump_mode or any(phase == "parked" and "wait" in rs.byid[nid]
+                                      for (nid, _), phase in _gate_phase.items()))):
             _pre_maybe = [n for n in rs.nodes if wfcommon.kind(n).spawns is True
                           and states[n["id"]] == "pending"
                           and not _live_ids.get(n["id"])
                           and not n.get("consolidate")
                           and deps_ok(n) and deps_res(n)]
-            _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
+            _dh = next((n for n in rs.nodes if _phase(n) == "deferred"
                         and states.get(n["id"]) == "pending"), None)
             # est-sy342.106 item 2 (B2, HOLD 7561446440): the re-entry leads
             # the pick ONLY where leading is owed. A ready non-deferred gate is
@@ -17126,7 +17149,7 @@ def main(run_id):
                                and states[n["id"]] == "pending"
                                and deps_ok(n)
                                and (not n.get("requires") or deps_res(n))
-                               and n["id"] not in _deferred_holds), None)
+                               and _phase(n) != "deferred"), None)
             # est-sy342.77 REOPEN (hosted main run 48499512346 @5d95dfef):
             # `not _live()` is not quiescence. `_drive` commits the lane's
             # done record inside `run_agent_node` and pops its live-id only
@@ -17217,8 +17240,7 @@ def main(run_id):
                     # the disjunct the dwell test is `int(...) >= None`, a
                     # TypeError inside a pump pass. So the disjunct is kept as
                     # a defensive arm, not as a described live case.
-                    _hmk = jload(run / "gates" / f"{_dh['id']}.held.json", {}) or {}
-                    _hsn = _hmk.get("since") if isinstance(_hmk, dict) else None
+                    _hsn = wfcommon.held_since(run, _dh, rs.byid, memo=fp_memo)
                     _hht = _dh.get("hold_timeout")
                     if (wfcommon.gate_answer_valid(run, _dh, rs.byid) is not None
                             or _hht is None   # defensive: see the block above
@@ -17228,37 +17250,13 @@ def main(run_id):
                     _dh = None   # dwell running or face unreadable: keep pumping
                 if _dh is not None:
                     _dhid = _dh["id"]
-                    _deferred_holds.discard(_dhid)
+                    _dhkey = _gate_key(_dh, fp_memo)
                     _ans = wfcommon.gate_answer_valid(run, _dh, rs.byid)
                     if _ans is not None:
+                        _gate_transition(_dhkey, None)
                         _gate_release_commit(run, _dh, rs.byid, _ans)
                         continue
-                    # FU-4 of HOLD 7580849902: a pump pass inside this park
-                    # re-picks the hold (it is pending, and the pick's
-                    # pump-scope skip knows only `_parked_gates`) and re-adds
-                    # its id, so the id would outlive the release as a stale
-                    # member. It is inert TODAY — the only route that re-pends
-                    # a released gate is the reload, and the reload clears
-                    # `_deferred_holds` together with `_announced_holds`, which
-                    # is why a re-pended hold re-announces (leg Z pins that
-                    # re-announce) — but the pick SKIPS deferred ids, so a stale
-                    # member is exactly what would swallow the `gate.held`
-                    # announce (and the dwell re-seed, and the owner wake) if a
-                    # second re-pend route ever lands. Discard on every exit
-                    # path from the park: behaviour-neutral hygiene.
-                    try:
-                        _r = park_gate(run, _dh, rs.byid, consume_markers,
-                                       kind="hold",
-                                       # FU-1 (D1): the pump rides this park on
-                                       # purpose — the pump pass commits the
-                                       # sibling's `when`-false skip mid-dwell
-                                       # (leg V) and consumes the amended
-                                       # graph's reload here, not one outer
-                                       # pass after the dwell (leg Z dies with
-                                       # V under this mutant).
-                                       pump=(_pump if _live() else None))
-                    finally:
-                        _deferred_holds.discard(_dhid)
+                    _r = _park(_dhkey, _dh, kind="hold", pump=(_pump if _live() else None))
                     if _r == "stopped": return "stopped"
                     if _r == "held": return f"held at {_dhid}"
                     continue
@@ -17269,12 +17267,12 @@ def main(run_id):
         # or dict luck. This is scheduling over the declared DAG, not a data collapse.
         gate = next((n for n in rs.nodes if wfcommon.kind(n).spawns is False and states[n["id"]] == "pending"
                      and deps_ok(n) and (not n.get("requires") or deps_res(n))
-                     and n["id"] not in _deferred_holds
+                     and _phase(n) != "deferred"
                      # est-sy342.31: the pump looks PAST the gate its own park
                      # parked — it is pending by construction and would win the
                      # pick every pass. The outer pass still picks it (its park
                      # is already running; the skip is pump-scope only).
-                     and not (pump_mode and n["id"] in _parked_gates)), None)
+                     and not (pump_mode and _phase(n) == "parked")), None)
         if gate:
             missing = (_unmet_requires(gate, outputs, prov, byid=rs.byid)
                        if gate.get("requires") else [])
@@ -17323,12 +17321,8 @@ def main(run_id):
                 # already look past this gate. finally-discarded: once the park
                 # unwinds (release, failure, marker), the gate re-enters the
                 # pump pick exactly like any other pending gate.
-                _parked_gates.add(gate["id"])
-                try:
-                    res = park_gate(run, gate, rs.byid, consume_markers,
-                                    pump=(_pump if (_live() or _maybe) else None))
-                finally:
-                    _parked_gates.discard(gate["id"])
+                res = _park(_gate_key(gate, fp_memo), gate,
+                            pump=(_pump if (_live() or _maybe) else None))
                 if res == "stopped": return "stopped"
                 if res == "budget_exhausted": return res
                 continue   # released/failed/reloaded: top of loop recomputes states
@@ -17339,9 +17333,9 @@ def main(run_id):
             # sit inside a pump pass. The run parks/exits `held` only once the
             # rest of the graph can no longer progress; a release that lands
             # meanwhile reads exactly like an answer (pass-head commit).
-            _akey = (gate["id"], efp(rs.byid, gate, memo=fp_memo))
-            if _akey not in _announced_holds:
-                _announced_holds.add(_akey)
+            _akey = _gate_key(gate, fp_memo)
+            if _akey not in _gate_phase:
+                _gate_transition(_akey, "announced")
                 log(run, "gate.held", node=gate["id"],
                     question=wfcommon.gate_question(gate, rs.nodes),
                     options=gate.get("options"), context=gate.get("context"))
@@ -17374,7 +17368,7 @@ def main(run_id):
                 # able. The quiescent arm below keeps the inline park outer-
                 # pass-only: a nested park would stall the enclosing gate's
                 # own deadline.
-                _deferred_holds.add(gate["id"])
+                _gate_transition(_akey, "deferred")
             elif _live() or _maybe:
                 # bd_2026-11-13-oaro ruling 3: DEFER the park — announced, not
                 # parked; the id leaves the pick rotation so a second ready
@@ -17384,7 +17378,7 @@ def main(run_id):
                 # moving": work this very pass is about to launch counts
                 # (parking before it would strand siblings the hold must not
                 # touch).
-                _deferred_holds.add(gate["id"])
+                _gate_transition(_akey, "deferred")
             else:
                 # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13 amendment):
                 # the automatic owner wake is RUNNER-AUTHORED protocol text only —
@@ -17399,7 +17393,7 @@ def main(run_id):
                 # sprint101 #14 (WP-04 fold): the hold is ONE park — park_gate
                 # (kind="hold") serves timer/until_argv/hold_timeout; held.json is
                 # the read face; expiry auto-releases or logs gate.expired once.
-                res = park_gate(run, gate, rs.byid, consume_markers, kind="hold")
+                res = _park(_akey, gate, kind="hold")
                 if res == "stopped": return "stopped"
                 if res == "held": return f"held at {gate['id']}"
                 continue   # top of loop: the answer reads exactly like an operator release
