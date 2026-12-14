@@ -8109,7 +8109,8 @@ export function hasContentBelow(el) {
 export function WorkflowsPane({ landing = false } = {}) {
   const { data, error, isFetching, dataUpdatedAt } = useQuery(listQuery())
   const qc = useQueryClient()
-  const [filter, setFilter] = useState('All')
+  const [hidden, setHidden] = useState([])
+  const filter = hidden.length ? `${4 - hidden.length}/4 categories` : 'All'
   // r5:layout (26 med): the row backing the open record wears the selection
   // plate (--wf-selected under --wf-selected-border, the active chip's pair),
   // so the rail says which run the record beside it is.
@@ -8323,27 +8324,20 @@ export function WorkflowsPane({ landing = false } = {}) {
     ? displayRuns.filter(r => r && [displayTitle(r), r.name, r.id, r.origin].some(v => String(v || '').toLowerCase().includes(q)))
     : displayRuns
   const fleet = fleetModel(shown, null)
-  // REVISIONS item 9 (RC-02): the hygiene strip is deleted and its census
-  // rides the FILTER CHIPS — the Held chip gets the count and the ask door at
-  // once, and the run-derived numbers keep their exactness law (a bucket
-  // count is the length of its own list; no payload, no number). Zero-count
-  // chips ride at .55 opacity and stay clickable, the title says why. The
-  // active state is --wf-selected (S4), not the pressed --wf-elevated fill.
-  const chipCount = name => {
-    if (!data) return '?'
-    const list = name === 'All' ? shown : fleet[({ Held: 'held', Interrupted: 'interrupted', Running: 'running', Finished: 'finished' })[name]]
-    return String((list || []).length)
-  }
-  const pill = name => {
-    const n = chipCount(name)
-    const active = name === filter
+  const sections = [
+    ['Running', fleet.running], ['Held', fleet.held],
+    ['Interrupted', fleet.interrupted], ['Done', fleet.finished]
+  ]
+  const pill = ([name, list]) => {
+    const n = data ? String(list.length) : '?'
+    const active = !hidden.includes(name)
     return jsx('button', {
       type: 'button', 'aria-pressed': active,
-      onClick: () => setFilter(name),
-      title: n === '0' ? `No ${name.toLowerCase()} runs in this census — the filter is still live` : `Show ${name.toLowerCase()} runs`,
+      onClick: () => setHidden(prev => prev.includes(name) ? prev.filter(x => x !== name) : [...prev, name]),
+      title: `${active ? 'Hide' : 'Show'} ${name === 'Interrupted' ? 'interrupted, failed, stopped and partial' : name.toLowerCase()} runs`,
       style: {
-        cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
-        height: 'var(--wf-touch)', padding: '0 12px', borderRadius: 'var(--wf-radius-control)',
+        cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+        height: tier === 'narrow' ? 32 : 'var(--wf-touch)', padding: tier === 'narrow' ? '0 4px' : '0 12px', borderRadius: 999,
         fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums', fontWeight: 600,
         border: `1px solid ${active ? 'var(--wf-selected-border)' : 'var(--wf-chip-border)'}`,
         // r4:tone (02 delta 7): an idle chip sits on the canvas plate — invisible
@@ -8374,12 +8368,6 @@ export function WorkflowsPane({ landing = false } = {}) {
       color: 'var(--ui-text-secondary)', outline: 'none'
     }
   }, 'fleet-search')
-  const sections = [
-    ['Held', fleet.held],
-    ['Interrupted', fleet.interrupted],
-    ['Running', fleet.running],
-    ['Finished', fleet.finished]
-  ]
   // Item 3's keyboard tier, SCOPED to the list container — no global keydown
   // listener (the ⌘K law, test_fanout_expand). j/k walk the row focus, 'a'
   // jumps to the first row carrying an answer surface, Enter opens (the row IS
@@ -8401,7 +8389,7 @@ export function WorkflowsPane({ landing = false } = {}) {
     const ro = new ResizeObserver(measureFade)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [tier, runs.length, filter, query, data])
+  }, [tier, runs.length, hidden, query, data])
   // The focused row is the event's OWN target — the active-element getter is
   // off-limits (the SDK-only law bans reaching past the element tree the
   // plugin was handed; test_tab_polish_48 audits the raw bytes).
@@ -8433,7 +8421,7 @@ export function WorkflowsPane({ landing = false } = {}) {
     const next = key === 'j' ? Math.min(rows.length - 1, cur + 1) : Math.max(0, (cur < 0 ? 0 : cur) - 1)
     rows[next]?.focus()
   }
-  const group = (title, list) => (list.length
+  const group = (title, list) => (list.length || tier === 'narrow'
     ? [
         // RC11 (01/23 band law): a 42px inset band, sentence-case 'Held · 2'
         // at 13px/600 secondary, under a brighter TOP rule (#252F46) and no
@@ -8472,7 +8460,7 @@ export function WorkflowsPane({ landing = false } = {}) {
     // chip row after the strip deletion).
     children: [jsxs('span', {
       className: 'wf-fleet-chip-row',
-      children: [pill('All'), ...sections.map(([name]) => pill(name))]
+      children: sections.map(pill)
     }, 'fleet-filter-chips'), search]
   }, 'fleet-pills')
   const matchingLine = jsx('span', {
@@ -8482,27 +8470,15 @@ export function WorkflowsPane({ landing = false } = {}) {
     // fragment tree (the same contract the render pins read).
     children: `${data ? `${shown.length} runs` : 'runs unknown'} · counts exact · magnitudes 2 s.f. · missing —${coverage || ''}`
   }, 'fleet-matching')
-  // REVISIONS item 2's rail anatomy: no chips, no search, no bands — one
-  // 32px count line, and the list. r4:landing (item 25): with no payload it
-  // says 'counting…' (pending is not zero, and it is not 'unknown' either —
-  // the answer is on its way); an answered-empty census beside the landing
-  // is ONE 44px 'No runs yet' line — the landing carries the cluster, and on
-  // the landing itself the cluster is the whole message (no line at all).
   const censusEmpty = !!data && !runs.length && !(typeof total === 'number' && total > 0)
-  const countLine = censusEmpty && landing
-    ? null
-    : censusEmpty && deferToLanding
-      ? jsx('div', {
-          className: 'wf-fleet-count wf-fleet-count-empty',
-          title: Array.isArray(data.roots) && data.roots.length ? `roots: ${data.roots.join(', ')}` : undefined,
-          children: 'No runs yet'
-        }, 'count-empty')
-      : box('wf-fleet-count', data
-        ? `${fleet.held.length} held · ${fleet.running.length} running · ${fleet.interrupted.length} interrupted · ${fleet.finished.length} done`
-        : (error ? 'runs unknown' : 'counting…'))
+  const countLine = !data ? box('wf-fleet-count', error ? 'runs unknown' : 'counting…') : tier === 'narrow' ? jsx('div', {
+    role: 'group', 'aria-label': 'Visible workflow categories',
+    style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(112px, 100%), 1fr))', gap: 4, padding: '6px 8px', flexShrink: 0 },
+    children: sections.map(pill)
+  }, 'rail-filters') : null
   const content = anyRows
     ? sections
-      .filter(([name]) => filter === 'All' || filter === name)
+      .filter(([name]) => !hidden.includes(name))
       .flatMap(([title, list]) => group(title, list))
     : data
       // F4 (ASTRA REVIEW-2): a TRUTHY payload is not an answered-empty census.
@@ -8613,10 +8589,7 @@ export function WorkflowsPane({ landing = false } = {}) {
           style: (tier === 'narrow' || toastReserve)
             ? { ...(tier === 'narrow' ? { height: '100%' } : null), ...(toastReserve ? { paddingBottom: toastReserve } : null) }
             : undefined,
-          // r4:landing (item 25, spec 14/15 'absent on this frame'): no chip
-          // census while the first read is pending or the census answered
-          // empty — a row of zeros (or '?') is census chrome with no census.
-          children: [...(censusPending || censusEmpty ? [] : [filterBand, matchingLine]), ...content]
+          children: [...(!data || tier === 'narrow' ? [] : [filterBand, matchingLine]), ...content]
         })
       }),
       // RC11 overlay pack (03/06): the arrival toast is nonmodal (no scrim);

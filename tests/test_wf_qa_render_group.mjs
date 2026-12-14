@@ -302,8 +302,8 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   // the FILTER CHIPS — same run-derived exactness law, new carrier. The
   // whole-census total keeps its honest job in the coverage rider (shortfall
   // pins: test_census_full_fetch_yjp).
-  const chips = t.split('|').filter(x => /^(All|Held|Interrupted|Running|Finished) \d+$/.test(x))
-  assert.deepEqual(chips, ['All 1', 'Held 0', 'Interrupted 0', 'Running 1', 'Finished 0'],
+  const chips = t.split('|').filter(x => /^(Running|Held|Interrupted|Done) \d+$/.test(x))
+  assert.deepEqual(chips, ['Running 1', 'Held 0', 'Interrupted 0', 'Done 0'],
     'P25: the census answers the chip row from records, never a "?" when the payload speaks')
   assert.ok(!t.includes('Live ·'), 'the deleted strip leaves no census grammar behind')
 }

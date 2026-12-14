@@ -184,9 +184,28 @@ check('compact census keeps chips in one scroll row and search on its own line',
   const [band] = find(pane, e => e.props?.className === 'wf-fleet-pills')
   const [chips] = find(band, e => e.props?.className === 'wf-fleet-chip-row')
   assert.ok(chips, 'the census has an explicit chip-row container')
-  assert.equal(find(chips, e => e.type === 'button').length, 5, 'all five filter chips stay in that row')
+  assert.deepEqual(find(chips, e => e.type === 'button').map(b => b.props.children),
+    ['Running 1', 'Held 0', 'Interrupted 0', 'Done 0'])
   assert.equal(find(band, e => e.type === 'input' && e.props?.type === 'search').length, 1,
     'the one search input is separate from the chip scrollport')
+  sdk.queries.list = { runs: [] }
+})
+
+check('status pills toggle independently without losing counts or history', () => {
+  const cells = []
+  const paint = () => render(() => mod.WorkflowsPane(), cells).tree
+  const pills = () => find(paint(), e => e.type === 'button' && e.props['aria-pressed'] != null)
+  const rows = () => find(paint(), e => e.props?.className === 'wf-fleet-row').map(e => e.props.children.props.run.status)
+  sdk.queries.list = { runs: [] }
+  assert.deepEqual(pills().map(p => p.props.children), ['Running 0', 'Held 0', 'Interrupted 0', 'Done 0'])
+  sdk.queries.list = { runs: ['done','held','failed','running'].map(status => ({status,id:status})) }
+  assert.deepEqual(rows(), ['running','held','failed','done'])
+  pills()[2].props.onClick(); pills()[3].props.onClick()
+  assert.deepEqual(rows(), ['running','held'])
+  assert.deepEqual(pills().map(p => p.props['aria-pressed']), [true,true,false,false])
+  assert.equal(pills()[2].props.children, 'Interrupted 1')
+  pills()[2].props.onClick()
+  assert.deepEqual(rows(), ['running','held','failed'])
   sdk.queries.list = { runs: [] }
 })
 
