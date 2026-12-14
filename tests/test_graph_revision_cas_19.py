@@ -228,7 +228,10 @@ g_ok = door.act_release({"run_id": r6.name, "gate_id": "gate", "answer": "yes",
                          "graph_revision": head_of(r6)})
 check("T6 release at the current head answers the gate",
       g_ok.get("ok") is True and (r6 / "gates" / "gate.json").exists(), g_ok)
-g_tok = door.act_release({"run_id": r6.name, "gate_id": "gate2", "answer": "again"})
+# hwsep-tnz w2-13: gate2 declares options ["yes"], so the answer is a MEMBER — the
+# subject here is the tokenless (no graph_revision) write, not the answer text; an
+# off-list answer is now refused before any write (see test_door_pipeline_parity).
+g_tok = door.act_release({"run_id": r6.name, "gate_id": "gate2", "answer": "yes"})
 check("T6 tokenless release keeps today's semantics", g_tok.get("ok") is True, g_tok)
 
 # ---------- T7: a malformed token is stale, never accepted ----------

@@ -6002,6 +6002,42 @@ def _gate_committed(r, gate_id, byid=None):
             and _common.node_rec(r, gate, byid)[0] in ("done", "skipped"))
 
 
+def _gate_option_error(gate, gate_id, answer):
+    """hwsep-tnz w2-13: a gate's declared options are a CLOSED choice.
+
+    The door committed ANY string: a gate announced with ['publish','hold'] took
+    'publishh', so every downstream `when out.<gate>.answer == 'publish'` silently
+    went false and nothing was ever typed as an error. The leading token is now
+    measured against the declared list — accepting, in order:
+
+      * the exact member,
+      * a member carrying a scope payload (`'<option>: <detail>'`) — the shipped
+        triage-route law ("act: refund pw-101 up to $50") and the gated-publish
+        receipt's "publish: copy staged.bin to …" both stay legal,
+      * an option that itself contains a colon ('override: ship anyway') by the
+        exact-member arm.
+
+    A non-member is refused with the nearest option named, BEFORE any answer is
+    written or a runner woken. A gate that declares NO options keeps free-form
+    text untouched — free text is a contract, not a missing list.
+    """
+    options = gate.get("options")
+    if not isinstance(options, list) or not options:
+        return None
+    text = str(answer or "").strip()
+    for opt in options:
+        o = str(opt)
+        if text == o or text.startswith(o + ":"):
+            return None
+    pool = [str(o) for o in options]
+    near = _did_you_mean(text, pool)
+    hint = f" — did you mean {near[0]!r}?" if near else ""
+    rows = [{"node": gate_id, "field": "answer",
+             "msg": f"answer {text!r} is not one of this gate's options {pool}{hint}; "
+                    f"a scoped answer is spelled '<option>: <detail>'; nothing was answered"}]
+    return _refusal(rows, ok=False, options=pool)
+
+
 def _release_core(r, gate_id, answer, ui=False):
     """ONE gate-answer path for tool and UI. Write only if absent or stale.
     The tool may re-drive the same uncommitted operator answer without rewriting
@@ -6037,6 +6073,9 @@ def _release_core(r, gate_id, answer, ui=False):
                 "error": f"this door cannot drive this graph — drive it from its own tree ({_off})"}
     if current is not None:
         return {"ok": True, "already_answered": True, "at": current.get("at")}
+    _opt = _gate_option_error(gate, gate_id, answer)
+    if _opt:
+        return _opt
     rec = {"answer": answer, "_def": efp(byid, gate),
            "fp_rule_version": _common.FP_RULE_VERSION,
            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
