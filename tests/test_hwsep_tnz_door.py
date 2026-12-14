@@ -183,14 +183,35 @@ class DoorTests(DoorFixture):
         answer = "act: notify the triage owner about item 1"
         out = self.door.act_release({"run_id": r.name, "gate_id": "escalate", "answer": answer})
         self.assertTrue(out["ok"], out)
-        self.assertEqual(json.loads((r / "gates" / "escalate.json").read_text())["answer"], answer)
+        rec = json.loads((r / "gates" / "escalate.json").read_text())
+        self.assertEqual(rec["answer"], "act")
+        self.assertEqual(rec["answer_detail"], "notify the triage owner about item 1")
+        self.assertEqual(rec["answer_raw"], answer)
+
+    def test_w2_05_scoped_answer_splits_option_from_payload_and_branches(self):
+        r = self.run_fixture({"id": "approve", "type": "gate", "question": "Publish?",
+                              "options": ["publish", "rewrite"]})
+        raw = "publish: copy staged.bin to release/"
+        out = self.door.act_release({"run_id": r.name, "gate_id": "approve", "answer": raw})
+        self.assertTrue(out.get("ok"), out)
+        rec = json.loads((r / "gates" / "approve.json").read_text())
+        self.assertEqual((rec["answer"], rec["answer_detail"], rec["answer_raw"]),
+                         ("publish", "copy staged.bin to release/", raw))
+        when = self.door._common.when_true
+        self.assertTrue(when({"when": "out.approve.answer == 'publish'"}, {"approve": rec}))
+        self.assertFalse(when({"when": "out.approve.answer == 'rewrite'"}, {"approve": rec}))
+        again = self.door.act_release({"run_id": r.name, "gate_id": "approve", "answer": raw})
+        self.assertTrue(again.get("ok") and again.get("already_answered"), again)
 
     def test_w2_13_optionless_gate_keeps_free_text(self):
         r = self.run_fixture({"id": "g", "type": "gate", "question": "Why?"})
         answer = "  Keep the exact answer.\nNext line."
         out = self.door.act_release({"run_id": r.name, "gate_id": "g", "answer": answer})
         self.assertTrue(out["ok"], out)
-        self.assertEqual(json.loads((r / "gates" / "g.json").read_text())["answer"], answer)
+        rec = json.loads((r / "gates" / "g.json").read_text())
+        self.assertEqual(rec["answer"], answer)
+        self.assertNotIn("answer_detail", rec)
+        self.assertNotIn("answer_raw", rec)
 
     def test_w2_13_exact_option_and_ship_shape_still_release(self):
         r = self.run_fixture({"id": "g", "type": "gate", "question": "Ship?",
