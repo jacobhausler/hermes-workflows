@@ -9211,6 +9211,7 @@ ACTIONS = {verb: globals()[f"act_{verb}"] for verb in ACTION_ARG_KEYS}
 def handle(args, **kwargs):
     _effect_slot = {"effect": "none", "run_id": None}
     _effect_tok = _EFFECT.set(_effect_slot)
+    _fault_tok = _common._READ_FAULTS.set(())
     try:
         fn = ACTIONS.get(args.get("action"))
         if not fn:
@@ -9241,6 +9242,7 @@ def handle(args, **kwargs):
             out["run_id"] = _effect_slot["run_id"]
         return json.dumps(out)
     finally:
+        _common._READ_FAULTS.reset(_fault_tok)
         _EFFECT.reset(_effect_tok)
 
 

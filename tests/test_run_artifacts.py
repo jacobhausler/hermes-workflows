@@ -322,6 +322,18 @@ class ReadFaultRegister(unittest.TestCase):
         self.assertEqual(len(faults), 1, faults)
         self.assertEqual(faults[0]["error"], "IsADirectoryError")
 
+    def test_read_faults_cannot_be_drained_by_another_call(self):
+        from contextvars import Context, copy_context
+        bad = self.root / 'broken.json'
+        bad.write_text('{', encoding='utf-8')
+        first, second = Context(), Context()
+        first.run(wfcommon.jload, bad)
+        self.assertEqual(second.run(self._faults), [])
+        child = first.run(copy_context)
+        child.run(wfcommon.jload, self.root)
+        self.assertEqual([row['path'] for row in first.run(self._faults)], [str(bad)])
+        self.assertEqual(first.run(self._faults), [])
+
     def test_register_is_bounded_to_16_rows(self):
         for i in range(25):
             p = self.root / f"bad{i}.json"

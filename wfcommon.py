@@ -28,7 +28,7 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import fcntl, hashlib, importlib.util, json, math, os, re, shlex, subprocess, sys, threading, time, uuid
+import contextvars, fcntl, hashlib, importlib.util, json, math, os, re, shlex, subprocess, sys, threading, time, uuid
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
@@ -279,37 +279,25 @@ class record_io:
 
 
 _READ_FAULT_CAP = 16
-_READ_FAULTS = []
-_READ_FAULTS_LOCK = threading.Lock()
+# Immutable snapshots keep child contexts from mutating their parent's diagnostics.
+_READ_FAULTS = contextvars.ContextVar("wf_read_faults", default=())
 
 
 def _record_read_fault(p, exc):
-    """w3-06: bounded, fail-open record of a CORRUPT (not absent) read failure."""
     try:
-        row = {"path": str(p), "error": type(exc).__name__}
-        with _READ_FAULTS_LOCK:
-            if row in _READ_FAULTS:
-                return
-            _READ_FAULTS.append(row)
-            if len(_READ_FAULTS) > _READ_FAULT_CAP:
-                del _READ_FAULTS[:-_READ_FAULT_CAP]
+        row = (str(p), type(exc).__name__)
+        rows = _READ_FAULTS.get()
+        if row not in rows:
+            _READ_FAULTS.set((rows + (row,))[-_READ_FAULT_CAP:])
     except Exception:
-        return
+        return  # diagnostics never replace the caller's failure
 
 
 def read_faults():
-    """Return the read-fault rows seen since the last read and clear the list.
-
-    Bounded to 16 rows, fail-open (a fault-recording failure can never break a
-    read). Absence (FileNotFoundError/NotADirectoryError in jload) records none.
-    """
-    try:
-        with _READ_FAULTS_LOCK:
-            out = list(_READ_FAULTS)
-            _READ_FAULTS.clear()
-        return out
-    except Exception:
-        return []
+    """Drain only the current call's bounded read failures."""
+    rows = _READ_FAULTS.get()
+    _READ_FAULTS.set(())
+    return [{"path": path, "error": error} for path, error in rows]
 
 
 def jload(p, default=None, *, object_pairs_hook=None):
