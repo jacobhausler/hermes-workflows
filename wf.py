@@ -6956,9 +6956,13 @@ def _kill_defs(run):
     filesystem, or a rewrite inside the same tick, both writes report the same
     stamp and the cache serves the OLD node table, so a stamped marker's efp
     still matches an amended definition and the lane reads killed. A graph.json
-    is a few KB and this function only runs when a kill marker exists; one
-    read_bytes and a C-level bytes compare are cheaper than the parse they
-    replace. The product's amend writes tmp-file + os.replace (new inode), so
+    is a few KB and this function only runs while a kill marker exists; what
+    a hit costs, measured on a 2.9 KB graph, is one read_bytes plus a C-level
+    bytes compare, 15 µs. That beats the read+parse a miss would pay (28 µs)
+    and costs 1.8x the bare stat a stamp key got away with on a hit (8.5 µs) —
+    the ~7 µs per call is the price of never serving a stale table, and the
+    wait loops that call this sample at 0.1 s, so 15 µs is ~1.5e-4 of the
+    interval. The product's amend writes tmp-file + os.replace (new inode), so
     identity normally moves anyway — but the cache must not depend on that."""
     key = str(run)
     try:
