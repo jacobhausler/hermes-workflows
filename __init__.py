@@ -2936,7 +2936,6 @@ def act_save(args):
     _expanded, _ctx, bad = _admission(graph, args, launch=False)
     if bad:
         return bad
-    _include_notes, _includes = _ctx["include_notes"], _ctx["includes"]
     try:
         p = _lib_path(args.get("name") or graph.get("name"))
     except ValueError as e:
@@ -3448,7 +3447,7 @@ def _route_intent_rows(graph, committed=None):
     `_resolve_models`' accept arm no longer treats a PRESENT provider as proof of a
     model the seat never checked (see its `_provider_known` arm).
     """
-    tiers, seat = model_tiers(), _seat_model_cfg()
+    tiers = model_tiers()
     surface = _provider_pin_surface()
     rows = []
     _nodes = graph.get("nodes")
