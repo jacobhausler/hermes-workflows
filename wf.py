@@ -17941,22 +17941,19 @@ def _boot_lane_assert(run, nodes, skip_committed=False):
 
 def write_runner_exit(run, reason, detail=None, graph=None):
     """Write one verdict per runner process, tied to the graph snapshot it ran.
-    An amended graph makes this record visibly stale until a fresh runner exits."""
+    An amended graph makes this record visibly stale until a fresh runner exits.
+
+    The record's SHAPE and BYTES are wfcommon's (runner_exit_record +
+    write_runner_exit_record — the ONE writer both this close and the door
+    reaper go through), so the typed `outcome` beside the free prose `reason`
+    is stamped in one place and no reader has to re-decode the prose."""
     if _EXIT_WRITTEN[0]:
         return
     _EXIT_WRITTEN[0] = True
     snapshot = graph if graph is not None else jload(run / "graph.json")
-    rec = {"reason": reason, "at": now(),
-           "graph_fingerprint": graph_fingerprint(snapshot), "fp_rule_version": FP_RULE_VERSION}
-    if detail:
-        rec["detail"] = str(detail)[:300]
-    try:
-        p = run / "runner_exit.json"
-        tmp = p.with_name(f"runner_exit.json.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False))
-        os.replace(tmp, p)
-    except Exception:
-        pass  # an exit record is diagnostics, never a reason to die differently
+    wfcommon.write_runner_exit_record(
+        run, wfcommon.runner_exit_record(reason, snapshot, detail))
+    # an exit record is diagnostics, never a reason to die differently
 
 
 def close_budget_ledger(run, meta, capped, never):
@@ -18020,16 +18017,12 @@ def close_budget_ledger(run, meta, capped, never):
 
 
 def _terminal_status(reason):
-    if reason in ("done", "stopped"):
-        return reason
-    if str(reason).startswith("crashed:"):
-        return "crashed"
-    if str(reason).startswith("blocked by failed ") or str(reason).startswith("aborted by ") \
-            or reason == "graph stuck":
-        # WF-GRAFT-4: an aborted run is terminal-failed — the on_exit postmortem
-        # sees status=failed, never a hole where the verdict reads as neither.
-        return "failed"
-    return None
+    """The on_exit postmortem status: the TERMINAL subset of the ONE run-verdict
+    vocabulary (wfcommon.verdict_outcome) — no second prose decoder here. A
+    partial close and a resumable interruption run no postmortem, and the
+    debt-refusal close keeps its pre-fix no-postmortem contract (untyped)."""
+    _o = wfcommon.verdict_outcome(reason)
+    return _o if _o in ("done", "stopped", "failed", "crashed") else None
 
 
 def _run_on_exit(run, graph, meta, status):
@@ -18319,13 +18312,16 @@ def main(run_id):
     # test-locked B1 #7 shape, which re-drives cancelled nodes as pending) is
     # exactly what it looks like and always runs. A legitimate door-side resume
     # of a stopped run enters only through amend, which appends graph.amended
-    # (last event no longer run.stopped) AND writes restart.request AND
-    # re-fingerprints the graph (the runner_exit record goes stale) — all three
-    # clear this gate regardless of provenance. run_state is THE read model;
-    # the door's release refusal consults the same derivation (one truth, one
-    # read).
+    # (a trailing event, NOT a resume) AND writes restart.request AND
+    # re-fingerprints the graph (the runner_exit record goes stale). Since the
+    # status read now holds the stop until a real execution boundary (w2-15:
+    # run.started/resumed/released/reloaded/redriven), the REQUESTED restart is
+    # what tells this boot apart from a duplicate consumer — the one signal the
+    # amend itself writes. run_state is THE read model; the door's release
+    # refusal consults the same derivation (one truth, one read).
     if _spawned_by == run_id and \
             not (run / "stop.request").exists() and \
+            not (run / "restart.request").exists() and \
             (wfcommon.run_state(run) or {}).get("status") == "stopped" and \
             (not (jload(run / "graph.json") or {}).get("on_exit") or
              (jload(run / "on_exit.json", {}) or {}).get("phase") == "finished"):

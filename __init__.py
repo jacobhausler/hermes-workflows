@@ -630,15 +630,17 @@ def _reap_silent_death(r):
                 tmp.write_text(json.dumps(receipt))
                 os.replace(tmp, ir)
         if reason.startswith("crashed (no exit record)"):
-            receipt = {"reason": "interrupted: silent runner death", "error_class": "crashed",
-                       "prev_pid": pid, "observed_reason": reason, "at": now_iso,
-                       "graph_fingerprint": _common.graph_fingerprint(graph),
-                       "fp_rule_version": _common.FP_RULE_VERSION}
-            rp = r / "runner_exit.json"
+            # The door reaper is the SECOND process that can hold this pen; it
+            # writes through the ONE writer and the ONE record builder, so the
+            # receipt carries the same typed `outcome` the runner's own close
+            # would have stamped (w1-13/w3-07 seam). "interrupted" is the
+            # vocabulary's resumable class: the run has work left and a
+            # replacement runner may adopt it.
+            receipt = _common.runner_exit_record(
+                "interrupted: silent runner death", graph,
+                error_class="crashed", prev_pid=pid, observed_reason=reason)
             if not saved_rx.get("reason"):
-                tmp = rp.with_name(f"{rp.name}.{os.getpid()}.tmp")
-                tmp.write_text(json.dumps(receipt))
-                os.replace(tmp, rp)
+                _common.write_runner_exit_record(r, receipt)
         _strip = lambda e: json.dumps({k: v for k, v in e.items() if k != "ts"},
                                       sort_keys=True)
         seen = set()

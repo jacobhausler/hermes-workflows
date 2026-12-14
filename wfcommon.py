@@ -135,6 +135,13 @@ def iter_event_rows(run_dir):
 
 # Notice classification is independent of the run-state verdict: e.g. a
 # run.blocked event is a close for pending hold notices, not a typed exit.
+# ONE table, two readers (wf.py wake tiers + notice_spool urgent/terminal, and
+# the two tail scans below) — a class a caller needs is a row here, never a
+# second frozenset beside the code that asks the question.
+#   exec_boundary  — the run entered a new execution (or its graph did): any
+#                    earlier close is history, not the run's current verdict.
+#   verdict_stop   — the cooperative stop close: the run's status rests on it
+#                    until a newer exec_boundary.
 EVENT_CLASSES = {
     "gate.held": ("urgent", "tiered"),
     "node.action_required": ("urgent",),
@@ -142,14 +149,17 @@ EVENT_CLASSES = {
     "run.done": ("terminal",),
     "run.failed": ("terminal", "urgent"),
     "run.partial": ("terminal",),
-    "run.stopped": ("terminal",),
+    "run.stopped": ("terminal", "verdict_stop"),
     "run.blocked": ("terminal",),
-    "run.started": ("gate_history_reset",),
-    "run.resumed": ("gate_history_reset",),
+    "run.started": ("exec_boundary",),
+    "run.resumed": ("exec_boundary",),
+    # The door's redrive is an explicit new execution: it drops the failed
+    # lanes' records and relaunches, so a stop it is replacing is history.
+    "run.redriven": ("exec_boundary",),
     # A runner can publish a tentative run.blocked then apply an amend in
     # its terminal recheck without emitting another run.started/run.resumed.
-    "graph.reloaded": ("gate_history_reset",),
-    "gate.released": ("gate_history_reset",),
+    "graph.reloaded": ("exec_boundary",),
+    "gate.released": ("exec_boundary",),
 }
 
 
@@ -163,7 +173,28 @@ def latest_gate_close_event(run):
         event = row.get("event")
         if event_has_class(event, "terminal"):
             return row
-        if event_has_class(event, "gate_history_reset"):
+        if event_has_class(event, "exec_boundary"):
+            break
+    return None
+
+
+def latest_stop_event(run):
+    """The newest run.stopped since the last execution boundary, or None.
+
+    A stop verdict is durable history the moment it is consumed: writers that
+    trail it (steer.queued, graph.amended, watchdog lines) are not a resume.
+    Only an exec_boundary row (a new boot, a graph reload, a released gate)
+    ends the stop's authority, so the read never has to trust the file's LAST
+    line — the parity law a late steering row used to break (w2-15).
+    run.partial keeps its own last-line rule: a graceful budget close is
+    resumed through act_amend (which respawns the runner itself), not by the
+    bare wait a status arm gates, so widening this scan to it would change
+    amend-then-resume behavior with no defect behind the change."""
+    for row in reversed(tail_events(run)):
+        event = row.get("event")
+        if event_has_class(event, "verdict_stop"):
+            return row
+        if event_has_class(event, "exec_boundary"):
             break
     return None
 
@@ -5338,6 +5369,127 @@ def record_efp_valid(rec, byid, node, field="efp", memo=None):
                                       (type(rec["fp_rule_version"]) is int and rec["fp_rule_version"] in FP_RULES)) and fingerprint_valid(
         rec.get(field), lambda rule: efp(byid, node, rule=rule, memo=memo), rec.get("fp_rule_version"))
 
+# ---------- the run record: register, verdict vocabulary, ONE exit writer ----------
+# The run directory is the product's central data structure; before this block
+# its shape lived only in prose ("ONE writer per canonical record") and the same
+# file could be the exit verdict of two different processes (w1-13). Two facts
+# are declared here and checked against the code by tests/test_run_artifacts.py
+# (a literal-name write the register does not carry, or a write by a module the
+# row does not list, reds):
+#   writers  — the modules allowed to create/replace the run-root artifact;
+#   reapers  — the modules allowed to remove it (() = durable, never removed by
+#              the plugin; the record is history).
+# Scope is deliberate: RUN-ROOT literal filenames written by the shipped modules
+# through an alias-free `run / "<name>"` (module constants resolved) — the shape
+# the AST scan can prove. `nodes/`, `gates/` and derived sub-paths are their own
+# ledgers; helper-built dynamic names (tmp files, node ids) are outside the scan
+# and say so in their call sites.
+RUN_ARTIFACTS = {
+    # artifact                     writers                       reapers
+    "graph.json":                (("__init__.py",),             ()),
+    "run.json":                  (("__init__.py", "orphan_watch.py"), ()),
+    "wake_protocol":             (("__init__.py",),             ()),
+    "events.jsonl":              (("wfcommon.py",),             ()),
+    "amends.jsonl":              (("__init__.py",),             ()),
+    "inbox.jsonl":               (("__init__.py", "wf.py"),     ()),
+    "wake.jsonl":                (("wf.py", "notice_spool.py"), ()),
+    "spawn-ledger.jsonl":        (("wf.py",),                   ()),
+    "runner_exit.json":          (("wfcommon.py",),             ("wf.py", "__init__.py")),
+    "runner.lease":              (("wf.py",),                   ()),
+    "wf.pid":                    (("wf.py",),                   ("wf.py", "runner_watchdog.py")),
+    "graph.lock":                (("__init__.py", "wf.py", "orphan_watch.py"), ()),
+    "abort.json":                (("wf.py",),                   ("wf.py",)),
+    "restart.request":           (("__init__.py",),             ("wf.py",)),
+    "stop.request":              (("__init__.py",),             ("wf.py",)),
+    "redrive.request":           (("runner_watchdog.py",),      ("runner_watchdog.py", "__init__.py")),
+    "retry-window.json":         (("wf.py", "runner_watchdog.py"), ("wf.py",)),
+    "budget_ledger.json":        (("wf.py",),                   ()),
+    "on_exit.json":              (("wf.py",),                   ()),
+    "on_exit_receipt.md":        (("wf.py",),                   ()),
+    "summary.md":                (("wf.py",),                   ()),
+    "turn_report.tier":          (("wf.py",),                   ()),
+    "crash_gen":                 (("wf.py",),                   ()),
+    "side_effects.reconcile.json": (("wf.py",),                  ()),
+    "runner.log":                (("__init__.py",),             ()),
+}
+
+
+VERDICT_OUTCOMES = frozenset({"done", "stopped", "partial", "failed", "crashed", "interrupted"})
+
+
+def verdict_outcome(reason):
+    """The ONE typed run outcome for an exit reason, or None when the prose is
+    not a class this vocabulary knows (honest absence: the caller keeps its
+    historical prose reading instead of a guess).
+
+    Vocabulary — the run's own answer to "how did that execution end":
+      done         the loop settled every node;
+      stopped      the cooperative stop boundary closed it;
+      partial      a RunBudget close that finalized gracefully;
+      failed       a lane verdict (a node failed, or the close is a debt
+                   refusal / dead end / stuck graph);
+      crashed      the runner itself died (exception, bad graph, admission);
+      interrupted  the process was killed or died silently: work remains and
+                   the run is resumable (a refusal boot — "blocked: ..." — is
+                   this class too: nothing concluded, a re-drive is legitimate).
+
+    Deliberately NOT here: `blocked by skip_unvalidated` (its reader arm also
+    derives the skip-ledger rows, and it never ran an on_exit postmortem) and
+    `blocked by effect receipt` — both keep their prose arms untouched."""
+    r = str(reason or "")
+    if r in ("done", "stopped"):
+        return r
+    if r == "budget_exhausted":
+        return "partial"
+    if r == "crashed (no exit record)":
+        # The read-side INFERENCE of a silent death (no verdict was ever
+        # written): the run is resumable, exactly as before — never a crash
+        # verdict the reader would book terminal.
+        return "interrupted"
+    if r.startswith("crashed"):
+        return "crashed"
+    if r.startswith(("interrupted", "terminated:", "blocked: ")):
+        return "interrupted"
+    if r.startswith("blocked by failed ") or r.startswith("aborted by ") or r == "graph stuck":
+        return "failed"
+    return None
+
+
+def runner_exit_record(reason, graph, detail=None, **extra):
+    """Build the ONE exit record shape from the graph snapshot the execution
+    ran. `outcome` is the typed verdict beside the free prose `reason`; the
+    record is graph-bound exactly like the fingerprint, so an amend makes the
+    whole record visibly historical (runner_exit_read) rather than leaving a
+    typed claim about a graph that no longer exists."""
+    rec = {"reason": str(reason), "at": now_iso(),
+           "graph_fingerprint": graph_fingerprint(graph or {}), "fp_rule_version": FP_RULE_VERSION}
+    outcome = verdict_outcome(reason)
+    if outcome is not None:
+        rec["outcome"] = outcome
+    if detail:
+        rec["detail"] = str(detail)[:300]
+    for k in extra:
+        if extra[k] is not None:
+            rec[k] = extra[k]
+    return rec
+
+
+def write_runner_exit_record(r, rec):
+    """The ONE writer of runner_exit.json (see RUN_ARTIFACTS).
+    Both processes that can hold the pen — the runner at its close and the door
+    reaper making an unrecorded death loud — write through this function, so the
+    reader has one shape to trust and one place to evolve. Atomic replace; a
+    failed write is diagnostics loss, never a reason to die differently."""
+    try:
+        p = Path(r) / "runner_exit.json"
+        tmp = p.with_name(f"runner_exit.json.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(rec, ensure_ascii=False))
+        os.replace(tmp, p)
+        return True
+    except Exception:
+        return False
+
+
 def runner_exit_read(r, pid_path=None, graph=None):
     """Graph-bound runner verdict, or a crash when a previous pid lacks identity.
     No pid file means a fresh, not-yet-spawned run, not a crash. `graph` is the
@@ -5345,20 +5497,34 @@ def runner_exit_read(r, pid_path=None, graph=None):
     model hands in the SAME graph.json parse its state publishes —
     bd_2026-11-25-cj2: one response, one revision, so the verdict validates
     against the revision the response ships); graph=None keeps the standalone
-    read byte-identical (exactly one internal graph load)."""
+    read byte-identical (exactly one internal graph load).
+    The record's typed `outcome` rides the reply verbatim; a record written
+    before the vocabulary existed (no `outcome`) is classified here by
+    `verdict_outcome` and reads exactly like a stamped one — the backward
+    compatibility w1-12 requires for every run already on disk."""
     rec = jload(Path(r) / "runner_exit.json")
     if isinstance(rec, dict) and rec.get("reason"):
         current_graph = jload(Path(r) / "graph.json") if graph is None else graph
         if ("fp_rule_version" in rec and rec["fp_rule_version"] not in FP_RULES) or not fingerprint_valid(rec.get("graph_fingerprint"),
                                  lambda rule: graph_fingerprint(current_graph, rule=rule),
                                  rec.get("fp_rule_version")):
-            return {"reason": "stale", "previous_reason": rec.get("reason"), "at": rec.get("at")}
-        return {k: v for k, v in rec.items()
-                if k in ("reason", "at", "detail", "graph_fingerprint")}
+            stale = {"reason": "stale", "previous_reason": rec.get("reason"), "at": rec.get("at")}
+            prev = rec.get("outcome") if rec.get("outcome") in VERDICT_OUTCOMES else verdict_outcome(rec.get("reason"))
+            if prev is not None:
+                stale["previous_outcome"] = prev      # the historical execution's typed verdict, named
+            return stale
+        out = {k: v for k, v in rec.items()
+               if k in ("reason", "at", "detail", "graph_fingerprint")}
+        out["outcome"] = rec.get("outcome") if rec.get("outcome") in VERDICT_OUTCOMES \
+            else verdict_outcome(rec.get("reason"))
+        if out["outcome"] is None:
+            del out["outcome"]      # honest absence: prose this vocabulary does not type
+        return out
     path = Path(pid_path) if pid_path is not None else Path(r) / "wf.pid"
     if not path.exists():
         return None
     return None if runner_alive(r, path) else {"reason": "crashed (no exit record)"}
+
 
 # est-6226: the ONE external-kill classifier. A runner NEVER SIGTERMs itself
 # (stop rides the cooperative stop.request boundary -> "stopped"), so a
@@ -7940,7 +8106,13 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     held = None
     _dead_end = []
     _skip_ledger = []
-    if (last or {}).get("event") == "run.stopped":
+    # w2-15: a consumed stop is durable history, not a race with whoever wrote
+    # the file last. The scan looks for the newest run.stopped since the last
+    # execution boundary (started/resumed/released/reloaded) — late writers
+    # (steer.queued, graph.amended, watchdog rows) no longer flip a stopped run
+    # back to interrupted, and a genuine resume still ends the stop's authority.
+    _stop_row = latest_stop_event(r)
+    if _stop_row is not None:
         status = "stopped"
     elif (last or {}).get("event") == "run.partial":
         # est-3acn: a RunBudget-capped run that finalized gracefully (the event
@@ -8041,13 +8213,25 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         status = "failed"  # committed artifacts remain done; publication is owed
     # A validated exit already present before the node reads still outranks
     # stale PID liveness, including pre-existing on_exit recovery claims.
+    # w1-12: the arms below key on the record's TYPED `outcome` (stamped by the
+    # ONE writer, or classified by `verdict_outcome` for records that predate
+    # the vocabulary) instead of a third prose decoder. Each arm keeps the
+    # guard it had; a reason the vocabulary does not type (None) falls through
+    # to the same derived status the prose arms produced.
     verdict = str((exit_state or {}).get("reason") or "")
-    if verdict == "done" and not unreceipted and not any(s == "failed" for s in states.values()) \
+    outcome = (exit_state or {}).get("outcome") if isinstance(exit_state, dict) else None
+    if outcome not in VERDICT_OUTCOMES:
+        outcome = verdict_outcome(verdict)
+    _unproven = (outcome == "interrupted" and exit_state is not None
+                 and verdict in ("stale", "crashed (no exit record)")) or \
+                (_stop_row is not None and isinstance(exit_state, dict)
+                 and exit_state.get("reason") == "stale")
+    if outcome == "done" and not unreceipted and not any(s == "failed" for s in states.values()) \
             and not open_rework_faces(r, graph["nodes"]):   # MF3a: no success publishes over an unsettled face
         status = "done"
-    elif verdict == "stopped":
+    elif outcome == "stopped":
         status = "stopped"
-    elif verdict == "budget_exhausted":
+    elif outcome == "partial":
         # est-3acn: the runner's own capped-out verdict — a graceful partial
         # regardless of which node died the cap (failed and partial node
         # records both stand as committed; the run is terminal, not blocked).
@@ -8063,7 +8247,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         _skip_ledger = skip_ledger(graph["nodes"], states,
                                    lambda c: recs.get(c) or {})["rows"]
         status = "failed" if any(not q["ok"] for q in _skip_ledger) else "partial"
-    elif verdict.startswith("blocked by failed"):
+    elif outcome == "failed":
         status = "failed"
     elif verdict.startswith("blocked by skip_unvalidated"):
         # est-sy342.123 F1: a capped close the debt REFUSED — main() wrote no
@@ -8074,15 +8258,28 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         status = "failed"
         _skip_ledger = skip_ledger(graph["nodes"], states,
                                    lambda c: recs.get(c) or {})["rows"]
-    elif verdict.startswith("terminated:"):
+    elif outcome == "interrupted":
         # terminal-record-or-completed: a kill verdict IS the completion truth —
         # it outranks node-commit done-ness (SIGTERM landing after run.done but
         # before the exit record must not book a killed run as done). Interrupted
         # keeps it resumable, matching the external-kill respawn-eligible law.
         if status == "done":
             status = "interrupted"
-    if verdict.startswith("crashed:") and (status == "interrupted" or stored_graph.get("on_exit")):
+    if outcome == "crashed" and (status == "interrupted" or stored_graph.get("on_exit")):
         status = "failed"  # an exit handler must never mask the recorded crash verdict
+    # w2-15: a verdict that rests on a MARKER or on the absence of any record is
+    # named as such — the stop the run is showing was decided by a previous
+    # graph revision (the record went stale with the amend) or by inference
+    # (no verdict was ever written), never presented as a fresh record-backed
+    # close. Honest absence: a record-backed terminal run carries no key.
+    _unproven = (verdict == "crashed (no exit record)"
+                 or verdict.startswith("interrupted: silent runner death")
+                 or (_stop_row is not None and not (isinstance(exit_state, dict)
+                                                    and exit_state.get("reason") == "stopped")))
+    _record_outcome = outcome if outcome in VERDICT_OUTCOMES else None
+    if _record_outcome is None and isinstance(exit_state, dict) \
+            and exit_state.get("reason") == "stale":
+        _record_outcome = exit_state.get("previous_outcome")
     # sys-5lnm17 (upstream of sys-ntdq1v): WHICH nodes died, derived here from the
     # SAME efp-valid states the status verdict used — never stored, never from
     # prose. A crash verdict with no failed node reads empty (honest absence: the
@@ -8191,6 +8388,13 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
            **({"runner_lock_detail": {k: v for k, v in _lock_state[1].items()
                                       if k != "probe"}}
               if _lock_state[0] in ("wedged", "eacces") else {}),
+           **({"unproven": True} if _unproven else {}),
+           # w1-12: the ONE typed run outcome (done|stopped|partial|failed|
+           # crashed|interrupted), verbatim from the record — or, when the
+           # record is historical, the PREVIOUS execution's typed verdict named
+           # as such by `unproven` above. Absent (honest absence) when no
+           # verdict exists or the prose is not a class this vocabulary types.
+           **({"outcome": _record_outcome} if _record_outcome else {}),
            "runner_exit": exit_state,
            # hw-on5 truth law: status is NOT a completion fact — 'done' legitimately
            # reads done when no work is left (the sys-1603 leaf-fail law), so it must

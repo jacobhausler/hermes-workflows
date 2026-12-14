@@ -509,19 +509,21 @@ def _settle(entry, route, fold=None):
 
 def _exit_reason_terminal(reason):
     """est-sy342.11 item 1 (HOLD 7577320839, B1): a runner_exit.json names a
-    TERMINAL close only when its `reason` is terminal under the SAME law as
-    wf.py's `_terminal_status` (done / stopped / 'crashed:' /
-    'blocked by failed ' / 'aborted by ' / 'graph stuck'). A plain hold gate
+    TERMINAL close only when its `reason` is terminal. A plain hold gate
     (no hold_timeout) parks and the runner exits 'held at <gate>' while the
     gate is STILL pending, so the file's existence alone is not terminality
-    proof — the spool would mark a live hold run_terminal. Mirrored here, not
-    imported: the runner imports the spool, never the reverse. FU-d may fold
-    the render-point sibling (`wf._gate_hold_staleness`) onto this helper;
-    keep the closed set in lockstep with `_terminal_status`."""
-    r = str(reason or "")
-    return (r in ("done", "stopped") or r.startswith("crashed:")
-            or r.startswith("blocked by failed ") or r.startswith("aborted by ")
-            or r == "graph stuck")
+    proof — the spool would mark a live hold run_terminal.
+
+    T09 w1-12: ONE law, no mirror. This is the terminal PROJECTION of
+    `wfcommon.verdict_outcome` — the same projection `wf._terminal_status`
+    (the on_exit postmortem) is, over the same run-verdict vocabulary. The
+    prose list that used to live here was a second decoder that had to be kept
+    in lockstep by comment; a new terminal reason now lands in one table.
+    `_COMMON` is bound before any delivery path runs (both loaders call bind
+    first) and an unbound spool has no entries to classify."""
+    if _COMMON is None:
+        return False
+    return _COMMON.verdict_outcome(reason) in ("done", "stopped", "failed", "crashed")
 
 
 def _gate_held_history(entry):
