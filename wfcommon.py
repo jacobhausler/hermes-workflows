@@ -1712,13 +1712,10 @@ DEFAULTS_KEYS = {"schema", "timeout", "max_turns", "reasoning", "provider", "mod
                  # mid-wave partial never needs an 8-node amend. Per-node key wins.
                  "after_partial",
                  "retry"}   # hw-23c: the retry block rides defaults too (per-node key wins)
-# Shape presets (sprint101 #11): max_turns/timeout per rough node shape = the p95 of
-# SUCCESSFUL agent nodes per shape, measured 2026-09-25 over the run dirs behind
-# census.json (80 runs, 219 committed-success agent nodes; shape classified from
-# node id/goal keywords). The table IS the measured p95 per shape
-# (max_turns / timeout_s); samples: recon 97, build 62, review 57,
-# publish 3 (thin sample — keep an eye on it).
-# Explicit per-node keys always win; the preset only fills what the author left unset.
+# Historical shape presets (sprint101 #11), reported on 2026-09-25 from 80 runs
+# and 219 successful agent nodes: recon 97, build 62, review 57, publish 3.
+# Failures were excluded; the observations are not an all-node p95, and publish
+# is provisional. Explicit per-node keys still win.
 SHAPE_PRESETS = {
     "recon":   {"max_turns": 100, "timeout": 2400},
     "build":   {"max_turns": 65,  "timeout": 1500},
