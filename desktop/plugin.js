@@ -5043,9 +5043,12 @@ export function modelOf(def, m, opts = {}) {
 }
 
 /** The model word for a modelOf view. Compact modes ('card', 'pill', 'cell')
- *  show only the model name. Provenance stays in the accessible label;
+ *  show a short model family with a visible serving/served/configured marker;
  *  the full identity always rides the title and the detail line. It gives way
- *  FIRST when the row is tight, so the node name and status are never hidden. */
+ *  FIRST when the row is tight, so the node name and status are never hidden.
+ *  O-3 (est-1wyu9) is product law: a configured pin must never read like an
+ *  observed model — the leading word is what keeps a screenshot (and a
+ *  non-hovering reader) honest, so no compact mode drops it. */
 export function modelChip(view, mode = 'card') {
   if (!view) return null
   const cfg = view.kind === 'configured'
@@ -5064,16 +5067,22 @@ export function modelChip(view, mode = 'card') {
       children: identity
     })
   }
-  return jsx('span', {
+  const marker = cfg
+    ? (mode === 'pill' || mode === 'cell' ? 'cfg' : 'configured')
+    : (view.live ? 'serving' : 'served')
+  return jsxs('span', {
     className: 'wf-model', 'data-model': view.kind, title, 'aria-label': title,
     style: {
-      display: 'inline-block', textOverflow: 'ellipsis', minWidth: 0, flex: '0 100 auto', overflow: 'hidden',
+      display: 'inline-flex', alignItems: 'baseline', gap: 4, minWidth: 0, flex: '0 100 auto', overflow: 'hidden',
       maxWidth: mode === 'pill' ? 120 : '100%', whiteSpace: 'nowrap', textTransform: 'none',
       ...(mode === 'pill' || mode === 'cell' ? { fontSize: 'var(--wf-micro-label)' } : null),
       color: cfg ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)',
       ...(mode === 'card' ? { marginLeft: 'auto' } : null)
     },
-    children: view.short
+    children: [
+      jsx('span', { style: { flexShrink: 0 }, children: marker }),
+      jsx('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }, children: view.short })
+    ]
   })
 }
 
