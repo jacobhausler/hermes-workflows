@@ -363,7 +363,13 @@ exit_record = {"reason": "blocked by failed a", "at": "2099-01-01T00:00:00+00:00
 st = door.act_status({"run_id": rid})
 # Ledger 95d7010295d70102: the stamped record verifies under its own rule;
 # the public read model intentionally projects only verdict fields, not provenance.
-check(st.get("runner_exit") == {k: v for k, v in exit_record.items() if k != "fp_rule_version"},
+# The typed `outcome` IS a verdict field (verdict vocabulary, w1-12): the reader
+# classifies EVERY record through `verdict_outcome` — a stamped one and a historical
+# one read identically — so `outcome` rides the projection beside reason/at/detail/
+# graph_fingerprint, while `fp_rule_version` (provenance) does not.
+_exit_projection = {k: v for k, v in exit_record.items() if k != "fp_rule_version"}
+_exit_projection["outcome"] = "failed"          # verdict_outcome("blocked by failed a")
+check(st.get("runner_exit") == _exit_projection,
       "act_status surfaces the validated graph-bound runner_exit projection", st.get("runner_exit"))
 check(plugin_api._view(r, full=True).get("runner_exit", {}).get("reason") == "blocked by failed a",
       "dashboard full view surfaces the exit record")
@@ -379,7 +385,9 @@ try:
     current_done = {"reason": "done", "graph_fingerprint": exit_record["graph_fingerprint"],
                     "fp_rule_version": wfcommon.FP_RULE_VERSION}
     (r / "runner_exit.json").write_text(json.dumps(current_done))
-    check(wfcommon.run_state(r)["runner_exit"] == {k: v for k, v in current_done.items() if k != "fp_rule_version"},
+    _done_projection = {k: v for k, v in current_done.items() if k != "fp_rule_version"}
+    _done_projection["outcome"] = wfcommon.verdict_outcome("done")
+    check(wfcommon.run_state(r)["runner_exit"] == _done_projection,
           "validated graph-bound verdict beats liveness while pid is alive")
     (r / "runner_exit.json").write_text(json.dumps({"reason": "done"}))
     check(wfcommon.run_state(r)["runner_exit"]["reason"] == "stale",
