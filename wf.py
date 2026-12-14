@@ -9111,6 +9111,17 @@ def _kill_defs(run):
     _KILL_DEF_CACHE[key] = (stamp, byid, memo)
     return byid, memo
 
+def _clear_stop_markers(run):
+    """Consume BOTH stop slots (w2-27): the request this runner honored and the
+    one act_amend renamed aside (`stop.request.consumed`). The caller keeps the
+    append-then-clear order (#152 T3): the run.stopped verdict is durable BEFORE
+    either name goes away, so a release can never see neither proof."""
+    for name in ("stop.request", "stop.request.consumed"):
+        try:
+            (run / name).unlink()
+        except OSError:
+            pass
+
 def _lane_killed(run, nid):
     """est-cl7t + w2-26: a node-targeted lane kill (act_kill) marker is honored
     only while the definition it was stamped with is the CURRENT one. A killed
@@ -18712,8 +18723,7 @@ def main(run_id):
             # the old kill-after-unlink window.
             log(run, "run.stopped", stopped_ns=time.time_ns())
             emit(f"WORKFLOW_STOPPED {run_id}")
-            try: (run / "stop.request").unlink()
-            except OSError: pass
+            _clear_stop_markers(run)
             return "stopped"
         return None
 

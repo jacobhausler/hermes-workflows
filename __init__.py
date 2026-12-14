@@ -6638,6 +6638,21 @@ def act_diff(args):
     return act_amend(dict(args or {}, dry_run=True))
 
 
+_STOP_CONSUMED = "stop.request.consumed"
+
+
+def _stop_committed(r):
+    """True when a run.stopped verdict already sits on the record (w2-27): the
+    ask a `stop.request` beside it carries has been HONORED, so the marker is
+    residue. This is the one signal that separates residue from a stop still
+    pending consumption (act_stop only writes the marker on a non-terminal run,
+    so a marker with no committed verdict is live work that must keep winning)."""
+    try:
+        return any(row.get("event") == "run.stopped" for row in _common.iter_event_rows(r))
+    except OSError:
+        return False
+
+
 def act_amend(args):
     r, bad = _require_run(args)
     if bad:
@@ -6978,6 +6993,20 @@ def act_amend(args):
     # (content identifies bytes, not an amend). Atomic replace: the runner
     # reads the content, and a truncate-then-write could hand it an empty
     # identity and forfeit a real observation.
+    # w2-27 (D22): the stop request is a ONE-GENERATION marker. A committed
+    # run.stopped already honored it — the marker act_stop leaves behind ("the
+    # stop is inert for this run") is residue, and the replacement runner would
+    # consume it as a brand-new stop, ending the amended run at its first
+    # boundary with no diagnostic (amend+wait is the DOCUMENTED continue verb).
+    # Rename it into the one fixed consumed slot BEFORE the restart handoff, so
+    # the next generation finds nothing to honor and the next consume clears it.
+    # A stop with no committed verdict is pending work: it stays and wins.
+    _stop_resid = r / "stop.request"
+    if _stop_resid.exists() and _stop_committed(r):
+        try:
+            os.replace(_stop_resid, r / _STOP_CONSUMED)
+        except OSError:
+            pass
     _rq = r / f"restart.request.{os.getpid()}.tmp"
     _rq.write_text(_new_rev or "1")
     os.replace(_rq, r / "restart.request")
