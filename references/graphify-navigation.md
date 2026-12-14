@@ -1,9 +1,7 @@
 # Navigating the repo with the knowledge graph (optional)
 
-Folded out of `AGENTS.md` §4b′ so the front door stays inside core's 32,000-char
-subdirectory-hint cap (`tests/test_docs_hint_cap_73c.py`) — the middle of an
-over-cap AGENTS.md is dropped silently, so anything folded here is reachable
-only through this file.
+This guide applies to a source checkout. You do not need a knowledge graph
+to install, use, or validate workflows.
 
 [`graphify`](https://github.com/Graphify-Labs/graphify) builds a code-navigation
 graph locally (`uv tool install graphifyy` → `graphify update .`; query/path/

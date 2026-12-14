@@ -1,8 +1,11 @@
 # Release-line pointers (folded out of AGENTS.md §4d)
 
-The catalog entry pins a full 40-char commit SHA
-(`docs/catalog/entry.yaml` in the source checkout, source-only); bump it in a PR to
-`NousResearch/hermes-agent` → `plugin-catalog/hermes-workflows.yaml`.
+This checklist is for maintainers in a source checkout. You do not need it
+to install the release ZIP.
+
+The catalog entry pins a full 40-character commit SHA. Read the source-only
+`docs/catalog/entry.yaml` in the checkout, then update
+`plugin-catalog/hermes-workflows.yaml` in a PR to `NousResearch/hermes-agent`.
 
 Cross-estate joint eng protocol v1 is the SSOT mirrored publicly at [issue #174](https://github.com/jacobhausler/hermes-workflows/issues/174), sha256 `a7f424c5be3f5d6d1cbeb590f6cd02b6699a60090a3a45646853c67b2360345b` (of the issue body including its trailing newline). A private working copy of the protocol lives in the joint-eng repository, file `docs/specs/hermes-workflows-joint-eng-protocol-v1.md`.
 

@@ -1,10 +1,9 @@
 # Mechanic battle cards (issue #104 admission gate)
 
-Two cards, one per surface the admission gate keeps: **diagnosis** (read path)
-and **consent** (release path). Both are operational contracts: each rule is a
-command plus the value it must produce. Tests that keep them honest:
-`tests/test_mechanic_admission_gate_104.py` (source-only: repo checkout); the
-measured ledger: `receipts/workflow-mechanic/admission-104.json`.
+Use the diagnosis card to read a failed run and the consent card to check a
+release graph. Each rule names the evidence to expect. You can use the cards
+with an installed plugin, but reproducing the admission check requires a source
+checkout. The release ZIP does not include its fixture ledger or test.
 
 ## Diagnosis card (read path)
 
@@ -66,6 +65,9 @@ measured ledger: `receipts/workflow-mechanic/admission-104.json`.
    refused in the same lap they are proposed.
 
 ## Verification commands
+
+Run these commands from the repository root. The check reads
+`receipts/workflow-mechanic/admission-104.json` in the source checkout.
 
 ```sh
 python3 tests/test_mechanic_admission_gate_104.py        # source-only: L1+L2 green, L3 GATE-CLOSED
