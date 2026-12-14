@@ -11,6 +11,13 @@ from wfcommon import SHAPE_PRESETS
 
 
 class BudgetDocSync(unittest.TestCase):
+    def test_no_shipped_doc_claims_an_unqualified_p95(self):
+        # w3-02: the census is over SUCCESSFUL nodes, so "measured p95" without
+        # that population is the false claim this test keeps out.
+        for path in sorted((ROOT / "references").glob("*.md")) + [ROOT / "SKILL.md"]:
+            self.assertNotIn("measured p95", path.read_text(encoding="utf-8"),
+                             f"{path.name} claims an unqualified measured p95")
+
     def test_shape_table(self):
         text = (ROOT / "references" / "budgets.md").read_text(encoding="utf-8")
         header = "| shape | max_turns | timeout |"
