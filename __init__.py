@@ -2283,9 +2283,11 @@ def _catalogs_cache_only():
         if not patches:
             yield False
             return
-        for mod, name, _orig, cached in patches:
-            setattr(mod, name, cached)
         try:
+            # Inside the try: a setattr that raises must not leave an earlier
+            # shim installed with no owning frame (same law as the capture).
+            for mod, name, _orig, cached in patches:
+                setattr(mod, name, cached)
             yield True
         finally:
             for mod, name, orig, _cached in patches:

@@ -33,13 +33,19 @@ common = door._common
 
 def put(path, value):
     # The way the product writes: act_amend lands graph.json as a tmp file plus
-    # os.replace (atomic rename, new inode). An in-place rewrite models a write
-    # the product never performs — and a same-tick in-place rewrite of equal
-    # byte length can carry a byte-identical (mtime_ns, size) stamp, which no
-    # cache keyed on those may be asked to tell apart.
+    # os.replace (atomic rename, new inode). The stamp the new inode carries is
+    # then PINNED back to the one the old file had, because that is the exact
+    # collision the byte key exists for: two renames of equal-length JSON a
+    # clock tick apart are indistinguishable to a (mtime_ns, size) key, and a
+    # fixture that lets the clock decide reds the stamp key only sometimes.
+    # Pinned, this file's assertion fails on the stamp key every run and passes
+    # on the byte key every run — the guard enforces the lesson, not the clock.
+    prev = path.stat() if path.exists() else None
     tmp = path.with_name(path.name + f'.{os.getpid()}.tmp')
     tmp.write_text(json.dumps(value))
     os.replace(tmp, path)
+    if prev is not None:
+        os.utime(path, ns=(prev.st_atime_ns, prev.st_mtime_ns))
 
 
 class KillMarkerIdentity(unittest.TestCase):
