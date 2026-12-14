@@ -27,7 +27,9 @@ def make_root(td, names):
 
 def run_suite(args, *, attempt=None):
     env = dict(os.environ)
-    if attempt is not None:
+    if attempt is None:
+        env.pop('GITHUB_RUN_ATTEMPT', None)
+    else:
         env['GITHUB_RUN_ATTEMPT'] = str(attempt)
     p = subprocess.run([sys.executable, str(SUITE)] + args, env=env,
                        capture_output=True, text=True, timeout=90)
@@ -154,6 +156,87 @@ def test_merge_requires_current_attempt_for_stamped_shards():
         rc, log = run_suite(args, attempt=2)
         assert rc == 0 and str(marker) in log and 'legacy' in log, (rc, log)
 
+        # Stamped shards from different attempts must not combine even when
+        # the merge invocation has no Actions attempt pin to compare against.
+        for lane, attempt in ((a, 1), (b, 2)):
+            path = lane / 'done.json'
+            done = json.loads(path.read_text())
+            done['run_attempt'] = attempt
+            path.write_text(json.dumps(done))
+        rc, log = run_suite(args)
+        assert rc == 2 and 'run_attempt' in log and 'attempt' in log.lower(), (rc, log)
+        assert not any((merged / f).exists()
+                       for f in ('done.json', 'exits.json', 'admission.json'))
+
+
+def test_merge_rejects_mixed_and_foreign_subjects():
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        a = make_root(td / 'a', {'test_a.py': GREEN})
+        b = make_root(td / 'b', {'test_b.py': GREEN})
+        target = make_root(td / 'target', {'test_target.py': GREEN})
+        out_a, out_b = a / 'out-a', b / 'out-b'
+        for root, out in ((a, out_a), (b, out_b)):
+            rc, log = run_suite([str(root), str(out), '--shard', '0/1'], attempt=2)
+            assert rc == 0, log
+        merged = target / 'out-mixed'
+        rc, log = run_suite([str(target), str(merged), '--merge',
+                             str(out_a), str(out_b)], attempt=2)
+        assert rc == 2 and 'subject' in log.lower(), (rc, log)
+        assert not any((merged / f).exists()
+                       for f in ('done.json', 'exits.json', 'admission.json'))
+
+        # Equal shard subjects are still foreign when merged against another
+        # tree; the receiver may not relabel them as its own source.
+        source = make_root(td / 'source', {'test_a.py': GREEN, 'test_b.py': GREEN})
+        foreign = make_root(td / 'foreign', {
+            'test_a.py': GREEN + '# a different source tree\n',
+            'test_b.py': GREEN + '# a different source tree\n',
+        })
+        shard_a, shard_b = source / 'shard-a', source / 'shard-b'
+        for i, lane in enumerate((shard_a, shard_b)):
+            rc, log = run_suite([str(source), str(lane), '--shard', f'{i}/2'], attempt=2)
+            assert rc == 0, log
+        foreign_out = foreign / 'out-foreign'
+        rc, log = run_suite([str(foreign), str(foreign_out), '--merge',
+                             str(shard_a), str(shard_b)], attempt=2)
+        assert rc == 2 and 'subject' in log.lower(), (rc, log)
+        assert not any((foreign_out / f).exists()
+                       for f in ('done.json', 'exits.json', 'admission.json'))
+
+
+def test_legacy_subject_merge_does_not_invent_provenance():
+    with tempfile.TemporaryDirectory() as td:
+        root = make_root(td, {'test_a.py': GREEN, 'test_b.py': GREEN})
+        a, b, merged = root / 'shard-a', root / 'shard-b', root / 'merged'
+        subjects = []
+        for i, lane in enumerate((a, b)):
+            rc, log = run_suite([str(root), str(lane), '--shard', f'{i}/2'], attempt=2)
+            assert rc == 0, log
+            done_path = lane / 'done.json'
+            done = json.loads(done_path.read_text())
+            assert done.get('subject'), done
+            subjects.append(done['subject'])
+            del done['subject']
+            done_path.write_text(json.dumps(done))
+        args = [str(root), str(merged), '--merge', str(a), str(b)]
+        rc, log = run_suite(args, attempt=2)
+        assert rc == 0, log
+        done = json.loads((merged / 'done.json').read_text())
+        assert 'subject' not in done, done
+        assert done['run_attempt'] == 2, done
+
+        # Combining a legacy marker with a stamped marker cannot establish one
+        # source, even though the one present subject matches the current tree.
+        marker = a / 'done.json'
+        done = json.loads(marker.read_text())
+        done['subject'] = subjects[0]
+        marker.write_text(json.dumps(done))
+        rc, log = run_suite(args, attempt=2)
+        assert rc == 2 and 'legacy' in log.lower() and 'subject' in log.lower(), (rc, log)
+        assert not any((merged / f).exists()
+                       for f in ('done.json', 'exits.json', 'admission.json'))
+
 
 def test_shard_arg_validation():
     with tempfile.TemporaryDirectory() as td:
@@ -167,6 +250,8 @@ def test_shard_arg_validation():
 
 if __name__ == '__main__':
     tests = (test_merge_requires_current_attempt_for_stamped_shards,
+             test_merge_rejects_mixed_and_foreign_subjects,
+             test_legacy_subject_merge_does_not_invent_provenance,
              test_shard_merge_reproduces_serial_ledger, test_green_merge_is_green,
              test_fan_in_refusals, test_shard_arg_validation)
     for fn in tests:
