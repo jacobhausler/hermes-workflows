@@ -7059,7 +7059,7 @@ def act_kill(args):
     return {"ok": True, "node": nid,
             "note": "lane kill recorded; the live runner SIGKILLs this node's in-flight children "
                     "within ~2s and the node finishes failed with error_class=killed; sibling nodes "
-                    "and the run continue. The kill marker stays for this run: a killed lane stays killed."
+                    "and the run continue. An explicit redrive of this failed lane retires its kill marker."
                     # est-orcj9.121: and the KILLED lane's canonical gateway turn is dialled to
                     # a stop — one lane's custody only; the sibling lanes keep their turns.
                     + _gateway_cancel_suffix(custody)}
@@ -7235,6 +7235,11 @@ def act_redrive(args):
                              "under the efp override rule",
                     "drifted": drifted, "re_drive": re_drive,
                     "preserved": [p["node"] + (f".{p['item']}" if "item" in p else "") for p in preserved]}
+        # An explicit retry retires the kill for the failed lane, even when its
+        # fingerprint stays the same. Clear it before dropping the failed
+        # receipt so a door crash still leaves the retry eligible.
+        for nid in re_drive:
+            (r / "kill" / f"{nid}.json").unlink(missing_ok=True)
         if mode == "new-fingerprint-rerun":
             re_drive += drifted                   # staleness law re-runs them; bytes stay cold
         for p in deletes:
