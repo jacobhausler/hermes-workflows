@@ -114,7 +114,10 @@ def mirror(run):
     return json.loads((run / "gates" / "probe.parked.json").read_text())
 
 def answer(run):
-    return json.loads((run / "gates" / "probe.json").read_text())
+    # w2-33: a machine-released gate writes its OWN slot beside the operator
+    # file, which stays authoritative when both exist.
+    p = run / "gates" / "probe.json"
+    return json.loads((p if p.exists() else run / "gates" / "probe.machine.json").read_text())
 
 def pins(env):
     """Failure detail: only the routing-relevant keys of a captured probe env."""
@@ -171,7 +174,8 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     check("ambient session: stripped from the probe env at the #945 seam",
           "HERMES_SESSION_ID" not in envs[0], pins(envs[0]))
     check("ambient session: park keeps its verdict (silence never fails the park)",
-          (run / "gates" / "probe.json").exists())
+          ((run / "gates" / "probe.json").exists()
+           or (run / "gates" / "probe.machine.json").exists()))   # w2-33: machine slot
 
     # 3. (consumer law: unbound machine gate refused) A run that claims no owner
     #    bakes an EMPTY pin — explicit honest absence — so the consumer gets

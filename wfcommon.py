@@ -5998,10 +5998,36 @@ def explain_stale(r, nid, index=None):
                 return f"stale because {x}: {', '.join(fields)} changed at {ts}"
     return "stale: definition drift (no amend on record)"
 
+def _machine_answer_paths(r, gate_id):
+    """The machine default's OWN slots (w2-33): the primary
+    `gates/<id>.machine.json`, and the non-colliding `gates/machine/<id>.json`
+    a legal dotted id forces — for a gate actually named `review.machine` that
+    first name is its OPERATOR file, so the runner routes around it."""
+    return (r / "gates" / f"{gate_id}.machine.json",
+            r / "gates" / "machine" / f"{gate_id}.json")
+
+
 def gate_answer_valid(r, gate, byid, memo=None, legacy_memo=None):
+    """The ONE answer read (w2-33): the OPERATOR file is authoritative, and the
+    machine default — which now has its own slot, written only by the runner's
+    park — is the fallback. Both are efp-bound and both must carry the machine
+    provenance before a machine slot is believed, so an operator answer for a
+    dotted neighbour can never be read as this gate's default."""
     ans = jload(r / "gates" / f"{gate['id']}.json")
-    if ans is None:
-        return None
+    if ans is not None:
+        hit = _gate_answer_checked(r, gate, byid, ans, memo, legacy_memo)
+        if hit is not None:
+            return hit
+    for cand in _machine_answer_paths(r, gate["id"]):
+        mach = jload(cand)
+        if isinstance(mach, dict) and mach.get("_machine"):
+            hit = _gate_answer_checked(r, gate, byid, mach, memo, legacy_memo)
+            if hit is not None:
+                return hit
+    return None
+
+
+def _gate_answer_checked(r, gate, byid, ans, memo=None, legacy_memo=None):
     if record_efp_valid(ans, byid, gate, "_def", memo=memo):
         return ans
     if "fp_rule_version" in ans:

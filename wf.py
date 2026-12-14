@@ -17700,8 +17700,20 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                "owner_routing": dict(_routing_face, via=_via), **rec,
                "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
-        p = run / "gates" / f"{gate['id']}.json"
-        # pid-unique tmp: the door's release and the expiry arm can race here.
+        # w2-33 (R2-16, split-not-lock): the machine default writes its OWN
+        # slot — the door's operator answer at gates/<id>.json is authoritative
+        # and this arm can never overwrite it. A legal dotted gate id
+        # ("review.machine") owns `gates/<id>.machine.json` for its OPERATOR
+        # answer, so the default routes around it. GRAPH membership decides,
+        # not write order: an occupied-operator check alone was defeated by an
+        # operator answer landing AFTER the park.
+        p = run / "gates" / f"{gate['id']}.machine.json"
+        _occ = jload(p)
+        if (f"{gate['id']}.machine" in byid
+                or (_occ is not None and not (isinstance(_occ, dict) and _occ.get("_machine")))):
+            p = run / "gates" / "machine" / f"{gate['id']}.json"
+        p.parent.mkdir(exist_ok=True)
+        # pid-unique tmp: two park arms of the same run can race here.
         tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(rec, ensure_ascii=False)); os.replace(tmp, p)
     # The persisted watchdog clock: a re-park inherits the elapsed window (a

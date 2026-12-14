@@ -80,7 +80,7 @@ check(rel["by"] == "timer", "released by timer, not a human")
 st = wfcommon.run_state(run)
 check(st["status"] == "done" and st["nodes"]["b"]["status"] == "done", "downstream node ran after the timer")
 check(dt >= 2.0, f"actually waited (took {dt:.1f}s)")
-ans = json.load(open(run / "gates" / "bake.json"))
+ans = json.load(open(run / "gates" / "bake.machine.json"))   # w2-33: the machine answer owns its own slot
 check(ans.get("_machine") is True and ans["answer"] == "timer" and ans["_def"] == wfcommon.efp({n["id"]: n for n in g["nodes"]}, g["nodes"][1]), "answer file is efp-stamped and marked machine")
 argv_log = (home / "fake.log").read_text() if (home / "fake.log").exists() else ""
 check("bake" not in argv_log, "no child session was spawned for the gate (zero tokens)")
