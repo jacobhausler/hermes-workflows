@@ -519,6 +519,14 @@ def _death_anchor(r):
         return None
 
 
+def _run_death_claim(r):
+    """w3-07 (T09 linkage): the ONE claimed slot for a runner generation's
+    death — beside the per-node interruption receipts, never runner_exit.json,
+    which belongs to the runner alone. Directory-scoped so a run-id-shaped node
+    id keeps its own `interruptions/<id>.json`."""
+    return r / "interruptions" / "runner" / f"{r.name}.json"
+
+
 def _reap_silent_death(r):
     """#8 fix-law item 2 (crash-visibility): make a silent runner death loud
     BEFORE a door respawn replaces it. The incident shape: runner + children die
@@ -630,12 +638,24 @@ def _reap_silent_death(r):
                 tmp.write_text(json.dumps(receipt))
                 os.replace(tmp, ir)
         if reason.startswith("crashed (no exit record)"):
+            # w3-07/D24 (joint closure with T09): the DOOR does not author a
+            # runner verdict. This receipt used to be written to
+            # runner_exit.json, which made `runner_exit_read` return a door
+            # synthesis as a valid graph-bound verdict — two writers for the one
+            # artifact the typed-outcome order and the write-site register are
+            # built on — and its body sat under `except Exception: pass`, so the
+            # fabrication could also fail invisibly. The death observation now
+            # lands in the claim slot beside the per-node interruption receipts,
+            # keyed to the runner generation it observed. Collision-free by
+            # construction: `interruptions/runner/` is a directory, so a
+            # run-id-shaped NODE id can still own `interruptions/<run>.json`.
             receipt = {"reason": "interrupted: silent runner death", "error_class": "crashed",
                        "prev_pid": pid, "observed_reason": reason, "at": now_iso,
                        "graph_fingerprint": _common.graph_fingerprint(graph),
                        "fp_rule_version": _common.FP_RULE_VERSION}
-            rp = r / "runner_exit.json"
-            if not saved_rx.get("reason"):
+            rp = _run_death_claim(r)
+            if not saved_rx.get("reason") and not rp.exists():
+                rp.parent.mkdir(parents=True, exist_ok=True)
                 tmp = rp.with_name(f"{rp.name}.{os.getpid()}.tmp")
                 tmp.write_text(json.dumps(receipt))
                 os.replace(tmp, rp)
@@ -8119,16 +8139,18 @@ def _gc_exit_reason(d):
 
 
 def _gc_husk_reason(d):
-    """w2-31: the death's own record when one exists. The claim file
-    (interruptions/<run>.json — the door reaper's ONE claim writer) names what
-    killed the run; without it the cut row states the honest absence. Never a
-    receipt the door FABRICATES: the husk proof is the dead lease, and this is
-    only the reason column."""
-    claim = _common.jload(d / "interruptions" / f"{d.name}.json")
-    if isinstance(claim, dict):
-        for key in ("reason", "observed_reason"):
-            if claim.get(key):
-                return f"husk (no runner exit): {claim[key]}"
+    """w2-31 + w3-07: the death's own record when one exists. The claim file
+    (interruptions/runner/<run>.json — the door reaper's ONE claim writer, beside
+    the per-node receipts) names what killed the run; a run reaped before the
+    claim moved keeps its node-shaped slot readable. Without either, the cut row
+    states the honest absence. Never a receipt the door FABRICATES: the husk
+    proof is the dead lease, and this is only the reason column."""
+    for claim in (_common.jload(d / "interruptions" / "runner" / f"{d.name}.json"),
+                  _common.jload(d / "interruptions" / f"{d.name}.json")):
+        if isinstance(claim, dict):
+            for key in ("reason", "observed_reason"):
+                if claim.get(key):
+                    return f"husk (no runner exit): {claim[key]}"
     return "husk (no runner exit; lease proven dead)"
 
 
