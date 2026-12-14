@@ -57,6 +57,7 @@ ROWS = [
     ("interrupted: runner killed", "interrupted", "interrupted"),
     ("interrupted: silent runner death", "interrupted", "interrupted"),
     ("terminated: SIGTERM (external: x)", "interrupted", "interrupted"),
+    ("crashed (no exit record)", None, "interrupted"),       # inference, not a verdict
     ("blocked: lane wreckage — bank first", "interrupted", "interrupted"),
     ("blocked by skip_unvalidated: a,b", None, "failed"),   # prose arm keeps its rows
     ("held at g", None, "interrupted"),                     # not an exit at all

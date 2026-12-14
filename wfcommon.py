@@ -5442,10 +5442,11 @@ def verdict_outcome(reason):
     if r == "budget_exhausted":
         return "partial"
     if r == "crashed (no exit record)":
-        # The read-side INFERENCE of a silent death (no verdict was ever
-        # written): the run is resumable, exactly as before — never a crash
-        # verdict the reader would book terminal.
-        return "interrupted"
+        # A read-side INFERENCE, not a verdict: nobody wrote it (the pid is dead
+        # and no record exists). Unstamped prose stays untyped here — the read
+        # model still publishes it as `unproven` evidence, and the run keeps the
+        # exact status derivation it had before this vocabulary existed.
+        return None
     if r.startswith("crashed"):
         return "crashed"
     if r.startswith(("interrupted", "terminated:", "blocked: ")):
@@ -8258,11 +8259,17 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         status = "failed"
         _skip_ledger = skip_ledger(graph["nodes"], states,
                                    lambda c: recs.get(c) or {})["rows"]
-    elif outcome == "interrupted":
+    elif verdict.startswith("terminated:"):
         # terminal-record-or-completed: a kill verdict IS the completion truth —
         # it outranks node-commit done-ness (SIGTERM landing after run.done but
         # before the exit record must not book a killed run as done). Interrupted
         # keeps it resumable, matching the external-kill respawn-eligible law.
+        # Keyed on the prose SHAPE (not the typed outcome): a recorded kill is
+        # demoted, while the reaper's inferred 'interrupted: silent runner
+        # death' / 'interrupted: runner killed' records keep the pre-existing
+        # reading (a run whose nodes all committed still reads done — the
+        # runner died before it could write its own verdict, and test_live_truth
+        # pins that). The typed outcome beside it says 'interrupted' either way.
         if status == "done":
             status = "interrupted"
     if outcome == "crashed" and (status == "interrupted" or stored_graph.get("on_exit")):
