@@ -29,6 +29,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -52,11 +53,10 @@ const check = (label, cond, detail = '') => {
   if (!cond) fails++
 }
 
-const pureCode = [grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
-  constGrab('fanCounts'), constGrab('fanSummary'),
-  grab('fanThreshold'), grab('fanRowPartition'), grab('fanProjection')].join('\n')
-const { fanItems, fanCounts, fanSummary, fanThreshold, fanProjection } =
-  new Function(`${pureCode}; return { fanItems, fanCounts, fanSummary, fanThreshold, fanProjection }`)()
+// The fan view-model is the MODULE's own (import-with-stub harness); the status
+// vocabulary and the census are never re-sliced into this file.
+const { fanItems, fanCounts, fanSummary, fanThreshold, fanProjection, fanRowPartition,
+        itemLabel, renderGoal } = await loadPlugin()
 // MiniGraph still supports explicit committed-child projection.
 const fanPageProjection = detail => fanProjection(detail, new Map(detail.graph.nodes.filter(n => n.fanout)
   .map(n => [n.id, fanItems(n, detail.nodes[n.id], detail.events)])))
@@ -233,15 +233,15 @@ const NODE_TONE = Object.fromEntries(Object.entries(EDGE_TONE).map(([k, v]) =>
 // pill badge and footer ticks are the shipped surface, not a fixture.
 const { MiniGraph } = new Function(
   'jsx', 'jsxs', 'useRef', 'useValue', '$fanOpen', 'Dot', 'NODE_TONE', 'MINI', 'useCanvasWidth', 'Edges', 'useCardRects', 'useState',
-  `${[grab('fanItems'), grab('itemLabel'), grab('renderGoal'), constGrab('fanCounts'),
-    grab('fanRowPartition'), grab('fanProjection'), grab('fanOpenFor'), grab('nodeState'),
+  'fanItems', 'itemLabel', 'renderGoal', 'fanCounts', 'fanRowPartition',
+  `${[grab('fanProjection'), grab('fanOpenFor'), grab('nodeState'),
     grab('depthMap'), grab('columnGroups'), grab('bandRows'),
     constGrab('ATTEMPT_TICK'), grab('attemptTicks'), grab('FanStack'), grab('MiniGraph'), grab('modelOf'), grab('modelChip'),
     grab('admitEdgeFlow'), grab('activityOf'), constGrab('idleS'), MB_SHIM].join('\n')}
    return { MiniGraph }`
 )(jsx, jsxs, () => ({ current: null }), () => null, { set: () => {} }, 'Dot', NODE_TONE,
   { pillW: 84, pillH: 20, colGap: 34, rowGap: 6, pad: 4 }, () => 4000,
-  'Edges', () => ({}), () => [null, () => {}])
+  'Edges', () => ({}), () => [null, () => {}], fanItems, itemLabel, renderGoal, fanCounts, fanRowPartition)
 
 // ---- THE SHARED PILL LAW: the ladder on the ACTUAL mounts, raw IDs included --
 // One DYNAMIC (items_from) fan walks 0/3 -> 2/3(ack) -> 3/3 exactly as the
@@ -301,8 +301,10 @@ const { MiniGraph } = new Function(
 // fraction, the threshold tick at the recorded ratio, and the ratified words.
 const { FanStrip } = new Function(
   'jsx', 'jsxs', 'Fragment', '$fanOpen', '$fanItem', 'ItemChips', 'ItemDetail',
-  `${[grab('fanItems'), grab('itemLabel'), grab('renderGoal')].join('\n')}\n${constGrab('fanCounts')}\n${constGrab('fanSummary')}\n${grab('fanThreshold')}\n${grab('FanStrip')}\nreturn { FanStrip }`
-)(jsx, jsxs, 'Fragment', $fanOpen, $fanItem, 'ItemChips', 'ItemDetail')
+  'fanItems', 'itemLabel', 'renderGoal', 'fanCounts', 'fanSummary', 'fanThreshold',
+  `${grab('FanStrip')}\nreturn { FanStrip }`
+)(jsx, jsxs, 'Fragment', $fanOpen, $fanItem, 'ItemChips', 'ItemDetail',
+  fanItems, itemLabel, renderGoal, fanCounts, fanSummary, fanThreshold)
 {
   const def = { id: 'f', fanout: { goal: 'g {index}', items: [{}, {}, {}] } }
   const rungRows = statuses => fanItems(def, { status: statuses ? 'done' : 'running', output: statuses ? { all_results: statuses } : null }, [])
@@ -397,8 +399,7 @@ const { FanStack, attemptTicks } = new Function(
     ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,
     useValue, () => ({ current: null }), init => [typeof init === 'function' ? init() : init, () => {}], () => ({}), 'Edges', 'EmptyState',
     props => jsx('div', { 'data-node-stub': props.def.id }),
-    fanItemsFn.fanItems, fanCounts,
-    rows => ({ committed: (rows || []).filter(r => r.recorded), live: (rows || []).filter(r => !r.recorded) }),
+    fanItems, fanCounts, fanRowPartition,
     nodes => new Map(nodes.map(n => [n.id, (n.after || []).length ? 1 : 0])),
     $selNode, $fanItem, $fanExpanded,
     () => 4000, new Function(`${grab('columnGroups')}; return columnGroups`)(),

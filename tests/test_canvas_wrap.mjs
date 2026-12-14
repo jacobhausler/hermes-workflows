@@ -5,33 +5,17 @@
 // mirrors what the wrapped DOM renders (canvas = column of bands; each band a
 // left-anchored flex row; column x = the pack's own left offset + padding).
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-const src = readFileSync(new URL('../desktop/plugin.js', import.meta.url), 'utf8')
-const grab = name => {
-  const i = src.indexOf(`function ${name}(`)
-  if (i < 0) throw new Error(`no ${name}`)
-  let depth = 0, j = src.indexOf(') {', i) + 2
-  for (; j < src.length; j++) if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break
-  return src.slice(i, j + 1)
-}
-const constGrab = name => {
-  const i = src.indexOf(`const ${name} =`)
-  if (i < 0) throw new Error(`no ${name}`)
-  let depth = 0, j = src.indexOf('=', i)
-  for (; j < src.length; j++) { const c = src[j]; if (c === '{' || c === '[') depth++; else if (c === '}' || c === ']') --depth; else if (c === '\n' && depth === 0) break }
-  return src.slice(i, j + 1)
-}
-let instance = 0
-const jsx = (type, props, key) => ({ type, props, key })
-const { depthMap, columnGroups, bandRows, Edges, CARD_W, MINI } = new Function(
-  'jsx', 'jsxs', 'useId',
-  [constGrab('EDGE_TONE'),
-    `const NODE_TONE = Object.fromEntries(Object.entries(EDGE_TONE).map(([k,v]) => [k, { color:v, borderColor:v, shadow:null, shadowHover:null, pulseMs:null, calm:true, ui:'muted', gate:null, breathe:null }]));\nNODE_TONE.waiting = NODE_TONE.pending;`,
-    constGrab('CARD_W'), constGrab('MINI'), constGrab('ROUTE_TINTS'),
-    grab('edgeFlowPolicy'), grab('depthMap'), grab('columnGroups'), grab('bandRows'),
-    grab('edgeTone'), grab('nodeState'), grab('routeEdge'), grab('routeTint'), grab('Edges')].join('\n')
-  + '; return { depthMap, columnGroups, bandRows, Edges, CARD_W, MINI }'
-)(jsx, jsx, () => `t-${++instance}`)
+import { loadPlugin, readPluginSource } from './lib/plugin_harness.mjs'
+
+// The layout engine and the router are the MODULE's own exports
+// (import-with-stub harness): this case drives the shipped Edges/depthMap/
+// columnGroups/bandRows, so a re-format inside plugin.js cannot red it and no
+// assertion can pass against a stale slice of it.
+const { depthMap, columnGroups, bandRows, Edges, CARD_W, MINI } = await loadPlugin()
+// One structural invariant is still read from the source (a scrollbar is the
+// ABSENCE of a class, not a behaviour): the canvases ship no horizontal
+// overflow container.
+const src = readPluginSource()
 
 const PAGE = { w: CARD_W, h: 74, colGap: 112, rowGap: 28, pad: 48 }
 

@@ -19,6 +19,7 @@ import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(new URL(import.meta.url).pathname)
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -569,7 +570,8 @@ const grab = name => {
   for (; j < src.length; j++) if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break
   return src.slice(i, j + 1)
 }
-const routeEdge = new Function(`${grab('routeEdge')}; return routeEdge`)()
+// The wire router is the MODULE's export (import-with-stub harness).
+const { routeEdge } = await loadPlugin()
 const legs = d => {
   const t = d.match(/[MHV]|-?\d+(?:\.\d+)?/g); const out = []; let x = 0, y = 0, i = 0
   while (i < t.length) {

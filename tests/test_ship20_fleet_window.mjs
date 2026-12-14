@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -23,7 +24,8 @@ const grab = name => {
   return src.slice(i, j + 1)
 }
 
-const fleetCensus = new Function(`${grab('fleetCensus')}; return fleetCensus`)()
+// The census is the MODULE's export (import-with-stub harness), not a slice.
+const { fleetCensus } = await loadPlugin()
 
 // -- 1. honest counts over a mixed ledger --------------------------------------
 const rows = [
@@ -46,9 +48,16 @@ assert.deepEqual(fleetCensus([null]), { live: 0, done: 0, unowned: 0, asks: 0 },
 assert.ok(!/windowCensusLine/.test(src), 'windowCensusLine is gone (D17)')
 assert.ok(!/WINDOW_CENSUS_LABELS/.test(src), 'the unavailable-labels export is gone')
 assert.ok(!/closeOwnedWindows/.test(src), 'the close verb that closed nothing is gone')
-// No census path may reach a host door: the function body touches no host.
-assert.ok(!/host\.|ctxRest|api\(/.test(grab('fleetCensus')),
-  'the census is pure over the run index — no window door is pretended, none called')
+// No census path may reach a host door — proved BEHAVIOURALLY: the module is
+// loaded again over a host that throws on any touch, and the census still
+// answers. (A source-text scan could only approximate this.)
+{
+  const refusing = await loadPlugin({ variant: 'host-refuses' })
+  const refusal = refusing.fleetCensus(rows)
+  assert.deepEqual(refusal, fleetCensus(rows), 'the census answers identically with a refusing host')
+}
+// The census also never fetches: /api calls go through ctxRest, whose default
+// throws, and nothing here re-registers it.
 
 // -- copy law: the labels are the study set (ui2 FINAL.md copy audit) ----------
 // RC11 round 1 (REVISIONS item 9): the hygiene strip is DELETED, not layered,

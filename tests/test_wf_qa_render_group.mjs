@@ -126,9 +126,9 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
 
 // ============================ WF-02 cancelled is never red =======================
 {
-  const fanItems = new Function(`${grab('fanItems')}\n${grab('itemLabel')}\n${grab('renderGoal')}\n${constGrab('fanCounts')}; return fanItems`)()
-  const fanCounts = new Function(`${constGrab('fanCounts')}; return fanCounts`)()
-  const fanSummary = new Function(`${constGrab('fanCounts')}\n${constGrab('fanSummary')}; return fanSummary`)()
+  // The fan view-model is the MODULE's (this file already imports it with the
+  // stub SDK); the status vocabulary is never re-sliced.
+  const { fanItems, fanCounts, fanSummary } = mod
   const def = { id: 'q', fanout: { items: ['a', 'b', 'c'], goal: 'work {item}' } }
   // quorum:1 committed aggregate — the two losers are status failed + error_class cancelled
   const st = { status: 'done', output: { all_results: [
@@ -194,12 +194,12 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
     navBlock,
     constGrab('EDGE_TONE'), constGrab('FACT_TONE'), constGrab('UNKNOWN'), constGrab('unk'), constGrab('factText'),
     constGrab('logBase'), constGrab('attemptNo'), constGrab('defaultTabFor'), constGrab('TAIL_BYTES'),
-    grab('fanItems'), grab('itemLabel'), grab('renderGoal'), constGrab('fanCounts'), constGrab('fanSummary'),
     grab('useNodeLogTail')
   ].join('\n')
   const panel = new Function(
     'useValue', 'useState', 'useTick', 'useQuery', 'api', 'ID_OK', 'Q', '$selNode', '$fanItem',
     'ItemChips', 'box', 'label', 'statusLabel', 'fmtOutput', 'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', 'jsx', 'jsxs',
+    'fanItems', 'itemLabel', 'renderGoal', 'fanCounts', 'fanSummary',
     code + '\n' + grab('modelOf') + '\n' + grab('modelChip') + '\n' + grab('NodePanel') + '; return NodePanel'
   )(
     a => (a && a.sel ? { runId: 'r1', nodeId: 'a' } : null),
@@ -213,7 +213,8 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
     text => jsx('div', { children: text }),
     s => s || '—',
     o => (o == null ? '' : typeof o === 'string' ? o : JSON.stringify(o, null, 2)),
-    'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', jsx, jsxs
+    'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', jsx, jsxs,
+    mod.fanItems, mod.itemLabel, mod.renderGoal, mod.fanCounts, mod.fanSummary
   )
   const tree = panel({ detail: {
     id: 'r1', status: 'running',
@@ -271,9 +272,11 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
 
 // ============================ WF-06 labeled clocks ==============================
 {
-  const inlineHeader = new Function('nodesCount', 'fmtDur', 'TERMINAL',
+  // `TERMINAL` is not injected: the header reads the module's runStatusLabel /
+  // runIsTerminal law (this slice carries the shared-view-model block verbatim).
+  const inlineHeader = new Function('nodesCount', 'fmtDur',
     `${vmBlock}${l8iResolver}\n${headerGrab};\nreturn inlineHeader`)(
-    r => `${r.nodes_done}/${r.nodes_total} terminal`, n => `${Math.round(n / 1000)}s`, new Set(['done', 'failed', 'stopped'])
+    r => `${r.nodes_done}/${r.nodes_total} terminal`, n => `${Math.round(n / 1000)}s`
   )
   const [first] = inlineHeader({ id: 'x', name: 'x', status: 'running', nodes_done: 1, nodes_total: 2 }, 33000)
   assert.ok(first.some(x => /^run \d+s$/.test(x)), `WF-06: the card header clock is labeled run: ${first}`)
@@ -310,9 +313,10 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
 
 // ============================ WF-09 no COST $0.0000 =============================
 {
-  const inlineHeader = new Function('nodesCount', 'fmtDur', 'TERMINAL',
+  // No `TERMINAL` injection: the header reads the module's own status law.
+  const inlineHeader = new Function('nodesCount', 'fmtDur',
     `${vmBlock}${l8iResolver}\n${headerGrab};\nreturn inlineHeader`)(
-    r => `${r.nodes_done}/${r.nodes_total} terminal`, n => `${n}ms`, new Set(['done', 'failed', 'stopped'])
+    r => `${r.nodes_done}/${r.nodes_total} terminal`, n => `${n}ms`
   )
   const [, second] = inlineHeader({ id: 'x', name: 'x', status: 'running', nodes_done: 1, nodes_total: 2,
     metrics: { api_calls: 3, tokens_in: 1200, tokens_out: 80, cost: 0, live: 1 } }, null)

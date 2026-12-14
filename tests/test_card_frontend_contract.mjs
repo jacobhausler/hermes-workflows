@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { FANOUT_LIVE_24 } from './fixtures/fanout-live-24.mjs'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const testsDir = dirname(fileURLToPath(import.meta.url))
 const root = join(testsDir, '..')
@@ -102,37 +103,20 @@ try {
 
   // Fan-out counters/rendering must treat skipped items as terminal and name
   // skipped state instead of folding it into pending or running.
-  const fanCountsMatch = plugin.match(/const fanCounts = rows => \{[\s\S]*?\n\}/)
-  assert.ok(fanCountsMatch, 'fanCounts helper exists')
-  const fanCounts = new Function(`${fanCountsMatch[0]}; return fanCounts`)()
+  // The fan view-model is the MODULE's (import-with-stub harness): the census,
+  // its sentence, the threshold ladder and the card counts are imported, never
+  // re-sliced out of the source — a rename or a re-format cannot red this file.
+  const { fanCounts, fanSummary, fanThreshold, fanCardCounts, fanItems } = await loadPlugin()
   const rows = [
     { status: 'done' }, { status: 'failed' }, { status: 'skipped' },
     { status: 'running' }, { status: 'pending' }
   ]
   assert.deepEqual(fanCounts(rows), { total: 5, done: 1, failed: 1, running: 1, skipped: 1, stopped: 0, pending: 1, terminal: 3 })
-
-  const fanSummaryStart = plugin.indexOf('const fanSummary =')
-  assert.notEqual(fanSummaryStart, -1)
-  const fanSummarySource = plugin.slice(fanSummaryStart, plugin.indexOf('\n', fanSummaryStart))
-  const fanSummary = new Function(`${fanSummarySource}; return fanSummary`)()
   assert.equal(fanSummary(fanCounts(rows)), '3/5 ended nodes · 1 skipped · 1 running · 1 failed')
 
   // RC ch4: FanStrip grew the fanout-aggregate label and the threshold ladder
   // row — the harness supplies the REAL fanThreshold model (implicit-majority
   // law from the runner) and a Fragment stand-in.
-  const ftStart = plugin.indexOf('export function fanThreshold(')
-  assert.notEqual(ftStart, -1)
-  let tbrace = plugin.indexOf('{', ftStart), tdepth = 0, tend = tbrace
-  for (; tend < plugin.length; tend++) {
-    if (plugin[tend] === '{') tdepth++
-    else if (plugin[tend] === '}' && --tdepth === 0) break
-  }
-  const fanThreshold = new Function('fanCounts', `${plugin.slice(ftStart + 'export '.length, tend + 1)}\nreturn fanThreshold`)(fanCounts)
-  const fanCardCountsStart = plugin.indexOf('const fanCardCounts =')
-  assert.notEqual(fanCardCountsStart, -1)
-  const fanCardCountsSource = plugin.slice(fanCardCountsStart, plugin.indexOf('\n\n', fanCardCountsStart))
-  const fanCardCounts = new Function(`${fanCardCountsSource}; return fanCardCounts`)()
-  const fanItems = new Function(`${fnSource('itemLabel')}\n${fnSource('renderGoal')}\n${fnSource('fanItems')}; return fanItems`)()
   const Fragment = Symbol('Fragment')
 
   const fnStart = plugin.indexOf('function FanStrip(')

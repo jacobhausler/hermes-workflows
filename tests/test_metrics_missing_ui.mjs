@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'plugin.js'), 'utf8')
 const grab = name => {
   const i = src.indexOf(`function ${name}(`)
@@ -123,16 +124,15 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   // build the real one with the same NODE_TONE shim pattern as test_canvas_wrap.
   const EDGE_TONE_H = { done: 'D', failed: 'F', running: 'R', held: 'H', skipped: 'S', pending: 'P' }
   const NODE_TONE_H = Object.fromEntries(Object.entries(EDGE_TONE_H).map(([k, v]) => [k, { color: v, borderColor: v, shadow: null, shadowHover: null, pulseMs: null, calm: true, ui: 'muted', gate: null, breathe: null }]))
-  // w2N-08: runHeaderModel decides 'calm' through the REAL terminal law —
-  // extract both module lines from plugin.js (the 4-word TERMINAL fallback
-  // plus stamped-first runIsTerminal) instead of injecting a hand-written
-  // set that silently rots when the law grows a word.
-  const terminalLaw = src.match(/^const TERMINAL = new Set\([^\n]*\)\nconst runIsTerminal = [^\n]+/m)
-  assert.ok(terminalLaw, 'plugin.js ships the terminal law (TERMINAL set + runIsTerminal)')
-  const runHeaderModel = new Function('NODE_TONE', 'parseTime', 'fmtDur',
-    `${terminalLaw[0]}\n${grab('runClock')}\n${grab('runHeaderModel')}; return runHeaderModel`)(
+  // w2N-08: runHeaderModel decides 'calm' through the REAL terminal law — bind
+  // the module's EXPORTED runIsTerminal into the sandbox (a parameter), never a
+  // hand-written set and never a source regex that rots when the law moves.
+  const { runIsTerminal } = await loadPlugin()
+  const runHeaderModel = new Function('NODE_TONE', 'parseTime', 'fmtDur', 'runIsTerminal',
+    `${grab('runClock')}\n${grab('runHeaderModel')}; return runHeaderModel`)(
     NODE_TONE_H,
-    v => (typeof v === 'number' ? v : v ? Date.parse(v) || null : null), ms => `${Math.round(ms / 1000)}s`)
+    v => (typeof v === 'number' ? v : v ? Date.parse(v) || null : null), ms => `${Math.round(ms / 1000)}s`,
+    runIsTerminal)
   // agent-first (2026-10-03): the header names the launching agent; originLabel
   // rides the injected deps (grab the exported function verbatim).
   const oi = src.indexOf('export function originLabel(')
@@ -172,7 +172,7 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   const selRunAtom = { get: () => sel, set: v => { sel = v } }
   const { WorkflowsPage } = new Function('useQuery', 'useValue', '$selRun', 'listQuery', 'runQuery', 'box', 'Dot', 'statusLabel',
     'Vitals', 'Badge', 'GraphView', 'Drawer', 'Timeline', 'EmptyState', 'ScrollArea', 'RunRow', 'Fragment', 'jsx', 'jsxs', 'runHeaderModel', 'PolishStyles', 'originLabel', 'runStatusLabel',
-    'WorkflowsPane', 'SkeletonRows', 'RETRY_PILL',
+    'WorkflowsPane', 'SkeletonRows', 'RETRY_PILL', 'runIsTerminal',
     // RC11 round 3: the record branch moved behind RecordSurface (one row of
     // header, one banner, one summary, one tab strip). The @origin law this
     // file guards lives IN that header now, so the harness slices the whole
@@ -190,7 +190,6 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
       `\nconst useTick = () => {}` +
       `\nconst wfDebugOn = () => false` +
       `\nconst parseTime = v => (typeof v === 'number' ? v : v ? Date.parse(v) || null : null)` +
-      `\n${terminalLaw[0]}` +
       `\n${grab('runClock')}` +
       `\nconst ago = () => 'unknown'` +
       `\nconst fmtDur = ms => ms + 'ms'` +
@@ -208,7 +207,8 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
     (t, ...k) => jsx('div', { children: k }), 'Dot', s => s, 'Vitals', 'Badge', 'GraphView', 'Drawer', 'Timeline',
     'EmptyState', 'ScrollArea', 'RunRow', 'Fragment', jsx, jsxs, runHeaderModel, 'PolishStyles', originLabel,
     r => (r && r.status) || '—',
-    'WorkflowsPane', 'SkeletonRows', {})
+    'WorkflowsPane', 'SkeletonRows', {},
+    runIsTerminal)
   const nodes0 = walk(WorkflowsPage())
   // Deep review #156 A2 flip: "originator on every row" is the law — an
   // unattributable run shows the honest word, never silence and never a

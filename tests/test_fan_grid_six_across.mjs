@@ -19,6 +19,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -44,8 +45,10 @@ const walk = node => Array.isArray(node) ? node.flatMap(walk)
     : []
 
 const MODEL = `${grab('modelOf')}\n${grab('modelChip')}\n`
-const FanGrid = new Function('jsx', 'jsxs', '$fanItem', 'fmtDur',
-  `${MODEL}${grab('FanGrid')}; return FanGrid`)(jsx, jsxs, { set() {} }, ms => (ms ? `${Math.round(ms / 1000)}s` : ''))
+// The grid is the MODULE's own FanGrid (import-with-stub harness) — it binds
+// the real model chips and $fanItem, so this file slices nothing.
+const mod = await loadPlugin()
+const FanGrid = mod.FanGrid
 
 // ---- 1. the sheet's own six-track geometry (the number FanGrid derives from)
 const rule = (src.match(/\.wf-fan-grid \{([^}]*)\}/) || [])[1] || ''

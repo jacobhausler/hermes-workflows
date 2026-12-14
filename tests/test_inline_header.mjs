@@ -23,10 +23,9 @@ const resolver = [
   source.match(/export function displayTitle[\s\S]*?\n}/)[0].replace('export ', ''),
   source.match(/export function templateTag[\s\S]*?\n}/)[0].replace('export ', ''),
 ].join('\n')
-const header = new Function('nodesCount', 'fmtDur', 'TERMINAL',
+const header = new Function('nodesCount', 'fmtDur',
   `const EDGE_TONE = { pending: 'P', running: 'R', held: 'H', failed: 'F' }\n${statusLine[0]}\n${vm[1]}${resolver}\n${match[0]}; return inlineHeader`)(
-  r => `${r.nodes_done ?? 0}/${r.nodes_total ?? '?'} terminal`, n => `${n}ms`,
-  new Set(['done', 'failed', 'stopped'])
+  r => `${r.nodes_done ?? 0}/${r.nodes_total ?? '?'} terminal`, n => `${n}ms`
 )
 const [first, second] = header({ id: 'id', name: 'Sample', status: 'running', nodes_done: 2, nodes_total: 3,
   metrics: { tokens_in: 100, tokens_out: 12, api_calls: 4, tool_calls: 1, cost: 0.25, live: 1, last_activity: 1 } }, 3000)

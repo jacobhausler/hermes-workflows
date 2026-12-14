@@ -30,6 +30,7 @@ import { readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -78,10 +79,10 @@ const code = [
   navBlock,
   constGrab('EDGE_TONE'), constGrab('FACT_TONE'), constGrab('UNKNOWN'), constGrab('TAIL_BYTES'),
   constGrab('defaultTabFor'), constGrab('unk'), constGrab('factText'), constGrab('logBase'), constGrab('attemptNo'),
-  grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
-  constGrab('fanCounts'), constGrab('fanSummary'),
   grab('useNodeLogTail'), grab('modelOf'), grab('modelChip'), grab('NodePanel')
 ].join('\n')
+
+const { fanItems, itemLabel, renderGoal, fanCounts, fanSummary } = await loadPlugin()
 
 function render({ detail, sel, fanItem = null, tab = null }) {
   const $selNode = { get: () => sel, set() {} }
@@ -90,6 +91,8 @@ function render({ detail, sel, fanItem = null, tab = null }) {
     'useValue', 'useState', 'useTick', 'useQuery', 'api', 'ID_OK', 'Q', '$selNode', '$fanItem',
     'ItemChips', 'box', 'label', 'statusLabel', 'fmtOutput',
     'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', 'jsx', 'jsxs',
+    // The fan view-model is the MODULE's (harness import), never a slice.
+    'fanItems', 'itemLabel', 'renderGoal', 'fanCounts', 'fanSummary',
     code + '; return NodePanel'
   )(
     a => (a === $selNode ? $selNode.get() : $fanItem.get()),
@@ -105,7 +108,8 @@ function render({ detail, sel, fanItem = null, tab = null }) {
     text => jsx('div', { children: text }),
     s => s || 'unknown',
     o => (o == null ? '' : typeof o === 'string' ? o : JSON.stringify(o, null, 2)),
-    'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', jsx, jsxs
+    'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', jsx, jsxs,
+    fanItems, itemLabel, renderGoal, fanCounts, fanSummary
   )
   return NodePanel({ detail })
 }

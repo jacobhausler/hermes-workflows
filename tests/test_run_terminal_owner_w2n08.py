@@ -81,8 +81,13 @@ def main(root):
     owner = door._common.RUN_TERMINAL
     assert owner == {'done', 'failed', 'stopped', 'partial'}
     path = ROOT / 'desktop/plugin.js'
-    m = re.search(r'^const TERMINAL = new Set\(\[([^\]]+)\]\)', path.read_text(), re.M)
+    text = path.read_text()
+    # w2-03: the desktop half carries ONE vocabulary table; its `terminal` row is
+    # the pre-stamp fallback and must name exactly the owner's words. There is no
+    # second `new Set([...])` copy left to drift against.
+    m = re.search(r"terminal: Object\.freeze\(\[([^\]]+)\]\)", text)
     assert m and set(re.findall(r"'([^']+)'", m[1])) == owner, path
+    assert not re.search(r"new Set\(\['done'", text), 'no hand-copied terminal set survives in the desktop half'
     assert not hasattr(door._orphan_watch, '_TERMINAL_STATUS')
     print('PASS terminal stamps on detail/list/status/wait; pinned compatibility vocabulary')
 

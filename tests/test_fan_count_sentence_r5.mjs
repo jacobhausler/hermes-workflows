@@ -4,37 +4,33 @@
 // running count anonymous ('4>') and mixed the '·N' and ', N' joins; the
 // accepted shape is the same fact, spelled:
 //   '13/24 ended nodes · 1 cancelled · 4 running · 2 failed'
-// Laws pinned here, against the REAL plugin bytes:
-//  - the fraction stays the exact ENDED (terminal) census — failures, stops,
-//    cancels and partials ended too, so it never reads as a success rate, and
-//    the quorum 'results' counter is a separate number, never folded in;
+// Laws pinned here, against the REAL plugin module (import-with-stub harness):
+//  - the fraction stays the exact ENDED census — failures, stops, cancels and
+//    partials ended too, so it never reads as a success rate, and the quorum
+//    'results' counter is a separate number, never folded in;
 //  - 'ended' is not 'completed': each non-zero terminal bucket rides its own
 //    word; pending (not ended) is not invented into the sentence;
 //  - coherent spacing: after the fraction, every bucket clause joins with the
 //    same ' · ' separator — no glued '·N', no stray ',';
-//  - the running bucket is the WORD 'running' — the '>' shorthand is gone.
-// Pure-function test over extracted plugin bytes; the FanStrip render pin
-// lives in test_card_frontend_contract.mjs, and the live-header witness is the
-// browser probe receipt recorded in the lane's FIX.md.
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
+//  - the running bucket is the WORD 'running' — the '>' shorthand is gone;
+//  - w2-03: a row that carries the wire's `terminal` boolean is counted by THAT
+//    fact (both directions), and a row without one falls back to the module's
+//    ONE status table — a legacy payload's sentence is byte-identical.
+import assert from 'node:assert/strict'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
-const constGrab = name => {
-  const i = src.indexOf(`const ${name} =`)
-  if (i < 0) throw new Error(`no const ${name}`)
-  const j = src.indexOf('\n\n', i)
-  return src.slice(i, j)
-}
-const { fanCounts, fanSummary } =
-  new Function(`${constGrab('fanCounts')}\n${constGrab('fanSummary')}; return { fanCounts, fanSummary }`)()
+const { fanCounts, fanSummary, RUN_STATUS } = await loadPlugin()
 
 let fails = 0
 const check = (label, cond, detail = '') => { console.log((cond ? 'PASS ' : 'FAIL ') + label + (cond ? '' : `  [${detail}]`)); if (!cond) fails++ }
 
 const rowsOf = spec => spec.flatMap(([n, status]) => Array.from({ length: n }, () => ({ status })))
+
+// 0. the vocabulary is ONE ordered table (the legacy fallback the read model's
+//    owner names, plus the two child-only endings).
+assert.deepEqual([...RUN_STATUS.terminal], ['done', 'partial', 'failed', 'stopped'])
+assert.deepEqual([...RUN_STATUS.ended], ['done', 'partial', 'failed', 'stopped', 'skipped', 'cancelled'])
+assert.deepEqual([...RUN_STATUS.live], ['running', 'pending'])
 
 // 1. the live fan24 shape (the 10-fanstrip-24 capture): 10 done, 2 failed,
 //    4 running, 1 cancelled, 7 pending — terminal is 13, results is 10.
@@ -79,13 +75,39 @@ const rowsOf = spec => spec.flatMap(([n, status]) => Array.from({ length: n }, (
   check('cancelled-only: 4/4 ended nodes · 4 cancelled',
     fanSummary(c) === '4/4 ended nodes · 4 cancelled', fanSummary(c))
 }
-// 6. the shorthand is dead in the shipped bytes: nothing may re-introduce a
-//    middot-glued count or an arrow running marker in this builder.
+// 6. the ratified shape is byte-identical for a legacy (unstamped) row set —
+//    the exact deep-equal a downstream pin reads.
 {
-  const i = src.indexOf('const fanSummary =')
-  const line = src.slice(i, src.indexOf('\n', i))
-  check('source: the fanSummary builder joins with spaced middots only',
-    !/·\$\{|·\d/.test(line) && !/>`/.test(line.replace(/=>|->/g, '')), line)
+  const rows = [{ status: 'done' }, { status: 'failed' }, { status: 'running' }, { status: 'skipped' }, { status: 'pending' }]
+  check('legacy rows: the counts object shape is unchanged',
+    JSON.stringify(fanCounts(rows)) ===
+      JSON.stringify({ total: 5, done: 1, failed: 1, running: 1, skipped: 1, stopped: 0, pending: 1, terminal: 3 }),
+    JSON.stringify(fanCounts(rows)))
+}
+// 7. w2-03 stamp law on the ENDED numerator: the wire's boolean wins both ways.
+{
+  // a word this half cannot name, stamped ended: counts as ended, no bucket.
+  const future = fanCounts([{ status: 'retiring', terminal: true }])
+  check('stamped true on an unknown word still counts as ended',
+    future.terminal === 1 && future.total === 1, JSON.stringify(future))
+  // a word the fallback would call ended, stamped live: NOT ended, bucket kept.
+  const heldOpen = fanCounts([{ status: 'done', terminal: false }])
+  check('stamped false on done is not ended, its bucket word is kept',
+    heldOpen.terminal === 0 && heldOpen.done === 1, JSON.stringify(heldOpen))
+  // absence is not a value: no stamp falls back to the table.
+  const legacyPartial = fanCounts([{ status: 'partial' }])
+  check('absent stamp falls back to the module table (partial is ended)',
+    legacyPartial.terminal === 1 && legacyPartial.partial === 1, JSON.stringify(legacyPartial))
+  // mixed wire: one stamped live done beside one legacy failed.
+  const mixed = fanSummary(fanCounts([{ status: 'done', terminal: false }, { status: 'failed' }]))
+  check('mixed wire: the numerator reads the stamps, the buckets read the words',
+    mixed === '1/2 ended nodes · 1 failed', mixed)
+}
+// 8. coherence of the shipped sentence builder: no glued count, no arrow.
+{
+  const s = fanSummary(fanCounts(rowsOf([[1, 'done'], [2, 'running']])))
+  check('builder: spaced middots only, no arrow marker',
+    !/·\d/.test(s) && !/>/.test(s), s)
 }
 
 console.log(fails ? `FAIL (${fails})` : 'PASS fan_count_sentence_r5')

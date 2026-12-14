@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(new URL(import.meta.url).pathname)
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -52,13 +53,14 @@ const $selNode = { set: v => sets.push(v) }
 const asks = []
 const $askGate = { set: v => asks.push(v) }
 
-const fanItemsFn = new Function(`${grab('fanItems')}\n${grab('itemLabel')}\n${grab('renderGoal')}\n${constGrab('fanCounts')}; return { fanItems, fanCounts }`)()
-const realFanSummary = new Function(`${constGrab('fanCounts')}\n${constGrab('fanSummary')}; return fanSummary`)()
 // RC11 round 3 (RC-16 item 5): the collapsed fan card reads its counts as a
-// SENTENCE, and the vitals line appears only on recorded activity — two new
-// module-level deps the fixed injection list has to carry.
-const realFanCardCounts = new Function(`${constGrab('fanCardCounts')}; return fanCardCounts`)()
-const realHasRecordedActivity = new Function(`${constGrab('hasRecordedActivity')}; return hasRecordedActivity`)()
+// SENTENCE, and the vitals line appears only on recorded activity. The fan
+// view-model (items, census, sentence, card counts, activity) is imported from
+// the MODULE via the harness — this file never re-slices the status vocabulary.
+const { fanItems, fanCounts, fanSummary: realFanSummary, fanCardCounts: realFanCardCounts } = await loadPlugin()
+// hasRecordedActivity rides the shared-view-model block (the module's one copy);
+// take it from that block rather than re-typing the predicate.
+const realHasRecordedActivity = new Function(`${src.match(/^const hasRecordedActivity = [^\n]+/m)[0]}; return hasRecordedActivity`)()
 
 // Instantiate the real NodeCard with the real helpers.
 const { NodeCard: RealNodeCard } = new Function(
@@ -73,7 +75,7 @@ const { NodeCard: RealNodeCard } = new Function(
   // the click produces is observable.
   `${grab('modelOf')}\n${grab('modelChip')}\n${grab('NodeCard')}\nreturn { NodeCard }`
 )(jsx, jsxs, box, (...a) => a.filter(Boolean).join(' '), 'Dot', 'Codicon', 'Vitals', 'GateActions', () => {},
-   fanItemsFn.fanItems, fanItemsFn.fanCounts, realFanSummary, s => s || 'unknown',
+   fanItems, fanCounts, realFanSummary, s => s || 'unknown',
    ms => (ms ? `${Math.round(ms / 1000)}s` : ''), $selNode, $askGate, 168,
    Object.fromEntries(['pending', 'running', 'held', 'done', 'failed', 'stopped', 'skipped'].map(s =>
      [s, { color: s, borderColor: s, shadow: s === 'running' ? 'glow' : null, shadowHover: null,

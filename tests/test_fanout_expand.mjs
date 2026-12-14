@@ -4,6 +4,7 @@
 // live-append case: items arriving mid-run keep index keys and never reorder.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 import { fileURLToPath } from 'node:url'
 const src = readFileSync(new URL('../desktop/plugin.js', import.meta.url), 'utf8')
 const grab = name => {
@@ -47,7 +48,9 @@ const $selNode = atom('selNode'), $fanItem = atom('fanItem'), $fanExpanded = ato
 const state = { selNode: null, fanItem: null, expanded: null }
 const useValue = a => a === $selNode ? state.selNode : a === $fanItem ? state.fanItem : state.expanded
 
-const fanItemsFn = new Function(`${grab('fanItems')}\n${grab('itemLabel')}\n${grab('renderGoal')}\n${constGrab('fanCounts')}; return { fanItems, fanCounts }`)()
+// The fan view-model is the Module's own (import-with-stub harness): the
+// vocabulary and the census are never re-sliced into this file.
+const { fanItems, fanCounts, fanRowPartition } = await loadPlugin()
 // RC ch4: FanStack's ghost rings are retired — the harness needs the tick law too.
 const ticksFn = new Function(`${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}; return attemptTicks`)()
 const EDGE_TONE = { done: 'teal', pending: 'gray', failed: 'red', running: 'blue', held: 'orange', skipped: 'gray' }
@@ -75,8 +78,8 @@ ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nretu
    // the expansion control. The stub mirrors the real card's click, so a card
    // click that toggled expansion would show up as a fanExpanded call below.
    props => jsx('div', { 'data-node-stub': props.def.id, onClick: () => $selNode.set({ runId: props.runId, nodeId: props.def.id }) }),
-   fanItemsFn.fanItems, fanItemsFn.fanCounts,
-   rows => ({ committed: (rows || []).filter(r => r.recorded), live: (rows || []).filter(r => !r.recorded) }),
+   fanItems, fanCounts,
+   fanRowPartition,
    nodes => new Map(nodes.map(n => [n.id, (n.after || []).length ? 1 : 0])),
    $selNode, $fanItem, $fanExpanded,
    () => 4000, columnGroupsFn, bandRowsFn, 168,

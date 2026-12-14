@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'desktop/plugin.js'), 'utf8')
 const grab = name => {
   const i = src.indexOf(`function ${name}(`)
@@ -22,7 +23,9 @@ assert.equal(runningCount({counts: {running: 0}, runs: [{status: 'running'}]}), 
 assert.match(src, /WORKFLOWS · \$\{runningCount\(data\)\}/, 'the WORKFLOWS tab title is the sole live count (LiveChip deleted)')
 assert.ok(!src.includes('statusBar.right'), 'the status-bar chip is gone — one live count, not two')
 
-const fanItems = new Function(`${grab('fanItems')}\n${grab('itemLabel')}\n${grab('renderGoal')}; return fanItems`)()
+// The fan normaliser is the MODULE's (import-with-stub harness); the renders
+// below still inject their own tone/activity stubs by design.
+const { fanItems } = await loadPlugin()
 const def = { id: 'a', fanout: { items: [1, 2], goal: 'x' } }
 assert.deepEqual(fanItems(def, { status: 'pending' }, [{ node: 'a', event: 'item.started', index: 0 }]).map(x => x.status), ['pending', 'pending'])
 

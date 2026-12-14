@@ -32,10 +32,25 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'hermes-workflows'
 const Q = ['hermes-workflows']
 const ID_OK = /^[\w.-]+$/
-// Compatibility for servers without the stamp; behavior tests pin this to
-// wfcommon.RUN_TERMINAL. A stamped boolean wins, including false.
-const TERMINAL = new Set(['done', 'failed', 'stopped', 'partial'])
-const runIsTerminal = r => typeof r?.terminal === 'boolean' ? r.terminal : TERMINAL.has(r?.status)
+// ONE status vocabulary for this half. The read model OWNS the verdict: every
+// run row carries a stamped `terminal` boolean (wfcommon.RUN_TERMINAL) and the
+// stamp wins in both directions where it is present — including `false` on a
+// word this file's fallback would call ended. The words below are read ONLY for
+// payloads that predate the stamp (an older server, or a run directory written
+// before it), so `terminal` is the owner's four words in the owner's order and
+// `ended` adds the two CHILD-only endings a fan census must spell (a run never
+// ends `skipped`/`cancelled`; a fan item does). Everything downstream — the
+// run partition, the fan numerator — derives from this table; nothing re-lists
+// it.
+export const RUN_STATUS = Object.freeze({
+  terminal: Object.freeze(['done', 'partial', 'failed', 'stopped']),
+  live: Object.freeze(['running', 'pending']),
+  ended: Object.freeze(['done', 'partial', 'failed', 'stopped', 'skipped', 'cancelled'])
+})
+const TERMINAL_FALLBACK = new Set(RUN_STATUS.terminal)
+const LIVE = new Set(RUN_STATUS.live)
+const ENDED = new Set(RUN_STATUS.ended)
+export const runIsTerminal = r => typeof r?.terminal === 'boolean' ? r.terminal : TERMINAL_FALLBACK.has(r?.status)
 
 async function api(path, opts) {
   const res = await ctxRest(path, opts)
@@ -182,7 +197,7 @@ const $fanExpanded = atom(null) // { runId, nodeId } — page-level stacked-card
  *  INTO its materialized set, so a started index is an authoritative member.
  *  → pending placeholders from the graph def.
  *  Labels come from the item's own goal/host/name/id or the rendered index. */
-function fanItems(def, st, events) {
+export function fanItems(def, st, events) {
   const fo = def.fanout
   if (!fo) return null
   const out = st?.output
@@ -258,6 +273,15 @@ function fanItems(def, st, events) {
       // Projection provenance — a row is a COMMITTED child record
       // (all_results / per-item records), not a live-event guess.
       recorded: !!rec,
+      // The child's own terminality rides the wire when its source carries it —
+      // the same stamp law as a run row, read verbatim (a boolean, never parsed
+      // out of the word). The stamp belongs on the per-item RECORD (`rec`): the
+      // `session_display` dict has a pinned exact shape in the python suite, so
+      // widening it is a backend decision, not this read's. An absent field
+      // stays absent: fanCounts then reads RUN_STATUS.ended, the legacy
+      // payload's only fact.
+      terminal: typeof src?.terminal === 'boolean' ? src.terminal
+        : typeof rec?.terminal === 'boolean' ? rec.terminal : undefined,
       label: itemLabel(item, i),
       // The row IS the record — read its OWN output verbatim, whatever
       // terminal status it carries: an absent field stays an honest
@@ -279,14 +303,14 @@ function fanItems(def, st, events) {
 
 // A committed child is rendered by graph projection; only uncommitted members
 // belong in the expanded list. This partition is shared by both render paths.
-function fanRowPartition(rows) {
+export function fanRowPartition(rows) {
   return {
     committed: (rows || []).filter(row => row.recorded),
     live: (rows || []).filter(row => !row.recorded)
   }
 }
 
-function itemLabel(item, i) {
+export function itemLabel(item, i) {
   if (item == null) return `#${i}`
   if (typeof item !== 'object') return String(item).slice(0, 24)
   for (const k of ['label', 'name', 'host', 'id', 'title']) if (typeof item[k] === 'string' && item[k]) return item[k].slice(0, 24)
@@ -294,7 +318,7 @@ function itemLabel(item, i) {
   return `#${i}`
 }
 
-function renderGoal(tmpl, item, i) {
+export function renderGoal(tmpl, item, i) {
   return String(tmpl).replace(/\{(\w+)\}/g, (m, k) => {
     if (k === 'index') return String(i)
     if (k === 'item') return typeof item === 'object' ? JSON.stringify(item) : String(item ?? '')
@@ -310,16 +334,18 @@ function renderGoal(tmpl, item, i) {
 // (the child finished) yet NEVER counted as a success. The exact ended census
 // is the one fraction the surface may print; a raw child PARTIAL is spelled
 // out by the bucket suffix, not smoothed into the parent's verdict.
-const fanCounts = rows => {
+export const fanCounts = rows => {
   const counts = { total: rows.length, done: 0, failed: 0, running: 0, skipped: 0, stopped: 0, pending: 0, terminal: 0 }
   for (const row of rows) {
     const status = row.status
-    if (status === 'done' || status === 'failed' || status === 'skipped' || status === 'stopped' || status === 'cancelled' || status === 'partial') {
+    // Display buckets stay the row's own word (what its card prints); only the
+    // ENDED numerator takes the stamp, so a wire that says "not ended" cannot
+    // be outvoted by a stale word — and a wire that retires a word this file
+    // cannot name still counts as ended. Absent stamp ⇒ the legacy word set.
+    if (ENDED.has(status) || LIVE.has(status)) {
       counts[status] = (counts[status] || 0) + 1
-      counts.terminal++
-    } else if (status === 'running' || status === 'pending') {
-      counts[status]++
-    }
+      if (typeof row.terminal === 'boolean' ? row.terminal : ENDED.has(status)) counts.terminal++
+    } else if (typeof row.terminal === 'boolean' && row.terminal) counts.terminal++
   }
   return counts
 }
@@ -329,14 +355,14 @@ const fanCounts = rows => {
 // card-face sentence below already uses — the census and the card read as one
 // copy law. The fraction stays the exact ended (terminal) count; 'ended' is
 // not 'completed' because each terminal bucket keeps its own word.
-const fanSummary = c => `${c.terminal}/${c.total} ended nodes${c.skipped ? ` · ${c.skipped} skipped` : ''}${c.stopped ? ` · ${c.stopped} stopped` : ''}${c.cancelled ? ` · ${c.cancelled} cancelled` : ''}${c.partial ? ` · ${c.partial} partial` : ''}${c.running ? ` · ${c.running} running` : ''}${c.failed ? ` · ${c.failed} failed` : ''}`
+export const fanSummary = c => `${c.terminal}/${c.total} ended nodes${c.skipped ? ` · ${c.skipped} skipped` : ''}${c.stopped ? ` · ${c.stopped} stopped` : ''}${c.cancelled ? ` · ${c.cancelled} cancelled` : ''}${c.partial ? ` · ${c.partial} partial` : ''}${c.running ? ` · ${c.running} running` : ''}${c.failed ? ` · ${c.failed} failed` : ''}`
 
 // Item 5 (RC-16): the fan's counts as a SENTENCE of words, for the one collapsed
 // fan card and the grid header: `20 done · 2 failed · 2 running`. fanSummary's
 // `N/N ended nodes` fraction stays where it is already pinned (the in-chat
 // strip); this is the card face's shape — a bucket appears when it is non-zero
 // and never as a zero, so a 24-done fan reads `24 done` and nothing else.
-const fanCardCounts = c => [
+export const fanCardCounts = c => [
   [c.done, 'done'], [c.failed, 'failed'], [c.running, 'running'],
   [c.partial, 'partial'], [c.cancelled, 'cancelled'], [c.stopped, 'stopped'],
   [c.skipped, 'skipped'], [c.pending, 'pending']
@@ -515,6 +541,11 @@ function runClock(run) {
 // END shared-view-model
 
 // -- 2.1 overhaul state tokens + motion admission ------------------------------
+// Fixed RC11 sheet dimensions: interpolate at construction to keep the same
+// emitted CSS and avoid adding theme override points for fixed geometry.
+const RC11_FIXED_GEOMETRY = Object.freeze({
+  emptyTitle: '18px', menuGlyph: '14px', surfaceRadius: '8px', attributionRadius: '5px'
+})
 // Wave 1a (VERDICTS §3): the missing state tokens are REGISTERED here and ride
 // the ONE emitted sheet (they are --wf-* rows, never a second --dur/--ease
 // vocabulary). --wf-fold-disclosure-glyph carries the literal proposed value
@@ -1159,7 +1190,7 @@ function runQuery(id, enabled = true) {
 }
 
 // Longest-path depth from roots, cycle-guarded.
-function depthMap(nodes) {
+export function depthMap(nodes) {
   const byId = new Map(nodes.map(n => [n.id, n]))
   const memo = new Map()
   const depth = (id, guard) => {
@@ -1177,7 +1208,7 @@ function depthMap(nodes) {
 
 // Depth columns as [depth, defs] pairs ordered by depth; insertion order of
 // the graph's node list is kept within a column. Shared seed of both layouts.
-function columnGroups(nodes, depths) {
+export function columnGroups(nodes, depths) {
   const cols = new Map()
   for (const n of nodes) {
     const d = depths.get(n.id) || 0
@@ -1195,7 +1226,7 @@ function columnGroups(nodes, depths) {
  *  that every band fits). One depth lives in exactly one band, the invariant
  *  Edges/routeEdge rely on to route across wrapped coords via measured rects.
  *  A lone column wider than the canvas keeps its own band at x=0. */
-function bandRows(cols, availW, widthOf, colGap) {
+export function bandRows(cols, availW, widthOf, colGap) {
   const bands = []
   let row = [], x = 0
   const flush = () => { if (row.length) bands.push(row); row = [] }
@@ -1752,7 +1783,7 @@ function FanStrip({ runId, def, rows, picked }) {
  *  settled arm never borrows the quiet finished-WIRE tier as its word.
  *  `onPick` defaults to the fan-item atom — the same selection the chips drive,
  *  so the record's fact owner stays the clicked arm. */
-function FanGrid({ runId, nodeId, rows, picked, onPick }) {
+export function FanGrid({ runId, nodeId, rows, picked, onPick }) {
   const pick = index => {
     if (onPick) return onPick(index)
     $fanItem.set(picked === index ? null : { runId, nodeId, index })
@@ -1819,12 +1850,12 @@ function FanGrid({ runId, nodeId, rows, picked, onPick }) {
 // Item 4: the number the token registers, kept in step with
 // --wf-card-w by the identity test (a layout constant that drifts from the
 // painted width moves the wires off the cards they draw between).
-const CARD_W = 300
+export const CARD_W = 300
 // RC-16: the column gap clears routeEdge's straight-lane floor (x2 > x1 + 48).
 // At 34 every mini wire failed that test and took the band-wrap detour — past
 // the last pill, over the strip and back — which painted the dashed boxes and
 // doubled arrows the frame-10 score counted as extra wires out of the fan.
-const MINI = { pillW: 84, pillH: 20, colGap: 52, rowGap: 6, pad: 4 }
+export const MINI = { pillW: 84, pillH: 20, colGap: 52, rowGap: 6, pad: 4 }
 
 // RC-16: the wide fan's ONE mini card — the pill row over a status bar with
 // one segment per arm (FINALPACK 10's 24-segment bar; the segment IS the arm,
@@ -4238,11 +4269,11 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-toast-btn:hover { background: var(--wf-tertiary-fill); }\n` +
   `.wf-toast-btn:focus-visible, .wf-tray-open:focus-visible, .wf-tray-node:focus-visible, .wf-tray-name:focus-visible, .wf-pill-btn:focus-visible, .wf-pill-more:focus-visible, .wf-tray-fold:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: 2px; }\n` +
   `.wf-rc11-root:has([data-wf-toast]) .wf-fleet-list { padding-bottom: 150px; }\n` +
-  `.wf-tray { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--wf-rule); border-radius: 8px;\n` +
+  `.wf-tray { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--wf-rule); border-radius: ${RC11_FIXED_GEOMETRY.surfaceRadius};\n` +
   `  background: var(--wf-canvas); font-size: var(--wf-body-text); line-height: 18px; color: var(--ui-text-primary);\n` +
   `  --wf-micro-label: var(--wf-body-text); }\n` +
   `.wf-tray-head { display: flex; align-items: center; gap: 8px; min-height: var(--wf-touch); padding: 0 14px; cursor: pointer;\n` +
-  `  border-radius: 8px; font-variant-numeric: tabular-nums; }\n` +
+  `  border-radius: ${RC11_FIXED_GEOMETRY.surfaceRadius}; font-variant-numeric: tabular-nums; }\n` +
   `.wf-tray-head:hover { background: var(--wf-tertiary-fill); }\n` +
   `.wf-tray-head:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; }\n` +
   `.wf-tray-chev { color: var(--ui-text-tertiary); }\n` +
@@ -4578,7 +4609,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // 44px recessed action (14-empty's CTA geometry).
   `.wf-landing-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 148px 16px 24px; }\n` +
   `[data-wf-width="narrow"] .wf-landing-empty { padding-top: 56px; }\n` +
-  `.wf-landing-empty-title { margin-bottom: 8px; font-size: 18px; font-weight: 600; line-height: 1.3; color: var(--ui-text-primary); }\n` +
+  `.wf-landing-empty-title { margin-bottom: 8px; font-size: ${RC11_FIXED_GEOMETRY.emptyTitle}; font-weight: 600; line-height: 1.3; color: var(--ui-text-primary); }\n` +
   `.wf-landing-empty-sub { font-size: var(--wf-body-text); line-height: 1.45; color: var(--ui-text-secondary); }\n` +
   `.wf-landing-empty-roots { font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); overflow-wrap: anywhere; }\n` +
   `.wf-landing-cta { margin-top: 8px; box-sizing: border-box; height: var(--wf-touch); min-height: var(--wf-touch); padding: 0 16px;\n` +
@@ -4605,7 +4636,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-rec-tmpl { flex: 0 0 auto; min-width: 0; max-width: 18ch; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }` +
   `.wf-rec-num { flex: 0 0 auto; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); white-space: nowrap; }` +
   `.wf-rec-menu { flex: 0 0 auto; position: relative; margin-left: auto; }` +
-  `.wf-rec-menu > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid var(--wf-hairline); border-radius: var(--wf-radius-control); color: var(--ui-text-secondary); font-size: 14px; line-height: 1; cursor: pointer; }` +
+  `.wf-rec-menu > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid var(--wf-hairline); border-radius: var(--wf-radius-control); color: var(--ui-text-secondary); font-size: ${RC11_FIXED_GEOMETRY.menuGlyph}; line-height: 1; cursor: pointer; }` +
   `.wf-rec-menu > summary::-webkit-details-marker { display: none; }` +
   `.wf-rec-menu-panel { position: absolute; top: 100%; right: 0; z-index: 12; display: flex; flex-direction: column; gap: 2px; min-width: 220px; max-width: 320px; padding: 6px; background: var(--wf-elevated); border: 1px solid var(--wf-hairline-strong); border-radius: var(--wf-radius-card); }` +
   `.wf-rec-menu-panel button { text-align: left; font-size: var(--wf-body-text); color: var(--ui-text-secondary); background: none; border: none; padding: 6px 8px; border-radius: var(--wf-radius-control); cursor: pointer; }` +
@@ -4625,7 +4656,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // the sentence that explains it.
   // r4:record: the banner sits on the record's 16px content inset (the header
   // text's left edge), not edge-to-edge against the rail divider.
-  `.wf-incident { display: flex; align-items: center; gap: 8px; min-height: 44px; max-height: 56px; margin: 8px 16px; padding: 0 12px; background: var(--wf-recessed); border: 1px solid var(--wf-hairline-strong); border-radius: 8px; min-width: 0; }` +
+  `.wf-incident { display: flex; align-items: center; gap: 8px; min-height: 44px; max-height: 56px; margin: 8px 16px; padding: 0 12px; background: var(--wf-recessed); border: 1px solid var(--wf-hairline-strong); border-radius: ${RC11_FIXED_GEOMETRY.surfaceRadius}; min-width: 0; }` +
   `.wf-incident-mark { flex: 0 0 auto; width: 14px; text-align: center; color: var(--wf-muted); font-weight: 700; }` +
   `.wf-incident-text { flex: 1 1 auto; min-width: 0; font-size: var(--wf-body-text); font-weight: 600; color: var(--wf-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` +
   `.wf-incident-act { flex: 0 0 auto; background: none; border: 1px solid var(--wf-hairline-strong); border-radius: var(--wf-radius-control); color: var(--ui-text-tertiary); font-size: var(--wf-micro-label); padding: 4px 8px; cursor: pointer; white-space: nowrap; }` +
@@ -4792,7 +4823,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-rec-drawer .wf-steer.is-head > * { white-space: nowrap; }` +
   `.wf-steer-num { font-variant-numeric: var(--wf-numerals); }` +
   `.wf-steer-note { padding-top: 8px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); }` +
-  `.wf-steer-attribution { margin-top: 8px; padding: 10px 18px; border: 1px solid var(--wf-rule); border-radius: 5px; background: var(--wf-recessed); color: var(--ui-text-primary); font-size: var(--wf-body-text); }` +
+  `.wf-steer-attribution { margin-top: 8px; padding: 10px 18px; border: 1px solid var(--wf-rule); border-radius: ${RC11_FIXED_GEOMETRY.attributionRadius}; background: var(--wf-recessed); color: var(--ui-text-primary); font-size: var(--wf-body-text); }` +
   // ---- item 15 (RC-25): the tab strip is a view switch, not a telemetry readout
   `.wf-view-tabs { display: flex; align-items: center; gap: 16px; height: 34px; padding: 0 16px; border-bottom: 1px solid var(--wf-rule); }` +
   `.wf-view-tab { background: none; border: none; border-bottom: 1px solid transparent; padding: 6px 0; color: var(--ui-text-tertiary); font-size: var(--wf-body-text); cursor: pointer; }` +
@@ -4962,7 +4993,7 @@ export function routeTint(i) {
   const t = i % ROUTE_TINTS.length
   return ROUTE_TINTS[(t + ROUTE_TINTS.length) % ROUTE_TINTS.length]
 }
-const ROUTE_TINTS = [
+export const ROUTE_TINTS = [
   'var(--ui-accent)', 'var(--ui-purple)', 'var(--ui-cyan)',
   'var(--ui-orange)', 'var(--ui-green)', 'var(--ui-yellow)'
 ]
@@ -5270,7 +5301,7 @@ function useCanvasWidth(canvasRef, deps) {
  * over an intermediate B column), sink or rise both control points past the
  * colliding row, escalating until the sampled curve is clear.
  */
-function routeEdge(x1, y1, x2, y2, rects, skip) {
+export function routeEdge(x1, y1, x2, y2, rects, skip) {
   // RC11 (F2/MF12): orthogonal gutter routing. The wire exits the source's
   // right port, runs a VERTICAL lane inside a real inter-column gutter, and
   // enters the target's left port. Inter-band gutters carry NO wiring: a
@@ -5354,7 +5385,7 @@ function routeEdge(x1, y1, x2, y2, rects, skip) {
   }
 }
 
-function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
+export function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
   // Marker ids are document-global in SVG; several graphs on one page (page
   // canvas + N transcript cards) must not share them or arrowheads cross-wire.
   const mid = `wf-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`

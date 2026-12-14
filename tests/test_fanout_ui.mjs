@@ -9,29 +9,18 @@
 // checkout. (Hidden cross-case coupling is the lane-shift trap any new test
 // file would re-trip; this closes it for the only affected consumer.)
 import { readFileSync, existsSync } from 'node:fs'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { FANOUT_LIVE_24 } from './fixtures/fanout-live-24.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
-const grab = name => {
-  const i = src.indexOf(`function ${name}(`)
-  if (i < 0) throw new Error(`no ${name}`)
-  let depth = 0, j = src.indexOf('{', i)
-  for (; j < src.length; j++) { if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break }
-  return src.slice(i, j + 1)
-}
-const constGrab = name => {
-  const i = src.indexOf(`const ${name} =`)
-  const j = src.indexOf('\n\n', i)
-  return src.slice(i, j)
-}
-const code = [grab('fanItems'), grab('itemLabel'), grab('renderGoal'), constGrab('fanCounts'), constGrab('fanSummary'),
-  grab('fanThreshold'), grab('fanOpenFor'), grab('fanPickedRow'), grab('fanRowPartition'), grab('fanProjection')].join('\n')
-const { fanItems, fanCounts, fanSummary, fanThreshold, fanOpenFor, fanPickedRow, fanRowPartition, fanProjection } =
-  new Function(`${code}; return { fanItems, fanCounts, fanSummary, fanThreshold, fanOpenFor, fanPickedRow, fanRowPartition, fanProjection }`)()
+// The fan view-model is the MODULE's (import-with-stub harness), not a slice of
+// its source text: a rename or a re-format inside plugin.js cannot red this file
+// and no assertion here can pass against a stale copy of it.
+const { fanItems, fanCounts, fanSummary, fanThreshold, fanOpenFor, fanPickedRow,
+        fanRowPartition, fanProjection } = await loadPlugin()
 
 let fails = 0
 const check = (label, cond, detail = '') => { console.log((cond ? 'PASS ' : 'FAIL ') + label + (cond ? '' : `  [${detail}]`)); if (!cond) fails++ }
