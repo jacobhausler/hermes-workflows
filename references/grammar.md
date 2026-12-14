@@ -1,6 +1,18 @@
 # Graph grammar and authoring boundaries
 
-Workflow 2.7.3. Minimal form: `workflow{action:"run", graph:{"name":"check","nodes":[{"id":"a","type":"agent","goal":"Return a fenced JSON object with key ok=true"}]}}`. The run action's `name` overrides `graph.name`; otherwise the graph name is used, then `workflow`.
+Workflow 2.7.3. Minimal graph:
+
+```json
+{
+  "name": "check",
+  "nodes": [{"id": "a", "type": "agent", "goal": "Return a fenced JSON object with key ok=true"}]
+}
+```
+
+Pass this as `graph` to the `run` action. The node omits `model` and
+`provider` so it uses the seat default. Set them only when the node needs a
+particular route. The run name comes from the action's `name`, then
+`graph.name`, then `workflow`.
 
 ## Per-run concurrency (optional)
 
