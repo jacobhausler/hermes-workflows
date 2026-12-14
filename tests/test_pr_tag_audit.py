@@ -121,6 +121,21 @@ def make_tree(tmp: Path, readme_mut=None) -> Path:
     return tree
 
 
+def tag_run_row(text: str, num: int = 47) -> str:
+    """Insert the `(open PR #NN)` tag into the shipped `run` action row.
+
+    Keyed on the row's FIRST CELL — the action name the audit and the
+    action-table law both read — never on the row's description prose. The
+    prose is copy and gets rewritten (v2.7.x shortened it to "Launch an inline
+    graph, a file or a library entry."), and a prose anchor silently turned
+    every A/E1/G6 leg into a no-op that audited an untagged tree ("nothing to
+    age") instead of failing.
+    """
+    m = re.search(r"^\| `run` \| ", text, re.M)
+    assert m, "README lost the `run` action row the fixture tags"
+    return text[:m.end()] + f"*(open PR #{num})* " + text[m.end():]
+
+
 # The fixture's own doc-only tagged row: a HYPOTHETICAL action that the door does
 # not and must never dispatch, so this is the sanctioned (open PR #NN) shape.
 # (Was `release_lock` until fix/lock-heal-44b SHIPPED that action — a shipped row
@@ -224,9 +239,7 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
     tdp = Path(td)
 
     # ---- A1: shipped `run` row tagged (open PR #47) -> exit 1, names README.md + line
-    tag_line = "| `run` | *(open PR #47)* Launch a graph from"
-    tree = make_tree(tdp / "a", lambda s: s.replace(
-        "| `run` | Launch a graph from", tag_line, 1))
+    tree = make_tree(tdp / "a", tag_run_row)
     r = run_audit(tree, NO_GH)  # no gh at all: the shipped-row lie is decidable offline
     check("A1 shipped row tagged (open PR #47) exits nonzero", r.returncode == 1,
           f"exit={r.returncode} out={r.stdout!r} err={r.stderr!r}")
@@ -320,8 +333,7 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
     # "cannot resolve the GitHub repo" while the --repo twin exited 1 naming the
     # README line — the unconditional FAIL was silenced by the resolvable-only
     # gate, exactly the A1 class of bug on a sibling code path).
-    tree = make_tree(tdp / "e1", lambda s: s.replace(
-        "| `run` | Launch a graph from", tag_line, 1))
+    tree = make_tree(tdp / "e1", tag_run_row)
     r = run_audit(tree, NO_GH, extra_argv=[])
     check("E1 bare invocation: shipped-row lie outranks repo-resolution exit 2",
           r.returncode == 1 and "README.md:" in r.stdout and "`run`" in r.stdout,
@@ -502,9 +514,7 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
         # shipped action row still fails — the offline inverse law outranks
         # every provenance path (est-4vnq finding 2 survives est-mwm7b.9).
         g_states[901] = "OPEN"
-        tree = make_tree(tdp / "g6", lambda s: add_doc_only_tag(s, 901).replace(
-            "| `run` | Launch a graph from",
-            "| `run` | *(open PR #901)* Launch a graph from", 1))
+        tree = make_tree(tdp / "g6", lambda s: tag_run_row(add_doc_only_tag(s, 901), 901))
         write_inventory(tree, {"901": {"state": "OPEN", "checked": "2026-12-09"}})
         r = run_audit(tree, genv, gargv)
         check("G6 open PR #901 (live OPEN + snapshot OPEN) cannot save a shipped-row tag",
