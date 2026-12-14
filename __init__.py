@@ -8808,6 +8808,9 @@ def act_gc(args):
     prunes only MERGED-and-clean linked worktrees. Everything else is
     reported, never touched — the landmine law (library/, dot-state, dash-date
     residue survive an unlimited number of passes)."""
+    if "apply" in args and type(args["apply"]) is not bool:
+        return {"error": "gc: apply must be a boolean; nothing was cut",
+                "error_type": "gc_bad_arg"}
     grace, err = _gc_int_arg(args, "grace_days", 2)
     if err:
         return {"error": err, "error_type": "gc_bad_arg"}
@@ -8822,7 +8825,7 @@ def act_gc(args):
                          "would be unreachable while work still waits "
                          f"(grace_days={grace}, age_days={age}); nothing was cut",
                 "error_type": "gc_bad_window"}
-    apply = bool(args.get("apply"))
+    apply = args.get("apply", False)
     if not isinstance(args.get("protect", []), list) or \
             not all(isinstance(x, str) for x in args.get("protect", [])):
         return {"error": "gc: protect must be a list of run-dir names; nothing was cut",
