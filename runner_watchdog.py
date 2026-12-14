@@ -376,35 +376,42 @@ def _prune_lanes(states):
 
 # ---------- per-generation grant reset (P40) ----------
 
-def _reset_grant_ledger(r):
-    """Zero the persisted respawn grants at a runner-generation boundary.
+def _advance_grant_generation(r):
+    """P40: expire the old grants without rewriting the runner's journal.
 
-    A transient ladder saves its spend to `retry-window.json` before sleeping
-    so a killed boot cannot amplify attempts past the node cap (est-9ceqc /
-    est-9qhpf). The same persistence made those grants a lifetime debt: a
-    pre-heal boot's saved attempts met the cap on the NEXT boot and the spawn
-    was refused as lifetime_cap_spent (P40) — genuinely new transient deaths
-    under fixed code inherited the old generation's spend. A grant is earned
-    by the generation that pays the backoff, so the tick zeroes `attempts`
-    before every respawn it performs. The deadline (the pacer) and the
-    attempt log survive: per-generation reset stays paced, never unbounded.
-    Returns the prior {wkey: attempts} when anything changed, else None —
-    a rerun over an already-reset ledger converges to None."""
-    w = _COMMON.jload(Path(r) / _COMMON.RETRY_WINDOW_FILE)
-    if not isinstance(w, dict) or not w:
+    Serialize the monotone epoch on the existing runner lock. A tick with a
+    stale census cannot revoke the grants of a runner already admitted, and
+    two door/watchdog revivers cannot race two resets over the same snapshot.
+    The lock is released BEFORE spawn (the successor must be able to admit).
+    Return the old effective grants for the existing event/response contract.
+    """
+    r = Path(r)
+    window = r / _COMMON.RETRY_WINDOW_FILE
+    if not window.is_file():
         return None
-    prev = {}
-    for k, e in w.items():
-        a = e.get("attempts") if isinstance(e, dict) else None
-        if type(a) is int and a > 0:
-            prev[k] = a
-            e["attempts"] = 0
-    if not prev:
-        return None
-    p = Path(r) / _COMMON.RETRY_WINDOW_FILE
-    if not _write_json_atomic(p, w):
-        return None
-    return prev
+    lock = r / "runner.lock"
+    try:
+        with lock.open("a+b") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # A lock heal may have replaced the path between open and flock.
+            if not os.path.samestat(os.fstat(guard.fileno()), lock.stat()):
+                return None
+            generation = _COMMON.retry_window_generation(r)
+            rows = _COMMON.jload(window)
+            if not isinstance(rows, dict):
+                return None
+            previous = {}
+            for key, raw in rows.items():
+                entry = _COMMON.retry_window_entry(raw, generation)
+                attempts = entry.get("attempts") if isinstance(entry, dict) else None
+                if type(attempts) is int and attempts > 0:
+                    previous[key] = attempts
+            if previous:
+                _COMMON.record_io.write(r / _COMMON.RETRY_WINDOW_GEN, str(generation + 1))
+                return previous
+    except OSError:
+        pass                            # live holder or filesystem fault: don't revoke
+    return None
 
 
 def _door_signal():
@@ -476,7 +483,7 @@ def tick(door=None):
             states[r.name] = st
             if st.get("runner_live") or st.get("status") not in ("pending", "interrupted"):
                 continue
-        grants = _reset_grant_ledger(r)               # P40: grants die with their generation
+        grants = _advance_grant_generation(r)               # P40: grants die with their generation
         door._respawn_runner(r)                       # (before the boot: the fresh runner reads it)
         if grants:
             _append_event(r, "watchdog.grant_ledger_reset", grants=grants)

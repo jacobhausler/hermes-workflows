@@ -7746,8 +7746,8 @@ def act_redrive(args):
     verb is that mechanism's consumer, the tick keeps scheduling, no second
     scheduler. The respawn goes through the door's ONE bridge (reaper then
     spawn), so a SIGKILL scene still gets its interruption receipts before
-    the new generation boots, and the retry-grant ledger is zeroed at this
-    runner-generation boundary exactly as the tick zeroes it (P40).
+    the new generation boots, and the retry-grant epoch advances at this
+    boundary exactly as in the watchdog tick (P40).
     Evidence for the default: 10 of 10 redrives over the 2026-11-21/23 run shelf
     chose same-fingerprint-resume — the refused side of the fork, as above. An
     UNKNOWN mode keeps the closed-set refusal; the response echoes the applied
@@ -7894,7 +7894,7 @@ def act_redrive(args):
             if consumed_request:
                 wd._drop_redrive(r)
                 wd._append_event(r, "watchdog.redrive_consumed", mode=mode)
-            grants = wd._reset_grant_ledger(r)    # P40: grants die with the generation
+            grants = wd._advance_grant_generation(r)    # P40: expire the old grants
             if grants:
                 wd._append_event(r, "watchdog.grant_ledger_reset", grants=grants)
         _common.append_event(r, "run.redriven", mode=mode, re_drive=re_drive,

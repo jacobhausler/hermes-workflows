@@ -5432,7 +5432,23 @@ def quote_json_parse_error(text, exc):
 
 PROC_LOCKS_PATH_ENV = "WF_PROC_LOCKS_PATH"   # test seam; default /proc/locks verbatim
 RUNNER_LEASE = "runner.lease"                # admission identity record (wf.py writes)
-RETRY_WINDOW_FILE = "retry-window.json"      # est-9ceqc transient-retry ledger: one file two ends (wf.py writes, watchdog zeroes grants)
+RETRY_WINDOW_FILE = "retry-window.json"      # Runner owns entries; P40 advances a separate epoch.
+RETRY_WINDOW_GEN = "retry-window.gen"
+
+
+def retry_window_generation(run):
+    value = jload(Path(run) / RETRY_WINDOW_GEN)
+    return value if type(value) is int and value >= 0 else 0
+
+
+def retry_window_entry(entry, generation):
+    # The pacer and attempt history survive P40. A pre-epoch row belongs to
+    # generation zero, including old rows that cannot read /proc.
+    if isinstance(entry, dict):
+        epoch = entry.get("grant_epoch")
+        if (epoch if type(epoch) is int else 0) < generation:
+            return {**entry, "attempts": 0}
+    return entry
 LEASE_STALE_S = 120.0                        # a live runner heartbeats 'at' every loop
 LOCK_PROBE_CHILD = (
     # opens WITHOUT O_CREAT (read-path no-litter law: a missing file is honest

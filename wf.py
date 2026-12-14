@@ -3735,7 +3735,7 @@ def _retry_sleep(backoff, i, raw):
 # The wait is polled and stop-aware, lives in the owning node's own lane
 # thread, and never serializes a sibling — the deadline is checked, never
 # slept past a shutdown.
-RETRY_WINDOW_FILE = wfcommon.RETRY_WINDOW_FILE  # name lives in wfcommon (runner_watchdog reads it via bind)
+RETRY_WINDOW_FILE = wfcommon.RETRY_WINDOW_FILE
 _WINDOW_LOCK = threading.Lock()      # the runner's own threads share one file
 
 def _runner_generation():
@@ -3830,6 +3830,12 @@ def _retry_window_load(run):
     v = jload(run / RETRY_WINDOW_FILE, {})
     return v if isinstance(v, dict) else {}
 
+def _retry_window_entry(run, key):
+    entry = _retry_window_load(run).get(key)
+    return (wfcommon.retry_window_entry(entry, wfcommon.retry_window_generation(run))
+            if isinstance(entry, dict) else entry)
+
+
 def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
     """Persist one node's window. est-sy342.122: the entry also carries
     `base` — the SPAWN NUMBER of the attempt whose death opened this window,
@@ -3852,7 +3858,8 @@ def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
         # est-9qhpf (B1): the ledger rides the clock — the entries persisted
         # here are what a refusal boot commits as attempts_log, so the
         # record-vs-ledger agreement (est-ja41) survives the restart seam.
-        cur = w.get(key)
+        generation = wfcommon.retry_window_generation(run)
+        cur = wfcommon.retry_window_entry(w.get(key), generation)
         cur = cur if isinstance(cur, dict) else {}
         cur_a, cur_b = cur.get("attempts"), cur.get("base")
         # Carry the base only across a window that still holds the grant it was
@@ -3863,7 +3870,7 @@ def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
                 and not _window_foreign(cur))
         b = cur_b if live else (base if type(base) is int else None)
         entry = {"deadline": float(deadline), "attempts": int(attempts),
-                 "log": list(entries or [])}
+                 "log": list(entries or []), "grant_epoch": generation}
         if b is not None:
             entry["base"] = b
         gen = _runner_generation()          # w3-08: whose grants these are
@@ -4053,7 +4060,7 @@ def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
         return
     with _WINDOW_LOCK:
         w = _retry_window_load(run)
-        d = w.get(key)
+        d = wfcommon.retry_window_entry(w.get(key), wfcommon.retry_window_generation(run))
         if not isinstance(d, dict):
             return
         cur_b, cur_a = d.get("base"), d.get("attempts")
@@ -4120,7 +4127,7 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
     seen = meta.setdefault("_window_gate_seen", set())
     first_sighting = wkey not in seen
     seen.add(wkey)
-    d = _retry_window_load(meta["_run"]).get(wkey)
+    d = _retry_window_entry(meta["_run"], wkey)
     if not isinstance(d, dict):
         return None
     if first_sighting and node is not None:
@@ -12780,7 +12787,7 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
     # a boot that finds a spent cap re-spawns zero, so restarts cannot amplify
     # attempts past the node's bound.
     wkey = _retry_window_key(ev_kw)
-    _seed = _retry_window_load(run).get(wkey) if wkey else None
+    _seed = _retry_window_entry(run, wkey) if wkey else None
     if isinstance(_seed, dict) and type(_seed.get("attempts")) is int \
             and _seed["attempts"] > 0:
         ladder_attempts = _seed["attempts"]
