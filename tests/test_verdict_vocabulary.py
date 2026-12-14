@@ -51,6 +51,7 @@ ROWS = [
     ("stopped", "stopped", "stopped"),
     ("budget_exhausted", "partial", "partial"),
     ("blocked by failed n", "failed", "failed"),
+    ("blocked by failed: nid", "failed", "failed"),   # legacy colon shape (field runs)
     ("aborted by stop", "failed", "failed"),
     ("graph stuck", "failed", "failed"),                 # the w1-12 divergence
     ("crashed: RuntimeError: boom", "crashed", "failed"),

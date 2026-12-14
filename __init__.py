@@ -1003,7 +1003,9 @@ _ACTION_HELP = {
     "wait": "observe or resume an idle runner",
     "release": "answer a held gate",
     "release_lock": "heal a proven wedged lock",
-    "steer": "text to a verified live child, else queued",
+    "steer": "a verified live child gets the text through the gateway, joining "
+             "its turn at the next tool-result boundary — otherwise queued and "
+             "baked into the next spawn (cmd=kill = node-targeted lane kill)",
     "inbox": "pull baked steering or list submissions",
     "amend": "change a graph mid-flight",
     "diff": "preview an amend, touch nothing",

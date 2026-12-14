@@ -353,11 +353,18 @@ def door_bytes(x):
 
 
 def quiet_bytes(x):
-    """door_bytes minus the liveness stamp. `observed_at` (w2-23) advances by
-    DESIGN on every read — it IS the freshness of the runner_live field — so the
-    quiet-payload equality below compares every other byte, which is what the
-    baseline the wire-byte legs need actually claims."""
-    return door_bytes({k: v for k, v in x.items() if k != "observed_at"})
+    """door_bytes minus the additive fields this night's plan REQUIRES and main
+    predates. `observed_at` (w2-23) advances by DESIGN on every read — it IS the
+    freshness of the runner_live field. `runner_exit.outcome` (w1-12) is the
+    typed verdict written once beside the free prose reason; a pre-T09 tree has
+    no such key. Both are additive ONLY: the quiet-payload equality below
+    compares every other byte, which is what the baseline the wire-byte legs
+    need actually claims."""
+    out = {k: v for k, v in x.items() if k != "observed_at"}
+    rx = out.get("runner_exit")
+    if isinstance(rx, dict) and "outcome" in rx:
+        out["runner_exit"] = {k: v for k, v in rx.items() if k != "outcome"}
+    return door_bytes(out)
 
 
 def door_ser(x):

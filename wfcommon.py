@@ -5831,7 +5831,7 @@ def verdict_outcome(reason):
         return "crashed"
     if r.startswith(("interrupted", "terminated:", "blocked: ")):
         return "interrupted"
-    if r.startswith("blocked by failed ") or r.startswith("aborted by ") or r == "graph stuck":
+    if r.startswith("blocked by failed") or r.startswith("aborted by ") or r == "graph stuck":
         return "failed"
     return None
 
