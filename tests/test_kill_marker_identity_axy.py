@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""w2-26 (hwsep-axy): the lane-kill marker is bound to the definition it killed.
+
+A permanent, identity-free `kill/<id>.json` re-killed every later generation of
+the same node id: redrive relaunched the lane and the fresh spawn died on
+arrival (wf.py `_lane_killed` is an existence test, act_kill wrote only
+{node, at}). The marker now carries the node's efp and is honored only while
+that identity is current; an amendment/redrive moves the identity and the
+marker stops applying BY ITSELF, with no cleanup verb for the operator to run.
+Legacy unstamped markers keep their old meaning (honored), so historical runs
+are unchanged.
+"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
+import wf
+import wf_test_isolation
+
+spec = importlib.util.spec_from_file_location('kill_door', ROOT / '__init__.py')
+door = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(door)
+wf_test_isolation.install(door)
+common = door._common
+
+
+def put(path, value):
+    path.write_text(json.dumps(value))
+
+
+class KillMarkerIdentity(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {'WF_RUNS_ROOT': str(self.root)}))
+        self.enterContext(patch.object(door, '_gw_restart_window_match', return_value=False))
+        self.enterContext(patch.object(door._orphan_watch, 'revoke_run'))
+
+    def scene(self, *nodes):
+        run = self.root / 'axiom'
+        (run / 'nodes').mkdir(parents=True)
+        put(run / 'graph.json', {'name': 'axiom', 'nodes': list(nodes)})
+        put(run / 'run.json', {})
+        return run
+
+    def test_marker_carries_the_definition_it_killed(self):
+        agent = {'id': 'work', 'type': 'agent', 'goal': 'old work'}
+        run = self.scene(agent)
+        with patch.object(door, '_stop_custody', return_value={}), \
+             patch.object(door, '_gateway_cancel_suffix', return_value=''):
+            self.assertTrue(door.act_kill({'run_id': run.name, 'node': 'work'}).get('ok'))
+        marker = json.loads((run / 'kill/work.json').read_text())
+        self.assertEqual(marker.get('efp'), wf.efp({'work': agent}, agent), marker)
+        self.assertEqual(marker.get('fp_rule_version'), common.FP_RULE_VERSION)
+        self.assertEqual(marker.get('node'), 'work')
+
+    def test_same_definition_stays_killed(self):
+        # Compatibility pin: nothing about the stamp weakens the kill itself.
+        agent = {'id': 'work', 'type': 'agent', 'goal': 'same work'}
+        run = self.scene(agent)
+        (run / 'kill').mkdir()
+        put(run / 'kill/work.json', {'node': 'work', 'efp': wf.efp({'work': agent}, agent),
+                                     'fp_rule_version': common.FP_RULE_VERSION})
+        self.assertTrue(wf._lane_killed(run, 'work'))
+
+    def test_amended_definition_is_not_killed(self):
+        old = {'id': 'work', 'type': 'agent', 'goal': 'old work'}
+        new = dict(old, goal='new work')
+        run = self.scene(old)
+        (run / 'kill').mkdir()
+        put(run / 'kill/work.json', {'node': 'work', 'efp': wf.efp({'work': old}, old),
+                                     'fp_rule_version': common.FP_RULE_VERSION})
+        self.assertTrue(wf._lane_killed(run, 'work'))
+        put(run / 'graph.json', {'name': 'axiom', 'nodes': [new]})
+        self.assertFalse(wf._lane_killed(run, 'work'), 'the amended lane is still killed')
+
+    def test_legacy_unstamped_marker_is_honored(self):
+        agent = {'id': 'work', 'type': 'agent', 'goal': 'g'}
+        run = self.scene(agent)
+        (run / 'kill').mkdir()
+        put(run / 'kill/work.json', {'node': 'work', 'at': '2026-01-01T00:00:00+00:00'})
+        self.assertTrue(wf._lane_killed(run, 'work'))
+
+    def test_unknown_or_amended_away_node_keeps_its_kill(self):
+        # The kill handle is keyed by the SPAWN: an amendment that dropped the
+        # node's graph entry must still end its stray child (overwatch O-9).
+        agent = {'id': 'work', 'type': 'agent', 'goal': 'g'}
+        run = self.scene(agent)
+        (run / 'kill').mkdir()
+        put(run / 'kill/work.json', {'node': 'work', 'efp': 'deadbeefdeadbeef',
+                                     'fp_rule_version': common.FP_RULE_VERSION})
+        put(run / 'graph.json', {'name': 'axiom', 'nodes': []})
+        self.assertTrue(wf._lane_killed(run, 'work'))
+
+    def test_unreadable_marker_stands(self):
+        agent = {'id': 'work', 'type': 'agent', 'goal': 'g'}
+        run = self.scene(agent)
+        (run / 'kill').mkdir()
+        (run / 'kill/work.json').write_text('{not json')
+        self.assertTrue(wf._lane_killed(run, 'work'))
+
+    def test_redrive_relaunches_a_killed_lane(self):
+        # The redrive half (already landed): the retire happens under the same
+        # lock, before the failed receipt is dropped.
+        agent = {'id': 'work', 'type': 'agent', 'goal': 'g'}
+        run = self.scene(agent)
+        (run / 'kill').mkdir()
+        put(run / 'kill/work.json', {'node': 'work', 'efp': wf.efp({'work': agent}, agent),
+                                     'fp_rule_version': common.FP_RULE_VERSION})
+        put(run / 'nodes/work.json', {'status': 'failed', 'error_class': 'killed',
+                                      'efp': wf.efp({'work': agent}, agent),
+                                      'fp_rule_version': common.FP_RULE_VERSION})
+        common.append_event(run, 'run.failed')
+        put(run / 'runner_exit.json', {'reason': 'failed'})
+        seen = []
+        with patch.object(door, '_respawn_runner', side_effect=lambda r: seen.append(
+                (r / 'kill/work.json').exists())):
+            reply = door.act_redrive({'run_id': run.name})
+        self.assertTrue(reply.get('ok'), reply)
+        self.assertEqual(seen, [False], 'the relaunched lane is still marked killed')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""w2-27 (hwsep-axy): the stop request is a ONE-GENERATION marker.
+
+`act_stop` on a run with no runner leaves `stop.request` as residue ("the stop
+is inert for this run"). amend+wait is the documented continue verb
+(wfcommon promises "a later amend demotes a stopped run to interrupted"), but
+the replacement runner consumes ANY existing marker, appends run.stopped again
+and unlinks — the amended run dies at its first boundary with no diagnostic.
+
+Rule: a marker whose stop verdict already committed is residue; act_amend
+renames it aside into the one fixed `stop.request.consumed` slot before the
+restart handoff. A stop with NO committed verdict is still pending work and
+wins exactly as before — a live or fresh stop is never discarded.
+"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
+import wf
+import wf_test_isolation
+
+spec = importlib.util.spec_from_file_location('stop_door', ROOT / '__init__.py')
+door = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(door)
+wf_test_isolation.install(door)
+common = door._common
+
+
+def put(path, value):
+    path.write_text(json.dumps(value))
+
+
+class StopRequestGeneration(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {'WF_RUNS_ROOT': str(self.root)}))
+        self.enterContext(patch.object(door, '_gw_restart_window_match', return_value=False))
+        self.enterContext(patch.object(door._orphan_watch, 'revoke_run'))
+
+    def scene(self, node, stopped=True):
+        run = self.root / 'axiom'
+        (run / 'nodes').mkdir(parents=True)
+        put(run / 'graph.json', {'name': 'axiom', 'nodes': [node]})
+        put(run / 'run.json', {})
+        (run / 'stop.request').write_text('2026-01-01T00:00:00+00:00')
+        if stopped:
+            common.append_event(run, 'run.stopped', stopped_ns=1)
+            put(run / 'runner_exit.json', {'reason': 'stopped',
+                                          'graph_fingerprint': common.graph_fingerprint(
+                                              {'name': 'axiom', 'nodes': [node]}),
+                                          'fp_rule_version': common.FP_RULE_VERSION})
+        return run
+
+    def amend(self, run, question):
+        seen = []
+        with patch.object(door, '_route_liveness_ping', return_value=[]), \
+             patch.object(door, '_respawn_runner',
+                          side_effect=lambda r: seen.append((r / 'stop.request').exists())):
+            reply = door.act_amend({'run_id': run.name,
+                                    'patch': {'nodes': {'review': {'question': question}}}})
+        return reply, seen
+
+    def test_amend_does_not_hand_the_residue_stop_to_the_new_generation(self):
+        gate = {'id': 'review', 'type': 'gate', 'question': 'Before?'}
+        run = self.scene(gate)
+        self.assertFalse(door._release_core(run, 'review', 'not yet').get('ok'))
+        reply, seen = self.amend(run, 'After?')
+        self.assertTrue(reply.get('ok'), reply)
+        self.assertEqual(seen, [False], 'the replacement runner still sees the old stop')
+        # The consumed slot is the ONE fixed name, never a per-revision archive.
+        self.assertTrue((run / 'stop.request.consumed').is_file())
+        self.assertTrue(door._release_core(run, 'review', 'free text after amend').get('ok'))
+
+    def test_pending_stop_still_wins(self):
+        # No committed stop verdict: this marker asks for work not yet done.
+        gate = {'id': 'review', 'type': 'gate', 'question': 'Before?'}
+        run = self.scene(gate, stopped=False)
+        reply, seen = self.amend(run, 'After?')
+        self.assertTrue(reply.get('ok'), reply)
+        self.assertEqual(seen, [True], 'a pending stop was silently discarded')
+        self.assertFalse((run / 'stop.request.consumed').exists())
+
+    def test_no_marker_no_write(self):
+        gate = {'id': 'review', 'type': 'gate', 'question': 'Before?'}
+        run = self.scene(gate, stopped=False)
+        (run / 'stop.request').unlink()
+        reply, seen = self.amend(run, 'After?')
+        self.assertTrue(reply.get('ok'), reply)
+        self.assertFalse((run / 'stop.request.consumed').exists())
+        self.assertEqual(seen, [False])
+
+    def test_runner_unlinks_both_stop_slots_on_consume(self):
+        # The consume boundary owns the marker: the amended generation deletes
+        # the renamed residue when it takes the lane, so nothing accumulates.
+        gate = {'id': 'review', 'type': 'gate', 'question': 'Q?'}
+        run = self.scene(gate)
+        (run / 'stop.request.consumed').write_text('2026-01-01T00:00:00+00:00')
+        wf._clear_stop_markers(run)
+        self.assertFalse((run / 'stop.request').exists())
+        self.assertFalse((run / 'stop.request.consumed').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
