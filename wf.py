@@ -92,63 +92,32 @@ _pw_spec = importlib.util.spec_from_file_location(
 assert _pw_spec is not None and _pw_spec.loader is not None
 park_watch = importlib.util.module_from_spec(_pw_spec)
 _pw_spec.loader.exec_module(park_watch)
-# Bind every name OFF the private instance above. A `from wfcommon import ...`
-# statement is an import of the GENERIC top-level name — it re-executes the
-# sibling into sys.modules as bare 'wfcommon' (the exact leak this module's
-# purity law forbids; the probe in tests/test_import_purity_133387.py pins it).
+# Internal helpers use the private wfcommon instance by qualification; never
+# import the generic top-level module. A name is bound below ONLY when an
+# in-repo consumer addresses it as `wf.<name>` (w2-21): that is either a test
+# monkeypatch seam or a documented runner API. Everything else calls
+# wfcommon.<name>, so a bare name at a runner call site is never ambiguous
+# (definition, alias or absent). No binding without a consumer —
+# tests/test_runner_aliases_shk.py pins this exact set.
+# monkeypatch seams (patch.object(wf, ...) in the focused suites):
 efp = wfcommon.efp
-table_memo = wfcommon.table_memo
-own_table_memo = wfcommon.own_table_memo
-graph_fingerprint = wfcommon.graph_fingerprint
-jload = wfcommon.jload
-validate_graph = wfcommon.validate_graph
 node_rec = wfcommon.node_rec
-disposition_of = wfcommon.disposition_of
-gate_answer_valid = wfcommon.gate_answer_valid
-when_true = wfcommon.when_true
 child_metrics = wfcommon.child_metrics
-budget_tokens = wfcommon.budget_tokens
-prune_states = wfcommon.prune_states
-# (est-7m6wv horde) `dep_satisfied` re-bind deleted: the runner enforces the
-# after-edge law through release_law, never this direct handle (zero call sites).
 active_child = wfcommon.active_child
-admission_ledger_errors = wfcommon.admission_ledger_errors   # #85: artifact-admission guard at runner re-validation
+seat_forbidden_models = wfcommon.seat_forbidden_models
+validate_graph = wfcommon.validate_graph
+own_table_memo = wfcommon.own_table_memo
+# runner API read by tests as wf.<name> (fingerprints, reading, receipts):
+graph_fingerprint = wfcommon.graph_fingerprint
 FP_RULE_VERSION = wfcommon.FP_RULE_VERSION
 record_efp_valid = wfcommon.record_efp_valid
-seat_forbidden_models = wfcommon.seat_forbidden_models
-seat_max_seats = wfcommon.seat_max_seats
-SeatCapError = wfcommon.SeatCapError
+jload = wfcommon.jload
 runs_root = wfcommon.runs_root
-hermes_root = wfcommon.hermes_root
-profile_home = wfcommon.profile_home
-find_run = wfcommon.find_run
-residue = wfcommon.residue
-release_law = wfcommon.release_law
-released_partials = wfcommon.released_partials
-declared_status_is_done = wfcommon.declared_status_is_done
-publisher_gate_check = wfcommon.publisher_gate_check
-suite_proof_token_path = wfcommon.suite_proof_token_path
-confidence_substrate = wfcommon.confidence_substrate
-strip_engine_disclosure = wfcommon.strip_engine_disclosure
-substrate_disclosure_text = wfcommon.substrate_disclosure_text
-SUBSTRATE_DISCLOSURE_KEY = wfcommon.SUBSTRATE_DISCLOSURE_KEY
-_wfcommon_hermes_home = wfcommon.hermes_home
-kind = wfcommon.kind
-# #24 knob family defaults (PR#580 take-over): bound in main's import-hygiene
-# style — the runner reads them through the private wfcommon module only.
-DEFAULT_CONCURRENCY = wfcommon.DEFAULT_CONCURRENCY
-DEFAULT_ITEM_CONCURRENCY = wfcommon.DEFAULT_ITEM_CONCURRENCY
-DEFAULT_RESUME_FLOOR_S = wfcommon.DEFAULT_RESUME_FLOOR_S
-# est-2ek.1.641 (ask #1, option A): the receipts trio lives in wfcommon (the
-# door bakes through its private copy, never through this runner module); the
-# forgiving validator moved there too (ask #2). Re-bound here so every
-# runner-side call, helper, and test that reaches wf.bake_route_receipts /
-# wf.validate keeps resolving byte-identically.
-ROUTE_RECEPTS_NAME = wfcommon.ROUTE_RECEPTS_NAME
 bake_route_receipts = wfcommon.bake_route_receipts
-_route_receipts_path = wfcommon._route_receipts_path
-_route_receipt_load = wfcommon._route_receipt_load
 validate = wfcommon.validate
+SeatCapError = wfcommon.SeatCapError
+
+
 def _route_home(result):
     """The target owns the child's session DB; absent routing preserves legacy home."""
     return result.get("profile_home") or hermes_home()
@@ -168,10 +137,6 @@ def _route_home(result):
 # engine-decided AT SUBMIT (the receipt is written for whatever route the door
 # certified and baked), so a served rung re-pings as its own route.
 
-# (route-receipt path/load/bake live in wfcommon — moved out of this module per
-# the outbound review ask #1; re-bound at the import block above so runner-side
-# uses and `wf.bake_route_receipts` keep resolving byte-identically.)
-
 def _route_receipt_bake(meta, node):
     """Post-spawn receipt write (the door's proof, executed by the runner): a
     spawn that carried the door's alive-proof records (node id -> verified
@@ -187,9 +152,9 @@ def _route_receipt_bake(meta, node):
     run = meta.get("_run")
     if run is None:
         return
-    p = _route_receipts_path(run)
+    p = wfcommon._route_receipts_path(run)
     try:
-        rec = _route_receipt_load(run)
+        rec = wfcommon._route_receipt_load(run)
         if rec.get(node["id"]) == str(verified):
             return
         rec[node["id"]] = str(verified)
@@ -241,7 +206,7 @@ def _budget_refusal(meta, node, byid, index, spawn_no):
     # would mint headroom out of staleness).
     rows_by_home = {}
     for n in byid.values():
-        if kind(n).spawns is not True:
+        if wfcommon.kind(n).spawns is not True:
             continue
         home = _node_route_home(n)
         if home not in rows_by_home:
@@ -263,7 +228,7 @@ def _budget_refusal(meta, node, byid, index, spawn_no):
     seen = set()
     for home, rows in rows_by_home.items():
         for k, m in rows.items():
-            tok = budget_tokens(m)
+            tok = wfcommon.budget_tokens(m)
             att = int(m.get("attempts") or 0)
             if k in _nb or any(k.startswith(b + ":") for b in _nb):
                 node_spent += tok
@@ -300,7 +265,7 @@ def _route_substitution_refusal(meta, node, spawn_no):
     law as the #25 commit hold (full route or bare model name match passes);
     an absent receipt never fires (fail-open on absence is the whole contract
     of this gate — the substitution evidence must exist to hold against)."""
-    rec = _route_receipt_load(meta.get("_run")) if meta.get("_run") else {}
+    rec = wfcommon._route_receipt_load(meta.get("_run")) if meta.get("_run") else {}
     verified = rec.get((node or {}).get("id"))
     if not verified:
         return None
@@ -350,7 +315,7 @@ def _route_substitution_refusal(meta, node, spawn_no):
     if a in candidates or a.rsplit("/", 1)[-1] in candidates or any(
             wfcommon.route_ids_equal(a, c, wfcommon.route_provider(node, verified)) for c in candidates):
         return None                            # same route: the receipt is not a spawn lock
-    rpath = _route_receipts_path(meta["_run"])
+    rpath = wfcommon._route_receipts_path(meta["_run"])
     try:
         rmt = datetime.fromtimestamp(rpath.stat().st_mtime,
                                      timezone.utc).isoformat(timespec="seconds")
@@ -465,9 +430,9 @@ def _stale_route_receipt_clear(meta, node, spawn_no):
             break
     if not hit:
         return False
-    p = _route_receipts_path(run)
+    p = wfcommon._route_receipts_path(run)
     try:
-        rec = _route_receipt_load(run)
+        rec = wfcommon._route_receipt_load(run)
         if node["id"] not in rec:
             return False
         old = rec.pop(node["id"])
@@ -482,7 +447,7 @@ def _stale_route_receipt_clear(meta, node, spawn_no):
 
 def _profile_evidence(node):
     name = node.get("profile")
-    return {"profile": name, "profile_home": str(profile_home(name))} if name else {}
+    return {"profile": name, "profile_home": str(wfcommon.profile_home(name))} if name else {}
 
 def _node_route_home(node):
     """The seat home that owns a node's aliases/tiers: the profile's home for a
@@ -704,7 +669,7 @@ def _stamp_served(meta, result, node=None, index=None):
     stamp = (node or {}).get("substrate_substituted")
     if isinstance(stamp, dict) and stamp.get("to"):
         try:
-            rungs, _src = confidence_substrate()
+            rungs, _src = wfcommon.confidence_substrate()
         except Exception:
             rungs = None
         if rungs and str(stamp["to"]) not in rungs:
@@ -754,8 +719,8 @@ def _stamp_served(meta, result, node=None, index=None):
         # record carries the stamp verbatim plus the honest-label disclosure.
         if isinstance(stamp, dict) and stamp.get("to") and result.get("status") in ("done", "partial"):
             result["substrate_substituted"] = stamp
-            if not result.get(SUBSTRATE_DISCLOSURE_KEY):
-                result[SUBSTRATE_DISCLOSURE_KEY] = substrate_disclosure_text(stamp)
+            if not result.get(wfcommon.SUBSTRATE_DISCLOSURE_KEY):
+                result[wfcommon.SUBSTRATE_DISCLOSURE_KEY] = wfcommon.substrate_disclosure_text(stamp)
         if node.get("route_verified") and result.get("status") in ("done", "partial") and skey:
             # sessions.model is only the FINAL route. Core's per-call usage table
             # preserves every main-loop model even when a later --continue switches
@@ -801,7 +766,7 @@ def hermes_home():
     # names the launch root; core's override carries the owner's profile. The door
     # stamps the resolved home into the runner env, and a hand-driven `wf.py run`
     # under a scoped core process resolves it here too.
-    return _wfcommon_hermes_home()
+    return wfcommon.hermes_home()
 
 def now():
     return wfcommon.now_iso()
@@ -2031,7 +1996,7 @@ def _terminal_digest(run, graph=None):
             st, rec = node_rec(run, n, byid, memo=memo)
             states[n["id"]] = st
             recs[n["id"]] = rec
-        prune_states(verdict, states)   # the read model's derived view, shared
+        wfcommon.prune_states(verdict, states)   # the read model's derived view, shared
         counts, failed, challenged = {}, [], []
         for nid, st in states.items():
             counts[st] = counts.get(st, 0) + 1
@@ -5514,7 +5479,7 @@ def commit_item_record(run, node, byid, index, result):
     # total table, never a locally re-invented vocabulary), and the quarantine
     # TARGET — the durable row file for this (node, item) — is named only when
     # it exists, so a reader can always stat what the record points at.
-    rec["disposition"] = disposition_of(rec_status, rec.get("error_class"))
+    rec["disposition"] = wfcommon.disposition_of(rec_status, rec.get("error_class"))
     _qf = _quarantine_file(run, node.get("id"), index)
     try:
         _qrows = sum(1 for l in _qf.read_text(errors="replace").splitlines() if l.strip())
@@ -7259,7 +7224,7 @@ def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
         return None
     rh = Path(runner_home) if runner_home else hermes_home()
     homes, seen = [], set()
-    for h in (profile_home, rh, hermes_root(rh)):
+    for h in (profile_home, rh, wfcommon.hermes_root(rh)):
         if h is None:
             continue
         s = str(Path(h))
@@ -7617,7 +7582,7 @@ def _retry_conf(meta):
     # default floor, never an infinite spawn.
     floor = floor if isinstance(floor, (int, float)) and not isinstance(floor, bool) \
         and math.isfinite(floor) and floor >= 1 \
-        else DEFAULT_RESUME_FLOOR_S
+        else wfcommon.DEFAULT_RESUME_FLOOR_S
     return {"mode": mode, "resume_floor_s": floor}
 
 def _metered_remaining(r):
@@ -7888,7 +7853,7 @@ def _seat_pool_seed():
     '.env' | 'config' | 'default'), the provenance _seat_pool_cap records beside
     a minted .cap in <seats>/.cap.src. Whichever admission hits the door first
     mints the estate-wide truth, so the mint must say which knob spoke (see _seat_pool_cap for the 2026-11-27 incident)."""
-    return seat_max_seats(dotenv_reader=_seat_cap_from_env_files,
+    return wfcommon.seat_max_seats(dotenv_reader=_seat_cap_from_env_files,
                           with_source=True)
 
 def _seats_dir():
@@ -12145,7 +12110,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         (rc is unknowable — the child outlived its spawner — so death classes
         come from the capture and the core -Q turn report, never from a
         fabricated exit code)."""
-    harvest_schema = strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))  # #116
+    harvest_schema = wfcommon.strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))  # #116
     run = meta["_run"]
     nid = node["id"]
     pid = child["pid"]
@@ -12339,7 +12304,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         return {"status": "failed", "error_class": tclass, "error": treason,
                 "ms": ms, "final": final_reply, **evd}
     parsed, perr = extract_json(out)
-    v_schema = strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))  # #116
+    v_schema = wfcommon.strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))  # #116
     errs = validate(parsed, v_schema) if (parsed is not None and perr is None) else None
     def _complete(rec):
         # #61b B4: the completeness verdict is SHARED with the exit-0 parse
@@ -13033,7 +12998,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         cue_sink.add(index)
     # #116: harvest validates against the same engine-stripped view as the happy
     # path — a death's fenced answer is not killed for omitting the disclosure.
-    harvest_schema = strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))
+    harvest_schema = wfcommon.strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))
     spawn_no = _next_spawn_no(meta, node, index)
     # est-2ek.1.641: BEFORE submit — a lane with a proved-alive receipt may
     # never re-submit on a different model (post-admission substitution is a
@@ -13382,7 +13347,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         env = {k: v for k, v in env.items()
                if k in keep or k.startswith("LC_") or k.startswith("HERMES_WF_")
                or k in _NESTING_PIN_ENV}
-        env["HERMES_HOME"] = str(hermes_root())
+        env["HERMES_HOME"] = str(wfcommon.hermes_root())
     # est-g2xx (B): take a GLOBAL agent seat BEFORE the spawn clock starts (a seat
     # wait must never eat the silence window or the wall). Full = BLOCK, bounded
     # by the node wall; expiry is a typed seat_wait failure, never a blind spawn.
@@ -15508,13 +15473,13 @@ def _harvest_clamp(node, r):
     if not isinstance(hv, dict) or not schema or r.get("error_class") == "left_live_descendants":
         return r
     declared = hv.get("declared_status")
-    if isinstance(declared, str) and not declared_status_is_done(declared):
+    if isinstance(declared, str) and not wfcommon.declared_status_is_done(declared):
         return r
     if r.get("remaining"):
         return r
     out = r.get("output")
     if not isinstance(out, dict) or validate(
-            out, strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))):
+            out, wfcommon.strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))):
         return r
     c = dict(r)
     c["status"] = "done"
@@ -15884,7 +15849,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     _set_abort_flag(run, nid, "fanout_empty",
                                     "fanout resolved to no items and no else-arm fallback")
                 return
-            cap = min(len(items), meta.get("item_concurrency", DEFAULT_ITEM_CONCURRENCY))
+            cap = min(len(items), meta.get("item_concurrency", wfcommon.DEFAULT_ITEM_CONCURRENCY))
             results = [None] * len(items)
             lock = threading.Lock()
             # bd_2026-11-13-cj2 (input capture): the fan-out-local serializer
@@ -17034,7 +16999,7 @@ def _publisher_refusal(run, node, byid):
     node.failed event). True means refused — the caller marks its own states
     view failed and moves on. The third publisher site (_run_on_exit) builds
     a failed rec inline instead of fail-committing: left bespoke by design."""
-    ok, missing = publisher_gate_check(run, node, byid)
+    ok, missing = wfcommon.publisher_gate_check(run, node, byid)
     if ok:
         return False
     why = PUBLISHER_REFUSAL.format(
@@ -17073,7 +17038,7 @@ def _mint_suite_proof(run, node, rec, byid):
     tok = {"node": node["id"], "efp": rec.get("efp") or efp(byid, node),
            "fp_rule_version": rec.get("fp_rule_version", FP_RULE_VERSION),
            "written_at": now()}
-    p = suite_proof_token_path(run, node)
+    p = wfcommon.suite_proof_token_path(run, node)
     tmp = p.with_name(f"{node['id']}.suite-proof.json.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(tok))
     os.replace(tmp, p)   # atomic: a token is a committed fact like a node record
@@ -17289,7 +17254,7 @@ def _prune_cascade_commit(run, byid, nodes, states):
     gate-drain pass ARE the same pass head and can never diverge on what a
     pruned node looks like on disk."""
     did = []
-    for nid in prune_states(nodes, states):
+    for nid in wfcommon.prune_states(nodes, states):
         save_node(run, byid[nid], byid,
                   {"status": "skipped", "output": {"skipped": "all deps pruned"}})
         log(run, "node.skipped", node=nid, reason="all deps pruned")
@@ -17635,7 +17600,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         m = consume_markers()
         if m in ("stopped", "reloaded"):
             return m
-        if gate_answer_valid(run, gate, byid) is not None:   # the operator pre-empted the park
+        if wfcommon.gate_answer_valid(run, gate, byid) is not None:   # the operator pre-empted the park
             return "released"
         if pump is not None:
             # bd_2026-11-13-oaro: a parked gate does not freeze the run. The
@@ -18015,7 +17980,7 @@ def _run_on_exit(run, graph, meta, status):
         else:
             inputs, error = build_inputs(run, node, outputs)
             missing = _unmet_requires(node, outputs, provenance, byid=byid)
-            ok, proof_missing = publisher_gate_check(run, node, byid)
+            ok, proof_missing = wfcommon.publisher_gate_check(run, node, byid)
             if error or missing or not ok:
                 rec = {"status": "failed", "error_class": "inputs" if error else "precondition",
                        "error": error or ("precondition unmet: " + ",".join(missing or proof_missing))}
@@ -18132,7 +18097,7 @@ def blocked_legibility(nodes, states, blocked):
 
 
 def main(run_id):
-    run = find_run(run_id)   # resolved runs_root first; a pre-fix run stays resumable from the launch root
+    run = wfcommon.find_run(run_id)   # resolved runs_root first; a pre-fix run stays resumable from the launch root
     # #152 T3 provenance read (first reader wins — the key NEVER rides into a
     # child env; spawn envs are dict(os.environ, ...), same law as READY_FD):
     # a stamped boot came through the door's _spawn_runner (fresh launch,
@@ -18184,7 +18149,7 @@ def main(run_id):
     # bytes be measured — an orchestrator may have pre-seeded them between admit
     # and spawn). Fail-closed: a missing/mismatched artifact is a named refusal,
     # never an item silently reading nothing / another item's artifact.
-    _led = admission_ledger_errors(jload(run / "graph.json"), run_dir=run)
+    _led = wfcommon.admission_ledger_errors(jload(run / "graph.json"), run_dir=run)
     if _led:
         _e0 = _led[0]
         emit(f"WORKFLOW_FAILED {run_id} (graph invalid: "
@@ -18453,7 +18418,7 @@ def main(run_id):
             ok = (g2 and g2.get("nodes") and not validate_graph(g2["nodes"])
                   # #85: a hot-reloaded graph re-passes the artifact-admission
                   # guard against the live run dir before it is accepted.
-                  and not admission_ledger_errors(g2, run_dir=run))
+                  and not wfcommon.admission_ledger_errors(g2, run_dir=run))
             # est-sy342.50 (review round 3): the marker's content IS the
             # identity of the amend that wrote it (the new graph revision).
             # Read it BEFORE the unlink and echo it into graph.reloaded, so
@@ -18579,7 +18544,7 @@ def main(run_id):
     # raised (test_systemexit_stamp pins TypeError); door validation, not
     # runner-side coercion, owns the knob's grammar.
     _sched_ex = ThreadPoolExecutor(
-        max_workers=meta.get("concurrency", DEFAULT_CONCURRENCY))
+        max_workers=meta.get("concurrency", wfcommon.DEFAULT_CONCURRENCY))
     _live_futs = set()
     _live_ids = {}             # node id -> count of live lanes for that id (the
                                # whole retry ladder is ONE lane; the counter is
@@ -18849,7 +18814,7 @@ def main(run_id):
         # hw-sq1 ruling 2: producer-declared partials (answer-only shape, empty
         # remaining tail, no blocking declared status) release plain edges —
         # one released set, consulted by BOTH the typed pass and release_law.
-        released = released_partials(
+        released = wfcommon.released_partials(
             rs.nodes, states,
             {n["id"]: (node_rec(run, n, rs.byid, memo=fp_memo)[1] or {})
              for n in rs.nodes if states[n["id"]] == "partial"})
@@ -18879,7 +18844,7 @@ def main(run_id):
         # est-ij0 (a dead order_only predecessor is spliced) — wfcommon.release_law,
         # shared with the read model. Built AFTER the typed partial pass so its dead
         # set sees this wave's new failures.
-        deps_ok, deps_res, spliced = release_law(rs.nodes, states, released)
+        deps_ok, deps_res, spliced = wfcommon.release_law(rs.nodes, states, released)
         for n in rs.nodes:
             if states[n["id"]] == "pending" and n["id"] not in splice_logged and deps_ok(n):
                 past = spliced(n)
@@ -18891,7 +18856,7 @@ def main(run_id):
         # pass head, no spawn, no metrics row. Replay-skip by fingerprint comes
         # free: state() == pending only when the stored efp matches (node_rec law).
         for n in rs.nodes:
-            if kind(n).spawns is None and states[n["id"]] == "pending" and deps_ok(n) and deps_res(n):
+            if wfcommon.kind(n).spawns is None and states[n["id"]] == "pending" and deps_ok(n) and deps_res(n):
                 # est-2ek.1.603: an echo commits WITHOUT a spawn, so the publisher
                 # gate rides the echo commit path too — a declared publisher echo
                 # with no valid proof token fails typed and never commits.
@@ -19070,7 +19035,7 @@ def main(run_id):
         # pin the pump-park shape itself are V (the pump's work mid-dwell),
         # W (the all-settled restriction) and Y (the degraded dwell face).
         if _deferred_holds and (not pump_mode or _parked_gates):
-            _pre_maybe = [n for n in rs.nodes if kind(n).spawns is True
+            _pre_maybe = [n for n in rs.nodes if wfcommon.kind(n).spawns is True
                           and states[n["id"]] == "pending"
                           and not _live_ids.get(n["id"])
                           and not n.get("consolidate")
@@ -19097,7 +19062,7 @@ def main(run_id):
             _selfserve = (_dh is not None and _dh.get("hold_timeout")
                           and _dh.get("default_option"))
             _pick_gate = next((n for n in rs.nodes
-                               if kind(n).spawns is False
+                               if wfcommon.kind(n).spawns is False
                                and states[n["id"]] == "pending"
                                and deps_ok(n)
                                and (not n.get("requires") or deps_res(n))
@@ -19195,7 +19160,7 @@ def main(run_id):
                     _hmk = jload(run / "gates" / f"{_dh['id']}.held.json", {}) or {}
                     _hsn = _hmk.get("since") if isinstance(_hmk, dict) else None
                     _hht = _dh.get("hold_timeout")
-                    if (gate_answer_valid(run, _dh, rs.byid) is not None
+                    if (wfcommon.gate_answer_valid(run, _dh, rs.byid) is not None
                             or _hht is None   # defensive: see the block above
                             or (isinstance(_hsn, (int, float))
                                 and int(time.time() - _hsn) >= _hht)):
@@ -19204,7 +19169,7 @@ def main(run_id):
                 if _dh is not None:
                     _dhid = _dh["id"]
                     _deferred_holds.discard(_dhid)
-                    _ans = gate_answer_valid(run, _dh, rs.byid)
+                    _ans = wfcommon.gate_answer_valid(run, _dh, rs.byid)
                     if _ans is not None:
                         _gate_release_commit(run, _dh, rs.byid, _ans)
                         continue
@@ -19242,7 +19207,7 @@ def main(run_id):
         # when several gates are simultaneously ready (branch twins), the pick is the
         # GRAPH's own node enumeration (deterministic in graph.json bytes), never fs
         # or dict luck. This is scheduling over the declared DAG, not a data collapse.
-        gate = next((n for n in rs.nodes if kind(n).spawns is False and states[n["id"]] == "pending"
+        gate = next((n for n in rs.nodes if wfcommon.kind(n).spawns is False and states[n["id"]] == "pending"
                      and deps_ok(n) and (not n.get("requires") or deps_res(n))
                      and n["id"] not in _deferred_holds
                      # est-sy342.31: the pump looks PAST the gate its own park
@@ -19256,7 +19221,7 @@ def main(run_id):
             if missing:
                 _fail_precondition(run, gate, rs.byid, missing)
                 continue
-            ans = gate_answer_valid(run, gate, rs.byid)
+            ans = wfcommon.gate_answer_valid(run, gate, rs.byid)
             if ans is not None:
                 _gate_release_commit(run, gate, rs.byid, ans)
                 continue
@@ -19264,8 +19229,9 @@ def main(run_id):
             # first — a false `when` skips a wait-gate too (the two branches
             # used to decide this one job twice).
             try:
-                cond = when_true(gate, outputs, records=wfcommon.meta_reader_for(run, rs.byid),
-                                 byid=rs.byid)
+                cond = wfcommon.when_true(gate, outputs,
+                                          records=wfcommon.meta_reader_for(run, rs.byid),
+                                          byid=rs.byid)
             except Exception as e:  # broken 'when' FAILS SAFE: hold for the operator
                 cond = True
                 log(run, "gate.when_error", node=gate["id"], error=str(e))
@@ -19276,7 +19242,7 @@ def main(run_id):
             # arms read: a lane live now, or a node this run can launch below
             # (a park entered while work is movable MUST pump — otherwise the
             # gate would freeze spawns the wave never blocked).
-            _maybe = [n for n in rs.nodes if kind(n).spawns is True
+            _maybe = [n for n in rs.nodes if wfcommon.kind(n).spawns is True
                       and states[n["id"]] == "pending"
                       and not _live_ids.get(n["id"])
                       and not n.get("consolidate")
@@ -19399,7 +19365,7 @@ def main(run_id):
         # window), and a pass that re-derived readiness without the ledger
         # would launch it a second time. The wave never needed the check; the
         # barrier WAS the check.
-        ready = [n for n in rs.nodes if kind(n).spawns is True and states[n["id"]] == "pending"
+        ready = [n for n in rs.nodes if wfcommon.kind(n).spawns is True and states[n["id"]] == "pending"
                  and not _live_ids.get(n["id"])        # lane already live: never re-launch
                  and n["id"] not in _was_live          # est-sy342.29: live at its own record
                                                        # read — 'pending' may be pre-commit
@@ -19457,9 +19423,9 @@ def main(run_id):
                 if n.get("when") is not None:
                     _passed = True
                     try:
-                        _passed = when_true(n, outputs,
-                                            records=wfcommon.meta_reader_for(run, rs.byid),
-                                            byid=rs.byid)
+                        _passed = wfcommon.when_true(n, outputs,
+                                                     records=wfcommon.meta_reader_for(run, rs.byid),
+                                                     byid=rs.byid)
                     except Exception as _we:
                         log(run, "agent.when_error", node=n["id"],
                             error=f"{type(_we).__name__}: {_we}", when=n.get("when"))
@@ -19582,7 +19548,7 @@ def main(run_id):
             reconcile_pass(run)
             log(run, "run.blocked", failed=[n["id"] for n in failed], blocked=blocked,
                 unconverged=unconverged, blocked_by=blockers,
-                residue=residue(rs.nodes, states, blocked, unconverged, outputs),
+                residue=wfcommon.residue(rs.nodes, states, blocked, unconverged, outputs),
                 dead_letter=_dead_letter(run, failed, rs.byid))
             _notify_terminal(run, "run.failed", graph=rs.graph)
             # The corrective owner turn is synchronous with notify(). Consume a
@@ -19724,7 +19690,7 @@ def main(run_id):
             if n.get("type") != "gate":
                 continue
             st, _rec = node_rec(run, n, byid)
-            if st == "pending" and gate_answer_valid(run, n, byid) is not None:
+            if st == "pending" and wfcommon.gate_answer_valid(run, n, byid) is not None:
                 return True
         return False
 
@@ -20147,7 +20113,7 @@ if __name__ == "__main__":
         except ValueError:
             print(f"usage: {register_usage}", file=sys.stderr)
             sys.exit(2)
-        r = find_run(sys.argv[2])
+        r = wfcommon.find_run(sys.argv[2])
         graph = jload(r / "graph.json") or {}
         byid = {n["id"]: n for n in graph.get("nodes", [])}
         n = byid.get(sys.argv[3])
