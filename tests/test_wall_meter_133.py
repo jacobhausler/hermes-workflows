@@ -250,17 +250,22 @@ try:
         check(False, "T9 non-object tail never raises", repr(exc))
 
     # ---- T10 one events.jsonl snapshot serves meters, seat waits and status ----
+    # The seam is the product's: run_state reads the ledger ONCE as BYTES
+    # (`read_bytes`, wsr C5) and hands that snapshot to latest_stop_event —
+    # so the count and the injected fault live on Path.read_bytes. A test that
+    # patched read_text would count 0 reads and never fire its fault (the
+    # injection would probe a seam the reader no longer uses).
     ri = mk("w133-single-read", [NODE(timeout=60), {**NODE(timeout=60), "id": "peer"}],
             [{"ts": iso(101), "event": "run.started"},
              {"ts": iso(70), "event": "node.extended", "node": "lane", "extra_s": 30},
              {"ts": iso(5), "event": "seat.wait", "node": "lane", "cap": 2}])
     reads = []
-    read_text = Path.read_text
+    read_bytes = Path.read_bytes
     def count_events(path, *args, **kwargs):
         if path == ri / "events.jsonl":
             reads.append(path)
-        return read_text(path, *args, **kwargs)
-    with patch.object(Path, "read_text", count_events), patch_active([spawn(iso(100))]):
+        return read_bytes(path, *args, **kwargs)
+    with patch.object(Path, "read_bytes", count_events), patch_active([spawn(iso(100))]):
         si = wfcommon.run_state(ri)
     check(len(reads) == 1, "T10 exactly one events.jsonl read per running poll", str(len(reads)))
     check(si["nodes"]["lane"]["wall"]["wall_s"] == 90
@@ -271,12 +276,13 @@ try:
           "T10 standalone seat-wait reader stays compatible")
 
     # Missing/unreadable events are honest absence, not a read-model exception.
+    # Same seam: the raise must come from read_bytes, the read the product does.
     def unreadable_events(path, *args, **kwargs):
         if path == ri / "events.jsonl":
             raise PermissionError("fixture unreadable events")
-        return read_text(path, *args, **kwargs)
+        return read_bytes(path, *args, **kwargs)
     try:
-        with patch.object(Path, "read_text", unreadable_events), patch_active([spawn(iso(100))]):
+        with patch.object(Path, "read_bytes", unreadable_events), patch_active([spawn(iso(100))]):
             su = wfcommon.run_state(ri)
         check(su["nodes"]["lane"]["wall"]["wall_s"] == 60
               and "seat_wait" not in su["nodes"]["lane"],
