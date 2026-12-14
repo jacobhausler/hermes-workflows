@@ -65,7 +65,7 @@ class Parity(unittest.TestCase):
         self.assertFalse(validate["ok"], validate)
         rows = validate["errors"]
         self.assertEqual(rows[0]["node"], "include:q")
-        self.assertEqual(rows[0]["field"], "use")
+        self.assertIn("does-not-exist", rows[0]["msg"])
         self.assertIn("example", rows[0])
         run = self.door.act_run({"graph": copy.deepcopy(g), "dry_run": True})
         save = self.door.act_save({"graph": copy.deepcopy(g), "name": "tnz-parity-bad"})
