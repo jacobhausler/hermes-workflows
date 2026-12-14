@@ -8074,6 +8074,20 @@ def _gc_exit_reason(d):
     return "unreadable"
 
 
+def _gc_husk_reason(d):
+    """w2-31: the death's own record when one exists. The claim file
+    (interruptions/<run>.json — the door reaper's ONE claim writer) names what
+    killed the run; without it the cut row states the honest absence. Never a
+    receipt the door FABRICATES: the husk proof is the dead lease, and this is
+    only the reason column."""
+    claim = _common.jload(d / "interruptions" / f"{d.name}.json")
+    if isinstance(claim, dict):
+        for key in ("reason", "observed_reason"):
+            if claim.get(key):
+                return f"husk (no runner exit): {claim[key]}"
+    return "husk (no runner exit; lease proven dead)"
+
+
 def _gc_meta_files(d):
     """The metadata set to tar: every file in the run dir except the work/
     subtree, *.corpus/ subtrees, oversized singletons, and lock identity
@@ -8262,9 +8276,10 @@ def _gc_int_arg(args, name, default):
 def act_gc(args):
     """The ONE bounded reap-or-commit verb (est-orcj9.305). Default dry-run;
     apply:true cuts. Deletion is gated THREE ways: only dirs matching the
-    run-id shape ^\\d{8}-\\d{6}-, only dirs whose runner_exit.json is PRESENT
-    (terminality by presence; reason recorded, never matched), only past the
-    grace window. Metadata is tarred with a verified sha256 before any cut;
+    run-id shape ^\\d{8}-\\d{6}-, only TERMINAL dirs (an exit receipt's
+    presence, or — w2-31 — its PROVEN absence: no runner_exit.json and the
+    admission lease proven dead; the reason is recorded, never matched), only
+    past the grace window. Metadata is tarred with a verified sha256 before any cut;
     the folded size-cap law additionally prunes payload shapes from over-cap
     dirs. The lane pass audits worktrees DECLARED in terminal graphs and
     prunes only MERGED-and-clean linked worktrees. Everything else is
@@ -8317,7 +8332,7 @@ def act_gc(args):
     counts = {"scanned": 0, "terminal": 0, "non_run_id": 0, "protected": 0,
               "live_or_husk": 0, "in_grace": 0, "work_cut": 0, "whole_cut": 0,
               "payload_cut": 0, "archive_failed": 0, "symlinks_skipped": 0,
-              "already_reaped": 0}
+              "already_reaped": 0, "husk_dead": 0}
     report = {"non_run_id": [], "live_or_husk": [], "protected": [],
               "roots_absent": roots_absent}
     cuts = []
@@ -8358,14 +8373,31 @@ def act_gc(args):
                 counts["protected"] += 1
                 report["protected"].append({"run_id": d.name, "by": "pin"})
                 continue
+            _by_absence = False
             if not (d / "runner_exit.json").exists():
-                counts["live_or_husk"] += 1
-                if len(report["live_or_husk"]) < _GC_REPORT_CAP:
-                    report["live_or_husk"].append(
-                        {"run_id": d.name, "age_days": round(_gc_age_days(d), 1)})
-                continue
+                # w2-31 (D45): "terminality is the PRESENCE of runner_exit.json"
+                # left the exact class a crash creates immortal — a run nobody
+                # waits on never gains a receipt, so the reap loop's end state
+                # was unreachable. Absence is terminal when the ADMISSION LEASE
+                # proves the holder dead (the same two-proof read the lock heal
+                # consumes: pid+boottime, then heartbeat; anything unproven
+                # reads live) AND the dir is past the cut windows below. A
+                # legacy dir (lease absent) is unproven: reported, never cut.
+                _lease_v, _ = _common._lease_state(d)
+                if _lease_v != "dead":
+                    counts["live_or_husk"] += 1
+                    if len(report["live_or_husk"]) < _GC_REPORT_CAP:
+                        report["live_or_husk"].append(
+                            {"run_id": d.name, "age_days": round(_gc_age_days(d), 1),
+                             # what the husk test consumed: absence is only as
+                             # good as its proof, and an unproven hung husk
+                             # names why it was spared
+                             "proof": _lease_v})
+                    continue
+                _by_absence = True
+                counts["husk_dead"] += 1
             counts["terminal"] += 1
-            reason = _gc_exit_reason(d)
+            reason = _gc_husk_reason(d) if _by_absence else _gc_exit_reason(d)
             try:
                 graph = json.loads((d / "graph.json").read_text(
                     encoding="utf-8", errors="replace"))
