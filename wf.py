@@ -1020,11 +1020,7 @@ _WAKE_TEMPLATES = {
 # run 20261016-172339-iron-gravity). Drift — a call site waking an event not
 # listed here — is a CLASS GAP: it still wakes on the fixed catch-all body
 # below and prints WORKFLOW_WAKE_UNMAPPED_EVENT; it never goes silent again.
-_WAKE_EVENTS = frozenset({"gate.held", "run.failed", "run.done", "run.partial", "node.action_required",
-                          # runner-emitted mid-flight class (est-fanout-straggler
-                          # sys-nxrhxo; registered at rebase onto the est-jbcrw
-                          # registry so the mapped template carries no alarm)
-                          "fanout.stragglers"})
+_WAKE_EVENTS = frozenset(_WAKE_TEMPLATES)
 
 # Fixed catch-all body — runner-authored like every template: the text table is
 # the only author, so AUTHORITY LAW r5 holds unchanged. The old fail-silent
@@ -1102,7 +1098,8 @@ TEST_SCRATCH_META_KEY = "ephemeral_test"
 # the contract that makes `wait` unnecessary, and the only thing that may suppress a
 # run.done wake is the run's own declared verdict carrying SILENT_MARKER. A malformed
 # or optimistic tier can therefore never leave a run unreported at its boundary.
-_TIERED_WAKE_EVENTS = frozenset({"gate.held", "fanout.stragglers"})
+_TIERED_WAKE_EVENTS = frozenset(event for event, classes in wfcommon.EVENT_CLASSES.items()
+                               if "tiered" in classes)
 WAKE_TIER_DEFAULT = "full"
 
 
@@ -3477,7 +3474,7 @@ def _gate_hold_staleness(run, key, node, graph):
         unparseable record names no verdict, so both read live, in lockstep
         with the spool fold's `_exit_reason_terminal` mirror; a resume boot
         deletes the file), or the newest lifecycle fact in the bounded
-        events tail being run.done/run.failed/run.partial
+        events tail being a terminal event
         (a run.resumed or gate answer event after it means the run is live
         again — the tail adjudicates by the NEWEST fact, not by presence).
     """
@@ -3501,12 +3498,8 @@ def _gate_hold_staleness(run, key, node, graph):
         _exit_doc = jload(run / "runner_exit.json", None)
         if isinstance(_exit_doc, dict) and _terminal_status(_exit_doc.get("reason")):
             return "gate_hold_stale=run_terminal"
-        for ev in reversed(wfcommon.tail_events(run, limit=400)):
-            e = ev.get("event") if isinstance(ev, dict) else None
-            if e in ("run.done", "run.failed", "run.partial"):
-                return "gate_hold_stale=run_terminal"
-            if e in ("run.started", "run.resumed", "gate.released"):
-                break                       # live after the last lifecycle line
+        if wfcommon.latest_gate_close_event(run) is not None:
+            return "gate_hold_stale=run_terminal"
         return None
     except Exception:
         return None

@@ -133,6 +133,38 @@ def iter_event_rows(run_dir):
             if isinstance(row, dict):
                 yield row
 
+# Notice classification is independent of the run-state verdict: e.g. a
+# run.blocked event is a close for pending hold notices, not a typed exit.
+EVENT_CLASSES = {
+    "gate.held": ("urgent", "tiered"),
+    "node.action_required": ("urgent",),
+    "fanout.stragglers": ("tiered",),
+    "run.done": ("terminal",),
+    "run.failed": ("terminal", "urgent"),
+    "run.partial": ("terminal",),
+    "run.stopped": ("terminal",),
+    "run.blocked": ("terminal",),
+    "run.started": ("gate_history_reset",),
+    "run.resumed": ("gate_history_reset",),
+    "gate.released": ("gate_history_reset",),
+}
+
+
+def event_has_class(event, category):
+    return isinstance(event, str) and category in EVENT_CLASSES.get(event, ())
+
+
+def latest_gate_close_event(run):
+    """A close is history only until a newer start/resume/release boundary."""
+    for row in reversed(tail_events(run)):
+        event = row.get("event")
+        if event_has_class(event, "terminal"):
+            return row
+        if event_has_class(event, "gate_history_reset"):
+            break
+    return None
+
+
 _EVENTS_TAIL_WINDOW = 64 * 1024
 
 def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):

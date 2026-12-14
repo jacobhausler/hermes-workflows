@@ -70,12 +70,6 @@ from pathlib import Path
 
 # ---------- tunables (single source; the window is owner-settable, H2) ----------
 WINDOW_S_DEFAULT = 60.0          # batched-lane digest window (owner setting)
-URGENT_EVENTS = frozenset({"run.failed", "node.action_required", "gate.held"})
-# est-sy342.92: the lifecycle CLOSE events — the ones whose per-notice text is
-# the owner's only pointer (dead_end / failed_delta rows, the terminal digest
-# ride it). The grouped digest line carries the newest one's text.
-TERMINAL_EVENTS = frozenset({"run.done", "run.failed", "run.partial",
-                             "run.stopped", "run.blocked"})
 ENTRY_CAP = 200                  # per-owner pending cap (sweep force-delivers)
 ENTRY_MAX_AGE_S = 6 * 3600.0     # age-out: forced fold delivery, never a drop
 MARKER_TTL_S = 900.0             # busy marker freshness (tool boundaries refresh)
@@ -570,12 +564,9 @@ def _gate_held_history(entry):
         if (isinstance(exit_doc, dict)
                 and _exit_reason_terminal(exit_doc.get("reason"))):
             return f"run_terminal_at_{exit_doc.get('at') or '?'}"
-        for ev in reversed(common.tail_events(run, limit=400)):
-            e = ev.get("event") if isinstance(ev, dict) else None
-            if e in ("run.done", "run.failed", "run.partial"):
-                return f"run_terminal_at_{ev.get('ts') or '?'}"
-            if e in ("run.started", "run.resumed", "gate.released"):
-                break                       # live after the last lifecycle line
+        close = common.latest_gate_close_event(run)
+        if close is not None:
+            return f"run_terminal_at_{close.get('ts') or '?'}"
         return None
     except Exception:
         return None
@@ -629,7 +620,8 @@ def render(entries):
             # text. Newest = max by (ts, tid): a TOTAL order because tids are
             # instance-unique (collapse-to-one law — insertion order is not
             # relied on, and a tie on ts is broken by the id).
-            latest = max((g for g in group if g.get("event") in TERMINAL_EVENTS),
+            latest = max((g for g in group if _COMMON is not None
+                          and _COMMON.event_has_class(g.get("event"), "terminal")),
                          key=lambda g: (g.get("ts") or 0.0, g.get("tid") or ""),
                          default=None)
             if latest is not None and latest.get("text"):
@@ -1077,7 +1069,7 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
                  # text lands bearer-redacted (the wake.jsonl settle row mirrors
                  # it); template text carries no credential shapes anyway.
                  "text": _redact(text), "ts": _now(),
-                 "urgent": rec.get("event") in URGENT_EVENTS}
+                 "urgent": _COMMON.event_has_class(rec.get("event"), "urgent")}
         name = f"e-{int(entry['ts'] * 1e6):020d}-{tid}.json"
         # est-sy342.92: the dedupe read, the cap count and the write are ONE
         # critical section. The drain worker's scan and a forced inline drain
