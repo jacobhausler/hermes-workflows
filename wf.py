@@ -32,6 +32,7 @@ import urllib.request
 import uuid
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as _cf_wait
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 # Import hygiene (outbound review NousResearch/hermes-agent#133387 ask #1):
@@ -5141,7 +5142,7 @@ def extract_json(text):
     if text and text.strip():
         if _scan_skipped(text):
             return None, (f"{err}; fallback scan skipped: {len(text.encode('utf-8', 'replace'))} "
-                          f"bytes > WF_HARVEST_SCAN_MAX_BYTES={HARVEST_SCAN_MAX_BYTES}")
+                          f"bytes > WF_HARVEST_SCAN_MAX_BYTES={_runner_env_int('WF_HARVEST_SCAN_MAX_BYTES')}")
     obj = last_balanced_object(text) if text and text.strip() else None
     if obj is not None:   # #9: a fence that won't parse must not hide a valid trailing object
         return obj, None
@@ -5156,11 +5157,27 @@ _DECODER = json.JSONDecoder()   # #111: stdlib decoder replaces the hand-written
 # this byte size the scan is skipped when no fence can be parsed, and the
 # caller gets the honest fallback / honest error naming the limit. Tune per
 # seat with WF_HARVEST_SCAN_MAX_BYTES. NEVER reintroduce a candidate-count cap.
-HARVEST_SCAN_MAX_BYTES = int(os.environ.get("WF_HARVEST_SCAN_MAX_BYTES") or (256 * 1024))
+# Snapshot raw process settings as before; parse only when a feature needs one.
+_RUNNER_ENV = {name: os.environ.get(name) for name in wfcommon.RUNNER_INT_SETTINGS}
+
+
+@lru_cache(maxsize=len(wfcommon.RUNNER_INT_SETTINGS))
+def _runner_env_int(name):
+    value, defect = wfcommon.env_int(name, environ=_RUNNER_ENV)
+    if defect is not None:
+        print(defect["msg"], file=sys.stderr)
+    return value
+
+
+def __getattr__(name):
+    # Preserve direct readers of the two integer attributes.
+    if name in ("HARVEST_SCAN_MAX_BYTES", "_CONFIG_INPUT_WINDOW_MS"):
+        return _runner_env_int("WF_" + name.lstrip("_"))
+    raise AttributeError(name)
 
 def _scan_skipped(text):
     """True when the fallback scan must not run on `text` (est-gg96)."""
-    return len((text or "").encode("utf-8", "replace")) > HARVEST_SCAN_MAX_BYTES
+    return len((text or "").encode("utf-8", "replace")) > _runner_env_int("WF_HARVEST_SCAN_MAX_BYTES")
 
 def last_balanced_object(text):
     """Sprint101 #9: the LAST top-level balanced {...} in stdout that json
@@ -5637,29 +5654,18 @@ def item_records_certified(run, node, byid, results, replayed=()):
 
 # ---------- typed failure classification (facts the RUNNER knows only) ----------
 
-_RETRYABLE_CLASSES = ("transport", "unknown",
-                      # est-sy342.34 (reverses #787's terminal contract on the
-                      # 2026-12-06 field incident): titled-create refusals arrive
-                      # in bursts at a full gateway and clear minutes later. The
-                      # trailer death is STRUCTURAL zero tool calls (the child
-                      # never owned a session — see _STRUCTURAL_ZERO_CLASSES), so
-                      # the transient ladder re-drives it under the node's own
-                      # retry.transient cap and backoff schedule; a create death
-                      # whose state.db row BILLED work still breaks the ladder
-                      # (positive evidence outranks the structural claim) and
-                      # commits terminal at attempt 1, exactly the #787 shape.
-                      "session_create_failed",
-                      # est-orcj9.129: NOT_SENT's own words prove the refusal
-                      # PRECEDED the socket — nothing was sent, so a re-drive
-                      # replays nothing. It is the one disconnect sibling
-                      # allowed in the ladder; the Q4 join still demands the
-                      # affirmative api_calls == 0 (a NO-row miss stays
-                      # fail-closed: the marker's claim is unproven, and
-                      # #874 pins structural-zero to session_create_failed
-                      # alone). DISCONNECTED's "do not resend the work"
-                      # stays OUTSIDE this set: the turn is live at the
-                      # gateway and only _gateway_turn_settle mediates it.
-                      "not_sent")
+_RETRYABLE_CLASSES = wfcommon.TRANSIENT_RETRY_CLASSES   # RETRY_LAW rung "transient"
+# est-sy342.34 (reverses #787's terminal contract on the 2026-12-06 field
+# incident): titled-create refusals arrive in bursts at a full gateway and clear
+# minutes later, and the trailer death is STRUCTURAL zero tool calls — the
+# transient ladder re-drives it under the node's own retry.transient cap. A
+# create death whose state.db row BILLED work breaks the ladder (positive
+# evidence outranks the structural claim) and commits terminal at attempt 1.
+# est-orcj9.129: NOT_SENT's own words prove the refusal PRECEDED the socket —
+# nothing was sent, so a re-drive replays nothing; it is the one disconnect
+# sibling in the ladder. VIEWER_DISCONNECTED stays OUT: the turn is live at the
+# gateway and only _gateway_turn_settle mediates it.
+# Rung membership lives in wfcommon.RETRY_LAW (ONE table); these names are derived.
 # est-sy342.34: classes whose death PROVES zero tool calls by construction —
 # the child could not attach to (or create) its session, so no turn of work
 # ever ran and no side effect can replay. The state.db join cannot carry this
@@ -5700,21 +5706,15 @@ def _retry_caps(node):
             else wfcommon.RETRY_DEFAULTS["bounded"])
 
 
-_BOUNDED_RETRY_CLASSES = ("transport", "early_death", "cap_exhausted", "timeout",
-                          # est-2ek.1.541: a malformed turn (final reply IS serialized
-                          # tool-call markup, turn_exit_reason unknown) by definition made
-                          # real tool calls — the bounded (tool-progress) ladder is the
-                          # right re-drive channel; never Q4 (zero-calls evidence is the
-                          # wrong proof here) and never beyond the node's bounded cap
-                          # (retry.bounded, default ONE — hw-23c tunable 0..8).
-                          "malformed_turn",
-                          # lease-busy (2026-10-03 field evidence): the child lost the
-                          # session-lease race — the CLI waited it out, refused to process
-                          # the message, and exited 130. A transient collision, not a
-                          # verdict on the work: a bounded re-drive as a FRESH session,
-                          # default exactly ONE (hw-23c: retry.bounded tunable 0..8;
-                          # see _is_lease_busy for the two-fact pin).
-                          "lease_busy")
+_BOUNDED_RETRY_CLASSES = wfcommon.BOUNDED_RETRY_CLASSES   # RETRY_LAW rung "bounded"
+# est-2ek.1.541: malformed_turn (final reply IS serialized tool-call markup) by
+# definition made real tool calls — the bounded (tool-progress) ladder is the
+# right re-drive channel, never Q4 (zero-calls is the wrong proof here) and never
+# beyond the node's bounded cap (retry.bounded, default ONE — hw-23c tunable 0..8).
+# lease_busy (2026-10-03 field evidence): the child lost the session-lease race —
+# the CLI waited it out, refused to process the message, and exited 130. A
+# transient collision, not a verdict on the work: a bounded re-drive as a FRESH
+# session, default exactly ONE (see _is_lease_busy for the two-fact pin).
 _BOUNDED_RETRY_BACKOFF = 5.0
 RESUME_LINE = "Do not redo finished work; continue from the state above."
 
@@ -6343,132 +6343,10 @@ _STDOUT_CAP_TOKENS = _CAP_TOKENS[:3]
 # closed set, so tests/test_error_classes_exhaustive_vb65.py refuses a committed
 # class ever falling out of it (observed-only pins miss unwalked paths). The
 # tags below name only the bead that minted each class; the law rides the row.
-ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
-                           "timeout", "transport", "transport_exhausted",
-                           "fatal_quota",  # #24 — historical spelling of the quota law (records keep it; see quota_exhausted)
-                           "ratelimit",  # #54
-                           "route_unavailable",  # #25
-                           "quota_exhausted",  # E21 — deterministic account-state 429; carries {identity, reset}, never consumes the attempt cap
-                           "incomplete_work", "early_death", "cancelled",
-                           "schema", "spawn", "inputs", "killed",
-                           "answer_schema_invalid",  # the #4 harvest declined a parseable answer; terminal like schema
-                           "quorum", "fanout_empty", "crashed", "unknown",
-                           # est-13z1: the node's output claims an estate bead was
-                           # closed; the runner read the store itself (`bd show`)
-                           # and it is NOT closed. A proven-fail like
-                           # effect_receipt/lane_wreckage — never retried, since
-                           # the store says what it says.
-                           "bead_close",
-                           # est-byft8: a queued spawn refused at the Popen instant
-                           # because an amend/delete moved its effective fingerprint
-                           # while it waited for a seat; the scheduler reloads and re-drives.
-                           "stale_graph",
-                           # est-3acn: a spawn refused at the run_child seam BEFORE
-                           # submit because the run/node RunBudget (tokens-only cap;
-                           # USD excluded per the cost-trust law, issue #124) had no
-                           # headroom left. Terminal: outside every retry/fallback
-                           # whitelist; the runner finalizes a graceful `partial`
-                           # and budget_ledger.json names what never launched.
-                           "budget_exhausted",
-                           # HW-CEIL (fix/node-call-ceilings): a node that declared
-                           # max_api_calls / max_input_tokens EXCEEDED its ceiling
-                           # while live — the runner sampled the telemetry sidecar
-                           # at its existing poll seam, killed the child tree (the
-                           # same death proof the wall-kill gives) and committed this
-                           # typed death naming the ceiling and the observed value.
-                           # The spawn already happened, so this is not a preflight
-                           # refusal: terminal like budget_exhausted — absent from
-                           # every retry/fallback whitelist, outside BOTH ladders.
-                           "ceiling_exceeded", "submit_outcome_unknown",
-                           # est-2ek.1.660: a (re-)drive refused at startup because a
-                           # declared lane still carries the dead attempt's
-                           # uncommitted TRACKED wreckage — bank it, then re-drive.
-                           "lane_wreckage",
-                           # est-imp1z (WF-GRAFT-2): the child's self-reported
-                           # node_outcome token declares failure — the node's
-                           # own verdict outranks the exit code. Deterministic by
-                           # definition: outside BOTH retry ladders.
-                           "declared_failure",
-                           # est-ilnvx: the W0 admission door refused the spawn
-                           # before Popen — create-rate red past the bounded
-                           # park (or a wall too short to afford one). The
-                           # seat_wait twin: the child never existed; the door
-                           # ledger and status seats:true say why.
-                           "door_wait",
-                           # est-2ek.1.856 (B3): the seat-cap knob (WORKFLOW_MAX_SEATS
-                           # env / config workflows.max_seats) named a non-integer or
-                           # a value outside [4, 128]. The door refuses the whole launch
-                           # with it; a runner that sees it flip invalid mid-run fails
-                           # the node with it. Operator input error: never retried,
-                           # never silently defaulted.
-                           "seat_cap",
-                           # committed by the seat floor / policy gate
-                           # (wf forbidden_model sites) and by unmet input deps
-                           # (_fail_precondition). AGENTS.md cites this set as
-                           # THE closed set — it must be exhaustive; the static
-                           # pin tests/test_error_classes_exhaustive_vb65.py
-                           # fails the build if a committed class ever falls
-                           # out of it (the B1-class pin only sees OBSERVED
-                           # classes, so an unwalked path slipped through).
-                           "forbidden_model", "precondition",
-                           # est-2ek.1.765: a fan-out aggregate REFUSED done
-                           # because the canonical per-item records on disk do
-                           # not back its claimed completion (missing, frozen at
-                           # the spawn-time running record, efp-invalid, or the
-                           # committed output diverges from all_results).
-                           "item_record",
-                           # est-2ek.1.541: rc!=0 death whose reply IS serialized
-                           # tool-call markup rendered as text — typed, not generic unknown.
-                           "malformed_turn",
-                           # est-orcj9.129: the core gateway's disconnect PAIR
-                           # (hermes_cli/gateway_client.py DISCONNECTED/NOT_SENT)
-                           # are lifecycle facts, never `unknown`. NOT_SENT proves
-                           # the refusal PRECEDED the socket (nothing ran, so the
-                           # transient ladder may re-drive it behind its own zero
-                           # evidence); DISCONNECTED proves a turn is IN FLIGHT AT
-                           # THE GATEWAY while the viewer died, so the class is
-                           # terminal at the first attempt and the death record
-                           # carries gateway_settlement: the session resolved
-                           # through the spawn-title join plus the channel dialled
-                           # to settle it (see _gateway_turn_settle).
-                           "not_sent", "viewer_disconnect",
-                           # est-g2xx: the global agent-seat semaphore stayed full
-                           # past the node wall — typed, never a blind spawn.
-                           "seat_wait",
-                           # est-g255 P255-5: semaphore full and no process-
-                           # ancestry channel (/proc or ps) to prove nested
-                           # lending — refused typed, never a silent deadlock.
-                           "seat_unsupported",
-                           # #61: an attempt that exited while its own process group
-                           # still held live backgrounded work — terminal, in BOTH ladders.
-                           "left_live_descendants",
-                           # est-tmuu: a deterministic provider/alias config death (see
-                           # _CONFIG_INPUT_WINDOW_MS) — terminal, in BOTH ladders.
-                           "config_input",
-                           # #758 (v2.3.0) types the CLI's titled-session create
-                           # refusal (see _is_session_create_line). est-sy342.2
-                           # (#787) first made it TERMINAL at attempt 1;
-                           # est-sy342.34 REVERSES that posture on fresh field
-                           # evidence (2026-12-06 14:06Z: 13 failed creates in
-                           # 8 min across three runs, door green throughout):
-                           # create deaths arrive in bursts at a full gateway
-                           # and clear minutes later, and the trailer death is
-                           # STRUCTURAL zero tool calls — the child never
-                           # attached to a session, so the transient ladder is
-                           # the safe re-drive channel (see
-                           # _STRUCTURAL_ZERO_CLASSES; positive billed-row
-                           # evidence still keeps the death terminal). A
-                           # committed-late create may mint a second title for
-                           # the retried attempt — the accepted price of not
-                           # dead-lettering the roster; the orphan rows carry
-                           # api_call_count 0 and no client. The door ledger
-                           # reads the death `create_failed`, which arms the
-                           # storm signal (amber >= 1, red >= 3).
-                           "session_create_failed",
-                           "route_substitution_denied",  # est-2ek.1.641 — post-admission substitution is a denial, never silent re-billing
-                           "route_inexpressible",  # #483 — the pin cannot ride this host's launch argv; terminal, same posture as budget_exhausted
-                           "lease_busy",  # see _is_lease_busy (two-fact pin) — bounded transient, one FRESH-session re-drive
-                           "effect_receipt"))  # est-pygyy (#56) — proven-fail at the commit edge; the run never reaches run.done over a false publication
+# The closed set is wfcommon.RETRY_LAW's key set — ONE table carrying each
+# class's retry rungs (w2-01). ERROR_CLASSES stays the frozenset every consumer
+# and the doc/death-table pins read; the roster itself is no longer re-typed here.
+ERROR_CLASSES = frozenset(wfcommon.RETRY_LAW)
 _AGENT_FAIL_PREFIX = "hermes -z: agent failed:"
 # turn_failure_copy.py ends every non-retryable failure with a fixed-format trailer
 # `Provider said: <summary>`; api_error_summary.py:73 formats the summary as
@@ -6887,7 +6765,6 @@ def _classify_rc_output(out):
 # + ~17% headroom). The OUT-window harvest twins (jam8 T9, tmuu (d)) are
 # window-relative so the control keeps its meaning on any host. Set
 # WF_CONFIG_INPUT_WINDOW_MS to retime without a code change.
-_CONFIG_INPUT_WINDOW_MS = int(os.environ.get("WF_CONFIG_INPUT_WINDOW_MS", "3500"))
 _CONFIG_INPUT_TOKENS = ("unknown provider", "not a known provider",
                         "provider not found", "no provider named")
 
@@ -6928,7 +6805,7 @@ def _classify_config_input(out, ms):
     within _CONFIG_INPUT_WINDOW_MS of spawn AND its capture carries a
     provider/alias config-error marker line. Returns (False, None) otherwise;
     the caller keeps the existing classification exactly."""
-    if ms is None or ms >= _CONFIG_INPUT_WINDOW_MS:
+    if ms is None or ms >= _runner_env_int("WF_CONFIG_INPUT_WINDOW_MS"):
         return False, None
     for l in (out or "").splitlines():
         low = l.strip().lower()
@@ -7076,7 +6953,7 @@ def _harvest_workdir(run, node, index, schema, spawn_started_ns, out=None):
         if p.is_symlink() or not p.is_file():     # regular file ONLY
             return None
         st = p.stat()
-        if st.st_size > HARVEST_SCAN_MAX_BYTES:   # oversized = no adoption, death stands
+        if st.st_size > _runner_env_int("WF_HARVEST_SCAN_MAX_BYTES"):   # oversized = no adoption, death stands
             return None
         if st.st_mtime_ns < int(spawn_started_ns):  # stale (even same-second) = no adoption
             return None
@@ -16065,7 +15942,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             auto_race = (explicit_quorum is None and not wait_all
                          and n_wave >= wfcommon.FANOUT_DEFAULT_RACE_MIN_ITEMS)
             race = explicit_quorum is not None or auto_race
-            quorum = explicit_quorum or (n_wave // 2 + 1)
+            quorum = explicit_quorum or wfcommon.implicit_quorum(n_wave)
             # est-06xk (#123) drain-with-deadline, widened by the flip:
             # `quorum_drain_s` (door-validated number >= 0) bounds the in-flight
             # SIGKILL by drain_s seconds on ANY racing wave — stragglers already
@@ -17561,9 +17438,9 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     hold = kind == "hold"
     w = gate.get("wait") or {}
     kind = kind or ("check" if w.get("until_argv") else "timer")
-    every = float(w.get("every_s", 60))
+    every = float(w.get("every_s", wfcommon.GATE_WAIT_DEFAULTS["every_s"]))
     t0 = time.time()
-    deadline = None if hold else t0 + float(w.get("timeout_s", 3600))
+    deadline = None if hold else t0 + float(w.get("timeout_s", wfcommon.GATE_WAIT_DEFAULTS["timeout_s"]))
     wait_until = t0 + float(w.get("wait_s", 0))
     attempt, last, _wv = 0, {}, None
     _res_warned = False   # est-orcj9.233: warn-once stamp, persisted in the park mirror
@@ -20256,14 +20133,20 @@ def _cli_validate(argv):
 
 
 if __name__ == "__main__":
+    register_usage = "wf.py register-job <run_id> <node_id> <pid> <artifact> <log>"
     if len(sys.argv) == 7 and sys.argv[1] == "register-job":
+        try:
+            pid = int(sys.argv[4])
+        except ValueError:
+            print(f"usage: {register_usage}", file=sys.stderr)
+            sys.exit(2)
         r = find_run(sys.argv[2])
         graph = jload(r / "graph.json") or {}
         byid = {n["id"]: n for n in graph.get("nodes", [])}
         n = byid.get(sys.argv[3])
         if r.name != sys.argv[2] or not n or n.get("type") != "agent":
             raise SystemExit("register-job requires an exact run and agent node id")
-        register_job(r, n, byid, int(sys.argv[4]), sys.argv[5], sys.argv[6])
+        register_job(r, n, byid, pid, sys.argv[5], sys.argv[6])
         print("WORKFLOW_JOB_REGISTERED " + n["id"])
         sys.exit(0)
     # est-ip975 PR-2: the watchdog cron entry. PR-1's generated shim execs this
@@ -20548,7 +20431,7 @@ if __name__ == "__main__":
               "| wf.py gc [--apply] [--grace-days=N] [--age-days=N] [--cap-bytes=N] "
               "[--runs-root=PATH]... [--protect=NAME]... [--json] "
               "| wf.py recover <run_id> | wf.py tick "
-              "| wf.py register-job <run_id> <node_id> <pid> <artifact> <log>"); sys.exit(2)
+              f"| {register_usage}"); sys.exit(2)
     # 5c37b19 guard 2 (belt-and-braces): a runner whose cwd was deleted mid-life dies
     # on the FIRST relative-path/cwd-touching call. HERE is durable — the same dir
     # __init__.py pins as the spawn cwd — so recover there before main() can raise.
