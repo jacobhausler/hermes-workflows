@@ -17611,6 +17611,8 @@ def main(run_id):
             # restart/stop written by amend/stop before taking the parked verdict.
             _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))
             if _v is _REPASS: continue
+            if _terminal_status(_v) == "failed":
+                _write_summary(run, rs.graph, "failed", rs.nodes)
             _notice_last_boundary_drain(
                 run, rs.graph, f" ({','.join(n['id'] for n in failed)})", _v)
             return _v
@@ -17844,8 +17846,8 @@ def main(run_id):
                 log(run, "on_exit.error", error=f"{type(exc).__name__}: {exc}")
     return reason
 
-def finalize(run, graph, status, skip_ledger=None):
-    nodes = wfcommon.workflow_nodes(graph)
+def _write_summary(run, graph, status, nodes):
+    failed = []
     lines = [f"# Workflow '{graph.get('name', 'workflow')}' — {status}"]
     # est-p318w: every node, graph order, status + output. Rendering only
     # done/partial LEAVES left a bare header whenever the sole leaf was
@@ -17860,12 +17862,31 @@ def finalize(run, graph, status, skip_ledger=None):
             # commit-with-note challenge — name it on the status line, never a
             # bare `done` (an unchallenged line stays main's bytes).
             _line += " (route_challenge)"
+        severity = rec.get("status")
+        if severity in ("failed", "partial"):
+            if severity == "failed":
+                failed.append(n["id"])
+            attempts = rec.get("attempts")
+            _line += (f" (error_class: {rec.get('error_class') or 'unknown'}; "
+                      f"attempts: {attempts if type(attempts) is int else 'unknown'})")
         lines.append(_line)
         if rec.get("output") is not None:
             lines.append("\n```json\n"
                          + json.dumps(rec.get("output"), ensure_ascii=False, indent=2, default=str)
                          + "\n```")
-    (run / "summary.md").write_text("\n".join(lines) + "\n")
+    started = wfcommon._iso_epoch((jload(run / "run.json", {}) or {}).get("started"))
+    duration = max(0, int(time.time() - started)) if started is not None else None
+    meters = wfcommon.fold_child_metrics(wfcommon.run_child_metrics(run, graph=graph).values()) or {}
+    tokens = f"{meters.get('tokens_in', 'unknown')}/{meters.get('tokens_out', 'unknown')}"
+    lines.extend([f"\nState: {status} (duration: {str(duration) + 's' if duration is not None else 'unknown'})",
+                  f"Tokens in/out: {tokens}; failed_nodes: {', '.join(failed) or 'none'}",
+                  "Next: redrive" if status == "failed" else "Next: status"])
+    wfcommon.record_io.write(run / "summary.md", "\n".join(lines) + "\n")
+
+
+def finalize(run, graph, status, skip_ledger=None):
+    nodes = wfcommon.workflow_nodes(graph)
+    _write_summary(run, graph, status, nodes)
     # est-orcj9.18.1: the skip ledger rides the run.done line (the debt check ran
     # before this call; every row here is PAID). Honest absence: no key without
     # rows; bounded by wfcommon.SKIP_LEDGER_ROW_CAP with rows_total naming the
