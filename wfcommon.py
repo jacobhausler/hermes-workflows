@@ -8223,10 +8223,6 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     outcome = (exit_state or {}).get("outcome") if isinstance(exit_state, dict) else None
     if outcome not in VERDICT_OUTCOMES:
         outcome = verdict_outcome(verdict)
-    _unproven = (outcome == "interrupted" and exit_state is not None
-                 and verdict in ("stale", "crashed (no exit record)")) or \
-                (_stop_row is not None and isinstance(exit_state, dict)
-                 and exit_state.get("reason") == "stale")
     if outcome == "done" and not unreceipted and not any(s == "failed" for s in states.values()) \
             and not open_rework_faces(r, graph["nodes"]):   # MF3a: no success publishes over an unsettled face
         status = "done"
