@@ -1270,15 +1270,18 @@ _ROUTE_MATCH_KEYS = ("model", "tier", "provider")
 # bake is dropped and re-proved by this submit's ping (never trusted from the author).
 
 def _provider_pin_surface():
-    """w2-14: the surface an explicit `provider:` PIN is measured against.
+    """The surface an OPAQUE model literal's `provider:` pin is credited against at model
+    resolution (`_provider_claim_ok`): the seat's own `providers:` table ids plus the
+    provider ids core reports as credentialed. A routing aggregator's vendor namespaces
+    are NOT provider claims and never enter this set (est-2ek.1.46) — `anthropic/…` is a
+    model literal, `provider: anthropic` is a claim this set answers. An EMPTY surface
+    means the seat declared no provider surface at all, so the pin passes: absence of
+    evidence never blocks (#25).
 
-    Exactly the launch gate's declared half (`_provider_door_refusal`): the seat's
-    own `providers:` table plus the provider ids core reports as credentialed. A
-    routing aggregator's vendor namespaces are NOT provider claims and never enter
-    this set (est-2ek.1.46) — `anthropic/…` is a model literal, `provider: anthropic`
-    is a claim this set answers. An EMPTY surface means the seat declared no
-    provider surface at all, so the pin passes: absence of evidence never blocks
-    (#25), and the launch gate fails open on the same condition.
+    The door's REFUSAL law is not here: `_provider_unrouted_claims` owns it, and it adds
+    two things this set cannot express — the vendor half (a `provider/` model prefix may
+    ride an aggregator's own namespaces) and the (e) declared-table precondition (an
+    explicit pin is unknown only against a seat that DECLARED a `providers:` table).
 
     Integration note: this predicate plus `_route_intent_rows` are the door half of
     plan T04's `parse_route(node)`; when that lands in wfcommon, they collapse into it.
@@ -1291,7 +1294,15 @@ def _provider_pin_surface():
 
 
 def _provider_claim_ok(provider):
-    """Is this explicit `provider:` a name the seat declares it serves?"""
+    """Is this explicit `provider:` a name the seat declares it serves?
+
+    est-av3oj (e): the SAME declared-table precondition the door refusal runs on — an
+    explicit pin contradicts a DECLARATION, so a seat with no `providers:` table of its
+    own has declared no pin surface and the claim rides today's rule (a credential-only
+    seat is not a declaration; `_provider_pin_surface` is only ever consulted once there
+    is one, and carries the credentialed half so a stock aggregator pin still resolves)."""
+    if not _configured_provider_ids():
+        return True             # no declared surface: absence of evidence never blocks (#25)
     surface = _provider_pin_surface()
     return not surface or provider in surface
 
@@ -2303,12 +2314,13 @@ def _seat_provider_ids(tiers=None, seat=None, credentialed=None):
         out |= {str(x) for x in (credentialed[0] or set())} | {str(x) for x in (credentialed[1] or set())}
     return out
 
-def _provider_door_refusal(graph, routes=None):
-    """est-av3oj W3-S1 (c′) + the still-real door half of (e): a node that names a
-    provider this seat cannot route is refused at the submit door — before the ping, the
-    run dir and the first Popen — instead of passing through unsplit and dying in the
-    child on core's Unknown-provider banner (the HTTP-400 class est-2ek.1.46 records, and
-    the typo class plan v8 §6 S1 (e) asks typed for).
+def _provider_unrouted_claims(graph, routes=None, *, pins_only=False):
+    """est-av3oj W3-S1 (c′) + the still-real door half of (e): the ONE provider-claim
+    evaluator. A node that names a provider this seat cannot route is refused at the
+    submit door — before the ping, the run dir and the first Popen — instead of passing
+    through unsplit and dying in the child on core's Unknown-provider banner (the
+    HTTP-400 class est-2ek.1.46 records, and the typo class plan v8 §6 S1 (e) asks typed
+    for).
 
     Two claim forms are checked, because an author writes both, and they are measured
     against DIFFERENT sets: the `provider/` prefix of a literal the door did NOT split
@@ -2324,17 +2336,25 @@ def _provider_door_refusal(graph, routes=None):
     pinned est-2ek.1.46 exclusion, read from data rather than from a list of provider
     names this repo would have to keep current).
 
+    `pins_only` is the PRE-RESOLUTION shape (w2-14 route intent / `validate`): the
+    explicit pin is decidable off author bytes, the `provider/` prefix is not — the
+    resolver has not split (or refused to split) the literal yet, so the prefix half
+    stays the launch gate's. Both shapes must agree on the pin, or `validate` and `run`
+    answer differently about the same claim.
+
     Fail-open law (#25): each claim class is measured against the surface that defines it,
     and a class with no surface to be unknown against stays today's prefix-only rule. The
     compound prefix needs a seat that names providers at all (a `providers:` key or a
     provider-prefixed alias/tier target); the explicit `provider:` pin needs the seat's OWN
-    `providers:` table, because that pin contradicts a declaration rather than a hint. Both
-    need the credential read to answer: a host where core cannot be asked, or a seat with no
-    provider surface, keeps today's rule and launches — the same "missing evidence never
-    blocks" the liveness gate runs on, and the clause that keeps a stdlib-only door host
-    unchanged.
-    The catalog also rides stderr (delta (e)); a closed or hostile stderr cannot lose the
-    refusal, which is in the returned text. Returns the error string or None.
+    `providers:` table, because that pin contradicts a declaration rather than a hint — a
+    seat that names providers only inside alias targets, or only through a credential, has
+    declared no pin surface. Both need the credential read to answer: a host where core
+    cannot be asked, or a seat with no provider surface, keeps today's rule and launches —
+    the same "missing evidence never blocks" the liveness gate runs on, and the clause that
+    keeps a stdlib-only door host unchanged.
+
+    Returns None when nothing is refused, else {"bad": [claims], "providers": str,
+    "vendors": str, "prov": provenance} for `_provider_unrouted_text` to render.
     """
     tiers, seat = model_tiers(), _seat_model_cfg()
     configured = _seat_provider_ids(tiers, seat)
@@ -2356,12 +2376,11 @@ def _provider_door_refusal(graph, routes=None):
     pin_lowered = {str(a).strip().lower() for a in pin_accept}
     vendor_only = {str(v).strip().lower() for v in (vendors or set())} - pin_lowered
     bad = []
-    for n in graph["nodes"]:
-        if n.get("type") != "agent" or not n.get("model"):
+    _nodes = graph.get("nodes") if isinstance(graph, dict) else None
+    for n in (_nodes if isinstance(_nodes, list) else []):
+        if not isinstance(n, dict) or n.get("type") != "agent" or not n.get("model"):
             continue                                   # unpinnable: nothing to hold
         nid = n.get("id")
-        ent = (routes or {}).get(nid) or {}
-        written = (ent.get("requested") or {}).get("model") or n.get("model")
         pin = n.get("provider")
         if pin:
             if not declared:
@@ -2369,7 +2388,11 @@ def _provider_door_refusal(graph, routes=None):
             claim, form = str(pin), "provider pin"
             if claim.strip().lower() in pin_lowered:
                 continue
+        elif pins_only:
+            continue                 # the `provider/` prefix needs the resolver's split
         else:
+            ent = (routes or {}).get(nid) or {}
+            written = (ent.get("requested") or {}).get("model") or n.get("model")
             pre, sep, rest = str(written).partition("/")
             if not sep or not pre.strip() or not rest.strip():
                 continue                               # bare slug: rides the seat default
@@ -2382,20 +2405,40 @@ def _provider_door_refusal(graph, routes=None):
         return None
     # The remedy proposes replacement provider pins, so the provider list carries no
     # vendor namespaces; they are named separately as model-literal prefixes only.
-    p_cat = ", ".join(sorted(pin_lowered, key=str.lower))
-    v_cat = ", ".join(sorted(vendor_only, key=str.lower)) or "(none)"
+    return {"bad": bad,
+            "providers": ", ".join(sorted(pin_lowered, key=str.lower)),
+            "vendors": ", ".join(sorted(vendor_only, key=str.lower)) or "(none)",
+            "prov": prov}
+
+
+def _provider_unrouted_text(claims):
+    """The ONE prose for a `_provider_unrouted_claims` answer: the (c′)/(e) message plus
+    the catalog on stderr (delta (e)). ONE renderer on purpose — the pre-resolution gate
+    and the launch gate answer the same claim, and a second phrasing is exactly how the
+    shipped `provider_unrouted at submit` contract and its evidence (provenance, as-of,
+    configured catalog) went missing from the operator's view. A closed or hostile
+    stderr cannot lose the refusal, which is in the returned text."""
+    p_cat, v_cat, prov = claims["providers"], claims["vendors"], claims["prov"]
     try:
         print(f"provider_unrouted: this seat routes providers: {p_cat}; vendor namespaces "
               f"(model-literal prefixes, never provider pins): {v_cat} "
               f"(evidence {prov['source']}; as-of {prov['as_of']})", file=sys.stderr)
     except Exception:
         pass                                           # a closed stream never loses the refusal
-    return ("provider_unrouted at submit — " + "; ".join(bad)
+    return ("provider_unrouted at submit — " + "; ".join(claims["bad"])
             + f" — neither credentialed nor configured on this seat (providers: {p_cat}; "
               f"vendor namespaces ride model literals but are never provider pins: {v_cat}; "
               f"evidence {prov['source']}; as-of {prov['as_of']}) — repoint the node to one "
               f"of those providers, or write a bare model id and let the seat default route "
               f"it: this door never substitutes a provider for a name it cannot route.")
+
+
+def _provider_door_refusal(graph, routes=None):
+    """The launch half of the provider door: `_provider_unrouted_claims` sees the
+    resolved routes (so the `provider/` prefix claim is decidable), the text is the ONE
+    renderer. Returns the error string or None."""
+    claims = _provider_unrouted_claims(graph, routes)
+    return _provider_unrouted_text(claims) if claims else None
 
 
 # (w2-012 merge) _seat_aliases()/_seat_default() deleted: thin wrappers re-invoking a
@@ -3446,19 +3489,23 @@ def _route_intent_rows(graph, committed=None):
       documented amend flow resubmits committed graph.json verbatim). Anything else
       is refused naming `tier`: a tier is a route SELECTOR, never a receipt of what
       ran.
-    * an explicit `provider` claims a name this seat must route. It is measured
-      against the seat's provider surface (alias/tier prefixes + configured
-      providers + credentialed providers). An EMPTY surface means the host cannot
-      answer, so the claim passes — absence of evidence never blocks, the same
-      fail-open law `_provider_door_refusal` keeps at launch. This is the offline
-      half: `validate` now refuses an unrouted provider the launch door would have
-      refused after the ping.
+    * an explicit `provider` claims a name this seat must route. It is measured by the
+      ONE evaluator the launch gate uses (`_provider_unrouted_claims`, pins_only) — the
+      same accepted set, the same (e) law that the pin needs the seat's OWN `providers:`
+      table to be unknown against, the same text and the same catalog/evidence line on
+      stderr. An EMPTY surface means the host cannot answer, so the claim passes —
+      absence of evidence never blocks, the same fail-open law `_provider_door_refusal`
+      keeps at launch. This is the offline half: `validate` now refuses an unrouted
+      provider the launch door would have refused after the ping, with ONE refusal for
+      the claim instead of two dialects of it (a pre-resolution gate that restated the
+      law is how the shipped `provider_unrouted at submit` text and its evidence stopped
+      reaching the operator, and how a credentialed-only seat began refusing a pin it
+      had declared nothing about).
 
     `_resolve_models`' accept arm no longer treats a PRESENT provider as proof of a
     model the seat never checked (see its `_provider_known` arm).
     """
     tiers = model_tiers()
-    surface = _provider_pin_surface()
     rows = []
     _nodes = graph.get("nodes")
     for n in (_nodes if isinstance(_nodes, list) else []):
@@ -3483,15 +3530,15 @@ def _route_intent_rows(graph, committed=None):
                          "msg": f"tier {tier!r} rides beside model {model!r} — a tier is a "
                                 f"route selector, not a receipt; send ONE of them, or the "
                                 f"tier's own target. Tiers: {sorted(tiers)}"})
-        provider = n.get("provider")
-        if isinstance(provider, str) and provider and surface and provider not in surface:
-            near = _did_you_mean(provider, sorted(surface))
-            rows.append({"node": n.get("id"), "field": "provider",
-                         "msg": "provider_unrouted — provider "
-                                + repr(provider) + " is not one this seat routes"
-                                + (f" — did you mean {near[0]!r}?" if near else "")
-                                + f"; known: {sorted(surface)}; write a bare model id "
-                                  f"and let the seat default route it, or name one of those"})
+    # est-av3oj (c′)/(e) at the PRE-RESOLUTION door: the pin is measured by the launch
+    # gate's own evaluator, so `validate` and `run` answer the same claim with the same
+    # text (provenance + configured catalog + vendor namespaces on stderr) and the same
+    # accept set. ONE row, head == the launch refusal: a second per-node phrasing is the
+    # dialect drift this collapses.
+    claims = _provider_unrouted_claims(graph, pins_only=True)
+    if claims:
+        rows.append({"node": None, "field": "provider",
+                     "msg": _provider_unrouted_text(claims)})
     return rows
 
 
