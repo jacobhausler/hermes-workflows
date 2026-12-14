@@ -743,18 +743,8 @@ def _stamp_served(meta, result, node=None, index=None):
             # sessions.model is only the FINAL route. Core's per-call usage table
             # preserves every main-loop model even when a later --continue switches
             # back to the pin. Auxiliary tasks are not this node's served route.
-            import sqlite3
-            try:
-                db = Path(_route_home(result)) / "state.db"
-                with sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5) as c:
-                    rows = c.execute(
-                        "select distinct u.model from session_model_usage u "
-                        "join sessions s on s.id=u.session_id "
-                        "where (s.title=? or substr(s.title,1,?)=?) "
-                        "and u.task='' and u.api_call_count>0",
-                        (skey, len(skey) + 2, skey + "#a")).fetchall()
-            except (sqlite3.Error, OSError):
-                rows = []                 # older core / offline DB: existing law
+            # The ONE state.db door owns the schema and the fault policy ([]).
+            rows = [(m,) for m in wfcommon.session_billed_models(skey, home=_route_home(result))]
             if rows:   # est-2ek.1.774: the record names every main-loop model billed
                 result["billed_models"] = [str(m) for (m,) in rows if m]
             if not result.get("route_challenge"):
@@ -7240,14 +7230,12 @@ def _session_has_messages(skey, home=None):
     never a guess."""
     if not skey:
         return None
-    import sqlite3
-    home = Path(home) if home else hermes_home()
-    db = home / "state.db"
+    db = wfcommon.state_db(home)                    # the ONE state.db path law
     if not db.exists():
         return None
     title = f"{skey}#a0"   # every spawn is a fresh skey; the re-drive resumes '<skey>#a0'
     try:
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        c = wfcommon.state_db_ro(db)
         try:
             if not c.execute("select 1 from sessions where title=? limit 1", (title,)).fetchone():
                 return None   # no sessions row: honest absence, not a dead session
@@ -7298,12 +7286,11 @@ def _titled_session_row_read(title, home=None):
     if not title:
         return None, False
     import sqlite3
-    home = Path(home) if home else hermes_home()
-    db = home / "state.db"
+    db = wfcommon.state_db(home)                    # the ONE state.db path law
     if not db.exists():
         return None, False
     try:
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        c = wfcommon.state_db_ro(db)
         try:
             return bool(c.execute(
                 "select 1 from sessions where title=? limit 1",
@@ -7360,7 +7347,7 @@ def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
             homes.append(Path(h))
     unknown = False
     for h in homes:
-        if not (h / "state.db").exists():
+        if not wfcommon.state_db(h).exists():
             continue                        # definitive absence at this home
         r, transient = _titled_session_row_read(title, h)
         if r is None:
@@ -9246,8 +9233,7 @@ def _lane_turn_rows(skey, home=None):
     if not (isinstance(skey, str) and skey):
         return [], "ok"
     hi = skey[:-1] + ";" if skey.endswith(":") else skey + "#b"
-    home = Path(home) if home else hermes_home()
-    db = Path(home) / "state.db"
+    db = wfcommon.state_db(home)                    # the ONE state.db path law
     if not db.exists():
         return None, "absent"
     rows = None
@@ -9270,7 +9256,7 @@ def _lane_turn_rows(skey, home=None):
         # unreadable authority, which refuses (fail-closed stays true) but
         # names the wrong reason.
         try:
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            c = wfcommon.state_db_ro(db)
             try:
                 # F1 (est-sy342.102): tool_call_count rides the row read — a
                 # turn parked in one long tool call shows no api delta and
@@ -9620,15 +9606,14 @@ def _end_run_turns(meta, why="term"):
     run = meta.get("_run")
     if run is None:
         return
-    db = Path(hermes_home()) / "state.db"
+    db = wfcommon.state_db()                        # the ONE state.db path law
     if not db.exists():
         return
-    import sqlite3
     lo = f"wf:{Path(run).name}:"
     rows = None
     for _try in range(12):      # same hot-journal law as _lane_turn_rows
         try:
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            c = wfcommon.state_db_ro(db)
             try:
                 rows = c.execute("select id, title from sessions where ended_at is null "
                                  "and title >= ? and title < ?",
@@ -11819,18 +11804,17 @@ def _gateway_turn_settle(title, home, wait_deadline=None):
     # est-sy342.113 B1(2): a MISSING state.db is DEFINITE absence — the same
     # honest-absence law `_lane_turn_rows` applies (`absent` before any
     # retry). Retrying it is what stalled every spawn of the fan-storm red.
-    if not (home / "state.db").exists():
+    if not wfcommon.state_db(home).exists():
         out["phase"] = "store_absent"
         return out
 
     def _title_rows():
-        import sqlite3
         # DEFAULT busy timeout (5 s) on purpose: every writer here is the
         # gateway itself, and a settle poll that blocks briefly IS the
         # wait. A short timeout turns every contended tick into a lost
         # tick — measured on the banked fixture, where a 0.5 s poll let
         # the leg give up while the pump was merely mid-commit.
-        con = sqlite3.connect(f"file:{home / 'state.db'}?mode=ro", uri=True)
+        con = wfcommon.state_db_ro(wfcommon.state_db(home), timeout=5.0)  # sqlite3 default
         try:
             return con.execute(
                 "select id, ended_at from sessions where title = ?",

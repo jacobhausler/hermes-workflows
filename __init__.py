@@ -4110,21 +4110,9 @@ def _depth_session_join(session_id):
     if not isinstance(session_id, str) or not session_id:
         return None, "unknown"
     try:
-        import sqlite3
-        db = _common.hermes_home() / "state.db"
-        if not db.exists():
-            return None, "unknown"
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
-        try:
-            cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
-            row = (c.execute("select title from sessions where id=?",
-                             (session_id,)).fetchone()
-                   if {"id", "title"} <= cols else None)
-        finally:
-            c.close()
+        title = _common.session_title(session_id)   # the ONE state.db door
     except Exception:
         return None, "unknown"
-    title = row[0] if row else None
     if not isinstance(title, str):
         return None, "unknown"            # no row: nothing proven
     if not title.startswith(_WF_TITLE_PREFIX):
@@ -5837,26 +5825,18 @@ def _steer_session_row(title):
     """The state.db half of the steer-push fence (est-sy342.6 R2): exactly one
     open (ended_at null) sessions row under the launched title, carrying its
     runtime_generation. Returns ((session_id, generation), None) or
-    (None, the honest reason). Read-only through the ONE sessions-ro site; any
-    DB failure is a reason, never a raise — a locked or unreadable seat DB
-    means the push does not happen and the queue path serves (a profile-
-    routed child's row lives in another home: no row here, same safe
+    (None, the honest reason). Read-only through the ONE state.db door
+    (wfcommon.session_open_rows — that module owns the schema, this call site
+    owns the wording); any DB failure is a reason, never a raise — a locked or
+    unreadable seat DB means the push does not happen and the queue path serves
+    (a profile-routed child's row lives in another home: no row here, same safe
     degradation to the queue)."""
-    import sqlite3
     try:
-        db = Path(_common.hermes_home()) / "state.db"
-        if not db.exists():
-            return None, "no state.db under the seat home"
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True,
-                            timeout=STEER_PUSH_DB_TIMEOUT_S)
-        try:
-            rows = c.execute(
-                "select id, runtime_generation from sessions "
-                "where title=? and ended_at is null", (title,)).fetchall()
-        finally:
-            c.close()
+        rows = _common.session_open_rows(title, timeout=STEER_PUSH_DB_TIMEOUT_S)
     except Exception as exc:
         return None, f"state.db lookup failed ({type(exc).__name__})"
+    if rows is None:
+        return None, "no state.db under the seat home"
     if not rows:
         return None, "no open session row for the launched title"
     if len(rows) > 1:
@@ -8844,30 +8824,19 @@ def _fence_session_root(session_id):
         return None if v is False else v
     v = False          # False = rides (cached); None = transient doubt (not cached)
     try:
-        import sqlite3
-        db = _common.hermes_home() / "state.db"
-        if db.exists():
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
-            try:
-                cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
-                row = (c.execute("select title from sessions where id=?",
-                                 (session_id,)).fetchone()
-                       if {"id", "title"} <= cols else None)
-            finally:
-                c.close()
-            title = row[0] if row else None
-            if isinstance(title, str) and title.startswith("wf:"):
-                skey = title.split("#a", 1)[0]   # metrics' own key split
-                parts = skey.split(":")
-                if len(parts) >= 4:              # wf, run, node, at least one tail segment
-                    try:
-                        run = _common.find_run(_valid_run_id(parts[1]))
-                        v = (_fence_node_work_root(run, skey, parts[2])
-                             if (run / "run.json").is_file() else False)
-                    except ValueError:           # a title segment no run id can be
-                        v = False
-            else:
-                v = False
+        title = _common.session_title(session_id)   # the ONE state.db door
+        if isinstance(title, str) and title.startswith("wf:"):
+            skey = title.split("#a", 1)[0]   # metrics' own key split
+            parts = skey.split(":")
+            if len(parts) >= 4:              # wf, run, node, at least one tail segment
+                try:
+                    run = _common.find_run(_valid_run_id(parts[1]))
+                    v = (_fence_node_work_root(run, skey, parts[2])
+                         if (run / "run.json").is_file() else False)
+                except ValueError:           # a title segment no run id can be
+                    v = False
+        else:
+            v = False
     except Exception:
         v = None
     if v is None:

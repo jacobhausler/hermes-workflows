@@ -8743,8 +8743,7 @@ def _exact_title_lookup(r, nid, index, title):
     (started_at, rowid). Unreadable homes, id-less historical schemas and
     missing rows all return the computed absence — fail closed, never the
     superseded chat."""
-    home = node_child_home(r, nid, str(index))
-    db = (Path(home) if home else hermes_home()) / "state.db"
+    db = state_db(node_child_home(r, nid, str(index)))
     try:
         c, cols, exp_sel = _sessions_ro_conn(db)
         try:
@@ -10314,6 +10313,89 @@ def skey_node_prefixes(run_id, node_id):
     return tuple(base + ":" for base in skey_bases(run_id, node_id))
 
 
+# ---------- state.db: the ONE door onto the host's sessions table ----------
+# Five runtime call sites used to open `home/state.db` themselves and each
+# carried its own slice of the schema assumption (the door's depth join and its
+# delete fence, the steer-push fence, the runner's billed-model join, the
+# metrics fold). The tables and columns any reader may touch are named HERE,
+# once: sessions(id, title, ended_at, runtime_generation, expiry_finalized) and
+# session_model_usage(session_id, task, model, api_call_count). Every read is
+# read-only, single-shot, and maps doubt to the caller's declared honest
+# absence — never a raise into status/wait/release/stop.
+
+def state_db(home=None):
+    """Path of the host state.db under `home` (default: this seat's home)."""
+    return (Path(home) if home else hermes_home()) / "state.db"
+
+
+def state_db_ro(db, timeout=0.5):
+    """The ONE read-only open (`file:<db>?mode=ro`, uri, busy timeout).
+    Raises whatever sqlite3.connect raises — a caller that wants silence
+    guards it; a caller with a refusal text of its own words that."""
+    import sqlite3
+    return sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=timeout)
+
+
+def session_title(session_id, home=None):
+    """sessions.title for one session id, or None — no/half an id, no db, no
+    row, or a schema without id+title. A read FAULT raises: the callers differ
+    on what doubt means (the depth join says "unknown", the delete fence leaves
+    the verdict uncached and re-probes), so each declares its own."""
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    db = state_db(home)
+    if not db.exists():
+        return None
+    c = state_db_ro(db)
+    try:
+        cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
+        if not {"id", "title"} <= cols:
+            return None
+        row = c.execute("select title from sessions where id=?",
+                        (session_id,)).fetchone()
+    finally:
+        c.close()
+    title = row[0] if row else None
+    return title if isinstance(title, str) else None
+
+
+def session_open_rows(title, home=None, timeout=0.5):
+    """[(id, runtime_generation)] for the still-OPEN (ended_at null) rows of an
+    exact title. None = there is no state.db (the caller words that refusal
+    itself); a read fault raises, and the caller names the failure — a steer
+    must never mistake an unreadable db for "no such session"."""
+    db = state_db(home)
+    if not db.exists():
+        return None
+    c = state_db_ro(db, timeout=timeout)
+    try:
+        return c.execute(
+            "select id, runtime_generation from sessions "
+            "where title=? and ended_at is null", (title,)).fetchall()
+    finally:
+        c.close()
+
+
+def session_billed_models(skey, home=None):
+    """Distinct main-loop models billed under one child skey (the session row
+    whose title is exactly `skey`, or any `skey#a<attempt>` of it; auxiliary
+    tasks are not the node's served route). [] on a db fault — the record then
+    carries no `billed_models`, the pre-existing honest absence."""
+    import sqlite3
+    db = state_db(home)
+    try:
+        with state_db_ro(db) as c:
+            rows = c.execute(
+                "select distinct u.model from session_model_usage u "
+                "join sessions s on s.id=u.session_id "
+                "where (s.title=? or substr(s.title,1,?)=?) "
+                "and u.task='' and u.api_call_count>0",
+                (skey, len(skey) + 2, skey + "#a")).fetchall()
+    except (sqlite3.Error, OSError):
+        rows = []                 # older core / offline DB: existing law
+    return [str(m) for (m,) in rows if m]
+
+
 # ---------- live child metrics (state.db join) ----------
 # Children run with `--continue wf:<run>:<node>[:<i>]:<efp8>#a<attempt>`, so each child's
 # sessions row carries that key as its title. One read-only query per view returns every
@@ -10338,8 +10420,7 @@ def _sessions_ro_conn(db):
     persistence/sqlite/_schema_ddl.py). Raises whatever sqlite3 raises (including the
     instant OperationalError a ro reader faces on a writer's hot journal), after
     closing its own connection if the pragma fails."""
-    import sqlite3
-    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+    c = state_db_ro(db)
     try:
         cols = [x[1] for x in c.execute("pragma table_info(sessions)")]
     except Exception:
@@ -10356,8 +10437,7 @@ def child_metrics(run_id, home=None, skey=None):
     rows that can land under that skey, so `.get(skey)` is identical to the run-wide
     fold's entry while the query SEEKs idx_sessions_title_unique, not the whole table."""
     import sqlite3
-    home = Path(home) if home else hermes_home()
-    db = home / "state.db"
+    db = state_db(home)
     if not db.exists():
         return {}
     out = {}
