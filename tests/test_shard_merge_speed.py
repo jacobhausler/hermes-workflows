@@ -25,8 +25,11 @@ def make_root(td, names):
     return root
 
 
-def run_suite(args):
-    p = subprocess.run([sys.executable, str(SUITE)] + args,
+def run_suite(args, *, attempt=None):
+    env = dict(os.environ)
+    if attempt is not None:
+        env['GITHUB_RUN_ATTEMPT'] = str(attempt)
+    p = subprocess.run([sys.executable, str(SUITE)] + args, env=env,
                        capture_output=True, text=True, timeout=90)
     return p.returncode, p.stdout
 
@@ -46,12 +49,10 @@ def test_shard_merge_reproduces_serial_ledger():
         assert rc == 1, f'serial reference must exit 1, got {rc}'
         base = ledger_of(serial)
         assert len(base) == 5 and sum(v != 0 for v in base.values()) == 1
-        # ci-P1: done.json may now ALSO carry run_attempt (stamped only when
-        # the runner env exports GITHUB_RUN_ATTEMPT, which a CI run of THIS
-        # test does). Additive law: existing keys exact, extras allowed.
         _mk = json.loads((serial / 'done.json').read_text())
         assert _mk['complete'] is True and _mk['total'] == 5, _mk
-        assert set(_mk) <= {'complete', 'total', 'shard', 'run_attempt'}, _mk
+        assert _mk.get('subject', '').startswith('tests-sha256:'), _mk
+        assert set(_mk) <= {'complete', 'total', 'shard', 'run_attempt', 'subject'}, _mk
 
         # 3 lanes, disjoint by position; merge must fuse to the same truth.
         # A lane's rc is lane-local law: red iff THIS lane holds the red case.
@@ -131,6 +132,29 @@ def test_fan_in_refusals():
         assert rc == 2 and 'disjoint' in out, f'duplicate rows must refuse:\n{out}'
 
 
+def test_merge_requires_current_attempt_for_stamped_shards():
+    with tempfile.TemporaryDirectory() as td:
+        root = make_root(td, {'test_a.py': GREEN, 'test_b.py': GREEN})
+        a, b, merged = root / 'shard-a', root / 'shard-b', root / 'merged'
+        for i, lane in enumerate((a, b)):
+            rc, log = run_suite([str(root), str(lane), '--shard', f'{i}/2'], attempt=2)
+            assert rc == 0, log
+        args = [str(root), str(merged), '--merge', str(a), str(b)]
+        rc, log = run_suite(args, attempt=2)
+        assert rc == 0 and ledger_of(merged) == {'test_a.py': 0, 'test_b.py': 0}, log
+        marker = b / 'done.json'
+        done = json.loads(marker.read_text())
+        assert done['run_attempt'] == 2, done
+        marker.write_text(json.dumps({**done, 'run_attempt': 1}))
+        rc, log = run_suite(args, attempt=2)
+        assert rc == 2 and str(marker) in log and 'run_attempt' in log, (rc, log)
+        assert not any((merged / f).exists() for f in ('done.json', 'exits.json', 'admission.json'))
+        del done['run_attempt']
+        marker.write_text(json.dumps(done))
+        rc, log = run_suite(args, attempt=2)
+        assert rc == 0 and str(marker) in log and 'legacy' in log, (rc, log)
+
+
 def test_shard_arg_validation():
     with tempfile.TemporaryDirectory() as td:
         root = make_root(td, {'test_ci_speed_0.py': GREEN})
@@ -142,8 +166,10 @@ def test_shard_arg_validation():
 
 
 if __name__ == '__main__':
-    for fn in (test_shard_merge_reproduces_serial_ledger, test_green_merge_is_green,
-               test_fan_in_refusals, test_shard_arg_validation):
+    tests = (test_merge_requires_current_attempt_for_stamped_shards,
+             test_shard_merge_reproduces_serial_ledger, test_green_merge_is_green,
+             test_fan_in_refusals, test_shard_arg_validation)
+    for fn in tests:
         fn()
         print(f'OK {fn.__name__}')
-    print('ci-speed: shard/merge contract green (4 tests)')
+    print(f'ci-speed: shard/merge contract green ({len(tests)} tests)')
