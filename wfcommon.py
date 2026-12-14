@@ -1717,7 +1717,16 @@ SHAPE_PRESETS = {
     "review":  {"max_turns": 65,  "timeout": 2400},
     "publish": {"max_turns": 75,  "timeout": 1500},
 }
-DEFAULT_SHAPE = "build"
+# Use the build census bucket for unshaped budgets, not for lane rules. The
+# pooled p95 is not recoverable from per-shape p95s and sample counts; keep
+# the existing numbers until a comparable raw census supports a decision.
+_UNSHAPED_BUDGET_BUCKET = "build"
+DEFAULT_SHAPE = _UNSHAPED_BUDGET_BUCKET  # legacy door advisory label
+
+
+def _budget_preset(node):
+    # A present null shape historically picks no preset, not the absent floor.
+    return SHAPE_PRESETS.get(node.get("shape", _UNSHAPED_BUDGET_BUCKET), {})
 
 
 def _budget_cap_errors(spec):
@@ -1820,12 +1829,12 @@ def apply_graph_defaults(graph):
                     [{"node": n.get("id"), "field": "shape",
                       "msg": f"shape {n['shape']!r} invalid; allowed: "
                              f"{sorted(SHAPE_PRESETS)}"}]))
-            preset = SHAPE_PRESETS.get(n.get("shape", DEFAULT_SHAPE), {})
+            preset = _budget_preset(n)
             for k in ("max_turns", "timeout"):
                 if n.get(k) is None:
                     # precedence: an author-named shape preset is per-node
                     # intent and wins; otherwise graph defaults fill, with the
-                    # DEFAULT_SHAPE preset as the floor ([D] smart default).
+                    # unshaped budget as the floor ([D] smart default).
                     v = preset.get(k) if n.get("shape") is not None else \
                         defaults.get(k, preset.get(k))
                     if v is not None:
@@ -1939,7 +1948,7 @@ def _lane_wall_seconds(node, defaults):
         d = defaults.get("timeout")
         if isinstance(d, (int, float)) and not isinstance(d, bool) and d > 0:
             return d
-    v = SHAPE_PRESETS.get(DEFAULT_SHAPE, {}).get("timeout")
+    v = _budget_preset({}).get("timeout")
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
 
 
@@ -7573,7 +7582,7 @@ def _wall_meter(n, active, extends):
         # extension belongs to a dead attempt, not to the wall we sit inside)
         wall_s += int(sum(ex for (ts, ex) in extends.get(n.get("id"), ())
                           if ts is None or ts >= started - 1))
-    preset = SHAPE_PRESETS.get(n.get("shape", DEFAULT_SHAPE), {}) or {}
+    preset = _budget_preset(n) or {}
     p95 = preset.get("timeout")
     p95 = (int(p95) if isinstance(p95, (int, float))
            and not isinstance(p95, bool) and p95 > 0 else None)
