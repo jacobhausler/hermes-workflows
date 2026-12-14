@@ -103,5 +103,37 @@ class ReaperDeathClaim(unittest.TestCase):
         self.assertFalse((run / 'interruptions/runner/axiom.json').exists())
 
 
+    def test_the_claim_never_collides_with_a_node_receipt(self):
+        # A node id shaped like the run id owns interruptions/<run>.json for its
+        # OWN claim receipt: the runner claim lives in its own directory so the
+        # two can never be the same file.
+        work = {'id': 'axiom', 'type': 'agent', 'goal': 'a node named like the run'}
+        run = self.root / 'axiom'
+        (run / 'nodes').mkdir(parents=True)
+        put(run / 'graph.json', {'name': 'axiom', 'nodes': [work]})
+        put(run / 'run.json', {})
+        (run / 'wf.pid').write_text('99999998')
+        put(run / 'nodes/axiom.json', {'status': 'running', 'pid': 99999999, 'attempt': 0,
+                                       'skey': 'wf:axiom:axiom:x#a0',
+                                       'efp': common.efp({'axiom': work}, work),
+                                       'fp_rule_version': common.FP_RULE_VERSION})
+        (run / 'interruptions').mkdir(exist_ok=True)
+        put(run / 'interruptions/axiom.json', {'status': 'interrupted', 'node': 'axiom'})
+        self.reap(run)
+        node_rec = json.loads((run / 'interruptions/axiom.json').read_text())
+        self.assertEqual(node_rec['claim']['skey'], 'wf:axiom:axiom:x#a0')   # the NODE's claim
+        claim = json.loads((run / 'interruptions/runner/axiom.json').read_text())
+        self.assertEqual(claim['prev_pid'], 99999998)                        # the RUNNER's claim
+        self.assertNotEqual(node_rec, claim)
+
+    def test_the_door_has_no_runner_verdict_write_site(self):
+        lines = (ROOT / '__init__.py').read_text().splitlines()
+        offenders = [l.strip() for l in lines
+                     if 'runner_exit' in l
+                     and ('write_text' in l or 'os.replace' in l
+                          or l.strip().startswith('rp ='))]
+        self.assertEqual(offenders, [], 'the door still owns a runner-verdict write site')
+
+
 if __name__ == '__main__':
     unittest.main()
