@@ -30,11 +30,14 @@ def test_reap_receipt():
         door = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(door)
         door._reap_silent_death(r)
-        rx = json.loads((r / "runner_exit.json").read_text())
-        assert rx["reason"].startswith("interrupted: silent runner death")
-        assert rx["error_class"] == "crashed"
-        assert rx["prev_pid"] == 99999998
-        assert wfcommon.runner_exit_read(r)["reason"] == rx["reason"]
+        # w3-07: the death is CLAIMED beside the node receipts. The door never
+        # authors runner_exit.json — that artifact belongs to the runner alone,
+        # so the read model's typed outcome has exactly one writer.
+        assert not (r / "runner_exit.json").exists(), "the door wrote a runner verdict"
+        claim = json.loads((r / "interruptions" / "runner" / f"{r.name}.json").read_text())
+        assert claim["reason"].startswith("interrupted: silent runner death")
+        assert claim["error_class"] == "crashed"
+        assert claim["prev_pid"] == 99999998
         st, current = wfcommon.node_rec(r, n, byid)
         assert st == "pending"  # interrupted work remains resumable, not a failure
         assert current["status"] == "interrupted"
@@ -42,7 +45,7 @@ def test_reap_receipt():
         before = (r / "events.jsonl").read_bytes()
         door._reap_silent_death(r)
         assert (r / "events.jsonl").read_bytes() == before
-        assert json.loads((r / "runner_exit.json").read_text()) == rx
+        assert json.loads((r / "interruptions" / "runner" / f"{r.name}.json").read_text()) == claim
         # A new spawn must not inherit the old interruption.
         rec["pid"] = 99999997
         (r / "nodes/work.json").write_text(json.dumps(rec))

@@ -46,7 +46,8 @@ never /tmp — a dot-directory so every read model (which enumerates through
         o/<owner-key>/e/e-<ts>-<tid>.json   pending entries
         o/<owner-key>/c/<same name>          claimed in flight
         busy/<owner-key>                     {pid, boot, ts} marker
-        aliases.json                         {predecessor: successor} (capped)
+        aliases/<predecessor>.json          successor (capped)
+        aliases.json                        legacy aliases (read-only)
         .sweep-at                            cross-owner sweep throttle stamp
 
 Laws (orphan_watch idiom): stdlib only; fail-open everywhere (any public entry
@@ -70,12 +71,6 @@ from pathlib import Path
 
 # ---------- tunables (single source; the window is owner-settable, H2) ----------
 WINDOW_S_DEFAULT = 60.0          # batched-lane digest window (owner setting)
-URGENT_EVENTS = frozenset({"run.failed", "node.action_required", "gate.held"})
-# est-sy342.92: the lifecycle CLOSE events — the ones whose per-notice text is
-# the owner's only pointer (dead_end / failed_delta rows, the terminal digest
-# ride it). The grouped digest line carries the newest one's text.
-TERMINAL_EVENTS = frozenset({"run.done", "run.failed", "run.partial",
-                             "run.stopped", "run.blocked"})
 ENTRY_CAP = 200                  # per-owner pending cap (sweep force-delivers)
 ENTRY_MAX_AGE_S = 6 * 3600.0     # age-out: forced fold delivery, never a drop
 MARKER_TTL_S = 900.0             # busy marker freshness (tool boundaries refresh)
@@ -239,14 +234,13 @@ def _roots_for(run=None):
     if run is not None:
         _add(Path(run).parent / ".notice-spool")
     if _COMMON is not None:
-        try:
-            _add(_COMMON.runs_root() / ".notice-spool")
-        except Exception:
-            pass
-        try:
-            _add(_COMMON.launch_runs_root() / ".notice-spool")
-        except Exception:
-            pass
+        # the pair's two halves, each INDEPENDENTLY guarded: a failing settings
+        # read must never hide the launch root, and vice versa (spool is best-effort).
+        for _half in (_COMMON.runs_root, _COMMON.launch_runs_root):
+            try:
+                _add(_half() / ".notice-spool")
+            except Exception:
+                pass
     return out
 
 
@@ -256,43 +250,76 @@ def _key_dir(root, key):
 
 # ---------- H6: session lineage (aliases from rotation pairs + conv roots) ----
 
+def _alias_files(root):
+    files = []
+    try:
+        for path in (root / "aliases").glob("*.json"):
+            try:
+                files.append((path.stat().st_mtime_ns, path))
+            except OSError:
+                continue  # another writer may have pruned it
+    except OSError:
+        pass
+    # Newest first, then filename for equal filesystem timestamps: racing
+    # pruners should choose the same victims from the same snapshot.
+    return sorted(files, key=lambda row: (row[0], row[1].name), reverse=True)
+
+
 def _alias_map(root):
-    a = _load_json(root / "aliases.json", {})
-    return a if isinstance(a, dict) else {}
+    edges = {}
+    for _, path in _alias_files(root)[:ALIAS_CAP]:
+        successor = _load_json(path, None)
+        if isinstance(successor, str) and successor:
+            edges[path.stem] = successor
+    # Historical edges need no migration, lock, or rewrite. New edges win;
+    # the newest legacy entries fill only the remaining logical capacity.
+    legacy = _load_json(root / "aliases.json", {})
+    if isinstance(legacy, dict):
+        for pred in reversed(legacy):
+            if len(edges) >= ALIAS_CAP:
+                break
+            if isinstance(legacy[pred], str) and legacy[pred]:
+                edges.setdefault(pred, legacy[pred])
+    return edges
 
 
 def _note_alias(root, predecessor, successor):
     if not predecessor or not successor or predecessor == successor:
         return
     try:
-        a = _alias_map(root)
-        a[_safe(predecessor)] = _safe(successor)
-        while len(a) > ALIAS_CAP:                      # oldest insertion order
-            a.pop(next(iter(a)))
-        _atomic_write(root / "aliases.json", a)
+        directory = root / "aliases"
+        _atomic_write(directory / f"{_safe(predecessor)}.json", _safe(successor))
+        for mtime, path in _alias_files(root)[ALIAS_CAP:]:
+            try:
+                if path.stat().st_mtime_ns == mtime:
+                    path.unlink()
+            except OSError:
+                continue  # fail open even if the trim races or is refused
+        # Repair temp debris from interrupted publishers on the next write.
+        # A writer stalled this long may fail open rather than hold eviction.
+        cutoff = time.time() - ENTRY_MAX_AGE_S
+        for path in directory.glob("*.json.*.tmp"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                continue
     except Exception:
         pass
 
 
-def _closure(root, key):
+def _closure(root, key, *, _edges=None):
     """Every spool key that could name THIS conversation: the key itself plus
     its forward alias chain and its direct predecessors (bounded walk)."""
-    a = _alias_map(root)
-    k = _safe(key)
-    out, stack, hops = {k}, [k], 0
-    fwd = {}
-    for p, s in a.items():
-        fwd.setdefault(p, s)
-    while stack and hops < 8:
-        cur = stack.pop()
-        hops += 1
-        nxt = fwd.get(cur)
-        if nxt and nxt not in out:
-            out.add(nxt)
-            stack.append(nxt)
-    for p, s in a.items():
-        if s == k:
-            out.add(p)
+    edges = _alias_map(root) if _edges is None else _edges
+    k = cur = _safe(key)
+    out = {k}
+    for _ in range(8):
+        cur = edges.get(cur)
+        if not cur or cur in out:
+            break
+        out.add(cur)
+    out.update(p for p, s in edges.items() if s == k)
     return out
 
 
@@ -301,12 +328,15 @@ def _owner_keys(roots, session_id, conversation_id=None):
     bare string equality: the conversation root arrives via the
     transform_tool_result kwarg and rotation pairs via on_session_finalize)."""
     out, seen = [], set()
+    if not (conversation_id or session_id):
+        return []
     for root in roots:
+        edges = _alias_map(root)
         ids = set()
         if conversation_id:
-            ids.update(_closure(root, conversation_id))
+            ids.update(_closure(root, conversation_id, _edges=edges))
         if session_id:
-            ids.update(_closure(root, session_id))
+            ids.update(_closure(root, session_id, _edges=edges))
         for k in ids:
             if (root, k) not in seen:
                 seen.add((root, k))
@@ -357,8 +387,8 @@ def clear_busy(session_id):
 def note_rotation(predecessor, successor):
     """A session-lineage pair: `predecessor` dies, `successor` lives. Fired by
     `post_compaction` (the committed compression rotation) and by
-    `on_session_finalize` with a `new_session_id` (/new). The alias rides every
-    root's map and a live busy marker MOVES with the session, so rotation
+    `on_session_finalize` with a `new_session_id` (/new). The alias is written
+    to each root and a live busy marker MOVES with the session, so rotation
     never fakes idle and never strands a marker."""
     if not predecessor or not successor or predecessor == successor:
         return
@@ -515,19 +545,21 @@ def _settle(entry, route, fold=None):
 
 def _exit_reason_terminal(reason):
     """est-sy342.11 item 1 (HOLD 7577320839, B1): a runner_exit.json names a
-    TERMINAL close only when its `reason` is terminal under the SAME law as
-    wf.py's `_terminal_status` (done / stopped / 'crashed:' /
-    'blocked by failed ' / 'aborted by ' / 'graph stuck'). A plain hold gate
+    TERMINAL close only when its `reason` is terminal. A plain hold gate
     (no hold_timeout) parks and the runner exits 'held at <gate>' while the
     gate is STILL pending, so the file's existence alone is not terminality
-    proof — the spool would mark a live hold run_terminal. Mirrored here, not
-    imported: the runner imports the spool, never the reverse. FU-d may fold
-    the render-point sibling (`wf._gate_hold_staleness`) onto this helper;
-    keep the closed set in lockstep with `_terminal_status`."""
-    r = str(reason or "")
-    return (r in ("done", "stopped") or r.startswith("crashed:")
-            or r.startswith("blocked by failed ") or r.startswith("aborted by ")
-            or r == "graph stuck")
+    proof — the spool would mark a live hold run_terminal.
+
+    T09 w1-12: ONE law, no mirror. This is the terminal PROJECTION of
+    `wfcommon.verdict_outcome` — the same projection `wf._terminal_status`
+    (the on_exit postmortem) is, over the same run-verdict vocabulary. The
+    prose list that used to live here was a second decoder that had to be kept
+    in lockstep by comment; a new terminal reason now lands in one table.
+    `_COMMON` is bound before any delivery path runs (both loaders call bind
+    first) and an unbound spool has no entries to classify."""
+    if _COMMON is None:
+        return False
+    return _COMMON.verdict_outcome(reason) in ("done", "stopped", "failed", "crashed")
 
 
 def _gate_held_history(entry):
@@ -570,12 +602,9 @@ def _gate_held_history(entry):
         if (isinstance(exit_doc, dict)
                 and _exit_reason_terminal(exit_doc.get("reason"))):
             return f"run_terminal_at_{exit_doc.get('at') or '?'}"
-        for ev in reversed(common.tail_events(run, limit=400)):
-            e = ev.get("event") if isinstance(ev, dict) else None
-            if e in ("run.done", "run.failed", "run.partial"):
-                return f"run_terminal_at_{ev.get('ts') or '?'}"
-            if e in ("run.started", "run.resumed", "gate.released"):
-                break                       # live after the last lifecycle line
+        close = common.latest_gate_close_event(run)
+        if close is not None:
+            return f"run_terminal_at_{close.get('ts') or '?'}"
         return None
     except Exception:
         return None
@@ -629,7 +658,8 @@ def render(entries):
             # text. Newest = max by (ts, tid): a TOTAL order because tids are
             # instance-unique (collapse-to-one law — insertion order is not
             # relied on, and a tie on ts is broken by the id).
-            latest = max((g for g in group if g.get("event") in TERMINAL_EVENTS),
+            latest = max((g for g in group if _COMMON is not None
+                          and _COMMON.event_has_class(g.get("event"), "terminal")),
                          key=lambda g: (g.get("ts") or 0.0, g.get("tid") or ""),
                          default=None)
             if latest is not None and latest.get("text"):
@@ -657,57 +687,15 @@ def _wake_transport():
     if _WAKE_NATIVE_TRIED:
         return _WAKE_NATIVE
     _WAKE_NATIVE_TRIED = True
-    try:
-        p = Path(__file__).resolve().parent / "wake_native.py"
-        spec = importlib.util.spec_from_file_location("_notice_spool_wake_native", p)
-        if spec is not None and spec.loader is not None:
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            _WAKE_NATIVE = mod
-    except Exception:
-        _WAKE_NATIVE = None
+    common = _COMMON
+    _WAKE_NATIVE = (common.load_sibling(Path(__file__).resolve().parent / "wake_native.py",
+                                        "_hermes_workflows_wake_native", memo=False)
+                    if common is not None else None)
     return _WAKE_NATIVE
 
 
-def _legacy_endpoint():
-    """api_server endpoint resolution identical to wf._wake_endpoint (the one
-    duplication of the wake transport, and the bead's convergence note retires
-    it the day core exposes a batchable notice submit)."""
-    common = _COMMON
-    port = os.environ.get("WF_WAKE_SINK_PORT", "").strip()
-    if port:
-        return f"http://127.0.0.1:{port}/wake", "", "X-Hermes-Session-Id"
-    if common is None:
-        return None
-    try:
-        cfg = common._yaml_load((common.hermes_home() / "config.yaml").read_text()) or {}
-    except Exception:
-        cfg = {}
-    if not isinstance(cfg, dict):
-        cfg = {}
-    platforms = cfg.get("platforms")
-    if not isinstance(platforms, dict):
-        platforms = {}
-    api = common._expand_config_values(platforms.get("api_server") or {})
-    if not isinstance(api, dict):
-        api = {}
-    host = str(api.get("host") or os.environ.get("API_SERVER_HOST") or "127.0.0.1")
-    if host in ("0.0.0.0", "::", "*"):
-        host = "127.0.0.1"
-    try:
-        port = str(int(str(api.get("port") or os.environ.get("API_SERVER_PORT") or 8642)))
-    except (TypeError, ValueError):
-        return None
-    key = str(api.get("key") or os.environ.get("API_SERVER_KEY") or "")
-    if not key:
-        return None
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"
-    return f"http://{host}:{port}/v1/chat/completions", key, "X-Hermes-Session-Id"
-
-
 def _post_legacy(sid, text, tid, timeout=None):
-    ep = _legacy_endpoint()
+    ep = _COMMON.wake_http_endpoint() if _COMMON is not None else None
     if ep is None:
         return False
     url, secret, hdr = ep
@@ -1077,7 +1065,7 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
                  # text lands bearer-redacted (the wake.jsonl settle row mirrors
                  # it); template text carries no credential shapes anyway.
                  "text": _redact(text), "ts": _now(),
-                 "urgent": rec.get("event") in URGENT_EVENTS}
+                 "urgent": _COMMON.event_has_class(rec.get("event"), "urgent")}
         name = f"e-{int(entry['ts'] * 1e6):020d}-{tid}.json"
         # est-sy342.92: the dedupe read, the cap count and the write are ONE
         # critical section. The drain worker's scan and a forced inline drain

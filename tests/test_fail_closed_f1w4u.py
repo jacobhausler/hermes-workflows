@@ -102,7 +102,7 @@ V = wfcommon.validate_graph
 check("on_fail:'abort' accepted on agent", V([agent("a", on_fail="abort")]) is None,
       str(V([agent("a", on_fail="abort")])))
 check("on_fail unknown target still rejected with the locked message",
-      "must be 'skip' or an existing node id"
+      "must be 'skip', 'abort', or an existing node id"
       in (V([agent("a", on_fail="ghost")]) or ""))
 
 # ---- 1. DEAD END: echo producer, two when-false arms => run FAILED naming the fork ----

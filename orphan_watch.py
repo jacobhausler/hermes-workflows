@@ -5,7 +5,7 @@ Core fires `on_session_end` / `on_session_finalize` / `agent_loop_stopped` /
 `on_session_delete` at the moments "this session will never answer again"; these
 observers turn that into a
 named state: an index row in `<runs_root>/orphan-held.jsonl`, an advisory
-`orphan_at` stamp on the run's run.json, a status flag and `/wf orphans`.
+`<run>/orphan_at` marker file, a status flag and `/wf orphans`.
 
 Laws: advisory only (never kills, restarts, resumes or edits a graph); fail-open
 everywhere (every public function swallows its own exceptions); stdlib-only.
@@ -13,7 +13,6 @@ Overlapping finalizers can share one fresh run.json scan for the same roots.
 Only matched owners read the 64-line events tail. No subprocess/network.
 Bound to the door's wfcommon via bind() (the door-owned-module hygiene).
 """
-import fcntl
 import json
 import os
 import time
@@ -58,27 +57,22 @@ def _now():
 
 def enabled():
     """Default ON (`orphan_watch` owner setting; only an explicit false-ish value disables)."""
+    if _COMMON is None:
+        return True
     try:
-        v = _COMMON.owner_setting("orphan_watch")
+        return _COMMON.flag_value(_COMMON.owner_setting("orphan_watch"), default=True)
     except Exception:
         return True
-    if v is None:
-        return True
-    if isinstance(v, str):
-        return v.strip().lower() not in ("0", "false", "no", "off")
-    return bool(v)
 
 
 def _roots():
+    # resolved-first pair from the ONE constructor; a launch-half failure still
+    # leaves the resolved root (this watcher is advisory, never fatal).
     primary = Path(_COMMON.runs_root())
-    roots = [primary]
     try:
-        legacy = Path(_COMMON.launch_runs_root())
-        if legacy != primary:
-            roots.append(legacy)
+        return [Path(r) for r in _COMMON.runs_root_list(primary)]
     except Exception:
-        pass
-    return roots
+        return [primary]
 
 
 def index_path():
@@ -142,34 +136,69 @@ def _append(row, path=None):
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def _stamp(run, orphan_at):
-    """Advisory run.json stamp/unstamp (orphan_at=None removes). Same lock file as the
-    door's graph lock, taken NON-blocking: contention skips the stamp, never stalls a hook."""
-    run = Path(run)
+MARKER = "orphan_at"
+
+
+def _marker_path(run):
+    return Path(run) / MARKER
+
+
+def _read_marker(run):
+    """The run's orphan fact as {ts, gate_id}, or None.
+
+    Storage (hwsep-tnz w2-34): the fact has its OWN file, never a key inside the
+    door's run.json. Two writers with two locking disciplines shared that file —
+    the hook took a NON-blocking flock and skipped on contention, the door's amend
+    RMW ran outside it — so an amend landing after a stamp dropped the amend's
+    metadata and a stamp landing after a revoke resurrected a revoked row. A
+    run.json `orphan_at` written by an older door is still READ here (old runs keep
+    reporting), but nothing writes it again.
+    """
+    p = _marker_path(run)
     try:
-        lock = open(run / "graph.lock", "a+b")
+        raw = p.read_text(encoding="utf-8")
     except OSError:
-        return False
-    try:
+        raw = None
+    if raw is not None:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            return {"ts": data.get("ts"), "gate_id": data.get("gate_id")}
+        return {"ts": raw.strip() or None, "gate_id": None}
+    common = _COMMON
+    if common is None:
+        return None
+    try:
+        meta = common.jload(Path(run) / "run.json", None)
+    except Exception:
+        meta = None
+    if isinstance(meta, dict) and meta.get("orphan_at"):
+        return {"ts": meta.get("orphan_at"), "gate_id": None}   # legacy seat
+    return None
+
+
+def _stamp(run, orphan_at, gate_id=None):
+    """Write or remove the run's own marker file (orphan_at=None removes).
+
+    No lock and no run.json read-modify-write: the fact owns its path, so a hook
+    can never contend with the door's graph lock nor lose the door's metadata.
+    `gate_id` binds the fact to the hold it describes — a marker for another gate
+    is not this hold (the reader checks).
+    """
+    run = Path(run)
+    p = _marker_path(run)
+    if orphan_at is None:
+        try:
+            p.unlink()
         except OSError:
-            return False
-        meta = _COMMON.jload(run / "run.json", None)
-        if not isinstance(meta, dict):
-            return False
-        if orphan_at is None:
-            if "orphan_at" not in meta:
-                return True
-            meta.pop("orphan_at", None)
-        else:
-            meta["orphan_at"] = orphan_at
-        tmp = run / f"run.json.{os.getpid()}.orph.tmp"
-        tmp.write_text(json.dumps(meta, ensure_ascii=False))
-        os.replace(tmp, run / "run.json")
+            pass
         return True
-    finally:
-        lock.close()
+    tmp = run / f"{MARKER}.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps({"ts": orphan_at, "gate_id": gate_id}), encoding="utf-8")
+    os.replace(tmp, p)
+    return True
 
 
 # ---------- the observers ----------
@@ -209,7 +238,7 @@ def _mark_batch(roots, requests):
                    "question": gate.get("question")}
             _append(row, path)
             existing.add((run.name, gate["gate_id"]))
-            _stamp(run, row["ts"])
+            _stamp(run, row["ts"], gate["gate_id"])
             request.rows.append(row)
         except Exception:
             continue
@@ -324,8 +353,12 @@ HOOKS = {"on_session_end": on_session_end,
 # ---------- read side + revoke ----------
 
 def revoke_run(run_id, reason, by=None):
-    """Append revoke rows for every unrevoked orphan row of run_id and clear the stamp.
-    Returns the number revoked. Never raises."""
+    """Append revoke rows for every unrevoked orphan row of run_id and drop the marker.
+
+    Returns the number revoked. Never raises. The revoke ROW is the authority: it
+    outranks a marker (or a legacy run.json stamp) written later by a hook that was
+    already in flight, so a revoked run can never read orphan-held again (w2-34).
+    """
     n = 0
     try:
         for row in unrevoked():
@@ -336,11 +369,7 @@ def revoke_run(run_id, reason, by=None):
                      "reason": reason, "by": by})
             n += 1
         for root in _roots():
-            run = root / run_id
-            if (run / "run.json").is_file():
-                meta = _COMMON.jload(run / "run.json", None)
-                if isinstance(meta, dict) and "orphan_at" in meta:
-                    _stamp(run, None)
+            _stamp(root / run_id, None)
     except Exception:
         pass
     return n
@@ -348,22 +377,43 @@ def revoke_run(run_id, reason, by=None):
 
 def status_info(run, state, observer_sid=None):
     """For act_status: {gate_id, since} when this run is orphan-held, else None.
-    A DIFFERENT live observer session revokes (re-attach) and sees no flag."""
+
+    A DIFFERENT live observer session revokes (re-attach) and sees no flag. Three
+    guards make the answer bind to the CURRENT hold (w2-34): the marker must name
+    this held gate (a marker for another gate describes an earlier hold), a revoke
+    row for this gate newer than the marker wins (a late hook cannot resurrect a
+    revoked status), and a legacy run.json stamp is honoured only when no revoke
+    row exists — old runs keep reporting, revoked ones stay revoked.
+    """
     try:
-        meta = _COMMON.jload(Path(run) / "run.json", None)
-        if not isinstance(meta, dict) or not meta.get("orphan_at"):
+        fact = _read_marker(run)
+        if not fact:
             return None
         hg = (state or {}).get("held_gate") or {}
         if (state or {}).get("status") != "held" or not hg.get("id"):
             return None
-        owner = (meta.get("owner") or {}).get("session_id")
+        if fact.get("gate_id") and fact["gate_id"] != hg.get("id"):
+            return None
+        meta = None
+        if _COMMON is not None:
+            meta = _COMMON.jload(Path(run) / "run.json", None)
+        owner = ((meta or {}).get("owner") or {}).get("session_id")
         if observer_sid and owner and observer_sid != owner:
             revoke_run(Path(run).name, "reattach", by=observer_sid)
             return None
-        since = next((r.get("since") or r.get("ts") for r in unrevoked()
-                      if r.get("run_id") == Path(run).name and r.get("gate_id") == hg.get("id")),
-                     meta["orphan_at"])
-        return {"gate_id": hg.get("id"), "since": since}
+        name = Path(run).name
+        live = [r for r in unrevoked()
+                if r.get("run_id") == name and r.get("gate_id") == hg.get("id")]
+        if live:
+            since = live[0].get("since") or live[0].get("ts") or fact.get("ts")
+            return {"gate_id": hg.get("id"), "since": since}
+        stamp = str(fact.get("ts") or "")
+        for row in read_rows():
+            if (row.get("revoked") and row.get("run_id") == name
+                    and row.get("gate_id") == hg.get("id")
+                    and str(row.get("ts") or "") >= stamp):
+                return None
+        return {"gate_id": hg.get("id"), "since": fact.get("ts")}
     except Exception:
         return None
 

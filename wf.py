@@ -32,6 +32,7 @@ import urllib.request
 import uuid
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as _cf_wait
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 # Import hygiene (outbound review NousResearch/hermes-agent#133387 ask #1):
@@ -60,94 +61,49 @@ _common_spec.loader.exec_module(wfcommon)
 # est-imp1z (WF-GRAFT-2): the pure output classifier (exit-0-is-not-success) rides
 # the same purity law as wfcommon — spec-loaded PRIVATELY under a prefixed module
 # name, bound by path from __file__; no generic 'outcome' name ever joins a host
-# sys.modules (the import-purity probe pins it).
-_OUTCOME_PATH = Path(__file__).resolve().parent / "outcome.py"
-if not _OUTCOME_PATH.is_file():
-    # A copy of this runner executed beside no sibling (door copies, fake-home
-    # stagings): resolve a sys.path-provided outcome.py the same way the wfcommon
-    # fallback above does — but ONLY one shipped beside a wfcommon.py (a bare
-    # 'outcome' is a common host-module name; the co-located wfcommon.py is the
-    # plugin-dir proof the fallback demands).
-    for _ent in list(sys.path):
-        try:
-            _cand = Path(_ent) / "outcome.py"
-            if _cand.is_file() and (Path(_ent) / "wfcommon.py").is_file():
-                _OUTCOME_PATH = _cand
-                break
-        except Exception:
-            continue
-assert _OUTCOME_PATH.is_file(), f"missing plugin sibling outcome.py (looked at {_OUTCOME_PATH})"
-_outcome_spec = importlib.util.spec_from_file_location("_hermes_workflows_outcome_runner", _OUTCOME_PATH)
-assert _outcome_spec is not None and _outcome_spec.loader is not None
-_outcome = importlib.util.module_from_spec(_outcome_spec)
-_outcome_spec.loader.exec_module(_outcome)
+# sys.modules (the import-purity probe pins it). It is REQUIRED: a runner with no
+# classifier cannot settle a child at all. The dir resolved above is the
+# plugin-dir proof, so a runner copy executed beside no sibling (door copies,
+# fake-home stagings) binds outcome from it.
+_HERE = Path(__file__).resolve().parent
+_outcome = wfcommon.load_sibling(
+    wfcommon.sibling_path("outcome.py", beside=_HERE),
+    "_hermes_workflows_outcome_runner", required=True)
 # SLIM-30 WP-06: the park watchdog kernel is a stdlib-only sibling shipped in
 # every pack (scripts/pack.py) — the old lazy guarded import only degraded a
-# half-install the estate never produces. Same purity law as wfcommon/outcome;
-# the dir resolved above is the plugin-dir proof, so a runner copy executed
-# beside no sibling (door copies, fake-home stagings) binds park_watch from it.
-_pw_spec = importlib.util.spec_from_file_location(
-    "_hermes_workflows_park_watch", _OUTCOME_PATH.parent / "park_watch.py")
-assert _pw_spec is not None and _pw_spec.loader is not None
-park_watch = importlib.util.module_from_spec(_pw_spec)
-_pw_spec.loader.exec_module(park_watch)
-# Bind every name OFF the private instance above. A `from wfcommon import ...`
-# statement is an import of the GENERIC top-level name — it re-executes the
-# sibling into sys.modules as bare 'wfcommon' (the exact leak this module's
-# purity law forbids; the probe in tests/test_import_purity_133387.py pins it).
+# SLIM-30 WP-06: the park watchdog kernel is a stdlib-only sibling shipped in
+# every pack (scripts/pack.py) — the old lazy guarded import only degraded a
+# half-install the estate never produces. Same purity law and same resolution
+# law as outcome, one site over.
+park_watch = wfcommon.load_sibling(
+    wfcommon.sibling_path("park_watch.py", beside=_HERE),
+    "_hermes_workflows_park_watch", required=True)
+# Internal helpers use the private wfcommon instance by qualification; never
+# import the generic top-level module. A name is bound below ONLY when an
+# in-repo consumer addresses it as `wf.<name>` (w2-21): that is either a test
+# monkeypatch seam or a documented runner API. Everything else calls
+# wfcommon.<name>, so a bare name at a runner call site is never ambiguous
+# (definition, alias or absent). No binding without a consumer —
+# tests/test_runner_aliases_shk.py pins this exact set.
+# monkeypatch seams (patch.object(wf, ...) in the focused suites):
 efp = wfcommon.efp
-table_memo = wfcommon.table_memo
-own_table_memo = wfcommon.own_table_memo
-graph_fingerprint = wfcommon.graph_fingerprint
-jload = wfcommon.jload
-validate_graph = wfcommon.validate_graph
 node_rec = wfcommon.node_rec
-disposition_of = wfcommon.disposition_of
-gate_answer_valid = wfcommon.gate_answer_valid
-when_true = wfcommon.when_true
 child_metrics = wfcommon.child_metrics
-budget_tokens = wfcommon.budget_tokens
-prune_states = wfcommon.prune_states
-# (est-7m6wv horde) `dep_satisfied` re-bind deleted: the runner enforces the
-# after-edge law through release_law, never this direct handle (zero call sites).
 active_child = wfcommon.active_child
-admission_ledger_errors = wfcommon.admission_ledger_errors   # #85: artifact-admission guard at runner re-validation
+seat_forbidden_models = wfcommon.seat_forbidden_models
+validate_graph = wfcommon.validate_graph
+own_table_memo = wfcommon.own_table_memo
+# runner API read by tests as wf.<name> (fingerprints, reading, receipts):
+graph_fingerprint = wfcommon.graph_fingerprint
 FP_RULE_VERSION = wfcommon.FP_RULE_VERSION
 record_efp_valid = wfcommon.record_efp_valid
-seat_forbidden_models = wfcommon.seat_forbidden_models
-seat_max_seats = wfcommon.seat_max_seats
-SeatCapError = wfcommon.SeatCapError
+jload = wfcommon.jload
 runs_root = wfcommon.runs_root
-hermes_root = wfcommon.hermes_root
-profile_home = wfcommon.profile_home
-find_run = wfcommon.find_run
-residue = wfcommon.residue
-release_law = wfcommon.release_law
-released_partials = wfcommon.released_partials
-declared_status_is_done = wfcommon.declared_status_is_done
-publisher_gate_check = wfcommon.publisher_gate_check
-suite_proof_token_path = wfcommon.suite_proof_token_path
-confidence_substrate = wfcommon.confidence_substrate
-strip_engine_disclosure = wfcommon.strip_engine_disclosure
-substrate_disclosure_text = wfcommon.substrate_disclosure_text
-SUBSTRATE_DISCLOSURE_KEY = wfcommon.SUBSTRATE_DISCLOSURE_KEY
-_wfcommon_hermes_home = wfcommon.hermes_home
-kind = wfcommon.kind
-# #24 knob family defaults (PR#580 take-over): bound in main's import-hygiene
-# style — the runner reads them through the private wfcommon module only.
-DEFAULT_CONCURRENCY = wfcommon.DEFAULT_CONCURRENCY
-DEFAULT_ITEM_CONCURRENCY = wfcommon.DEFAULT_ITEM_CONCURRENCY
-DEFAULT_RESUME_FLOOR_S = wfcommon.DEFAULT_RESUME_FLOOR_S
-# est-2ek.1.641 (ask #1, option A): the receipts trio lives in wfcommon (the
-# door bakes through its private copy, never through this runner module); the
-# forgiving validator moved there too (ask #2). Re-bound here so every
-# runner-side call, helper, and test that reaches wf.bake_route_receipts /
-# wf.validate keeps resolving byte-identically.
-ROUTE_RECEPTS_NAME = wfcommon.ROUTE_RECEPTS_NAME
 bake_route_receipts = wfcommon.bake_route_receipts
-_route_receipts_path = wfcommon._route_receipts_path
-_route_receipt_load = wfcommon._route_receipt_load
 validate = wfcommon.validate
+SeatCapError = wfcommon.SeatCapError
+
+
 def _route_home(result):
     """The target owns the child's session DB; absent routing preserves legacy home."""
     return result.get("profile_home") or hermes_home()
@@ -167,10 +123,6 @@ def _route_home(result):
 # engine-decided AT SUBMIT (the receipt is written for whatever route the door
 # certified and baked), so a served rung re-pings as its own route.
 
-# (route-receipt path/load/bake live in wfcommon — moved out of this module per
-# the outbound review ask #1; re-bound at the import block above so runner-side
-# uses and `wf.bake_route_receipts` keep resolving byte-identically.)
-
 def _route_receipt_bake(meta, node):
     """Post-spawn receipt write (the door's proof, executed by the runner): a
     spawn that carried the door's alive-proof records (node id -> verified
@@ -186,9 +138,9 @@ def _route_receipt_bake(meta, node):
     run = meta.get("_run")
     if run is None:
         return
-    p = _route_receipts_path(run)
+    p = wfcommon._route_receipts_path(run)
     try:
-        rec = _route_receipt_load(run)
+        rec = wfcommon._route_receipt_load(run)
         if rec.get(node["id"]) == str(verified):
             return
         rec[node["id"]] = str(verified)
@@ -240,7 +192,7 @@ def _budget_refusal(meta, node, byid, index, spawn_no):
     # would mint headroom out of staleness).
     rows_by_home = {}
     for n in byid.values():
-        if kind(n).spawns is not True:
+        if wfcommon.kind(n).spawns is not True:
             continue
         home = _node_route_home(n)
         if home not in rows_by_home:
@@ -262,7 +214,7 @@ def _budget_refusal(meta, node, byid, index, spawn_no):
     seen = set()
     for home, rows in rows_by_home.items():
         for k, m in rows.items():
-            tok = budget_tokens(m)
+            tok = wfcommon.budget_tokens(m)
             att = int(m.get("attempts") or 0)
             if k in _nb or any(k.startswith(b + ":") for b in _nb):
                 node_spent += tok
@@ -299,7 +251,7 @@ def _route_substitution_refusal(meta, node, spawn_no):
     law as the #25 commit hold (full route or bare model name match passes);
     an absent receipt never fires (fail-open on absence is the whole contract
     of this gate — the substitution evidence must exist to hold against)."""
-    rec = _route_receipt_load(meta.get("_run")) if meta.get("_run") else {}
+    rec = wfcommon._route_receipt_load(meta.get("_run")) if meta.get("_run") else {}
     verified = rec.get((node or {}).get("id"))
     if not verified:
         return None
@@ -349,7 +301,7 @@ def _route_substitution_refusal(meta, node, spawn_no):
     if a in candidates or a.rsplit("/", 1)[-1] in candidates or any(
             wfcommon.route_ids_equal(a, c, wfcommon.route_provider(node, verified)) for c in candidates):
         return None                            # same route: the receipt is not a spawn lock
-    rpath = _route_receipts_path(meta["_run"])
+    rpath = wfcommon._route_receipts_path(meta["_run"])
     try:
         rmt = datetime.fromtimestamp(rpath.stat().st_mtime,
                                      timezone.utc).isoformat(timespec="seconds")
@@ -464,9 +416,9 @@ def _stale_route_receipt_clear(meta, node, spawn_no):
             break
     if not hit:
         return False
-    p = _route_receipts_path(run)
+    p = wfcommon._route_receipts_path(run)
     try:
-        rec = _route_receipt_load(run)
+        rec = wfcommon._route_receipt_load(run)
         if node["id"] not in rec:
             return False
         old = rec.pop(node["id"])
@@ -481,7 +433,7 @@ def _stale_route_receipt_clear(meta, node, spawn_no):
 
 def _profile_evidence(node):
     name = node.get("profile")
-    return {"profile": name, "profile_home": str(profile_home(name))} if name else {}
+    return {"profile": name, "profile_home": str(wfcommon.profile_home(name))} if name else {}
 
 def _node_route_home(node):
     """The seat home that owns a node's aliases/tiers: the profile's home for a
@@ -703,7 +655,7 @@ def _stamp_served(meta, result, node=None, index=None):
     stamp = (node or {}).get("substrate_substituted")
     if isinstance(stamp, dict) and stamp.get("to"):
         try:
-            rungs, _src = confidence_substrate()
+            rungs, _src = wfcommon.confidence_substrate()
         except Exception:
             rungs = None
         if rungs and str(stamp["to"]) not in rungs:
@@ -753,24 +705,14 @@ def _stamp_served(meta, result, node=None, index=None):
         # record carries the stamp verbatim plus the honest-label disclosure.
         if isinstance(stamp, dict) and stamp.get("to") and result.get("status") in ("done", "partial"):
             result["substrate_substituted"] = stamp
-            if not result.get(SUBSTRATE_DISCLOSURE_KEY):
-                result[SUBSTRATE_DISCLOSURE_KEY] = substrate_disclosure_text(stamp)
+            if not result.get(wfcommon.SUBSTRATE_DISCLOSURE_KEY):
+                result[wfcommon.SUBSTRATE_DISCLOSURE_KEY] = wfcommon.substrate_disclosure_text(stamp)
         if node.get("route_verified") and result.get("status") in ("done", "partial") and skey:
             # sessions.model is only the FINAL route. Core's per-call usage table
             # preserves every main-loop model even when a later --continue switches
             # back to the pin. Auxiliary tasks are not this node's served route.
-            import sqlite3
-            try:
-                db = Path(_route_home(result)) / "state.db"
-                with sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5) as c:
-                    rows = c.execute(
-                        "select distinct u.model from session_model_usage u "
-                        "join sessions s on s.id=u.session_id "
-                        "where (s.title=? or substr(s.title,1,?)=?) "
-                        "and u.task='' and u.api_call_count>0",
-                        (skey, len(skey) + 2, skey + "#a")).fetchall()
-            except (sqlite3.Error, OSError):
-                rows = []                 # older core / offline DB: existing law
+            # The ONE state.db door owns the schema and the fault policy ([]).
+            rows = [(m,) for m in wfcommon.session_billed_models(skey, home=_route_home(result))]
             if rows:   # est-2ek.1.774: the record names every main-loop model billed
                 result["billed_models"] = [str(m) for (m,) in rows if m]
             if not result.get("route_challenge"):
@@ -800,7 +742,7 @@ def hermes_home():
     # names the launch root; core's override carries the owner's profile. The door
     # stamps the resolved home into the runner env, and a hand-driven `wf.py run`
     # under a scoped core process resolves it here too.
-    return _wfcommon_hermes_home()
+    return wfcommon.hermes_home()
 
 def now():
     return wfcommon.now_iso()
@@ -843,18 +785,23 @@ def ledger_row(meta_or_run, role, pid, node=None, index=None, skey=None, started
             log(run, "spawn.ledger.error", role=role, error=f"{type(e).__name__}: {e}")
         except Exception:
             pass   # legibility is diagnostics, never a reason to lose a spawn
-
-# ---------- owner-session wake (lifecycle TRANSITIONS only) ----------
-# The WORKFLOW_* stdout lines above are the runner's log voice and stay exactly as
-# they are (runner.log is the door's redirect). This path is the ADDITIVE push: the
-# run's state transitions also reach the session stamped in run.json `owner`
-# (door: absent => manual resume => this path stays silent too). It mirrors core's
-# wake self-post (gateway/wake.py: POST /v1/chat/completions carrying the raw
-# X-Hermes-Session-Id + API_SERVER_KEY bearer — the contract the background-process
-# completion watcher rides) because the runner is a separate process and cannot
-# import the gateway's async deliver_wake directly. Same wire, same session.
-
-WAKE_TIMEOUT_S = 10.0   # fail-open: a wake must never stall a runner exit
+# ---------- runner seams (named once; T14 moved the Notice funnel here) ----------
+# - Graph value model: graph validation and fingerprints from wfcommon.
+# - Scheduler: main's _sched_tick advances ready work and settles gates.
+# - Notice funnel: wf_notice.py (below) — notify dedupes, renders, delivers.
+# - Spawn/ledger: run_child, write_spawn_record, and ledger_row record attempts.
+# - Read model: recovery_state and _terminal_digest project committed facts.
+#
+# The notice funnel lives in its own sibling (T14 / w1-15). It is executed into
+# THIS module's namespace by design: the funnel reads the runner's live globals,
+# so every documented seam (tests patch wf.<name>; the runner's close paths call
+# wf.notify) keeps its exact meaning, while the bytes and the frame filenames
+# live in wf_notice.py, packed beside wf.py. It never joins sys.modules.
+_NOTICE_BESIDE = wfcommon.sibling_path("wf_notice.py", beside=_HERE)
+assert _NOTICE_BESIDE is not None, (
+    "missing plugin sibling wf_notice.py (the notice funnel) — looked beside wf.py")
+with open(_NOTICE_BESIDE, "rb") as _notice_fh:
+    exec(compile(_notice_fh.read(), str(_NOTICE_BESIDE), "exec"), globals())
 
 # Bearer-secret redaction (F4, maintainer matrix #2): EVERY persisted field goes
 # through this — a stdlib error can embed the whole header value ("Invalid header
@@ -867,13 +814,6 @@ _SECRET_PATTERNS = [
     re.compile(r"[Aa]uthorization['\"]?\s*[:=]\s*\S+"),   # header name + value
     re.compile(r"(?i)(api[_ -]?server[_ -]?key|secret|passwd|password|token)['\"]?\s*[:=]\s*\S+"),
 ]
-
-def _wake_safe(value):
-    """Redact bearer/credential shapes out of anything the wake path may persist."""
-    text = str(value)
-    for pat in _SECRET_PATTERNS:
-        text = pat.sub("[redacted]", text)
-    return text
 
 # WF-GRAFT-11 (est-x92v7, peer row atbrace:hw-s53 #6): the size clip at the persist
 # choke. Every string a node record persists goes through bearer redaction FIRST
@@ -930,312 +870,6 @@ def _clip_record(rec):
             return [walk(x) for x in v]
         return v
     return {k: walk(v) for k, v in dict(rec).items()}
-
-# AUTHORITY LAW (owner ruling, PR#97 review, r5): notify() accepts NO caller-authored
-# owner text at all. The role:user content is built HERE from a finite map of events,
-# so no call site — present or future — can interpolate graph question/options/context,
-# node ids or outputs, validator prose, child-agent prose, exception type/message, or
-# any other caller string into the owner's instruction channel. Graph-authored prose
-# stays attributed DATA in events.jsonl; full failure detail stays in runner_exit.json
-# and the wake probe. The canonical run id and lifecycle event ride as inert
-# JSON-encoded protocol fields (quoted via json.dumps, so a hostile run name can never
-# break out of the field or read as instruction prose) — exactly what makes a wake
-# actionable: inspect status/gates once, act, stop, never poll.
-# EST-MND (E10/E13) AMENDMENT: the runner itself may additionally append runner-
-# RECOMPUTED graph content — the gate.held question/options/context read from the
-# COMMITTED graph.json at the notify point, the failed-set delta, the cascade trio —
-# as further inert JSON-quoted pointer fields in that same position. The law is
-# about the AUTHOR, not the alphabet: call sites still pass no text, the template
-# table stays the only author of owner PROSE, and quoted graph strings can speak
-# only from inside their quotes (the #501 precedent, extended by owner ruling).
-# #501 (est-qcyfi): run.failed/run.done additionally carry runner-COMPUTED
-# pointer fields in that same inert JSON-quoted position — run_dir always,
-# failed_node_logs (the efp-valid committed records' log_path set) when
-# resolvable. The bodies above stay verbatim; the table stays the ONLY author
-# of owner prose. Absent pointer = unresolvable, never a fabricated value.
-# agent-bytes lane (C): the three TERMINAL wakes (run.done/run.partial/
-# run.failed) additionally carry one runner-COMPUTED `digest` pointer in that
-# same inert position — the compact terminal facts (counts by node
-# disposition over the current graph via the ONE validity rule node_rec, the
-# failed/partial node ids with their error_class, bounded whatever the graph
-# size) an agent needs to act WITHOUT a follow-up status call (the run.done
-# wake forced one — a whole extra turn on the most common journey) — and
-# run_dir now rides run.partial too (its body points at the budget ledger,
-# which lives under the run dir). Same laws throughout: the table stays the
-# ONLY prose author; absent pointer = unresolvable, never fabricated;
-# identity (disc/tid), dedupe and ledger-row semantics are untouched — the
-# digest is computed AFTER the discriminant and feeds nothing it reads.
-# OWNER RULING 2026-11-15 (clause inversion): the closing sentence of every body is
-# bidirectional — "grants no new scope and revokes no existing authority". The old
-# prohibition clause ("does not authorize repair, resume or a new launch") read to a
-# woken agent as a stop order mid-task: an operator who launched a run never planned
-# for its failure, so a failure notice must induce assess -> repair/amend -> relaunch
-# under the mandate already on the table, not silence. The r5 law itself is unchanged:
-# finite runner-authored table, zero caller text.
-_WAKE_TEMPLATES = {
-    "node.action_required": "A workflow node has a committed unhandled failure. "
-                            "The run is not necessarily finished; independent siblings may still be running. "
-                            "Inspect status once, then act under your existing mandate; steering remains "
-                            "cooperative and amendments apply at node-fire (within one scheduler "
-                            "tick). This notice grants "
-                            "no new scope and revokes no existing authority.",
-    "gate.held": "The workflow is HELD at an operator gate: you launched this run, so the "
-                 "gate is yours to answer. Status contains the question and options; decide "
-                 "and release. Your other work under "
-                 "the existing mandate continues. This notice grants no new scope and "
-                 "revokes no existing authority.",
-    "run.failed": "The workflow execution FAILED. Status contains failed nodes, exit "
-                  "records and original error details. Assess the failure and act under "
-                  "the existing user mandate: repair, amend or relaunch when the task "
-                  "still needs the run. This notice grants no new scope and revokes no "
-                  "existing authority. Push delivery is optional; wait is the "
-                  "blocking path and may resume an interrupted run.",
-    # est-fanout-straggler (sys-nxrhxo): mid-flight observation, NOT a node state.
-    # The fan-out wave loop's cohort watchdog fires this once per driven wave when
-    # the census floor trips (see wfcommon.STRAGGLER_GRACE_S); the counts/indices ride in the
-    # fanout.stragglers events.jsonl line (authority law: this template stays fixed).
-    "fanout.stragglers": "Your workflow run has FAN-OUT STRAGGLERS: items are still "
-                         "running long after their cohort finished (the fanout.stragglers "
-                         "line in events.jsonl names indices and cohort timing; a celled "
-                         "fan-out has already consolidated the finished members). Take "
-                         "ONE action now: steer the open items, accept the partial (an "
-                         "a racing fan-out (explicit quorum, or the default majority race at n>=3) commits at majority on its own), or stop the "
-                         "run — then stop. Do not poll: completion and failure still "
-                         "wake this session.",
-    "run.done": "The workflow execution is DONE. Status contains node outputs; summary.md "
-                "contains the run summary. Verify the outputs against the user's task before "
-                "building on them — execution completion is not verification of the user's "
-                "task. This notice grants no new scope and revokes no existing authority. "
-                "Research-only work can end with its report; no dispatch, publication or "
-                "curation is required.",
-    "run.partial": "The workflow execution ended PARTIAL — a graceful RunBudget cap: the "
-                   "ledger names what never launched, banked verdicts are committed. When "
-                   "the capped work must finish, relaunch under a larger budget or amend, "
-                   "under your existing mandate. This notice grants no new scope and "
-                   "revokes no existing authority.",
-}
-
-# CLOSED registry of lifecycle events a call site may pass to notify()
-# (est-jbcrw wake-router class-coverage law, from the dead-landing census
-# run 20261016-172339-iron-gravity). Drift — a call site waking an event not
-# listed here — is a CLASS GAP: it still wakes on the fixed catch-all body
-# below and prints WORKFLOW_WAKE_UNMAPPED_EVENT; it never goes silent again.
-_WAKE_EVENTS = frozenset({"gate.held", "run.failed", "run.done", "run.partial", "node.action_required",
-                          # runner-emitted mid-flight class (est-fanout-straggler
-                          # sys-nxrhxo; registered at rebase onto the est-jbcrw
-                          # registry so the mapped template carries no alarm)
-                          "fanout.stragglers"})
-
-# Fixed catch-all body — runner-authored like every template: the text table is
-# the only author, so AUTHORITY LAW r5 holds unchanged. The old fail-silent
-# rule for unmapped events let a scripted wake for an unmapped class cost
-# nobody anything and the linked row rotted (wake-scripted-class-that-skipped,
-# 5 dead rows in the census); a fixed alarm beats ad-hoc silence.
-_WAKE_CATCHALL_BODY = (
-    "The workflow recorded a lifecycle event outside the runner's emitted-event "
-    "registry — a wake-router class gap. Status contains the run state; inspect it "
-    "once and report the gap. This notice is a drift alarm: it grants no new scope "
-    "and revokes no existing authority.")
-
-def _wake_pointer_str(pairs):
-    """Render ordered (name, value) pointer pairs as inert JSON-quoted
-    protocol fields (est-mnd): a None value omits the field — absent is
-    honest, the renderer never fabricates (the #501 omission law, shared)."""
-    s = ""
-    for name, value in pairs:
-        if value is None:
-            continue
-        s += f" {name}={json.dumps(value, ensure_ascii=False)}"
-    return s
-
-
-def _wake_owner_text(run_id, event, run_dir=None, failed_node_logs=None, transition=None,
-                     pointers=""):
-    """Render the fixed template or catch-all for an owner wake."""
-    body = _WAKE_TEMPLATES.get(event)
-    if body is None:
-        body = _WAKE_CATCHALL_BODY
-    pointers = str(pointers or "")
-    if transition is not None:
-        pointers += f" transition={json.dumps(transition)}"
-    if run_dir is not None:
-        pointers += f" run_dir={json.dumps(str(run_dir))}"
-    if failed_node_logs:
-        pointers += f" failed_node_logs={json.dumps(list(failed_node_logs))}"
-    return (f"[runner-authored/v1] run_id={json.dumps(str(run_id))} "
-            f"event={json.dumps(event)}{pointers} \u2014 {body}")
-
-# ---------- wake-noise control: [SILENT] verdict + per-node wake tiers (WF-GRAFT-1) ----------
-# Adapted from itechmeat/hermes-workflows (notifications.py:29-45, engine.py:934-936):
-# a settled result that says "nothing to report" costs the owner ZERO turns, and a
-# scheduled graph can say so per node without changing the graph-wide default.
-#
-# The Hermes `[SILENT]` convention is honored at exactly ONE seam — the run-result
-# wake — and only against the output the graph itself declares as its verdict
-# (top-level `result:`, est-2ek.1.158). Binding the marker to that one committed
-# record is what keeps it safe: any node's prose could otherwise swallow a
-# transition, whereas `result` names the single channel the AUTHOR designated as the
-# run's answer. Case-sensitive, matching the host convention.
-SILENT_MARKER = "[SILENT]"
-
-# Ephemeral test-run marker (BUGHUNT-v203(a)9, est-xfcps). A test suite that
-# launches short-lived child graphs sets WF_TEST_SCRATCH=1 in the launch env;
-# the door commits the fact to run.json (`ephemeral_test`, beside the owner
-# stamp) and every owner wake of a marked run is suppressed with reason
-# `test_scratch`. The tax this closes: a test-run's run.done costs the
-# triggering lane a full turn to attribute a notice whose named run dir
-# tempfile teardown already destroyed — unsatisfiable by design. The env
-# marker ALSO grounds the suppression directly (a re-drive whose door predates
-# the stamp, a hand-crafted run dir), so both facts are honored; an unmarked
-# run is byte-identical to today (no run.json key, no suppression).
-# WF_TEST_SUITE is optional attribution riding the wake probe row — never
-# owner prose (AUTHORITY LAW r5 untouched: the template table stays the only
-# author). The marker is the run's OWN declaration of throwaway status; the
-# operator mirror and the events/wake ledgers are untouched, so a suppression
-# stays legible forever in the probe.
-TEST_SCRATCH_ENV = "WF_TEST_SCRATCH"
-TEST_SUITE_ENV = "WF_TEST_SUITE"
-TEST_SCRATCH_META_KEY = "ephemeral_test"
-
-# The node-subject notices a wake tier may govern. Run-terminal wakes (run.done /
-# run.failed / run.partial) are deliberately NOT tier-governable: the run boundary is
-# the contract that makes `wait` unnecessary, and the only thing that may suppress a
-# run.done wake is the run's own declared verdict carrying SILENT_MARKER. A malformed
-# or optimistic tier can therefore never leave a run unreported at its boundary.
-_TIERED_WAKE_EVENTS = frozenset({"gate.held", "fanout.stragglers"})
-WAKE_TIER_DEFAULT = "full"
-
-
-def _wake_graph(run, graph):
-    """The graph facts the wake-noise read uses: the caller's when it carries nodes,
-    else the run's COMMITTED graph.json (the same on-disk fact the wake identity's
-    fingerprint read rides). Unreadable/garbage degrades to {} — the default
-    behavior, never a crash and never a suppression."""
-    if isinstance(graph, dict) and isinstance(graph.get("nodes"), list) and graph["nodes"]:
-        return graph
-    try:
-        g = jload(run / "graph.json", {}) or {}
-    except Exception:
-        return {}
-    return g if isinstance(g, dict) else {}
-
-
-def _run_result_output(run, graph=None):
-    """The run's COMMITTED verdict output as text — the output of the node the graph
-    names as top-level `result` — or None when there is nothing grounded to read.
-    The `result` id is read from the run's COMMITTED graph.json (the notify call site
-    for run.done passes a run_state-derived graph carrying only `nodes`, so a
-    suppression must never depend on what the caller happened to hand over); the node
-    set comes from the caller's graph when it carries one, else the same file.
-    None — i.e. WAKE NORMALLY — for: no `result` declaration, no committed record, a
-    record the efp law says is stale (node_rec returning `pending`: the same validity
-    law the wake identity and the #501 pointers use), or a commit whose status is not
-    a real commit. Fail-open by construction: a suppression never rests on an
-    unreadable or amended-away fact. A structured (schema-committed) verdict is read
-    whole via JSON so the marker counts anywhere in the author's own answer, not only
-    in a bare-string one."""
-    try:
-        committed = jload(run / "graph.json", {}) or {}
-        committed = committed if isinstance(committed, dict) else {}
-        rid = committed.get("result")
-        if not isinstance(rid, str) or not rid:
-            return None
-        g = _wake_graph(run, graph)
-        byid = {n["id"]: n for n in (g.get("nodes") or [])
-                if isinstance(n, dict) and n.get("id")}
-        if rid not in byid:                       # the caller handed a nodes-only
-            byid = {n["id"]: n for n in (committed.get("nodes") or [])   # projection
-                    if isinstance(n, dict) and n.get("id")}
-        node = byid.get(rid)
-        if not isinstance(node, dict):
-            return None
-        status, rec = node_rec(run, node, byid)
-        if status not in ("done", "partial"):
-            return None                      # stale/amended-away/absent: not a fact
-        if not isinstance(rec, dict) or rec.get("output") is None:
-            return None
-        out = rec["output"]
-        return out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
-    except Exception:
-        return None
-
-
-def _wake_tier(run, graph, node_id):
-    """The effective wake tier for one node: the NODE's `wake_tier` over the GRAPH's
-    top-level `wake_tier` default, else `full`. Anything the door would have refused
-    — a non-string, a value outside wfcommon.WAKE_TIERS, an unreadable graph, an
-    unknown node — reads as `full`: the fail-open direction for a wake is always the
-    loud one, so a malformed tier can over-wake and can never swallow a transition."""
-    try:
-        g = _wake_graph(run, graph)
-        tier = None
-        for n in g.get("nodes") or []:
-            if isinstance(n, dict) and n.get("id") == node_id and "wake_tier" in n:
-                tier = n["wake_tier"]
-                break
-        if tier is None:
-            tier = g.get("wake_tier")
-        return tier if tier in wfcommon.WAKE_TIERS else WAKE_TIER_DEFAULT
-    except Exception:
-        return WAKE_TIER_DEFAULT
-
-
-def _wake_test_scratch(run):
-    """Ephemeral-test marking of THIS run (est-xfcps), or None. Grounded in
-    either fact, strongest first: the run's COMMITTED run.json stamp
-    (`ephemeral_test`, written by the door when WF_TEST_SCRATCH=1 at launch —
-    the same "suppression rests only on a committed fact" law as the
-    [SILENT] verdict), else the process env marker (covers doors predating the
-    stamp and crafted dirs). Returns {"suite": str|None}. Fail-open: an
-    unreadable run.json degrades to the env answer, never to a suppression,
-    and only the exact value "1" marks (any other value is unmarked — the
-    loud direction)."""
-    try:
-        meta = jload(run / "run.json", {}) or {}
-        stamp = meta.get(TEST_SCRATCH_META_KEY) if isinstance(meta, dict) else None
-        if isinstance(stamp, dict):
-            suite = stamp.get("suite")
-            return {"suite": suite if isinstance(suite, str) and suite else None}
-    except Exception:
-        pass
-    if str(os.environ.get(TEST_SCRATCH_ENV) or "").strip() == "1":
-        suite = str(os.environ.get(TEST_SUITE_ENV) or "").strip()
-        return {"suite": suite or None}
-    return None
-
-
-def _wake_suppression(run, event, node, graph):
-    """Why this wake instance must NOT reach the owner session, or None to deliver.
-    Checked BEFORE any POST and before the row would record a delivery attempt: a
-    suppression is a decision, not a transport failure, and it never re-arms.
-      * `test_scratch` — the run declares itself an ephemeral test child
-        (est-xfcps: committed `ephemeral_test` stamp or WF_TEST_SCRATCH=1 in the
-        launch env). EVERY owner notice of the run is suppressed, lifecycle
-        included: the dir tempfile teardown will destroy is already unsatisfiable
-        for the woken session, so the whole wake class is pure tax. This is the
-        run's own declaration, not a tier: no author can quiet a real run's
-        boundary this way.
-      * `silent_marker` — a `run.done` whose declared verdict output carries
-        [SILENT]: the worker said nothing to report. Lifecycle notices
-        (run.failed / run.partial / gate.held / fanout.stragglers) never consult it.
-      * `wake_tier:quiet` — a mid-flight `fanout.stragglers` observation for a node
-        at tier quiet or silent (an observation, not a state the owner must act on).
-      * `wake_tier:silent` — any node-subject notice, including this gate's own hold:
-        the author explicitly took over polling it (status still answers
-        `next: [release]`, and the desktop card still shows the question)."""
-    if _wake_test_scratch(run) is not None:
-        return "test_scratch"
-    if event == "run.done":
-        verdict = _run_result_output(run, graph)
-        if verdict is not None and SILENT_MARKER in verdict:
-            return "silent_marker"
-    if node is not None and event in _TIERED_WAKE_EVENTS:
-        tier = _wake_tier(run, graph, node)
-        if tier == "silent":
-            return "wake_tier:silent"
-        if tier == "quiet" and event == "fanout.stragglers":
-            return "wake_tier:quiet"
-    return None
 
 
 _CRASH_GEN: list = [None, None]  # [run_path, generation] for this runner process
@@ -1668,104 +1302,6 @@ def reconcile_pass(run):
     louder."""
     log(Path(run), "run.reconcile", rev=_wake_rev(Path(run)))
 
-def _crash_gen(run):
-    """Allocate THIS runner process's crash-decision generation: a durable,
-    monotonically increasing counter stored in <run>/crash_gen, bumped under an flock
-    on <run>/crash_gen.lock with an atomic tmp+os.replace write. One runner process
-    gets ONE generation per run: the __main__ crash net mints it and the process cache
-    returns the same value to every later crash notice in this process, so the whole
-    retry ladder re-drives one instance; the NEXT runner process that crashes gets
-    gen+1 even at an unchanged amendment revision and an identical reason. Identity
-    therefore never carries wall-clock or pid, and never interpolates exception prose.
-    Fail-open (F3): if the file cannot be read or written, fall back to the count of
-    recorded run.failed attempts plus one; wake bookkeeping must never change the run
-    verdict."""
-    run_key = str(Path(run).resolve())
-    if _CRASH_GEN[0] == run_key and _CRASH_GEN[1] is not None:
-        return _CRASH_GEN[1]
-    gen = None
-    try:
-        lock_fd = os.open(run / "crash_gen.lock", os.O_CREAT | os.O_RDWR, 0o644)
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)      # wait, not skip: single counter
-            cur = 0
-            try:
-                cur = int((run / "crash_gen").read_text().strip())
-            except (OSError, ValueError):
-                cur = 0
-            new = cur + 1
-            tmp = (run / f"crash_gen.{os.getpid()}.tmp")
-            tmp.write_text(str(new))
-            os.replace(tmp, run / "crash_gen")       # atomic publish
-            gen = new
-        finally:
-            try:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-            os.close(lock_fd)
-    except Exception:
-        gen = None
-    if gen is None:                                  # fail-open fallback (F3)
-        # crash_gen unreadable/unwritable: derive a per-crash bound from the probe —
-        # every crash decision records >=1 run.failed attempt row (delivered-or-
-        # recorded law). Over-counting a retry only mints an id the core window
-        # replays; it can never SUPPRESS a later crash, which is the failure this
-        # whole generation exists to prevent.
-        gen = 1
-        try:
-            n = 0
-            for l in (run / "wake.jsonl").read_text(encoding="utf-8").splitlines():
-                try:
-                    rec = json.loads(l)
-                except Exception:
-                    continue
-                if isinstance(rec, dict) and rec.get("event") == "run.failed":
-                    n += 1
-            gen = n + 1
-        except Exception:
-            pass
-    _CRASH_GEN[:] = [run_key, gen]
-    return gen
-
-def _wake_endpoint():
-    """Where to POST a wake, host config first (mirrors the api_server adapter's own
-    precedence: config platforms.api_server host/port win over the env fallbacks;
-    key: config `key` > API_SERVER_KEY; `${VAR}` refs expand exactly like core's own
-    loader and an IPv6 host gets its URL brackets). WF_WAKE_SINK_PORT — the ONE
-    environment hook, test/sidecar-only (the regression test and the dogfood rig
-    stand a local sink up on it; a production host never sets it) — short-circuits
-    the endpoint. Returns (url, key, header-path) or None when the host runs no
-    reachable API server."""
-    port = os.environ.get("WF_WAKE_SINK_PORT", "").strip()
-    if port:
-        return f"http://127.0.0.1:{port}/wake", "", "X-Hermes-Session-Id"
-    try:
-        cfg = wfcommon._yaml_load((wfcommon.hermes_home() / "config.yaml").read_text()) or {}
-    except Exception:
-        cfg = {}                                  # F3: an unreadable config degrades, never crashes
-    if not isinstance(cfg, dict):
-        cfg = {}                                  # F3: garbage config root degrades, never crashes
-    platforms = cfg.get("platforms")
-    if not isinstance(platforms, dict):
-        platforms = {}                            # F3: `platforms: [1]` is not a mapping
-    api = wfcommon._expand_config_values(platforms.get("api_server") or {})
-    if not isinstance(api, dict):
-        api = {}                                  # F3: `api_server: [1]` is not a mapping
-    host = str(api.get("host") or os.environ.get("API_SERVER_HOST") or "127.0.0.1")
-    if host in ("0.0.0.0", "::", "*"):
-        host = "127.0.0.1"
-    try:
-        port = str(int(str(api.get("port") or os.environ.get("API_SERVER_PORT") or 8642)))
-    except (TypeError, ValueError):
-        return None
-    key = str(api.get("key") or os.environ.get("API_SERVER_KEY") or "")
-    if not key:
-        return None   # session continuation is 403-gated without it (core's own rule)
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"                        # F2: a bare IPv6 host needs URL brackets
-    return f"http://{host}:{port}/v1/chat/completions", key, "X-Hermes-Session-Id"
-
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Credentials must NEVER ride a redirect (NEW blocker): urlopen's default
     handler follows 30x with a GET and carries Authorization + the session header
@@ -1774,46 +1310,6 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     records it as NOT delivered and retries stay pointed at the configured host."""
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
-
-_WAKE_SCHEMA = "wake-observe/v2"   # the ONLY schema the runner ever persists
-# v2 is v1 plus the FIRST-CLASS transition trio skey/rev/attempts (E12): the
-# dedupe law's own inputs are JSON fields, not substrings of a double-escaped
-# text payload. v1 rows stay readable forever (legacy string parse: the `|x:`
-# payload still rides the text and the identity, kept for one release).
-
-def _wake_opener():
-    """Fresh no-redirect opener per call. Module-level would share urllib's
-    per-instance redirect state across calls; building per notify keeps every
-    delivery attempt stateless (the redirect law must hold attempt after
-    attempt, not just the first)."""
-    return urllib.request.build_opener(_NoRedirect)
-
-def _wake_ledger_read(run):
-    """(rows, settled_ids) from wake.jsonl, fail-open on every shape the file
-    can be in (F3): unreadable (a directory), corrupt lines, non-dict records.
-    A probe read must never cost a decided run its exit. An instance SETTLES
-    (is never re-driven) only on an explicit ``delivered`` that is True-or-None:
-    delivered, or nowhere-ever. A false row is try-later and stays open — the
-    retry path must exist — and a row without the key (a legacy shape) settles
-    nothing."""
-    rows, settled = [], set()
-    try:
-        for l in (run / "wake.jsonl").read_text(encoding="utf-8").splitlines():
-            if not l.strip():
-                continue
-            try:
-                rec = json.loads(l)
-            except Exception:
-                continue
-            if not isinstance(rec, dict):
-                continue
-            rows.append(rec)
-            if (rec.get("id") and "delivered" in rec
-                    and rec["delivered"] is not False):
-                settled.add(rec["id"])
-    except Exception:
-        pass
-    return rows, settled
 
 def _wake_append(run, rec):
     """Append one ledger row; a failure is loud on stderr (runner.log) and NEVER
@@ -1840,303 +1336,6 @@ def _wake_append(run, rec):
         except Exception:             # EPIPE, CLOSED-stream ValueError) or a
             pass                      # UnicodeEncodeError from a non-UTF-8
         return False                  # locale (ValueError class, not OSError).
-                                      # Any append fault, like any report
-                                      # fault, must never change the delivery
-                                      # disposition the caller already earned.
-
-def _wake_rev(run):
-    """Durable amendment generation: how many graph.amended events the run's own
-    ledger has recorded. Written by the DOOR before the runner ever sees a new
-    graph, so it is identical across every respawn of one decision and advances
-    exactly when the owner genuinely re-decides the graph — including when an
-    amend reverts a gate to a previous definition (A→B→A: the third hold lives
-    at a rev the first hold never saw). Fail-open (F3): unreadable ledger reads
-    as 0 — a constant, so respawns still dedupe; the worst case after a lost
-    ledger is one redelivered nudge, never a suppressed one."""
-    try:
-        n = 0
-        for l in (run / "events.jsonl").read_text(encoding="utf-8").splitlines():
-            try:
-                ev = json.loads(l)
-            except Exception:
-                continue
-            if isinstance(ev, dict) and ev.get("event") == "graph.amended":
-                n += 1
-        return n
-    except Exception:
-        return 0
-
-def _wake_subject_fields(run, key, node=None, graph=None, rev=None):
-    """Fields for the persisted trio row (v2 law: _WAKE_SCHEMA).
-    Sources, in authority order: a caller-named JSON payload (the commit
-    observer's node.action_required key carries node/efp/skey/attempts/rev);
-    else the node subject's own committed record (node_rec — same validity law
-    as the identity, a stale record contributes honest nulls); else null.
-    rev is the durable amendment generation read directly (_wake_rev), or the
-    payload's own rev when it carries one. Absent facts stay null — a field
-    that exists with a null value answers "no lane", while an absent field
-    would be the same hole the regex-era readers fell into. Never raises."""
-    fields = {"skey": None, "attempts": None,
-              "rev": _wake_rev(run) if rev is None else rev}
-    try:
-        payload = None
-        if isinstance(key, str) and key.startswith("{"):
-            try:
-                p = json.loads(key)
-                payload = p if isinstance(p, dict) else None
-            except Exception:
-                payload = None
-        if payload is not None:
-            if isinstance(payload.get("skey"), str):
-                fields["skey"] = payload["skey"]
-            if type(payload.get("attempts")) is int:
-                fields["attempts"] = payload["attempts"]
-            if type(payload.get("rev")) is int:
-                fields["rev"] = payload["rev"]
-            return fields
-        if isinstance(node, str) and isinstance(graph, dict):
-            byid = {n["id"]: n for n in (graph.get("nodes") or [])
-                    if isinstance(n, dict) and n.get("id")}
-            n = byid.get(node)
-            if n is not None:
-                status, rec = node_rec(run, n, byid)
-                if status in ("done", "partial", "failed", "skipped") \
-                        and isinstance(rec, dict):
-                    if isinstance(rec.get("skey"), str):
-                        fields["skey"] = rec["skey"]
-                    if type(rec.get("attempts")) is int:
-                        fields["attempts"] = rec["attempts"]
-        return fields
-    except Exception:
-        return fields
-
-def _wake_resolved_failed(run, graph):
-    """The run's ALREADY-COMMITTED failed-node set straight from the node records
-    (efp-validated via node_rec — stale/absent records are not facts). Identical
-    across a respawn of one decided failure; genuinely new failures (an amend to
-    fresh nodes) add ids. Never re-executes a node — the point is to describe the
-    decision that already exists, not to reproduce it."""
-    try:
-        nodes = (graph or {}).get("nodes")
-        if not isinstance(nodes, list):
-            return None
-        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
-        if not byid:
-            return None
-        return sorted(nid for nid, n in byid.items()
-                      if node_rec(run, n, byid)[0] == "failed")
-    except Exception:
-        return None
-
-def _wake_failed_node_logs(run, graph):
-    """The recorded `log_path` fields of the run's efp-valid COMMITTED FAILED
-    nodes (#501): the pointers a woken session would otherwise dig for. Same
-    validity law the wake identity already uses (node_rec): a stale or absent
-    record is not a fact. A graph the caller did not pass falls back to the
-    run's own graph.json — the same on-disk fact the identity's fingerprint
-    read rides. Returns None when the node set cannot be resolved at all (no
-    graph anywhere, no nodes); otherwise the sorted, de-duplicated list of
-    recorded paths — a failed node whose committed record carries no log_path
-    (a pre-spawn refusal like inputs/budget/forbidden_model, or a fan-out
-    aggregate record) contributes nothing, and an empty resolution surfaces as
-    field ABSENCE at the renderer, never a fabricated list (AGENTS rule 8).
-    Never raises: an unreadable anything is unresolvable, not a crash."""
-    try:
-        nodes = (graph or {}).get("nodes")
-        if not isinstance(nodes, list):
-            nodes = (jload(run / "graph.json", {}) or {}).get("nodes")
-        if not isinstance(nodes, list):
-            return None
-        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
-        if not byid:
-            return None
-        logs = []
-        for n in byid.values():
-            status, rec = node_rec(run, n, byid)
-            if status == "failed" and isinstance(rec, dict):
-                lp = rec.get("log_path")
-                if isinstance(lp, str) and lp.strip():
-                    logs.append(lp)
-        return sorted(set(logs))
-    except Exception:
-        return None
-
-# agent-bytes lane (C): the digest's bounds — a few hundred bytes whatever the
-# graph size (the wake text is delivered as the agent's next user turn).
-_TERMINAL_DIGEST_MAX_FAILED = 5
-_TERMINAL_DIGEST_MAX_BYTES = 640
-
-# The once-per-WAKE memo (review finding (a)): the terminal retry ladder
-# re-drives ONE notify decision several times, and the digest must be computed
-# once per wake INSTANCE, not once per attempt (the reviewer measured it
-# recomputed per attempt: 9.8 ms at 400 nodes each time). The key IS the
-# instance identity (run, event, tid): a ladder retry re-drives the same tid,
-# while an amend landing mid-send mints a NEW one (rev/graph-fingerprint feed
-# the discriminant), so the memo can never freeze a digest against a
-# re-decided instance. Single entry: bounded by construction; a different
-# wake evicts the previous one.
-_TERMINAL_DIGEST_MEMO = [None, None]   # [key, digest]
-
-
-def _terminal_digest(run, graph=None):
-    """The compact terminal facts for a run.done/run.partial/run.failed wake.
-
-    The wake text alone forced a follow-up `status` on the most common
-    journey (the agent-cost recon: an 18.8 KB status for a 40-node run —
-    88% of journey J1's bytes — existed ONLY because run.done carried no
-    digest). This is the runner-COMPUTED, inert, JSON-quoted pointer payload
-    (#501/est-mnd position, see the authority-law block above): counts by
-    node disposition plus the failed/partial node ids with their error_class
-    — the harvest death cause a repair/amend decision needs (counts carry
-    the exact dispositions; `failed` names the nodes that are not done and
-    why) — plus, when committed records carry a `route_challenge` note, the
-    challenged node ids under `route_challenged` (est-sy342.104 F1: the same
-    presence the `status` node row publishes).
-
-    PARITY LAW (review M1/M2): the digest must never disagree with what
-    `status` reports for the same final state — an agent acting on the wake
-    without a status call is the whole point. The counts therefore ride the
-    read model's OWN derivation, by calling its shared helpers in its own
-    order, never a copy of the logic: the graph is read from disk (the one
-    source run_state reads — a caller-passed graph can be a boot-time
-    snapshot a mid-send amend already superseded), `wfcommon.workflow_nodes`
-    applies the verdict filter (#129: an `on_exit` agent is diagnostics,
-    never verdict math — M1), `node_rec` is the ONE validity rule (a stale
-    or absent record reads pending, never as a fact), and
-    `wfcommon.prune_states` applies the derived view (pruned-but-UNCOMMITTED
-    nodes read skipped exactly as the read model derives them — M2). `byid`
-    is built from the STORED nodes, as run_state builds it.
-
-    Bounded whatever the graph size: at most _TERMINAL_DIGEST_MAX_FAILED
-    listed entries, and entries are dropped (the count `failed_more` keeps
-    the total exact) until the serialised digest fits
-    _TERMINAL_DIGEST_MAX_BYTES. Honest absence: a graph that cannot be
-    resolved yields None — the field is omitted, never fabricated (the #501
-    omission law). The wake tally is deliberately NOT here: at the text seam
-    it is not computed (est-orcj9.27 rides it AFTER the terminal wake so the
-    verdict line reports its own delivery), and a pre-wake copy would exclude
-    this very wake. Never raises into the run loop."""
-    try:
-        stored = jload(run / "graph.json", {}) or {}
-        nodes = [n for n in (stored.get("nodes") or [])
-                 if isinstance(n, dict) and n.get("id")]
-        if not nodes:
-            return None
-        byid = {n["id"]: n for n in nodes}
-        verdict = wfcommon.workflow_nodes({**stored, "nodes": nodes})
-        states, recs = {}, {}
-        memo = {}
-        for n in verdict:
-            st, rec = node_rec(run, n, byid, memo=memo)
-            states[n["id"]] = st
-            recs[n["id"]] = rec
-        prune_states(verdict, states)   # the read model's derived view, shared
-        counts, failed, challenged = {}, [], []
-        for nid, st in states.items():
-            counts[st] = counts.get(st, 0) + 1
-            if st in ("failed", "partial"):
-                ent = {"node": nid}
-                ec = (recs.get(nid) or {}).get("error_class")
-                if isinstance(ec, str) and ec:
-                    ent["error_class"] = ec
-                failed.append(ent)
-            rc = (recs.get(nid) or {}).get("route_challenge")
-            if st in ("done", "partial", "failed") and isinstance(rc, str) and rc:
-                # est-sy342.104 F1: the commit-with-note challenge — the same
-                # presence the `status` node row publishes (PARITY LAW). Insertion
-                # order = graph declaration order, the same contract `failed` rides.
-                challenged.append(nid)
-        digest = {"counts": counts}
-        if failed:
-            digest["failed"] = failed[:_TERMINAL_DIGEST_MAX_FAILED]
-        _chal_rows = challenged[:_TERMINAL_DIGEST_MAX_FAILED]
-        if challenged:
-            digest["route_challenged"] = _chal_rows
-        while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
-               and digest.get("failed")):
-            digest["failed"].pop()
-        if failed and len(digest.get("failed") or []) < len(failed):
-            digest["failed_more"] = len(failed) - len(digest.get("failed") or [])
-        while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
-               and _chal_rows):
-            _chal_rows.pop()
-        if challenged and len(_chal_rows) < len(challenged):
-            digest["route_challenged_more"] = len(challenged) - len(_chal_rows)
-        return digest
-    except Exception:
-        return None
-
-
-def _terminal_digest_for_wake(run, event, tid):
-    """The digest for ONE wake instance — memoised on the instance identity
-    (run, event, tid) so the terminal retry ladder pays for it once per wake,
-    not once per attempt. See _TERMINAL_DIGEST_MEMO."""
-    key = (str(run), event, tid)
-    if _TERMINAL_DIGEST_MEMO[0] == key:
-        return _TERMINAL_DIGEST_MEMO[1]
-    dg = _terminal_digest(run)
-    _TERMINAL_DIGEST_MEMO[:] = [key, dg]
-    return dg
-
-
-def _wake_identity(run, event, key, graph=None, rev=None):
-    """THE transition-instance discriminant (B3 law): a string that is IDENTICAL
-    across retries/respawns of one lifecycle decision and DIFFERENT for every
-    genuinely new decision, computed from ledger-persisted facts BEFORE the POST
-    (never from wall-clock or pid). It always carries the durable amendment
-    generation rev, plus the decision's own subject:
-      explicit key   -> caller-named subject (gate id + definition, crash reason,
-                        pre-start reason), rev attached by the caller's format or here;
-      run.done       -> the graph fingerprint the run finalized under, + rev;
-      run.failed     -> the committed failed-node set + graph fingerprint + rev.
-    A failed decision whose node records/graph cannot be read returns None:
-    silence is safer than a duplicate paid owner turn."""
-    if event == "node.action_required":
-        # The commit observer captured the revision under graph.lock. Delivery
-        # may invoke an owner amend, so never re-bind this transition to its head.
-        return f"{event}|x:{key}" if key is not None else None
-    # rev may be handed in by a caller that already parsed the ledger for this
-    # decision (notify shares ONE events.jsonl read across both consumers);
-    # None reads it directly, exactly as before.
-    rev = _wake_rev(run) if rev is None else rev
-    if key is not None:
-        return f"{event}|x:{key}|r{rev}"
-    gfp = None
-    try:
-        gfp = graph_fingerprint(jload(run / "graph.json", {}) or {})
-    except Exception:
-        pass
-    if gfp is None and event in _WAKE_EVENTS:
-        return None                    # known-event facts unreadable: silent, never a duplicate
-    if event == "run.done":
-        return f"{event}|done:{gfp}|r{rev}"
-    if event == "run.failed":
-        failed = _wake_resolved_failed(run, graph)
-        if failed is None or gfp is None:
-            return None
-        return f"{event}|failed:{','.join(failed)}@{gfp}|r{rev}"
-    if event in _WAKE_EVENTS:
-        return None                    # keyed transitions returned above; unkeyed = silent law
-    # Unmapped class (est-jbcrw catch-all): deterministic off the durable rev
-    # alone — no graph facts needed and never None, so a class gap cannot go
-    # silent and retries of one decision still dedupe.
-    return f"{event}|unmapped:r{rev}"
-
-def _load_sibling(mod_name, fname):
-    """One lazy spec-load of an optional sibling file: None = absent or
-    unloadable — the honest-degradation shape, same law at every site."""
-    try:
-        _p = Path(__file__).resolve().parent / fname
-        if not _p.is_file():
-            return None
-        _spec = importlib.util.spec_from_file_location(mod_name, _p)
-        if _spec is None or _spec.loader is None:
-            return None
-        _mod = importlib.util.module_from_spec(_spec)
-        _spec.loader.exec_module(_mod)
-        return _mod
-    except Exception:
-        return None
 
 _NODE_TELEMETRY = None
 _NODE_TELEMETRY_TRIED = False
@@ -2150,106 +1349,10 @@ def _node_telemetry():
     if _NODE_TELEMETRY_TRIED:
         return _NODE_TELEMETRY
     _NODE_TELEMETRY_TRIED = True
-    _NODE_TELEMETRY = _load_sibling("_hermes_workflows_node_telemetry", "node_telemetry.py")
+    _NODE_TELEMETRY = wfcommon.load_sibling(
+        _HERE / "node_telemetry.py",
+        "_hermes_workflows_node_telemetry", memo=False)
     return _NODE_TELEMETRY
-
-def _wake_tid(run_name, event, disc):
-    """The wake instance id — ONE recipe: sha256(run|event|discriminant)[:32]
-    (the B3 identity), riding the wake POST as Idempotency-Key so the endpoint
-    owns retry collapse across transport retries."""
-    return hashlib.sha256(f"{run_name}\0{event}\0{disc}".encode()).hexdigest()[:32]
-
-
-# ---------- native-admission retry CADENCE (bd_2026-11-13-efps) ----------
-# Pre-fix, one notify() call made ONE native admission attempt: a first-try
-# drop (busy mid-turn, takeover, receipt-window race) wrote a delivered:false
-# row and waited to piggyback the NEXT event's re-notify. Mid-flight wakes have
-# a next boundary; a TERMINAL wake (run.done/run.failed/…) does not — measured
-# on the estate: 108 terminal wakes never settled across 202 run ledgers
-# (2026-11-28..29 census), and every busy-session refusal the gateway actually
-# named was bucketed as transport_error (421 rows). Two bounded cadences, both
-# riding the SAME tid (a settle lands zero extra owner turns, Idempotency-Key
-# law): an in-call ladder for retry verdicts inside every notify, and an
-# exit-cadence grace for the terminal wake after finalize's first attempt.
-# WF_WAKE_NATIVE_ATTEMPTS clamps to [1,8]; 1 restores the one-shot shape.
-# WF_WAKE_TERMINAL_DELAYS is a comma list of inter-attempt seconds
-# (default 1,3,10,30); "none"/"0"/"" disables the exit-cadence ladder.
-WAKE_NATIVE_ATTEMPTS_DEFAULT = 3
-WAKE_NATIVE_RETRY_DELAYS = (0.5, 2.0, 5.0)   # after attempt 1, 2, 3+ (tail holds)
-WAKE_TERMINAL_RETRY_DELAYS_DEFAULT = (1.0, 3.0, 10.0, 30.0)
-
-
-def _wake_native_attempts():
-    e = os.environ.get("WF_WAKE_NATIVE_ATTEMPTS", "").strip()
-    if e:
-        try:
-            return max(1, min(8, int(e)))
-        except ValueError:
-            pass
-    return WAKE_NATIVE_ATTEMPTS_DEFAULT
-
-
-def _wake_native_retry_delay(attempt):
-    """Backoff after the 1-based attempt that just failed; clamped to the tail."""
-    i = min(max(attempt - 1, 0), len(WAKE_NATIVE_RETRY_DELAYS) - 1)
-    return WAKE_NATIVE_RETRY_DELAYS[i]
-
-
-def _wake_terminal_retry_delays():
-    e = os.environ.get("WF_WAKE_TERMINAL_DELAYS")
-    if e is None:
-        return WAKE_TERMINAL_RETRY_DELAYS_DEFAULT
-    e = e.strip().lower()
-    if e in ("", "none", "off", "0"):
-        return ()
-    out = []
-    for part in e.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            out.append(max(0.0, float(part)))
-        except ValueError:
-            return WAKE_TERMINAL_RETRY_DELAYS_DEFAULT
-    return tuple(out)
-
-
-_WAKE_NATIVE = None
-_WAKE_NATIVE_TRIED = False
-_WAKE_NATIVE_INIT_LOCK = threading.Lock()
-
-def _native_wake():
-    """Load the optional native wake adapter without changing import paths."""
-    global _WAKE_NATIVE, _WAKE_NATIVE_TRIED
-    with _WAKE_NATIVE_INIT_LOCK:
-        if _WAKE_NATIVE_TRIED:
-            return _WAKE_NATIVE
-        _WAKE_NATIVE = _load_sibling("_hermes_workflows_wake_native", "wake_native.py")
-        _WAKE_NATIVE_TRIED = True
-        return _WAKE_NATIVE
-
-
-_NOTICE_SPOOL = None
-_NOTICE_SPOOL_TRIED = False
-_NOTICE_SPOOL_INIT_LOCK = threading.Lock()
-
-def _notice_spool():
-    """est-i9bn0 H: the mid-turn notice spool (notice_spool.py), spec-loaded
-    lazily and bound to THIS process's wfcommon. None = absent or unloadable:
-    every notice takes today's wake path (the honest-degradation shape, same
-    law as _native_wake)."""
-    global _NOTICE_SPOOL, _NOTICE_SPOOL_TRIED
-    with _NOTICE_SPOOL_INIT_LOCK:
-        if _NOTICE_SPOOL_TRIED:
-            return _NOTICE_SPOOL
-        _NOTICE_SPOOL = _load_sibling("_hermes_workflows_notice_spool", "notice_spool.py")
-        if _NOTICE_SPOOL is not None:
-            try:
-                _NOTICE_SPOOL.bind(wfcommon)
-            except Exception:
-                _NOTICE_SPOOL = None
-        _NOTICE_SPOOL_TRIED = True
-        return _NOTICE_SPOOL
 
 def _wake_deliver(rec, sid, text, tid, owner=None, run=None):
     """Return native admission acceptance or the legacy HTTP delivery outcome.
@@ -2320,7 +1423,7 @@ def _wake_deliver(rec, sid, text, tid, owner=None, run=None):
                 # fail closed: typed, try-later, NO legacy bypass for this row
                 rec["wake_attempts"] = attempt
                 rec["error"] = _wake_safe(f"native {oc}: {out.get('reason', '')}")
-                rec["error_class"] = f"native_{oc}"
+                rec["error_class"] = "native_refused" if oc == "refused" else "native_retry"
                 return False
             # unavailable: no ready canonical owner — legacy below, unchanged
     ep = _wake_endpoint()
@@ -2386,1291 +1489,19 @@ def _safe_id(s):
 def _node_stem(node, index):
     return _safe_id(node["id"]) + (f".{index}" if index is not None else "")
 
-# ---------- wake-burst coalescer with trailing re-check (est-zmizd) ----------
-# Ported shape: atbrace:hjs-epl / iw-recon hermes_workflows/hooks.py:50-179
-# (SYNTHESIS.md #12): a cross-process mtime-style debounce so a fan-out /
-# straggler wake burst costs the owner a bounded number of turns. The audited
-# shape DROPS every suppressed event; a dropped tail is a lost transition, so
-# this port never drops: a suppressed wake records a PENDING TRAILING RE-CHECK
-# due one window after the burst's leading wake, and the re-check re-enters
-# notify(); ledger dedupe then makes it cost zero POSTs when the leading wake
-# already delivered. Due re-checks drain at the scheduler pass head, and finalize()
-# flushes them before the terminal wake, so the final event of any burst
-# always lands. Fail-open law (theirs, adopted): any marker-store error fires
-# the wake: a double wake is harmless, a lost transition is not.
-WAKE_DEBOUNCE_WINDOW_S = 2.0
-# Only the repeat-prone mid-flight observation class coalesces; terminal and
-# gate wakes are single-instance-per-decision and unchanged.
-_WAKE_COALESCE = frozenset({"fanout.stragglers"})
 
-def _wake_debounce_dir(run):
-    return run / "wake-debounce"
-
-def _wake_marker_path(run, event):
-    return _wake_debounce_dir(run) / (_safe_id(event) + ".json")
-
-def _wake_marker_write(p, st):
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(st))
-    os.replace(tmp, p)
-
-def _wake_coalesce_check(run, event, key, now=None, window=None, refire=False):
-    """True = fire the wake now; False = suppressed inside the open window, a
-    trailing re-check of the LATEST (event, key) pair is scheduled. refire=True
-    is the re-check path: it always fires and re-arms the window fresh."""
-    try:
-        window = WAKE_DEBOUNCE_WINDOW_S if window is None else float(window)
-        now = time.time() if now is None else float(now)
-        d = _wake_debounce_dir(run)
-        d.mkdir(parents=True, exist_ok=True)
-        p = _wake_marker_path(run, event)
-        st = None if refire else jload(p, None)
-        if isinstance(st, dict) and (now - float(st.get("fire_ts", 0.0))) < window:
-            st.update({"event": event, "key": key, "pending": True,
-                       "due": float(st.get("fire_ts", now)) + window})
-            _wake_marker_write(p, st)
-            return False
-        _wake_marker_write(p, {"event": event, "key": key, "fire_ts": now,
-                               "due": now + window, "pending": False})
-        return True
-    except Exception:
-        return True   # fall-through law: the coalescer never eats a transition
-
-def _wake_recheck_armed(run, event, key):
-    """est-sy342.22: does the coalescer hold a trailing re-check RIGHT NOW?
-    For a coalesced notice this is the only re-drive it ever gets (admission
-    writes pending:false; only a duplicate inside the open window re-arms),
-    so a miss beside a false marker is a loss like any other event the
-    redrive machinery does not hold.
-    est-sy342.45 (r807d follow-up): the promise binds to the EXACT wake key,
-    not to the event class. A controlled overlapping wave proved why: waves
-    share one event class and one marker slot, so a second wave's suppression
-    arms the re-check under ITS key while the first wave's miss reads
-    `pending:true` and calls itself deferred — a retry promise for an
-    instance the re-check will never re-drive. A miss therefore defers only on
-    a marker that names its own key. The comparison runs over a canonical JSON
-    rendering of both sides: the marker round-trips through json.dumps, so a
-    container key would not compare equal to its raw value."""
-    try:
-        st = jload(_wake_marker_path(run, event), None)
-        if not isinstance(st, dict) or not st.get("pending"):
-            return False
-        dump = lambda v: json.dumps(v, sort_keys=True, default=str)  # noqa: E731
-        return st.get("event") == event and dump(st.get("key")) == dump(key)
-    except Exception:
-        return False
-
-def _wake_drain_rechecks(run, now=None, force=False):
-    """Due pending trailing re-checks as (event, key) pairs. READ-ONLY: the
-    re-check stays armed until the refire's notify() re-arms the marker, so a
-    crash between drain and POST re-drains at the next boundary (at-least-once;
-    ledger dedupe bounds the duplicate cost at zero POSTs). force=True ignores
-    the due clock: the terminal flush uses it so no pending tail survives the
-    runner's last word."""
-    out = []
-    try:
-        d = _wake_debounce_dir(run)
-        if not d.is_dir():
-            return out
-        now = time.time() if now is None else float(now)
-        for p in sorted(d.glob("*.json")):
-            st = jload(p, None)
-            if (not isinstance(st, dict) or not st.get("pending")
-                    or (not force and now < float(st.get("due", 0.0)))):
-                continue
-            out.append((st.get("event"), st.get("key")))
-    except Exception:
-        return out   # fail-open; a missed drain re-lands on the next boundary
-    return out
-
-def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=None):
-    """Drain due trailing re-checks and re-notify each (refire path).
-    `retry_queued` is forwarded to each re-notify (est-sy342.22: the
-    last-boundary drain passes False — see _notice_last_boundary_drain for
-    the settlement law)."""
-    for event, key in _wake_drain_rechecks(run, now=now, force=force):
-        if event is None:
-            continue
-        try:
-            notify(run, event, key=key, graph=graph, refire=True,
-                   retry_queued=retry_queued)
-        except Exception:
-            pass   # the marker stays pending: the next boundary tries again
-
-# ---------- NOTICE FUNNEL: state-identity dedupe, cascade coalescing, ----------
-# ---------- failed-set delta, loud delivery misses (E10/E11/E13 mnd) ----------
-# Measured against: 33 delivered re-notices of which 16 were provably
-# zero-info; 7 real failures rendering as one indistinguishable sentence; one
-# root failure fanning into 9 'Inspect status once' owner notices in 74 s.
-# The funnel's law is one sentence: an OWNER NOTICE must carry a delta of
-# state over the last delivered one — a transition with no delta costs an
-# audit row in wake.jsonl (`funnel:"suppressed"`, `suppressed:<reason>`,
-# delivered False), never an owner turn. The settled-instance dedupe (B3)
-# stays the first net (a redrive of one delivered instance writes zero rows);
-# the funnel is the net for the SAME state reached over a DIFFERENT instance
-# (a different call-site reason string, a bumped crash generation).
-#
-# Named data shapes (docs/notice-ledger.md is the ledger contract; every
-# file lives under the run dir, every write is tmp+os.replace atomic, every
-# read fail-opens to "no claim": a store that cannot be read passes the
-# transition through, it never eats one):
-#   StateIdentity      — sha256[:16] over json [skey, efp, attempts, rev]. A
-#                        node record's `attempts` int is the size of the
-#                        0..N-1 attempt ladder, so the count IS the
-#                        attempts-set; rev is the durable amendment generation
-#                        (the #610 amend re-arm law, kept whole under the
-#                        delta law).
-#   FailedSetBaseline  — notices/failed_set.json
-#                        {"state": <current compared state: {"ids": [<sorted
-#                        committed failed node ids>], "efps": {id: efp|null},
-#                        "rev": int, "crash_gen": int|str|null}>, "at": <iso>}
-#   StateIdentityLedger— notices/state_seen.json {"ids": [<hashes>, newest
-#                        first, capped]}
-#   CascadeRecord      — notices/cascade.json, keyed by root node id:
-#                        {"root": id, "error_class": str|null,
-#                         "first_at": <epoch>, "members": [<folded ids>],
-#                         "notified": <bool>, "key": <wake key str>}
-#                        The leading notice of a cascade is HELD here until
-#                        the next drain point (scheduler pass head, terminal flush,
-#                        runner boot — the same pass-head law as the trailing
-#                        re-checks), so the one notice names the root AND
-#                        the members folded so far. est-sy342.36: a leading
-#                        record OPENS notified=False — the record is the
-#                        durable pending fact, and a settled verdict flips it
-#                        (the rule the drain already applies); main opened
-#                        True before the first POST, so a kill mid-first-attempt
-#                        lost the failure with both recovery paths skipping it.
-#   NoticeDropRow      — notice_drop.json {"rows": [{"event", "class",
-#                        "at", "tid", "outcome", "retry_handle"?}...]} — one
-#                        row per delivery miss (est-sy342.22): outcome
-#                        "deferred" ONLY while a re-drive is armed for the
-#                        instance (retry_handle = the instance id the re-drive
-#                        rides), resolved to "delivered" when it lands or
-#                        "dropped" when the last attempt dies; a miss with
-#                        nothing armed is written "dropped" at once — and a
-#                        later delivery under the same tid resolves even a
-#                        "dropped" row (est-sy342.48: a drop is a report at
-#                        write time, not a seal the ledger's own
-#                        delivered:false row already left re-drivable). The class
-#                        is the wake row's typed error_class closed set
-#                        (missing_endpoint | http_status | redirect |
-#                        timeout | transport | native_* | notify_prep).
-#                        notice.deferred promises an ARMED re-drive;
-#                        notice.drop reports that no retry was armed AT WRITE
-#                        TIME: the ledger leaves the instance re-drivable and
-#                        a later delivery outranks the report. For the
-#                        coalescer term the promise binds to the marker's
-#                        EXACT key, not its event class: one slot per event,
-#                        so a re-check armed by a sibling wave under another
-#                        key re-drives that instance and promises nothing to
-#                        this one (est-sy342.45).
-#   NoticeRouteStamp   — notice_route.json {"reachable", "error_class",
-#                        "at"} — written at runner admission (E11: the
-#                        accepted run states its drop risk, not a silent
-#                        orphan-outside later).
-
-NOTICE_DIRNAME = "notices"
-NOTICE_SEEN_CAP = 200
-
-_NOTICE_DROP_LOCK = threading.Lock()   # est-sy342.64 A1: ONE narrow lock over
-#   the notice_drop.json read-modify-write transactions below. The runner
-#   already has several writers of that file inside one process — every
-#   `_sched_ex` lane thread commits a failed node through
-#   save_node -> _notify_node_failure -> notify, and the scheduler pass head
-#   runs the drains — so an unguarded read/fold/write loses the row another
-#   thread appended while this one was folding (measured on origin/main:
-#   concurrent miss+settle writers lost rows, and a reader saw a truncated
-#   file). The lock covers the file transaction ONLY — no transport, no emit,
-#   no event append runs inside it (tests/test_notice_ledger_sy34264.py A6
-#   pins that: a stuck stdout may not hold up another writer of this file).
-#   It guards nothing else: the cascade, failed-set and seen-id sites
-#   are single writes through _notice_write (tmp + os.replace), not
-#   read-modify-writes over a fold.
-_NOTICE_CASCADE_LOCK = threading.Lock()   # est-sy342.36: ONE narrow lock over
-#   the notices/cascade.json read-modify-write (the fold in _notice_cascade,
-#   the settled-flip in _cascade_drain, the open/close flags). The fold side
-#   is reached from _notify_node_failure INSIDE graph.lock and the drain flip
-#   runs on the notice drain worker thread — a second unlocked writer the
-#   est-sy342.64 A1 analysis already predicted for exactly this file. Lock
-#   order is ALWAYS graph.lock -> cascade ledger: nothing taken here ever
-#   reaches for graph.lock, and no transport, emit or audit line runs inside
-#   it (the A6 law: a stuck stdout may not hold another writer of this file).
-CASCADE_COALESCE_S = 120.0          # the measured fan: 9 notices over 74 s
-GATE_HOLD_TEXT_CLAMP = 2000         # a hold notice is terse; full text lives in status
-
-def _notice_path(run, name):
-    return run / NOTICE_DIRNAME / name
-
-def _notice_write(p, doc):
-    p.parent.mkdir(parents=True, exist_ok=True)
-    # est-sy342.64 A1: the tmp name is per THREAD as well as per process.
-    # The runner already has several writers of these files inside ONE
-    # process (every `_sched_ex` lane thread commits failed nodes through
-    # save_node -> _notify_node_failure -> notify, and the scheduler pass
-    # head runs the drains), so a pid-only name lets two threads clobber one
-    # tmp file before either replaces it. utf-8 is explicit: the marker text
-    # rides owner-authored strings, and a C-locale runner must not lose the
-    # write to a UnicodeEncodeError its fail-open net would hide.
-    tmp = p.with_name(p.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, p)              # a notice fact is a committed fact
-
-def _notice_state_identity(run, key, node=None, graph=None):
-    """The state identity of a node-subject transition: a hash over
-    (skey, efp, attempts, rev) — the same committed facts wake-observe/v2
-    already exposes (E12), never a fresh guess. REV IS part of the identity:
-    the #610 amend-generation law is a pinned wake-matrix law (an amendment
-    always re-arms the failed node's notice — the operator re-decided the
-    graph, so the notice lives at a generation the first one never saw);
-    the same state without an intervening amendment is the zero-info
-    re-notice E10 exists to cut. None (fail-open: unidentifiable is never
-    suppressed) when the facts are absent from both the caller payload
-    and the efp-valid committed record."""
-    try:
-        payload = None
-        if isinstance(key, str) and key.startswith("{"):
-            try:
-                p = json.loads(key)
-                payload = p if isinstance(p, dict) else None
-            except Exception:
-                payload = None
-        skey = payload.get("skey") if payload and isinstance(payload.get("skey"), str) else None
-        efp_v = payload.get("efp") if payload and isinstance(payload.get("efp"), str) else None
-        attempts = payload.get("attempts") if payload and type(payload.get("attempts")) is int else None
-        if skey is None or attempts is None or efp_v is None:
-            t = _wake_subject_fields(run, key, node=node, graph=graph)
-            if skey is None:
-                skey = t["skey"]
-            if attempts is None:
-                attempts = t["attempts"]
-            if efp_v is None and isinstance(node, str):
-                g = graph if isinstance(graph, dict) else (jload(run / "graph.json", {}) or {})
-                byid = {n["id"]: n for n in (g.get("nodes") or [])
-                        if isinstance(n, dict) and n.get("id")}
-                if node in byid:
-                    st, rec = node_rec(run, byid[node], byid)
-                    if isinstance(rec, dict) and isinstance(rec.get("efp"), str):
-                        efp_v = rec["efp"]
-        if skey is None and efp_v is None and attempts is None:
-            return None
-        rev_v = (payload.get("rev") if payload and type(payload.get("rev")) is int
-                 else _wake_rev(run))
-        return hashlib.sha256(json.dumps([skey, efp_v, attempts, rev_v],
-                                         sort_keys=True).encode()).hexdigest()[:16]
-    except Exception:
-        return None
-
-def _notice_failed_state(run, graph):
-    """(sorted ids, {id: efp}) for the run's efp-valid COMMITTED failed
-    records, or None when unresolvable. The per-node efp is part of the state
-    identity: a re-failure after an amend is a NEW failure of a DIFFERENT
-    node (its definition moved), not an unchanged set — the wake-matrix
-    FAILED->DONE->FAILED law, kept whole under the delta law."""
-    try:
-        nodes = (graph or {}).get("nodes")
-        if not isinstance(nodes, list):
-            return None
-        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
-        if not byid:
-            return None
-        ids, efps = [], {}
-        for nid, n in byid.items():
-            st, rec = node_rec(run, n, byid)
-            if st == "failed":
-                ids.append(nid)
-                efps[nid] = rec.get("efp") if isinstance(rec, dict) and isinstance(rec.get("efp"), str) else None
-        return sorted(ids), {k: efps[k] for k in sorted(efps)}
-    except Exception:
-        return None
-
-def _notice_crash_gen(key):
-    """The durable crash generation a keyed crash notice carries (crash:gN),
-    or None. A later crash is a NEW runner-process death — new state under
-    the delta law — even when the committed failed set never moved (the
-    wake-matrix catchable-crash pin)."""
-    if isinstance(key, str) and key.startswith("crash:g"):
-        tail = key[len("crash:g"):]
-        try:
-            return int(tail)
-        except ValueError:
-            return key
-    return None
-
-def _notice_funnel(run, event, key, node, graph):
-    """(reason, pointers): reason None = the transition carries a delta and
-    may reach the owner; pointers are the delta fields the notice renders.
-    run.failed compares the COMMITTED failed SET WITH PER-NODE EFPS + the
-    amendment rev + crash generation (delta law: with no amend and no new
-    crash, a re-notice of an unchanged set under any reason string is
-    zero-info and re-notices zero times; a change — new id, moved efp, a
-    genuine amendment generation, or a later crash generation — emits one
-    notice rendering the newly-failed node ids).
-    node.action_required compares the state identity
-    against the delivered ledger (a redrive of one instance was already cut
-    by the settled check — this catches the same state over a new instance).
-    Every other class (gate.held, run.done, stragglers, catch-all) passes:
-    one decision, one instance, B3 law unchanged."""
-    try:
-        if event == "run.failed":
-            g = graph if isinstance(graph, dict) else (jload(run / "graph.json", {}) or {})
-            st = _notice_failed_state(run, g)
-            if st is None:
-                return None, {}          # unresolvable: no claim, never a suppression
-            ids, efps = st
-            # The comparison is over the failed SET (ids + per-node efp) plus
-            # the durable amendment generation and crash generation: an amend
-            # RE-DECIDES the run (#610/B3 law — a reverted definition still
-            # lives at a rev the first notice never saw), and a later crash is
-            # a new runner-process death, so both re-arm the delta. With no
-            # amendment and no new crash, a re-notice of the same set — under
-            # any call-site reason string — is zero-info (E10: an unchanged
-            # set re-notices zero times).
-            cur = {"ids": ids, "efps": efps, "rev": _wake_rev(run),
-                   "crash_gen": _notice_crash_gen(key)}
-            base = jload(_notice_path(run, "failed_set.json"), {}) or {}
-            prev = base.get("state") if isinstance(base.get("state"), dict) else None
-            if prev == cur:
-                return "failed_set_unchanged", {}
-            if not isinstance(prev, dict):
-                delta = list(ids)
-            else:
-                pids, pef = prev.get("ids") or [], prev.get("efps") or {}
-                delta = sorted(i for i in ids if i not in pids or pef.get(i) != efps.get(i))
-            return None, {"failed_delta": delta, "failed_set": ids, "__base": cur}
-        if event == "node.action_required":
-            ident = _notice_state_identity(run, key, node=node, graph=graph)
-            if ident is None:
-                return None, {}
-            seen = (jload(_notice_path(run, "state_seen.json"), {}) or {}).get("ids") or []
-            if ident in seen:
-                return "state_identity_delivered", {}
-            return None, {"__state_identity": ident}
-    except Exception:
-        pass
-    return None, {}
-
-def _notice_funnel_after_deliver(run, event, funnel):
-    """A funnel-passed transition whose delivery SETTLED (delivered or
-    nowhere-ever — the tri-state law's settled classes) moves the baselines:
-    the failed-set state and/or the seen state identity. A try-later False
-    leaves them stale, so the retry path re-notices — the funnel never
-    suppresses what never landed."""
-    try:
-        if event == "run.failed" and "__base" in funnel:
-            _notice_write(_notice_path(run, "failed_set.json"),
-                          {"state": funnel["__base"], "at": now()})
-        elif event == "node.action_required" and funnel.get("__state_identity"):
-            p = _notice_path(run, "state_seen.json")
-            ids = (jload(p, {}) or {}).get("ids") or []
-            ident = funnel["__state_identity"]
-            # est-sy342.64 A2: the doc caps the LEDGER at NOTICE_SEEN_CAP; the
-            # old expression sliced the TAIL to the cap and prepended the new
-            # id outside the slice, so the steady state was 201. Cap the whole
-            # list — newest first.
-            _notice_write(p, {"ids": ([ident] + [i for i in ids
-                                                 if i != ident])[:NOTICE_SEEN_CAP]})
-    except Exception:
-        pass
-
-def _notice_audit_row(run, event, reason, key=None, node=None, graph=None):
-    """One wake.jsonl audit row per funnel suppression — the difference
-    between a suppression and a hole (the WF-GRAFT-1 legibility law): the
-    re-notice is recorded, reason-typed, and cost the owner zero turns."""
-    try:
-        _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
-                           "funnel": "suppressed", "suppressed": reason,
-                           "delivered": False,
-                           **_wake_subject_fields(run, key, node=node, graph=graph)})
-        print(f"WORKFLOW_WAKE_SUPPRESSED {run.name} {event} {reason}")
-    except Exception:
-        pass
-
-def _notice_failed_ancestors(node_id, byid):
-    """Transitive `after`-ancestors of a node (cycle-safe walk)."""
-    seen, stack = set(), list((byid.get(node_id) or {}).get("after") or [])
-    while stack:
-        a = stack.pop()
-        if a in seen or a not in byid:
-            continue
-        seen.add(a)
-        stack.extend(byid[a].get("after") or [])
-    return seen
-
-def _notice_causal_root(run, node_id, byid):
-    """The topologically-highest COMMITTED-FAILED ancestor of a node (the
-    root of a causal cascade), None when no failed ancestor exists. When
-    several incomparable failed ancestors exist the smallest node id is the
-    deterministic root (rule 6: one derivation, no wall-clock, no pid)."""
-    try:
-        anc = _notice_failed_ancestors(node_id, byid)
-        failed = {a for a in anc if node_rec(run, byid[a], byid)[0] == "failed"}
-        roots = [a for a in failed
-                 if not (failed & _notice_failed_ancestors(a, byid))]
-        return min(roots) if roots else None
-    except Exception:
-        return None
-
-def _notice_cascade(run, node_id, rec, byid, key):
-    """One committed node failure meets the cascade record (E10 fan net).
-    Returns True = NO notice for this commit — it folded under an open
-    cascade root (its audit row names the root) — or it is the silent
-    redrive of an already-accounted commit (the pass-head observation loop
-    re-notices every failed node every tick). Returns False = this commit
-    leads its own cascade: the caller notices it IMMEDIATELY (the 610
-    actionable-transition law: a committed failure wakes the owner while
-    independent siblings still run) and opens the record. Folded members
-    ride the record's member list; the terminal run.failed delta renders
-    the whole newly-failed set. Deterministic: the causal (topologically-
-    highest committed-failed ancestor) fold wins; else the same
-    error_class inside the coalesce window (the gateway-death fan: siblings
-    with no edges between them, one shared typed cause, 74 s apart at the
-    limit). Only a broken store (False, no record) degrades to the plain
-    pre-funnel per-commit notice: the coalescer never eats a transition.
-    est-sy342.36: the leading record OPENS notified=False — the caller's send
-    (synchronous on a lane commit, or handed to the bounded drain at the
-    scheduler) is what closes it, so the pending fact is durable BEFORE any
-    POST exists. While that record is OPEN a redrive under a MOVED key (an
-    ordinary amend advanced the generation the key carries) is silent and
-    leaves the key untouched: the obligation stays exact-key owned by the
-    instance that already missed its POST, is retried across the revision and
-    the final failed-close drain, and the revision delta re-arms through the
-    fold once the old instance settles (hold 7526554680: re-keying an open
-    record stranded the refused notice's deferral forever). The whole
-    read-fold-write runs as one transaction under
-    _NOTICE_CASCADE_LOCK (taken inside graph.lock — order graph.lock ->
-    cascade ledger, never the reverse) and the fold's audit row + stdout line
-    are emitted after the release: a stuck stdout may not hold another writer
-    of this file (est-sy342.64 A6, extended to this ledger)."""
-    try:
-        p = _notice_path(run, "cascade.json")
-        folded_into = None
-        with _NOTICE_CASCADE_LOCK:
-            doc = jload(p, {}) or {}
-            if not isinstance(doc, dict):
-                doc = {}
-            now_s = time.time()
-            e = doc.get(node_id)
-            if isinstance(e, dict) and e.get("key") == key:
-                return False if not e.get("notified") else True   # redrive: silent once notified
-            if isinstance(e, dict) and not e.get("notified"):
-                # est-sy342.36 (hold 7526554680): an OPEN obligation keeps its
-                # EXACT key. A graph revision moves a re-drive's key, but the
-                # pending fact is the instance that already missed its POST —
-                # re-keying here strands its notice_drop deferral (no boundary
-                # can name that tid again) and the failed-close drain then
-                # settles a revision id that was never retried. The revision
-                # delta still gets its notice: once the old instance settles
-                # the record is closed and a later observation takes the fold
-                # path below and re-opens it under the new key — main's
-                # redrive-then-rearm order, minus the re-key.
-                return True
-            ecls = rec.get("error_class") if isinstance(rec.get("error_class"), str) else None
-            causal = _notice_causal_root(run, node_id, byid)
-            target = None
-            if causal is not None and causal != node_id:
-                target = causal                       # causal fold wins over the class window
-            else:
-                for rid, e in doc.items():
-                    if (isinstance(e, dict) and rid != node_id
-                            and e.get("error_class") == ecls
-                            and now_s - float(e.get("first_at", 0.0)) < CASCADE_COALESCE_S):
-                        target = rid
-                        break
-            if target is not None:
-                e = doc.get(target)
-                if isinstance(e, dict) and node_id in (e.get("members") or []):
-                    return True                       # member redrive: silent, no duplicate row
-                if not isinstance(e, dict):
-                    # the root's own commit predates the funnel (or the record is
-                    # junk): its direct notice already went out — open a fold
-                    # record marked notified so nothing ever double-notifies.
-                    e = {"root": target, "error_class": ecls, "first_at": now_s,
-                         "members": [], "notified": True, "key": key}
-                members = e.get("members") if isinstance(e.get("members"), list) else []
-                e["members"] = members + [node_id]
-                doc[target] = e
-                _notice_write(p, doc)
-                folded_into = target
-            else:
-                doc[node_id] = {"root": node_id, "error_class": ecls, "first_at": now_s,
-                                "members": [], "notified": False, "key": key}
-                _notice_write(p, doc)
-        if folded_into is not None:
-            _notice_audit_row(run, "node.action_required", f"cascade_of={folded_into}",
-                              key=key, node=node_id, graph={"nodes": list(byid.values())})
-            return True
-        return False                              # this commit leads: caller notices now
-    except Exception:
-        return False
-
-def _notice_cascade_state(run, node_id):
-    """{root, members} for a just-opened cascade record (the leading notice's
-    count pointer); None when unresolvable (pointer omission, never a 0-lie
-    about a store we could not read)."""
-    try:
-        e = (jload(_notice_path(run, "cascade.json"), {}) or {}).get(node_id)
-        if not isinstance(e, dict):
-            return None
-        members = [m for m in (e.get("members") or []) if isinstance(m, str)]
-        return {"root": e.get("root") or node_id, "members": members}
-    except Exception:
-        return None
-
-def _notice_cascade_flag(run, node_id, notified):
-    """est-sy342.36: the ONE _NOTICE_CASCADE_LOCK transaction that moves a
-    record's notified flag (False = open pending — a redrive keeps the tri-state
-    retry line; True = settled, silent thereafter). Fail-open like every marker
-    write: an unreadable store claims nothing either way."""
-    try:
-        p = _notice_path(run, "cascade.json")
-        with _NOTICE_CASCADE_LOCK:
-            doc = jload(p, {}) or {}
-            e = doc.get(node_id) if isinstance(doc, dict) else None
-            if isinstance(e, dict) and bool(e.get("notified")) != bool(notified):
-                e["notified"] = bool(notified)
-                _notice_write(p, doc)
-    except Exception:
-        pass
-
-def _notice_cascade_reopen(run, node_id):
-    """A leading notice that came back UNDELIVERED leaves its record open
-    (notified=False): the pass-head redrive and the drain net re-notice it
-    under the same instance id until the tri-state row settles."""
-    _notice_cascade_flag(run, node_id, False)
-
-def _cascade_drain(run, graph=None, retry_queued=None):
-    """Retry net for cascade records whose leading notice never settled (a
-    record opened notified=False by a crashed first pass, by the est-sy342.36
-    drain handoff, or by an undelivered attempt held open by the tri-state
-    law). Drains at the scheduler pass head (on the ONE bounded notice drain
-    worker) and the terminal flush — the same points the trailing re-checks
-    use. `retry_queued` is forwarded to each re-notify (est-sy342.22: the
-    last-boundary drain passes False — see _notice_last_boundary_drain for
-    the settlement law).
-
-    est-sy342.36: the read and the flip are two short transactions under
-    _NOTICE_CASCADE_LOCK and the sends run UNLOCKED (no transport inside the
-    ledger lock — the est-sy342.64 A6 law, and no fold can stall behind a
-    blocked admission). The flip re-reads the store and touches only the
-    settled records' own flag, so a member that folded while a send was in
-    flight keeps its member (review finding 3's mutation made structurally
-    impossible). Fairness is per-record: every open record is attempted once
-    per scan, in sorted(rid) order — a re-offer cannot move anything because
-    nothing is inserted."""
-    try:
-        p = _notice_path(run, "cascade.json")
-        with _NOTICE_CASCADE_LOCK:
-            doc = jload(p, None)
-        if not isinstance(doc, dict) or not doc:
-            return
-        settled = []
-        for rid, e in sorted(doc.items()):
-            if not isinstance(e, dict) or e.get("notified"):
-                continue
-            members = [m for m in (e.get("members") or []) if isinstance(m, str)]
-            verdict = notify(run, "node.action_required", key=e.get("key"),
-                             node=rid, graph=graph,
-                             cascade={"root": rid, "members": members},
-                             retry_queued=retry_queued)
-            if verdict != "undelivered":
-                settled.append(rid)
-        if settled:
-            with _NOTICE_CASCADE_LOCK:
-                fresh = jload(p, None)
-                if isinstance(fresh, dict):
-                    dirty = False
-                    for rid in settled:
-                        e = fresh.get(rid)
-                        if isinstance(e, dict) and not e.get("notified"):
-                            e["notified"] = True
-                            dirty = True
-                    if dirty:
-                        _notice_write(p, fresh)
-    except Exception:
-        pass
-
-def _notice_last_boundary_drain(run, graph, close_detail=None, close_verdict=None):
-    """est-sy342.22 (r807 must_fix a): finalize's two last-boundary drains as
-    ONE call, so a deferral never outlives the machinery that promised its
-    re-drive. Every open cascade record and every armed trailing re-check
-    gets its final re-notify with retry_queued=False: the promise is honored
-    by DELIVERING (the marker rows resolve to delivered) or by reporting the
-    loss exactly once — a `notice.drop` row that closes every deferred row
-    under the same tid to dropped, with the class the transport named, and
-    it rides the same drop suffix/tally machinery as any other loss.
-    finalize() runs this before the terminal wake; so does every failed-close
-    that shares its exit code path (aborted, blocked-by-failed, dead end,
-    effect receipt, graph stuck) — placed AFTER the `_recheck_or` REPASS
-    gate, because a reload means another pass WILL run and its pass-head
-    drain keeps those deferrals genuinely armed. A failed-close caller also
-    hands in its line `close_detail` and the settled `_recheck_or` verdict:
-    the helper then emits `WORKFLOW_FAILED <run><detail>` with
-    `_wake_verdict_suffix` AFTER this drain, the same order finalize keeps,
-    so the blocked verdict states the wake truth the drain just settled
-    (r807b). STOP PRECEDENCE (r807c): when the recheck consumed an accepted
-    stop, the recheck already emitted `WORKFLOW_STOPPED` and the run did NOT
-    end failed — the drain still settles the deferrals, but no failure line
-    follows, so `WORKFLOW_STOPPED` stays the LAST lifecycle line on stdout
-    at every close that can consume a stop.
-
-    est-sy342.36: the call opens with the BOUNDED join of the run's notice
-    drain worker (see _notice_drain_request): every close boundary —
-    finalize's drain-before-terminal-wake and every failed-close arm — first
-    lets the one in-flight send settle (bounded by the transport's own
-    ceiling), then runs main's forced drains synchronously, then prints its
-    close line. Main's terminal-wake / last-boundary-drain / WORKFLOW_FAILED
-    order is byte-identical at every arm; nothing here promises
-    terminal-last."""
-    _notice_drain_join(run)
-    _cascade_drain(run, graph=graph, retry_queued=False)
-    _wake_refire_pending(run, graph=graph, force=True, retry_queued=False)
-    if close_detail is not None and close_verdict != "stopped":
-        emit(f"WORKFLOW_FAILED {run.name}{close_detail}" + _wake_verdict_suffix(run))
-
-# ---------- ONE bounded notice drain worker (est-sy342.36) ----------
-# The scheduler pass must never wait on notice transport: every seam that
-# used to run the deferred-notice machinery synchronously (the pass-head
-# trailing refire, the pass-head cascade drain, the pass-head leading-failure
-# notify, and the gate.held announce — the one notice call whose verdict main
-# discards) now (1) ensures the durable pending fact is already on disk (an
-# open cascade record notified:False, an armed exact-key marker, or the just
-# committed held face), (2) triggers this worker, (3) continues the pass. The
-# worker runs the EXISTING drain functions; no queue, no thread per send: one
-# daemon thread per run, one slot, ONE scan per trigger — a trigger while a
-# scan is in flight adds no work (the durable stores are the pending set and
-# every boundary re-scans them whole), so pending facts cost at most one
-# bounded attempt per boundary and a lost trigger costs latency, never a
-# transition. Bounds: one scan's wall is capped by the transport's
-# own per-attempt ceilings (wake_native.py DISCOVER 2 s + ADMIT 60 s, the
-# 0.5/2/5 s in-call delays, attempts clamp 8 — ~187 s per notice at
-# defaults), so a wedged slot self-clears and cannot poison the cadence
-# forever; every close boundary joins it bounded (see
-# _notice_last_boundary_drain). Fair ordering: _cascade_drain attempts every
-# open record once per scan in sorted(rid) order — the reviewer's A,A,A,A,B
-# starvation is unrepresentable because there is no insertion. Delivery truth
-# is unchanged by construction: the same rows, the same fields, the same
-# settle/reconcile/abandon laws, only later in wall time; a handed-off notice
-# is "delivered" under exactly the same predicate as a synchronous one, and
-# the pass never reports delivered for an in-flight send (the handoff seams
-# never call notify at all — the worker does). The worker is a lossy
-# accelerator: any death before a delivered:true row leaves the durable fact
-# open and the next pass head (or the forced boundary drain) re-presents it,
-# so the crash window is strictly SMALLER than main's (main opened the
-# cascade record notified:True before the first POST and lost the failure on
-# a mid-first-attempt kill). _notice_abandon keeps its law — no ladder
-# deferral outlives a live runner — because the terminal ladder only ever
-# runs on the joined thread.
-
-_NOTICE_DRAIN_LOCK = threading.Lock()   # guards the slots below (never transport)
-_NOTICE_DRAINS = {}                     # str(run) -> one drain slot per run
-# The join bound at the shipped defaults: attempts x the per-attempt ceiling + the
-# in-call delay ladder (0.5/2/5 s) + a 5 s render margin. The per-attempt cost is
-# the native wake's own bound (wake_native.DISCOVER_TIMEOUT_S 2.0 +
-# ADMIT_DEADLINE_S 60.0 = 62.0) PLUS 2 x OFFER_FOLD_DEADLINE_S (10.0 each at the
-# shipped default): the seam sweeps the owner's spool inside the same attempt, and
-# one sweep can hold a fold on the native leg AND on the deferred legacy leg, so an
-# attempt legitimately costs 82 s and a scan sitting inside a legitimate fold must
-# not be join-timed-out — that timeout fail-opens into an inline re-send of a notice
-# whose fold may still land (est-sy342.96 item 2; the same double item 1 closes).
-# The render margin (est-sy342.117 item 4): the comment always claimed
-# it; the constant had only the ladder, so a scan that finishes its last attempt
-# on time and then renders/settles was join-timed-out with zero headroom. The
-# literals are the shipped defaults rather than an import: the spool loader
-# (wf._notice_spool) resolves the plugin directory at call time and returns None
-# before that, so a module-level cross-import would put a load-order dependency on
-# the spool's own presence in front of one number. Leg 12h of
-# tests/test_notice_batch_i9bn0.py reads the real knobs and goes RED on any drift; a
-# knob you widen without widening this bound turns that leg RED on purpose.
-# The ladder term is the SUM OF ALL THREE delays (7.5) although one in-call
-# attempt sleeps only the 2 inter-attempt gaps (0.5 + 2.0): the tail rung is
-# deliberate conservatism (est-sy342.132 FU-C, ruling recorded here) — a
-# deferred re-drive at the drain tail re-arms the ladder, so one notice
-# lifetime can legitimately burn the full 3-rung sequence across its attempts,
-# and a join bound that reserved only the in-call gaps would fail open into a
-# redundant inline re-send while a legitimate re-drive is still in flight.
-_NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * (62.0 + 2 * 10.0) + 7.5 + 5.0
-
-
-def _notice_drain_request(run, graph=None, announce=None):
-    """Trigger this run's ONE bounded drain. Returns without touching the
-    transport; the durable pending fact is already committed at every call
-    site. `announce` = (wake-key, gate-id) hands off the scheduler gate.held
-    announce (its verdict is main's discarded one); repeated announces of one
-    key coalesce into the same slot, so the handoff never grows a queue entry
-    per send (bounded by the run's distinct gate definitions). A trigger
-    while a scan is already in flight adds no work: every pending fact is
-    durable and the next pass head (or the close-boundary join + forced
-    drain) re-scans it — one bounded attempt per boundary, never a thread or
-    queue entry per send."""
-    with _NOTICE_DRAIN_LOCK:
-        st = _NOTICE_DRAINS.get(str(run))
-        if st is None:
-            st = {"thread": None, "graph": None, "jobs": {}}
-            _NOTICE_DRAINS[str(run)] = st
-        if graph is not None:
-            st["graph"] = graph
-        if announce is not None:
-            st["jobs"][str(announce[0])] = (str(announce[0]), announce[1])
-        th = st["thread"]
-        if th is not None and th.is_alive():
-            return                          # the running scan owns this boundary
-        t = threading.Thread(target=_notice_drain_pass, args=(run, st),
-                             name="wf-notice-drain", daemon=True)
-        st["thread"] = t
-    t.start()
-
-
-def _notice_drain_pass(run, st):
-    """The worker body: ONE scan (every open record once, in sorted(rid)
-    order — fairness per record, not per arrival), then the slot is released
-    for the next boundary. A scan that dies mid-send leaves every pending
-    fact durable — exactly the at-least-once law the pass-head drains
-    already had, so a re-drive is always the NEXT boundary's single bounded
-    attempt."""
-    try:
-        with _NOTICE_DRAIN_LOCK:
-            graph = st["graph"]
-            jobs = sorted(st["jobs"].values())
-            st["jobs"] = {}
-        try:
-            _cascade_drain(run, graph=graph)
-            _wake_refire_pending(run, graph=graph)
-            for _key, _node in jobs:
-                notify(run, "gate.held", key=_key, node=_node)
-        except Exception:
-            pass     # the durable facts outlive the thread; next boundary
-    finally:
-        with _NOTICE_DRAIN_LOCK:
-            if st.get("thread") is threading.current_thread():
-                st["thread"] = None
-
-
-def _notice_drain_join(run, timeout=None):
-    """Bounded join of the run's drain worker, run by every close boundary
-    BEFORE its forced drains (ruling (c)). A timeout is fail-open like every
-    notice seam: the forced inline drain re-sends whatever the worker still
-    holds under the SAME tid (the Idempotency-Key law collapses the pair to
-    one owner turn) and the worker's own flip merges under the cascade lock
-    when it lands."""
-    with _NOTICE_DRAIN_LOCK:
-        st = _NOTICE_DRAINS.get(str(run))
-        th = st["thread"] if st is not None else None
-    if th is not None and th.is_alive():
-        th.join(_NOTICE_DRAIN_JOIN_TIMEOUT_S if timeout is None else timeout)
-
-def _notice_class_of_error(err):
-    e = str(err or "")
-    if "redirect" in e:
-        return "redirect"
-    if e.startswith("HTTP "):
-        return "http_status"
-    if "timeout" in e:
-        return "timeout"
-    return "transport"
-
-def _notice_miss(run, event, rec, deferred):
-    """E11 (est-sy342.22: named by settlement): a delivery miss is LOUD where
-    status can see it — a typed notice_drop.json row, an events.jsonl line,
-    and a stdout lifecycle line. The run's own verdict was already decided;
-    this records only that nobody was told, and HOW. A deferral is a PROMISE:
-    `deferred` is decided by the caller from the machinery that holds the
-    instance (a ladder rung still to fire, an open cascade record, an armed
-    trailing re-check) — never from the transport verdict, because
-    retryability is not a scheduled re-drive. A deferred row carries the retry
-    handle (the instance tid — the same id the wake.jsonl row rides and the
-    wire sends as Idempotency-Key); a miss with nothing armed is the loss
-    main reported: notice.drop, and it closes any older deferred rows under
-    the same tid, so the marker read top-to-bottom is the miss's final
-    state — until a delivery under that tid outranks it: _notice_settle
-    resolves EVERY row under the id, reported drops included
-    (est-sy342.48)."""
-    try:
-        p = run / "notice_drop.json"
-        # est-sy342.64 A1: the read, the fold and the write are ONE transaction
-        # under the drop-file lock (a lane thread can be mid-append on this very
-        # file), and the write goes through _notice_write — tmp + os.replace,
-        # so a reader never sees a half-written marker and no tmp is left.
-        with _NOTICE_DROP_LOCK:
-            doc = jload(p, {}) or {}
-            rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-            cls = rec.get("error_class") or _notice_class_of_error(rec.get("error"))
-            row = {"event": event, "class": cls, "at": now(), "tid": rec.get("id"),
-                   "outcome": "deferred" if deferred else "dropped"}
-            if deferred:
-                row["retry_handle"] = rec.get("id")
-            rows.append(row)
-            if not deferred:
-                for r in rows[:-1]:
-                    if (isinstance(r, dict) and r.get("outcome") == "deferred"
-                            and r.get("tid") == rec.get("id")):
-                        r["outcome"] = "dropped"
-            _notice_write(p, {"rows": rows[-200:]})
-    except Exception:
-        return                      # nothing durable: the channels name nothing
-    # est-qcoa9 (the _notice_abandon r5 law, mirrored): the marker is durable
-    # now, so the two report channels are isolated PER CHANNEL — a faulted
-    # log() (events.jsonl unwritable) must not forfeit the stdout naming for
-    # a row already marked dropped/deferred, and a faulted stdout must not
-    # forfeit the events name; one report fault forfeits its own line only.
-    # A marker that never became durable names NOTHING: the channels report
-    # recorded losses, not hoped-for ones.
-    # `notice_event` (not `event`): log() spreads kwargs OVER the event
-    # name — an `event=` kwarg would rename the miss row into a duplicate
-    # of the notice's own lifecycle line and confuse every events reader.
-    if deferred:
-        try:
-            log(run, "notice.deferred", notice_event=event, error_class=cls,
-                retry_handle=rec.get("id"))
-        except Exception:
-            pass
-        try:
-            emit(f"WORKFLOW_NOTICE_DEFERRED {run.name} {event} {cls} "
-                 f"retry={rec.get('id')}")
-        except Exception:
-            pass
-    else:
-        try:
-            log(run, "notice.drop", notice_event=event, error_class=cls)
-        except Exception:
-            pass
-        try:
-            emit(f"WORKFLOW_NOTICE_DROP {run.name} {event} {cls}")
-        except Exception:
-            pass
-
-def _notice_settle(run, tid):
-    """est-sy342.22: a deferral that later delivered RESOLVES in the marker —
-    its open rows flip outcome deferred -> delivered (append-time history
-    lives in events.jsonl; the marker carries the settled state). This is
-    what keeps the finalize-line suffix honest: a wake that deferred and
-    then landed is not a miss. est-sy342.48: so does a REPORTED drop resolve
-    — a boundary-drain drop rides a delivered:false wake row, which the
-    dedupe law leaves re-drivable across a restart, and a delivery landing
-    on that same tid outranks the earlier report: the marker's final state
-    for the instance is delivered and the verdict line carries no stale
-    notice_drop= beside a tally that counts it delivered. Fail-open like
-    every marker write."""
-    try:
-        p = run / "notice_drop.json"
-        # est-sy342.64 A1: the flip is a read-modify-write — one drop-file
-        # transaction, written through _notice_write (tmp + os.replace).
-        with _NOTICE_DROP_LOCK:
-            doc = jload(p, {}) or {}
-            rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-            dirty = False
-            for r in rows:
-                if (isinstance(r, dict)
-                        and r.get("outcome", "dropped") in ("deferred", "dropped")
-                        and r.get("tid") == tid):
-                    r["outcome"] = "delivered"
-                    dirty = True
-            if dirty:
-                _notice_write(p, {"rows": rows[-200:]})
-    except Exception:
-        pass
-
-def _notice_reconcile_ledger(run, rows):
-    """est-sy342.48 pass 2: a delivery already ON DISK outranks every
-    reported drop, even when the settle leg never ran. The settled-id dedupe
-    returns "delivered" BEFORE any _notice_settle call, so a delivered:true
-    row written by a pre-upgrade runner — or by a runner killed between
-    _wake_append and the settle — left the instance's marker rows unresolved
-    forever: the replay cost zero POSTs and zero rows (right), yet the
-    verdict line kept riding a stale notice_drop=<class> beside a tally
-    counting the instance delivered. The ledger read that feeds the dedupe
-    therefore reconciles the marker against the EXPLICIT delivered:true rows
-    it already carries — the same flip _notice_settle performs on the
-    fresh-delivery path, driven by the ledger fact instead of the POST, no
-    second scan added. A delivered:null (nowhere-ever) id flips nothing: its
-    drop is the dead-ladder loss the verdict line must keep riding, and the
-    tri-state law (test_wake_delivery_truth_orcj27) stays pinned. Fail-open
-    like every marker write; write only when a row actually moves."""
-    try:
-        delivered = {r.get("id") for r in rows
-                     if isinstance(r, dict) and r.get("delivered") is True
-                     and r.get("id")}
-        if not delivered:
-            return
-        p = run / "notice_drop.json"
-        # est-sy342.64 A1: the flip is a read-modify-write — one drop-file
-        # transaction, written through _notice_write (tmp + os.replace).
-        with _NOTICE_DROP_LOCK:
-            doc = jload(p, {}) or {}
-            mrows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-            dirty = False
-            for m in mrows:
-                if (isinstance(m, dict)
-                        and m.get("outcome", "dropped") != "delivered"
-                        and m.get("tid") in delivered):
-                    m["outcome"] = "delivered"
-                    dirty = True
-            if dirty:
-                _notice_write(p, {"rows": mrows[-200:]})
-    except Exception:
-        pass
-
-def _notice_abandon(run, tids):
-    """est-sy342.46 r3 (R6/R8): the settle seam's twin of _notice_settle. A
-    deferral's life ends with the runner: docs/notice-ledger.md — it becomes
-    `dropped` when the last attempt dies, never later than the runner itself.
-    When the terminal ladder EXHAUSTS, the settle row is that last boundary;
-    no subsequent miss can name a deferral's tid and flip it after the runner
-    is gone (the flip loop lives in _notice_miss) — the marker would promise a
-    re-drive forever that the dedupe law already forbids. Close those rows as
-    dropped alongside the settle append, naming each loss on events.jsonl and
-    stdout exactly like _notice_miss does (est-sy342.46 r4: a flip the
-    loss-readers cannot see is a silent loss). r6 (est-tuabe): the r3 filter
-    named only the tid carried in tid_out["tid"], and an amend between an
-    early rung and the final one recomputes the id mid-ladder — the OLD tid's
-    rows strand with no boundary left to name them, the same class r3 killed
-    one seam wider. So the abandonment names EVERY id the ladder carried at a
-    delivery-result boundary (`tid_out["tids"]`): exactly the instances whose
-    rung-armed promises died with this ladder. NOT marker-wide and NOT
-    event-wide — a deferral another arm holds (an open cascade record, an
-    armed trailing re-check — the last-boundary drain's, §8/§8c) rides a tid
-    this ladder never carried, and flipping it here would steal the drain's
-    final re-drive (r6 measured it: a marker-wide read reds §8's refused and
-    §8b's delivered faces). Fail-open like every marker write."""
-    try:
-        p = run / "notice_drop.json"
-        # est-sy342.64 A1: the flip is a read-modify-write — one drop-file
-        # transaction, written through _notice_write (tmp + os.replace). The
-        # transaction is the ONLY thing the lock covers: the report below runs
-        # after the release, so a stuck stdout or an unwritable events.jsonl
-        # can never hold up another writer of this file (est-qcoa9's per-channel
-        # isolation and A6's lock scope are the same law).
-        with _NOTICE_DROP_LOCK:
-            doc = jload(p, {}) or {}
-            rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-            flipped = []
-            for r in rows:
-                if (isinstance(r, dict) and r.get("outcome") == "deferred"
-                        and r.get("tid") in tids):
-                    r["outcome"] = "dropped"
-                    flipped.append(r)
-            if flipped:
-                _notice_write(p, {"rows": rows[-200:]})
-        # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
-        # silent loss — name each closed deferral exactly like _notice_miss
-        # would, from the row's own fields, after the durable write. The
-        # ordinary path flipped its rows inside _notice_miss already, so
-        # this fires only for the abandonment and never duplicates.
-        # r5 (R6): isolation is PER ROW AND PER CHANNEL — one report fault
-        # forfeits its own line only; every flipped row's events.jsonl
-        # name is attempted regardless of an earlier stdout fault.
-        for r in flipped:
-            cls = r.get("class") or "unknown"
-            try:
-                log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
-            except Exception:
-                pass
-            try:
-                emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
-            except Exception:
-                pass
-    except Exception:
-        pass
-
-def _notice_drop_suffix(run):
-    """The finalize line's tail (E11 acceptance: a later failed delivery
-    appends notice_drop=<class> next to run.done) — the LAST recorded miss
-    class, from the same durable marker status reads. est-sy342.22: only an
-    UNRESOLVED loss rides the verdict line — rows still open on an armed
-    re-drive (outcome:"deferred") or resolved by a later delivery are
-    skipped. A legacy row without `outcome` is the pre-split shape: a drop."""
-    try:
-        doc = jload(run / "notice_drop.json", {}) or {}
-        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        for r in reversed(rows):
-            if isinstance(r, dict) and r.get("outcome", "dropped") == "dropped":
-                return f" notice_drop={r.get('class') or 'unknown'}"
-    except Exception:
-        pass
-    return ""
-
-def _wake_tally_suffix(run):
-    """est-orcj9.27: the terminal line's delivered truth — ' wake: N/M
-    delivered': N delivered transition instances of M the run recorded a
-    notice for (the wfcommon.wake_tally law: tri-state, dedupe by instance
-    id). Suppressed rows count in the denominator — a non-delivery by
-    decision — and the status 'wake' payload carries the per-class split.
-    A run that recorded no wake at all (no owner lane; an unreadable ledger
-    that yields no instance) claims nothing: no suffix, never a 0/0."""
-    try:
-        t = wfcommon.wake_tally(run)
-        if not t:
-            return ""
-        return f" wake: {t.get('delivered', 0)}/{sum(t.values())} delivered"
-    except Exception:
-        return ""
-
-def _wake_verdict_suffix(run):
-    """The ONE terminal-line wake report: delivered tally, then the last
-    unresolved drop class. Every boundary that prints a lifecycle verdict
-    prints it — finalize's WORKFLOW_DONE/WORKFLOW_FAILED, and the failed-close
-    emits that share finalize's last-boundary drain — always computed AFTER
-    that drain, so the line a consumer discovers by its prefix states its own
-    wake truth at both boundaries (est-sy342.22 r807b; one formatter, no
-    second reporting stack)."""
-    return _wake_tally_suffix(run) + _notice_drop_suffix(run)
-
-def _notice_route_probe(owner):
-    """(reachable, error_class) for one owner stamp at admission time.
-    A platform-native lane has no legacy endpoint to probe; the local/absent
-    lane resolves exactly the way _wake_deliver will later resolve it: the
-    native adapter file, else the api_server endpoint, else missing_endpoint."""
-    try:
-        platform = owner.get("platform") if isinstance(owner, dict) else None
-        if platform not in (None, "local"):
-            return True, None
-        if platform == "local" and (Path(__file__).resolve().parent / "wake_native.py").is_file():
-            return True, None
-        return (True, None) if _wake_endpoint() is not None else (False, "missing_endpoint")
-    except Exception:
-        return True, None
-
-def _notice_route_check(run):
-    """E11 at accept time: the admitted runner states the run's notice-route
-    truth ONCE, before it spawns anything — a stamp file (status reads it),
-    an events line, and when the route is missing, a loud stdout line naming
-    the drop risk (the shape E11 measured: 'the run looked silently orphaned
-    from outside'). Fail-open: a probe error states nothing, it never blocks
-    the run the owner just paid for."""
-    try:
-        meta = jload(run / "run.json", {}) or {}
-        owner = meta.get("owner")
-        if not isinstance(owner, dict) or not owner.get("session_id"):
-            return                       # no owner lane: no route claim either way
-        reachable, cls = _notice_route_probe(owner)
-        # est-sy342.64 A1: the route stamp is a notice file too — tmp +
-        # replace through _notice_write, never a raw write of the final path.
-        _notice_write(run / "notice_route.json",
-                      {"reachable": reachable, "error_class": cls, "at": now()})
-        log(run, "notice.route", reachable=reachable, error_class=cls)
-        if not reachable:
-            emit(f"WORKFLOW_NOTICE_ROUTE {run.name} drop_risk={cls} "
-                 "(owner notices will be dropped; every drop writes a "
-                 "notice_drop.json marker in the run dir)")
-    except Exception:
-        pass
-
-def _gate_hold_staleness(run, key, node, graph):
-    """est-sy342.11: re-read the gate and the run state AT THE RENDER POINT.
-    A gate.held wake worded as a live hold that arrives after the answer or
-    after the terminal verdict is the stale-hold incident class (run
-    20261205-182321-poteto-takeover: hold 18:23:26Z, released 18:23:50Z,
-    run.done 19:12:25Z, wake delivered at ~20:43Z still reading "The workflow
-    is HELD" with dwell 0 — and two more instances logged 2026-12-06/07).
-    Returns a reason string when the hold is provably history, None when it
-    is live OR unprovable: an unreadable store passes the wake exactly like
-    the coalescer's fail-open law (a double wake is harmless, a lost
-    transition is not). The facts are the run's own committed bytes, the same
-    authority the E13 pointers already ride:
-      * an efp-VALID answer under the CURRENT definition
-        (wfcommon.gate_answer_valid — the door's release record, the gate's
-        own liveness predicate; an amend invalidates a stale answer, so a
-        re-held gate stays live);
-      * a committed terminal verdict: a runner_exit.json whose `reason` is
-        terminal under `_terminal_status` (the durable close stamp; est-
-        sy342.144 FU-d folded this arm off the bare existence predicate —
-        a `held at <gate>` park leaves the file beside a LIVE hold and an
-        unparseable record names no verdict, so both read live, in lockstep
-        with the spool fold's `_exit_reason_terminal` mirror; a resume boot
-        deletes the file), or the newest lifecycle fact in the bounded
-        events tail being run.done/run.failed/run.partial
-        (a run.resumed or gate answer event after it means the run is live
-        again — the tail adjudicates by the NEWEST fact, not by presence).
+def _straggler_misfire(fired_at, index, fired_open, misfired, now, grace_s):
+    """w3-23 misfire census, the ONE rule: this completion is a MISFIRE of the
+    straggler floor when the wake NAMED this item (`index in fired_open`) and it
+    committed within ONE grace window of the wake (`now - fired_at <= grace_s`).
+    Pure — the clock is an argument — so the census rule is checkable without a
+    wall-clock race, and the boundary (exactly one window) is a stated choice:
+    the item landed inside the observation the wake exists to make. One row per
+    (wake, item): a re-armed wave carries a fresh census and counts its own.
+    The constant and the promotion rule: wfcommon.STRAGGLER_GRACE_S.
     """
-    try:
-        gate_id = node if isinstance(node, str) else (
-            key.split(":", 1)[0] if isinstance(key, str) and key else None)
-        if gate_id is None:
-            return None
-        g = graph if isinstance(graph, dict) else {}
-        if not isinstance(g.get("nodes"), list):
-            g = jload(run / "graph.json", {}) or {}
-        nodes = g.get("nodes")
-        if not isinstance(nodes, list) or not nodes:
-            return None                     # store unreadable: fail open
-        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
-        gdef = byid.get(gate_id)
-        if isinstance(gdef, dict) and gdef.get("type") == "gate":
-            ans = wfcommon.gate_answer_valid(run, gdef, byid)
-            if isinstance(ans, dict):
-                return (f"gate_hold_stale=superseded_at_{ans.get('at') or '?'}")
-        _exit_doc = jload(run / "runner_exit.json", None)
-        if isinstance(_exit_doc, dict) and _terminal_status(_exit_doc.get("reason")):
-            return "gate_hold_stale=run_terminal"
-        for ev in reversed(wfcommon.tail_events(run, limit=400)):
-            e = ev.get("event") if isinstance(ev, dict) else None
-            if e in ("run.done", "run.failed", "run.partial"):
-                return "gate_hold_stale=run_terminal"
-            if e in ("run.started", "run.resumed", "gate.released"):
-                break                       # live after the last lifecycle line
-        return None
-    except Exception:
-        return None
-
-
-def _gate_hold_pointers(run, event, key, node, graph, rows):
-    """E13: a hold notice carries its payload instead of pointing at status
-    — the gate id, a diff-first verdict over the fields a re-fire moved,
-    the hold's own entry timestamp (est-sy342.11 item 2: gate_held_at, ISO
-    UTC, from the park marker's clock else the last notice for this gate)
-    and the dwell age derived from it, then the rendered
-    question/options/context. The
-    values are read at THIS point from the run's committed graph.json (the
-    same fact source the identity already rides), JSON-quoted inert fields:
-    AUTHORITY LAW r5 keeps its single author — the call site passes no text,
-    and a graph-authored string can only ever speak from inside its quotes
-    (the #501 precedent, extended by the E13 owner ruling). Returns
-    (ordered pointer pairs, ledger fields to persist) — never raises."""
-    try:
-        if event != "gate.held":
-            return [], {}
-        gate_id = node if isinstance(node, str) else (
-            key.split(":", 1)[0] if isinstance(key, str) and key else None)
-        if gate_id is None:
-            return [], {}
-        g = graph if isinstance(graph, dict) else (jload(run / "graph.json", {}) or {})
-        nodes = g.get("nodes")
-        if not isinstance(nodes, list):
-            nodes = (jload(run / "graph.json", {}) or {}).get("nodes") or []
-        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
-        gdef = byid.get(gate_id)
-        fields = {}
-        q = o = c = None
-        if isinstance(gdef, dict):
-            def _digest(v):
-                if v is None:
-                    return None
-                return hashlib.sha256(json.dumps(v, sort_keys=True, default=str)
-                                      .encode()).hexdigest()[:12]
-            def _clamp(v):
-                if isinstance(v, str) and len(v) > GATE_HOLD_TEXT_CLAMP:
-                    return v[:GATE_HOLD_TEXT_CLAMP] + "\u2026[clamped]"
-                return v
-            q, o, c = _clamp(wfcommon.gate_question(gdef, nodes)), gdef.get("options"), _clamp(gdef.get("context"))
-            fields = {"question": _digest(wfcommon.gate_question(gdef, nodes)),
-                      "options": _digest(gdef.get("options")),
-                      "context": _digest(gdef.get("context"))}
-        lfields = {"gate": gate_id, "gate_fields": fields}
-        prev_fields, prev_ts = None, None
-        for r_ in rows:
-            if (isinstance(r_, dict) and r_.get("event") == "gate.held"
-                    and r_.get("gate") == gate_id and not r_.get("suppressed")):
-                prev_fields, prev_ts = r_.get("gate_fields"), r_.get("ts")
-        if prev_fields is None:
-            diff = {"question": "new_hold", "options": "new_hold", "context": "new_hold"}
-        else:
-            diff = {}
-            for fname in ("question", "options", "context"):
-                a = (prev_fields or {}).get(fname)
-                b = fields.get(fname)
-                if a == b:
-                    diff[fname] = "unchanged"
-                elif a is None:
-                    diff[fname] = "added"
-                elif b is None:
-                    diff[fname] = "removed"
-                else:
-                    diff[fname] = "changed"
-        dwell = None
-        hm = jload(run / "gates" / f"{gate_id}.held.json", {}) or {}
-        since = hm.get("since") if isinstance(hm, dict) else None
-        held_at = None
-        if isinstance(since, (int, float)):
-            # est-sy342.11 item 2: the hold's OWN entry timestamp, ISO UTC,
-            # straight from the run's park marker (epoch) — a dwell alone
-            # makes the owner re-derive the start from the row's ts, which
-            # stamps the NOTICE time, not the hold's.
-            try:
-                held_at = datetime.fromtimestamp(
-                    float(since), timezone.utc).isoformat(timespec="seconds")
-            except (OverflowError, OSError, ValueError):
-                held_at = None
-            dwell = max(0, int(time.time() - float(since)))
-        elif isinstance(prev_ts, str):
-            held_at = prev_ts          # no marker: the run's own last hold row
-            try:
-                _p = datetime.fromisoformat(prev_ts.replace("Z", "+00:00"))
-                if _p.tzinfo is None:
-                    _p = _p.replace(tzinfo=timezone.utc)
-                dwell = max(0, int(time.time() - _p.timestamp()))
-            except ValueError:
-                pass
-        pairs = [("gate_id", gate_id), ("gate_hold_diff", diff)]
-        if isinstance(gdef, dict) and isinstance(gdef.get("hold_timeout"), (int, float)):
-            pairs.append(("gate_hold_timeout_s", gdef["hold_timeout"]))
-        pairs.append(("gate_held_at", held_at))
-        pairs.append(("gate_hold_dwell_s", dwell))
-        pairs.append(("gate_question", q))
-        pairs.append(("gate_options", o))
-        pairs.append(("gate_context", c))
-        return pairs, lfields
-    except Exception:
-        return [], {}
-
-# est-sy342.94: per-(run, tid) SEND GUARD. The settled check, the send and the
-# attempt-row append are ONE step per (run, tid): since #890 a lane-worker
-# commit (save_node -> _notify_node_failure, handoff=False) opens its cascade
-# record notified=False and sends synchronously, and the run's ONE drain worker
-# can scan that same open record while the send is in flight. An unguarded
-# check-then-send lets both callers read "not settled", both POST, and both
-# append a delivered row — one committed failure waking the owner TWICE (field:
-# CI run 48201372217 at b76c8329, two delivered:true rows under one tid). The
-# guard is its own lock (est-sy342.64 A6: no transport under _NOTICE_CASCADE_-
-# LOCK, _NOTICE_DRAIN_LOCK or any ledger lock; this is the only lock a send
-# runs under), bounded (the wait reuses the transport's existing per-send join
-# ceiling — no new knob; on timeout fall open to today's send, the
-# Idempotency-Key law unchanged), and self-cleaning (the release removes the
-# entry, so the table is bounded by in-flight sends, never by notices sent).
-# Callers for DIFFERENT tids never wait on each other: one entry per id.
-_NOTICE_TID_CLAIMS_LOCK = threading.Lock()   # guards the table only, never transport
-_NOTICE_TID_CLAIMS = {}                      # (run name, tid) -> {"ev", "owner", "key"}
-
-
-def _notice_tid_guard(run, tid):
-    """Claim (run, tid) for one settled-check -> send -> append step, or wait
-    for the caller that beat us here (bounded) and return with the ledger moved
-    under it — the caller's own ledger re-read then answers the settled-
-    instance verdict, or sends because the first attempt ended undelivered
-    (the tri-state retry line stays open). Returns the claim for
-    _notice_tid_unguard, or None when the caller proceeds UNGUARDED: a wait
-    timeout (fail open, today's behaviour) or a same-thread re-entry (no
-    production path today; refuse to self-deadlock)."""
-    k = (run.name, tid)
-    deadline = time.monotonic() + _NOTICE_DRAIN_JOIN_TIMEOUT_S
-    while True:
-        with _NOTICE_TID_CLAIMS_LOCK:
-            ent = _NOTICE_TID_CLAIMS.get(k)
-            if ent is None:
-                ent = {"ev": threading.Event(),
-                       "owner": threading.get_ident(), "key": k}
-                _NOTICE_TID_CLAIMS[k] = ent
-                return ent
-            if ent["owner"] == threading.get_ident():
-                return None
-            ev = ent["ev"]
-        left = deadline - time.monotonic()
-        if left <= 0 or not ev.wait(left):
-            return None                      # fail open: send today's way
-
-
-def _notice_tid_unguard(claim):
-    """Release one claim: remove the entry, then wake every waiter so each
-    re-reads the ledger and the settled-instance answer (or the still-open
-    tri-state row) decides. Fail-raise-free like every notice seam — the
-    never-raises law is unchanged."""
-    if claim is None:
-        return
-    try:
-        with _NOTICE_TID_CLAIMS_LOCK:
-            if _NOTICE_TID_CLAIMS.get(claim["key"]) is claim:
-                del _NOTICE_TID_CLAIMS[claim["key"]]
-        claim["ev"].set()
-    except Exception:
-        pass
+    return (fired_at is not None and index in fired_open
+            and index not in misfired and now - fired_at <= grace_s)
 
 def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=None,
            retry_queued=None, tid_out=None, dead_end=None):
@@ -3688,8 +1519,7 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     row is TRI-STATE: true/false/null = delivered/try-later/nowhere-ever;
     wake-observe/v2 rows additionally expose the transition trio
     ``skey``/``rev``/``attempts`` as first-class JSON fields — zero substring
-    parsing, while the legacy ``|x:`` payload stays in the text for one
-    release);
+    parsing; the ``|x:`` discriminant remains part of ``runner-authored/v1``);
     a duplicate of a SETTLED instance — delivered or nowhere-ever — writes
     nothing to the ledger and makes no POST, while a delivered:false row keeps
     the retry path open. SETTLING A REPLAY (est-sy342.73 item 1): "writes
@@ -5141,7 +2971,7 @@ def extract_json(text):
     if text and text.strip():
         if _scan_skipped(text):
             return None, (f"{err}; fallback scan skipped: {len(text.encode('utf-8', 'replace'))} "
-                          f"bytes > WF_HARVEST_SCAN_MAX_BYTES={HARVEST_SCAN_MAX_BYTES}")
+                          f"bytes > WF_HARVEST_SCAN_MAX_BYTES={_runner_env_int('WF_HARVEST_SCAN_MAX_BYTES')}")
     obj = last_balanced_object(text) if text and text.strip() else None
     if obj is not None:   # #9: a fence that won't parse must not hide a valid trailing object
         return obj, None
@@ -5155,12 +2985,31 @@ _DECODER = json.JSONDecoder()   # #111: stdlib decoder replaces the hand-written
 # braces ~53 s, and node timeout wraps communicate() not parse. Guard: above
 # this byte size the scan is skipped when no fence can be parsed, and the
 # caller gets the honest fallback / honest error naming the limit. Tune per
-# seat with WF_HARVEST_SCAN_MAX_BYTES. NEVER reintroduce a candidate-count cap.
-HARVEST_SCAN_MAX_BYTES = int(os.environ.get("WF_HARVEST_SCAN_MAX_BYTES") or (256 * 1024))
+# seat with WF_HARVEST_SCAN_MAX_BYTES (default [measured]: 256 KB — the two shapes
+# that motivated the guard were 906 KB of pseudo-JSON (~14 s) and 400 KB of braces
+# (~53 s); the largest committed output measured on the shelves is ~158 KB).
+# NEVER reintroduce a candidate-count cap.
+# Snapshot raw process settings as before; parse only when a feature needs one.
+_RUNNER_ENV = {name: os.environ.get(name) for name in wfcommon.RUNNER_INT_SETTINGS}
+
+
+@lru_cache(maxsize=len(wfcommon.RUNNER_INT_SETTINGS))
+def _runner_env_int(name):
+    value, defect = wfcommon.env_int(name, environ=_RUNNER_ENV)
+    if defect is not None:
+        print(defect["msg"], file=sys.stderr)
+    return value
+
+
+def __getattr__(name):
+    # Preserve direct readers of the two integer attributes.
+    if name in ("HARVEST_SCAN_MAX_BYTES", "_CONFIG_INPUT_WINDOW_MS"):
+        return _runner_env_int("WF_" + name.lstrip("_"))
+    raise AttributeError(name)
 
 def _scan_skipped(text):
     """True when the fallback scan must not run on `text` (est-gg96)."""
-    return len((text or "").encode("utf-8", "replace")) > HARVEST_SCAN_MAX_BYTES
+    return len((text or "").encode("utf-8", "replace")) > _runner_env_int("WF_HARVEST_SCAN_MAX_BYTES")
 
 def last_balanced_object(text):
     """Sprint101 #9: the LAST top-level balanced {...} in stdout that json
@@ -5495,7 +3344,7 @@ def commit_item_record(run, node, byid, index, result):
     # total table, never a locally re-invented vocabulary), and the quarantine
     # TARGET — the durable row file for this (node, item) — is named only when
     # it exists, so a reader can always stat what the record points at.
-    rec["disposition"] = disposition_of(rec_status, rec.get("error_class"))
+    rec["disposition"] = wfcommon.disposition_of(rec_status, rec.get("error_class"))
     _qf = _quarantine_file(run, node.get("id"), index)
     try:
         _qrows = sum(1 for l in _qf.read_text(errors="replace").splitlines() if l.strip())
@@ -5637,29 +3486,18 @@ def item_records_certified(run, node, byid, results, replayed=()):
 
 # ---------- typed failure classification (facts the RUNNER knows only) ----------
 
-_RETRYABLE_CLASSES = ("transport", "unknown",
-                      # est-sy342.34 (reverses #787's terminal contract on the
-                      # 2026-12-06 field incident): titled-create refusals arrive
-                      # in bursts at a full gateway and clear minutes later. The
-                      # trailer death is STRUCTURAL zero tool calls (the child
-                      # never owned a session — see _STRUCTURAL_ZERO_CLASSES), so
-                      # the transient ladder re-drives it under the node's own
-                      # retry.transient cap and backoff schedule; a create death
-                      # whose state.db row BILLED work still breaks the ladder
-                      # (positive evidence outranks the structural claim) and
-                      # commits terminal at attempt 1, exactly the #787 shape.
-                      "session_create_failed",
-                      # est-orcj9.129: NOT_SENT's own words prove the refusal
-                      # PRECEDED the socket — nothing was sent, so a re-drive
-                      # replays nothing. It is the one disconnect sibling
-                      # allowed in the ladder; the Q4 join still demands the
-                      # affirmative api_calls == 0 (a NO-row miss stays
-                      # fail-closed: the marker's claim is unproven, and
-                      # #874 pins structural-zero to session_create_failed
-                      # alone). DISCONNECTED's "do not resend the work"
-                      # stays OUTSIDE this set: the turn is live at the
-                      # gateway and only _gateway_turn_settle mediates it.
-                      "not_sent")
+_RETRYABLE_CLASSES = wfcommon.TRANSIENT_RETRY_CLASSES   # RETRY_LAW rung "transient"
+# est-sy342.34 (reverses #787's terminal contract on the 2026-12-06 field
+# incident): titled-create refusals arrive in bursts at a full gateway and clear
+# minutes later, and the trailer death is STRUCTURAL zero tool calls — the
+# transient ladder re-drives it under the node's own retry.transient cap. A
+# create death whose state.db row BILLED work breaks the ladder (positive
+# evidence outranks the structural claim) and commits terminal at attempt 1.
+# est-orcj9.129: NOT_SENT's own words prove the refusal PRECEDED the socket —
+# nothing was sent, so a re-drive replays nothing; it is the one disconnect
+# sibling in the ladder. VIEWER_DISCONNECTED stays OUT: the turn is live at the
+# gateway and only _gateway_turn_settle mediates it.
+# Rung membership lives in wfcommon.RETRY_LAW (ONE table); these names are derived.
 # est-sy342.34: classes whose death PROVES zero tool calls by construction —
 # the child could not attach to (or create) its session, so no turn of work
 # ever ran and no side effect can replay. The state.db join cannot carry this
@@ -5700,21 +3538,15 @@ def _retry_caps(node):
             else wfcommon.RETRY_DEFAULTS["bounded"])
 
 
-_BOUNDED_RETRY_CLASSES = ("transport", "early_death", "cap_exhausted", "timeout",
-                          # est-2ek.1.541: a malformed turn (final reply IS serialized
-                          # tool-call markup, turn_exit_reason unknown) by definition made
-                          # real tool calls — the bounded (tool-progress) ladder is the
-                          # right re-drive channel; never Q4 (zero-calls evidence is the
-                          # wrong proof here) and never beyond the node's bounded cap
-                          # (retry.bounded, default ONE — hw-23c tunable 0..8).
-                          "malformed_turn",
-                          # lease-busy (2026-10-03 field evidence): the child lost the
-                          # session-lease race — the CLI waited it out, refused to process
-                          # the message, and exited 130. A transient collision, not a
-                          # verdict on the work: a bounded re-drive as a FRESH session,
-                          # default exactly ONE (hw-23c: retry.bounded tunable 0..8;
-                          # see _is_lease_busy for the two-fact pin).
-                          "lease_busy")
+_BOUNDED_RETRY_CLASSES = wfcommon.BOUNDED_RETRY_CLASSES   # RETRY_LAW rung "bounded"
+# est-2ek.1.541: malformed_turn (final reply IS serialized tool-call markup) by
+# definition made real tool calls — the bounded (tool-progress) ladder is the
+# right re-drive channel, never Q4 (zero-calls is the wrong proof here) and never
+# beyond the node's bounded cap (retry.bounded, default ONE — hw-23c tunable 0..8).
+# lease_busy (2026-10-03 field evidence): the child lost the session-lease race —
+# the CLI waited it out, refused to process the message, and exited 130. A
+# transient collision, not a verdict on the work: a bounded re-drive as a FRESH
+# session, default exactly ONE (see _is_lease_busy for the two-fact pin).
 _BOUNDED_RETRY_BACKOFF = 5.0
 RESUME_LINE = "Do not redo finished work; continue from the state above."
 
@@ -5728,6 +3560,35 @@ RESUME_LINE = "Do not redo finished work; continue from the state above."
 # existing graph re-drives byte-identically at the record level. Applies to the
 # build shape: an explicit `shape: "build"` or a declared `repo:` lane; the golden
 # solo graphs declare neither and stay EMPTY (their prompt files are frozen bytes).
+#
+# w1-05: the journal-replay aid and its write-up are declared SOURCE_ONLY in
+# pack.py — they never travel in the release ZIP — so their availability is
+# probed ONCE beside the plugin (also for staged runner copies, never from the
+# lane cwd) and everything that names them goes through it. A packed lane is
+# told the exits it actually has instead of being sent to a script its root does
+# not carry. The repo-relative path is ONE literal so the presence probe and the
+# rendered text can never disagree (and so it stays a path, not a spec-load
+# target: the pack law in tests/test_packaging.py pins root-module `*.py`
+# literals to ZIP members).
+_LANE_RECOVERY_AID = "scripts/lane_recover.py"
+_LANE_RECOVERY_DOC = "scripts/lane-recovery.md"
+
+
+def _lane_aid_available():
+    """Is the journal-replay aid beside this installation? (Presence only.)"""
+    return os.path.isfile(_COMMON_PATH.parent / _LANE_RECOVERY_AID)
+
+
+def _lane_replay_clause(run_name, node_id):
+    """The ONE replay sentence for journaled tool calls: names the aid only where
+    it exists, and the running-run exits everywhere (w1-05)."""
+    if _lane_aid_available():
+        return f"replay with {_LANE_RECOVERY_AID} --run {run_name} --node {node_id}"
+    return ("replay from the durable work dir and any banked corpus in the run dir — the "
+            "journal-replay script is in-repo only, not shipped in the release pack — "
+            "then resume or amend the run")
+
+
 LANE_HYGIENE_LINES = (
     "## Lane hygiene (machine preamble)",
     "- NEVER run `git checkout <base> -- <paths>` or `git restore --source=<base> <paths>` "
@@ -5742,11 +3603,17 @@ LANE_HYGIENE_LINES = (
     "- Retry after a dead attempt: `git worktree add -b lane/<name> <path>` dies outright once "
     "the dead attempt's branch exists. Inspect `git log --oneline origin/main..lane/<name>`, "
     "then reuse it (`git worktree add <path> lane/<name>`, no `-b`), or clear the stale "
-    "registration (`git worktree prune`) and reset it (`git branch -f lane/<name> origin/main`); "
-    "measured refusal texts and the exits are in scripts/lane-recovery.md.",
-    "- Your session's tool calls are journaled: worst case `scripts/lane_recover.py` "
-    "(--profile/--skey or --run/--node) replays your write_file/patch calls into a "
-    "restore dir. Name that exit in your final message if you are dying with an unbanked tree.",
+    "registration (`git worktree prune`) and reset it (`git branch -f lane/<name> origin/main`)"
+    + (f"; measured refusal texts and the exits are in {_LANE_RECOVERY_DOC}."
+       if os.path.isfile(_COMMON_PATH.parent / _LANE_RECOVERY_DOC) else "."),
+    (f"- Your session's tool calls are journaled: worst case `{_LANE_RECOVERY_AID}` "
+     "(--profile/--skey or --run/--node) replays your write_file/patch calls into a "
+     "restore dir. Name that exit in your final message if you are dying with an unbanked tree."
+     if _lane_aid_available() else
+     "- Your session's tool calls are journaled, but the journal-replay script is in-repo only "
+     "— not shipped in the release pack. The exits that exist here: your durable work dir, any "
+     "banked corpus in the run dir, then resume or amend. Name those in your final message if "
+     "you are dying with an unbanked tree."),
     "- Reload/apply notes: record ONE sanctioned reload form per deployment, verified live "
     "against that deployment; never present `curl -X POST /-/reload` as an SIGHUP equivalent "
     "— it answers 403 when web.enable-lifecycle=false and silently misleads the next operator.",
@@ -5890,6 +3757,41 @@ def _retry_sleep(backoff, i, raw):
 RETRY_WINDOW_FILE = wfcommon.RETRY_WINDOW_FILE  # name lives in wfcommon (runner_watchdog reads it via bind)
 _WINDOW_LOCK = threading.Lock()      # the runner's own threads share one file
 
+def _runner_generation():
+    """This runner process's identity in the currency the admission lease
+    already publishes — pid plus the kernel boottime (a pid's starttime is
+    monotone across PID reuse, so boottime is what identifies the PROCESS
+    INSTANCE). `boottime` is None when /proc cannot be read: an entry then
+    carries no verified identity and every reader keeps the historical
+    reading rather than inventing a generation."""
+    pid = os.getpid()
+    return {"pid": pid, "boottime": _proc_boottime(pid)}
+
+
+def _window_foreign(entry):
+    """True when the retry-window entry's grants belong to ANOTHER runner
+    generation (w3-08).
+
+    The ledger is persisted across boots, so without a generation stamp a
+    resumed boot cannot tell its own spend from a predecessor's: the spawn-log
+    floor, `base` re-stamping, `park_pending` and the pre-billed `imminent`
+    raise all exist to reconcile that ambiguity after the fact. Stamping the
+    writer's generation on every save answers the question directly: both
+    identities known and DIFFERENT => the persisted grants are not this boot's,
+    the cap is unspent, and only the deadline paces it. An unstamped (legacy)
+    entry, or one side unverified, keeps the historical reading — the same
+    default the pre-fix tree gave every entry."""
+    if not isinstance(entry, dict):
+        return False
+    gen = entry.get("generation")
+    if not isinstance(gen, dict):
+        return False
+    now_boot, then_boot = _proc_boottime(os.getpid()), gen.get("boottime")
+    if type(now_boot) is not int or type(then_boot) is not int:
+        return False
+    return then_boot != now_boot
+
+
 def _retry_window_key(ev_kw):
     """Window key for a transient-ladder site: solo node -> <id>, fan-out item
     -> <id>#<index>. The consolidate.batch site (partner-keyed, batch-varying)
@@ -5934,12 +3836,16 @@ def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
         # opened with; attempts <= 0 says a generation boundary zeroed the
         # ledger, which is the P40 verdict that the old grants (and the logs
         # they left) are no longer this window's debt.
-        live = type(cur_a) is int and cur_a > 0 and type(cur_b) is int
+        live = (type(cur_a) is int and cur_a > 0 and type(cur_b) is int
+                and not _window_foreign(cur))
         b = cur_b if live else (base if type(base) is int else None)
         entry = {"deadline": float(deadline), "attempts": int(attempts),
                  "log": list(entries or [])}
         if b is not None:
             entry["base"] = b
+        gen = _runner_generation()          # w3-08: whose grants these are
+        if type(gen["boottime"]) is int:
+            entry["generation"] = gen
         w[key] = entry
         tmp = run / (RETRY_WINDOW_FILE + ".tmp")
         tmp.write_text(json.dumps(w))
@@ -6026,8 +3932,14 @@ def _window_proven_respawns(run, node_id, index, entry):
     Subtracting a base is what keeps the floor a WINDOW bound; a floor counted
     over the node's whole lifetime is what made `redrive` refuse (hosted reds
     at 4d827d0c: test_fan_redrive_preserve_sy342_40 X2/X3,
-    test_fan_storm_recovery_scf34 ACCEPT(4c))."""
+    test_fan_storm_recovery_scf34 ACCEPT(4c)).
+
+    w3-08: a window stamped by ANOTHER runner generation proves nothing about
+    this window — a predecessor's respawns are its own spend, so the floor is 0
+    and the persisted count alone decides (the est-9qhpf lifetime law)."""
     if not isinstance(entry, dict):
+        return 0
+    if _window_foreign(entry):
         return 0
     base, attempts = entry.get("base"), entry.get("attempts")
     if type(base) is not int or type(attempts) is not int or attempts <= 0:
@@ -6208,6 +4120,14 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
         usable = type(raw) is int and raw >= 0
         seed = raw if usable and raw > 0 else 0
         cap = _retry_caps(node)[0]
+        # w3-08: the generation stamp answers ONE question — whether the spawns
+        # on disk are proof about THIS window (`_window_proven_respawns` reads
+        # it and answers 0 for a predecessor's entry). The persisted ATTEMPT
+        # COUNT still stands as the lifetime record: the spent-cap refusal is
+        # the est-9qhpf safety across every seam
+        # (tests/test_lifetime_bound_redrive_9qhpf.py), and voiding it on a
+        # generation change would hand every redrive a fresh ladder it never
+        # earned. The deadline below paces whatever the count allows.
         # est-sy342.122: the spawn-log floor outranks the file when a SIGKILL
         # lost an increment between a rung's respawn and the next save — heal
         # the file and refuse on the proven count, so the boot neither fulfills
@@ -6341,134 +4261,11 @@ _STDOUT_CAP_TOKENS = _CAP_TOKENS[:3]
 # pinned BOTH ways by tests/test_docs_hw-3c2.py — a class added without a row,
 # or an invented row, fails the build. AGENTS.md §3d cites this set as THE
 # closed set, so tests/test_error_classes_exhaustive_vb65.py refuses a committed
-# class ever falling out of it (observed-only pins miss unwalked paths). The
-# tags below name only the bead that minted each class; the law rides the row.
-ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
-                           "timeout", "transport", "transport_exhausted",
-                           "fatal_quota",  # #24 — historical spelling of the quota law (records keep it; see quota_exhausted)
-                           "ratelimit",  # #54
-                           "route_unavailable",  # #25
-                           "quota_exhausted",  # E21 — deterministic account-state 429; carries {identity, reset}, never consumes the attempt cap
-                           "incomplete_work", "early_death", "cancelled",
-                           "schema", "spawn", "inputs", "killed",
-                           "answer_schema_invalid",  # the #4 harvest declined a parseable answer; terminal like schema
-                           "quorum", "fanout_empty", "crashed", "unknown",
-                           # est-13z1: the node's output claims an estate bead was
-                           # closed; the runner read the store itself (`bd show`)
-                           # and it is NOT closed. A proven-fail like
-                           # effect_receipt/lane_wreckage — never retried, since
-                           # the store says what it says.
-                           "bead_close",
-                           # est-byft8: a queued spawn refused at the Popen instant
-                           # because an amend/delete moved its effective fingerprint
-                           # while it waited for a seat; the scheduler reloads and re-drives.
-                           "stale_graph",
-                           # est-3acn: a spawn refused at the run_child seam BEFORE
-                           # submit because the run/node RunBudget (tokens-only cap;
-                           # USD excluded per the cost-trust law, issue #124) had no
-                           # headroom left. Terminal: outside every retry/fallback
-                           # whitelist; the runner finalizes a graceful `partial`
-                           # and budget_ledger.json names what never launched.
-                           "budget_exhausted",
-                           # HW-CEIL (fix/node-call-ceilings): a node that declared
-                           # max_api_calls / max_input_tokens EXCEEDED its ceiling
-                           # while live — the runner sampled the telemetry sidecar
-                           # at its existing poll seam, killed the child tree (the
-                           # same death proof the wall-kill gives) and committed this
-                           # typed death naming the ceiling and the observed value.
-                           # The spawn already happened, so this is not a preflight
-                           # refusal: terminal like budget_exhausted — absent from
-                           # every retry/fallback whitelist, outside BOTH ladders.
-                           "ceiling_exceeded", "submit_outcome_unknown",
-                           # est-2ek.1.660: a (re-)drive refused at startup because a
-                           # declared lane still carries the dead attempt's
-                           # uncommitted TRACKED wreckage — bank it, then re-drive.
-                           "lane_wreckage",
-                           # est-imp1z (WF-GRAFT-2): the child's self-reported
-                           # node_outcome token declares failure — the node's
-                           # own verdict outranks the exit code. Deterministic by
-                           # definition: outside BOTH retry ladders.
-                           "declared_failure",
-                           # est-ilnvx: the W0 admission door refused the spawn
-                           # before Popen — create-rate red past the bounded
-                           # park (or a wall too short to afford one). The
-                           # seat_wait twin: the child never existed; the door
-                           # ledger and status seats:true say why.
-                           "door_wait",
-                           # est-2ek.1.856 (B3): the seat-cap knob (WORKFLOW_MAX_SEATS
-                           # env / config workflows.max_seats) named a non-integer or
-                           # a value outside [4, 128]. The door refuses the whole launch
-                           # with it; a runner that sees it flip invalid mid-run fails
-                           # the node with it. Operator input error: never retried,
-                           # never silently defaulted.
-                           "seat_cap",
-                           # committed by the seat floor / policy gate
-                           # (wf forbidden_model sites) and by unmet input deps
-                           # (_fail_precondition). AGENTS.md cites this set as
-                           # THE closed set — it must be exhaustive; the static
-                           # pin tests/test_error_classes_exhaustive_vb65.py
-                           # fails the build if a committed class ever falls
-                           # out of it (the B1-class pin only sees OBSERVED
-                           # classes, so an unwalked path slipped through).
-                           "forbidden_model", "precondition",
-                           # est-2ek.1.765: a fan-out aggregate REFUSED done
-                           # because the canonical per-item records on disk do
-                           # not back its claimed completion (missing, frozen at
-                           # the spawn-time running record, efp-invalid, or the
-                           # committed output diverges from all_results).
-                           "item_record",
-                           # est-2ek.1.541: rc!=0 death whose reply IS serialized
-                           # tool-call markup rendered as text — typed, not generic unknown.
-                           "malformed_turn",
-                           # est-orcj9.129: the core gateway's disconnect PAIR
-                           # (hermes_cli/gateway_client.py DISCONNECTED/NOT_SENT)
-                           # are lifecycle facts, never `unknown`. NOT_SENT proves
-                           # the refusal PRECEDED the socket (nothing ran, so the
-                           # transient ladder may re-drive it behind its own zero
-                           # evidence); DISCONNECTED proves a turn is IN FLIGHT AT
-                           # THE GATEWAY while the viewer died, so the class is
-                           # terminal at the first attempt and the death record
-                           # carries gateway_settlement: the session resolved
-                           # through the spawn-title join plus the channel dialled
-                           # to settle it (see _gateway_turn_settle).
-                           "not_sent", "viewer_disconnect",
-                           # est-g2xx: the global agent-seat semaphore stayed full
-                           # past the node wall — typed, never a blind spawn.
-                           "seat_wait",
-                           # est-g255 P255-5: semaphore full and no process-
-                           # ancestry channel (/proc or ps) to prove nested
-                           # lending — refused typed, never a silent deadlock.
-                           "seat_unsupported",
-                           # #61: an attempt that exited while its own process group
-                           # still held live backgrounded work — terminal, in BOTH ladders.
-                           "left_live_descendants",
-                           # est-tmuu: a deterministic provider/alias config death (see
-                           # _CONFIG_INPUT_WINDOW_MS) — terminal, in BOTH ladders.
-                           "config_input",
-                           # #758 (v2.3.0) types the CLI's titled-session create
-                           # refusal (see _is_session_create_line). est-sy342.2
-                           # (#787) first made it TERMINAL at attempt 1;
-                           # est-sy342.34 REVERSES that posture on fresh field
-                           # evidence (2026-12-06 14:06Z: 13 failed creates in
-                           # 8 min across three runs, door green throughout):
-                           # create deaths arrive in bursts at a full gateway
-                           # and clear minutes later, and the trailer death is
-                           # STRUCTURAL zero tool calls — the child never
-                           # attached to a session, so the transient ladder is
-                           # the safe re-drive channel (see
-                           # _STRUCTURAL_ZERO_CLASSES; positive billed-row
-                           # evidence still keeps the death terminal). A
-                           # committed-late create may mint a second title for
-                           # the retried attempt — the accepted price of not
-                           # dead-lettering the roster; the orphan rows carry
-                           # api_call_count 0 and no client. The door ledger
-                           # reads the death `create_failed`, which arms the
-                           # storm signal (amber >= 1, red >= 3).
-                           "session_create_failed",
-                           "route_substitution_denied",  # est-2ek.1.641 — post-admission substitution is a denial, never silent re-billing
-                           "route_inexpressible",  # #483 — the pin cannot ride this host's launch argv; terminal, same posture as budget_exhausted
-                           "lease_busy",  # see _is_lease_busy (two-fact pin) — bounded transient, one FRESH-session re-drive
-                           "effect_receipt"))  # est-pygyy (#56) — proven-fail at the commit edge; the run never reaches run.done over a false publication
+# class ever falling out of it (observed-only pins miss unwalked paths).
+# The closed set is wfcommon.RETRY_LAW's key set — ONE table carrying each
+# class's retry rungs (w2-01). ERROR_CLASSES stays the frozenset every consumer
+# and the doc/death-table pins read; the roster itself is no longer re-typed here.
+ERROR_CLASSES = frozenset(wfcommon.RETRY_LAW)
 _AGENT_FAIL_PREFIX = "hermes -z: agent failed:"
 # turn_failure_copy.py ends every non-retryable failure with a fixed-format trailer
 # `Provider said: <summary>`; api_error_summary.py:73 formats the summary as
@@ -6567,7 +4364,10 @@ def _note_turn_tier(run, node_id, report_path, rec=_TURN_REC_UNSET):
 # generation DRAINS the inbox line (never re-baked into the steer file, never
 # re-fed into the respawn prompt), so a stale 'budget left: N' can never lie
 # against a fresh budget.
-BUDGET_CUE_MARGIN = 5        # run.json meta `budget_cue_margin` overrides
+BUDGET_CUE_MARGIN = 5        # [chosen] turns of runway before the cap: enough for
+#                              one commit/push plus a fenced answer, small enough
+#                              that a 20-turn node is not cued at half its budget.
+#                              run.json meta `budget_cue_margin` overrides
 BUDGET_CUE_POLL_S = 1.0      # counter-read cadence while a capped spawn is live
 
 def _budget_cue_margin(meta):
@@ -6886,8 +4686,8 @@ def _classify_rc_output(out):
 # it from the slowest honest arg-parse-class death seen on the estate (2982 ms
 # + ~17% headroom). The OUT-window harvest twins (jam8 T9, tmuu (d)) are
 # window-relative so the control keeps its meaning on any host. Set
-# WF_CONFIG_INPUT_WINDOW_MS to retime without a code change.
-_CONFIG_INPUT_WINDOW_MS = int(os.environ.get("WF_CONFIG_INPUT_WINDOW_MS", "3500"))
+# WF_CONFIG_INPUT_WINDOW_MS to retime without a code change (default [measured]:
+# 3500 ms, one read in wfcommon.RUNNER_INT_SETTINGS).
 _CONFIG_INPUT_TOKENS = ("unknown provider", "not a known provider",
                         "provider not found", "no provider named")
 
@@ -6928,7 +4728,7 @@ def _classify_config_input(out, ms):
     within _CONFIG_INPUT_WINDOW_MS of spawn AND its capture carries a
     provider/alias config-error marker line. Returns (False, None) otherwise;
     the caller keeps the existing classification exactly."""
-    if ms is None or ms >= _CONFIG_INPUT_WINDOW_MS:
+    if ms is None or ms >= _runner_env_int("WF_CONFIG_INPUT_WINDOW_MS"):
         return False, None
     for l in (out or "").splitlines():
         low = l.strip().lower()
@@ -7076,7 +4876,7 @@ def _harvest_workdir(run, node, index, schema, spawn_started_ns, out=None):
         if p.is_symlink() or not p.is_file():     # regular file ONLY
             return None
         st = p.stat()
-        if st.st_size > HARVEST_SCAN_MAX_BYTES:   # oversized = no adoption, death stands
+        if st.st_size > _runner_env_int("WF_HARVEST_SCAN_MAX_BYTES"):   # oversized = no adoption, death stands
             return None
         if st.st_mtime_ns < int(spawn_started_ns):  # stale (even same-second) = no adoption
             return None
@@ -7270,14 +5070,12 @@ def _session_has_messages(skey, home=None):
     never a guess."""
     if not skey:
         return None
-    import sqlite3
-    home = Path(home) if home else hermes_home()
-    db = home / "state.db"
+    db = wfcommon.state_db(home)                    # the ONE state.db path law
     if not db.exists():
         return None
     title = f"{skey}#a0"   # every spawn is a fresh skey; the re-drive resumes '<skey>#a0'
     try:
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        c = wfcommon.state_db_ro(db)
         try:
             if not c.execute("select 1 from sessions where title=? limit 1", (title,)).fetchone():
                 return None   # no sessions row: honest absence, not a dead session
@@ -7328,12 +5126,11 @@ def _titled_session_row_read(title, home=None):
     if not title:
         return None, False
     import sqlite3
-    home = Path(home) if home else hermes_home()
-    db = home / "state.db"
+    db = wfcommon.state_db(home)                    # the ONE state.db path law
     if not db.exists():
         return None, False
     try:
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        c = wfcommon.state_db_ro(db)
         try:
             return bool(c.execute(
                 "select 1 from sessions where title=? limit 1",
@@ -7381,7 +5178,7 @@ def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
         return None
     rh = Path(runner_home) if runner_home else hermes_home()
     homes, seen = [], set()
-    for h in (profile_home, rh, hermes_root(rh)):
+    for h in (profile_home, rh, wfcommon.hermes_root(rh)):
         if h is None:
             continue
         s = str(Path(h))
@@ -7390,7 +5187,7 @@ def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
             homes.append(Path(h))
     unknown = False
     for h in homes:
-        if not (h / "state.db").exists():
+        if not wfcommon.state_db(h).exists():
             continue                        # definitive absence at this home
         r, transient = _titled_session_row_read(title, h)
         if r is None:
@@ -7739,7 +5536,7 @@ def _retry_conf(meta):
     # default floor, never an infinite spawn.
     floor = floor if isinstance(floor, (int, float)) and not isinstance(floor, bool) \
         and math.isfinite(floor) and floor >= 1 \
-        else DEFAULT_RESUME_FLOOR_S
+        else wfcommon.DEFAULT_RESUME_FLOOR_S
     return {"mode": mode, "resume_floor_s": floor}
 
 def _metered_remaining(r):
@@ -7752,6 +5549,11 @@ def _metered_remaining(r):
     ms = r.get("ms") if isinstance(r.get("ms"), (int, float)) else 0
     return max(0.0, wall - ms / 1000.0)
 
+# [chosen] 120 s, deliberately the same width as FIRST_MESSAGE_S and deliberately
+# NOT the same constant: this bounds how stale a log/session write may be and
+# still count as "working" for the ONE extension (#11) — a minute of slack over the
+# 30 s heartbeat cadence the child writes, so a slow fold between tools still reads
+# as alive. Merging the two would tie the kill law to the grace law.
 _LOG_ACTIVITY_WINDOW_S = 120
 
 def _log_recent(lp, created):
@@ -7781,6 +5583,13 @@ def _session_recent(run, title, home=None):
     la = (row or {}).get("last_activity")
     return isinstance(la, (int, float)) and time.time() - la <= _LOG_ACTIVITY_WINDOW_S
 
+# [chosen] 120 s: twice the slowest honest cold start on the estate shelves at
+# the time (a first model call under a cold provider handshake), and short enough
+# that a genuinely wedged spawn costs one two-minute slot rather than a wall. A
+# run-level default, NEVER an author key (tier law: the timed party does not set
+# the clock). The same 120 sits beside it as _LOG_ACTIVITY_WINDOW_S — a SEPARATE
+# law (how recent a write must be to extend a wall), not a shared constant: this
+# one kills silence, that one rewards evidence.
 FIRST_MESSAGE_S = 120  # run-level default; NEVER an author key (tier law)
 
 def _first_message_s(meta):
@@ -8010,7 +5819,7 @@ def _seat_pool_seed():
     '.env' | 'config' | 'default'), the provenance _seat_pool_cap records beside
     a minted .cap in <seats>/.cap.src. Whichever admission hits the door first
     mints the estate-wide truth, so the mint must say which knob spoke (see _seat_pool_cap for the 2026-11-27 incident)."""
-    return seat_max_seats(dotenv_reader=_seat_cap_from_env_files,
+    return wfcommon.seat_max_seats(dotenv_reader=_seat_cap_from_env_files,
                           with_source=True)
 
 def _seats_dir():
@@ -9082,9 +6891,76 @@ def child_parent_watch(interval=CHILD_BELT_POLL_S, grace_s=CHILD_BELT_GRACE_S):
                 os._exit(70)                  # EX_TEMPFAIL — never exit clean
         time.sleep(interval)
 
+_KILL_DEF_CACHE = {}     # {run path: ((mtime_ns, size), byid, memo)} — one parse per graph change
+
+def _kill_defs(run):
+    """The CURRENT graph's byid for the kill check (w2-26), parsed once per
+    graph.json change: `_lane_killed` runs on every poll, but only an AMEND
+    moves the bytes, so the cost is one stat per call and one parse per
+    amendment — never a graph parse per poll. The memo rides the cache because
+    efp values are pure functions of the table they were computed on. Bounded:
+    a runner serves one run; the clear is the belt for a door-side fan of runs."""
+    try:
+        st = (run / "graph.json").stat()
+    except OSError:
+        return None
+    key = str(run)
+    stamp = (st.st_mtime_ns, st.st_size)
+    hit = _KILL_DEF_CACHE.get(key)
+    if hit is not None and hit[0] == stamp:
+        return hit[1], hit[2]
+    try:
+        g = json.loads((run / "graph.json").read_text())
+    except (OSError, ValueError):
+        return None
+    byid = {n.get("id"): n for n in (g.get("nodes") or []) if isinstance(n, dict)}
+    if len(_KILL_DEF_CACHE) > 32:
+        _KILL_DEF_CACHE.clear()
+    memo = {}
+    _KILL_DEF_CACHE[key] = (stamp, byid, memo)
+    return byid, memo
+
+def _clear_stop_markers(run):
+    """Consume BOTH stop slots (w2-27): the request this runner honored and the
+    one act_amend renamed aside (`stop.request.consumed`). The caller keeps the
+    append-then-clear order (#152 T3): the run.stopped verdict is durable BEFORE
+    either name goes away, so a release can never see neither proof."""
+    for name in ("stop.request", "stop.request.consumed"):
+        try:
+            (run / name).unlink()
+        except OSError:
+            pass
+
 def _lane_killed(run, nid):
-    """est-cl7t: a node-targeted lane kill (act_kill) marker exists for this node."""
-    return (run / "kill" / f"{nid}.json").exists()
+    """est-cl7t + w2-26: a node-targeted lane kill (act_kill) marker is honored
+    only while the definition it was stamped with is the CURRENT one. A killed
+    lane stays killed under its own efp; an amendment or redrive moves the
+    identity and the marker stops applying with no cleanup verb to run. A
+    marker with no stamp (legacy, or written before this rule) keeps the old
+    meaning — absence of proof is never proof of staleness. An unreadable
+    marker stands (fail-closed: the operator asked for the lane to die)."""
+    marker = run / "kill" / f"{nid}.json"
+    if not marker.exists():              # the common path: one stat, no read, no graph parse
+        return False
+    try:
+        m = json.loads(marker.read_text() or "{}")
+    except (OSError, ValueError):
+        return True
+    if not isinstance(m, dict):
+        return True
+    stamped = m.get("efp")
+    if not stamped:
+        return True                      # legacy marker: honored as before
+    if m.get("fp_rule_version") not in (None, wfcommon.FP_RULE_VERSION):
+        return True                      # a foreign rule's identity is incomparable: stand
+    defs = _kill_defs(run)
+    if not defs:
+        return True                      # the graph is unreadable: never un-kill on a guess
+    byid, memo = defs
+    node = byid.get(nid)
+    if node is None:
+        return True                      # dropped by an amendment: the SPAWN was the target
+    return wfcommon.efp(byid, node, memo=memo) == stamped
 
 def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
     """est-2lcp8: the end of a lane-killed node attempt ENDS the whole child
@@ -9276,8 +7152,7 @@ def _lane_turn_rows(skey, home=None):
     if not (isinstance(skey, str) and skey):
         return [], "ok"
     hi = skey[:-1] + ";" if skey.endswith(":") else skey + "#b"
-    home = Path(home) if home else hermes_home()
-    db = Path(home) / "state.db"
+    db = wfcommon.state_db(home)                    # the ONE state.db path law
     if not db.exists():
         return None, "absent"
     rows = None
@@ -9300,7 +7175,7 @@ def _lane_turn_rows(skey, home=None):
         # unreadable authority, which refuses (fail-closed stays true) but
         # names the wrong reason.
         try:
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            c = wfcommon.state_db_ro(db)
             try:
                 # F1 (est-sy342.102): tool_call_count rides the row read — a
                 # turn parked in one long tool call shows no api delta and
@@ -9650,15 +7525,14 @@ def _end_run_turns(meta, why="term"):
     run = meta.get("_run")
     if run is None:
         return
-    db = Path(hermes_home()) / "state.db"
+    db = wfcommon.state_db()                        # the ONE state.db path law
     if not db.exists():
         return
-    import sqlite3
     lo = f"wf:{Path(run).name}:"
     rows = None
     for _try in range(12):      # same hot-journal law as _lane_turn_rows
         try:
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            c = wfcommon.state_db_ro(db)
             try:
                 rows = c.execute("select id, title from sessions where ended_at is null "
                                  "and title >= ? and title < ?",
@@ -11849,18 +9723,17 @@ def _gateway_turn_settle(title, home, wait_deadline=None):
     # est-sy342.113 B1(2): a MISSING state.db is DEFINITE absence — the same
     # honest-absence law `_lane_turn_rows` applies (`absent` before any
     # retry). Retrying it is what stalled every spawn of the fan-storm red.
-    if not (home / "state.db").exists():
+    if not wfcommon.state_db(home).exists():
         out["phase"] = "store_absent"
         return out
 
     def _title_rows():
-        import sqlite3
         # DEFAULT busy timeout (5 s) on purpose: every writer here is the
         # gateway itself, and a settle poll that blocks briefly IS the
         # wait. A short timeout turns every contended tick into a lost
         # tick — measured on the banked fixture, where a 0.5 s poll let
         # the leg give up while the pump was merely mid-commit.
-        con = sqlite3.connect(f"file:{home / 'state.db'}?mode=ro", uri=True)
+        con = wfcommon.state_db_ro(wfcommon.state_db(home), timeout=5.0)  # sqlite3 default
         try:
             return con.execute(
                 "select id, ended_at from sessions where title = ?",
@@ -12172,8 +10045,14 @@ def register_job(run, node, byid, pid, artifact, log_path):
     # fields to a stream with zero readers; `status: "registered"` plus the
     # event-free write below is now the whole record. job.harvested stays: it
     # marks the runner-side transition the receipt's own rewrite also carries.
-    with p.open("x") as f:
-        json.dump(rec, f); f.flush(); os.fsync(f.fileno())
+    tmp = p.with_name(f".{p.name}.{uuid.uuid4().hex}.tmp")
+    f = tmp.open("x")
+    try:
+        with f:
+            json.dump(rec, f); f.flush(); os.fsync(f.fileno())
+        os.link(tmp, p)  # Publish the complete record without replacing an accepted job.
+    finally:
+        tmp.unlink(missing_ok=True)
     return rec
 
 
@@ -12261,7 +10140,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         (rc is unknowable — the child outlived its spawner — so death classes
         come from the capture and the core -Q turn report, never from a
         fabricated exit code)."""
-    harvest_schema = strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))  # #116
+    harvest_schema = wfcommon.strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))  # #116
     run = meta["_run"]
     nid = node["id"]
     pid = child["pid"]
@@ -12455,7 +10334,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         return {"status": "failed", "error_class": tclass, "error": treason,
                 "ms": ms, "final": final_reply, **evd}
     parsed, perr = extract_json(out)
-    v_schema = strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))  # #116
+    v_schema = wfcommon.strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))  # #116
     errs = validate(parsed, v_schema) if (parsed is not None and perr is None) else None
     def _complete(rec):
         # #61b B4: the completeness verdict is SHARED with the exit-0 parse
@@ -13149,7 +11028,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         cue_sink.add(index)
     # #116: harvest validates against the same engine-stripped view as the happy
     # path — a death's fenced answer is not killed for omitting the disclosure.
-    harvest_schema = strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))
+    harvest_schema = wfcommon.strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))
     spawn_no = _next_spawn_no(meta, node, index)
     # est-2ek.1.641: BEFORE submit — a lane with a proved-alive receipt may
     # never re-submit on a different model (post-admission substitution is a
@@ -13498,7 +11377,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         env = {k: v for k, v in env.items()
                if k in keep or k.startswith("LC_") or k.startswith("HERMES_WF_")
                or k in _NESTING_PIN_ENV}
-        env["HERMES_HOME"] = str(hermes_root())
+        env["HERMES_HOME"] = str(wfcommon.hermes_root())
     # est-g2xx (B): take a GLOBAL agent seat BEFORE the spawn clock starts (a seat
     # wait must never eat the silence window or the wall). Full = BLOCK, bounded
     # by the node wall; expiry is a typed seat_wait failure, never a blind spawn.
@@ -15232,7 +13111,7 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
     # 'lane dirty after commit-time review'). Probe the SAME scan the boot assert
     # uses — BEFORE the backoff wait, BEFORE the budget draw, BEFORE the spawn.
     # Dirty lane -> typed lane_wreckage naming the banking paths, the #131 corpse
-    # pointer and scripts/lane_recover.py; the dead attempt's evidence (banked,
+    # pointer and, where it exists, the journal-replay aid; the dead attempt's evidence (banked,
     # harvest, attempts_log) rides the refusal untouched. Clean lane (or no
     # `repo:` declaration — scan-free — or git unable to answer — fail open) ->
     # today's resume, byte-identical.
@@ -15262,8 +13141,7 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
                             f"that wreckage and the commit-time lane review would refuse it "
                             f"(incomplete_work); bank the WIP first: `{o['bank_cmd']}` or save a "
                             f"patch at {o['bank_patch']}; the dead attempt's journaled tool writes "
-                            f"replay with scripts/lane_recover.py --run {Path(run).name}"
-                            f" --node {o['node']}"
+                            + _lane_replay_clause(Path(run).name, o["node"])
                             + (f"; its work dir is banked at {r['banked']}"
                                if r.get("banked") else
                                "; no corpus bank was written (see the node.banked event)")))
@@ -15624,13 +13502,13 @@ def _harvest_clamp(node, r):
     if not isinstance(hv, dict) or not schema or r.get("error_class") == "left_live_descendants":
         return r
     declared = hv.get("declared_status")
-    if isinstance(declared, str) and not declared_status_is_done(declared):
+    if isinstance(declared, str) and not wfcommon.declared_status_is_done(declared):
         return r
     if r.get("remaining"):
         return r
     out = r.get("output")
     if not isinstance(out, dict) or validate(
-            out, strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))):
+            out, wfcommon.strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))):
         return r
     c = dict(r)
     c["status"] = "done"
@@ -15939,14 +13817,8 @@ def capture_fanout_inputs_batch(run, lock, node, byid, items):
     return {i: sk for i, sk, _ in plans if i in published}
 
 
-# ---------- est-fanout-straggler (sys-nxrhxo): the census-earned cohort floor ----------
-# Two independent offices measured their run shelves before picking the constant:
-# 36 cohorts (tail-past-cohort-median: median 153s, p90 5,693s; 16/36 >5min) and
-# 34 cohorts / 808 children at the >=10-item cut (p90 max/median 4.0, worst drag
-# 3,183s). GRACE_S=180 sits above the healthy-median tail of BOTH censuses. It is
-# an ENGINE CONSTANT, not an author knob (peer ruling: a threshold the timed party
-# can tune is culture, not a sign); a `fanout.straggler_grace_s` key is promoted
-# ONLY if a future census shows misfires — added at the census, not pre-hung.
+# The straggler floor lives in wfcommon: see wfcommon.STRAGGLER_GRACE_S (the ONE
+# statement of the census, the constant and the misfire-counter rule).
 
 
 def run_agent_node(run, meta, byid, node, outputs, steering):
@@ -16000,7 +13872,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     _set_abort_flag(run, nid, "fanout_empty",
                                     "fanout resolved to no items and no else-arm fallback")
                 return
-            cap = min(len(items), meta.get("item_concurrency", DEFAULT_ITEM_CONCURRENCY))
+            cap = min(len(items), meta.get("item_concurrency", wfcommon.DEFAULT_ITEM_CONCURRENCY))
             results = [None] * len(items)
             lock = threading.Lock()
             # bd_2026-11-13-cj2 (input capture): the fan-out-local serializer
@@ -16062,10 +13934,10 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             explicit_quorum = fo.get("quorum")
             n_wave = len(items)
             wait_all = fo.get("quorum_mode") == "all"
-            auto_race = (explicit_quorum is None and not wait_all
-                         and n_wave >= wfcommon.FANOUT_DEFAULT_RACE_MIN_ITEMS)
-            race = explicit_quorum is not None or auto_race
-            quorum = explicit_quorum or (n_wave // 2 + 1)
+            # ONE arithmetic, shared with the door's echo (_fan_quorum_echo):
+            # a second copy here is exactly how the advisory and the runner
+            # drift apart (w3-09). mode/race/quorum, in that order.
+            _qmode, race, quorum, _bar = wfcommon.fan_quorum_face(fo, n_wave)
             # est-06xk (#123) drain-with-deadline, widened by the flip:
             # `quorum_drain_s` (door-validated number >= 0) bounds the in-flight
             # SIGKILL by drain_s seconds on ANY racing wave — stragglers already
@@ -16129,6 +14001,13 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # amend re-drive builds a fresh wave with a fresh ledger.
             launch_ts = {}
             census = {"finish": [], "dur": [], "fired": None,
+                      # w3-23: the misfire census — the instant a wake fired, the
+                      # item indices that wake NAMED, and which of them already
+                      # have a misfire row. A straggler named by a wake that then
+                      # commits within one grace window is the evidence a future
+                      # census needs to move STRAGGLER_GRACE_S (wfcommon's
+                      # constant block names the counting rule).
+                      "fired_at": None, "fired_open": set(), "misfired": set(),
                       # SLIM-30 WP-20 (A6): the wake fires ONCE per driven wave — the
                       # latch is wave-local (a respawn or re-drive builds a fresh wave and
                       # re-arms it; "retry is the straggler's second home" rides the wave,
@@ -16188,6 +14067,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         #             disc -> fresh AUDIT row only: the wake rides
                         #             the once-per-wave latch below.
                     census["fired"] = disc
+                    census["fired_at"] = time.time()
+                    census["fired_open"] = set(v["open"])
                     notice_new = not census["notified"]   # once per driven wave;
                     census["notified"] = True             # the coalescer eats bursts
                     silent = [j for j in v["open"] if j not in census["injected"]]
@@ -16197,14 +14078,25 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         noticed=notice_new)
                     if notice_new:
                         notify(run, "fanout.stragglers", key=disc, node=nid)
-            def _straggler_tick(r):
+            def _straggler_tick(r, index):
                 # A completing item records ITS completion, then re-evaluates the
                 # cohort — the event a wake names already carries this item (this
                 # runs right after its item.finished).
                 with strag_lock:
-                    census["finish"].append(time.time())
+                    now = time.time()
+                    census["finish"].append(now)
                     if isinstance(r.get("ms"), (int, float)):
                         census["dur"].append(r["ms"] / 1000.0)
+                    # w3-23 misfire counter: this item was NAMED by a wake and
+                    # committed inside one grace window of it — the floor did not
+                    # need to fire for this cohort. One row per (wake, item); a
+                    # re-armed wave (fresh census) can count its own.
+                    if _straggler_misfire(census["fired_at"], index,
+                                          census["fired_open"], census["misfired"],
+                                          now, grace_s):
+                        census["misfired"].add(index)
+                        log(run, "fanout.straggler_misfire", node=nid, index=index,
+                            within_s=round(now - census["fired_at"], 3), grace_s=grace_s)
                 _straggler_eval()
             def _straggler_wait_s():
                 # Crossing wait (wfperf/notify lane: notify): the verdict is a
@@ -16800,7 +14692,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # est-fanout-straggler: cohort census tick AFTER the canonical
                 # event — the ledger a wake names already carries this completion.
                 try:
-                    _straggler_tick(r)
+                    _straggler_tick(r, i)
                 except Exception as e:   # an observation never disturbs the wave
                     log(run, "item.commit.error", node=nid, index=i,
                         error=f"straggler-watch: {type(e).__name__}: {e}")
@@ -17150,7 +15042,7 @@ def _publisher_refusal(run, node, byid):
     node.failed event). True means refused — the caller marks its own states
     view failed and moves on. The third publisher site (_run_on_exit) builds
     a failed rec inline instead of fail-committing: left bespoke by design."""
-    ok, missing = publisher_gate_check(run, node, byid)
+    ok, missing = wfcommon.publisher_gate_check(run, node, byid)
     if ok:
         return False
     why = PUBLISHER_REFUSAL.format(
@@ -17189,7 +15081,7 @@ def _mint_suite_proof(run, node, rec, byid):
     tok = {"node": node["id"], "efp": rec.get("efp") or efp(byid, node),
            "fp_rule_version": rec.get("fp_rule_version", FP_RULE_VERSION),
            "written_at": now()}
-    p = suite_proof_token_path(run, node)
+    p = wfcommon.suite_proof_token_path(run, node)
     tmp = p.with_name(f"{node['id']}.suite-proof.json.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(tok))
     os.replace(tmp, p)   # atomic: a token is a committed fact like a node record
@@ -17405,7 +15297,7 @@ def _prune_cascade_commit(run, byid, nodes, states):
     gate-drain pass ARE the same pass head and can never diverge on what a
     pruned node looks like on disk."""
     did = []
-    for nid in prune_states(nodes, states):
+    for nid in wfcommon.prune_states(nodes, states):
         save_node(run, byid[nid], byid,
                   {"status": "skipped", "output": {"skipped": "all deps pruned"}})
         log(run, "node.skipped", node=nid, reason="all deps pruned")
@@ -17561,9 +15453,9 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     hold = kind == "hold"
     w = gate.get("wait") or {}
     kind = kind or ("check" if w.get("until_argv") else "timer")
-    every = float(w.get("every_s", 60))
+    every = float(w.get("every_s", wfcommon.GATE_WAIT_DEFAULTS["every_s"]))
     t0 = time.time()
-    deadline = None if hold else t0 + float(w.get("timeout_s", 3600))
+    deadline = None if hold else t0 + float(w.get("timeout_s", wfcommon.GATE_WAIT_DEFAULTS["timeout_s"]))
     wait_until = t0 + float(w.get("wait_s", 0))
     attempt, last, _wv = 0, {}, None
     _res_warned = False   # est-orcj9.233: warn-once stamp, persisted in the park mirror
@@ -17633,8 +15525,20 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                "owner_routing": dict(_routing_face, via=_via), **rec,
                "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
-        p = run / "gates" / f"{gate['id']}.json"
-        # pid-unique tmp: the door's release and the expiry arm can race here.
+        # w2-33 (R2-16, split-not-lock): the machine default writes its OWN
+        # slot — the door's operator answer at gates/<id>.json is authoritative
+        # and this arm can never overwrite it. A legal dotted gate id
+        # ("review.machine") owns `gates/<id>.machine.json` for its OPERATOR
+        # answer, so the default routes around it. GRAPH membership decides,
+        # not write order: an occupied-operator check alone was defeated by an
+        # operator answer landing AFTER the park.
+        p = run / "gates" / f"{gate['id']}.machine.json"
+        _occ = jload(p)
+        if (f"{gate['id']}.machine" in byid
+                or (_occ is not None and not (isinstance(_occ, dict) and _occ.get("_machine")))):
+            p = run / "gates" / "machine" / f"{gate['id']}.json"
+        p.parent.mkdir(exist_ok=True)
+        # pid-unique tmp: two park arms of the same run can race here.
         tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(rec, ensure_ascii=False)); os.replace(tmp, p)
     # The persisted watchdog clock: a re-park inherits the elapsed window (a
@@ -17751,7 +15655,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         m = consume_markers()
         if m in ("stopped", "reloaded"):
             return m
-        if gate_answer_valid(run, gate, byid) is not None:   # the operator pre-empted the park
+        if wfcommon.gate_answer_valid(run, gate, byid) is not None:   # the operator pre-empted the park
             return "released"
         if pump is not None:
             # bd_2026-11-13-oaro: a parked gate does not freeze the run. The
@@ -17969,7 +15873,9 @@ def _boot_lane_assert(run, nodes, skip_committed=False):
     node with this SAME function BEFORE spending the re-drive — a lane still dirty
     mid-write is the commit-time refusal the re-drive would walk into, so the rung
     is refused typed (node.retry_refused, error_class lane_wreckage) naming the
-    banking paths, the #131 corpse bank, and scripts/lane_recover.py instead.
+    banking paths, the #131 corpse bank, and the journal-replay aid where it
+    exists (w1-05: the aid ships in the repo only, so a packed root is told the
+    exits it actually has instead).
     Since est-sy342.21 the scan BODY lives in wfcommon.lane_wreckage_scan — the
     door's amend/wait/status responses call the same function, so the verdict the
     owner reads and the refusal the boot makes are the same predicate over the
@@ -17983,22 +15889,19 @@ def _boot_lane_assert(run, nodes, skip_committed=False):
 
 def write_runner_exit(run, reason, detail=None, graph=None):
     """Write one verdict per runner process, tied to the graph snapshot it ran.
-    An amended graph makes this record visibly stale until a fresh runner exits."""
+    An amended graph makes this record visibly stale until a fresh runner exits.
+
+    The record's SHAPE and BYTES are wfcommon's (runner_exit_record +
+    write_runner_exit_record — the ONE writer both this close and the door
+    reaper go through), so the typed `outcome` beside the free prose `reason`
+    is stamped in one place and no reader has to re-decode the prose."""
     if _EXIT_WRITTEN[0]:
         return
     _EXIT_WRITTEN[0] = True
     snapshot = graph if graph is not None else jload(run / "graph.json")
-    rec = {"reason": reason, "at": now(),
-           "graph_fingerprint": graph_fingerprint(snapshot), "fp_rule_version": FP_RULE_VERSION}
-    if detail:
-        rec["detail"] = str(detail)[:300]
-    try:
-        p = run / "runner_exit.json"
-        tmp = p.with_name(f"runner_exit.json.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False))
-        os.replace(tmp, p)
-    except Exception:
-        pass  # an exit record is diagnostics, never a reason to die differently
+    wfcommon.write_runner_exit_record(
+        run, wfcommon.runner_exit_record(reason, snapshot, detail))
+    # an exit record is diagnostics, never a reason to die differently
 
 
 def close_budget_ledger(run, meta, capped, never):
@@ -18062,16 +15965,12 @@ def close_budget_ledger(run, meta, capped, never):
 
 
 def _terminal_status(reason):
-    if reason in ("done", "stopped"):
-        return reason
-    if str(reason).startswith("crashed:"):
-        return "crashed"
-    if str(reason).startswith("blocked by failed ") or str(reason).startswith("aborted by ") \
-            or reason == "graph stuck":
-        # WF-GRAFT-4: an aborted run is terminal-failed — the on_exit postmortem
-        # sees status=failed, never a hole where the verdict reads as neither.
-        return "failed"
-    return None
+    """The on_exit postmortem status: the TERMINAL subset of the ONE run-verdict
+    vocabulary (wfcommon.verdict_outcome) — no second prose decoder here. A
+    partial close and a resumable interruption run no postmortem, and the
+    debt-refusal close keeps its pre-fix no-postmortem contract (untyped)."""
+    _o = wfcommon.verdict_outcome(reason)
+    return _o if _o in ("done", "stopped", "failed", "crashed") else None
 
 
 def _run_on_exit(run, graph, meta, status):
@@ -18131,7 +16030,7 @@ def _run_on_exit(run, graph, meta, status):
         else:
             inputs, error = build_inputs(run, node, outputs)
             missing = _unmet_requires(node, outputs, provenance, byid=byid)
-            ok, proof_missing = publisher_gate_check(run, node, byid)
+            ok, proof_missing = wfcommon.publisher_gate_check(run, node, byid)
             if error or missing or not ok:
                 rec = {"status": "failed", "error_class": "inputs" if error else "precondition",
                        "error": error or ("precondition unmet: " + ",".join(missing or proof_missing))}
@@ -18207,13 +16106,7 @@ def _load_watchdog():
     """The ONE loader of the sibling runner_watchdog (by-path sibling law;
     pack.py ships the full tree - an absent sibling is a broken install).
     None only where the file is absent: the tick verb's honest refusal."""
-    spec = importlib.util.spec_from_file_location(
-        "_hw_watchdog", Path(__file__).resolve().parent / "runner_watchdog.py")
-    if spec is None or spec.loader is None:
-        return None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return wfcommon.load_sibling(_HERE / "runner_watchdog.py", "_hw_watchdog", memo=False)
 
 
 def blocked_legibility(nodes, states, blocked):
@@ -18248,7 +16141,7 @@ def blocked_legibility(nodes, states, blocked):
 
 
 def main(run_id):
-    run = find_run(run_id)   # resolved runs_root first; a pre-fix run stays resumable from the launch root
+    run = wfcommon.find_run(run_id)   # resolved runs_root first; a pre-fix run stays resumable from the launch root
     # #152 T3 provenance read (first reader wins — the key NEVER rides into a
     # child env; spawn envs are dict(os.environ, ...), same law as READY_FD):
     # a stamped boot came through the door's _spawn_runner (fresh launch,
@@ -18285,6 +16178,17 @@ def main(run_id):
                                      and not isinstance(_meta_depth, bool)
                                      and _meta_depth >= 1 else 1)
     os.environ["WF_RUN_ID"] = str(run_id)
+    # w2-29 (D44): the amend ledger row lands before the graph replace, so a boot
+    # that reads graph.json without reconciling can run a graph the ledger no
+    # longer names (the crash shape nobody waited on). Complete the pair BEFORE
+    # the first read; a repair that fails leaves today's bytes and never blocks
+    # the boot. The repair takes the door's own graph.lock, so a door amend in
+    # flight serializes with it. (No event name is invented here: the runner-side
+    # vocabulary belongs to the EVENT_CLASSES table owner.)
+    try:
+        wfcommon.amend_commit_repair(run)
+    except Exception:
+        pass
     if not jload(run / "graph.json", {}):
         emit(f"WORKFLOW_FAILED {run_id} (no graph.json)")
         _notify_terminal(run, "run.failed", key="pre-start: no graph.json")
@@ -18300,7 +16204,7 @@ def main(run_id):
     # bytes be measured — an orchestrator may have pre-seeded them between admit
     # and spawn). Fail-closed: a missing/mismatched artifact is a named refusal,
     # never an item silently reading nothing / another item's artifact.
-    _led = admission_ledger_errors(jload(run / "graph.json"), run_dir=run)
+    _led = wfcommon.admission_ledger_errors(jload(run / "graph.json"), run_dir=run)
     if _led:
         _e0 = _led[0]
         emit(f"WORKFLOW_FAILED {run_id} (graph invalid: "
@@ -18361,13 +16265,16 @@ def main(run_id):
     # test-locked B1 #7 shape, which re-drives cancelled nodes as pending) is
     # exactly what it looks like and always runs. A legitimate door-side resume
     # of a stopped run enters only through amend, which appends graph.amended
-    # (last event no longer run.stopped) AND writes restart.request AND
-    # re-fingerprints the graph (the runner_exit record goes stale) — all three
-    # clear this gate regardless of provenance. run_state is THE read model;
-    # the door's release refusal consults the same derivation (one truth, one
-    # read).
+    # (a trailing event, NOT a resume) AND writes restart.request AND
+    # re-fingerprints the graph (the runner_exit record goes stale). Since the
+    # status read now holds the stop until a real execution boundary (w2-15:
+    # run.started/resumed/released/reloaded/redriven), the REQUESTED restart is
+    # what tells this boot apart from a duplicate consumer — the one signal the
+    # amend itself writes. run_state is THE read model; the door's release
+    # refusal consults the same derivation (one truth, one read).
     if _spawned_by == run_id and \
             not (run / "stop.request").exists() and \
+            not (run / "restart.request").exists() and \
             (wfcommon.run_state(run) or {}).get("status") == "stopped" and \
             (not (jload(run / "graph.json") or {}).get("on_exit") or
              (jload(run / "on_exit.json", {}) or {}).get("phase") == "finished"):
@@ -18569,7 +16476,7 @@ def main(run_id):
             ok = (g2 and g2.get("nodes") and not validate_graph(g2["nodes"])
                   # #85: a hot-reloaded graph re-passes the artifact-admission
                   # guard against the live run dir before it is accepted.
-                  and not admission_ledger_errors(g2, run_dir=run))
+                  and not wfcommon.admission_ledger_errors(g2, run_dir=run))
             # est-sy342.50 (review round 3): the marker's content IS the
             # identity of the amend that wrote it (the new graph revision).
             # Read it BEFORE the unlink and echo it into graph.reloaded, so
@@ -18656,8 +16563,7 @@ def main(run_id):
             # the old kill-after-unlink window.
             log(run, "run.stopped", stopped_ns=time.time_ns())
             emit(f"WORKFLOW_STOPPED {run_id}")
-            try: (run / "stop.request").unlink()
-            except OSError: pass
+            _clear_stop_markers(run)
             return "stopped"
         return None
 
@@ -18695,7 +16601,7 @@ def main(run_id):
     # raised (test_systemexit_stamp pins TypeError); door validation, not
     # runner-side coercion, owns the knob's grammar.
     _sched_ex = ThreadPoolExecutor(
-        max_workers=meta.get("concurrency", DEFAULT_CONCURRENCY))
+        max_workers=meta.get("concurrency", wfcommon.DEFAULT_CONCURRENCY))
     _live_futs = set()
     _live_ids = {}             # node id -> count of live lanes for that id (the
                                # whole retry ladder is ONE lane; the counter is
@@ -18965,7 +16871,7 @@ def main(run_id):
         # hw-sq1 ruling 2: producer-declared partials (answer-only shape, empty
         # remaining tail, no blocking declared status) release plain edges —
         # one released set, consulted by BOTH the typed pass and release_law.
-        released = released_partials(
+        released = wfcommon.released_partials(
             rs.nodes, states,
             {n["id"]: (node_rec(run, n, rs.byid, memo=fp_memo)[1] or {})
              for n in rs.nodes if states[n["id"]] == "partial"})
@@ -18995,7 +16901,7 @@ def main(run_id):
         # est-ij0 (a dead order_only predecessor is spliced) — wfcommon.release_law,
         # shared with the read model. Built AFTER the typed partial pass so its dead
         # set sees this wave's new failures.
-        deps_ok, deps_res, spliced = release_law(rs.nodes, states, released)
+        deps_ok, deps_res, spliced = wfcommon.release_law(rs.nodes, states, released)
         for n in rs.nodes:
             if states[n["id"]] == "pending" and n["id"] not in splice_logged and deps_ok(n):
                 past = spliced(n)
@@ -19007,7 +16913,7 @@ def main(run_id):
         # pass head, no spawn, no metrics row. Replay-skip by fingerprint comes
         # free: state() == pending only when the stored efp matches (node_rec law).
         for n in rs.nodes:
-            if kind(n).spawns is None and states[n["id"]] == "pending" and deps_ok(n) and deps_res(n):
+            if wfcommon.kind(n).spawns is None and states[n["id"]] == "pending" and deps_ok(n) and deps_res(n):
                 # est-2ek.1.603: an echo commits WITHOUT a spawn, so the publisher
                 # gate rides the echo commit path too — a declared publisher echo
                 # with no valid proof token fails typed and never commits.
@@ -19186,7 +17092,7 @@ def main(run_id):
         # pin the pump-park shape itself are V (the pump's work mid-dwell),
         # W (the all-settled restriction) and Y (the degraded dwell face).
         if _deferred_holds and (not pump_mode or _parked_gates):
-            _pre_maybe = [n for n in rs.nodes if kind(n).spawns is True
+            _pre_maybe = [n for n in rs.nodes if wfcommon.kind(n).spawns is True
                           and states[n["id"]] == "pending"
                           and not _live_ids.get(n["id"])
                           and not n.get("consolidate")
@@ -19213,7 +17119,7 @@ def main(run_id):
             _selfserve = (_dh is not None and _dh.get("hold_timeout")
                           and _dh.get("default_option"))
             _pick_gate = next((n for n in rs.nodes
-                               if kind(n).spawns is False
+                               if wfcommon.kind(n).spawns is False
                                and states[n["id"]] == "pending"
                                and deps_ok(n)
                                and (not n.get("requires") or deps_res(n))
@@ -19311,7 +17217,7 @@ def main(run_id):
                     _hmk = jload(run / "gates" / f"{_dh['id']}.held.json", {}) or {}
                     _hsn = _hmk.get("since") if isinstance(_hmk, dict) else None
                     _hht = _dh.get("hold_timeout")
-                    if (gate_answer_valid(run, _dh, rs.byid) is not None
+                    if (wfcommon.gate_answer_valid(run, _dh, rs.byid) is not None
                             or _hht is None   # defensive: see the block above
                             or (isinstance(_hsn, (int, float))
                                 and int(time.time() - _hsn) >= _hht)):
@@ -19320,7 +17226,7 @@ def main(run_id):
                 if _dh is not None:
                     _dhid = _dh["id"]
                     _deferred_holds.discard(_dhid)
-                    _ans = gate_answer_valid(run, _dh, rs.byid)
+                    _ans = wfcommon.gate_answer_valid(run, _dh, rs.byid)
                     if _ans is not None:
                         _gate_release_commit(run, _dh, rs.byid, _ans)
                         continue
@@ -19358,7 +17264,7 @@ def main(run_id):
         # when several gates are simultaneously ready (branch twins), the pick is the
         # GRAPH's own node enumeration (deterministic in graph.json bytes), never fs
         # or dict luck. This is scheduling over the declared DAG, not a data collapse.
-        gate = next((n for n in rs.nodes if kind(n).spawns is False and states[n["id"]] == "pending"
+        gate = next((n for n in rs.nodes if wfcommon.kind(n).spawns is False and states[n["id"]] == "pending"
                      and deps_ok(n) and (not n.get("requires") or deps_res(n))
                      and n["id"] not in _deferred_holds
                      # est-sy342.31: the pump looks PAST the gate its own park
@@ -19372,7 +17278,7 @@ def main(run_id):
             if missing:
                 _fail_precondition(run, gate, rs.byid, missing)
                 continue
-            ans = gate_answer_valid(run, gate, rs.byid)
+            ans = wfcommon.gate_answer_valid(run, gate, rs.byid)
             if ans is not None:
                 _gate_release_commit(run, gate, rs.byid, ans)
                 continue
@@ -19380,8 +17286,9 @@ def main(run_id):
             # first — a false `when` skips a wait-gate too (the two branches
             # used to decide this one job twice).
             try:
-                cond = when_true(gate, outputs, records=wfcommon.meta_reader_for(run, rs.byid),
-                                 byid=rs.byid)
+                cond = wfcommon.when_true(gate, outputs,
+                                          records=wfcommon.meta_reader_for(run, rs.byid),
+                                          byid=rs.byid)
             except Exception as e:  # broken 'when' FAILS SAFE: hold for the operator
                 cond = True
                 log(run, "gate.when_error", node=gate["id"], error=str(e))
@@ -19392,7 +17299,7 @@ def main(run_id):
             # arms read: a lane live now, or a node this run can launch below
             # (a park entered while work is movable MUST pump — otherwise the
             # gate would freeze spawns the wave never blocked).
-            _maybe = [n for n in rs.nodes if kind(n).spawns is True
+            _maybe = [n for n in rs.nodes if wfcommon.kind(n).spawns is True
                       and states[n["id"]] == "pending"
                       and not _live_ids.get(n["id"])
                       and not n.get("consolidate")
@@ -19515,7 +17422,7 @@ def main(run_id):
         # window), and a pass that re-derived readiness without the ledger
         # would launch it a second time. The wave never needed the check; the
         # barrier WAS the check.
-        ready = [n for n in rs.nodes if kind(n).spawns is True and states[n["id"]] == "pending"
+        ready = [n for n in rs.nodes if wfcommon.kind(n).spawns is True and states[n["id"]] == "pending"
                  and not _live_ids.get(n["id"])        # lane already live: never re-launch
                  and n["id"] not in _was_live          # est-sy342.29: live at its own record
                                                        # read — 'pending' may be pre-commit
@@ -19573,9 +17480,9 @@ def main(run_id):
                 if n.get("when") is not None:
                     _passed = True
                     try:
-                        _passed = when_true(n, outputs,
-                                            records=wfcommon.meta_reader_for(run, rs.byid),
-                                            byid=rs.byid)
+                        _passed = wfcommon.when_true(n, outputs,
+                                                     records=wfcommon.meta_reader_for(run, rs.byid),
+                                                     byid=rs.byid)
                     except Exception as _we:
                         log(run, "agent.when_error", node=n["id"],
                             error=f"{type(_we).__name__}: {_we}", when=n.get("when"))
@@ -19698,7 +17605,7 @@ def main(run_id):
             reconcile_pass(run)
             log(run, "run.blocked", failed=[n["id"] for n in failed], blocked=blocked,
                 unconverged=unconverged, blocked_by=blockers,
-                residue=residue(rs.nodes, states, blocked, unconverged, outputs),
+                residue=wfcommon.residue(rs.nodes, states, blocked, unconverged, outputs),
                 dead_letter=_dead_letter(run, failed, rs.byid))
             _notify_terminal(run, "run.failed", graph=rs.graph)
             # The corrective owner turn is synchronous with notify(). Consume a
@@ -19840,7 +17747,7 @@ def main(run_id):
             if n.get("type") != "gate":
                 continue
             st, _rec = node_rec(run, n, byid)
-            if st == "pending" and gate_answer_valid(run, n, byid) is not None:
+            if st == "pending" and wfcommon.gate_answer_valid(run, n, byid) is not None:
                 return True
         return False
 
@@ -20127,6 +18034,21 @@ def _notify_terminal_exhausted(run, event, tid, tids=None):
 _DOOR_MOD_NAME = "_hermes_workflows_door_cli"   # private bind, same law as _COMMON_PATH above
 
 
+def _door_module(verb):
+    """The CLI verbs' ONE door load (validate/redrive/dispatch/gc): the sibling
+    __init__.py, privately under `_DOOR_MOD_NAME`. A lone wf.py copy (no door
+    beside it) is the verb's own honest refusal, printed with its prefix; a
+    door that faults WHILE loading still raises, so the verb's own traceback is
+    the truth (never a false green, never a mislabelled "absent")."""
+    path = _HERE / "__init__.py"
+    if not path.is_file():
+        print(f"{verb}: no door module beside this runner (install the plugin dir, "
+              "not a lone wf.py copy)")
+        return None
+    return wfcommon.load_sibling(path, _DOOR_MOD_NAME, required=True, memo=False)
+
+
+
 def _cli_validate(argv):
     """`wf.py validate [--json] <graph.json>` — the door's validate pipeline on argv.
 
@@ -20163,15 +18085,10 @@ def _cli_validate(argv):
     if not graph_path.is_file():
         print(f"validate: not a readable file: {paths[0]}")
         return 2
-    _spec = importlib.util.spec_from_file_location(
-        _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-    if _spec is None or _spec.loader is None:
-        print("validate: no door module beside this runner (install the plugin dir, "
-              "not a lone wf.py copy)")
-        return 2
-    door = importlib.util.module_from_spec(_spec)
     try:
-        _spec.loader.exec_module(door)
+        door = _door_module("validate")
+        if door is None:
+            return 2
         res = door.act_validate({"graph_path": str(graph_path)})
     except Exception as e:   # the door itself faulted: no verdict, never a false green
         print(f"validate: door pipeline did not run: {type(e).__name__}: {e}")
@@ -20255,15 +18172,38 @@ def _cli_validate(argv):
     return 0 if res.get("ok") else 1
 
 
+def _cli_run_id(raw):
+    """Argv admission for the CLI verbs (w2-17): the door's ONE id law, applied
+    BEFORE any path resolution. find_run deliberately answers the resolved path
+    for unknown ids (the create/resume shape callers rely on), so the parse step
+    cannot live there; a malformed id is an argv fault — typed refusal, the usage
+    exit code, and no lock or record touched in whatever dir '..' resolved to."""
+    try:
+        rid = wfcommon.valid_run_id(raw)
+    except ValueError:
+        rid = None
+    if rid != raw:      # None (refused) or whitespace-normalized: neither is exact
+        print(f"REFUSED {raw!r} (invalid run id — ids are directory names: "
+              "alphanumerics, '.', '_' and '-', never a leading dot)", file=sys.stderr)
+        sys.exit(2)
+    return rid
+
+
 if __name__ == "__main__":
+    register_usage = "wf.py register-job <run_id> <node_id> <pid> <artifact> <log>"
     if len(sys.argv) == 7 and sys.argv[1] == "register-job":
-        r = find_run(sys.argv[2])
+        try:
+            pid = int(sys.argv[4])
+        except ValueError:
+            print(f"usage: {register_usage}", file=sys.stderr)
+            sys.exit(2)
+        r = wfcommon.find_run(_cli_run_id(sys.argv[2]))
         graph = jload(r / "graph.json") or {}
         byid = {n["id"]: n for n in graph.get("nodes", [])}
         n = byid.get(sys.argv[3])
         if r.name != sys.argv[2] or not n or n.get("type") != "agent":
             raise SystemExit("register-job requires an exact run and agent node id")
-        register_job(r, n, byid, int(sys.argv[4]), sys.argv[5], sys.argv[6])
+        register_job(r, n, byid, pid, sys.argv[5], sys.argv[6])
         print("WORKFLOW_JOB_REGISTERED " + n["id"])
         sys.exit(0)
     # est-ip975 PR-2: the watchdog cron entry. PR-1's generated shim execs this
@@ -20286,7 +18226,7 @@ if __name__ == "__main__":
     # safe-redrive-order) as one JSON line, computed from the journal on disk
     # alone, so a post-kill operator asks once and reads nothing from memory.
     if len(sys.argv) == 3 and sys.argv[1] == "recover":
-        _rc_run = wfcommon.find_run(sys.argv[2])
+        _rc_run = wfcommon.find_run(_cli_run_id(sys.argv[2]))
         _rc_graph = jload(_rc_run / "graph.json", {}) or {}
         if not _rc_graph.get("nodes"):
             print(f"REFUSED {sys.argv[2]} (unknown run — no graph.json)")
@@ -20295,7 +18235,7 @@ if __name__ == "__main__":
             _rc_run, {n["id"]: n for n in _rc_graph["nodes"]})))
         sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == "release-lock":
-        _rl_run = wfcommon.find_run(sys.argv[2])
+        _rl_run = wfcommon.find_run(_cli_run_id(sys.argv[2]))
         if not jload(_rl_run / "graph.json", {}):
             print(f"REFUSED {sys.argv[2]} (unknown run — no graph.json)")
             sys.exit(1)
@@ -20326,14 +18266,9 @@ if __name__ == "__main__":
                       "(usage: wf.py redrive <run_id> [--mode=same-fingerprint-resume|"
                       "new-fingerprint-rerun])")
                 sys.exit(2)
-        _rd_spec = importlib.util.spec_from_file_location(
-            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-        if _rd_spec is None or _rd_spec.loader is None:
-            print("redrive: no door module beside this runner (install the plugin dir, "
-                  "not a lone wf.py copy)")
+        _rd_door = _door_module("redrive")
+        if _rd_door is None:
             sys.exit(2)
-        _rd_door = importlib.util.module_from_spec(_rd_spec)
-        _rd_spec.loader.exec_module(_rd_door)
         _rd_out = json.loads(_rd_door.handle(_rd))
         if not _rd_out.get("ok"):
             print(f"REFUSED {sys.argv[2]} ({_rd_out.get('error_type', 'refused')}: "
@@ -20365,14 +18300,9 @@ if __name__ == "__main__":
             print(f"dispatch: spec file unreadable: {_dpe}")
             sys.exit(2)
         _dp = dict(_dp_spec_obj, action="dispatch")
-        _dp_spec = importlib.util.spec_from_file_location(
-            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-        if _dp_spec is None or _dp_spec.loader is None:
-            print("dispatch: no door module beside this runner (install the plugin dir, "
-                  "not a lone wf.py copy)")
+        _dp_door = _door_module("dispatch")
+        if _dp_door is None:
             sys.exit(2)
-        _dp_door = importlib.util.module_from_spec(_dp_spec)
-        _dp_spec.loader.exec_module(_dp_door)
         _dp_out = json.loads(_dp_door.handle(_dp))
         print(json.dumps(_dp_out, ensure_ascii=False, default=str))
         if _dp_out.get("error"):
@@ -20500,14 +18430,9 @@ if __name__ == "__main__":
                       "[--grace-days=N] [--age-days=N] [--cap-bytes=N] "
                       "[--cold-store=PATH] [--runs-root=PATH]... [--protect=NAME]... [--json])")
                 sys.exit(2)
-        _gc_spec = importlib.util.spec_from_file_location(
-            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-        if _gc_spec is None or _gc_spec.loader is None:
-            print("gc: no door module beside this runner (install the plugin dir, "
-                  "not a lone wf.py copy)")
+        _gc_door = _door_module("gc")
+        if _gc_door is None:
             sys.exit(2)
-        _gc_door = importlib.util.module_from_spec(_gc_spec)
-        _gc_spec.loader.exec_module(_gc_door)
         _gc_out = json.loads(_gc_door.handle(_gc))
         if not _gc_out.get("ok"):
             print(f"REFUSED ({_gc_out.get('error_type', 'error')}: {_gc_out.get('error')})")
@@ -20548,7 +18473,7 @@ if __name__ == "__main__":
               "| wf.py gc [--apply] [--grace-days=N] [--age-days=N] [--cap-bytes=N] "
               "[--runs-root=PATH]... [--protect=NAME]... [--json] "
               "| wf.py recover <run_id> | wf.py tick "
-              "| wf.py register-job <run_id> <node_id> <pid> <artifact> <log>"); sys.exit(2)
+              f"| {register_usage}"); sys.exit(2)
     # 5c37b19 guard 2 (belt-and-braces): a runner whose cwd was deleted mid-life dies
     # on the FIRST relative-path/cwd-touching call. HERE is durable — the same dir
     # __init__.py pins as the spawn cwd — so recover there before main() can raise.

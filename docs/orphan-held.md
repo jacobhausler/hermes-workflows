@@ -13,7 +13,14 @@ the card window.
 - `<runs_root>/orphan-held.jsonl` — append-only index. Row:
   `{ts, run_id, gate_id, session_id, hook, since, question}`. A revoke row
   (`revoked: true`, `reason`) cancels the latest row for that `(run_id, gate_id)`.
-- `run.json` carries an advisory `orphan_at` stamp (removed on revoke).
+- `<run>/orphan_at` carries the advisory fact — `{ts, gate_id}`, removed on revoke.
+  It is the fact's OWN file, never a `run.json` key: the door writes `run.json`
+  (amend metadata under `graph.lock`) and this hook used to read-modify-write the
+  same file under a different discipline, so one writer could lose the other's
+  update. A legacy `run.json` stamp from an older door is still read; nothing
+  writes it again. The marker names the gate it describes, and a revoke row for
+  that gate outranks a marker written later — a late hook cannot resurrect a
+  revoked status.
 - `workflow status` / `wait`: `orphan_held: true`, `waiting_on: {gate_id, since}`,
   and a `{"action":"stop","note":"owner session died; stop or re-attach"}` row
   FIRST in `next`. The `release` row stays: the operator can still answer.
@@ -39,7 +46,8 @@ scan immediately. The scan reads `run.json` once per run directory and reads the
 
 Appended on `release` (any path, incl. the UI), on `stop`, and when `status`/`wait`
 is read by a live session whose id differs from the owner's (a re-attach). Status
-reports the flag only while the run is actually `held`.
+reports the flag only while the run is actually `held`, and only for the gate the
+marker names. A revoke row is authoritative over any later stamp.
 
 ## Why default-on
 

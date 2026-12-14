@@ -85,8 +85,11 @@ try:
     check(len(rs) == 1 and rs[0]["run_id"] == "o-held" and rs[0]["gate_id"] == "approve"
           and rs[0]["session_id"] == "sess-dead-0001" and rs[0]["hook"] == "on_session_finalize"
           and rs[0]["question"] == "publish?", "held gate + finalized owner -> one index row", str(rs))
-    check(json.loads((r1 / "run.json").read_text()).get("orphan_at") == rs[0]["ts"],
-          "run.json stamped orphan_at")
+    # hwsep-tnz w2-34: the fact has its own file and names the gate it describes;
+    # the run.json stamp is gone (the door and this hook no longer share a JSON RMW).
+    _mk = json.loads((r1 / "orphan_at").read_text())
+    check(_mk.get("ts") == rs[0]["ts"] and _mk.get("gate_id") == "approve",
+          "run's own orphan_at marker carries the fact + its gate", str(_mk))
 
     # --- idempotency ----------------------------------------------------------
     ow.on_session_finalize(session_id="sess-dead-0001")
@@ -171,7 +174,8 @@ try:
     st2 = door.act_status({"run_id": "o-held"})
     check("orphan_held" not in st2, "after release: status no longer orphan_held", str({k: st2.get(k) for k in ("status", "orphan_held")}))
     check("o-held" not in door._wf_command("orphans"), "after release: /wf orphans no longer lists it")
-    check("orphan_at" not in json.loads((r1 / "run.json").read_text()), "revoke clears run.json stamp")
+    check(not (r1 / "orphan_at").is_file(), "revoke removes the run's orphan_at marker")
+    all_rows = rows()   # a revoke row outranks any late marker (w2-34)
     check(any(x.get("revoked") and x["reason"] == "release" for x in rows()), "revoke row logged (release)")
 
     # Overlapping closes share a fresh scan, including a repeated close of one owner.

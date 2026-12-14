@@ -1425,17 +1425,15 @@ check("17 FU-3 (B3): register(ctx) hands the spool the EXACT callback it placed 
       _own17 is _c17.hooks.get("transform_tool_result") is door._notice_tool_result,
       f"bound={_own17 is not None} placed={_c17.hooks.get('transform_tool_result') is not None}")
 
-# ---- 18. est-sy342.144 FU-g — terminal-reason LOCKSTEP (the shape of
-# r2/probe/lockstep.py, MERGE 7577811739). _exit_reason_terminal mirrors
-# wf._terminal_status with a comment only: nothing fails when wf.py gains a
-# terminal reason and the mirror is not taught. This leg AST-extracts the
-# PREDICATE constants of both functions (comparison operands and
-# startswith/endswith args — not the return words, which legitimately differ)
-# and demands the sets agree, then runs behavioural parity over every literal
-# reason at a write_runner_exit call site (f-string prefixes carry their
-# literal head; a prefix/equality predicate sees exactly that head) plus the
-# documented closed set. A new terminal reason on one side reddens until both
-# helpers — and the render point folded onto them by FU-d — agree.
+# ---- 18. est-sy342.144 FU-g + T09 w1-12 — terminal-reason LOCKSTEP, now by
+# CONSTRUCTION. The pre-T09 shape was a mirror: `notice_spool._exit_reason_terminal`
+# re-typed the prose list `wf._terminal_status` held, kept in step by a comment
+# only (MERGE 7577811739 measured the drift risk). T09 folds both onto the ONE
+# vocabulary (`wfcommon.verdict_outcome`), so this leg now demands what the fix
+# buys: neither helper carries a prose predicate set of its own (a re-learned
+# reason reds: that IS the second decoder coming back), both are projections of
+# the one classifier, and they classify every write_runner_exit literal reason
+# plus the closed-set probes identically.
 import ast as _ast18
 
 
@@ -1461,12 +1459,20 @@ def _fn18(tree, name):
                  if isinstance(n, _ast18.FunctionDef) and n.name == name), None)
 
 
+def _uses18(fn, name):
+    return any((isinstance(c, _ast18.Name) and c.id == name)
+               or (isinstance(c, _ast18.Attribute) and c.attr == name)
+               for c in _ast18.walk(fn))
+
+
 _tree_wf18 = _ast18.parse((BUILD / "wf.py").read_text())
 _tree_sp18 = _ast18.parse((BUILD / "notice_spool.py").read_text())
+_tree_cm18 = _ast18.parse((BUILD / "wfcommon.py").read_text())
 _fn_ts18 = _fn18(_tree_wf18, "_terminal_status")
 _fn_er18 = _fn18(_tree_sp18, "_exit_reason_terminal")
-_pred_wf18 = _pred_consts18(_fn_ts18) if _fn_ts18 else set()
-_pred_sp18 = _pred_consts18(_fn_er18) if _fn_er18 else set()
+_fn_vo18 = _fn18(_tree_cm18, "verdict_outcome")
+_pred_wf18 = _pred_consts18(_fn_ts18) if _fn_ts18 else {"<missing>"}
+_pred_sp18 = _pred_consts18(_fn_er18) if _fn_er18 else {"<missing>"}
 _lit18 = set()
 for _n18 in _ast18.walk(_tree_wf18):
     if (isinstance(_n18, _ast18.Call) and isinstance(_n18.func, _ast18.Name)
@@ -1481,18 +1487,39 @@ for _n18 in _ast18.walk(_tree_wf18):
                 _lit18.add(_head18)
 _probe18 = _lit18 | {"done", "stopped", "crashed: boom", "blocked by failed n1",
                      "aborted by stop", "graph stuck", "held at remit",
-                     "blocked: plugin version handshake", "interrupted: runner killed"}
+                     "blocked: plugin version handshake", "interrupted: runner killed",
+                     "blocked by skip_unvalidated: a", "budget_exhausted"}
 _parity18 = all((wf._terminal_status(_r) is not None)
                 == door._notice_spool._exit_reason_terminal(_r) for _r in _probe18)
-check("18 FU-g: the mirror and wf._terminal_status extract the SAME predicate-constant set, "
-      "both non-empty, and classify every write_runner_exit literal reason plus the closed-"
-      "set probes identically (RED when either side learns/forgets a terminal reason alone — "
-      "e.g. drop `or r == \"graph stuck\"` from the mirror — and RED under MX, which empties "
-      "the mirror's set against wf's)",
-      _fn_ts18 is not None and _fn_er18 is not None
-      and bool(_pred_wf18) and _pred_wf18 == _pred_sp18
-      and _parity18 and len(_lit18) >= 4,
-      f"wf={sorted(_pred_wf18)} spool={sorted(_pred_sp18)} parity={_parity18} lits={sorted(_lit18)}")
+# Did the tables MOVE, not just agree? A heterogeneous probe must split both ways.
+_split18 = (any(wf._terminal_status(_r) is not None for _r in _probe18)
+            and any(wf._terminal_status(_r) is None for _r in _probe18))
+_VO18 = set(door._common.VERDICT_OUTCOMES)
+check("18 FU-g (T09): both helpers are PROJECTIONS of the ONE vocabulary — the only predicate "
+      "constants either carries are OUTCOME words from wfcommon.VERDICT_OUTCOMES, never a prose "
+      "reason of its own (RED when either re-learns one, e.g. a 'crashed:' prefix: that is the "
+      "second decoder returning), they classify every write_runner_exit literal reason plus the "
+      "closed-set probes identically, and the probe splits both ways",
+      _fn_ts18 is not None and _fn_er18 is not None and _fn_vo18 is not None
+      and bool(_pred_wf18) and _pred_wf18 == _pred_sp18 and _pred_wf18 <= _VO18
+      and _uses18(_fn_ts18, "verdict_outcome") and _uses18(_fn_er18, "verdict_outcome")
+      and _parity18 and _split18 and len(_lit18) >= 4,
+      f"wf={sorted(_pred_wf18)} spool={sorted(_pred_sp18)} outcomes={sorted(_VO18)} "
+      f"parity={_parity18} split={_split18} lits={sorted(_lit18)}")
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
-sys.exit(0 if ok else 1)
+
+# Script mode keeps its exact contract. Under `python3 -m unittest <this
+# module>` (the T09 acceptance line runs three modules in one invocation) an
+# import must NOT sys.exit — that aborted the whole run before any other
+# module's tests executed — so the legs' verdict becomes an assertable case
+# instead, and the run's exit code still reflects them.
+if __name__ == "__main__":
+    sys.exit(0 if ok else 1)
+
+import unittest as _unittest19
+
+
+class BatchLegs(_unittest19.TestCase):
+    def test_every_leg_passed(self):
+        self.assertTrue(ok, "one or more batch legs printed FAIL (see the log above)")

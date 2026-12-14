@@ -80,15 +80,22 @@ NOTICE = "This notice grants no new scope and revokes no existing authority."
 
 _COMMON = None
 
-# Eager sibling binding follows the module's install/degradation law.
-_CB_SPEC = importlib.util.spec_from_file_location(
-    "_hw_cron_bridge", Path(__file__).resolve().parent / "cron_bridge.py")
-_BRIDGE = importlib.util.module_from_spec(_CB_SPEC)
-_CB_SPEC.loader.exec_module(_BRIDGE)
-_WN_SPEC = importlib.util.spec_from_file_location(
-    "_hw_watchdog_wake_native", Path(__file__).resolve().parent / "wake_native.py")
-_WAKE = importlib.util.module_from_spec(_WN_SPEC)
-_WN_SPEC.loader.exec_module(_WAKE)
+# Install law: cron_bridge and wake_native are REQUIRED at import, because this
+# module is the tick's own bootstrap — `ensure_tick()` must work before any door
+# binds its wfcommon (the door arms through a freshly loaded copy), so these two
+# cannot route through wfcommon.load_sibling, which needs a bound common first.
+# One local loader states their failure law once: a broken pack fails HERE, at
+# import, never as a silent no-arm later.
+def _eager(name, alias):
+    spec = importlib.util.spec_from_file_location(
+        alias, Path(__file__).resolve().parent / name)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+_BRIDGE = _eager("cron_bridge.py", "_hw_cron_bridge")
+_WAKE = _eager("wake_native.py", "_hw_watchdog_wake_native")
 
 
 def bind(common):
@@ -114,12 +121,7 @@ def teardown_tick():
 def _load_door():
     """Standalone door load for the cron subprocess (same by-path bootstrap
     the tests and the core plugin loader use; stdlib-only, no core needed)."""
-    spec = importlib.util.spec_from_file_location(
-        "_hw_watchdog_door", Path(__file__).resolve().parent / "__init__.py")
-    assert spec is not None and spec.loader is not None
-    door = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(door)
-    return door
+    return _eager("__init__.py", "_hw_watchdog_door")
 
 
 _WAKE_APPEND = None
@@ -134,11 +136,9 @@ def _wake_funnel():
     law — this module must not keep its own slice of the append."""
     global _WAKE_APPEND
     if _WAKE_APPEND is None:
-        spec = importlib.util.spec_from_file_location(
-            "_hw_watchdog_wf", Path(__file__).resolve().parent / "wf.py")
-        assert spec is not None and spec.loader is not None
-        _WAKE_APPEND = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(_WAKE_APPEND)
+        _WAKE_APPEND = _COMMON.load_sibling(
+            Path(__file__).resolve().parent / "wf.py", "_hw_watchdog_wf",
+            required=True, memo=False)
     return _WAKE_APPEND._wake_append
 
 
@@ -334,13 +334,13 @@ def _prune_lanes(states):
     Under the entry's own lock, re-read after claiming it, so a concurrent
     relaunch (which rewrites the entry) is never clobbered."""
     removed = []
-    roots = [Path(_COMMON.runs_root())]
+    # resolved-first pair from the ONE constructor; a launch-half failure still
+    # leaves the resolved root (the tick must not die over the twin).
+    primary = Path(_COMMON.runs_root())
     try:
-        legacy = Path(_COMMON.launch_runs_root())
-        if legacy != roots[0]:
-            roots.append(legacy)
+        roots = [Path(r) for r in _COMMON.runs_root_list(primary)]
     except Exception:
-        pass
+        roots = [primary]
     for root in roots:
         for p in sorted((root / "lanes").glob("*.json")):
             lock = p.with_suffix(".lock")
@@ -456,7 +456,7 @@ def tick(door=None):
             continue
         active += 1
         # Revival follows the module's TICK scope (the same as act_wait).
-        if st["status"] not in ("pending", "interrupted") or st.get("runner_live"):
+        if not _COMMON.dead_runner_candidate(st):
             continue
         if door_red:
             # est-ilnvx: red defers the respawn to the next tick. Nothing is

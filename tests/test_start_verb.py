@@ -17,6 +17,9 @@ into the synthesizer's internals: what the caller sees is the contract.
      unfinished DEDUPES on the derived lane key (no second spawn) and the
      team form yields <team>/start-<slug>.
   T6 the teach example parses (it is an accepting input by construction).
+  T7-T9 the reply echoes `start_nodes` — the inferred shape and the baked
+     max_turns/timeout of the graph that was written — and never claims a
+     budget for a run the request did not create (dedupe/refusal/dry-run).
 """
 import importlib.util
 import json
@@ -87,6 +90,24 @@ class StartVerb(unittest.TestCase):
         self.assertIsNone(collision)
         self.assertEqual(entry["run_id"], rid)
 
+    def test_shape_floor_and_refusal_order_are_unchanged(self):
+        receipt = self.handle({"action": "start", "goal": "Repair the lock file"})
+        node = self.run_graph(receipt["run_id"])["nodes"][0]
+        self.assertEqual((node["shape"], node["max_turns"], node["timeout"]),
+                         ("build", 65, 1500))
+        invalid = self.handle({"action": "start", "goal": "goal: Repair it\nshape: []\n"})
+        self.assertIn("allowed: ['recon', 'build', 'review', 'publish']", invalid["error"])
+        self.assertEqual(len(self.spawns), 1)
+
+    def test_start_shape_vocabulary_follows_the_bound_census(self):
+        common = door._common
+        with patch.dict(common.SHAPE_PRESETS, {"test_shape": {"max_turns": 55, "timeout": 600}}):
+            receipt = self.handle({"action": "start", "goal": "goal: Repair it\nshape: test_shape\n"})
+        self.assertNotIn("error", receipt, receipt)
+        node = self.run_graph(receipt["run_id"])["nodes"][0]
+        self.assertEqual((node["shape"], node["max_turns"], node["timeout"]),
+                         ("test_shape", 55, 600))
+
     # ---- T2 misuse: empty input ----------------------------------------------
     def test_t2_empty_input_prints_the_example(self):
         res = self.handle({"action": "start"})
@@ -146,6 +167,55 @@ class StartVerb(unittest.TestCase):
         self.assertNotIn("run_id", res)
         self.assertEqual(self.spawns, [])
         self.assertEqual(list(self.root.glob("audit-the-lock-file*")), [])
+
+    # ---- T7 the reply names the inferred shape and the numbers it set ---------
+    def test_t7_fresh_reply_echoes_the_baked_node_budgets(self):
+        res = self.handle({"action": "start",
+                           "goal": "audit the lock file and report every gap"})
+        self.assertNotIn("error", res, res)
+        # The eight-word keyword table picked `review`; the caller is told so
+        # instead of having to infer it back out of the max_turns value.
+        import wfcommon
+        want = {"id": "work", "shape": "review",
+                "max_turns": wfcommon.SHAPE_PRESETS["review"]["max_turns"],
+                "timeout": wfcommon.SHAPE_PRESETS["review"]["timeout"]}
+        self.assertEqual(res["start_nodes"], [want])
+        # ...and the echo IS the graph the run will execute, not a second pass.
+        baked = self.run_graph(res["run_id"])["nodes"]
+        self.assertEqual(res["start_nodes"],
+                         [{k: n.get(k) for k in
+                           ("id", "shape", "max_turns", "timeout")} for n in baked])
+
+    def test_t8_each_node_echoes_its_own_inferred_shape(self):
+        y = ("name: mixed-brief\n"
+             "nodes:\n"
+             "  - {id: scan, goal: survey the vendored tree}\n"
+             "  - {id: ship, goal: publish the summary, after: [scan]}\n")
+        res = self.handle({"action": "start", "goal": y})
+        self.assertNotIn("error", res, res)
+        import wfcommon
+        echo = {row["id"]: row for row in res["start_nodes"]}
+        self.assertEqual(set(echo), {"scan", "ship"})
+        self.assertEqual(echo["scan"]["shape"], "recon")
+        self.assertEqual(echo["ship"]["shape"], "publish")
+        self.assertEqual(echo["ship"]["max_turns"],
+                         wfcommon.SHAPE_PRESETS["publish"]["max_turns"])
+        self.assertEqual(echo["ship"]["timeout"],
+                         wfcommon.SHAPE_PRESETS["publish"]["timeout"])
+
+    def test_t9_no_budget_claim_about_a_run_this_request_did_not_create(self):
+        first = self.handle({"action": "start", "goal": "audit the lock file"})
+        again = self.handle({"action": "start", "goal": "audit the lock file"})
+        self.assertTrue(again.get("deduped"))
+        self.assertNotIn("start_nodes", again)   # the incumbent's budgets are its own
+        self.assertIn("start_nodes", first)
+        refused = self.handle({"action": "start"})
+        self.assertIn("error", refused)
+        self.assertNotIn("start_nodes", refused)
+        preview = self.handle({"action": "start", "goal": "audit the lock file",
+                               "dry_run": True})
+        self.assertNotIn("start_nodes", preview)   # nothing was baked or written
+        self.assertEqual(len(self.spawns), 1)
 
 
 if __name__ == "__main__":
