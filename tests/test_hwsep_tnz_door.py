@@ -303,10 +303,10 @@ class DoorTests(DoorFixture):
         ow = self.door._orphan_watch
         real_stamp = ow._stamp
 
-        def finish_after_revoke(run, at):
+        def finish_after_revoke(run, at, gate_id=None):
             if at is not None:
                 self.assertEqual(ow.revoke_run(r.name, "reattach"), 1)
-            return real_stamp(run, at)
+            return real_stamp(run, at, gate_id)
 
         with patch.object(ow, "_stamp", finish_after_revoke):
             ow.on_session_finalize(session_id="tnz-test-owner")

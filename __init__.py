@@ -7194,6 +7194,46 @@ def act_amend(args):
         # identical bytes under a newer sequence).
         _new_sha = _new_rev.split(":", 1)[1] if _new_rev else None
         _common.append_event(r, "graph.amended")
+        # Keep door-owned metadata in the same critical section as the graph swap.
+        meta = jload(r / "run.json", {}) or {}
+        # knobs_frozen (law narrated once in the _knob_bake docstring): an amend
+        # never re-bakes, so the response names the launch-baked values that stay
+        # in effect whenever the run launched with baked knobs:
+        _knobs_frozen = {k: meta[k] for k in KNOB_META_KEYS if k in meta} or None
+        # An author-form amend of a composite run restamps run.json's include truth the
+        # same way act_run writes it: the notes/provenance describing THIS graph, not
+        # the previous one. SET-OR-REMOVE: fresh author-form provenance replaces the
+        # notes even when the new graph produces NONE (PR#84 review F-5: replacing a
+        # warning-bearing include with a clean one succeeded while run.json/status
+        # kept warning about the old graph's fixed scratch path — a stale note list
+        # describes a graph the run no longer carries). An expanded-form amend yields
+        # empty lists here, so the keys are left exactly as they stand (the
+        # intentional no-op: a plain run never grows them). Rides INSIDE the
+        # before/after diff so a notes-clear alone turns the write on (post-rebase F:
+        # the old `or _includes` term could not see a pop-only change).
+        if _includes:
+            meta["includes"] = _includes
+            if _include_notes:
+                meta["include_notes"] = _include_notes
+            else:
+                meta.pop("include_notes", None)
+        _name_changed = meta.get("name") != new["name"]
+        if _name_changed or _includes or _include_notes:
+            meta["name"] = new["name"]
+        _MISSING = object()                               # sentinel for the stamp check below
+        # est-yka3m: the arg-channel stamp (run.json `knob_arg_keys`) describes the
+        # LAUNCHED bytes. An amend replaces graph.json with author truth and the
+        # widths stay frozen anyway (#580 B1), so the stamp dies with the bytes it
+        # described — set-or-drop, the same law as the include notes above.
+        # A save(run_id) after an amend re-shelve re-shelves the amended
+        # author bytes unstripped.
+        _kab_before = meta.get("knob_arg_keys", _MISSING)
+        meta.pop("knob_arg_keys", None)
+        if (_name_changed or _includes or _include_notes
+                or _kab_before is not _MISSING):
+            mtmp = r / f"run.json.{os.getpid()}.tmp"
+            mtmp.write_text(json.dumps(meta, ensure_ascii=False))
+            os.replace(mtmp, r / "run.json")
     # est-2ek.1.641: an applied amend re-proves routes through this submit's
     # ping — bake the proved-alive receipts for the NEW defs (frozen replay-skip
     # nodes keep their committed receipt: the file is merged, never rewritten).
@@ -7201,45 +7241,6 @@ def act_amend(args):
         _common.bake_route_receipts(r, new)     # private wfcommon, never wf.py
     except Exception:
         pass
-    meta = jload(r / "run.json", {}) or {}
-    # knobs_frozen (law narrated once in the _knob_bake docstring): an amend
-    # never re-bakes, so the response names the launch-baked values that stay
-    # in effect whenever the run launched with baked knobs:
-    _knobs_frozen = {k: meta[k] for k in KNOB_META_KEYS if k in meta} or None
-    # An author-form amend of a composite run restamps run.json's include truth the
-    # same way act_run writes it: the notes/provenance describing THIS graph, not
-    # the previous one. SET-OR-REMOVE: fresh author-form provenance replaces the
-    # notes even when the new graph produces NONE (PR#84 review F-5: replacing a
-    # warning-bearing include with a clean one succeeded while run.json/status
-    # kept warning about the old graph's fixed scratch path — a stale note list
-    # describes a graph the run no longer carries). An expanded-form amend yields
-    # empty lists here, so the keys are left exactly as they stand (the
-    # intentional no-op: a plain run never grows them). Rides INSIDE the
-    # before/after diff so a notes-clear alone turns the write on (post-rebase F:
-    # the old `or _includes` term could not see a pop-only change).
-    if _includes:
-        meta["includes"] = _includes
-        if _include_notes:
-            meta["include_notes"] = _include_notes
-        else:
-            meta.pop("include_notes", None)
-    _name_changed = meta.get("name") != new["name"]
-    if _name_changed or _includes or _include_notes:
-        meta["name"] = new["name"]
-    _MISSING = object()                               # sentinel for the stamp check below
-    # est-yka3m: the arg-channel stamp (run.json `knob_arg_keys`) describes the
-    # LAUNCHED bytes. An amend replaces graph.json with author truth and the
-    # widths stay frozen anyway (#580 B1), so the stamp dies with the bytes it
-    # described — set-or-drop, the same law as the include notes above.
-    # A save(run_id) after an amend re-shelve re-shelves the amended
-    # author bytes unstripped.
-    _kab_before = meta.get("knob_arg_keys", _MISSING)
-    meta.pop("knob_arg_keys", None)
-    if (_name_changed or _includes or _include_notes
-            or _kab_before is not _MISSING):
-        mtmp = r / f"run.json.{os.getpid()}.tmp"
-        mtmp.write_text(json.dumps(meta, ensure_ascii=False))
-        os.replace(mtmp, r / "run.json")
     # est-sy342.50 (review round 3): the marker CARRIES THE AMEND'S IDENTITY —
     # the new graph revision — so the runner can echo WHICH request it consumed
     # (content identifies bytes, not an amend). Atomic replace: the runner
