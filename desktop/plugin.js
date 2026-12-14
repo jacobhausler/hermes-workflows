@@ -8483,7 +8483,7 @@ export function WorkflowsPane({ landing = false } = {}) {
       : [jsx('span', {
         className: 'wf-fleet-nocats',
         style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', padding: '8px 2px' },
-        children: 'No categories shown — turn a status pill back on.'
+        children: 'No categories shown. Turn a status pill back on.'
       }, 'categories-none')])
     : data
       // F4 (ASTRA REVIEW-2): a TRUTHY payload is not an answered-empty census.

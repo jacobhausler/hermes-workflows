@@ -7,4 +7,4 @@ bump: patch
 * Timeline labels read in whole seconds ("<1s", "29m 45s") and the axis keeps the true endpoint instead of a neighbouring tick with the same rounded label.
 * Model chips keep their provenance word in every compact view — "serving", "served" or "configured"/"cfg" leads the model name, so a configured pin never reads like an observed model.
 * Clicking a fan card opens its facts again, like every other node card; the fan count badge and "Group details →" remain the expansion controls.
-* At the narrow rail the list no longer paints empty "Held · 0" bands, hiding every status pill says "No categories shown — turn a status pill back on.", and the scope line names the categories that are hidden instead of a bare "3/4 categories".
+* At the narrow rail the list no longer paints empty "Held · 0" bands, hiding every status pill says "No categories shown. Turn a status pill back on.", and the scope line names the categories that are hidden instead of a bare "3/4 categories".
