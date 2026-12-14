@@ -4461,10 +4461,11 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
             f.write(json.dumps({"node": node["id"], "index": index, "consumed": consumed,
                                 "turns_left": left, "max_turns": max_turns,
                                 "spawn": spawn_no, "at": now()}) + "\n")
-        with open(run / "inbox.jsonl", "a") as f:   # the ONE steer channel (act_steer's schema)
-            f.write(json.dumps({"node": node["id"], "index": index, "text": text,
-                                "budget_cue": True,
-                                "at": now()}) + "\n")
+        blob = wfcommon.inbox_line({"node": node["id"], "index": index, "text": text,
+                                    "budget_cue": True, "at": now()})
+        if blob is None:
+            return False
+        wfcommon.record_io.append(run / "inbox.jsonl", blob)
     except OSError:
         return False
     # The inbox alone cannot reach this live spawn (see _steer_bake). Best-effort

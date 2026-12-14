@@ -6742,6 +6742,12 @@ def act_steer(args):
         return {"ok": False,
                 "error": f"node is {node_status} — steering not queued: a {node_status} node never spawns again, "
                          "so the text would never be delivered; amend is the correct verb to make it eligible again"}
+    steer_line_id = uuid.uuid4().hex
+    inbox_blob = _common.inbox_line({"node": node["id"], "text": args.get("text", ""),
+                                     "at": _common.now_iso(), "steer_line_id": steer_line_id})
+    if inbox_blob is None:
+        return {"ok": False, "error": "steering record is too large; split the text",
+                "max_record_bytes": _common.RUN_LINE_CAP_B}
     # #19 (est-19k9w): optional CAS — steering text must not be queued against a
     # graph revision the caller never saw (the node set / defs may have moved).
     # est-sy342.6 R1: the gate runs BEFORE any delivery — a stale-head refusal
@@ -6795,11 +6801,7 @@ def act_steer(args):
             return _stale
         _queued_revision = (_graph_revision(r)
                             if args.get("graph_revision") is not None else None)
-        steer_line_id = uuid.uuid4().hex
-        with open(r / "inbox.jsonl", "a") as f:
-            f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
-                                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                "steer_line_id": steer_line_id}) + "\n")
+        _common.record_io.append(r / "inbox.jsonl", inbox_blob)
     # #17: the door logs the queue; R5: when a push was TRIED and did not
     # deliver, the event says why (R4: a timed-out push may have landed on both
     # channels — the row says so; a repeated steer line is harmless, a lost one

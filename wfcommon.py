@@ -255,6 +255,15 @@ class record_io:
     """Publish already-encoded records. Claim/lock ordering stays with the caller."""
 
     @staticmethod
+    def append(path, blob):
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o666)
+        try:
+            if os.write(fd, blob) != len(blob):
+                raise OSError(f"short append to {path}")
+        finally:
+            os.close(fd)
+
+    @staticmethod
     def write(path, body, *, mode=0o666):
         path = Path(path)
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
@@ -332,14 +341,63 @@ def now_iso():
     """ONE event/wake timestamp shape: UTC, ISO-8601, second precision."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
+# Regular-file O_APPEND makes seek+write one operation. The cap bounds the
+# write, not PIPE_BUF (events and inbox are files, not pipes). Keep room for
+# large structured receipts without letting a single row grow without limit.
+RUN_LINE_CAP_B = 256 * 1024
+
+
+def _jsonl_blob(row, *, ensure_ascii=False):
+    return (json.dumps(row, ensure_ascii=ensure_ascii) + "\n").encode("utf-8")
+
+
+def _event_blob(row):
+    blob = _jsonl_blob(row)
+    if len(blob) <= RUN_LINE_CAP_B:
+        return blob
+    # Keep the identity and small typed fields. One oversized text field can
+    # spend the remainder; never slice encoded JSON or silently retag a row.
+    clipped = {"fields_clipped": True}
+    large = []
+    for key, value in row.items():
+        if key == "fields_clipped":
+            continue
+        if len(_jsonl_blob({key: value})) <= 4096:
+            clipped[key] = value
+            if len(_jsonl_blob(clipped)) <= RUN_LINE_CAP_B:
+                continue
+            del clipped[key]
+        if isinstance(value, str):
+            large.append((key, value))
+    if large:
+        key, value = large[0]
+        # Binary search in characters, but measure the escaped UTF-8 bytes.
+        lo, hi = 0, min(len(value), RUN_LINE_CAP_B)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            clipped[key] = value[:mid] + "…"
+            if len(_jsonl_blob(clipped)) <= RUN_LINE_CAP_B:
+                lo = mid
+            else:
+                hi = mid - 1
+        if lo:
+            clipped[key] = value[:lo] + "…"
+        else:
+            clipped.pop(key, None)
+    return _jsonl_blob(clipped)
+
+
+def inbox_line(row):
+    """Steering is an instruction: refuse oversize text instead of clipping it."""
+    blob = _jsonl_blob(row, ensure_ascii=True)
+    return blob if len(blob) <= RUN_LINE_CAP_B else None
+
+
 def append_event_lines(run_dir, events):
-    """The ONE append shape of <run>/events.jsonl: one json.dumps line (default
-    separators, ensure_ascii=False, UTF-8) per event dict. Bulk form for
-    pre-stamped scenes (the door's silent-death reaper); single emissions funnel
-    through append_event."""
-    with open(Path(run_dir) / "events.jsonl", "a", encoding="utf-8") as f:
-        for ev in events:
-            f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    """Append complete event rows, one capped O_APPEND write per row."""
+    path = Path(run_dir) / "events.jsonl"
+    for ev in events:
+        record_io.append(path, _event_blob(ev))
 
 def append_event(run_dir, event, **fields):
     """The ONE events.jsonl writer: appends one line
@@ -356,7 +414,7 @@ def iter_event_rows(run_dir):
     line — skipping is pure corruption tolerance). OSError propagates: the
     generator opens lazily on the first next(), so callers guard consumption
     with their own try/except OSError, same law as the writers' silence."""
-    with open(Path(run_dir) / "events.jsonl", encoding="utf-8") as stream:
+    with (Path(run_dir) / "events.jsonl").open("rb") as stream:
         for line in stream:
             try:
                 row = json.loads(line)
