@@ -6941,33 +6941,42 @@ def child_parent_watch(interval=CHILD_BELT_POLL_S, grace_s=CHILD_BELT_GRACE_S):
                 os._exit(70)                  # EX_TEMPFAIL — never exit clean
         time.sleep(interval)
 
-_KILL_DEF_CACHE = {}     # {run path: ((mtime_ns, size), byid, memo)} — one parse per graph change
+_KILL_DEF_CACHE = {}     # {run path: (graph bytes, byid, memo)} — one parse per graph change
 
 def _kill_defs(run):
     """The CURRENT graph's byid for the kill check (w2-26), parsed once per
     graph.json change: `_lane_killed` runs on every poll, but only an AMEND
-    moves the bytes, so the cost is one stat per call and one parse per
+    moves the bytes, so the cost is one read per call and one parse per
     amendment — never a graph parse per poll. The memo rides the cache because
     efp values are pure functions of the table they were computed on. Bounded:
-    a runner serves one run; the clear is the belt for a door-side fan of runs."""
+    a runner serves one run; the clear is the belt for a door-side fan of runs.
+
+    The key is the BYTES, not a (mtime_ns, size) stamp: a stamp is not sound
+    over an in-place rewrite that keeps the byte length — on a coarse-timestamp
+    filesystem, or a rewrite inside the same tick, both writes report the same
+    stamp and the cache serves the OLD node table, so a stamped marker's efp
+    still matches an amended definition and the lane reads killed. A graph.json
+    is a few KB and this function only runs when a kill marker exists; one
+    read_bytes and a C-level bytes compare are cheaper than the parse they
+    replace. The product's amend writes tmp-file + os.replace (new inode), so
+    identity normally moves anyway — but the cache must not depend on that."""
+    key = str(run)
     try:
-        st = (run / "graph.json").stat()
+        raw = (run / "graph.json").read_bytes()
     except OSError:
         return None
-    key = str(run)
-    stamp = (st.st_mtime_ns, st.st_size)
     hit = _KILL_DEF_CACHE.get(key)
-    if hit is not None and hit[0] == stamp:
+    if hit is not None and hit[0] == raw:
         return hit[1], hit[2]
     try:
-        g = json.loads((run / "graph.json").read_text())
-    except (OSError, ValueError):
+        g = json.loads(raw)
+    except ValueError:
         return None
     byid = {n.get("id"): n for n in (g.get("nodes") or []) if isinstance(n, dict)}
     if len(_KILL_DEF_CACHE) > 32:
         _KILL_DEF_CACHE.clear()
     memo = {}
-    _KILL_DEF_CACHE[key] = (stamp, byid, memo)
+    _KILL_DEF_CACHE[key] = (raw, byid, memo)
     return byid, memo
 
 def _clear_stop_markers(run):
