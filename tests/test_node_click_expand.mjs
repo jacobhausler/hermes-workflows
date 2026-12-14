@@ -218,7 +218,8 @@ assert.ok(walk(wideGate).some(n => n.type === 'button' && n.props['data-gate-det
   'long labels route to the answer door through the visible control')
 const ordinaryCard = RealNodeCard({ ...sizingBase, def: { id: 'worker', type: 'agent' }, answered: null })
 assert.equal(ordinaryCard.props.style.maxHeight, 96, 'ordinary cards keep the 96px ceiling')
-assert.equal(ordinaryCard.props.children[0].props.style.padding, '14px 18px', 'ordinary card keeps its registered inset')
+assert.equal(ordinaryCard.props.children[0].props.style.padding, '8px 12px', 'compact inset')
+assert.equal(ordinaryCard.props.children[0].props.style.minHeight, 44, 'compact header retains its hit target')
 const quietGate = RealNodeCard({ ...sizingBase, def: { id: 'gate', type: 'gate' }, answered: null })
 assert.equal(quietGate.props.style.maxHeight, 96, 'a gate without question/receipt content keeps the ceiling')
 

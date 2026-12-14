@@ -966,7 +966,8 @@ function Vitals({ m, live, size, cost, wall, mid, words = false }) {
     }))
   }
   return jsx('span', {
-    style: { display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: fs, lineHeight: 1, whiteSpace: 'nowrap', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+    style: { display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: fs, lineHeight: 1, whiteSpace: 'nowrap', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums',
+      ...(words && mid ? { maxWidth: '100%', flexWrap: 'wrap', columnGap: 3, verticalAlign: 'middle' } : null) },
     children: jsxs(Fragment, { children: kids })
   })
 }
@@ -3743,6 +3744,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // only when the node actually recorded something.
   const hasVitals = !!m && hasRecordedActivity(m)
   const cardFact = fc ? fanCardCounts(fc) : dur ? `node ${dur}` : st?.error_class && st.error_class !== 'unknown' ? st.error_class : ''
+  const inlineStatus = !contentGate && !cardFact && !def.optional && !def.profile
   // #48: every visual decision reads the ONE tone table. 2.1 (P18/N06): the
   // running card carries the fresh/quiet ADMITTED glyph pulse (known activity
   // only); held nags with the slow registered border-luminance pull when
@@ -3851,7 +3853,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             'data-graph-pill': true,
             onClick: () => $selNode.set(selected ? null : { runId, nodeId: def.id }),
             className: 'w-full cursor-pointer text-left hover:text-foreground',
-            style: { padding: contentGate ? '4px 18px 2px' : '14px 18px', background: 'none', border: 'none' },
+            style: { padding: contentGate ? '4px 18px 2px' : '8px 12px', minHeight: contentGate ? undefined : 44, background: 'none', border: 'none' },
             children: [
               box(
                 'flex items-center gap-1.5',
@@ -3874,7 +3876,9 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 // Item 4: the name is 13/600 — the card's first reading order
                 // position earns the size; the ×N count is its own muted word
                 // beside it, never a bracketed suffix inside the name.
-                box('min-w-0 flex-1 truncate wf-card-name', def.id),
+                box('min-w-0 truncate wf-card-name', def.id),
+                inlineStatus ? jsx('span', { className: 'wf-micro', style: { color: ink, flexShrink: 0 }, children: String(statusLabel(status)).toLowerCase() }) : null,
+                inlineStatus ? modelChip(model, 'card') : null,
                 fc ? jsx('span', {
                   key: 'x', style: { flexShrink: 0, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
                   title: `${fc.total} fan-out items`, children: `×${fc.total}`
@@ -3886,7 +3890,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 // line with an ellipsis and the whole string in `title=`, so
                 // the plate is bounded by construction rather than clipped by
                 // an overflow rule.
-                contentGate ? box(
+                inlineStatus ? null : contentGate ? box(
                   'mt-1 flex items-baseline gap-1.5 min-w-0',
                   jsx('span', { className: 'wf-micro', style: { color: ink, flexShrink: 0 },
                     children: String(statusLabel(status)).toLowerCase() }),
@@ -3926,7 +3930,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
               // line at all rather than a row of dashes (item 4's ≤1 em-dash).
               // A content-bearing gate spends this space on its answer row —
               // vitals never grow a bounded plate.
-              hasVitals && !contentGate ? box('mt-1', jsx(Vitals, { m, live: status === 'running', size: 'xs', cost: true, words: true, mid: `${runId}:${def.id}` })) : null,
+              hasVitals && !contentGate ? box('mt-1', jsx(Vitals, { m, live: status === 'running', size: 'xs', cost: m.cost > 0, words: true, mid: `${runId}:${def.id}` })) : null,
               // RC11 (F3): attempt scars are deleted — the footer ledger
               // already speaks the exact count (Vitals' '↻N' word).
               null
