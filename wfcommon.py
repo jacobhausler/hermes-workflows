@@ -96,6 +96,48 @@ def jload(p, default=None, *, object_pairs_hook=None):
     except Exception:
         return default
 
+RUNNER_INT_SETTINGS = {
+    "WF_HARVEST_SCAN_MAX_BYTES": (256 * 1024, True),
+    "WF_CONFIG_INPUT_WINDOW_MS": (3500, False),
+}
+
+
+def env_int(name, *, environ=None):
+    """(value, warning row or None) for a runner setting; never echo raw env."""
+    default, empty_is_unset = RUNNER_INT_SETTINGS[name]
+    raw = (os.environ if environ is None else environ).get(name)
+    if raw is None or (empty_is_unset and raw == ""):
+        return default, None
+    try:
+        return int(raw), None
+    except ValueError:
+        return default, {"node": None, "field": name,
+                         "msg": f"{name} requires an integer; using {default}"}
+
+
+# ONE boolean read for operator toggles: an unset value keeps the caller's default,
+# a string is compared against the falsey set (case/space-insensitive), anything
+# else is Python truth. w2-12: this replaces the three hand-rolled dialects — an
+# operator may write "no" or "off" and get OFF, on every toggle, every process.
+FLAG_FALSEY = ("0", "false", "no", "off", "")
+
+
+def flag_value(value, *, default=False, falsey=FLAG_FALSEY):
+    """An operator toggle as a bool. Callers that hold an already-parsed value
+    (owner_setting, a config field) pass it here instead of re-typing the law."""
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() not in falsey
+    return bool(value)
+
+
+def env_flag(name, default=False, *, environ=None):
+    """The ONE process-environment boolean read (see flag_value for the dialect)."""
+    return flag_value((os.environ if environ is None else environ).get(name),
+                      default=default)
+
+
 def now_iso():
     """ONE event/wake timestamp shape: UTC, ISO-8601, second precision."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -501,39 +543,54 @@ def require_route_effective(node, graph=None):
         return bool(node.get("model"))
     return bool(v)
 
-def alias_provider_pair(requested, seat_raw, tiers, known_names=()):
-    """(provider, model) the alias/tier TARGET names — 'provider/model'-prefixed seat
-    aliases/tier targets and the core model_aliases (DIRECT_ALIASES) table; provider None
-    when the target is bare (the seat default route stays authoritative), model = the
-    bare target itself so the reasoning route table still speaks the real model id.
-    Names the SEAT already owns (seat aliases/default/tiers) never consult the core
-    table — the seat config is authoritative for its own names.
-    ONE resolution site (moved here from the door's _alias_provider_pair): the door
-    bakes through it AND the #641 re-drive guard re-checks through it — two gates
-    that resolve differently make a door-resolved alias die terminal
-    route_substitution_denied on every resume. Core import lazy and guarded:
-    any failure -> (None, None), the name is treated as raw (unchanged legacy)."""
+# The stages a model name can be resolved by, in precedence order. The last two
+# are the refusal's own facts: `core-unavailable` is an INSTALL DEFECT (the
+# guarded core import failed), `miss` means the table was read and carries no
+# such name — a refusal that collapses the two sends the operator chasing a typo
+# that does not exist (w2-20).
+ALIAS_STAGES = ("seat-alias", "tier", "seat-known", "core", "core-unavailable", "miss")
+
+
+def alias_resolution(requested, seat_raw, tiers, known_names=()):
+    """(provider, model, stage) — the ONE alias/tier resolution. 'provider/model'-
+    prefixed seat aliases/tier targets and the core model_aliases (DIRECT_ALIASES)
+    table; provider None when the target is bare (the seat default route stays
+    authoritative), model = the bare target itself so the reasoning route table
+    still speaks the real model id. Names the SEAT already owns (seat
+    aliases/default/tiers) never consult the core table — the seat config is
+    authoritative for its own names. Core import lazy and guarded: any failure is
+    reported as the `core-unavailable` stage, never as a plain miss."""
     name = str(requested or "").strip()
-    for target in ((dict((seat_raw or {}).get("aliases") or {}).get(name) or "").strip(),
-                   str((tiers or {}).get(name) or "").strip()):
+    alias_target = (dict((seat_raw or {}).get("aliases") or {}).get(name) or "").strip()
+    tier_target = str((tiers or {}).get(name) or "").strip()
+    for target, stage in ((alias_target, "seat-alias"), (tier_target, "tier")):
         if "/" in target:
             p, _, m = target.partition("/")
             if p.strip() and m.strip():
-                return p.strip(), m.strip()
+                return p.strip(), m.strip(), stage
         elif target:
-            return None, target
+            return None, target, stage
     if name.lower() in {str(k).strip().lower() for k in known_names}:
-        return None, None
+        return None, None, "seat-known"
     try:
         from hermes_cli.model_switch import _ensure_direct_aliases, DIRECT_ALIASES
         _ensure_direct_aliases()
         da = DIRECT_ALIASES.get(name.lower())
-        if da and da.provider and da.model:
-            return da.provider, da.model
     except Exception:
-        pass
-    return None, None
+        return None, None, "core-unavailable"
+    if da and da.provider and da.model:
+        return da.provider, da.model, "core"
+    return None, None, "miss"
 
+
+def alias_provider_pair(requested, seat_raw, tiers, known_names=()):
+    """(provider, model) the alias/tier TARGET names — see alias_resolution for the
+    law and for the stage it reports. ONE resolution site (moved here from the
+    door's _alias_provider_pair): the door bakes through it AND the #641 re-drive
+    guard re-checks through it — two gates that resolve differently make a
+    door-resolved alias die terminal route_substitution_denied on every resume."""
+    provider, model, _stage = alias_resolution(requested, seat_raw, tiers, known_names)
+    return provider, model
 def hermes_home():
     """Core's resolution when importable, else the raw env (1.0.15 semantics, unchanged).
 
@@ -841,6 +898,18 @@ def runs_roots(resolved=None):
     do not re-read owner settings. The launch half remains separately callable.
     """
     return (runs_root() if resolved is None else resolved), launch_runs_root()
+
+
+def runs_root_overridden():
+    """True when the raw process env names a runs root — the ONE presence test a
+    caller may take (never a second `os.environ.get("WF_RUNS_ROOT")` parse)."""
+    return _env_runs_root() is not None
+
+
+def runs_root_list(resolved=None):
+    """The pair as an ordered, deduped list (resolved first) — the ONE spelling
+    every resolved-then-legacy enumeration site takes its roots from."""
+    return list(dict.fromkeys(runs_roots(resolved)))
 
 
 def launch_runs_root():
@@ -1325,6 +1394,95 @@ AGENT_KEYS = _NODE_SHARED_KEYS | {"goal", "context", "schema", "model", "provide
               "alternate_validation", "skip_ok"}
 RETRY_BOUNDS = {"transient": 8, "bounded": 8}   # hw-23c: author ceiling per half
 RETRY_DEFAULTS = {"transient": 2, "bounded": 1}  # today's hardcoded law
+
+# ---------- the node-death vocabulary and its retry posture (ONE table) ----------
+# Every class a `node.failed` record or event may carry, with the ladders that
+# class may enter. `()` = neither ladder: the class is terminal AT THE LADDER
+# SEAM, which is not the same as "nothing anywhere re-drives it" — the
+# scheduler, the door park and the retry window each own their own law.
+#   transient = zero-api_call re-spawns (cap retry.transient, default 2)
+#   bounded   = resume re-drive after a progressed death (cap retry.bounded, 1)
+# `transport` sits in BOTH on purpose: a transport death with no turn billed is a
+# pre-socket failure (transient), one that made tool calls is a progressed death
+# (bounded); the ladder picks by evidence, never by class alone.
+# The roster IS the closed set (wf.ERROR_CLASSES derives from this table), and
+# the ONE per-class signature -> repair text is references/death-table.md, pinned
+# both ways by tests/test_docs_hw-3c2.py.
+RETRY_RUNGS = ("transient", "bounded")
+RETRY_LAW = {
+    # name                  rungs (insertion order is the roster's reading order)
+    "provider_400":          (),   # permfail: the provider answered, the answer is no
+    "unresolved_model":      (),   # door/config error, never a transient blip
+    "cap_exhausted":         ("bounded",),
+    "timeout":               ("bounded",),
+    "transport":             ("transient", "bounded"),
+    "transport_exhausted":   (),   # a SPENT transient cap: final (est-ja41)
+    "fatal_quota":           (),   # historical spelling of the quota law
+    "ratelimit":             (),   # the park owns the retry clock, not a ladder
+    "route_unavailable":     (),   # route repair is a door/config act
+    "quota_exhausted":       (),   # carries {identity, reset}; waits, never respawns
+    "incomplete_work":       (),   # a done/partial over dirty lane: commit, then amend
+    "early_death":           ("bounded",),
+    "cancelled":             (),   # a stop is never a failure (#7)
+    "schema":                (),   # parity failure; a re-drive would replay it
+    "spawn":                 (),   # 3 real runs retried a permfail byte-identically
+    "inputs":                (),   # the graph says what is missing; fix the graph
+    "killed":                (),   # an operator kill is a verdict
+    "answer_schema_invalid": (),   # harvest declined a parseable answer: terminal
+    "quorum":                (),
+    "fanout_empty":          (),   # an empty item list is an authoring fact
+    "crashed":               (),
+    "unknown":               ("transient",),   # harvest-time default: nothing billed
+    "bead_close":            (),   # proven-fail: the store says what it says
+    "stale_graph":           (),   # an amend moved the efp; the scheduler reloads
+    "budget_exhausted":      (),   # no headroom left to launch a re-drive
+    "ceiling_exceeded":      (),   # the node's own declared ceiling was crossed
+    "submit_outcome_unknown": (),
+    "lane_wreckage":         (),   # bank the wreckage, then re-drive by hand
+    "declared_failure":      (),   # the child's own verdict outranks the exit code
+    "door_wait":             (),   # refused before Popen twice: honest failure
+    "seat_cap":              (),   # operator input error
+    "forbidden_model":       (),   # policy verdict
+    "precondition":          (),   # unmet inputs/route: fix the graph
+    "item_record":           (),   # the disk does not back the aggregate's claim
+    "malformed_turn":        ("bounded",),   # tool-call markup: real calls were made
+    "not_sent":              ("transient",),  # the refusal preceded the socket
+    "viewer_disconnect":     (),   # the turn is live at the gateway; settle, never resend
+    "seat_wait":             (),   # a seat never freed inside the wall
+    "seat_unsupported":      (),   # no ancestry channel: refuse typed, never deadlock
+    "left_live_descendants": (),   # #61: the attempt's own background work outlived it
+    "config_input":          (),   # deterministic config death
+    "session_create_failed": ("transient",),  # structural zero calls; bursts clear
+    "route_substitution_denied": (),   # post-admission substitution is a denial
+    "route_inexpressible":   (),   # the pin cannot ride this argv (pinned by tests)
+    "lease_busy":            ("bounded",),   # provably never processed: one fresh re-drive
+    "effect_receipt":        (),   # proven-fail at the commit edge
+}
+TRANSIENT_RETRY_CLASSES = tuple(c for c, r in RETRY_LAW.items() if "transient" in r)
+BOUNDED_RETRY_CLASSES = tuple(c for c, r in RETRY_LAW.items() if "bounded" in r)
+NEVER_RETRY_CLASSES = frozenset(c for c, r in RETRY_LAW.items() if not r)
+
+
+def retry_rungs(error_class):
+    """Rung names a class may enter; () for terminal-or-unknown spellings."""
+    return RETRY_LAW.get(error_class, ())
+
+
+# `run.blocked` / `run.spawn_refused` rows carry their OWN `error_class` key. They
+# are run-level verdicts, never node deaths, so they are declared here rather than
+# widening the node-death set (a class in neither table is a defect the producer
+# scan in tests/test_closed_sets.py refuses).
+RUN_LEVEL_ERROR_CLASSES = frozenset({"aborted", "dead_end", "skip_unvalidated"})
+
+# The wake ledger (`wake.jsonl`) carries its own `error_class` column: delivery
+# facts, never node deaths (tests/test_error_classes_exhaustive_vb65.py pins that
+# these stay OUT of ERROR_CLASSES). `retry_exhausted` here is the notification
+# retry ladder's own verdict, unrelated to the node ladders above.
+WAKE_ERROR_CLASSES = frozenset({"missing_endpoint", "notify_prep", "retry_exhausted"})
+
+# The door's own refusals carry `error_class` on the tool payload (the sibling
+# `error_type` key names finer shapes). Same law: declared, never free text.
+DOOR_ERROR_CLASSES = frozenset({"graph_invalid", "lane_shelf_write", "library_not_found"})
 
 
 def _retry_block_errors(v, field):
@@ -2183,7 +2341,9 @@ def _schema_check(schema, field, report):
 # passes the door itself (golden-pinned in tests/test_door_examples_z79.py —
 # an example that would itself be refused is a worse trap than no example):
 #   unknown_graph_key       whole graph object (top-level keys are closed)
-#   unknown_node_key        one nodes[i] object (per-type keys are closed)
+#   unknown_node_key        one nodes[i] object (per-type keys are closed; the
+#                           bank is an AGENT node, so a non-agent row's example
+#                           is null rather than a kind-mismatched fragment)
 #   fanout_shape            one node's `fanout` object value
 #   fanout_items_from       one `fanout` value using the dynamic ref
 #   fanout_items_from_head  whole graph object (the law spans producer pair:
@@ -2282,6 +2442,20 @@ def _door_example(rule_id):
     return copy.deepcopy(RULE_EXAMPLES[rule_id])
 
 
+def refusal(msg, *, node=None, field=None, example=None, source=None):
+    """ONE door refusal row. Keys are fixed: `node`, `field`, `msg`, and `example`
+    — always present, None meaning "no accepting fragment is banked for this
+    row's node kind" (never a kind-mismatched one, w2-11). `source` optionally
+    names the stage a resolution exhausted (an ALIAS_STAGES value); a composer
+    that cannot attribute a stage omits it rather than guess. T05's composers
+    migrate onto this builder; `validate_graph_errors` rows keep their historical
+    {node, field, msg[, example]} shape until they do."""
+    row = {"node": node, "field": field, "msg": msg, "example": example}
+    if source is not None:
+        row["source"] = source
+    return row
+
+
 def stamp_error_examples(errs):
     """Give every rejection row the `example` key (None = rule not yet banked).
     The ONE choke point for the envelope-shape law: call it wherever a door
@@ -2297,6 +2471,11 @@ def stamp_error_examples(errs):
 # null counts as present non-str, ra-59 finding 2). The goal keys keep a
 # bespoke arm: they add an emptiness law on top of the type law.
 _STR_WHEN_PRESENT = {"gate": ("question", "context"), "agent": ("context",)}
+
+# on_fail's two closed keyword arms (WF-GRAFT-4; the third arm is an existing
+# agent id). ONE tuple: membership test and refusal text both read it, so the
+# accepted set and the printed set cannot drift apart.
+OF_ALLOWED = ("skip", "abort")
 
 
 def validate_graph_errors(nodes, *, admission=False, defaults=None):
@@ -2388,7 +2567,12 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             for field, msg in _reject_unknown(n, _type_keys, "{k}",
                                               "unknown key; allowed: {allowed_json}",
                                               skip=_owned):
-                E(nid, field, msg, example=_door_example("unknown_node_key"))
+                # w2-11: the banked fragment is an AGENT node; stamping it on a
+                # gate/echo/join row teaches a shape that type cannot wear. A
+                # kind-mismatched example is worse than none, so that row carries
+                # null (the honest "not banked for this kind") instead.
+                _ex = _door_example("unknown_node_key")
+                E(nid, field, msg, example=_ex if _ex.get("type") == t else None)
         for a in n.get("after", []):
             if a not in idset:
                 # w1-19: the door's example-and-did-you-mean policy applies to
@@ -2919,12 +3103,14 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
         ofk = n.get("on_fail")   # jam-h23: agent-only (closed key set rejected others);
         if ofk is not None:      # non-'skip' value must name an existing, non-ancestor AGENT
             anc = _ancestor_closure(nid, n.get("after", []), parents, idset)
-            if ofk not in ("skip", "abort"):   # WF-GRAFT-4: 'abort' is the other closed keyword
+            if ofk not in OF_ALLOWED:   # WF-GRAFT-4: 'abort' is the other closed keyword
                 tgt = byid_of.get(ofk) if isinstance(ofk, str) else None
                 if not isinstance(ofk, str) or tgt is None:
                     # message test-locked by test_on_fail_h23; the keyword set is
                     # documented honestly in references/grammar.md (on_fail).
-                    E(nid, "on_fail", f"on_fail {ofk!r} must be 'skip' or an existing node id")
+                    _kw = ", ".join(repr(k) for k in OF_ALLOWED)
+                    E(nid, "on_fail", f"on_fail {ofk!r} must be {_kw}, "
+                                      f"or an existing node id")
                 elif tgt.get("type") != "agent":
                     E(nid, "on_fail", f"on_fail target {ofk!r} must be an agent node")
                 elif ofk in anc or ofk == nid:
@@ -5787,10 +5973,12 @@ def disposition_of(status, error_class=None):
     """Total: (record status, error class) -> terminal disposition. A failed
     record whose error_class says cancelled is CANCELLED (stop != failure, the
     same fact node_rec uses to keep it re-drivable); anything outside the
-    table — including an absent/garbage status — is UNKNOWN, never a silent
-    success."""
+    table — including an absent, garbage or unhashable status — is UNKNOWN,
+    never a silent success (w1-19: fail closed, never read as 'execute it')."""
     if status == "failed" and error_class == "cancelled":
         return "CANCELLED"
+    if not isinstance(status, str):
+        return DISPOSITION_UNKNOWN
     return DISPOSITION_BY_STATUS.get(status, DISPOSITION_UNKNOWN)
 
 
@@ -6501,6 +6689,9 @@ def skip_ledger(nodes, states, rec_of=None, *, row_cap=SKIP_LEDGER_ROW_CAP,
 # ---------- the ONE read model ----------
 
 WAIT_KEYS = {"wait_s", "until_argv", "every_s", "timeout_s", "check_timeout_s"}
+GATE_WAIT_DEFAULTS = {"every_s": 60, "timeout_s": 3600}
+WAIT_BLOCK_DEFAULT_S = 600
+WAIT_BLOCK_CAP_S = 1800
 
 # est-orcj9.214: a cold-spawned CLI writeback probe needs tens of seconds on a
 # loaded host; an until_argv attempt killed below this floor is a written lie
@@ -6868,7 +7059,8 @@ def validate_graph_warnings(nodes):
     node list or a graph object, like validate_graph_errors. Read-only, no spawn."""
     if isinstance(nodes, dict):
         nodes = nodes.get("nodes")
-    out = []
+    out = [defect for name in RUNNER_INT_SETTINGS
+           if (defect := env_int(name)[1]) is not None]
     if not isinstance(nodes, list):
         return out
     by_id = {n.get("id"): n for n in nodes if isinstance(n, dict)}
@@ -6946,7 +7138,7 @@ def validate_graph_warnings(nodes):
                 # Advisory only; an explicit check_timeout_s below the floor is an
                 # informed authorial choice and stays quiet.
                 if wait.get("check_timeout_s") is None:
-                    _ev = wait.get("every_s", 60)
+                    _ev = wait.get("every_s", GATE_WAIT_DEFAULTS["every_s"])
                     if isinstance(_ev, (int, float)) and not isinstance(_ev, bool):
                         _cap = min(float(_ev), 300)
                         if _cap < PROBE_BUDGET_FLOOR_S:
