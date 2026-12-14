@@ -1078,6 +1078,48 @@ def row_B2_carriers_pin(home):
     probe("redrive-history carrier", r5, "wf:rb10:n:old0005.rb10")
 
 
+def row_B3_spawn_ledger_drive_compat(home):
+    """The v1 drive marker lives outside the frozen run.json shape. New runs
+    must ignore duplicate legacy started telemetry when the sidecar is present;
+    old runs without it keep the started-event fallback, and pre-fix runs with
+    the legacy run.json marker remain readable."""
+    Path(home).mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(Path(home) / "state.db"))
+    c.execute("create table sessions (title text, api_call_count int)")
+    c.commit()
+    c.close()
+
+    def probe(tag, *, sidecar=False, legacy_marker=False, expect_prior):
+        r = run_dir(home, tag, {"spawn_ledger_drive": 1} if legacy_marker else None)
+        if sidecar:
+            (r / "spawn-ledger.drive").write_text("spawn-ledger-drive/v1\n")
+        wf.log(r, "node.started", node="n", skey=f"wf:{tag}:n:first")
+        wf.log(r, "node.started", node="n", skey=f"wf:{tag}:n:second")
+        calls = []
+
+        def spawn(**kw):
+            calls.append(kw)
+            return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                    "skey": f"wf:{tag}:n:new", "attempts": 1}
+
+        with patch.object(wf, "hermes_home", lambda: Path(home)), \
+             patch.object(wf, "_final_quiesce", lambda m, rr, k, i: rr):
+            out = wf._drive_retry_ladders(meta_for(r), spawn, "node",
+                                          {"node": "n"}, {"id": "n"})
+        if expect_prior:
+            check(f"B3 {tag}: legacy event evidence still enters the prior-attempt fence",
+                  calls == [] and out.get("retry_refused") == "evidence_unreadable",
+                  json.dumps(out)[:220])
+        else:
+            check(f"B3 {tag}: drive marker prevents legacy telemetry from fencing a fresh spawn",
+                  len(calls) == 1 and out.get("status") == "done",
+                  json.dumps(out)[:220])
+
+    probe("rb11-sidecar", sidecar=True, expect_prior=False)
+    probe("rb12-legacy-events", expect_prior=True)
+    probe("rb13-legacy-marker", legacy_marker=True, expect_prior=False)
+
+
 def row_K5_kill_mirror(home):
     """F7 (carry of hold 7542353791): when the KILL SITE's dial has already
     ended the row, the re-drive gate finds no open row and passed
@@ -1651,7 +1693,8 @@ def main():
                row_R10_gateway_absent, row_R11_stop_label, row_R12_tool_park,
                row_R13_heartbeat_park, row_F2_redrive_front,
                row_B1_corrupt_fresh_front,
-               row_B2_fresh_never_opens_db, row_B2_carriers_pin):
+               row_B2_fresh_never_opens_db, row_B2_carriers_pin,
+               row_B3_spawn_ledger_drive_compat):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
             fn(home / "seat")
