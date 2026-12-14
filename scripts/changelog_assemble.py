@@ -104,6 +104,13 @@ HEADING = re.compile(r"^##\s")
 NESTED_LIST = re.compile(r"^\s+[-*+](?:\s|$)")
 BUMP_HEADER = re.compile(r"^bump:[ \t]*([A-Za-z]+)[ \t]*$")
 BUMP_RANK = {"patch": 0, "minor": 1, "major": 2}
+# Explicit claims only: this is a body floor, not a semantic classifier for prose.
+FEATURE_CLAIM = re.compile(
+    r"^feat(?:\([^\n)]+\))?:|\bnew (?:top-level )?graph keys?\b|"
+    r"\b(?:are|is) (?:now )?(?:an? )?(?:independent )?toggles?: (?:clicking|tapping)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+BREAKING_CLAIM = re.compile(r"^(?:BREAKING[ -]CHANGE:|[\w-]+(?:\([^\n)]+\))?!:)", re.MULTILINE)
 LEDGER_ROW = re.compile(r"^(?:[-*][ \t]*)?(?:\[([ xX])\][ \t]*)?(L-[0-9]+)\b")
 LEDGER_DISPOSED = re.compile(r"disposi", re.IGNORECASE)
 
@@ -129,6 +136,12 @@ def _core():
 FRAG_GLOB = "*.md"
 README_NAME = "README.md"
 SECTION = "## Unreleased"
+UNRELEASED_HEADER = re.compile(r"^## Unreleased[ \t]*\r?$", re.M)
+RELEASE_HEADER = re.compile(r"^## \[?(\d+\.\d+\.\d+)\]?(?=\s|$)", re.M)
+RECENT_RELEASES = 5
+ARCHIVE_NAME = "CHANGELOG-archive.md"
+ARCHIVE_HEADER = "# Changelog archive\n\n<!-- doc-refs: historical — release-tree citations. -->\n\n"
+ARCHIVE_POINTER = f"Older releases: [changelog archive]({ARCHIVE_NAME})."
 
 
 class Violation(Exception):
@@ -208,12 +221,20 @@ def _rendered(dirn: Path) -> list[tuple[str, str]]:
     return [p for p in load(dirn) if p[1]]
 
 
+def fragment_bump(body: str) -> str:
+    """Minimum class evidenced by the body (independent of the header)."""
+    prose = re.sub(r"^[ \t]*[-*+] ", "", body, flags=re.MULTILINE).strip()
+    if BREAKING_CLAIM.search(prose):
+        return "major"
+    return "minor" if FEATURE_CLAIM.search(prose) else "patch"
+
+
 def pending_bumps(dirn: Path) -> dict[str, str]:
-    """fragment key -> declared bump class (absence of a header means patch)."""
+    """Fragment key -> effective floor (body evidence plus any higher label)."""
     out: dict[str, str] = {}
     for stem, p in fragments(dirn):
-        cls, _body, _bad = split_bump(p.read_text(encoding="utf-8"))
-        out[stem] = cls or "patch"
+        cls, body, _bad = split_bump(p.read_text(encoding="utf-8"))
+        out[stem] = max(fragment_bump(body), cls or "patch", key=BUMP_RANK.__getitem__)
     return out
 
 
@@ -239,9 +260,12 @@ def violations(dirn: Path) -> list[str]:
         if not KEY_STEM.match(stem):
             bad.append(f"{path.name}: illegal fragment key (use <PR-number>.md or <lane-token>.md)")
         raw = path.read_text(encoding="utf-8")
-        _cls, body, bad_cls = split_bump(raw)
+        cls, body, bad_cls = split_bump(raw)
         if bad_cls is not None:
             bad.append(f"{path.name}: unknown bump class '{bad_cls}' (use bump: patch|minor|major)")
+        floor = fragment_bump(body)
+        if cls is not None and BUMP_RANK[cls] < BUMP_RANK[floor]:
+            bad.append(f"{path.name}: bump: {cls} is below the fragment body's {floor} floor")
         # est-sy342.97: a line that is EXACTLY the header shape below line 1 is a
         # misplaced header, not prose — split_bump would read the class as patch and
         # render the literal line into the bullet (nine leaked lines in the v2.5.1
@@ -279,10 +303,10 @@ def violations(dirn: Path) -> list[str]:
 
 def _section_span(text: str) -> tuple[int, int]:
     """(start, end) offsets of the content of the first `## Unreleased` section."""
-    m = re.search(r"^" + re.escape(SECTION) + r"[ \t]*$", text, re.M)
+    m = UNRELEASED_HEADER.search(text)
     if not m:
         raise Violation(f"{SECTION} heading not found — refusing to invent one")
-    start = m.end()
+    start = m.end() - int(m.group().endswith("\r"))
     nxt = re.search(r"^##\s", text[start:], re.M)
     return start, start + (nxt.start() if nxt else len(text[start:]))
 
@@ -328,20 +352,18 @@ def tag_state(name: str, repo: Path) -> dict:
     r = _git(repo, "rev-parse", "--git-dir")
     if r is None or r.returncode != 0:
         return {"state": "unknown", "peeled": None, "detail": f"{repo} is not a git repository"}
-    r = _git(repo, "for-each-ref", "--format=%(objectname) %(*objectname)", f"refs/tags/{name}")
-    if r is None or r.returncode != 0:
-        return {"state": "unknown", "peeled": None, "detail": "git for-each-ref failed"}
-    if r.stdout.strip():
-        parts = r.stdout.split()
-        sha, peeled = parts[0], (parts[1] if len(parts) > 1 else "")
-        if not peeled:
-            r2 = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{name}^{{}}")
-            if r2 is not None and r2.returncode == 0 and r2.stdout.strip():
-                peeled = r2.stdout.strip()
-        return {"state": "refs", "peeled": peeled or sha, "detail": f"local refs/tags/{name}"}
-    r = _git(repo, "ls-remote", "origin", f"refs/tags/{name}", f"refs/tags/{name}^{{}}")
+    ref = f"refs/tags/{name}"
+    r = _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{}}")
+    if r is None or r.returncode not in (0, 1):
+        return {"state": "unknown", "peeled": None, "detail": "local tag lookup failed"}
+    local = ({"state": "refs", "peeled": r.stdout.strip(), "detail": f"local {ref}"}
+             if r.returncode == 0 else None)
+    # A published tag takes precedence: a matching local ref cannot prove absence on origin.
+    r = _git(repo, "ls-remote", "origin", ref, f"{ref}^{{}}")
     if r is None or r.returncode != 0:
         detail = (r.stderr.strip()[:200] if r and r.stderr else "") or "git ls-remote origin failed"
+        if local:
+            return {**local, "origin_unverified": detail}
         return {"state": "unknown", "peeled": None, "detail": detail}
     plain = peeled = None
     for line in r.stdout.splitlines():
@@ -353,8 +375,8 @@ def tag_state(name: str, repo: Path) -> dict:
         elif ref == f"refs/tags/{name}^{{}}":
             peeled = sha
     if plain is None and peeled is None:
-        return {"state": "free", "peeled": None,
-                "detail": f"{name} absent from refs/tags and origin"}
+        return local or {"state": "free", "peeled": None,
+                         "detail": f"{name} absent from refs/tags and origin"}
     return {"state": "origin", "peeled": peeled or plain, "detail": f"origin refs/tags/{name}"}
 
 
@@ -448,7 +470,7 @@ def release_plan(dirn: Path, repo: Path, current: str | None = None,
     if reissue:
         refusals.append(
             f"re-issue: v{cur} is {declared['state']} at {(declared['peeled'] or '?')[:12]} but HEAD is "
-            f"{(head or '?')[:12]} — the version string names two trees; cut under the floor, never re-tag a published name")
+            f"{(head or '?')[:12]} — the version string names two trees; do not move the existing tag")
     if floor_tag["state"] == "refs" if floor_tag else False:
         refusals.append(f"floor collision: v{floor} already in refs/tags (peeled {(floor_tag['peeled'] or '?')[:12]})")
     elif floor_tag and floor_tag["state"] == "origin":
@@ -475,60 +497,114 @@ def release_plan(dirn: Path, repo: Path, current: str | None = None,
             "floor_tag": floor_tag, "adjudication": adj, "ok": not refusals, "refusals": refusals}
 
 
-def fold_gate(dirn: Path, repo: Path, current: str) -> None:
-    """The uniqueness gate a NON-EMPTY fold runs before writing: a floor whose
-    tag already exists must refuse the cut (w2N-01: catch the collision here,
-    not as a push refusal someone 'fixes' with `git tag -f`). An unverifiable
-    origin WARNS and proceeds — `plan` is the strict inventory gate; fold must
-    stay runnable at 03:00Z in a lane clone."""
+def fold_gate(dirn: Path, repo: Path, current: str) -> str | None:
+    """Return the local publication resume message, or gate a new fold."""
     floor = _floor_of(dirn, current)
     if not floor:
-        return
+        return None
     st = tag_state(f"v{floor}", repo)
+    if st["state"] == "refs" and st["peeled"] and st["peeled"] == head_sha(repo):
+        warning = " (origin unverified)" if st.get("origin_unverified") else ""
+        return f"already cut: local v{floor} matches HEAD{warning}; publish with git push origin refs/tags/v{floor}"
     if st["state"] in ("refs", "origin"):
+        reason = ("a published identity cannot be re-issued" if st["state"] == "origin"
+                  else "the local tag does not resolve to HEAD; do not move it")
         raise Violation(
             f"refusing to fold: v{floor} already exists ({st['detail']}, peeled "
-            f"{(st['peeled'] or '?')[:12]}) — a published identity cannot be re-issued; "
-            f"cut under a different number (run: changelog_assemble.py plan)")
+            f"{(st['peeled'] or '?')[:12]}) — {reason}")
     if st["state"] == "unknown":
         print(f"WARN changelog_assemble fold: uniqueness of v{floor} unverified ({st['detail']})"
               " — `plan` is the strict gate", file=sys.stderr)
     print(f"changelog_assemble: next-version floor v{floor}", file=sys.stderr)
+    return None
+
+
+def _replace(path: Path, text: str) -> None:
+    # Single release writer: a retry overwrites the one bounded staging path.
+    tmp = path.with_suffix(path.suffix + ".assemble.tmp")
+    tmp.write_bytes(text.encode("utf-8"))
+    tmp.replace(path)
+
+
+def _rotate_archive(text: str, archive: Path, previous: str) -> str:
+    """Publish old blocks before removing them from the main file, never the reverse."""
+    releases = list(RELEASE_HEADER.finditer(text))
+    if len(releases) > RECENT_RELEASES:
+        split = releases[RECENT_RELEASES].start()
+        text, moved = text[:split], text[split:]
+        history = previous.removeprefix(ARCHIVE_HEADER)
+        # A crash before the main rename leaves this exact suffix at the archive's front.
+        if not history.startswith(moved):
+            if set(RELEASE_HEADER.findall(moved)) & set(RELEASE_HEADER.findall(history)):
+                raise Violation("archive overlaps the changelog with different bytes; refusing to rewrite history")
+            _replace(archive, ARCHIVE_HEADER + moved + history)
+        previous = ARCHIVE_HEADER + moved  # an archive now exists, even on retry
+    if previous and ARCHIVE_POINTER not in text.splitlines():
+        heading = UNRELEASED_HEADER.search(text)
+        assert heading is not None  # _fold validated the heading before rotation
+        pos = heading.start()
+        text = text[:pos] + ARCHIVE_POINTER + "\n\n" + text[pos:]
+    return text
 
 
 def fold(dirn: Path, changelog: Path, keep: bool = False,
-         current: str | None = None, repo: Path | None = None) -> list[str]:
-    """Insert the assembled block above the existing Unreleased entries. Returns keys consumed.
+         current: str | None = None, repo: Path | None = None, *, archive: bool = False) -> list[str]:
+    """Insert above existing Unreleased entries. Return the consumed keys."""
+    return _fold(dirn, changelog, keep, current, repo, archive)[0]
 
-    With `repo` set (the CLI always sets it), a non-empty fold first runs the
-    fold gate: the computed floor's tag must not already exist. With `repo`
-    unset (library callers on scratch trees) the fold is purely textual."""
+
+def _fold(dirn: Path, changelog: Path, keep: bool, current: str | None,
+          repo: Path | None, rotate: bool) -> tuple[list[str], str]:
     bad = violations(dirn)
     if bad:
         raise Violation("refusing to fold — " + "; ".join(bad))
+    paths = dict(fragments(dirn))
+    if not paths:
+        return [], "nothing to fold"
     pairs = _rendered(dirn)
-    if not pairs:
-        return []
     if not changelog.is_file():
         raise Violation(f"changelog not found: {changelog}")
     if repo is not None:
-        fold_gate(dirn, repo, resolve_current(current))
-    text = changelog.read_text(encoding="utf-8")
-    dupes = [stem for stem, ent in pairs
-             if _norm(ent) in _norm(text)]
+        resume = fold_gate(dirn, repo, resolve_current(current))
+        if resume:
+            return [], resume
+    text = changelog.read_bytes().decode("utf-8")
+    archive = changelog.with_name(ARCHIVE_NAME)
+    previous = archive.read_bytes().decode("utf-8") if archive.is_file() else ""
+    if previous and not previous.startswith(ARCHIVE_HEADER):
+        raise Violation(f"unexpected archive header: {archive}")
+    if not previous and ARCHIVE_POINTER in text.splitlines():
+        raise Violation(f"changelog archive is missing or empty: {archive}")
+    normalized_history = _norm(text + "\n" + previous)
+    dupes = [stem for stem, ent in pairs if _norm(ent) in normalized_history]
     if dupes:
+        heading = UNRELEASED_HEADER.search(text)
+        if not keep and len(dupes) == len(pairs) and heading:
+            start, end = _section_span(text)
+            # Only exact, whole entries in the live section prove publication. A
+            # substring, differently cased text or historical match cannot authorize unlink.
+            entries = text[start:end].replace("\r\n", "\n").strip("\n").split("\n\n")
+            if all(entries.count(ent) == 1 for _stem, ent in pairs):
+                for stem in dupes:
+                    paths[stem].unlink()
+                return dupes, f"already folded: consumed {len(dupes)}"
         raise Violation("already folded (entry text present in the changelog): " + ", ".join(dupes))
     start, end = _section_span(text)
     existing = text[start:end]
-    new = "\n\n" + block(pairs) + "\n" + (existing.rstrip("\n") + "\n" if existing.strip() else "")
+    new = "\n\n" + block(pairs) + "\n"
+    if existing.strip():
+        new += existing.rstrip("\n") + "\n"
+    elif end < len(text):
+        new += "\n"  # next release heading
     merged = text[:start] + new + text[end:]
-    tmp = changelog.with_suffix(changelog.suffix + ".assemble.tmp")
-    tmp.write_text(merged, encoding="utf-8")
-    tmp.replace(changelog)
+    if rotate or previous:
+        merged = _rotate_archive(merged, archive, previous)
+    _replace(changelog, merged)
+    stems = [stem for stem, _e in pairs]
     if not keep:
-        for _stem, path in fragments(dirn):
-            path.unlink()
-    return [stem for stem, _e in pairs]
+        for stem in stems:
+            paths[stem].unlink()
+    return stems, f"folded {len(stems)} fragment(s) into {changelog.name}: " + ", ".join(stems)
 
 
 def _norm(s: str) -> str:
@@ -542,6 +618,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dir", default=str(ROOT / "changelog.d"), help="fragment directory")
     ap.add_argument("--changelog", default=str(ROOT / "CHANGELOG.md"), help="target changelog")
     ap.add_argument("--keep", action="store_true", help="fold: leave the fragment files in place")
+    ap.add_argument("--archive", action="store_true", help="fold: start rotating older release blocks to CHANGELOG-archive.md")
     ap.add_argument("--repo", default=str(ROOT), help="plan/fold: git repo for tag/HEAD lookups")
     ap.add_argument("--current", default="", help="plan/fold: override the current version (default: plugin.yaml)")
     ap.add_argument("--adjudication-ledger", default="", dest="adjudication_ledger",
@@ -595,18 +672,17 @@ def main(argv: list[str] | None = None) -> int:
         print(("OK" if rep["ok"] else "FAIL") + f": changelog_assemble plan ({len(rep['bumps'])} fragment(s))")
         return 0 if rep["ok"] else 1
     try:
-        consumed = fold(dirn, changelog, keep=a.keep,
-                        current=a.current or None, repo=Path(a.repo))
+        consumed, message = _fold(dirn, changelog, a.keep, a.current or None, Path(a.repo), a.archive)
     except Violation as exc:
         print(f"FAIL changelog_assemble fold: {exc}", file=sys.stderr)
         return 1
     if a.json:
         import json
         print(json.dumps({"folded": consumed, "changelog": str(changelog)}))
-    elif consumed:
-        print(f"folded {len(consumed)} fragment(s) into {changelog.name}: " + ", ".join(consumed))
+        if message.startswith(("already cut:", "already folded:")):
+            print(message, file=sys.stderr)
     else:
-        print("nothing to fold")
+        print(message)
     return 0
 
 
