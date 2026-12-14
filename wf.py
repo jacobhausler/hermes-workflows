@@ -755,10 +755,17 @@ def _stamp_served(meta, result, node=None, index=None):
             result["substrate_substituted"] = stamp
             if not result.get(SUBSTRATE_DISCLOSURE_KEY):
                 result[SUBSTRATE_DISCLOSURE_KEY] = substrate_disclosure_text(stamp)
-        if node.get("route_verified") and result.get("status") in ("done", "partial") and skey:
-            # sessions.model is only the FINAL route. Core's per-call usage table
-            # preserves every main-loop model even when a later --continue switches
-            # back to the pin. Auxiliary tasks are not this node's served route.
+        if node.get("route_verified") and skey:
+            # est-orcj9.644: EVERY committed record owes the whole-attempt bill, dead
+            # ones included. A failed attempt that billed another provider (the host
+            # fallback ladder mid-session) is exactly the drift the note exists to
+            # flag; the old done/partial gate dropped it silent because the record
+            # also read served_model=<pin>.
+            # sessions.model keeps the FIRST accounted route (core: one row cannot
+            # represent mixed usage) — the pin, not the whole attempt. Core's per-call
+            # usage table preserves every main-loop model even when the session later
+            # fell back or a --continue switches back to the pin. Auxiliary tasks are
+            # not this node's served route.
             import sqlite3
             try:
                 db = Path(_route_home(result)) / "state.db"
@@ -15099,8 +15106,8 @@ def _route_hold(result, node=None, final_served=None):
     neither the verified route, an alias of it, nor the node's own resolved model
     means the child billed someone else. The contradiction's family name is
     `route_unavailable`; since est-orcj9.290 (below) its post-completion face is a
-    NOTE — `route_challenge` on the committed done/partial record — never a
-    terminalization.
+    NOTE — `route_challenge` on the committed record (done, partial and failed
+    alike — est-orcj9.644) — never a terminalization.
     Unknown served (no state.db row) is NOT a mismatch — the runner never invents
     'known' from absence (R2 law).
     route-hold escalation (w56): the opt-out this hold's OWN error text advertises
@@ -15123,8 +15130,13 @@ def _route_hold(result, node=None, final_served=None):
     settle seam logs the challenge once per node as `node.route_challenge`."""
     node = node or {}
     verified = node.get("route_verified")
-    if not verified or result.get("status") not in ("done", "partial"):
-        return result       # never mask a genuine death with the hold
+    if not verified:
+        return result
+    # est-orcj9.644: the note faces EVERY committed record, dead ones included. The
+    # old status gate (done/partial only) was the terminalizing-era guard (#25 used
+    # to overwrite the record to failed/route_unavailable, so a genuine death was
+    # never masked); under commit-with-note the note changes no status, and a failed
+    # attempt that billed another route owes the bill as loudly as a completed one.
     if not wfcommon.require_route_effective(node):
         node.pop("route_verified", None)      # the opted-out proof is void going forward
         return result
@@ -15155,7 +15167,7 @@ def _route_hold(result, node=None, final_served=None):
     result["route_challenge"] = (
         f"route_unavailable: {lead} but the door proved "
         f"{verified!r} alive at submit — core answered from another route. "
-        f"The completed work is COMMITTED with this note; the alive-proof stays "
+        f"The record is COMMITTED with this note; the alive-proof stays "
         f"on the def, so a re-drive re-fires the same note. If you accept "
         f"falling back on this route, amend the node to require_route: false.")
     # est-orcj9.290 B2: the def is NOT popped — a fan-out commits every item

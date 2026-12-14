@@ -26,6 +26,11 @@ Law pinned (operator ruling recorded on the row):
       refusal and the #483 expressibility refusal all still refuse BEFORE the
       child runs; the require_route:false opt-out still simply passes the hold
       and voids the proof, WITHOUT a note.
+  C8  (est-orcj9.644) a FAILED record carries the bill too: _route_hold keeps the
+      death cause and stamps the note, the settle seam names every main-loop
+      model billed and logs ONE node.route_challenge event, the digest flags the
+      dead node as route_challenged, and a record with no route proof invents
+      nothing.
 Stdlib only; fake launcher + fake core; no network, no live seat.
 """
 import copy, importlib, json, os, sqlite3, subprocess, sys, tempfile, types
@@ -377,10 +382,75 @@ _dt7 = (ROOT / "references" / "death-table.md").read_text(encoding="utf-8")
 _row7 = [ln for ln in _dt7.splitlines() if ln.startswith("| `route_unavailable`")]
 check("C7 F4: grammar.md's route-hold line names the note posture, not a commit-time death",
       "a contradiction commits `failed`/`route_unavailable`" not in _gram7
-      and "commits the done/partial record with a `route_challenge` note" in _gram7)
+      and "commits the record (done, partial or failed) with a `route_challenge` note" in _gram7)
 check("C7 F4: the death-table row surfaces the note, not node.failed at the commit hold",
       len(_row7) == 1 and "node.route_challenge" in _row7[0]
       and "`node.failed` at the commit hold" not in _row7[0], _row7)
+
+# ---- C8 (est-orcj9.644): a FAILED record carries the billing evidence too ----------
+# Field shape (29/29 pinned study nodes): a child died declared_failure AFTER the
+# host's fallback ladder swapped the main loop mid-session. sessions.model keeps
+# the FIRST accounted route (core: one row cannot represent mixed usage), so the
+# record read served_model=<pin> with no billed_models and no route_challenge — the
+# whole-attempt bill on another model/provider was invisible. The probe's
+# done/partial gate was the pre-#907 terminalizing-era guard; the note never
+# terminalizes, so every committed record with route evidence owes the bill.
+_c8_node = pinned()
+_c8 = wf._route_hold({"status": "failed", "error_class": "declared_failure",
+                      "error": "child declared failure",
+                      "served_model": "model-elsewhere"}, _c8_node)
+check("C8a a failed record keeps its death cause and gains the challenge note",
+      _c8.get("status") == "failed" and _c8.get("error_class") == "declared_failure"
+      and _c8.get("error") == "child declared failure"
+      and "route_unavailable: node billed 'model-elsewhere'" in (_c8.get("route_challenge") or ""),
+      _c8)
+_a8 = door.act_run({"graph": {"name": "rh290dead", "nodes": [pinned()]}})
+run_8 = HOME / "runs" / _a8.get("run_id")
+def_8 = copy.deepcopy(json.loads((run_8 / "graph.json").read_text())["nodes"][0])
+skey_8 = f"wf:{run_8.name}:a:dead8eef"
+title_8 = skey_8 + "#a1"
+db = sqlite3.connect(HOME / "state.db")
+db.execute(SESSIONS_DDL); db.execute(USAGE_DDL)
+db.execute("insert into sessions (id,title,model,billing_provider,api_call_count,started_at) "
+           "values (?,?,?,?,?,?)", ("seed8fail", title_8, "model-pinned", "vendor-a", 3, 1.0))
+db.executemany("insert into session_model_usage values (?,?,?,?,?)", [
+    ("seed8fail", "model-pinned", "vendor-a", "", 2),
+    ("seed8fail", "model-elsewhere", "vendor-y", "", 1)])
+db.commit(); db.close()
+res_8 = wf._stamp_served({"_run": run_8},
+                         {"status": "failed", "error_class": "declared_failure",
+                          "error": "child declared failure", "skey": skey_8},
+                         copy.deepcopy(def_8))
+check("C8b a dead record keeps its death cause and names every billed model",
+      res_8.get("status") == "failed" and res_8.get("error_class") == "declared_failure"
+      and res_8.get("error") == "child declared failure"
+      and sorted(res_8.get("billed_models") or []) == ["model-elsewhere", "model-pinned"], res_8)
+check("C8b the note names the initial-pin final row and the mid-session off-route model",
+      "final served_model 'model-pinned'" in (res_8.get("route_challenge") or "")
+      and "mid-session call billed 'model-elsewhere'" in res_8.get("route_challenge", ""),
+      res_8.get("route_challenge"))
+chal_8 = [json.loads(l) for l in (run_8 / "events.jsonl").read_text().splitlines()
+          if json.loads(l).get("event") == "node.route_challenge"]
+check("C8b the challenge is loud ONCE with the route family verbatim",
+      len(chal_8) == 1 and chal_8[0].get("node") == "a"
+      and chal_8[0].get("error_class") == "route_unavailable"
+      and chal_8[0].get("error") == res_8.get("route_challenge"), chal_8)
+import wfcommon as _wc8
+res_8["efp"] = _wc8.efp({"a": def_8}, def_8)
+(run_8 / "nodes").mkdir(exist_ok=True)
+(run_8 / "nodes" / "a.json").write_text(json.dumps(res_8))
+_dg8 = wf._terminal_digest(run_8)
+check("C8b the digest flags the dead record as route_challenged beside its failure",
+      _dg8 == {"counts": {"failed": 1},
+               "failed": [{"node": "a", "error_class": "declared_failure"}],
+               "route_challenged": ["a"]}, _dg8)
+# guard: a dead record whose build never had a route proof stays byte-identical
+_leg8 = wf._stamp_served({"_run": run_8},
+                         {"status": "failed", "error_class": "declared_failure", "skey": skey_8},
+                         {"id": "a", "type": "agent", "goal": "x", "provider": "vendor-a",
+                          "model": "model-pinned"})
+check("C8-guard a dead record with no route proof invents no billing evidence",
+      "billed_models" not in _leg8 and "route_challenge" not in _leg8, _leg8)
 
 # ---- C4b: the pre-spawn face stays fail-closed, byte-identical ----------------------
 ref = wf._route_substitution_refusal({"_run": run}, {"id": "a", "type": "agent",
