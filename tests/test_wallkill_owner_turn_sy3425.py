@@ -638,16 +638,21 @@ def row_R10_gateway_absent(home):
     # The soundness half: an ABSENT gateway over a FRESH row is leg E's shape
     # — someone is writing. The window is paid, and a no-delta window still
     # passes as quiet_window, never as the absence skip.
+    fresh_at = time.time()
     c = sqlite3.connect(str(db))
     c.execute("update sessions set last_activity_at=? where title=?",
-              (time.time(), title))
+              (fresh_at, title))
     c.commit()
     c.close()
     r2 = run_dir(home, "runs-r10b")
+    # Slow commits or fixture setup can age the row past the 0.4 s window.
+    # Fix only the runner's wall clock; the observation deadline stays monotonic.
     t1 = time.monotonic()
     with patch.object(wf, "_WAKE_NATIVE", owner), \
          patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
-         patch.object(wf, "hermes_home", lambda: Path(r2).parent.parent):
+         patch.object(wf, "hermes_home", lambda: Path(r2).parent.parent), \
+         patch.object(wf, "time", wraps=time) as clock:
+        clock.time.return_value = fresh_at
         out2 = wf._owner_turn_gate(meta_for(r2), dead_rec(r2))
     paid = time.monotonic() - t1
     check("R10 an absent gateway over a FRESH row still pays the window"
