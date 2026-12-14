@@ -828,6 +828,18 @@ def settings_profile():
     return raw
 
 
+def _env_runs_root():
+    override = os.environ.get("WF_RUNS_ROOT")
+    return Path(override) if override else None
+
+
+def runs_roots(resolved=None):
+    """(resolved, launch), in read order. An explicit root is already resolved;
+    do not re-read owner settings. The launch half remains separately callable.
+    """
+    return (runs_root() if resolved is None else resolved), launch_runs_root()
+
+
 def launch_runs_root():
     """Runs root of the RAW process environment (never the context-resolved home).
 
@@ -840,11 +852,11 @@ def launch_runs_root():
     `runs_root()` first and this root second. Deleting it as "legacy" would
     strand the whole shared shelf for every profile-scoped seat (pinned by
     tests/test_launch_root_primary_w2n13.py). `WF_RUNS_ROOT` still wins (shared team root).
+
+    This half never validates `settings.runs_root`.
     """
-    override = os.environ.get("WF_RUNS_ROOT", "")
-    if override:
-        return Path(override)
-    return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes")) / "workflows"
+    return _env_runs_root() or (
+        Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes")) / "workflows")
 
 
 def find_run(rid):
@@ -881,8 +893,7 @@ def find_run_state(rid):
     Two-root shape: the documented enumeration runs UNCHANGED (the resolved-first
     twin law above and the realpath dedupe, est-2ek.1.762 / est-7ps8, live
     there); only the winner's derived state rides back."""
-    root = runs_root()
-    legacy = launch_runs_root()
+    root, legacy = runs_roots()
     if legacy == root:
         direct = root / rid
         return direct, (run_state(direct) if direct.is_dir() else None)
@@ -969,13 +980,7 @@ def runs_root():
     `settings.runs_root` (validated, fail-closed) > non-empty `WF_RUNS_ROOT`
     > `<hermes_home>/workflows` (legacy default; see hermes_home for fallbacks).
     An absolute override keeps a shared root independent of profile deletion."""
-    configured = settings_runs_root()
-    if configured is not None:
-        return configured
-    override = os.environ.get("WF_RUNS_ROOT", "")
-    if override:
-        return Path(override)
-    return hermes_home() / "workflows"
+    return settings_runs_root() or _env_runs_root() or hermes_home() / "workflows"
 
 def hermes_root(home=None):
     """The non-secret Hermes ROOT: `HERMES_HOME.parent.parent` when HERMES_HOME is a
@@ -9466,10 +9471,7 @@ def census_scan(root, make_row, executed_fn=None):
     resolved-first — callers render roots-on-empty (act_list's public
     `roots`, est-2ek.1.280) or carry it as the scan record's private key
     (_scan_runs' `_roots`, rendered by _list_runs)."""
-    roots = [root]
-    legacy = launch_runs_root()
-    if legacy != roots[0]:
-        roots.append(legacy)
+    roots = list(dict.fromkeys(runs_roots(root)))
     scanned = iter_run_dirs(roots, reverse=True)
     lock_states = runner_lock_states(scanned)
     runs, seen = [], set()
