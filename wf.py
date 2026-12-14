@@ -3768,24 +3768,66 @@ def _runner_generation():
     return {"pid": pid, "boottime": _proc_boottime(pid)}
 
 
-def _window_foreign(entry):
-    """True when the retry-window entry's grants belong to ANOTHER runner
-    generation (w3-08).
+_KERNEL_BOOT = None                  # memoized /proc/stat btime (one per boot)
 
-    The ledger is persisted across boots, so without a generation stamp a
-    resumed boot cannot tell its own spend from a predecessor's: the spawn-log
-    floor, `base` re-stamping, `park_pending` and the pre-billed `imminent`
-    raise all exist to reconcile that ambiguity after the fact. Stamping the
-    writer's generation on every save answers the question directly: both
-    identities known and DIFFERENT => the persisted grants are not this boot's,
-    the cap is unspent, and only the deadline paces it. An unstamped (legacy)
-    entry, or one side unverified, keeps the historical reading — the same
-    default the pre-fix tree gave every entry."""
+def _kernel_boot_id():
+    """Identity of the KERNEL BOOT this process runs in: the kernel's own
+    `btime` (epoch seconds of the last boot, /proc/stat), or None when procfs
+    is unreadable (non-Linux, restricted /proc) — unknown is never a number.
+
+    This is the ONLY currency in which two runner processes can compare their
+    grants across a restart: a pid's starttime tick (see `_proc_boottime`) is
+    scoped to one kernel boot — the tick currency resets at boot, so the same
+    number means different things on either side of a reboot, and different
+    numbers inside one boot mean nothing about the ledger. Memoized: btime is
+    constant for the life of the boot."""
+    global _KERNEL_BOOT
+    if _KERNEL_BOOT is None:
+        try:
+            with open("/proc/stat", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("btime "):
+                        _KERNEL_BOOT = int(line.split()[1])
+                        break
+                else:
+                    raise OSError("no btime")
+        except (OSError, ValueError, IndexError):
+            return None
+    return _KERNEL_BOOT
+
+
+def _window_foreign(entry):
+    """True when the retry-window entry's grants belong to ANOTHER kernel boot
+    (w3-08).
+
+    The ledger is persisted across boots, so a resumed boot must tell its own
+    spend from a predecessor's: the spawn-log floor, `base` re-stamping,
+    `park_pending` and the pre-billed `imminent` raise all exist to reconcile
+    that ambiguity after the fact. The entry therefore carries the kernel boot
+    whose tick currency its `generation` speaks in (`kernel_boot`, the btime
+    the writer ran under): both boots known and DIFFERENT => the persisted
+    grants are not this boot's, the cap is unspent, and only the deadline
+    paces it.
+
+    est-9ceqc: the predicate is deliberately BOOT-scoped, never
+    PROCESS-scoped. `generation.boottime` is a pid's starttime TICK, not a
+    boot identity — reading one as the other made every resumed runner
+    "foreign" (a fresh process always has a fresh tick), which voided the
+    spawn-log floor and the base carry at exactly the restart seam they exist
+    to protect: a resumed boot then re-granted the rung its dead predecessor
+    had already spent (measured: 4 spawn logs against a cap of 3, and the
+    window's anchor re-stamped a boot later). The tick comparison below is
+    kept ONLY as the historical reading for an entry written before the boot
+    stamp existed (or one built by hand): an unstamped (legacy) entry, or one
+    side unverified, keeps the pre-fix tree's answer."""
     if not isinstance(entry, dict):
         return False
     gen = entry.get("generation")
     if not isinstance(gen, dict):
         return False
+    now_kb, then_kb = _kernel_boot_id(), entry.get("kernel_boot")
+    if type(now_kb) is int and type(then_kb) is int:
+        return then_kb != now_kb
     now_boot, then_boot = _proc_boottime(os.getpid()), gen.get("boottime")
     if type(now_boot) is not int or type(then_boot) is not int:
         return False
@@ -3846,6 +3888,9 @@ def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
         gen = _runner_generation()          # w3-08: whose grants these are
         if type(gen["boottime"]) is int:
             entry["generation"] = gen
+        kb = _kernel_boot_id()              # w3-08: the BOOT its ticks are in
+        if type(kb) is int:                  # (the generation's own currency)
+            entry["kernel_boot"] = kb
         w[key] = entry
         tmp = run / (RETRY_WINDOW_FILE + ".tmp")
         tmp.write_text(json.dumps(w))
