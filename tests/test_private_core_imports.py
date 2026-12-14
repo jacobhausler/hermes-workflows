@@ -51,8 +51,11 @@ import importlib.util
 import re
 import sys
 import threading
-import time
+import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import Empty, Queue
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -169,111 +172,71 @@ def _load_door():
     return door
 
 
-def _core_catalog_modules():
-    """``(agent.models_dev, hermes_cli.model_catalog)`` or ``(None, None)``."""
-    try:
-        from agent import models_dev as md
-        from hermes_cli import model_catalog as mc
-        return md, mc
-    except Exception:
-        return None, None
-
-
-def leg_cache_only_race():
-    """Overlapping ``_catalogs_cache_only`` contexts must restore the ORIGINALS.
-
-    Captured outside ``_CRED_CATALOG_LOCK``, the second caller saves the first
-    caller's cache-only wrapper as its "original", restores that wrapper on exit,
-    and the process reads cache-only catalogs until restart.
-    """
-    md, mc = _core_catalog_modules()
-    if md is None:
-        print("SKIP: cache-only race leg — core modules agent.models_dev / "
-              "hermes_cli.model_catalog are not importable on this host")
-        return True
-    orig_fetch, orig_catalog = md.fetch_models_dev, mc.get_catalog
+def leg_catalog_isolation():
+    """Two workflow reads can overlap, with an unrelated core reader in flight."""
     door = _load_door()
+    entered = Queue()
+    release = threading.Event()
 
-    a_in, b_started = threading.Event(), threading.Event()
-    errors = []
+    def parked():
+        entered.put(None)
+        if not release.wait(15):
+            raise TimeoutError("unrelated reader never finished")
 
-    def worker_a():
+    def old_picker(**_):
+        parked()
+        return [{"slug": "router", "models": ["vendor/model"]}]
+
+    def new_status(*_):
+        parked()
+        return {"router"}
+
+    def registry(force_refresh=False, *, allow_network=True):
+        return {"network_allowed": allow_network}
+
+    def manifest():
+        return {"original": True}
+
+    agent = types.ModuleType("agent")
+    cli = types.ModuleType("hermes_cli")
+    agent.models_dev = types.SimpleNamespace(fetch_models_dev=registry)
+    cli.model_catalog = types.SimpleNamespace(get_catalog=manifest, _read_disk_cache=lambda: (None, 0))
+    cli.model_switch_providers = types.SimpleNamespace(list_authenticated_providers=old_picker)
+    cli.model_switch = types.SimpleNamespace(_declared_model_ids=lambda value: list(value or []))
+    cli.config = types.SimpleNamespace(load_config_readonly=lambda: {}, is_provider_enabled=lambda _: True)
+    cli.models = types.SimpleNamespace(static_catalog=lambda _: ["vendor/model"])
+    modules = {"agent": agent, "agent.models_dev": agent.models_dev, "hermes_cli": cli}
+    modules.update({f"hermes_cli.{name}": getattr(cli, name) for name in
+                    ("model_catalog", "model_switch_providers", "model_switch", "config", "models")})
+
+    def unrelated_read():
         try:
-            with door._catalogs_cache_only():
-                a_in.set()
-                b_started.wait(30)      # B is at (or past) the lock entry now
-                time.sleep(0.4)         # stay inside long enough to be captured
-        except Exception as exc:
-            errors.append(("A", repr(exc)))
+            entered.get(timeout=5)
+            # These are ordinary core reads, not participants in the workflow's policy.
+            reader = (agent.models_dev.fetch_models_dev, cli.model_catalog.get_catalog)
+            observed = (reader[0] is registry, reader[1] is manifest, reader[0](), reader[1]())
+            try:
+                entered.get(timeout=5)
+                return observed, True
+            except Empty:
+                return observed, False
+        finally:
+            release.set()
 
-    def worker_b():
-        try:
-            b_started.set()
-            with door._catalogs_cache_only():
-                pass
-        except Exception as exc:
-            errors.append(("B", repr(exc)))
-
-    ta = threading.Thread(target=worker_a, daemon=True)
-    ta.start()
-    if not a_in.wait(30):
-        print("FAIL: cache-only race leg — thread A never entered the context")
-        return False
-    tb = threading.Thread(target=worker_b, daemon=True)
-    tb.start()
-    ta.join(60)
-    tb.join(60)
-
-    leaked = []
-    if md.fetch_models_dev is not orig_fetch:
-        leaked.append("agent.models_dev.fetch_models_dev left as "
-                      f"{getattr(md.fetch_models_dev, '__name__', '?')}")
-    if mc.get_catalog is not orig_catalog:
-        leaked.append("hermes_cli.model_catalog.get_catalog left as "
-                      f"{getattr(mc.get_catalog, '__name__', '?')}")
-    # Never leave a failed leg's leak behind for the rest of this process.
-    md.fetch_models_dev, mc.get_catalog = orig_fetch, orig_catalog
-    if errors or leaked:
-        print(f"FAIL: cache-only race leg — overlapping contexts left core patched "
-              f"({leaked or errors})")
-        return False
-    print("PASS: cache-only race leg — after overlapping contexts both core "
-          "attributes are the ORIGINALS (fetch_models_dev, get_catalog)")
-    return True
-
-
-def leg_cache_only_shim_active():
-    """Inside one context, the registry read is the cache-only face."""
-    md, _mc = _core_catalog_modules()
-    if md is None:
-        print("SKIP: cache-only shim leg — agent.models_dev not importable on this host")
-        return True
-    door = _load_door()
-    orig = md.fetch_models_dev
-    seen = []
-
-    def recorder(force_refresh=False, *, allow_network=True):
-        seen.append(allow_network)
-        return {"models": {}}
-
-    md.fetch_models_dev = recorder
-    try:
-        with door._catalogs_cache_only() as active:
-            shim_installed = md.fetch_models_dev is not recorder
-            md.fetch_models_dev(False)
-        restored = md.fetch_models_dev is recorder
-    finally:
-        md.fetch_models_dev = orig
-    if active is not True or not shim_installed:
-        print("SKIP: cache-only shim leg — no patch surface on this host "
-              f"(yielded {active!r}, shim_installed={shim_installed})")
-        return True
-    if not seen or seen[0] is not False or not restored:
-        print(f"FAIL: cache-only shim leg — recorded allow_network={seen!r} "
-              f"restored={restored} (want allow_network=False recorded once)")
-        return False
-    print("PASS: cache-only shim leg — inside the context fetch_models_dev(False) "
-          "lands with allow_network=False and the context yields True")
+    with patch.dict(sys.modules, modules), patch.object(door, "_offline_core_provider_ids", new_status, create=True):
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            workers = [pool.submit(door._credentialed_provider_catalog) for _ in range(2)]
+            reader = pool.submit(unrelated_read)
+            observed, overlapped = reader.result(timeout=12)
+            results = [worker.result(timeout=12)[:2] for worker in workers]
+        expected = (True, True, {"network_allowed": True}, {"original": True})
+        if observed != expected or not overlapped or results != [({"router"}, {"vendor"})] * 2:
+            print(f"FAIL: unrelated catalog reader={observed!r}, overlapped={overlapped}, reads={results!r}")
+            return False
+        if (agent.models_dev.fetch_models_dev, cli.model_catalog.get_catalog) != (registry, manifest):
+            print("FAIL: catalog function replacement outlived workflow reads")
+            return False
+    print("PASS: concurrent catalog reads overlap without changing an unrelated core reader")
     return True
 
 
@@ -305,11 +268,7 @@ def load_lint():
 
 
 def main():
-    # Shim legs first: they pin the repair4/catalog-race cure in __init__.py.
-    legs_ok = leg_cache_only_race()
-    legs_ok = leg_cache_only_shim_active() and legs_ok
-    if not legs_ok:
-        print("FAIL: _catalogs_cache_only legs red (see the FAIL lines above)")
+    if not leg_catalog_isolation():
         sys.exit(1)
 
     lint, skip_reason = load_lint()
