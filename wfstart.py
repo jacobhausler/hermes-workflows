@@ -51,13 +51,12 @@ def bind_wfcommon(mod):
     _wfcommon = mod
 
 
-def _yaml_module():
+def _common_module():
     global _wfcommon
     if _wfcommon is None:
         import wfcommon as _wfcommon  # noqa: F811 — fallback for direct module use
     return _wfcommon
 
-SHAPES = ("recon", "build", "review", "publish")
 MAX_SLUG = 40
 
 # The teach example is DATA on the door's rule-example bank (z79):
@@ -67,7 +66,7 @@ MAX_SLUG = 40
 # — a plain module constant here would force an import-time lookup that
 # could land on another plugin's wfcommon.
 def _start_example():
-    return _yaml_module()._door_example("start_spec")
+    return _common_module()._door_example("start_spec")
 
 
 def _plain_example():
@@ -78,8 +77,9 @@ def _plain_example():
 
 
 def __getattr__(name):
-    """START_EXAMPLE / PLAIN_EXAMPLE keep resolving for callers (PEP 562),
-    rendered from the bank on access."""
+    """Keep the public example and shape attributes lazily bound (PEP 562)."""
+    if name == "SHAPES":
+        return tuple(_common_module().SHAPE_PRESETS)
     if name == "START_EXAMPLE":
         return _start_example()
     if name == "PLAIN_EXAMPLE":
@@ -119,7 +119,7 @@ def _looks_like_spec(text):
 
 def _load_yaml(text):
     try:
-        return _yaml_module()._yaml_load(text)
+        return _common_module()._yaml_load(text)
     except Refusal:
         raise
     except Exception as e:
@@ -131,8 +131,9 @@ def _valid_id(s):
 
 
 def _check_shape(v, where):
-    if v not in SHAPES:
-        raise Refusal(f"{where}.shape {v!r} invalid; allowed: {list(SHAPES)}")
+    shapes = list(_common_module().SHAPE_PRESETS)
+    if v not in shapes:
+        raise Refusal(f"{where}.shape {v!r} invalid; allowed: {shapes}")
 
 
 def _normalize_nodes(raw):
@@ -224,7 +225,7 @@ def infer_shape(goal):
     for shape, kws in _SHAPE_HINTS:
         if words & set(kws):
             return shape
-    return "build"
+    return _common_module().DEFAULT_SHAPE
 
 
 def slugify(text):

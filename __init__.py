@@ -985,7 +985,8 @@ ACTION_ARG_KEYS = {
 # references/, not on the `action` line.
 _ACTION_HELP = {
     "run": "launch a graph",
-    "start": "goal or YAML spec in, smallest graph out",
+    "start": "goal or YAML spec in, smallest graph out; echoes start_nodes "
+             "(the per-node id/shape/max_turns/timeout the door baked)",
     "status": "read a run",
     "wait": "observe or resume an idle runner",
     "release": "answer a held gate",
@@ -1013,8 +1014,7 @@ WORKFLOW_PARAMS = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "action": {"type": "string", "enum": list(ACTION_ARG_KEYS),
-                   "description": ACTION_DESCRIPTION},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "dispatch", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command + start_nodes, the per-node id/shape/max_turns/timeout the door actually baked, so the inferred budget class is never a guess; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions reach the owner session inside its own turn — batched tool-result digests while busy, one folded wake at turn end; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); dispatch=batch; list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
         "run_id": {"type": "string", "description": "Run id (required for every action except run/start/dispatch/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
@@ -4450,7 +4450,10 @@ def act_start(args):
     the graph to act_run — so the full existing admission pipeline (door
     validation, defaults/shape-census bake, policy, route resolve, lane
     dedup, durability proof, detached spawn) applies verbatim — and (3) stamps
-    the one watch command onto the launch receipt.
+    the watch command. The reply also carries `start_nodes` (w3-32): the shape
+    this synthesizer inferred and the max_turns/timeout the door baked, read
+    off the very graph the launch wrote — the caller never has to guess which
+    budget class an eight-word keyword table picked.
     """
     spec, refusal = _wfstart.parse_start(args.get("goal"))
     if refusal:
@@ -4467,7 +4470,7 @@ def act_start(args):
         run_args["team"] = team
     if args.get("dry_run"):
         run_args["dry_run"] = True
-    out = act_run(run_args)
+    out = act_run(run_args, _start_echo=True)
     if out.get("run_id"):
         out["watch"] = f'workflow{{action:"status",run_id:{out["run_id"]}}}'
     return out
@@ -4664,13 +4667,24 @@ def _depth_knob_warning(raw, cap):
             f"nesting is bounded by the default {cap}")
 
 
-def _launch_depth_echo(out, depth, parent, knob_invalid, cap):
+def _launch_depth_echo(out, depth, parent, knob_invalid, cap, baked_nodes=None):
     """The nested-launch echo on BOTH act_run returns (lane-key and plain):
     `depth`/`parent_run_id` ride the answer only past level 1 — a depth-1
     launch keeps the historic response key set byte-identical — and an invalid
-    knob note joins run_warnings under the #475 no-empty-key law."""
+    knob note joins run_warnings under the #475 no-empty-key law.
+
+    `baked_nodes` is the `start` verb's echo (w3-32): the node defs the door
+    just BAKED and wrote to graph.json, so the caller can read which shape the
+    keyword table inferred and the max_turns/timeout the preset set without
+    re-deriving either. A fresh launch only — the same predicate that keeps a
+    deduped/refused reply free of depth keys keeps it free of a budget claim
+    about a run this request did not create."""
     if not isinstance(out, dict) or out.get("error") or out.get("deduped"):
         return out
+    if baked_nodes is not None:
+        out["start_nodes"] = [{k: n.get(k) for k in
+                               ("id", "shape", "max_turns", "timeout")}
+                              for n in baked_nodes]
     if depth > 1:
         out["depth"] = depth
         out["parent_run_id"] = parent
@@ -4680,7 +4694,11 @@ def _launch_depth_echo(out, depth, parent, knob_invalid, cap):
     return out
 
 
-def act_run(args):
+def act_run(args, *, _start_echo=False):
+    """`_start_echo` is the `start` verb's private hand-off (w3-32): the reply
+    carries the baked node budgets of the graph THIS call wrote. Never a
+    second defaulting pass, never a key about a run this request did not
+    create (dedupe/refusal/dry-run all return before the echo)."""
     # est-sy342.110 (#447): the depth gate is the FIRST act of every launch —
     # before the version handshake, the bake, the ping, the lane flock, the run
     # dir and the first Popen, so a launch past the cap pays nothing, writes
@@ -4828,13 +4846,15 @@ def act_run(args):
             if superseded_orphan:
                 out["superseded_orphan"] = superseded_orphan
         _arm_from_launch(out)   # OUTSIDE the flock — see _arm_from_launch's law
-        return _launch_depth_echo(out, _new_depth, _parent_run, _knob_invalid, _depth_cap)
+        return _launch_depth_echo(out, _new_depth, _parent_run, _knob_invalid, _depth_cap,
+                                  graph["nodes"] if _start_echo else None)
     out = _create_run(args, graph, lib_name, models, routes, _liveness_notes,
                       includes=_includes, include_notes=_include_notes,
                       knob_meta=knob_meta, binding=_binding,
                       depth=_new_depth, parent_run_id=_parent_run)
     _arm_from_launch(out)
-    return _launch_depth_echo(out, _new_depth, _parent_run, _knob_invalid, _depth_cap)
+    return _launch_depth_echo(out, _new_depth, _parent_run, _knob_invalid, _depth_cap,
+                              graph["nodes"] if _start_echo else None)
 
 def _new_ancestor_dirs(p):
     """est-2ek.1.199: the directory entries a `p.mkdir(parents=True)` would
