@@ -4703,15 +4703,6 @@ def act_run(args):
     bad = _team_args_error(args)          # 1.1 (RATIFY F1/F3): team / lane_key shapes
     if bad:
         return bad
-    # #24/#100/hw-23c: THE ONE launch bake — widths, graph retry ladder, and the
-    # args-channel retry knobs all bake here, at the door, BEFORE any write: a
-    # malformed owner cap or retry arg is refused before _create_run mkdirs
-    # anything (the first #497 shape baked inside _create_run, AFTER
-    # mkdir+graph.json, so a refusal orphaned a run dir). The returned dict is
-    # merged into meta at one slot, keeping run.json byte-identical.
-    knob_meta, bad = _knob_bake(graph, args)
-    if bad:
-        return bad
     name = args.get("name", graph.get("name", "workflow"))
     if not isinstance(name, str) or not name.strip():
         return {"error": "run name must be a non-empty string"}
@@ -4740,6 +4731,18 @@ def act_run(args):
     _binding = _ctx.get("binding")
     models, routes = _ctx["models"], _ctx["routes"]
     assert models is not None and routes is not None
+    # #24/#100/hw-23c: THE ONE launch bake — widths, graph retry ladder, and the
+    # args-channel retry knobs all bake here, at the door, BEFORE any write: a
+    # malformed owner cap or retry arg is refused before _create_run mkdirs
+    # anything (the first #497 shape baked inside _create_run, AFTER
+    # mkdir+graph.json, so a refusal orphaned a run dir). The returned dict is
+    # merged into meta at one slot, keeping run.json byte-identical. AFTER the
+    # pipeline on purpose: _validation_error owns the width SHAPES (_knob_errors),
+    # so a malformed value is refused as a row there, and the bake only ever sees
+    # values that already passed (test_concurrency_bake_100 pins this order).
+    knob_meta, bad = _knob_bake(graph, args)
+    if bad:
+        return bad
     # est-2ek.1.166: the version handshake AT ARM TIME — a graph that declares
     # requires_plugin above this plugin's own version (plugin.yaml, the single
     # source) is REFUSED here, naming both versions, before any write or spawn
