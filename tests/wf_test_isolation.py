@@ -81,16 +81,23 @@ def install(door, env_key="WF_RUNS_ROOT"):
     same `set_owner_setting_reader` path the door itself uses at exec — the same
     last-writer-wins process policy an untouched exec has. The door's truthiness
     call sites and the ctx-less raw fallback stay byte-identical.
-    Idempotent: re-installing the same door is a no-op."""
+    Require a pin and verify it through the door's resolver before returning.
+    Re-installing the same door rechecks the root without publishing again."""
     common = getattr(door, "_common", None)
-    if getattr(common, "NO_READER", None) is None:
+    if common is None or getattr(common, "NO_READER", None) is None:
         raise AttributeError("door exposes no _common.NO_READER — wrong module?")
     inner = getattr(door, "_owner_setting_read", None)
     if not callable(inner):
         raise AttributeError("door exposes no _owner_setting_read — wrong module?")
-    cur = common._OWNER_SETTING_READER
-    if getattr(cur, "_iso71_pinned", False) and getattr(cur, "_iso71_inner", None) is inner:
-        return cur  # already pinned for this door
-    pinned = _wrap_resolver(inner, env_key)
-    common.set_owner_setting_reader(pinned)
+    pin = os.environ.get(env_key)
+    if not pin:
+        raise AssertionError(f"workflow test isolation requires a non-empty {env_key}")
+    expected = Path(pin).resolve()
+    pinned = common._OWNER_SETTING_READER
+    if not (getattr(pinned, "_iso71_pinned", False) and getattr(pinned, "_iso71_inner", None) is inner):
+        pinned = _wrap_resolver(inner, env_key)
+        common.set_owner_setting_reader(pinned)
+    actual = door.runs_root()
+    if actual != expected:
+        raise AssertionError(f"workflow test isolation: door resolved {actual!s}, expected {env_key}={expected!s}")
     return pinned
