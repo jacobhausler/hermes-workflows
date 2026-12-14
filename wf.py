@@ -5848,6 +5848,41 @@ def _retry_sleep(backoff, i, raw):
 RETRY_WINDOW_FILE = wfcommon.RETRY_WINDOW_FILE  # name lives in wfcommon (runner_watchdog reads it via bind)
 _WINDOW_LOCK = threading.Lock()      # the runner's own threads share one file
 
+def _runner_generation():
+    """This runner process's identity in the currency the admission lease
+    already publishes — pid plus the kernel boottime (a pid's starttime is
+    monotone across PID reuse, so boottime is what identifies the PROCESS
+    INSTANCE). `boottime` is None when /proc cannot be read: an entry then
+    carries no verified identity and every reader keeps the historical
+    reading rather than inventing a generation."""
+    pid = os.getpid()
+    return {"pid": pid, "boottime": _proc_boottime(pid)}
+
+
+def _window_foreign(entry):
+    """True when the retry-window entry's grants belong to ANOTHER runner
+    generation (w3-08).
+
+    The ledger is persisted across boots, so without a generation stamp a
+    resumed boot cannot tell its own spend from a predecessor's: the spawn-log
+    floor, `base` re-stamping, `park_pending` and the pre-billed `imminent`
+    raise all exist to reconcile that ambiguity after the fact. Stamping the
+    writer's generation on every save answers the question directly: both
+    identities known and DIFFERENT => the persisted grants are not this boot's,
+    the cap is unspent, and only the deadline paces it. An unstamped (legacy)
+    entry, or one side unverified, keeps the historical reading — the same
+    default the pre-fix tree gave every entry."""
+    if not isinstance(entry, dict):
+        return False
+    gen = entry.get("generation")
+    if not isinstance(gen, dict):
+        return False
+    now_boot, then_boot = _proc_boottime(os.getpid()), gen.get("boottime")
+    if type(now_boot) is not int or type(then_boot) is not int:
+        return False
+    return then_boot != now_boot
+
+
 def _retry_window_key(ev_kw):
     """Window key for a transient-ladder site: solo node -> <id>, fan-out item
     -> <id>#<index>. The consolidate.batch site (partner-keyed, batch-varying)
@@ -5892,12 +5927,16 @@ def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
         # opened with; attempts <= 0 says a generation boundary zeroed the
         # ledger, which is the P40 verdict that the old grants (and the logs
         # they left) are no longer this window's debt.
-        live = type(cur_a) is int and cur_a > 0 and type(cur_b) is int
+        live = (type(cur_a) is int and cur_a > 0 and type(cur_b) is int
+                and not _window_foreign(cur))
         b = cur_b if live else (base if type(base) is int else None)
         entry = {"deadline": float(deadline), "attempts": int(attempts),
                  "log": list(entries or [])}
         if b is not None:
             entry["base"] = b
+        gen = _runner_generation()          # w3-08: whose grants these are
+        if type(gen["boottime"]) is int:
+            entry["generation"] = gen
         w[key] = entry
         tmp = run / (RETRY_WINDOW_FILE + ".tmp")
         tmp.write_text(json.dumps(w))
@@ -5984,8 +6023,14 @@ def _window_proven_respawns(run, node_id, index, entry):
     Subtracting a base is what keeps the floor a WINDOW bound; a floor counted
     over the node's whole lifetime is what made `redrive` refuse (hosted reds
     at 4d827d0c: test_fan_redrive_preserve_sy342_40 X2/X3,
-    test_fan_storm_recovery_scf34 ACCEPT(4c))."""
+    test_fan_storm_recovery_scf34 ACCEPT(4c)).
+
+    w3-08: a window stamped by ANOTHER runner generation proves nothing about
+    this window — a predecessor's respawns are its own spend, so the floor is 0
+    and the persisted count alone decides (the est-9qhpf lifetime law)."""
     if not isinstance(entry, dict):
+        return 0
+    if _window_foreign(entry):
         return 0
     base, attempts = entry.get("base"), entry.get("attempts")
     if type(base) is not int or type(attempts) is not int or attempts <= 0:
@@ -6166,6 +6211,14 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
         usable = type(raw) is int and raw >= 0
         seed = raw if usable and raw > 0 else 0
         cap = _retry_caps(node)[0]
+        # w3-08: the generation stamp answers ONE question — whether the spawns
+        # on disk are proof about THIS window (`_window_proven_respawns` reads
+        # it and answers 0 for a predecessor's entry). The persisted ATTEMPT
+        # COUNT still stands as the lifetime record: the spent-cap refusal is
+        # the est-9qhpf safety across every seam
+        # (tests/test_lifetime_bound_redrive_9qhpf.py), and voiding it on a
+        # generation change would hand every redrive a fresh ladder it never
+        # earned. The deadline below paces whatever the count allows.
         # est-sy342.122: the spawn-log floor outranks the file when a SIGKILL
         # lost an increment between a rung's respawn and the next save — heal
         # the file and refuse on the proven count, so the boot neither fulfills
