@@ -687,22 +687,25 @@ def _nested(mapping, key):
         cur = cur[seg]
     return cur
 
-def owner_setting(key):
-    """Resolve owner settings at call time, no restart: the door's plugin ctx
-    when present (its answer is final, unset included), else _raw_owner_settings.
-    The pre-rename `config` subtree fallback was cut at SLIM-30 WP-30: zero
-    population — every estate config carries `settings:` only.
-    Core's ctx reader still knows the subtree; a re-populated deployment re-adds
-    the mirror from git."""
+def _resolve_setting(key):
+    """(value, source) at this boundary. A door answer is final (even None);
+    an unavailable reader falls back to expanded `settings:` from config.yaml.
+    'default' means the key was absent, not that a caller's default was applied.
+    """
     if _OWNER_SETTING_READER is not None:
         try:
             v = _OWNER_SETTING_READER(key)
         except Exception:
             v = NO_READER
         if v is not NO_READER:
-            return v
+            return v, "door-ctx"
     v = _nested(_raw_owner_settings(), key)
-    return None if v is _UNSET else v
+    return (None, "default") if v is _UNSET else (v, "config-file")
+
+
+def owner_setting(key):
+    """Resolve an operator-owned setting at call time; return only its value."""
+    return _resolve_setting(key)[0]
 
 # Testable install locations for hermes_bin; macOS app launches may miss Homebrew on PATH.
 HERMES_BIN_CANDIDATES = (Path("/usr/local/bin/hermes"),
