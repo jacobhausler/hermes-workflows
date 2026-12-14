@@ -309,6 +309,9 @@ def main() -> None:
                   root + "tests/conftest.py" in members)
             checksum_text = archive.read(root + "SHA256SUMS").decode("utf-8")
             rows = [line.split("  ", 1) for line in checksum_text.splitlines()]
+            check("AGENTS.md stays in the repository, out of the ZIP and its source ledger",
+                  (ROOT / "AGENTS.md").is_file() and root + "AGENTS.md" not in members
+                  and all(row[-1] != "AGENTS.md" for row in rows))
             check("SHA256SUMS verifies every pinned source entry",
                   bool(rows) and all(len(row) == 2 and root + row[1] in members
                                      and hashlib.sha256(archive.read(root + row[1])).hexdigest() == row[0]
@@ -326,6 +329,20 @@ def main() -> None:
             with zipfile.ZipFile(first) as archive:
                 archive.extractall(unpacked)
             pkg = unpacked / root.rstrip("/")
+            doc_gate = [sys.executable, "tests/test_docs_surface_drift.py"]
+            result = subprocess.run(doc_gate, cwd=pkg, capture_output=True, text=True, timeout=30)
+            check("the shipped doc gate passes on the extracted ZIP without Git or the packer",
+                  result.returncode == 0 and "PASS 8 " in result.stdout
+                  and "unresolved=0 " in result.stdout)
+            # Leave a target on disk but not in SHA256SUMS. The existing gate
+            # must reject a new local link to it, not switch to a directory scan.
+            (pkg / "AGENTS.md").touch()
+            with (pkg / "README.md").open("a", encoding="utf-8") as readme:
+                readme.write("\n[Unshipped contributor guide](AGENTS.md)\n")
+            result = subprocess.run(doc_gate, cwd=pkg, capture_output=True, text=True, timeout=30)
+            check("check 8 rejects a link to a denied doc even when it exists on disk",
+                  result.returncode == 1 and "FAIL 8 " in result.stdout
+                  and "link AGENTS.md" in result.stdout)
             core_allowlist = {"hermes_constants", "fastapi"}  # supplied by the pinned /opt/hermes env
             missing: dict[str, list[str]] = {}
             for test_file in sorted(pkg.glob("tests/test_*.py")):

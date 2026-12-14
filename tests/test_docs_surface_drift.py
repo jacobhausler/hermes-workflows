@@ -28,8 +28,9 @@ pack omits, or hands over `tests/…`/`scripts/…` in backticks as a command to
 run, gives an installed operator an address that is not there: the 2.7.2 ZIP
 carried 36 dangling relative links (two of them in the auto-loaded SKILL.md)
 and 30+ backticked non-member paths, and no gate resolved any of them. The
-sweep walks the members `scripts/pack.py` ITSELF selects, reads each shipped
-`.md`, and resolves markdown link/image/reference-definition targets plus
+sweep walks the members `scripts/pack.py` ITSELF selects in a checkout or
+records in SHA256SUMS in the ZIP. It reads each shipped `.md` and resolves
+markdown link/image/reference-definition targets plus
 root-relative `tests/`/`scripts/` tokens in inline code AND in fenced command
 lines. Members are the authority — the checkout's other files are not
 addresses a reader of the ZIP has.
@@ -279,16 +280,19 @@ HISTORY_MARK = "doc-refs: historical"
 
 def packed_members(source_root: Path = root) -> set:
     """Resolve against the approved source inventory, never arbitrary local files."""
+    checkout = (source_root / ".git").exists()
     packer = source_root / "scripts" / "pack.py"
-    if packer.is_file():
+    ledger = source_root / "SHA256SUMS"
+    if checkout or (packer.is_file() and not ledger.is_file()):
         name = "_hw_pack_members_probe"
         spec = importlib.util.spec_from_file_location(name, packer)
         assert spec is not None and spec.loader is not None, f"packer not loadable from {packer}"
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        if (source_root / ".git").exists():
+        if checkout:
             return {rel for rel, _ in mod.collect_sources()}
-        # A clean git archive has no index. It must reproduce the same path digest.
+        # A clean git archive has no index or release ledger. The digest is
+        # what makes this inventory authoritative, not the directory listing.
         paths = sorted(p.relative_to(source_root).as_posix() for p in source_root.rglob("*")
                        if p.is_file() and "__pycache__" not in p.relative_to(source_root).parts
                        and not mod._denied(p.relative_to(source_root).as_posix()))
@@ -296,8 +300,7 @@ def packed_members(source_root: Path = root) -> set:
             raise ValueError("tree is not verifiable: source archive differs from approved membership")
         return set(paths)
 
-    # A release ZIP carries the source ledger, not the checkout-only builder.
-    ledger = source_root / "SHA256SUMS"
+    # In the release ZIP, local files not in the ledger are never members.
     if not ledger.is_file():
         raise ValueError("tree is not verifiable: missing package ledger SHA256SUMS")
     members = set()
@@ -307,7 +310,7 @@ def packed_members(source_root: Path = root) -> set:
                 or ".." in Path(rel).parts or rel in members or not (source_root / rel).is_file()):
             raise ValueError(f"invalid or missing package member: {rel!r}")
         members.add(rel)
-    if not {"README.md", "AGENTS.md", "SKILL.md"} <= members:
+    if not {"README.md", "INSTALL.md", "SKILL.md"} <= members:
         raise ValueError("tree is not verifiable: incomplete documentation ledger")
     return members
 
@@ -428,8 +431,8 @@ check("9e a member, a member directory and an external URL all resolve",
 # Local files left by users or previous runs cannot satisfy a package link.
 with tempfile.TemporaryDirectory() as stage:
     package = Path(stage)
-    shipped = {"README.md", "SKILL.md", "AGENTS.md"}
-    for filename in shipped | {"extra.md"}:
+    shipped = {"README.md", "SKILL.md", "INSTALL.md"}
+    for filename in shipped | {"AGENTS.md"}:
         (package / filename).touch()
     try:
         packed_members(package)

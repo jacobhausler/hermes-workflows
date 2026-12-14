@@ -521,8 +521,9 @@ check("H7: SKILL.md says results arrive INSIDE the turn and the END-YOUR-TURN la
       "END YOUR TURN —" not in skill and "INSIDE your turn" in skill)
 check("H7: README dropped 'then end your turn' and states the batched delivery",
       "then end your turn" not in readme and "batched in your next tool result" in readme)
-check("H7: AGENTS.md was left untouched (brief law)",
-      "END YOUR TURN" in (BUILD / "AGENTS.md").read_text())
+if (BUILD / ".git").exists() or not (BUILD / "SHA256SUMS").is_file():
+    check("H7: AGENTS.md was left untouched (brief law)",
+          "END YOUR TURN" in (BUILD / "AGENTS.md").read_text())
 
 # ---- 12. est-sy342.92: offer race, drain-seam composition, fold bound, ------
 # ----      grouped digest pointers                                            ----

@@ -267,7 +267,7 @@ copy at the same address shadows the packaged graph. `save`, `library` and
 | [Getting started](docs/getting-started.md) | Install, verify, first run, gate and troubleshooting, in one page. |
 | [Patched core](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md) | The optional typed turn-cap patch. Source repository. |
 | [Showcase](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/showcase.md) | Production diagrams with notes. Source repository. |
-| [AGENTS.md](AGENTS.md) | Repository map and contributor rules. Ships in the package. |
+| [AGENTS.md](https://github.com/jacobhausler/hermes-workflows/blob/main/AGENTS.md) | Repository map and contributor rules. Source repository. |
 | [CONTRIBUTING.md](https://github.com/jacobhausler/hermes-workflows/blob/main/CONTRIBUTING.md) | How to contribute. Source repository. |
 
 ## License
