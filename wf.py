@@ -13378,6 +13378,9 @@ def _front_gate_prior_attempt(run, nid, index):
     nor authority). Node/history records also cover pre-Popen and legacy
     cases. The started-event heuristic is only for pre-drive runs without a
     stronger witness; newly created runs never infer a spawn from telemetry.
+    New runs carry that rule in spawn-ledger.drive, while the old run.json key
+    remains readable for runs created before the marker moved out of the frozen
+    public record.
     """
     run = Path(run)
     stem = nid if index is None else f"{nid}.{index}"
@@ -13398,6 +13401,12 @@ def _front_gate_prior_attempt(run, nid, index):
         if prior is not None:
             drive = prior.get("drive")
             return drive is None or (type(drive) is int and drive >= 0)
+        try:
+            (run / wfcommon.SPAWN_LEDGER_DRIVE_FILE).stat()
+        except FileNotFoundError:
+            pass
+        else:
+            return False
         if (jload(run / "run.json", {}) or {}).get("spawn_ledger_drive") == 1:
             return False
         started = "node.started" if index is None else "item.started"

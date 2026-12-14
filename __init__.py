@@ -5023,9 +5023,9 @@ def _new_ancestor_dirs(p):
             return out
         cur = cur.parent
 
-# est-2ek.1.199: the three files a fresh run dir MUST carry before its run_id
+# est-2ek.1.199: the four files a fresh run dir MUST carry before its run_id
 # may ride back to the caller. The proof treats absence as failure, never skip.
-_DURABLE_RUN_FILES = ("graph.json", "run.json", "wake_protocol")
+_DURABLE_RUN_FILES = ("graph.json", "run.json", "wake_protocol", "spawn-ledger.drive")
 
 def _raise_if_run_dir_vanished(r):
     """est-2ek.1.199: the ONE vanished-check (exec x013) — raise the phantom-shape
@@ -5043,8 +5043,8 @@ def _prove_run_dir(r, extra_dirs=()):
     """est-2ek.1.199: the door's durability proof for a fresh run dir, run
     BEFORE the runner spawns and BEFORE the run_id rides back to the caller.
 
-    fsync the three mandatory durable files (graph.json, run.json,
-    wake_protocol — a missing one is an EXPLICIT failure: a half-written run
+    fsync the four mandatory durable files (graph.json, run.json,
+    wake_protocol, spawn-ledger.drive — a missing one is an EXPLICIT failure: a half-written run
     dir must never be handed back as launched), then fsync the run dir, the
     runs root, and every ancestor entry the launch itself created via
     extra_dirs (link durability — a fsynced file in an un-fsynced dir can
@@ -5113,7 +5113,6 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
             n += 1
     (r / "gates").mkdir(exist_ok=True)
     meta = {"name": graph.get("name", "workflow"), "hermes_bin": _hermes_bin(),
-            "spawn_ledger_drive": 1,
             "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "fp_rule_version": _common.FP_RULE_VERSION,
             # OWNER = the agent session that spawned the run. The desktop uses it to
@@ -5216,6 +5215,12 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     # the door carries no stamp — status shows it, and a replaying runner stays
     # compatible (the text law lives in wf.notify itself, not in this file).
     _common.record_io.write(r / "wake_protocol", "runner-authored/v1\n")
+    # This drive-format marker controls the retry fence's legacy event fallback.
+    # Keep it out of run.json: that public record's frozen key sets are part of
+    # the compatibility contract. The marker is mandatory and fsynced with the
+    # other launch records before this run_id can leave the door.
+    _common.record_io.write(r / _common.SPAWN_LEDGER_DRIVE_FILE,
+                            _common.SPAWN_LEDGER_DRIVE_FORMAT)
     # est-2ek.1.641: the door's admission proof is durable BEFORE the runner
     # spawns — every node this submit's ping proved alive gets its proved-alive
     # receipt into the lane (the runner refuses any later spawn that would bill

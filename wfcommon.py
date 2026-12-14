@@ -5938,11 +5938,14 @@ def held_since(run, gate, byid, *, memo=None):
 # the AST scan can prove. `nodes/`, `gates/` and derived sub-paths are their own
 # ledgers; helper-built dynamic names (tmp files, node ids) are outside the scan
 # and say so in their call sites.
+SPAWN_LEDGER_DRIVE_FILE = "spawn-ledger.drive"
+SPAWN_LEDGER_DRIVE_FORMAT = "spawn-ledger-drive/v1\n"
 RUN_ARTIFACTS = {
     # artifact                     writers                       reapers
     "graph.json":                (("__init__.py", "wfcommon.py"), ()),
     "run.json":                  (("__init__.py", "orphan_watch.py"), ()),
     "wake_protocol":             (("__init__.py",),             ()),
+    SPAWN_LEDGER_DRIVE_FILE:      (("__init__.py",),             ()),
     "events.jsonl":              (("wfcommon.py",),             ()),
     "amends.jsonl":              (("__init__.py",),             ()),
     "inbox.jsonl":               (("__init__.py", "wf.py"),     ()),
