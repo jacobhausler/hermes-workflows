@@ -215,7 +215,11 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
   const live = mk('live-run', 'running', { started: '2026-09-26T04:00:00Z', nodes_done: 4, nodes_total: 7 })
   const extra = [mk('r3', 'running', { started: '2026-09-26T04:01:00Z' })]
   const terminal = ['done', 'stopped', 'failed', 'partial', 'interrupted'].map(status => mk(status, status, { notices: 15 }))
-  sdkMod.queries.list = { runs: [held, live, ...extra, ...terminal] }
+  // review33 F6: a settle race stamps terminal:true while the status file still
+  // says running. The status whitelist alone would admit it (M3 kept this file
+  // green), so the row below is the pin for the `!runIsTerminal` conjunct.
+  const settleRace = mk('settle-race', 'running', { terminal: true })
+  sdkMod.queries.list = { runs: [held, live, ...extra, ...terminal, settleRace] }
 
   const strip = SessionStrip()
   assert.ok(strip, 'SessionStrip renders for an owned live set')
@@ -227,6 +231,8 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
   assert.deepEqual(rails[0].props.runs.map(r => r.id).sort(),
     ['gate-run', 'live-run', 'r3'].sort(),
     'Only in-play workflows reach the composer, even with notices on old failures')
+  assert.ok(!rails[0].props.runs.some(r => r.id === 'settle-race'),
+    'a stamped terminal:true row never reaches the rail, whatever its status says')
   const railText = textOf(render(rails[0]))
   assert.ok(railText.includes('4/7'), 'strip rail carries progress')
   assert.ok(!railText.includes('more'), 'at the cap (3 live) there is no overflow affordance')

@@ -685,5 +685,60 @@ check('band wrap clears a gate card\'s overflowing body (hb), ports still on h',
   assert.match(d, /^M 554 165 /, 'the source port stays at the box mid-height')
 })
 
+// -- review33 F7/F8/F9 (R5): the narrow rail's bands, the empty-list line and
+// the scope copy. The tier is pinned by loading the SAME source with
+// useWidthTier's initial state set to 'narrow' (the reviewer's mut8 shape) —
+// no ResizeObserver exists under this harness, so the tier can only be pinned
+// at the source.
+{
+  const TIER_INIT = "const [tier, setTier] = useState('wide')"
+  assert.equal(src.split(TIER_INIT).length - 1, 1, 'the tier pin has exactly one anchor')
+  const narrowSrc = src.replace(TIER_INIT, "const [tier, setTier] = useState('narrow')")
+  const narrowModPath = join(tmp, 'plugin-under-test-narrow.mjs')
+  writeFileSync(narrowModPath, narrowSrc
+    .replaceAll("'@hermes/plugin-sdk'", JSON.stringify(pathToFileURL(sdkPath).href))
+    .replaceAll("'react'", JSON.stringify(pathToFileURL(reactPath).href))
+    .replaceAll("'react/jsx-runtime'", JSON.stringify(pathToFileURL(jsxPath).href)))
+  const narrow = await import(pathToFileURL(narrowModPath).href)
+
+  const bandTexts = tree => find(tree, e => e.props?.className === 'wf-fleet-band').map(e => e.props.children)
+  const pills = tree => find(tree, e => e.type === 'button' && e.props['aria-pressed'] != null)
+
+  check('narrow rail paints no zero-count band (F7)', () => {
+    sdk.queries.list = { runs: ['running', 'held', 'done'].map((status, i) => ({ id: `r${i}`, name: `r${i}`, status })) }
+    const tree = narrow.WorkflowsPane({})
+    const bands = bandTexts(tree)
+    assert.ok(bands.includes('Running · 1') && bands.includes('Held · 1') && bands.includes('Done · 1'),
+      `non-empty sections keep their bands: ${JSON.stringify(bands)}`)
+    assert.ok(!bands.some(b => /· 0$/.test(b)), `no zero-count band is painted at narrow: ${JSON.stringify(bands)}`)
+    assert.equal(bands.length, 3, `one band per non-empty section, got ${JSON.stringify(bands)}`)
+    sdk.queries.list = { runs: [] }
+  })
+
+  check('hiding every pill paints an explicit no-categories line (F8)', () => {
+    const cells = []
+    sdk.queries.list = { runs: [{ id: 'r0', name: 'r0', status: 'running' }] }
+    const paint = () => render(() => narrow.WorkflowsPane(), cells).tree
+    assert.equal(bandTexts(paint()).length, 1, 'one band before any pill is hidden')
+    for (let i = 0; i < 4; i++) pills(paint())[i].props.onClick()
+    const tree = paint()
+    assert.equal(bandTexts(tree).length, 0, 'all four categories hidden -> no bands')
+    const said = texts(tree).join(' ')
+    assert.match(said, /No categories shown/, `an empty column says what happened: ${said}`)
+    // the hidden set is spelled out, not a bare ratio
+    assert.match(said, /filtered hidden: running, held, interrupted, done/,
+      `the scope line names the hidden categories: ${said}`)
+    assert.ok(!/3\/4 categories/.test(said), `no bare ratio copy: ${said}`)
+    sdk.queries.list = { runs: [] }
+  })
+
+  check('the dead narrow hide for the filter band is gone (F9)', () => {
+    assert.ok(!/\[data-wf-width="narrow"\] \.wf-fleet-pills/.test(src),
+      'the narrow .wf-fleet-pills/.wf-fleet-search hide is deleted (the band never renders there)')
+    assert.ok(!/\[data-wf-width="narrow"\] \.wf-fleet-search/.test(src),
+      'no narrow search hide survives either')
+  })
+}
+
 console.log(failures ? `r5 layout FAIL (${failures})` : 'r5 layout ALL PASS')
 process.exit(failures ? 1 : 0)

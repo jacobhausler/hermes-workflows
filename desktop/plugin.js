@@ -4519,7 +4519,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // Item 2's rail anatomy: one 32px count line in place of the chip row.
   `.wf-fleet-count { display: none; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-count { display: flex; align-items: center; min-height: 32px; padding: 0 12px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-pills, [data-wf-width="narrow"] .wf-fleet-search { display: none; }\n` +
+  // (review33 F9) The old narrow hide for .wf-fleet-pills/.wf-fleet-search is
+  // DELETED, not layered: the rail lists its pills in the count-line grid and
+  // renders no filter band at all, so the rule could only ever match nothing.
   // Item 2 (wide): the content column is 1400px max, left-anchored — a 1440
   // window does not get 1400px of ledger stretched across it.
   `[data-wf-width="wide"] .wf-fleet-list { max-width: 1400px; }\n` +
@@ -8101,7 +8103,9 @@ export function WorkflowsPane({ landing = false } = {}) {
   const { data, error, isFetching, dataUpdatedAt } = useQuery(listQuery())
   const qc = useQueryClient()
   const [hidden, setHidden] = useState([])
-  const filter = hidden.length ? `${4 - hidden.length}/4 categories` : 'All'
+  // review33 F9/R5: the scope line names WHAT is hidden, never a bare ratio
+  // ('filtered 3/4 categories' read as a status, not as the hidden set).
+  const filter = hidden.length ? `hidden: ${hidden.join(', ')}` : 'All'
   // r5:layout (26 med): the row backing the open record wears the selection
   // plate (--wf-selected under --wf-selected-border, the active chip's pair),
   // so the rail says which run the record beside it is.
@@ -8412,7 +8416,10 @@ export function WorkflowsPane({ landing = false } = {}) {
     const next = key === 'j' ? Math.min(rows.length - 1, cur + 1) : Math.max(0, (cur < 0 ? 0 : cur) - 1)
     rows[next]?.focus()
   }
-  const group = (title, list) => (list.length || tier === 'narrow'
+  // review33 F7/R5: a band paints only for a NON-EMPTY section at every tier —
+  // the narrow rail used to paint 'Held · 0 / Interrupted · 0' bands the base
+  // never had (the pill grid above already carries the zeros).
+  const group = (title, list) => (list.length
     ? [
         // RC11 (01/23 band law): a 42px inset band, sentence-case 'Held · 2'
         // at 13px/600 secondary, under a brighter TOP rule (#252F46) and no
@@ -8467,10 +8474,17 @@ export function WorkflowsPane({ landing = false } = {}) {
     style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(112px, 100%), 1fr))', gap: 4, padding: '6px 8px', flexShrink: 0 },
     children: sections.map(pill)
   }, 'rail-filters') : null
+  const visibleSections = sections.filter(([name]) => !hidden.includes(name))
   const content = anyRows
-    ? sections
-      .filter(([name]) => !hidden.includes(name))
-      .flatMap(([title, list]) => group(title, list))
+    ? (visibleSections.length
+      ? visibleSections.flatMap(([title, list]) => group(title, list))
+      // review33 F8/R5: hiding all four pills must never paint an empty column
+      // with no explanation — say what was hidden and how to get it back.
+      : [jsx('span', {
+        className: 'wf-fleet-nocats',
+        style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', padding: '8px 2px' },
+        children: 'No categories shown — turn a status pill back on.'
+      }, 'categories-none')])
     : data
       // F4 (ASTRA REVIEW-2): a TRUTHY payload is not an answered-empty census.
       // A POSITIVE counted census with ZERO loaded rows renders an honest
