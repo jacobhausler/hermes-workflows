@@ -7865,6 +7865,13 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # A census caller (act_list, dashboard _list_runs) passes the batched probe
     # result in so the whole listing costs ONE probe child, not one per row
     # (PR #47 round-3 sibling gap: 50 rows spawned 50 children).
+    # w2-23: the ONE observation instant. Every liveness fact this payload
+    # publishes (runner_live, runner_lock, the seat waits, the clocks) is true
+    # AS OF this stamp, and the stamp rides the payload — "how fresh is this
+    # runner_live?" is a property of the payload, never of the call site that
+    # happens to know when it asked. One clock read per derivation, so the
+    # fields cannot disagree with each other about the instant they describe.
+    observed_at = time.time()
     _lock_state = lock_state if lock_state is not None else runner_lock_state(r)
     live = runner_alive(r, lock_state=_lock_state)
     # The writer commits node records before publishing its exit receipt.
@@ -8109,7 +8116,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         if states[n["id"]] == "done" and _died_but_harvested(n, recs[n["id"]])]
     accounting = {}
     if telemetry:
-        clock_now = time.time()
+        clock_now = observed_at          # the same instant the liveness read used
         ledger, ledger_coverage = _clock_ledger(r, nodes)
         ledger_available = ledger_coverage["status"] == "read"
         for n in graph["nodes"]:
@@ -8192,6 +8199,13 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
            # respawn it then abandoned (the R6 regression shape). Consumers
            # that need liveness use THIS field.
            "runner_live": live,
+           # w2-23: when `runner_live` (and every other liveness-observed field
+           # here) was read — WHOLE epoch seconds, same clock as run.json
+           # `started`. Whole seconds because a payload's size must not drift
+           # with its own freshness stamp (the output-budget arithmetic reads
+           # payload_bytes); freshness beyond a second is not what this field is
+           # for. The derivation's float instant above still feeds the clocks.
+           "observed_at": int(observed_at),
            # #44: the ONE lock observation this state was derived from, published
            # so the door never re-probes (wedged = Errno 11 + kernel ledger proves
            # zero holders + lease dead — the recoverable wedge; see runner_alive).

@@ -5001,6 +5001,12 @@ def act_status(args, _derived=None):
         # unreadable ledger reports signal "unknown", never a fabricated value
         # (4c.8). Absent the opt-in key, the payload is byte-identical.
         out["door"] = _common.door_view(_common.door_ledger_path())
+    # w2-23: the instant `runner_live`/`runner_lock` hold at — the read model
+    # stamps its own observation, so freshness is a payload fact, never an
+    # inference from when the consumer happened to call. Honest absence: a
+    # state dict without the stamp gains no key.
+    if st.get("observed_at") is not None:
+        out["observed_at"] = st["observed_at"]
     if "accounting" in st:
         out["accounting"] = st["accounting"]
     if "budget" in st:
