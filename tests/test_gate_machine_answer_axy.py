@@ -76,7 +76,7 @@ class MachineGateAnswer(unittest.TestCase):
         self.assertEqual(self.park(run, gate, byid, pump=release_in_pump), 'released')
         self.assertEqual(len(replies), 1)
         self.assertTrue(replies[0].get('ok'), replies)
-        answer = wf.gate_answer_valid(run, gate, byid)
+        answer = wf.wfcommon.gate_answer_valid(run, gate, byid)
         self.assertIsNotNone(answer)
         wf._gate_release_commit(run, gate, byid, answer)
         committed = json.loads((run / 'nodes/review.json').read_text())
@@ -95,7 +95,7 @@ class MachineGateAnswer(unittest.TestCase):
         byid = {'review': gate}
         self.assertEqual(self.park(run, gate, byid), 'released')
         self.assertFalse((run / 'gates/review.json').exists(), 'the runner wrote the door path')
-        answer = wf.gate_answer_valid(run, gate, byid)
+        answer = wf.wfcommon.gate_answer_valid(run, gate, byid)
         self.assertEqual((answer or {}).get('answer'), 'default')
 
     def test_dotted_gate_id_keeps_its_own_operator_answer(self):
@@ -107,8 +107,8 @@ class MachineGateAnswer(unittest.TestCase):
         self.assertEqual(self.park(run, gate, byid), 'released')
         reply = door._release_core(run, 'review.machine', 'arbitrary words')
         self.assertTrue(reply.get('ok'), reply)
-        self.assertEqual((wf.gate_answer_valid(run, gate, byid) or {}).get('answer'), 'default')
-        self.assertEqual((wf.gate_answer_valid(run, other, byid) or {}).get('answer'),
+        self.assertEqual((wf.wfcommon.gate_answer_valid(run, gate, byid) or {}).get('answer'), 'default')
+        self.assertEqual((wf.wfcommon.gate_answer_valid(run, other, byid) or {}).get('answer'),
                          'arbitrary words')
 
     def test_stale_machine_answer_is_not_an_answer(self):
@@ -119,9 +119,11 @@ class MachineGateAnswer(unittest.TestCase):
         put(run / 'gates/review.machine.json',
             {'answer': 'default', '_machine': 'auto_release', '_def': 'stale-efp',
              'fp_rule_version': common.FP_RULE_VERSION})
-        self.assertIsNone(wf.gate_answer_valid(run, gate, byid))
-        # ... and a stale answer never blocks the door (documented law).
-        self.assertTrue(door._release_core(run, 'review', 'fresh').get('ok'))
+        self.assertIsNone(wf.wfcommon.gate_answer_valid(run, gate, byid))
+        # ... and a stale answer never blocks the door (documented law). The
+        # answer is a declared option (w2-13 closed options; a scope payload is
+        # the legal spelling for detail).
+        self.assertTrue(door._release_core(run, 'review', 'default: fresh').get('ok'))
 
     def test_historical_machine_answer_in_the_old_location_still_reads(self):
         # Old runs carry the auto-release at the operator path; reading it is
@@ -132,7 +134,7 @@ class MachineGateAnswer(unittest.TestCase):
         put(run / 'gates/review.json',
             {'answer': 'default', '_machine': 'auto_release', '_def': wf.efp(byid, gate),
              'fp_rule_version': common.FP_RULE_VERSION})
-        self.assertEqual((wf.gate_answer_valid(run, gate, byid) or {}).get('answer'), 'default')
+        self.assertEqual((wf.wfcommon.gate_answer_valid(run, gate, byid) or {}).get('answer'), 'default')
 
 
 if __name__ == '__main__':

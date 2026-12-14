@@ -65,6 +65,13 @@ class StopRequestGeneration(unittest.TestCase):
                           side_effect=lambda r: seen.append((r / 'stop.request').exists())):
             reply = door.act_amend({'run_id': run.name,
                                     'patch': {'nodes': {'review': {'question': question}}}})
+            # 2.7.x handoff (T05 admission): a stopped residue leaves the typed
+            # stop standing, so act_amend writes restart.request and returns —
+            # the explicit wait is the only spawner then. Model that one
+            # replacement spawn to observe exactly what the new generation
+            # sees — the marker state, not the door's promise.
+            if not seen:
+                door._respawn_runner(run)
         return reply, seen
 
     def test_amend_does_not_hand_the_residue_stop_to_the_new_generation(self):
@@ -76,6 +83,14 @@ class StopRequestGeneration(unittest.TestCase):
         self.assertEqual(seen, [False], 'the replacement runner still sees the old stop')
         # The consumed slot is the ONE fixed name, never a per-revision archive.
         self.assertTrue((run / 'stop.request.consumed').is_file())
+        # T09 (w2-15) publishes the typed stop with `unproven` until the
+        # replacement generation CONSUMES the restart request; that consume is
+        # the runner's own `graph.reloaded` boundary (wf.py consume_markers,
+        # which also unlinks the marker). Model that one boundary, then the
+        # operator's answer is accepted again.
+        (run / 'restart.request').unlink()
+        common.append_event(run, 'graph.reloaded', sha='test')
+        self.assertEqual(common.run_state(run)['status'], 'held')   # the gate is awaiting an answer
         self.assertTrue(door._release_core(run, 'review', 'free text after amend').get('ok'))
 
     def test_pending_stop_still_wins(self):

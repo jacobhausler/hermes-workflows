@@ -5667,7 +5667,7 @@ def record_efp_valid(rec, byid, node, field="efp", memo=None):
 # and say so in their call sites.
 RUN_ARTIFACTS = {
     # artifact                     writers                       reapers
-    "graph.json":                (("__init__.py",),             ()),
+    "graph.json":                (("__init__.py", "wfcommon.py"), ()),
     "run.json":                  (("__init__.py", "orphan_watch.py"), ()),
     "wake_protocol":             (("__init__.py",),             ()),
     "events.jsonl":              (("wfcommon.py",),             ()),
@@ -5678,10 +5678,11 @@ RUN_ARTIFACTS = {
     "runner_exit.json":          (("wfcommon.py",),             ("wf.py", "__init__.py")),
     "runner.lease":              (("wf.py",),                   ()),
     "wf.pid":                    (("wf.py",),                   ("wf.py", "runner_watchdog.py")),
-    "graph.lock":                (("__init__.py", "wf.py", "orphan_watch.py"), ()),
+    "graph.lock":                (("__init__.py", "wf.py", "orphan_watch.py", "wfcommon.py"), ()),
     "abort.json":                (("wf.py",),                   ("wf.py",)),
     "restart.request":           (("__init__.py",),             ("wf.py",)),
     "stop.request":              (("__init__.py",),             ("wf.py",)),
+    "stop.request.consumed":     (("__init__.py",),             ("wf.py",)),
     "redrive.request":           (("runner_watchdog.py",),      ("runner_watchdog.py", "__init__.py")),
     "retry-window.json":         (("wf.py", "runner_watchdog.py"), ("wf.py",)),
     "budget_ledger.json":        (("wf.py",),                   ()),

@@ -13,10 +13,11 @@ against the CODE:
       input to prove the gate reds, not just passes);
   (2) every registered artifact is still written somewhere (a row that rots
       away is a lie in the table);
-  (3) the exit verdict has exactly ONE writing module — the shipped runner and
-      the door reaper both go through `wfcommon.write_runner_exit_record`
-      (the T11 seam: the reaper's death receipt is the same typed record the
-      reader already trusts, including its `outcome`).
+  (3) the exit verdict has exactly ONE writing module — the runner's own close
+      through `wfcommon.write_runner_exit_record`; the door reaper observes a
+      silent death into `interruptions/runner/<run>.json` and authors no verdict
+      (w3-07/D24), so the reader can always tell a written outcome from an
+      inferred one (`unproven`).
 
 Scope is stated in the table's comment: literal run-root filenames (module
 constants resolved), the shape an AST scan can prove. Dynamic names (tmp files,
@@ -202,15 +203,18 @@ class Register(unittest.TestCase):
 
 
 class ExitWriterSeam(unittest.TestCase):
-    """T11 joint seam (w3-07): the door reaper's death verdict IS the runner's
-    record — one writer, one shape, one reader."""
+    """T09/T11 joint closure (w3-07, D24): the door does NOT author a runner
+    verdict. It observes the silent death once, into the claim slot beside the
+    per-node interruption receipts; the one runner_exit.json writer is the
+    runner's own close through wfcommon. The reader infers `interrupted` +
+    `unproven` from the absence, and never mistakes door prose for a verdict."""
 
     def test_runner_exit_has_exactly_one_writing_module(self):
         writers = {module for module, _fn, kind in discovered().get("runner_exit.json", ())
                    if kind == "write"}
         self.assertEqual(writers, {"wfcommon.py"})
 
-    def test_door_reaper_writes_through_the_one_writer(self):
+    def test_door_reaper_claims_the_death_and_writes_no_verdict(self):
         tmp = tempfile.TemporaryDirectory(prefix="wf-seam-")
         self.addCleanup(tmp.cleanup)
         run = Path(tmp.name) / "20260101-000000-seam"
@@ -239,17 +243,22 @@ class ExitWriterSeam(unittest.TestCase):
 
         with mock.patch.object(door._common, "write_runner_exit_record", side_effect=spy):
             door._reap_silent_death(run)
-        self.assertEqual(len(calls), 1, "the reaper must write exactly one verdict, once")
-        on_disk = json.loads((run / "runner_exit.json").read_text())
-        self.assertEqual(on_disk, calls[0])          # bytes are the writer's, not a copy
-        self.assertEqual(on_disk["outcome"], "interrupted")
-        self.assertEqual(on_disk["error_class"], "crashed")
-        self.assertEqual(on_disk["observed_reason"], "crashed (no exit record)")
-        # the reader agrees with the reaper: resumable, named as inferred evidence
+        # w3-07/D24: the door authors no verdict; one claim, in its own slot.
+        self.assertEqual(calls, [], "the door wrote a runner verdict")
+        self.assertFalse((run / "runner_exit.json").exists(),
+                         "a door-synthesized runner_exit.json is back")
+        claim = json.loads((run / "interruptions" / "runner" / f"{run.name}.json").read_text())
+        self.assertEqual(claim["reason"], "interrupted: silent runner death")
+        self.assertEqual(claim["error_class"], "crashed")
+        self.assertEqual(claim["prev_pid"], dead.pid)
+        self.assertEqual(claim["observed_reason"], "crashed (no exit record)")
+        self.assertIn("graph_fingerprint", claim)
+        # the reader agrees: resumable, and honest that nothing wrote a verdict
+        # (an inferred reading is evidence, not an outcome: no `outcome` key)
         view = wfcommon.run_state(run, telemetry=False, lock_state=("free", {}))
-        self.assertEqual((view["status"], view.get("outcome")), ("interrupted", "interrupted"))
+        self.assertEqual(view["status"], "interrupted")
+        self.assertNotIn("outcome", view)
         self.assertTrue(view.get("unproven"))
-        self.assertFalse((run / "runner_exit.json.tmp").exists())
 
 
 if __name__ == "__main__":
