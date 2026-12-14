@@ -9131,10 +9131,10 @@ def _lane_killed(run, nid):
     meaning — absence of proof is never proof of staleness. An unreadable
     marker stands (fail-closed: the operator asked for the lane to die)."""
     marker = run / "kill" / f"{nid}.json"
+    if not marker.exists():              # the common path: one stat, no read, no graph parse
+        return False
     try:
         m = json.loads(marker.read_text() or "{}")
-    except FileNotFoundError:
-        return False
     except (OSError, ValueError):
         return True
     if not isinstance(m, dict):
