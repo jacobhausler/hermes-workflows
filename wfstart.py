@@ -95,7 +95,15 @@ class Refusal(Exception):
 
 
 def _spec_error(msg):
-    return {"error": f"start: {msg}", "usage": _plain_example(), "example": _start_example()}
+    """The start verb's ONE refusal composer.
+
+    `errors` carries the same example-stamped row every other door verb answers
+    (hwsep-tnz w2-08): a start misuse is a refusal like any other, so a caller
+    reads rows instead of guessing from the prose.
+    """
+    example = _start_example()
+    return {"error": f"start: {msg}", "usage": _plain_example(), "example": example,
+            "errors": [{"node": None, "field": "start", "msg": msg, "example": example}]}
 
 
 def _looks_like_spec(text):
