@@ -163,6 +163,8 @@ def test_merge_requires_current_attempt_for_stamped_shards():
                        for f in ('done.json', 'exits.json', 'admission.json'))
         rc, log = run_suite(args, attempt=2)
         assert rc == 0 and str(marker) in log and 'legacy' in log, (rc, log)
+        merged_done = json.loads((merged / 'done.json').read_text())
+        assert 'run_attempt' not in merged_done, merged_done
 
         # All-legacy attempt markers remain accepted without inventing a stamp.
         marker_a = a / 'done.json'
