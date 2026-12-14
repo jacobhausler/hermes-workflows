@@ -1,3 +1,6 @@
+# Generated from .forgejo/workflows/ci.yml + ci/github-ci.yml.in.
+# Regenerate: bash ci/ci-parity.sh --write-github
+# Forgejo source SHA-256: 9d5cae32d0d8c9a465d69003921ed92a1a95a31bb498a833a18c496d68418a95
 # CI for hermes-workflows: the same gates the release integrator runs by hand,
 # fanned out to bound PR wall clock. Census 2026-12-07 over 23 completed runs (20
 # with full step data): run wall 17 min median / 25 min max, ~73 runner-minutes
@@ -184,7 +187,9 @@ jobs:
           hermes --version || true
 
       - name: Desktop half parses (ESM)
-        run: cp desktop/plugin.js /tmp/plugin.check.mjs && node --check /tmp/plugin.check.mjs
+        run: |
+          T=$(mktemp -d)
+          cp desktop/plugin.js "$T/plugin.check.mjs" && node --check "$T/plugin.check.mjs"
 
       - name: Suite shard
         # Every case runs in exactly one lane; serial-within-lane is the gate's
@@ -207,8 +212,8 @@ jobs:
           # stale 16390455503). overwrite makes the rerun replace its slot.
           overwrite: true
 
-      - name: Scrub audit (private strings)
-        run: python3 scripts/make_public.py /tmp/public-tree
+      - name: Scrub audit (moved from plugin-contract)
+        run: python3 scripts/make_public.py "$(mktemp -d)/public-tree"
 
   # est-3p1ax: the pinned-core leg, off the critical path. `hermes plugins
   # validate` is a pure function of the checkout (manifest + SDK surface +
@@ -279,22 +284,23 @@ jobs:
           done
           python3 scripts/suite.py . ci-out --merge $dirs
 
-      - name: Release ZIP provenance (pack + ZIP-vs-blob at the stamped rev)
-        # est-wd1zu (gauntlet-1 provenance): rebuild the release ZIP from this
-        # checkout — the dirty-tree guard refuses shipped bytes that differ
-        # from the stamped rev — then demand every shipped member equal its
-        # git blob at the rev install.json itself stamps. Fails closed: an
-        # artifact whose provenance cannot be checked here cannot ship.
-        # est-3p1ax: stays here, in the join — scripts/pack.py is stdlib-only, so
-        # it needs none of the core install the join lost (tests/test_packaging.py
-        # proves the same pair runs with `import hermes` failing). The matrix
-        # lanes deliberately do NOT run it: the rev is identical on every lane, so
-        # eight copies would be eight answers to one question at 4 s of wall each.
+      # est-wd1zu (gauntlet-1 provenance): rebuild the release ZIP from this
+      # checkout — the dirty-tree guard refuses shipped bytes that differ
+      # from the stamped rev — then demand every shipped member equal its
+      # git blob at the rev install.json itself stamps. Fails closed: an
+      # artifact whose provenance cannot be checked here cannot ship.
+      # est-3p1ax: stays here, in the join — scripts/pack.py is stdlib-only, so
+      # it needs none of the core install the join lost (tests/test_packaging.py
+      # proves the same pair runs with `import hermes` failing). The matrix
+      # lanes deliberately do NOT run it: the rev is identical on every lane, so
+      # eight copies would be eight answers to one question at 4 s of wall each.
+      - name: Release ZIP provenance (cheap doomed-tree check)
         run: |
-          python3 scripts/pack.py --output /tmp/release-ship.zip
-          python3 scripts/pack.py --verify /tmp/release-ship.zip
+          Z="$(mktemp -d)/preflight.zip"
+          python3 scripts/pack.py --output "$Z"
+          python3 scripts/pack.py --verify "$Z"
 
-      - name: Demand the pinned-core leg
+      - name: Demand the plugin-contract leg
         # `gates` is the required check and runs under `if: always()`, so a red
         # leg would otherwise be swallowed by this job's own green: name the
         # conclusion and fail on it. A cancelled or skipped leg counts as red for

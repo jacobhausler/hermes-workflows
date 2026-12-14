@@ -1,5 +1,5 @@
-# Forgejo CI for hermes-workflows (est-mwm7b): the same gates as
-# .github/workflows/ci.yml, on estate compute.
+# Authoritative CI for hermes-workflows (est-mwm7b), on estate compute.
+# Generate the GitHub adapter with bash ci/ci-parity.sh --write-github.
 #
 # Where it runs: every job here is ONE Nomad batch allocation. The
 # forgejo-dispatch service (haus/ops) sees the waiting job, registers an
@@ -16,7 +16,7 @@
 #   its only parallelism (suite.py header), so wall clock ~ setup + suite/N.
 # - No setup-* or clone/install steps: hw-ci bakes python 3.14, node 22, uv, gh
 #   and the pinned core. Every job that runs tests asserts the image's baked pin
-#   (/etc/hwci-hermes-pin) equals the HERMES_PIN in .github/workflows/ci.yml, so
+#   (/etc/hwci-hermes-pin) equals this workflow's HERMES_PIN, so
 #   a re-pin without a rebuild is red instead of testing a stale core. (`gates`
 #   runs no tests, so it does not assert it.)
 # - No hosted actions at all: checkout is a plain exact-sha git fetch, and the
@@ -59,6 +59,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  HERMES_PIN: a6d60eda2aa6d0bf59189a79647ca8e35600a141   # v0.23.6 (peeled commit of tag v0.23.6)
+  PYTHON_VERSION: "3.14"
   SHARDS: "16"
   LEDGERS: hw-ci-ledgers
 
@@ -86,20 +88,23 @@ jobs:
 
       - name: Image pin equals the CI pin
         run: |
-          PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml)
+          PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .forgejo/workflows/ci.yml)
           IMG=$(cat /etc/hwci-hermes-pin)
           echo "image pin=$IMG  ci.yml HERMES_PIN=$PIN  host=$(uname -n) uid=$(id -u)"
           test -n "$PIN" && test "$IMG" = "$PIN"
 
+      # mirror: zip
       - name: Release ZIP provenance (cheap doomed-tree check)
         run: |
           Z="$(mktemp -d)/preflight.zip"
           python3 scripts/pack.py --output "$Z"
           python3 scripts/pack.py --verify "$Z"
 
+      # mirror: scrub
       - name: Scrub audit (moved from plugin-contract)
         run: python3 scripts/make_public.py "$(mktemp -d)/public-tree"
 
+      # mirror: pr-audit
       - name: "PR-tag doc audit (CONTRIBUTING: stale open-PR tags block)"
         # The forge is trunk (est-mwm7b R5), so `(open PR #NN)` tags name this
         # forge repo's PRs. The job's own token reads them; no GitHub credential.
@@ -146,11 +151,12 @@ jobs:
 
       - name: Image pin equals the CI pin
         run: |
-          PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml)
+          PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .forgejo/workflows/ci.yml)
           IMG=$(cat /etc/hwci-hermes-pin)
           echo "image pin=$IMG  ci.yml HERMES_PIN=$PIN  host=$(uname -n) uid=$(id -u)"
           test -n "$PIN" && test "$IMG" = "$PIN"
 
+      # mirror: suite
       - name: Suite shard
         # lane-time.py records realized user/sys CPU and peak RSS for the lane
         # (est-mwm7b.6): the print lives in the task log, lane-resources.txt
@@ -195,12 +201,14 @@ jobs:
 
       - name: Image pin equals the CI pin
         run: |
-          PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml)
+          PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .forgejo/workflows/ci.yml)
           test -n "$PIN" && test "$(cat /etc/hwci-hermes-pin)" = "$PIN"
 
+      # mirror: validate
       - name: Validate plugin against pinned hermes
         run: hermes plugins validate .
 
+      # mirror: desktop
       - name: Desktop half parses (ESM)
         run: |
           T=$(mktemp -d)
@@ -252,6 +260,7 @@ jobs:
             fi
           done
 
+      # mirror: merge
       - name: Merge shard ledgers (full-contract fan-in)
         # Refuses: missing lane, incomplete done.json marker, empty ledger,
         # duplicate rows (suite.py --merge).
@@ -263,6 +272,7 @@ jobs:
           done
           python3 scripts/suite.py . ci-out --merge $dirs
 
+      # mirror: demand-plugin
       - name: Demand the plugin-contract leg
         # A lanes-skipped pass has no plugin-contract result to demand, and a
         # FAILED preflight has none either — there the Demand-the-preflight-leg
