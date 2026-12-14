@@ -60,37 +60,21 @@ _common_spec.loader.exec_module(wfcommon)
 # est-imp1z (WF-GRAFT-2): the pure output classifier (exit-0-is-not-success) rides
 # the same purity law as wfcommon — spec-loaded PRIVATELY under a prefixed module
 # name, bound by path from __file__; no generic 'outcome' name ever joins a host
-# sys.modules (the import-purity probe pins it).
-_OUTCOME_PATH = Path(__file__).resolve().parent / "outcome.py"
-if not _OUTCOME_PATH.is_file():
-    # A copy of this runner executed beside no sibling (door copies, fake-home
-    # stagings): resolve a sys.path-provided outcome.py the same way the wfcommon
-    # fallback above does — but ONLY one shipped beside a wfcommon.py (a bare
-    # 'outcome' is a common host-module name; the co-located wfcommon.py is the
-    # plugin-dir proof the fallback demands).
-    for _ent in list(sys.path):
-        try:
-            _cand = Path(_ent) / "outcome.py"
-            if _cand.is_file() and (Path(_ent) / "wfcommon.py").is_file():
-                _OUTCOME_PATH = _cand
-                break
-        except Exception:
-            continue
-assert _OUTCOME_PATH.is_file(), f"missing plugin sibling outcome.py (looked at {_OUTCOME_PATH})"
-_outcome_spec = importlib.util.spec_from_file_location("_hermes_workflows_outcome_runner", _OUTCOME_PATH)
-assert _outcome_spec is not None and _outcome_spec.loader is not None
-_outcome = importlib.util.module_from_spec(_outcome_spec)
-_outcome_spec.loader.exec_module(_outcome)
+# sys.modules (the import-purity probe pins it). It is REQUIRED: a runner with no
+# classifier cannot settle a child at all. The dir resolved above is the
+# plugin-dir proof, so a runner copy executed beside no sibling (door copies,
+# fake-home stagings) binds outcome from it.
+_HERE = Path(__file__).resolve().parent
+_outcome = wfcommon.load_sibling(
+    wfcommon.sibling_path("outcome.py", beside=_HERE),
+    "_hermes_workflows_outcome_runner", required=True)
 # SLIM-30 WP-06: the park watchdog kernel is a stdlib-only sibling shipped in
 # every pack (scripts/pack.py) — the old lazy guarded import only degraded a
-# half-install the estate never produces. Same purity law as wfcommon/outcome;
-# the dir resolved above is the plugin-dir proof, so a runner copy executed
-# beside no sibling (door copies, fake-home stagings) binds park_watch from it.
-_pw_spec = importlib.util.spec_from_file_location(
-    "_hermes_workflows_park_watch", _OUTCOME_PATH.parent / "park_watch.py")
-assert _pw_spec is not None and _pw_spec.loader is not None
-park_watch = importlib.util.module_from_spec(_pw_spec)
-_pw_spec.loader.exec_module(park_watch)
+# half-install the estate never produces. Same purity law and same resolution
+# law as outcome, one site over.
+park_watch = wfcommon.load_sibling(
+    wfcommon.sibling_path("park_watch.py", beside=_HERE),
+    "_hermes_workflows_park_watch", required=True)
 # Bind every name OFF the private instance above. A `from wfcommon import ...`
 # statement is an import of the GENERIC top-level name — it re-executes the
 # sibling into sys.modules as bare 'wfcommon' (the exact leak this module's
@@ -2122,22 +2106,6 @@ def _wake_identity(run, event, key, graph=None, rev=None):
     # silent and retries of one decision still dedupe.
     return f"{event}|unmapped:r{rev}"
 
-def _load_sibling(mod_name, fname):
-    """One lazy spec-load of an optional sibling file: None = absent or
-    unloadable — the honest-degradation shape, same law at every site."""
-    try:
-        _p = Path(__file__).resolve().parent / fname
-        if not _p.is_file():
-            return None
-        _spec = importlib.util.spec_from_file_location(mod_name, _p)
-        if _spec is None or _spec.loader is None:
-            return None
-        _mod = importlib.util.module_from_spec(_spec)
-        _spec.loader.exec_module(_mod)
-        return _mod
-    except Exception:
-        return None
-
 _NODE_TELEMETRY = None
 _NODE_TELEMETRY_TRIED = False
 
@@ -2150,7 +2118,9 @@ def _node_telemetry():
     if _NODE_TELEMETRY_TRIED:
         return _NODE_TELEMETRY
     _NODE_TELEMETRY_TRIED = True
-    _NODE_TELEMETRY = _load_sibling("_hermes_workflows_node_telemetry", "node_telemetry.py")
+    _NODE_TELEMETRY = wfcommon.load_sibling(
+        _HERE / "node_telemetry.py",
+        "_hermes_workflows_node_telemetry", memo=False)
     return _NODE_TELEMETRY
 
 def _wake_tid(run_name, event, disc):
@@ -2224,7 +2194,9 @@ def _native_wake():
     with _WAKE_NATIVE_INIT_LOCK:
         if _WAKE_NATIVE_TRIED:
             return _WAKE_NATIVE
-        _WAKE_NATIVE = _load_sibling("_hermes_workflows_wake_native", "wake_native.py")
+        _WAKE_NATIVE = wfcommon.load_sibling(
+            _HERE / "wake_native.py",
+            "_hermes_workflows_wake_native", memo=False)
         _WAKE_NATIVE_TRIED = True
         return _WAKE_NATIVE
 
@@ -2242,12 +2214,10 @@ def _notice_spool():
     with _NOTICE_SPOOL_INIT_LOCK:
         if _NOTICE_SPOOL_TRIED:
             return _NOTICE_SPOOL
-        _NOTICE_SPOOL = _load_sibling("_hermes_workflows_notice_spool", "notice_spool.py")
-        if _NOTICE_SPOOL is not None:
-            try:
-                _NOTICE_SPOOL.bind(wfcommon)
-            except Exception:
-                _NOTICE_SPOOL = None
+        _NOTICE_SPOOL = wfcommon.load_sibling(
+            _HERE / "notice_spool.py",
+            "_hermes_workflows_notice_spool", memo=False,
+            binder=lambda m: m.bind(wfcommon))
         _NOTICE_SPOOL_TRIED = True
         return _NOTICE_SPOOL
 
@@ -18207,13 +18177,7 @@ def _load_watchdog():
     """The ONE loader of the sibling runner_watchdog (by-path sibling law;
     pack.py ships the full tree - an absent sibling is a broken install).
     None only where the file is absent: the tick verb's honest refusal."""
-    spec = importlib.util.spec_from_file_location(
-        "_hw_watchdog", Path(__file__).resolve().parent / "runner_watchdog.py")
-    if spec is None or spec.loader is None:
-        return None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return wfcommon.load_sibling(_HERE / "runner_watchdog.py", "_hw_watchdog", memo=False)
 
 
 def blocked_legibility(nodes, states, blocked):
@@ -20127,6 +20091,21 @@ def _notify_terminal_exhausted(run, event, tid, tids=None):
 _DOOR_MOD_NAME = "_hermes_workflows_door_cli"   # private bind, same law as _COMMON_PATH above
 
 
+def _door_module(verb):
+    """The CLI verbs' ONE door load (validate/redrive/dispatch/gc): the sibling
+    __init__.py, privately under `_DOOR_MOD_NAME`. A lone wf.py copy (no door
+    beside it) is the verb's own honest refusal, printed with its prefix; a
+    door that faults WHILE loading still raises, so the verb's own traceback is
+    the truth (never a false green, never a mislabelled "absent")."""
+    path = _HERE / "__init__.py"
+    if not path.is_file():
+        print(f"{verb}: no door module beside this runner (install the plugin dir, "
+              "not a lone wf.py copy)")
+        return None
+    return wfcommon.load_sibling(path, _DOOR_MOD_NAME, required=True, memo=False)
+
+
+
 def _cli_validate(argv):
     """`wf.py validate [--json] <graph.json>` — the door's validate pipeline on argv.
 
@@ -20163,15 +20142,10 @@ def _cli_validate(argv):
     if not graph_path.is_file():
         print(f"validate: not a readable file: {paths[0]}")
         return 2
-    _spec = importlib.util.spec_from_file_location(
-        _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-    if _spec is None or _spec.loader is None:
-        print("validate: no door module beside this runner (install the plugin dir, "
-              "not a lone wf.py copy)")
-        return 2
-    door = importlib.util.module_from_spec(_spec)
     try:
-        _spec.loader.exec_module(door)
+        door = _door_module("validate")
+        if door is None:
+            return 2
         res = door.act_validate({"graph_path": str(graph_path)})
     except Exception as e:   # the door itself faulted: no verdict, never a false green
         print(f"validate: door pipeline did not run: {type(e).__name__}: {e}")
@@ -20326,14 +20300,9 @@ if __name__ == "__main__":
                       "(usage: wf.py redrive <run_id> [--mode=same-fingerprint-resume|"
                       "new-fingerprint-rerun])")
                 sys.exit(2)
-        _rd_spec = importlib.util.spec_from_file_location(
-            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-        if _rd_spec is None or _rd_spec.loader is None:
-            print("redrive: no door module beside this runner (install the plugin dir, "
-                  "not a lone wf.py copy)")
+        _rd_door = _door_module("redrive")
+        if _rd_door is None:
             sys.exit(2)
-        _rd_door = importlib.util.module_from_spec(_rd_spec)
-        _rd_spec.loader.exec_module(_rd_door)
         _rd_out = json.loads(_rd_door.handle(_rd))
         if not _rd_out.get("ok"):
             print(f"REFUSED {sys.argv[2]} ({_rd_out.get('error_type', 'refused')}: "
@@ -20365,14 +20334,9 @@ if __name__ == "__main__":
             print(f"dispatch: spec file unreadable: {_dpe}")
             sys.exit(2)
         _dp = dict(_dp_spec_obj, action="dispatch")
-        _dp_spec = importlib.util.spec_from_file_location(
-            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-        if _dp_spec is None or _dp_spec.loader is None:
-            print("dispatch: no door module beside this runner (install the plugin dir, "
-                  "not a lone wf.py copy)")
+        _dp_door = _door_module("dispatch")
+        if _dp_door is None:
             sys.exit(2)
-        _dp_door = importlib.util.module_from_spec(_dp_spec)
-        _dp_spec.loader.exec_module(_dp_door)
         _dp_out = json.loads(_dp_door.handle(_dp))
         print(json.dumps(_dp_out, ensure_ascii=False, default=str))
         if _dp_out.get("error"):
@@ -20500,14 +20464,9 @@ if __name__ == "__main__":
                       "[--grace-days=N] [--age-days=N] [--cap-bytes=N] "
                       "[--cold-store=PATH] [--runs-root=PATH]... [--protect=NAME]... [--json])")
                 sys.exit(2)
-        _gc_spec = importlib.util.spec_from_file_location(
-            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
-        if _gc_spec is None or _gc_spec.loader is None:
-            print("gc: no door module beside this runner (install the plugin dir, "
-                  "not a lone wf.py copy)")
+        _gc_door = _door_module("gc")
+        if _gc_door is None:
             sys.exit(2)
-        _gc_door = importlib.util.module_from_spec(_gc_spec)
-        _gc_spec.loader.exec_module(_gc_door)
         _gc_out = json.loads(_gc_door.handle(_gc))
         if not _gc_out.get("ok"):
             print(f"REFUSED ({_gc_out.get('error_type', 'error')}: {_gc_out.get('error')})")

@@ -28,10 +28,86 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import hashlib, json, os, re, shlex, subprocess, sys, time
+import hashlib, importlib.util, json, os, re, shlex, subprocess, sys, threading, time
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
+
+# ---------- by-path sibling loading: the ONE loader ----------
+# The plugin is installed as loose files and every half loads its siblings by
+# PATH (the plugin is exec'd from a file path; a real `import wfcommon` would
+# bind a generic top-level name into the host's sys.modules — the import-purity
+# law, tests/test_import_purity_133387.py). The by-path load is therefore
+# forced; what is NOT forced is 24 hand-typed spec/exec dances carrying three
+# memo idioms and two fallback laws. These two functions are the one of each.
+_SIBLINGS = {}                     # (str(path), alias) -> module | None (a miss is remembered)
+_SIBLINGS_LOCK = threading.Lock()
+
+
+def sibling_path(name, beside=None):
+    """`<name>.py` beside `beside` (default: this module's directory), else the
+    sys.path-provided file of that NAME that ships beside a wfcommon.py. A
+    runner COPY executed with no sibling beside it (door copies, fake-home
+    stagings) is the case the second law serves; the co-located wfcommon.py is
+    the plugin-dir proof, so a bare host module that happens to share the name
+    (outcome, park_watch) never wins. Returns the beside-path when nothing
+    resolves: the caller's error names the place it looked."""
+    here = Path(beside) if beside is not None else Path(__file__).resolve().parent
+    cand = here / name
+    if cand.is_file():
+        return cand
+    for ent in list(sys.path):
+        try:
+            p = Path(ent or ".") / name
+            if p.is_file() and (Path(ent or ".") / "wfcommon.py").is_file():
+                return p
+        except Exception:
+            continue
+    return cand
+
+
+def load_sibling(path, alias, *, required=False, binder=None, memo=True):
+    """Load the module at `path` under the private `alias`; ONE failure law.
+
+    None = the file is absent or the load faulted — the honest-degradation
+    shape every OPTIONAL sibling keeps (the caller maps it to not-available,
+    never a raise). required=True is the broken-pack shape instead: an absent
+    file raises RuntimeError naming the path, and a fault WHILE loading
+    propagates as itself — the caller's own traceback/refusal text is the
+    truth, never a false green.
+
+    `binder` is handed the fresh module once, before it is cached: a sibling
+    that holds a reference to THIS wfcommon binds here, and a binder fault
+    makes the sibling unusable (None), never a half-bound module. `memo=False`
+    is for callers that keep their own cache (a test seam patches it), so the
+    memo table can never outrank the seam.
+    """
+    p = Path(path).resolve()
+    key = (str(p), alias)
+    if memo:
+        with _SIBLINGS_LOCK:
+            if key in _SIBLINGS:
+                return _SIBLINGS[key]
+    mod = None
+    try:
+        if p.is_file():
+            spec = importlib.util.spec_from_file_location(alias, p)
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                if binder is not None:
+                    binder(mod)
+    except Exception:
+        if required:
+            raise
+        mod = None
+    if mod is None and required:
+        raise RuntimeError(f"required sibling {p} is absent or unloadable")
+    if memo:
+        with _SIBLINGS_LOCK:
+            _SIBLINGS[key] = mod
+    return mod
+
 
 def graph_revision_for_snapshot(run_dir, data):
     """Return the canonical revision for the exact graph bytes a runner loaded.

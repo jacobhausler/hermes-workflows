@@ -30,29 +30,21 @@ kind = _common.kind   # the door consults the ONE node-kind table (wfcommon.NODE
 
 # bd_2026-11-13-9i1: the `start` verb's synthesizer — bound by path like its
 # siblings, and handed this door's own wfcommon so one YAML policy serves both.
-_ws_spec = importlib.util.spec_from_file_location("_hermes_workflows_wfstart",
-                                                  Path(__file__).resolve().parent / "wfstart.py")
-assert _ws_spec is not None and _ws_spec.loader is not None
-_wfstart = importlib.util.module_from_spec(_ws_spec)
-_ws_spec.loader.exec_module(_wfstart)
-_wfstart.bind_wfcommon(_common)
-# PR-4: orphan-held awareness — advisory session-lifecycle observers (docs/orphan-held.md).
-_ow_spec = importlib.util.spec_from_file_location("_hermes_workflows_orphan_watch",
-                                                  Path(__file__).resolve().parent / "orphan_watch.py")
-assert _ow_spec is not None and _ow_spec.loader is not None
-_orphan_watch = importlib.util.module_from_spec(_ow_spec)
-_ow_spec.loader.exec_module(_orphan_watch)
-_orphan_watch.bind(_common)
+# PR-4: orphan-held awareness — advisory session-lifecycle observers
+# (docs/orphan-held.md).
 # est-i9bn0 H: the mid-turn notice spool — runner notices reach a BUSY owner
 # inside the turn (tool-result digest, once per window), and turn-end leftovers
 # fold into ONE wake. Door-owned module bound by path like its siblings; every
 # handler below is fail-open (a fault returns None, never damages a tool call).
-_ns_spec = importlib.util.spec_from_file_location("_hermes_workflows_notice_spool",
-                                                  Path(__file__).resolve().parent / "notice_spool.py")
-assert _ns_spec is not None and _ns_spec.loader is not None
-_notice_spool = importlib.util.module_from_spec(_ns_spec)
-_ns_spec.loader.exec_module(_notice_spool)
-_notice_spool.bind(_common)
+_wfstart = _common.load_sibling(Path(__file__).resolve().parent / "wfstart.py",
+                                "_hermes_workflows_wfstart", required=True,
+                                binder=lambda m: m.bind_wfcommon(_common))
+_orphan_watch = _common.load_sibling(Path(__file__).resolve().parent / "orphan_watch.py",
+                                     "_hermes_workflows_orphan_watch", required=True,
+                                     binder=lambda m: m.bind(_common))
+_notice_spool = _common.load_sibling(Path(__file__).resolve().parent / "notice_spool.py",
+                                     "_hermes_workflows_notice_spool", required=True,
+                                     binder=lambda m: m.bind(_common))
 
 
 def _coerce_graph(graph):
@@ -5837,17 +5829,8 @@ def _wake_native():
     cannot be loaded — the seam maps that to not-delivered, never a raise."""
     global _WAKE_NATIVE
     if _WAKE_NATIVE is None:
-        try:
-            _wn_spec = importlib.util.spec_from_file_location(
-                "_hermes_workflows_wake_native",
-                Path(__file__).resolve().parent / "wake_native.py")
-            if _wn_spec is None or _wn_spec.loader is None:
-                return None
-            _mod = importlib.util.module_from_spec(_wn_spec)
-            _wn_spec.loader.exec_module(_mod)
-            _WAKE_NATIVE = _mod
-        except Exception:
-            return None
+        _WAKE_NATIVE = _common.load_sibling(Path(__file__).resolve().parent / "wake_native.py",
+                                            "_hermes_workflows_wake_native", memo=False)
     return _WAKE_NATIVE
 
 def _steer_session_row(title):
@@ -7073,18 +7056,9 @@ def _watchdog_module():
     tree copy. redrive CONSUMES this module's `redrive.request` continuation
     and its P40 grant ledger — one authority for both file shapes, no second
     scheduler and no second copy of the constant next to the tick's."""
-    try:
-        spec = importlib.util.spec_from_file_location(
-            "_hermes_workflows_runner_watchdog",
-            Path(__file__).resolve().parent / "runner_watchdog.py")
-        if spec is None or spec.loader is None:
-            return None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        mod.bind(_common)
-        return mod
-    except Exception:
-        return None
+    return _common.load_sibling(Path(__file__).resolve().parent / "runner_watchdog.py",
+                                "_hermes_workflows_runner_watchdog", memo=False,
+                                binder=lambda m: m.bind(_common))
 
 def _receipt_at(rec):
     """When a preserved receipt landed, read from the keys a record ACTUALLY
@@ -9065,12 +9039,10 @@ def register(ctx):
     # schema, and fail-open rule: node_telemetry.py (the docstring is its man
     # page). Cost: one module exec (defs only) + two os.environ reads.
     try:
-        _nt_spec = importlib.util.spec_from_file_location(
-            "_hermes_workflows_node_telemetry", HERE / "node_telemetry.py")
-        if _nt_spec is None or _nt_spec.loader is None:
+        _node_telemetry = _common.load_sibling(HERE / "node_telemetry.py",
+                                               "_hermes_workflows_node_telemetry")
+        if _node_telemetry is None:
             raise RuntimeError("node_telemetry.py not loadable")
-        _node_telemetry = importlib.util.module_from_spec(_nt_spec)
-        _nt_spec.loader.exec_module(_node_telemetry)
         _node_telemetry.register_observer_hooks(ctx)
     except Exception:
         pass  # fail-open: telemetry absent, plugin intact
