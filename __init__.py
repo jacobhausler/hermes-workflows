@@ -4021,8 +4021,8 @@ def _fan_quorum_echo(graph):
         if not isinstance(fo, dict) or not isinstance(fo.get("items"), list):
             continue
         n_wave = len(fo["items"])
-        mode, _race, quorum = _common.fan_quorum_face(fo, n_wave)
-        rows[n["id"]] = {"items": n_wave, "quorum": quorum, "mode": mode}
+        mode, _race, _quorum, bar = _common.fan_quorum_face(fo, n_wave)
+        rows[n["id"]] = {"items": n_wave, "quorum": bar, "mode": mode}
     return rows
 
 

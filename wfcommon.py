@@ -6846,22 +6846,25 @@ _FAN_DEFAULT_RACE_OPTOUT = (
 
 def fan_quorum_face(fo, n_wave):
     """The ONE arithmetic for a fan-out's commit bar (w3-09): (mode, race,
-    quorum). The door echoes this face in the run reply and the runner schedules
-    from it, so the number an author reads is the number the wave runs under.
+    quorum, bar). The runner schedules from `quorum` — the pre-existing variable,
+    byte-for-byte, INCLUDING its wait-all reading (a wait-all wave still commits
+    partial credit at the majority bar; that is the #12b law and it is not this
+    refactor's to change) — and the door echoes `bar`, the number a reader should
+    see: the whole wave for a wait-all, the bar otherwise.
 
-    The ruled default (bd_2026-11-13-eh1) is UNCHANGED here: n>=3 with no
-    authored policy RACES at the implicit majority (n//2+1), `quorum_mode:"all"`
-    waits for every item, an explicit `quorum` keeps its exact pre-flip bar, and
-    n<=2 waits for every item (majority and wait-all coincide at 1-of-1)."""
+    The ruled default (bd_2026-11-13-eh1) is UNCHANGED: n>=3 with no authored
+    policy RACES at the implicit majority (n//2+1), `quorum_mode:"all"` waits for
+    every item, an explicit `quorum` keeps its exact pre-flip bar, n<=2 waits."""
     explicit = fo.get("quorum")
     wait_all = fo.get("quorum_mode") == "all"
     auto_race = (explicit is None and not wait_all
                  and n_wave >= FANOUT_DEFAULT_RACE_MIN_ITEMS)
+    quorum = explicit or (n_wave // 2 + 1)
     if explicit is not None:
-        return "explicit", True, explicit
+        return "explicit", True, quorum, quorum
     if auto_race:
-        return "race", True, n_wave // 2 + 1
-    return "all", False, n_wave
+        return "race", True, quorum, quorum
+    return "all", False, quorum, n_wave
 
 
 def fan_default_race_warnings(nodes):
