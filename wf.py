@@ -1058,7 +1058,7 @@ def _wake_owner_text(run_id, event, run_dir=None, failed_node_logs=None, transit
         pointers += f" run_dir={json.dumps(str(run_dir))}"
     if failed_node_logs:
         pointers += f" failed_node_logs={json.dumps(list(failed_node_logs))}"
-    return (f"[runner-authored/v1] run_id={json.dumps(str(run_id))} "
+    return (f"[{_WAKE_TEXT_PROTOCOL}] run_id={json.dumps(str(run_id))} "
             f"event={json.dumps(event)}{pointers} \u2014 {body}")
 
 # ---------- wake-noise control: [SILENT] verdict + per-node wake tiers (WF-GRAFT-1) ----------
@@ -1772,11 +1772,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-_WAKE_SCHEMA = "wake-observe/v2"   # the ONLY schema the runner ever persists
-# v2 is v1 plus the FIRST-CLASS transition trio skey/rev/attempts (E12): the
-# dedupe law's own inputs are JSON fields, not substrings of a double-escaped
-# text payload. v1 rows stay readable forever (legacy string parse: the `|x:`
-# payload still rides the text and the identity, kept for one release).
+_WAKE_SCHEMA = "wake-observe/v2"   # ledger schema, independent of wire text
+_WAKE_TEXT_PROTOCOL = "runner-authored/v1"
+# The |x: discriminant is part of v1 wire text AND the persisted wake id.
+# Changing its encoding requires a new protocol and old-id dedupe; adding
+# first-class ledger fields neither changes nor sunsets the v1 identity.
 
 def _wake_opener():
     """Fresh no-redirect opener per call. Module-level would share urllib's
@@ -2088,16 +2088,17 @@ def _wake_identity(run, event, key, graph=None, rev=None):
       run.failed     -> the committed failed-node set + graph fingerprint + rev.
     A failed decision whose node records/graph cannot be read returns None:
     silence is safer than a duplicate paid owner turn."""
+    keyed_v1 = f"{event}|x:{key}" if key is not None else None
     if event == "node.action_required":
         # The commit observer captured the revision under graph.lock. Delivery
         # may invoke an owner amend, so never re-bind this transition to its head.
-        return f"{event}|x:{key}" if key is not None else None
+        return keyed_v1
     # rev may be handed in by a caller that already parsed the ledger for this
     # decision (notify shares ONE events.jsonl read across both consumers);
     # None reads it directly, exactly as before.
     rev = _wake_rev(run) if rev is None else rev
-    if key is not None:
-        return f"{event}|x:{key}|r{rev}"
+    if keyed_v1 is not None:
+        return f"{keyed_v1}|r{rev}"
     gfp = None
     try:
         gfp = graph_fingerprint(jload(run / "graph.json", {}) or {})
@@ -3681,8 +3682,7 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     row is TRI-STATE: true/false/null = delivered/try-later/nowhere-ever;
     wake-observe/v2 rows additionally expose the transition trio
     ``skey``/``rev``/``attempts`` as first-class JSON fields — zero substring
-    parsing, while the legacy ``|x:`` payload stays in the text for one
-    release);
+    parsing; the ``|x:`` discriminant remains part of ``runner-authored/v1``);
     a duplicate of a SETTLED instance — delivered or nowhere-ever — writes
     nothing to the ledger and makes no POST, while a delivered:false row keeps
     the retry path open. SETTLING A REPLAY (est-sy342.73 item 1): "writes
