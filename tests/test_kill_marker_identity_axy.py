@@ -32,7 +32,14 @@ common = door._common
 
 
 def put(path, value):
-    path.write_text(json.dumps(value))
+    # The way the product writes: act_amend lands graph.json as a tmp file plus
+    # os.replace (atomic rename, new inode). An in-place rewrite models a write
+    # the product never performs — and a same-tick in-place rewrite of equal
+    # byte length can carry a byte-identical (mtime_ns, size) stamp, which no
+    # cache keyed on those may be asked to tell apart.
+    tmp = path.with_name(path.name + f'.{os.getpid()}.tmp')
+    tmp.write_text(json.dumps(value))
+    os.replace(tmp, path)
 
 
 class KillMarkerIdentity(unittest.TestCase):
