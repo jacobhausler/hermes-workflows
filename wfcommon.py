@@ -1654,6 +1654,11 @@ STRAGGLER_GRACE_S = 180
 FANOUT_DEFAULT_RACE_MIN_ITEMS = 3
 
 
+def implicit_quorum(n):
+    """Strict majority; the caller owns whether the wave races or waits."""
+    return n // 2 + 1
+
+
 def straggler_verdict(now_ts, finish_ts, launch_ts, durations_s, open_idx, *,
                       grace_s=STRAGGLER_GRACE_S):
     """The pure cohort math behind the fanout.stragglers wake — no clock, no
@@ -6804,7 +6809,7 @@ def fan_default_race_warnings(nodes):
             if n_wave < FANOUT_DEFAULT_RACE_MIN_ITEMS:
                 continue                                # n<=2 waits for every item
             wave = (f"the {n_wave}-item wave races at the implicit majority "
-                    f"({n_wave // 2 + 1} of {n_wave} = n//2+1)")
+                    f"({implicit_quorum(n_wave)} of {n_wave} = n//2+1)")
         elif isinstance(fo.get("items_from"), str):
             wave = (f"items_from sizes the wave at launch, so a wave of >="
                     f"{FANOUT_DEFAULT_RACE_MIN_ITEMS} items races at the implicit "
