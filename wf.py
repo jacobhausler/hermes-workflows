@@ -93,6 +93,11 @@ active_child = wfcommon.active_child
 seat_forbidden_models = wfcommon.seat_forbidden_models
 validate_graph = wfcommon.validate_graph
 own_table_memo = wfcommon.own_table_memo
+# tests/test_deleted_cwd_resume_5c37b19.py swaps wf.when_true to delete gates/
+# mid-loop: the seam only intercepts while BOTH gate-skip call sites resolve
+# this module global (not wfcommon's attribute), so the binding and the bare
+# calls below move together.
+when_true = wfcommon.when_true
 # runner API read by tests as wf.<name> (fingerprints, reading, receipts):
 graph_fingerprint = wfcommon.graph_fingerprint
 FP_RULE_VERSION = wfcommon.FP_RULE_VERSION
@@ -17286,9 +17291,9 @@ def main(run_id):
             # first — a false `when` skips a wait-gate too (the two branches
             # used to decide this one job twice).
             try:
-                cond = wfcommon.when_true(gate, outputs,
-                                          records=wfcommon.meta_reader_for(run, rs.byid),
-                                          byid=rs.byid)
+                cond = when_true(gate, outputs,
+                                 records=wfcommon.meta_reader_for(run, rs.byid),
+                                 byid=rs.byid)
             except Exception as e:  # broken 'when' FAILS SAFE: hold for the operator
                 cond = True
                 log(run, "gate.when_error", node=gate["id"], error=str(e))
@@ -17480,9 +17485,9 @@ def main(run_id):
                 if n.get("when") is not None:
                     _passed = True
                     try:
-                        _passed = wfcommon.when_true(n, outputs,
-                                                     records=wfcommon.meta_reader_for(run, rs.byid),
-                                                     byid=rs.byid)
+                        _passed = when_true(n, outputs,
+                                            records=wfcommon.meta_reader_for(run, rs.byid),
+                                            byid=rs.byid)
                     except Exception as _we:
                         log(run, "agent.when_error", node=n["id"],
                             error=f"{type(_we).__name__}: {_we}", when=n.get("when"))
