@@ -5708,6 +5708,107 @@ def _graph_lock(r):
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
 
+def _amend_rows(r):
+    """amends.jsonl read as RECORDS: (rows, torn). `torn` is True when content
+    after the last parseable row exists (a write caught mid-append) — the
+    swallowed bytes may carry a LATER graph, so no reader may take rows[-1] as
+    the head's intent (w2-29)."""
+    try:
+        text = (r / "amends.jsonl").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return [], False
+    rows, torn = [], False
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            torn = True
+            break
+        if not isinstance(row, dict):
+            torn = True
+            break
+        rows.append(row)
+    return rows, torn
+
+
+def _graph_json_bytes(graph):
+    """THE graph.json serializer — the amend write and every comparison against
+    its bytes ride this one function, so a "did it land?" test can never be a
+    second encoding of the same intent (w2-29)."""
+    try:
+        return json.dumps(graph, ensure_ascii=False, indent=2).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+
+
+def _amend_landed_bytes(row):
+    """The EXACT graph.json bytes a landed amendment of `row` leaves, or None
+    when the row names no graph."""
+    new = row.get("new")
+    return _graph_json_bytes(new) if isinstance(new, dict) else None
+
+
+def _amend_commit_repair(r):
+    """w2-29 (D44): amends.jsonl is appended BEFORE graph.json is atomically
+    replaced, so a crash between the two leaves a ledger row naming a graph
+    that never landed — and the derived revision token (seq = ledger line
+    count) moves for an amendment that did not happen. COMPLETION, never
+    rollback: the last row's `new` bytes are re-applied through tmp+replace.
+    Idempotent (a reconciled pair is a byte-equal no-op) and fail-closed — a
+    TORN tail is NOT reconciled, because the line it swallowed may carry a
+    later graph and "repairing" from the row before it would roll that graph
+    back. Callers hold no door lock; the write takes _graph_lock. Returns the
+    repaired revision, or None when there was nothing to do."""
+    rows, torn = _amend_rows(r)
+    if torn or not rows:
+        return None
+    want = _amend_landed_bytes(rows[-1])
+    if want is None:
+        return None
+    p = r / "graph.json"
+    try:
+        if p.read_bytes() == want:
+            return None
+    except OSError:
+        return None
+    with _graph_lock(r):
+        try:
+            if p.read_bytes() == want:
+                return None        # a concurrent writer completed it
+        except OSError:
+            return None
+        tmp = r / f"graph.json.{os.getpid()}.tmp"
+        tmp.write_bytes(want)
+        os.replace(tmp, p)
+    return _graph_revision(r)
+
+
+def _append_amend_row(r, row):
+    """Append ONE amends.jsonl row and make it a LINE (w2-29). The row is the
+    commit's INTENT and lands before graph.json, so a crash mid-write leaves a
+    partial line — and the next append landing flush against it would merge two
+    intents into one unparseable record. Terminate an unterminated tail first,
+    then append+fsync, so a landed row is a durable, complete record before the
+    graph replace that completes the commit."""
+    with (r / "amends.jsonl").open("a+b") as fh:
+        try:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() > 0:
+                fh.seek(-1, os.SEEK_END)
+                if fh.read(1) != b"\n":
+                    fh.write(b"\n")
+        except OSError:
+            pass
+        fh.write((json.dumps(row) + "\n").encode("utf-8"))
+        try:
+            fh.flush()
+            os.fsync(fh.fileno())
+        except OSError:
+            pass
+
+
 def _release_core(r, gate_id, answer, ui=False):
     """ONE gate-answer path for tool and UI. Stale answers never block: the answer
     file is overwritten iff absent-or-stale; the gate re-holds unless the efp
@@ -6541,6 +6642,12 @@ def act_amend(args):
     r, bad = _require_run(args)
     if bad:
         return bad
+    # w2-29 (D44): reconcile the two-file commit BEFORE any read of the graph.
+    # The ledger row lands first, so a crash between it and the graph replace
+    # leaves a row naming a graph that never landed; completing it here means
+    # the patch base, the preview and the CAS head all read the ONE graph the
+    # ledger names. Never a dry_run write: this completes an EARLIER commit.
+    _repaired = _amend_commit_repair(r)
     _patch = args.get("patch")
     if _patch is not None and (args.get("graph") or args.get("graph_path")):
         return {"error": "patch and graph/graph_path are exclusive — patch edits the "
@@ -6744,6 +6851,8 @@ def act_amend(args):
             out["amend_warnings"] = _race_rows
         if _full:
             out["graph_diff"] = _graph_unified_diff(old, new)
+        if _repaired:
+            out["graph_commit_repaired"] = _repaired
         return out
     # est-orcj9.141 (reworked per the #786 review): the author-error guard, scoped
     # to COLLATERAL. A def edit the amendment itself makes IS the expressed
@@ -6801,15 +6910,15 @@ def act_amend(args):
         # exist yet (a detached run's first amend: the door creates it with
         # its own graph.amended row) therefore costs nothing: the watch
         # reads from byte zero and only rows naming THIS request can credit.
-        (r / "amends.jsonl").open("a").write(
-            json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                        "old": jload(r / "graph.json"), "new": new,
-                        # #19: the row names the head it was written against and
-                        # whether the caller pinned it (cas:true = refused-if-stale).
-                        "base_revision": _base_rev,
-                        "cas": args.get("graph_revision") is not None}) + "\n")
+        _append_amend_row(r, {
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "old": jload(r / "graph.json"), "new": new,
+            # #19: the row names the head it was written against and
+            # whether the caller pinned it (cas:true = refused-if-stale).
+            "base_revision": _base_rev,
+            "cas": args.get("graph_revision") is not None})
         tmp = r / f"graph.json.{os.getpid()}.tmp"
-        tmp.write_text(json.dumps(new, ensure_ascii=False, indent=2))
+        tmp.write_bytes(_graph_json_bytes(new))
         os.replace(tmp, r / "graph.json")
         _new_rev = _graph_revision(r)
         # est-sy342.50 (review round 3): the FULL new revision is the identity
@@ -6947,6 +7056,7 @@ def act_amend(args):
             **({"lane_wreckage": _lane_wreckage} if _lane_wreckage else {}),
             **({"knobs_frozen": _knobs_frozen} if _knobs_frozen else {}),
             **({"amend_warnings": _race_rows} if _race_rows else {}),
+            **({"graph_commit_repaired": _repaired} if _repaired else {}),
             **preview}
 
 def act_stop(args):
