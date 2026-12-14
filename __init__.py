@@ -2259,7 +2259,10 @@ def _offline_core_provider_ids(cfg):
         return any(auth.has_usable_secret(_scoped_key_env(name)) for name in names if name)
 
     def stored(slug):
-        for row in store.get(slug, ()):
+        entries = store.get(slug)
+        if not isinstance(entries, (list, tuple)):
+            return False
+        for row in entries:
             if not isinstance(row, dict) or row.get("last_status") == "dead":
                 continue
             source = str(row.get("source") or "")

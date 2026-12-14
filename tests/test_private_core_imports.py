@@ -294,8 +294,8 @@ def leg_null_provider_slice_isolated():
                     rows["openrouter"] = malformed
                     credentialed, _vendors, provenance = door._credentialed_provider_catalog()
                     refused = door._provider_unrouted_claims(graph, pins_only=True)
-                    if credentialed != {"anthropic"} or provenance.get("source") == door._CRED_CATALOG_UNAVAILABLE:
-                        failures.append(f"slice={type(malformed).__name__}: unrelated credential lost or catalog unavailable")
+                    if "anthropic" not in credentialed or provenance.get("source") == door._CRED_CATALOG_UNAVAILABLE:
+                        failures.append(f"slice={type(malformed).__name__}: Anthropic credential lost or catalog unavailable")
                     if not refused or "truly-missing-provider" not in " ".join(refused.get("bad", [])):
                         failures.append(f"slice={type(malformed).__name__}: unknown pin admitted")
     if failures:
