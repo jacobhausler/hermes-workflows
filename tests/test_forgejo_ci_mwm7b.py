@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Forgejo CI lane contract (est-mwm7b): .forgejo/workflows/ci.yml mirrors the
-GitHub gates on the estate runner without any hosted action.
+"""Forgejo CI lane contract (est-mwm7b): the trunk workflow owns the gates.
+The generated GitHub mirror keeps its own hosting adapter. Job labels and
+ordered step names, then the entire generated file, must match the projection.
 
 Pinned, in the order the checks run: no job container; ledgers travel through
 the forge's generic package registry and no step names an absolute host path;
@@ -28,6 +29,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -90,6 +92,24 @@ def steps(text):
     if name is not None:
         flush()
     return out
+
+
+def job_step_names(text):
+    """The displayed names in job and step order, not a global set of labels."""
+    jobs = re.split(r"(?m)^  ([\w-]+):\n", text.split("\njobs:\n", 1)[1])
+    return [(job, re.findall(r"(?m)^    name: (.+)$", body),
+             [name for name, _ in steps(body)])
+            for job, body in zip(jobs[1::2], jobs[2::2])]
+
+
+_mirror = subprocess.run([sys.executable, str(ROOT / "ci" / "workflow_mirror.py")],
+                         capture_output=True, text=True, timeout=10)
+check("GitHub CI job and ordered step names match the Forgejo projection",
+      _mirror.returncode == 0 and job_step_names(gh) == job_step_names(_mirror.stdout),
+      _mirror.stderr.strip() or "regenerate with bash ci/ci-parity.sh --write-github")
+check("GitHub CI is the generated Forgejo projection, including gate bodies",
+      _mirror.returncode == 0 and gh == _mirror.stdout,
+      "regenerate with bash ci/ci-parity.sh --write-github")
 
 
 def step_bodies(text, want):
@@ -352,7 +372,7 @@ for leg in ("Validate plugin against pinned hermes",
             "PR-tag doc audit (CONTRIBUTING: stale open-PR tags block)"):
     check(f"leg pinned by name: {leg}", bool(step_bodies(ci, leg)))
 
-pin_expr = r"sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml"
+pin_expr = r"sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .forgejo/workflows/ci.yml"
 PIN_STEP = "Image pin equals the CI pin"
 # A comparison whose failure is swallowed is not a check: the review's other
 # spelling of the same hole was `test "$IMG" = "$PIN" || true` sitting green at
@@ -387,9 +407,12 @@ check("every job that runs tests asserts the image's baked pin, compares it, and
 check("…and the pin has teeth: `|| true` and `|| :` on the comparison each redden it (FU-2)",
       all(any("launders" in o for o in pin_step_offences(mutate(ci, kind)))
           for kind in ("pin-true", "pin-colon")))
-check("image build reads the same pin", pin_expr in img)
+# The separately deployed image workflow still consumes the generated pin at
+# this compatibility path. The byte-equality gate above ties it to Forgejo.
+check("image build reads the generated mirror pin",
+      pin_expr.replace(".forgejo/", ".github/") in img)
 m = re.search(r"^  HERMES_PIN: ([0-9a-f]{40})", gh, re.M)
-check("the GitHub ci.yml still writes HERMES_PIN where the expression reads it", m is not None)
+check("the GitHub ci.yml still writes HERMES_PIN where the image reads it", m is not None)
 
 # The claim the headers make. `gates` runs no tests and does not assert the
 # baked pin, which is correct — so the headers may not say "every job".
