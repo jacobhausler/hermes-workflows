@@ -165,11 +165,21 @@ GATE = {"id": "g1", "type": "gate", "question": "Ship the change?",
         "hold_timeout": 600}
 AGENT = {"id": "n1", "type": "agent", "goal": "g"}
 
+
+def stamp_hold(r, nodes, since):
+    byid = {n["id"]: n for n in nodes}
+    (r / "gates" / "g1.held.json").write_text(json.dumps({
+        "since": since, "_def": wf.efp(byid, byid["g1"]),
+        "fp_rule_version": wf.FP_RULE_VERSION,
+    }))
+
+
 try:
     # ============ B/F: the held-gate ASK rides its payload, source-stamped ============
     NODES = [GATE, AGENT]
     r = mk_run("s20-ask", {"name": "s20-ask", "nodes": NODES})
-    (r / "gates" / "g1.held.json").write_text(json.dumps({"since": time.time() - 123}))
+    since = time.time() - 123
+    stamp_hold(r, NODES, since)
     b = len(POSTS)
     v = wf.notify(r, "gate.held", key="g1:hdefA", node="g1")
     row = rows(r)[-1]
@@ -206,6 +216,7 @@ try:
     # re-fire: an amended ASK adjudicates; a settled redrive costs zero turns
     amended = dict(GATE, question="Ship the change? v2 (Bearer SYNTHGATE says hi)")
     (r / "graph.json").write_text(json.dumps({"name": "s20-ask", "nodes": [amended, AGENT]}))
+    stamp_hold(r, [amended, AGENT], since)  # same controlled epoch, valid amended face
     v = wf.notify(r, "gate.held", key="g1:hdefB", node="g1")
     t2 = rows(r)[-1]["text"]
     check("re-fire: the diff verdict names exactly the moved field",
@@ -297,7 +308,7 @@ try:
     NODES = [dict(GATE, wake_tier="silent"), AGENT]
     r = mk_run("s20-dnd", {"name": "s20-dnd", "nodes": NODES})
     byid = {n["id"]: n for n in NODES}
-    (r / "gates" / "g1.held.json").write_text(json.dumps({"since": time.time() - 60}))
+    stamp_hold(r, NODES, time.time() - 60)
     commit_node(r, byid, "n1", "failed")
     v = wf.notify(r, "gate.held", key="g1:hdefA", node="g1")
     sup = [x for x in rows(r) if x.get("suppressed") == "wake_tier:silent"]
@@ -340,7 +351,7 @@ try:
                                                               {"id": "x2", "type": "agent", "goal": "g",
                                                                "after": ["x1"]}]})
     byid = {n["id"]: n for n in json.loads((r / "graph.json").read_text())["nodes"]}
-    (r / "gates" / "g1.held.json").write_text(json.dumps({"since": time.time()}))
+    stamp_hold(r, list(byid.values()), time.time())
     commit_node(r, byid, "x1", "failed")
     commit_node(r, byid, "x2", "failed")
     wf.notify(r, "gate.held", key="g1:hdefA", node="g1")          # delivered ASK
