@@ -1,5 +1,10 @@
 # Changelog
 
+<!-- doc-refs: historical — a changelog entry cites the repository tree at the
+release it describes. Paths named below (`tests/…`, `scripts/…`) are that tree's
+addresses, not members of the current release ZIP; links are still resolved by
+tests/test_docs_surface_drift.py. -->
+
 ## 2.7.2 — 2026-12-13
 
 - desktop: the WORKFLOWS view ships the RC11 reskin — a complete visual

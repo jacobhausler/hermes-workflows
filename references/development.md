@@ -19,7 +19,7 @@ for the failing state, and bank a work-in-progress commit before the child hits 
 turn cap. If a lane still dies with work uncommitted, recovery exists:
 
 ```sh
-python3 scripts/lane_recover.py --run <id> --node <node> [--out <dir>]
+python3 scripts/lane_recover.py --run <id> --node <node> [--out <dir>]   # source-only: repo checkout
 ```
 
 It replays the lane's journaled file writes from the profile's session database
@@ -27,7 +27,7 @@ It replays the lane's journaled file writes from the profile's session database
 an unmatched-patch report with `--out`. The replay and the prompt-side hygiene
 preamble are pinned by their tests under `tests/`. The re-add exits for a lane
 branch a dead attempt left behind are on the same one page as the rest of the
-wreckage drill: [../scripts/lane-recovery.md](../scripts/lane-recovery.md).
+wreckage drill: `scripts/lane-recovery.md` in the source checkout (source-only).
 
 ## AGENTS.md hint cap (the 32,000-char trap)
 

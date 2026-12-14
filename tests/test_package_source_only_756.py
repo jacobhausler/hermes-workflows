@@ -108,6 +108,17 @@ SOURCE_ONLY_TESTS = {
     "tests/test_11_integration_lane_supervisor.py",
     "tests/test_11_integration_team.py",
     "tests/test_harness_probe_and_park_races.py",
+    # hwsep-qo3 (integration): the builder is checkout-only — these seven drive
+    # scripts/pack.py (build/verify/provenance/seam pins) and cannot run from an
+    # unpacked root. Excluded like the source-only families above; the reasons
+    # ride pack.py's SOURCE_ONLY_TESTS ledger.
+    "tests/test_packaging.py",
+    "tests/test_package_source_only_756.py",
+    "tests/test_pack_provenance_w2n05.py",
+    "tests/test_pack_provenance_wd1zu.py",
+    "tests/test_release_zip_1nkx.py",
+    "tests/test_version_truth_159.py",
+    "tests/test_post_exit_strip_xwvu9.py",
 }
 # A shipped test that loads/executes `<root> / "scripts" / "<file>"` needs that file in the ZIP.
 # est-sy342.87: this spelling scan is REPLACED by the guard-aware dependency
@@ -447,9 +458,13 @@ def main():
         for path in sorted(SOURCE_ONLY_TESTS):
             assert path not in members, f"source-only test shipped without its inputs: {path}"
             print("PASS source-only test excluded:", path)
-        for path in ("tests/test_packaging.py", "tests/test_package_source_only_756.py",):
-            assert path in members, f"package regression gate omitted: {path}"
-            print("PASS package gate still ships:", path)
+        for path in ("tests/test_packaging.py", "tests/test_package_source_only_756.py",
+                     "tests/test_pack_provenance_w2n05.py", "tests/test_pack_provenance_wd1zu.py",
+                     "tests/test_release_zip_1nkx.py", "tests/test_version_truth_159.py",
+                     "tests/test_post_exit_strip_xwvu9.py"):
+            assert path not in members, f"builder-driving test shipped without the builder: {path}"
+            assert pack._denied(path), f"builder-driving test is not declared source-only: {path}"
+            print("PASS builder-driving test is checkout-only:", path)
         # Derived sweep: no shipped test may reference an unshipped scripts/
         # file. est-sy342.87: guard-aware dependency resolution (script_deps)
         # replaces the spelling scan — a join behind the checkout guard is not
@@ -633,7 +648,15 @@ def main():
             "shipped .mjs tests need unshipped fixtures:\n  " + "\n  ".join(broken_fixtures)
         print("PASS no shipped .mjs test needs an unshipped fixture")
         reasons = getattr(pack, "SOURCE_ONLY_TESTS", {})
-        assert set(reasons) == SOURCE_ONLY_TESTS, "each exclusion needs an explicit include decision"
+        # hwsep-qo3: the denylist is the ONE membership authority, so the reason
+        # ledger only covers the builder-driving rows (7), not all 51. The pin is
+        # two-sided: the ledger may not name a row this set omits, every row it
+        # names must really be denied, and every reason must be non-empty.
+        assert reasons, "builder-driving exclusions need an explicit reason ledger"
+        assert set(reasons) <= SOURCE_ONLY_TESTS, \
+            f"reason ledger names a row this set does not exclude: {sorted(set(reasons) - SOURCE_ONLY_TESTS)}"
+        assert all(pack._denied(path) for path in SOURCE_ONLY_TESTS), \
+            "a source-only row is not denied by the pack ledger"
         assert all(isinstance(reason, str) and reason.strip() for reason in reasons.values())
         print("PASS each source-only exclusion has a reason")
     return 0

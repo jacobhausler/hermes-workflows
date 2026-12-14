@@ -26,7 +26,6 @@
    {
     "id": "intake",
     "type": "agent",
-    "model": "worker",
     "goal": "Enumerate the OPEN items in the work queue: {run.work_queue}. If it names a file, read it; if a command, run it read-only; if a URL, fetch it. Reduce each open item to exactly {id, title, work}: id = the queue's own stable identifier, title = one line, work = the COMPLETE instructions for that item copied faithfully (do not summarize away constraints). Skip items already closed or in flight from a prior run (their done-contract marks them). Return every open item, not a sample.",
     "schema": {
      "type": "object",
@@ -69,7 +68,6 @@
     "after": [
      "intake"
     ],
-    "model": "worker",
     "fanout": {
      "items_from": "intake.items",
      "goal": "Execute exactly ONE work item. Rails (standing rules, verbatim): {run.executor_rule}. Item {item.id} -- {item.title}. Complete instructions: {item.work}. Return status done/partial/blocked, the actions you took (measured numbers only), and receipt lines suitable for a ledger. Your schema `id` must be the literal item id: {item.id}"
@@ -112,7 +110,6 @@
     "after": [
      "lanes"
     ],
-    "model": "manager",
     "goal": "Independent verification: for every lane result in Inputs claiming done, RE-RUN its own read-back (re-stat the file, re-count, re-grep, re-run the check command) \u2014 never accept a lane's self-report as proof. For partial/blocked, confirm the stated blocker is real and not a transient. List verified_ok (one line per proven item naming the proof you personally observed) and discrepancies (claim vs what you found).",
     "schema": {
      "type": "object",
@@ -142,7 +139,6 @@
     "after": [
      "verify"
     ],
-    "model": "manager",
     "inputs": [
      "intake",
      "lanes",

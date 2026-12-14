@@ -17,7 +17,9 @@ from the shipped bytes:
    zero token cost;
  - every `when` parses under the bounded grammar;
  - the cards sidecar drives the derived diagram (fresh bytes, DIAGRAM LAW);
- - the map README and the tested tour carry the entry;
+ - the lists that market the examples stay honest: every graph row on the map
+   and every example the tour links is a file on disk (hwsep-iyc w1-08: the
+   presence of this graph in the prose is not a property a reader can act on);
  - on a clean seat the pinned capability class `council_a` refuses the launch
    BY NAME with the valid list (the blind-council contract).
 """
@@ -26,6 +28,7 @@ import io
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -122,13 +125,20 @@ r = subprocess.run([sys.executable, str(ROOT / "scripts" / "graph_diagram.py"),
 check(r.returncode == 0, "derived diagram candidate is fresh (--check green)",
       (r.stdout + r.stderr)[:300])
 
-# the map and the tour carry the entry
-row = [ln for ln in (ROOT / "examples" / "README.md").read_text().splitlines()
-       if "rubric-repair" in ln]
-check(len(row) >= 1, "examples/README.md map row exists")
-tour = (ROOT / "references" / "example-tour.md").read_text()
-check("rubric-repair" in tour and "disagree" in tour.lower(),
-      "references/example-tour.md carries the tour entry with the STOP rule")
+# The map and the tour stay honest in the only way a reader can check: every
+# graph either names must be a file on disk (hwsep-iyc w1-08 — the old pin read
+# for the words "rubric-repair"/"disagree", which stayed green while the map
+# also carried rows for graphs the release ZIP does not ship).
+map_rows = re.findall(r"\]\(([a-z]+/[^)\s]+\.json)\)",
+                      (ROOT / "examples" / "README.md").read_text())
+dead_map = [t for t in map_rows if not (ROOT / "examples" / t).is_file()]
+check(bool(map_rows) and not dead_map,
+      "every graph row on the examples map resolves to a file", str(dead_map))
+tour_rows = re.findall(r"\]\((\.\./examples/[^)\s]+)\)",
+                       (ROOT / "references" / "example-tour.md").read_text())
+dead_tour = [t for t in tour_rows if not (ROOT / "references" / t).is_file()]
+check(bool(tour_rows) and not dead_tour,
+      "every example the tour links is a file on disk", str(dead_tour))
 
 # capability-class law, PINNED (blind-council precedent): on a clean seat the
 # re-score pin refuses BY NAME with the valid list — never a silent downgrade.

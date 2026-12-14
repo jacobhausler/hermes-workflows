@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,23 +52,8 @@ PACKAGE_NAME = f"hermes-workflows-{VERSION}"
 # Readers must tolerate sidecars written BEFORE this field: the door reads the
 # gap as null, never an invented origin (tests/test_version_truth_159.py D10).
 #
-# w2N-05 (gauntlet-2, attack-the-premise F1): byte-identical builds are
-# DETERMINISM evidence, never provenance — two identically dirtied clones
-# build byte-identical, identically mis-stamped zips. Provenance is therefore
-# DERIVED, not asserted: the build refuses unless `git status --porcelain`
-# over the PACK SURFACE (every declared include path/pattern, which covers
-# tracked edits, staged-not-committed rows, deletions, and untracked files the
-# ZIP would swallow via the globs) is empty — then the packed bytes ARE the
-# tree at the HEAD that `_source_commit()` stamps. Dirt elsewhere cannot
-# change a ZIP byte, so it does not gate. Where git cannot answer at all
-# (packing an export tree outside any repo), the stamp is either an explicit
-# operator pin (claim owned by the packer) or the honest "unknown" — nothing
-# is asserted about bytes the builder cannot see. The gate assumes the packing
-# root IS the repository root (release recipe: clone root; suite: this
-# checkout). A lane that must pack a dirtied surface sets
-# HERMES_WF_PACK_ALLOW_DIRTY=1: the build proceeds, the stamp is then
-# ASSERTED, and the refusal text says so. Pinned by
-# tests/test_pack_provenance_w2n05.py.
+# Provenance: only a clean tracked package surface can derive its stamp from
+# HEAD. The explicit dirty-byte waiver never waives the membership check.
 _COMMIT_PIN = re.compile(r"^[0-9a-f]{40}$")
 _REPO_PIN = re.compile(r"^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$")
 
@@ -152,35 +138,12 @@ def install_provenance(commit: str) -> bytes:
 
 
 def dirty_tree_report() -> list[str]:
-    # Dirty-tree law: collect_sources ships WORKING-TREE bytes, so a tracked
-    # modification (or a staged deletion) under the stamped rev is the lie
-    # install.json tells about its own bytes — refuse the build (gauntlet-1
-    # provenance finding). Untracked files ship only through the include
-    # patterns, so those paths are reported too; the rest of the untracked
-    # surface (residue dirs, caches) cannot travel and never trips the gate.
-    # Override: HERMES_WF_PACK_ALLOW_DIRTY=1 (non-git dist paths own the truth).
     if os.environ.get("HERMES_WF_PACK_ALLOW_DIRTY", "").strip() == "1":
         return []
-    reasons: list[str] = []
-    status = subprocess.run(
-        ["git", "status", "--porcelain", "-uno"], cwd=ROOT,
-        capture_output=True, text=True, timeout=15,
-    )
-    if status.returncode != 0:
-        reasons.append("build tree is not a usable git checkout "
-                       "(no trustworthy rev to stamp)")
-    elif status.stdout.strip():
-        reasons.extend(f"dirty tracked path: {line}"
-                       for line in status.stdout.splitlines() if line.strip())
-    listing = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard", "--",
-         *INCLUDE_PATTERNS], cwd=ROOT, capture_output=True, text=True, timeout=15,
-    )
-    if listing.returncode == 0:
-        reasons.extend(
-            f"untracked path matched by an include pattern (no blob at any rev): {line}"
-            for line in listing.stdout.splitlines() if line.strip())
-    return reasons
+    dirty = _dirty_pack_surface(ROOT)
+    if dirty is None:
+        return ["build tree is not a usable Git checkout"]
+    return [f"dirty tracked path: {path}" for path in dirty]
 
 
 def _rev_exists(rev: str) -> bool:
@@ -236,343 +199,253 @@ def verify_archive(archive: Path) -> None:
             raise RuntimeError(
                 f"shipped bytes differ from the blob at stamped rev {stamped[:8]}: {rel}")
 
-# Exact files plus deliberately narrow source patterns. Never package a worktree wholesale.
-INCLUDE_FILES = (
-    ".gitignore",
-    "AGENTS.md",
-    "INSTALL.md",
-    "LICENSE",
-    "README.md",
-    "SKILL.md",
-    "__init__.py",
-    "orphan_watch.py",  # PR-4: imported by __init__.py at bind time — a packaged plugin without it dies at import
-    "wfstart.py",  # bd_2026-11-13-9i1 (start verb): imported by __init__.py at bind time — same law, same fate if omitted
-    "wake_native.py",
-    # est-i9bn0 H (notice batch): __init__.py spec-loads it at bind time (the
-    # digest/busy-marker handlers) and wf.py._notice_spool spec-loads it at the
-    # wake seam — both guarded, so a ZIP without it is a SILENT no-op machine;
-    # the RUNTIME-PACK probe below saw the edges. Stdlib-only.
-    "notice_spool.py",
-    # #566 debt (est-hf4wq): wf.py imports this at runtime (_park_watch_mod —
-    # guarded import, degrades to None by design when absent) — absent from the
-    # ZIP, the parked-hold watchdog #566 just shipped is a SILENT NO-OP on every
-    # packaged install (the est-4vnq finding-4 pack law). Stdlib-only.
-    "park_watch.py",
-    # #571 (est-ip975 PR-2/3): the shipped tests/test_tick_bridge.py imports this
-    # at top level (flat root layout) — absent from the ZIP the watchdog-tick
-    # lifecycle module is a ModuleNotFoundError at the unpacked root, the #105
-    # dead-package shape (est-4vnq finding-4 pack law; the sibling of
-    # park_watch.py shipped by 8763ea1). Stdlib-only.
-    "cron_bridge.py",
-    # 35f (est-wqml6 follow-up): the per-node telemetry sidecar is the
-    # cross-process channel between a CLI-spawned child's observer hooks and the
-    # runner. BOTH halves spec-load it by FILE PATH — __init__.py registers
-    # register_observer_hooks(ctx) at bind time and wf.py._node_telemetry folds
-    # the sidecar at the settle seam — so the import-closure probe never sees
-    # it: absent from the ZIP, every packaged install loses child telemetry
-    # SILENTLY (both loads are guarded) and the shipped
-    # tests/test_wfcommon_contract_pins_batch4.py dies ModuleNotFoundError at
-    # the unpacked root (the Wave E known-pre-existing, now repaired). The
-    # sibling runner_watchdog.py is the same shape caught by the new mechanical
-    # gate: wf.py's `tick` verb and __init__.py's arm spec-load it by path, so
-    # a packaged install printed "TICK REFUSED runner_watchdog.py not present"
-    # and every ZIP-installed watchdog tick died. Stdlib-only, both.
-    "node_telemetry.py",
-    "runner_watchdog.py",
-    # P41 (hw-g6v): the tick launcher law and the one-line "Gateway draining"
-    # operator rule-out — the tick-ops doc of an installed plugin must travel
-    # with it (the unshipped-doc-is-invisible law above, verbatim shape).
-    "docs/registered-jobs.md",
-    "dashboard/manifest.json",
-    "dashboard/index.js",  # hidden API plugin still needs the web host's script/registration contract
-    "dashboard/plugin_api.py",
-    "desktop/plugin.js",
-    # est-k75i: the tool-result-card proposal doc ships with the package (the
-    # mandatory new-file pack-surface gate). Pinned by tests/test_packaging.py's
-    # ZIP-membership assertion — an unshipped doc is invisible to every install.
-    "docs/card-toolresult-hook.md",
-    # #51 (est-6cym): the PACKAGED curated starter set ships with the plugin —
-    # the door's `_packaged_general_root()` resolves next to __init__.py, and
-    # tests/test_door_general_51.py (shipped via the tests glob) asserts the
-    # set loads from that address. Unshipped = every fresh install loses the
-    # cold-shelf `from: general/<name>` fallback AND the suite dies (the exact
-    # est-4vnq finding-4 shape). Explicit listing, per pack.py's no-wholesale law.
-    "library/general/README.md",
-    "library/general/pr-review-light.json",
-    "library/general/issue-triage.json",
-    "library/general/test-first-feature-slice.json",
-    "library/general/fan-out-audit-census.json",
-    "library/general/report-and-verify.json",
-    "docs/orphan-held.md",
-    "examples/basics/approve-publish.json",
-    "examples/review/blind-council.workflow.json",
-    "examples/basics/branch-on-verdict.json",
-    "examples/basics/exchange-run.workflow.json",
-    "examples/release/gated-publish.workflow.json",
-    "examples/build/triage-route.workflow.json",
-    "examples/ops/incident-response.json",
-    "examples/release/machine-watch.workflow.json",
-    "examples/review/portable-review.workflow.json",
-    "examples/build/quorum-probe.workflow.json",
-    "examples/build/census-fanout.workflow.json",
-    "examples/review/escalation-ladder.workflow.json",
-    "examples/build/bulk-transform.workflow.json",
-    "examples/build/admission-lap.workflow.json",
-    "examples/release/release-lifecycle.workflow.json",
-    "examples/release/issue-to-pr.workflow.json",
-    "examples/release/submit-pr.workflow.json",
-    "examples/README.md",
-    "examples/basics/smoke.json",
-    "plugin.yaml",
-    "CHANGELOG.md",
-    "scripts/pack.py",
-    "scripts/pr_tag_audit.py",  # est-4vnq: tests/test_pr_tag_audit.py executes it; the shipped suite must not die on a missing helper
-    # est-zee7e: tests/test_pin_delta_check_133387.py (shipped via the
-    # tests/test_*.py glob) exec-modules this at import from the package root —
-    # the est-4vnq finding-4 shape; the gate script ships beside its test.
-    "scripts/pin_delta_check.py",
-    # est-h0huv: tests/test_wofify.py (shipped via the tests/test_*.py glob)
-    # subprocess-executes this CLI end to end — the est-4vnq shape; the tool
-    # ships beside its test.
-    "scripts/wofify.py",
-    # est-5p7x (PR #165 CI blocker, run 37440782151): tests/test_diagram_law.py
-    # (shipped via the tests/test_*.py glob) subprocess-executes BOTH generators
-    # from the package root — the exact est-4vnq finding-4 shape. The merge ref
-    # gained these files from main (#232/#236 diagram law) while pack.py never
-    # declared them, so the no-silent-middle contract REDed there while the head
-    # tree (predating the files) stayed vacuously green. Stdlib-only, like the
-    # graph helpers above, so the ZIP side stays honest.
-    "scripts/diagram_readme.py",
-    "scripts/graph_diagram.py",
-    # est-2ek.1.866 (PR #323 CI red, run 37842073930 admission introduced=1):
-    # tests/test_self_review_422_1866.py exec-modules this at import
-    # (spec_from_file_location) — the exact est-4vnq finding-4 shape. Stdlib-only,
-    # so the ZIP side stays honest.
-    "scripts/drift_check.py",  # #125: on-demand offline CLI and its shipped acceptance test
-    "scripts/argv_residency.py",
-    "scripts/pr_formal_review.py",
-    # est-clrlx (PR #547): shipped test tests/test_release_merge_gate_clrlx.py
-    # exec-modules the gate script — the est-4vnq finding-4 shape; the tool ships
-    # beside its test.
-    "scripts/release_merge_gate.py",
-    "scripts/suite.py",
-    "tests/fake",
-    # B1 and its gitpin snapshot this fixture before generating the child copy.
-    "tests/fake-b1",
-    "tests/fake_hermes.py",
-    "tests/wf_test_isolation.py",
-    "tests/wf_test_markers.py",  # est-jue3: shared parseable-content marker waits, imported by the shipped tests (est-4vnq finding-4 shape: an unshipped helper kills the suite)
-    "tests/wf_caller_scrub.py",  # est-sy342.133 FU-5: shared caller-identity scrub imported at the top of every door-launching test file — same unshipped-helper shape as wf_test_markers above
-    # est-fi21a (#538 peer miss): the est-z2heo autouse sandbox floor ships.
-    # tests/test_*.py glob never matches it, so the ZIP carried a pytest-capable
-    # suite WITHOUT the env floor: `pytest` at an unpacked root pinned no sandbox,
-    # script-style modules pinned env at import, and the bare proof test refuses
-    # that Class C shape for exactly the operator-state-write incident it names.
-    # Shipped, the conftest binds the floor at import and turns every merge-gate
-    # script into a floored subprocess item — the suite is safe at an unpacked
-    # root. ZIP membership is pinned by tests/test_packaging.py.
-    "tests/conftest.py",
-    "tests/fake_runner.py",  # shared fake-runner helper for door-scan fixtures — same unshipped-helper shape as wf_test_markers above
-    # est-qz107: the storm-door harness the three create-storm cases import
-    # (check/mk/wf_run/ledger probes + the law map). tests/test_*.py glob cannot
-    # match it, so an unlisted lib ships a ZIP whose create-storm family dies at
-    # import — the est-4vnq finding-4 / est-jue3 shape a third time.
-    "tests/fan_door_lib.py",
-    "tests/fixtures/mac-source.txt",
-    "tests/fixtures/fanout-live-24.mjs",  # shared synthetic read-model fixture used by shipped MJS UI tests
-    "tests/fixtures/seat_acquire_driver.py",   # est-g2xx: seat-semaphore driver
-    # est-2ek.1.762: the spawn-isolation law's shared helpers — SHIPPED because
-    # the shipped tests exec-load them by file path from the package root
-    # (test_suite_runs_root_762 imports runs_root_probe; the pinned spawned-
-    # runner tests load wf_spawn_isolation_762), the exact est-4vnq finding-4
-    # shape: a shipped test that executes an unpackaged helper dies there.
-    "tests/fixtures/runs_root_probe.py",
-    "tests/fixtures/wf_spawn_isolation_762.py",
-    "tests/test_fanout_ui.mjs",
-    "wf.py",
-    "wfcommon.py",
-    # est-imp1z (WF-GRAFT-2): the pure output classifier wf.py spec-loads by file
-    # path (exit-0-is-not-success settle gate + node_outcome token parse; the
-    # kind=transient hand-off feeds the sibling bead est-9ceqc at the same seam)
-    # — absent from the ZIP, the runner dies at import at the same seam as the
-    # wfcommon include. Mandatory new-file pack-surface decision, explicit per
-    # the no-wholesale law.
-    "outcome.py",
+# Membership is the Git index minus this denylist. Keep repo-only trees and
+# assets here, not a parallel include table. New payload names require an
+# explicit review: compare `pack.py --list-members` against the previous ZIP,
+# review the exact diff, then update the approved digest. Neither staging a
+# file nor using the dirty-byte override can approve a membership change.
+DENIED_PREFIXES = (
+    ".forgejo/",
+    ".github/",
+    "assets/",
+    "changelog.d/",
+    "ci/",
+    "docs/catalog/",
+    "docs/measurements/",
+    "docs/pin-delta-",
+    "docs/pr-diagrams/",
+    "docs/runtime/",
+    "examples/diagrams/",
+    "proof/",
+    "receipts/",
+    "scripts/ui2-proof/",
+    "scripts/vendor/",
+    "slim30/",
+    "tests/11-",
+    "tests/fixtures/11-",
+    "tests/fixtures/replay/",
+    "tests/golden_solo/",
+    "tests/proof-harness/",
+    "tests/ship20-",
+    "tests/test_11_integration_",
+    "tests/test_proof_harness_",
+    "tools/",
+    "ue/",
 )
-INCLUDE_PATTERNS = ("tests/test_*.py", "tests/test_*.mjs", "references/*.md")
-EXECUTABLE_FILES = {"scripts/pack.py", "tests/fake", "tests/fake-b1",
-                    # P41: the tick's entrypoint ships with its exec bit —
-                    # _zip_info's 0755 external_attr is what a mode-preserving
-                    # extract restores, so an install/update reinstall cannot
-                    # silently land wf.py as 0644 and revert the ops fix.
-                    "wf.py"}
-# Checkout-only tests stay in repository CI, not the release's test glob.
+DENIED_PATHS = frozenset({
+    ".gitignore",  # No Git metadata in the installed package.
+    "scripts/pack.py",  # The builder runs from the checkout, not the ZIP.
+    ".ci-verdict",
+    ".gitattributes",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "SHA256SUMS",
+    "docs/PUBLISH-SCRUB.md",
+    "docs/event-admission.md",
+    "docs/manifest-decisions.md",
+    "docs/notice-ledger.md",
+    "docs/patched-core.md",
+    "docs/posture.md",
+    "docs/showcase.md",
+    "examples/basics/operator-atom.json",
+    "examples/build/crew-shape.workflow.json",
+    "examples/build/rubric-repair.workflow.json",
+    "examples/ops/bead-to-prod.json",
+    "examples/review/council-shape.workflow.json",
+    "install.json",
+    "library/general/decision-park.json",
+    "library/general/queue-executor.json",
+    "scripts/.scrub-guards",
+    "scripts/admission_ledger.py",
+    "scripts/bench_census_latency.py",
+    "scripts/changelog_assemble.py",
+    "scripts/ci_preflight_observe.py",
+    "scripts/gate_lint.py",
+    "scripts/lane-recovery.md",
+    "scripts/lane_recover.py",
+    "scripts/make_public.py",
+    "scripts/md_inputs_observe.py",
+    "scripts/pr_tag_inventory.json",
+    "scripts/registry_observe.py",
+    "scripts/scrub-list.txt",
+    "scripts/shelf-census.py",
+    "scripts/skip_ledger_census.py",
+    "scripts/timing_observe.py",
+    "tests/budget.json",
+    "tests/fake_bd_close_13z1.py",
+    "tests/fixtures/convoy-wave1.json",
+    "tests/fixtures/refusal_capture.py",
+    "tests/md_inputs.txt",
+    "tests/observe_outcome_cj2.mjs",
+    "tests/registry.json",
+    "tests/stub_gwsigterm6226_parent.py",
+    "tests/stub_orphan_666_child.py",
+    "tests/stub_orphan_child.py",
+    "tests/test_admission_ledger_rows_104.py",
+    # hwsep-qo3: the builder is checkout-only, so every test that drives it is
+    # source-only by the same law as the make_public/lane_recover families (a
+    # shipped test may not need an unshipped scripts/ file — the FU-6 sweep in
+    # tests/test_package_source_only_756.py is the mechanical check). Reasons:
+    # the SOURCE_ONLY_TESTS ledger below.
+    "tests/test_packaging.py",
+    "tests/test_package_source_only_756.py",
+    "tests/test_pack_provenance_w2n05.py",
+    "tests/test_pack_provenance_wd1zu.py",
+    "tests/test_release_zip_1nkx.py",
+    "tests/test_version_truth_159.py",
+    "tests/test_post_exit_strip_xwvu9.py",
+    "tests/test_agent_experience_p01.py",
+    "tests/test_bead_close_claim_13z1.py",
+    "tests/test_bench_retention_4fy.mjs",
+    "tests/test_budget_fanout_gates_ps8i9.py",
+    "tests/test_census_pages_full_yjp.py",
+    "tests/test_changelog_fragments_izi7.py",
+    "tests/test_ci_shard_rerun_sy342152.py",
+    "tests/test_convoy_splice_ij0.py",
+    "tests/test_diagram_law.py",
+    "tests/test_docs_lint.py",
+    "tests/test_example_census_fanout.py",
+    "tests/test_example_exchange_run.py",
+    "tests/test_example_issue_to_pr.py",
+    "tests/test_example_release_lifecycle.py",
+    "tests/test_examples.py",
+    "tests/test_examples_hw_gft.py",
+    "tests/test_examples_params_hw-nul.py",
+    "tests/test_forgejo_ci_mwm7b.py",
+    "tests/test_gate_lint_477.py",
+    "tests/test_golden_seat_no_inherited_identity_862.py",
+    "tests/test_harness_probe_and_park_races.py",
+    "tests/test_lane_recover_8edcc9bf.py",
+    "tests/test_mechanic_admission_gate_104.py",
+    "tests/test_motion_record_binding.mjs",
+    "tests/test_orphan_adopt_790c6ad.py",
+    "tests/test_personal_path_scrub_867.py",
+    "tests/test_proof_bench_env.mjs",
+    "tests/test_quorum_flip_replay_eh1.py",
+    "tests/test_refusal_render_zmpx8.mjs",
+    "tests/test_release_identity_crew2a.py",
+    "tests/test_scrub_nul_readme_580.py",
+    "tests/test_scrub_surface_1w0hoy.py",
+    "tests/test_scrub_yml_166b.py",
+    "tests/test_session_tray.mjs",
+    "tests/test_shelf_census_husk_hw0y7.py",
+    "tests/test_ship20_tray_order.mjs",
+    "tests/test_skip_pass_bead_close_ikeon.py",
+    "tests/test_terminal_partial_w2n08.mjs",
+    "tests/test_timing_observe_forge_mwm7b5.py",
+    "tests/test_ui2_proof_driver.mjs",
+    "tests/timing.json",
+})
+# Reviewed 2026-12-14 against db22394d (forge/main) and aa327044: the ONLY delta
+# from the previously approved set is the 8 `tests/test_notice_*.py` ->
+# `tests/notice/…` renames landed by hwsep-awr, plus qo3's two denylist drops
+# (.gitignore, scripts/pack.py) that this denylist already encodes — member
+# count and modes of every retained path unchanged (see the review receipt in
+# the integration lane's workdir, not in the package). Re-approval remains a
+# review act: compare `--list-members` byte-for-byte against the previous ZIP
+# before touching this line.
+APPROVED_MEMBERS_SHA256 = "94ddba4e42cf8e1555860ef6d3f58e72522f04847e762addfd3ed8d3b5ba972b"
+# Executable members are TREE state, not a hand list: the ZIP mode is the git
+# index mode (the P41 law — core's extract restores modes only when the packed
+# mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
+# index so a 644-in-tree/755-in-ZIP drift cannot ship (that drift is how a
+# packaged `wf.py`/`tests/fake` could be executable on one artifact and not the
+# other). A dist tree with no git index is already refused by membership.
+EXECUTABLE_FILES = frozenset({"tests/fake", "tests/fake-b1", "wf.py"})
+
+
+def _denied(rel: str) -> bool:
+    return (rel in DENIED_PATHS or rel.startswith(DENIED_PREFIXES)
+            or (rel.startswith("examples/") and rel.endswith(".cards.json")))
+
+
+# Reason-of-record for the checkout-only tests (hwsep-qo3). DENIED_PATHS stays
+# the ONE membership authority; this ledger only carries WHY, and _denied()
+# drift (a row here that DENIED_PATHS forgot) refuses the build.
 SOURCE_ONLY_TESTS = {
-    # est-mwm7b.5: drives the source-only timing generator over a loopback
-    # fake forge; the script does not exist at an unpacked root.
-    "tests/test_timing_observe_forge_mwm7b5.py": "executes source-only scripts/timing_observe.py",
-    # est-mwm7b: checks the source-only .forgejo/ CI tree and executes
-    # source-only scripts/make_public.py; neither exists at an unpacked root.
-    "tests/test_forgejo_ci_mwm7b.py": "checks source-only .forgejo/ and imports scripts/make_public.py",
-    "tests/test_diagram_law.py": "needs diagrams/README.md and the source-only renderer",
-    "tests/test_example_census_fanout.py": "imports source-only scripts/make_public.py",
-    # #704: the example-shape pin spec-loads the source-only publish auditor to reuse
-    # its merged scrub pattern (a mirror would drift) — same shape as the two
-    # example-test siblings above, and the two new graphs are repo examples, not
-    # ZIP members, so the gate has nothing to check at an unpacked root.
-    "tests/test_examples.py": "imports source-only scripts/make_public.py",
-    "tests/test_example_issue_to_pr.py": "imports source-only scripts/make_public.py",
-    "tests/test_example_release_lifecycle.py": "imports source-only scripts/make_public.py",
-    "tests/test_lane_recover_8edcc9bf.py": "executes source-only scripts/lane_recover.py",
-    # merge-assist queue (est-0izi7): the changelog.d pin loads source-only scripts/changelog_assemble.py
-    "tests/test_changelog_fragments_izi7.py": "loads source-only scripts/changelog_assemble.py",
-    # crew2 wp-a (gauntlet-2 w2N-01/-02/-03): the release-identity law pin loads
-    # source-only scripts/changelog_assemble.py (same shape as the izi7 row)
-    "tests/test_release_identity_crew2a.py": "loads source-only scripts/changelog_assemble.py",
-    "tests/test_example_exchange_run.py": "reads source-only scripts/scrub-list.txt",
-    "tests/test_scrub_yml_166b.py": "executes source-only scripts/make_public.py",
-    # #248 r3 (rebase onto main's #298): executes source-only make_public.py + reads scripts/scrub-list.txt
-    "tests/test_personal_path_scrub_867.py": "executes source-only scripts/make_public.py, reads scripts/scrub-list.txt",
-    # #477 (est-xl5n5): the gate-lint refusal seam — the test executes source-only
-    # scripts/make_public.py (the #298 rule, same shape as test_scrub_yml_166b).
-    "tests/test_gate_lint_477.py": "executes source-only scripts/make_public.py + gate_lint.py (#477 refuse seam)",
-    "tests/test_admission_ledger_rows_104.py": "loads source-only scripts/admission_ledger.py, reads the estate receipts ledger (issue #104 item-3)",
-    # est-iypbd (#580) suite-arrival: both scrub pins execute the source-only
-    # scripts/make_public.py — same shape as test_scrub_yml_166b / #867.
-    "tests/test_scrub_nul_readme_580.py": "executes source-only scripts/make_public.py (NUL-README pin, est-iypbd)",
-    "tests/test_scrub_surface_1w0hoy.py": "executes source-only scripts/make_public.py (surface audit pin, est-iypbd)",
-    # hw-0y7 (PR #672): the husk-bucket law pin runs the source-only estate census
-    "tests/test_shelf_census_husk_hw0y7.py": "runs source-only scripts/shelf-census.py (hw-0y7 husk-bucket law)",
-    # bd_2026-11-13-l62: the ui2-proof failure-semantics spec executes the
-    # source-only scripts/ui2-proof/capture.mjs driver (est-4vnq finding-4
-    # shape: a shipped test that runs an unpackaged helper dies at an unpacked root).
-    "tests/test_ui2_proof_driver.mjs": "executes source-only tests/proof-harness/capture.mjs (real-app proof driver)",
-    # bd_2026-11-13-iqf (slice A): the double-run spec reads the committed capture sets under
-    # tests/proof-harness/captured/ and imports the source-only driver — same est-4vnq finding-4 shape.
-    "tests/test_proof_harness_repro.mjs": "executes source-only tests/proof-harness/capture.mjs and reads tests/proof-harness/captured/ sets",
-    # bd_2026-11-13-4fy (wave-B review BLOCKER): the retention behaviour spec
-    # imports planBenchRetention from the source-only driver — without this row
-    # the tests/test_*.mjs glob ships a test whose input capture.mjs never
-    # travels, and the packaged suite dies ERR_MODULE_NOT_FOUND (executed and
-    # reproduced in the wave-B review; mirrored in
-    # tests/test_package_source_only_756.py, the equality pin).
-    "tests/test_bench_retention_4fy.mjs": "executes source-only tests/proof-harness/capture.mjs (planBenchRetention + the CLI entrypoint leg)",
-    # #729 (W8 packaged-test blocker): the bench-env isolation spec imports the
-    # source-only proof driver — the exact est-4vnq finding-4 shape, so the spec
-    # cannot ship in the release ZIP.
-    "tests/test_proof_bench_env.mjs": "imports source-only tests/proof-harness/capture.mjs (#729 bench-env spec)",
-    # s20-native first-dial/paging port: each imports or executes the
-    # source-only driver (and reads the source-only proof-harness fixtures:
-    # cli-identity banked CLI outputs, reviewer-live-controls.jsonl ledger).
-    # Same est-4vnq finding-4 shape; the equality pin in
-    # tests/test_package_source_only_756.py refuses a one-sided edit.
-    "tests/test_proof_harness_first_dial_order.mjs": "executes source-only tests/proof-harness/capture.mjs (first-dial order legs + tests/proof-harness/fixtures/cli-identity)",
-    "tests/test_proof_harness_runs_ledger_join.mjs": "imports source-only tests/proof-harness/capture.mjs (joinRunsLedgerPages) and reads the banked reviewer ledger fixture",
-    "tests/test_proof_harness_runs_paging.mjs": "executes source-only tests/proof-harness/capture.mjs (planned page windows + needle bindings)",
-    "tests/test_proof_harness_startup_path.mjs": "imports source-only tests/proof-harness/capture.mjs (cliIdentityVerdict/admitProofSourceHome/cliAdmissionRoundTrip) + cli-identity fixtures",
-    # s20-compose: the census-pages bench pin stages the dashboard through the
-    # source-only proof-harness coverage fixture (W8 leg) — same est-4vnq shape
-    # as test_proof_harness_repro. Source CI still discovers it (pytest globs
-    # tests/, the zip is what must stay hermetic).
-    "tests/test_census_pages_full_yjp.py": "loads source-only tests/proof-harness/coverage-fixture.mjs (W8 coverage-plugin staging)",
-    # bd_2026-11-13-jgjv (p2recover R17): the record-page caller spec reads AND
-    # dynamically imports the source-only driver through a path.join'd
-    # readFileSync + await import(pathToFileURL(...)) — invisible to the
-    # static-import sweep, so the glob shipped it and the packaged run died
-    # ENOENT .../tests/proof-harness/capture.mjs at an unpacked root
-    # (test_motion_record_binding.mjs:43). Same est-4vnq finding-4 shape as the
-    # driver-reading siblings above; mirrored in
-    # tests/test_package_source_only_756.py, the equality pin.
-    "tests/test_motion_record_binding.mjs": "reads + imports source-only tests/proof-harness/capture.mjs via path.join (R17 unpacked-root ENOENT)",
-    "tests/test_session_tray.mjs": "compares the runtime with the source-only desktop/src/components/runtray.mjs mirror",
-    "tests/test_ship20_tray_order.mjs": "compares ordering with the source-only desktop/src/components/runtray.mjs mirror",
-    "tests/test_terminal_partial_w2n08.mjs": "reads the source-only desktop/src/components/runtray.mjs mirror (w2N-08 mirror parity)",
-    "tests/test_refusal_render_zmpx8.mjs": "executes the source-only tests/fixtures/refusal_capture.py read-model fixture",
-    # est-sy342.152 (PR #974 re-review B1): the shard-rerun pin reads
-    # .github/workflows/ci.yml, which the ZIP does not ship — the exact
-    # test_forgejo_ci_mwm7b shape: shipped, it dies FileNotFoundError at an
-    # unpacked root and INSTALL.md's source-tree verification shows a false
-    # red. Mirrored in tests/test_package_source_only_756.py (equality pin).
-    "tests/test_ci_shard_rerun_sy342152.py": "reads source-only .github/workflows/ci.yml (shard rerun pin, est-sy342.152)",
-    # est-sy342.157 (FU-6 class guard): the sweep stopped following only
-    # scripts/ joins and now flags every tracked repo path a shipped test
-    # reads — the eighteen below are its harvest, each the B1 shape above one
-    # directory over (hosted gates green, crash at an unpacked root). The row
-    # names the read. Mirrored in the est-sy342.157 block of
-    # tests/test_package_source_only_756.py (equality pin).
-    "tests/test_docs_lint.py": "copies source-only docs/runtime/ and runs source-only tools/docs_lint.py",
-    "tests/test_examples_hw_gft.py": "reads source-only examples/build/rubric-repair.workflow.json",
-    "tests/test_mechanic_admission_gate_104.py": "reads source-only receipts/workflow-mechanic/admission-104.json and tests/fixtures/11-fake-hermes.py",
-    "tests/test_agent_experience_p01.py": "parses source-only tests/11-golden-solo.py (the golden-solo script is not release surface)",
-    "tests/test_golden_seat_no_inherited_identity_862.py": "executes and parses source-only tests/11-golden-solo.py and reads tests/golden_solo/v1.0.15.json",
-    "tests/test_bead_close_claim_13z1.py": "spawns source-only tests/fake_bd_close_13z1.py",
-    "tests/test_budget_fanout_gates_ps8i9.py": "spawns source-only tests/fake_bd_close_13z1.py",
-    "tests/test_skip_pass_bead_close_ikeon.py": "spawns source-only tests/fake_bd_close_13z1.py",
-    "tests/test_convoy_splice_ij0.py": "reads source-only tests/fixtures/convoy-wave1.json at module level",
-    "tests/test_quorum_flip_replay_eh1.py": "reads source-only tests/fixtures/replay/eh1_quorum_flip.json at module level",
-    "tests/test_examples_params_hw-nul.py": "walks source-only examples/diagrams/ (the rendered diagrams are not release surface)",
-    "tests/test_orphan_adopt_790c6ad.py": "executes source-only tests/stub_orphan_child.py",
-    "tests/test_11_integration_claim.py": "spawns source-only tests/fixtures/11-claim-wrapper.py and 11-fake-hermes.py",
-    "tests/test_11_integration_crash_resume.py": "spawns source-only tests/11-canary.py",
-    "tests/test_11_integration_golden.py": "spawns source-only tests/11-golden-solo.py and reads tests/golden_solo/v1.0.15.json",
-    "tests/test_11_integration_lane_supervisor.py": "spawns source-only tests/11-lane-supervisor.py",
-    "tests/test_11_integration_team.py": "spawns source-only tests/fixtures/11-fake-hermes.py",
-    "tests/test_harness_probe_and_park_races.py": "spawns source-only tests/fixtures/11-fake-hermes.py",
+    "tests/test_packaging.py": "builds ZIPs through the checkout-only builder and compares bytes",
+    "tests/test_package_source_only_756.py": "derives the exclusion ledger by building a ZIP",
+    "tests/test_pack_provenance_w2n05.py": "drives the builder's clean-surface gate end to end",
+    "tests/test_pack_provenance_wd1zu.py": "drives the dirty guard and the ZIP-vs-blob leg",
+    "tests/test_release_zip_1nkx.py": "rebuilds the release ZIP from the checkout-only builder",
+    "tests/test_version_truth_159.py": "pins install.json provenance as the builder writes it",
+    "tests/test_post_exit_strip_xwvu9.py": "asserts a runtime module lands in the built ZIP",
 }
 
-# Source-only SCRIPTS: repository/estate CI tooling that never travels in the
-# release ZIP. Declared here so the pack-list contract's no-silent-middle half
-# (tests/test_packaging.py) has a reason-of-record: the shipped surface must
-# not name estate-private tooling.
-SOURCE_ONLY_SCRIPTS = {
-    "scripts/make_public.py": "the publish auditor itself (names the forbidden vocabulary by role)",
-    "scripts/lane_recover.py": "estate lane recovery tooling (source-only tests execute it)",
-    # est-d2eyc (PR #467, SH-07): estate shelf census over the shelf/ library,
-    # run-dir roots, and seat profiles — estate governance tooling, not release surface.
-    "scripts/shelf-census.py": "estate shelf census (launch attribution/deadweight/consumer scan; not release surface)",
-    # ci-P1 (NEXTGEN-CI (e)): estate-ci observe instruments — the timing
-    # manifest / burn registry / md-input census and the preflight observer
-    # speak estate CI vocabulary (gh, the estate-ci contract repo); not
-    # release surface.
-    "scripts/timing_observe.py": "estate CI timing-manifest generator (gh log parsing; not release surface)",
-    # merge-assist queue (est-0izi7): changelog.d fragment assembler is release-commit tooling
-    # over the checkout's changelog.d/ — a shipped plugin has no CHANGELOG.md fold to run.
-    "scripts/changelog_assemble.py": "release-commit changelog fragment assembler (reads the checkout's changelog.d/; not release surface)",
-    # est-fj629 (gauntlet-1 line 9): the census scan-latency bench regenerates
-    # docs/measurements/census-scan-latency.json from a seeded census — a
-    # measurement tool over a fresh temp tree, not release surface.
-    "scripts/bench_census_latency.py": "census scan-latency bench (regenerates the measurement artifact; not release surface)",
-    "scripts/registry_observe.py": "estate CI burn-token registry census (not release surface)",
-    "scripts/md_inputs_observe.py": "estate CI admission md-input census (not release surface)",
-    "scripts/ci_preflight_observe.py": "estate-ci P1 observe preflight runner (fetches the contract at its pin; not release surface)",
-    # #477 (est-xl5n5): the gate-lint lives beside the publish auditor it guards;
-    # make_public.py imports it at the refuse seam, so it travels with make_public.
-    "scripts/gate_lint.py": "publish-door gate lint (#477); refuse seam of source-only make_public.py, not release surface",
-    "scripts/admission_ledger.py": "estate consent/dissent ledger normalizer for receipts/workflow-mechanic/ (issue #104 item-3; not release surface)",
-    # est-orcj9.18.1 (PR #927): read-only blast-radius census for the run.done
-    # skip ledger — audits the shelf library, run-dir roots, and repo examples
-    # (estate vocabulary); the receipt carries its output, not the package.
-    "scripts/skip_ledger_census.py": "skip-ledger blast-radius census (shelf/run-dir/examples audit for the run.done ledger; not release surface)",
-}
+
+def _check_source_only_ledger() -> None:
+    stray = sorted(rel for rel in SOURCE_ONLY_TESTS if not _denied(rel))
+    if stray:
+        raise RuntimeError("source-only test rows are not denied (ledger drift): "
+                           + ", ".join(stray))
+
+
+def _candidate_paths(root: Path) -> list[str]:
+    try:
+        index = subprocess.check_output(["git", "ls-files", "-z"], cwd=root,
+                                        stderr=subprocess.PIPE, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("pack membership requires a usable Git checkout") from exc
+    return sorted({name for name in os.fsdecode(index).split("\0") if name and not _denied(name)})
+
+
+def _member_digest(paths: list[str]) -> str:
+    return hashlib.sha256(b"\0".join(map(os.fsencode, paths))).hexdigest()
+
+
+def _executable_members(root: Path = ROOT) -> set[str]:
+    """ZIP executable set = the git index's 100755 rows (tree truth).
+
+    EXECUTABLE_FILES is a required minimum: a member this repo names as
+    executable but whose index mode is 644 is drift between the shipped artifact
+    and the checkout, and is refused rather than papered over by the hand list.
+    """
+    try:
+        raw = subprocess.check_output(["git", "ls-files", "-s", "-z"], cwd=root,
+                                      stderr=subprocess.PIPE, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("pack exec modes require a usable Git index") from exc
+    modes: dict[str, str] = {}
+    for row in os.fsdecode(raw).split("\0"):
+        if not row:
+            continue
+        meta, _, rel = row.partition("\t")
+        mode = meta.split(" ", 1)[0]
+        if rel and not _denied(rel):
+            modes[rel] = mode
+    drifted = sorted(rel for rel in EXECUTABLE_FILES if modes.get(rel) != "100755")
+    if drifted:
+        raise RuntimeError(
+            "executable members are not 100755 in the Git index: "
+            + ", ".join(f"{rel} ({modes.get(rel, 'absent')})" for rel in drifted)
+            + " — fix the tree mode (git update-index --chmod=+x) before packing")
+    return {rel for rel, mode in modes.items() if mode == "100755"}
+
+
+def member_paths(root: Path = ROOT) -> list[str]:
+    _check_source_only_ledger()
+    paths = _candidate_paths(root)
+    digest = _member_digest(paths)
+    if digest != APPROVED_MEMBERS_SHA256:
+        raise RuntimeError(f"refusing unreviewed package membership ({digest}); "
+                           "inspect --list-members against the previous ZIP")
+    return paths
 
 
 def _dirty_pack_surface(root: Path) -> list[str] | None:
-    """w2N-05: porcelain lines for pack-surface paths that differ from HEAD.
-
-    An empty list PROVES the packable bytes equal the tree at HEAD (the stamp
-    is then derived, not asserted); None means git could not answer — not a
-    repository, git absent, locked index — and the question does not arise.
-    """
-    argv = (["git", "-C", str(root), "status", "--porcelain",
-             "--untracked-files=normal", "--"]
-            + list(INCLUDE_FILES) + list(INCLUDE_PATTERNS))
+    # Untracked bytes are not candidates. Check tracked changes without rename
+    # folding so a rename out of the surface still shows the deletion.
     try:
-        probe = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+        probe = subprocess.run(
+            ["git", "status", "--porcelain=v1", "-z", "--no-renames", "-uno"],
+            cwd=root, capture_output=True, timeout=10,
+        )
     except (OSError, subprocess.SubprocessError):
         return None
-    if probe.returncode != 0:
+    if probe.returncode:
         return None
-    return [line[3:] for line in probe.stdout.splitlines() if line.strip()]
+    return [row[3:] for row in os.fsdecode(probe.stdout).split("\0")
+            if row and not _denied(row[3:])]
 
 
 def clean_gate_refusal(source_commit: str, root: Path = ROOT) -> str | None:
@@ -600,25 +473,16 @@ def clean_gate_refusal(source_commit: str, root: Path = ROOT) -> str | None:
 
 
 def collect_sources() -> list[tuple[str, bytes]]:
-    paths = {Path(name) for name in INCLUDE_FILES}
-    for pattern in INCLUDE_PATTERNS:
-        matches = sorted(ROOT.glob(pattern))
-        if not matches:
-            raise RuntimeError(f"include pattern matched no files: {pattern}")
-        paths.update(path.relative_to(ROOT) for path in matches)
-
-    paths.difference_update(Path(name) for name in SOURCE_ONLY_TESTS)
-    paths.difference_update(Path(name) for name in SOURCE_ONLY_SCRIPTS)
     sources: list[tuple[str, bytes]] = []
-    for rel in sorted(paths, key=lambda p: p.as_posix()):
+    for rel in member_paths():
         path = ROOT / rel
         if path.is_symlink() or not path.is_file():
-            raise RuntimeError(f"included path is not a regular file: {rel.as_posix()}")
+            raise RuntimeError(f"included path is not a regular file: {rel}")
         try:
             path.resolve().relative_to(ROOT.resolve())
         except ValueError as exc:
-            raise RuntimeError(f"included path escapes source root: {rel.as_posix()}") from exc
-        sources.append((rel.as_posix(), path.read_bytes()))
+            raise RuntimeError(f"included path escapes source root: {rel}") from exc
+        sources.append((rel, path.read_bytes()))
 
     manifest = dict(sources).get("plugin.yaml", b"").decode("utf-8")
     if _common.manifest_version(manifest) != VERSION:
@@ -650,9 +514,11 @@ def build(output: Path) -> tuple[str, Path]:
     if refusal:
         raise RuntimeError(refusal)
     sources = collect_sources()
+    executables = _executable_members()
     output = output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
+    install_bytes = install_provenance(stamped)
     checksums = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in sources
     ).encode("utf-8")
@@ -662,7 +528,7 @@ def build(output: Path) -> tuple[str, Path]:
                              compresslevel=9, strict_timestamps=True) as archive:
             for name, data in sources:
                 archive.writestr(
-                    _zip_info(f"{PACKAGE_NAME}/{name}", name in EXECUTABLE_FILES),
+                    _zip_info(f"{PACKAGE_NAME}/{name}", name in executables),
                     data,
                     compress_type=zipfile.ZIP_DEFLATED,
                     compresslevel=9,
@@ -675,7 +541,7 @@ def build(output: Path) -> tuple[str, Path]:
             # Provenance rides AFTER the ledger: SHA256SUMS pins sources only,
             # install.json is generated (no self-referential row).
             archive.writestr(
-                _zip_info(f"{PACKAGE_NAME}/install.json"), install_provenance(stamped),
+                _zip_info(f"{PACKAGE_NAME}/install.json"), install_bytes,
                 compress_type=zipfile.ZIP_DEFLATED,
                 compresslevel=9,
             )
@@ -698,8 +564,22 @@ def build(output: Path) -> tuple[str, Path]:
 
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
     sidecar = output.with_suffix(output.suffix + ".sha256")
-    sidecar.write_text(f"{digest}  {output.name}\n", encoding="utf-8")
+    sidecar.write_text(_sidecar_text(output.name, digest, install_bytes), encoding="utf-8")
     return digest, sidecar
+
+
+def _sidecar_text(name: str, digest: str, install_bytes: bytes) -> str:
+    install_digest = hashlib.sha256(install_bytes).hexdigest()
+    return f"{digest}  {name}\n{install_digest}  {PACKAGE_NAME}/install.json\n"
+
+
+def verify_sidecar(archive: Path) -> None:
+    sidecar = archive.with_suffix(archive.suffix + ".sha256")
+    with zipfile.ZipFile(archive) as zf:
+        install_bytes = zf.read(f"{PACKAGE_NAME}/install.json")
+    expected = _sidecar_text(archive.name, hashlib.sha256(archive.read_bytes()).hexdigest(), install_bytes)
+    if sidecar.read_bytes() != expected.encode("utf-8"):
+        raise RuntimeError(f"ZIP or install.json digest differs from {sidecar.name}")
 
 
 def main() -> int:
@@ -709,21 +589,29 @@ def main() -> int:
         default=ROOT / "artifacts" / f"{PACKAGE_NAME}.zip",
         help="output ZIP path (default: artifacts/<package>.zip)",
     )
+    parser.add_argument("--list-members", action="store_true",
+                        help="list proposed source paths, without building or approving them")
     parser.add_argument(
         "--verify", type=Path, metavar="ZIP",
         help="verify an existing archive: every member equals its blob at the "
              "stamped rev (no build; strict even with HERMES_WF_PACK_ALLOW_DIRTY)",
     )
     args = parser.parse_args()
+    if args.list_members:
+        paths = _candidate_paths(ROOT)
+        print(*paths, sep="\n")
+        print(f"membership SHA-256: {_member_digest(paths)}", file=sys.stderr)
+        return 0
     if args.verify:
         verify_archive(args.verify)
+        verify_sidecar(args.verify)
         print(f"verified: {args.verify.expanduser().resolve()}")
         return 0
     digest, sidecar = build(args.output)
     print(f"archive: {args.output.expanduser().resolve()}")
     print(f"sha256: {digest}")
     print(f"sha256 sidecar: {sidecar}")
-    print(f"source files: {len(collect_sources())}")
+    print(f"source files: {len(member_paths())}")
     return 0
 
 

@@ -79,7 +79,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BUILD = HERE.parent
+BUILD = HERE.parents[1]      # hwsep-awr: this family lives one level down (tests/notice/)
 for _k in ("WF_WAKE_SINK_PORT", "API_SERVER_KEY", "API_SERVER_HOST",
            "API_SERVER_PORT"):
     os.environ.pop(_k, None)  # hermetic: no inherited endpoint may steer the wake
@@ -401,8 +401,10 @@ except Exception as exc:
 # post-amend observation is in the seat the hold recorded it in.
 try:
     import importlib
-    if str(HERE) not in sys.path:
-        sys.path.insert(0, str(HERE))
+    # `wf_test_isolation` rides tests/ — this family's own directory now that
+    # it lives one level down (hwsep-awr); `wf/` (the door) rides BUILD above.
+    if str(HERE.parent) not in sys.path:
+        sys.path.insert(0, str(HERE.parent))
     door = importlib.import_module("__init__")
     import wf_test_isolation
     wf_test_isolation.install(door)

@@ -5,6 +5,7 @@ must go non-empty against the shipped tree, and both new graphs must pass the
 door as authored. Stdlib-only; prints PASS/FAIL, exit 0 = green."""
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -79,8 +80,12 @@ for term in ("operator-atom", "bead-to-prod", "decision-park"):
         ["grep", "-rli", term, str(ROOT / "examples")],
         capture_output=True, text=True).stdout.strip()
     check(f"B11 gap-grep '{term}' goes non-empty in examples/", bool(hits), hits)
-check("B12 the operator atom and the carrier are on the examples map",
-      "operator-atom.json" in maptext and "bead-to-prod.json" in maptext, "")
+check("B12 every graph row on the examples map resolves to a file",
+      bool(re.findall(r"\]\([a-z]+/[^)\s]+\.json\)", maptext))
+      and not [t for t in re.findall(r"\]\(([a-z]+/[^)\s]+\.json)\)", maptext)
+               if not (ROOT / "examples" / t).is_file()],
+      str([t for t in re.findall(r"\]\(([a-z]+/[^)\s]+\.json)\)", maptext)
+           if not (ROOT / "examples" / t).is_file()]))
 
 print(f"{'ALL PASS' if ok else 'FAILURES PRESENT'} ({_n} bundle contracts)")
 sys.exit(0 if ok else 1)

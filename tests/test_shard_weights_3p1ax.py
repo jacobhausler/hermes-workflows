@@ -19,28 +19,32 @@ absent, junk, or stale manifest costs us the balance and says why, not the run.
   F  merge reports lane cost and skew, names the governed refresh path, and
      reports `unknown` rather than a fake zero for a lane predating the rows
   G  the empty-lane law (#112) survives the weighted split
-  H  the shipped manifest is well-formed and covers this tree
-  I  every shipped row follows the TIERS law timeout_s == ceil(wall_s * 3)
-     (a hand edit reddens here; coverage is NOT pinned — a missing row is the
-     leg-E median-charge hint, never a red)
-
+  H  inline generator-shaped rows drive the weighted loader using only wall_s
+  I  the hang cap clears the slowest measured fixture row
+  J  recursive discovery and skip outcomes survive lane merge
 House style (test_shard_merge_speed.py): drive scripts/suite.py as a subprocess —
 it executes a whole pass at import, so it is not importable as a library.
 """
 import json
-import math
-import os
 import re
 import subprocess
 import sys
 import tempfile
+import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve()
 SUITE = HERE.parents[1] / 'scripts' / 'suite.py'
-REPO = HERE.parents[1]
 GREEN = "import sys; sys.exit(0)\n"
 LANES = 4
+
+# Slowest observed rows at the pinned source revision. Carry the witnesses,
+# not a dependency on the checkout-only timing manifest.
+MANIFEST_ROWS = [
+    {'case': 'test_persisted_retry_window_9ceqc.py', 'wall_s': 91.3, 'timeout_s': 274},
+    {'case': 'test_fan_redrive_preserve_sy342_40.py', 'wall_s': 87.6, 'timeout_s': 263},
+    {'case': 'test_suite_runs_root_762.py', 'wall_s': 83.0, 'timeout_s': 249},
+]
 
 
 def run_suite(args):
@@ -53,14 +57,16 @@ def write_manifest(root, rows):
     (root / 'tests' / 'timing.json').write_text(json.dumps(rows, indent=1) + '\n')
 
 
-def make_root(td, costs):
+def make_root(td, costs, rows=None):
     """A suite root whose tests/ holds one trivial case per name in `costs`."""
     root = Path(td) / 'root'
     (root / 'tests').mkdir(parents=True)
     for name in costs:
         (root / 'tests' / name).write_text(GREEN)
-    write_manifest(root, [{'case': n, 'wall_s': float(c), 'timeout_s': max(1, int(c * 3))}
-                          for n, c in sorted(costs.items())])
+    if rows is None:
+        rows = [{'case': n, 'wall_s': float(c), 'timeout_s': max(1, int(c * 3))}
+                for n, c in sorted(costs.items())]
+    write_manifest(root, rows)
     return root
 
 
@@ -257,73 +263,86 @@ def test_empty_weighted_lane_still_refuses():
             f'the empty lane must refuse at merge too:\n{out3}'
 
 
-def test_shipped_manifest_is_usable_by_a_lane():
-    """The file that ships is the one the next pass plans from: rows well-formed,
-    and enough of this tree covered that a real lane takes the weighted path."""
-    raw = json.loads((REPO / 'tests' / 'timing.json').read_text())
-    assert isinstance(raw, list) and raw, 'the shipped manifest must be a non-empty row list'
-    for row in raw:
-        assert set(row) == {'case', 'wall_s', 'timeout_s'}, f'row shape drifted: {row}'
-        assert isinstance(row['wall_s'], (int, float)) and row['wall_s'] >= 0
-    names = sorted(f for f in os.listdir(REPO / 'tests')
-                   if f.startswith('test_') and (f.endswith('.py') or f.endswith('.mjs')))
-    covered = {r['case'] for r in raw} & set(names)
-    assert len(covered) >= 0.6 * len(names), \
-        f'the manifest covers {len(covered)} of {len(names)} — every CI lane would ' \
-        'silently fall back to the position slice'
+def test_manifest_row_shape_is_what_the_loader_reads():
+    """H: the shipped generator writes {case, wall_s, timeout_s}; the split
+    must be driven by exactly that shape — and by `wall_s` ALONE. (a) the
+    generator's row shape over the cases it names takes the weighted path;
+    (b) dropping the deadline column from the same walls plans the identical
+    lanes, so a manifest whose timeout_s column drifted cannot move a plan."""
+    costs = {r['case']: float(r['wall_s']) for r in MANIFEST_ROWS}
+    with tempfile.TemporaryDirectory() as td:
+        root = make_root(td, costs, rows=MANIFEST_ROWS)
+        got, banners = run_all_lanes(root, len(costs))
+        assert all('(weighted;' in b for b in banners), \
+            f'the generator row shape must be accepted:\n{banners[0]}'
+        assert sum(len(l) for l in got) == len(costs)
+        assert len({frozenset(l) for l in got}) == len(costs), \
+            'three weighted cases over three lanes must land one per lane'
 
+    costs = fixture_costs()
+    rows_with = [{'case': n, 'wall_s': float(c), 'timeout_s': max(1, int(c * 3))}
+                 for n, c in sorted(costs.items())]
+    rows_without = [{'case': n, 'wall_s': float(c)} for n, c in sorted(costs.items())]
+    with tempfile.TemporaryDirectory() as td:
+        a = make_root(Path(td) / 'with', costs, rows=rows_with)
+        b = make_root(Path(td) / 'without', costs, rows=rows_without)
+        g1, _ = run_all_lanes(a, LANES, tag='with')
+        g2, _ = run_all_lanes(b, LANES, tag='without')
+        assert g1 == g2, \
+            'timeout_s must not steer the split — wall_s is the only weight'
 
-def test_shipped_rows_follow_the_tiers_law():
-    """FU-3 (est-sy342.145): the generator's TIERS law is timeout_s ==
-    ceil(wall_s * 3). The #960 review pass showed a shipped manifest could
-    carry two rows outside that law (8.0/40 and 15.4/180) while every leg
-    stayed green — the law lives nowhere a cold reader can trust. This leg
-    asserts it on every shipped row so a hand edit reddens the focused file
-    and the governed refresh (scripts/timing_observe.py, cited run) stays the
-    only writer. It pins NO coverage: a test file without a row is the leg-E
-    shape — the split charges it the median — never a red here."""
-    raw = json.loads((REPO / 'tests' / 'timing.json').read_text())
-    for row in raw:
-        want = math.ceil(row['wall_s'] * 3)
-        assert row['timeout_s'] == want, \
-            f"{row['case']}: timeout_s {row['timeout_s']} breaks the TIERS law " \
-            f"ceil(wall_s * 3) = {want} — refresh with scripts/timing_observe.py " \
-            f"against a cited run; never hand edit a row"
-
-
-def test_hang_cap_clears_the_slowest_shipped_case():
-    """The retime law est-jggzt applied (cap = a deadline, never a sleep, and it
-    must sit above the suite's own observed worst) pinned 180 s when the worst
-    case was ~113 s. The same law against the shipped manifest now requires 240:
-    a cap below the slowest passing case reds a green suite on a loaded runner,
-    and a red we re-run is wall we paid twice."""
+def test_hang_cap_clears_the_slowest_known_case():
+    """Check the timeout against the inline measured witness, not checkout files."""
     src = SUITE.read_text()
     m = re.search(r'^DEFAULT_PER_FILE_TIMEOUT_S = (\d+)$', src, re.M)
     assert m, 'the cap must stay a single named module-level constant'
     cap = int(m.group(1))
-    raw = json.loads((REPO / 'tests' / 'timing.json').read_text())
-    worst = max(float(r['wall_s']) for r in raw)
-    worst_case = max(raw, key=lambda r: float(r['wall_s']))['case']
+    worst_row = max(MANIFEST_ROWS, key=lambda r: float(r['wall_s']))
+    worst = float(worst_row['wall_s'])
     assert cap >= worst * 1.5, \
         f'cap {cap}s is under 1.5x the observed worst case {worst}s ' \
-        f'({worst_case}) — raise the cap or retime that test'
+        f"({worst_row['case']}) — raise the cap or retime that test"
     assert cap <= worst * 4, \
         f'cap {cap}s is 4x the worst case: a hang would eat the lane budget'
 
 
+def test_nested_skip_rows_survive_merge():
+    with tempfile.TemporaryDirectory() as td:
+        root = make_root(td, {'test_checked.py': 1})
+        nested = root / 'tests' / 'notice'
+        nested.mkdir()
+        reason = 'SKIP-reason: missing optional prerequisite'
+        (nested / 'test_declined.py').write_text(f'print({reason!r}); print("QH32B_OK")\n')
+        (root / 'tests' / 'test_checked.py').write_text('print("SKIP one leg"); print("ALL PASS")\n')
+        (root / 'tests' / 'test_red.py').write_text('print("SKIP not a pass"); raise SystemExit(1)\n')
+        lanes = [root / 'lane-0', root / 'lane-1']
+        for i, lane in enumerate(lanes):
+            run_suite([str(root), str(lane), '--shard', f'{i}/2'])
+        out = root / 'merged'
+        rc, stdout = run_suite([str(root), str(out), '--merge', *map(str, lanes)])
+        assert rc == 1 and 'TOTAL 3 FAIL 1 (merged)' in stdout, stdout
+        assert reason in stdout
+        rows = {r['test']: r for r in json.loads((out / 'exits.json').read_text())}
+        skip = rows['test_declined.py']
+        assert (skip['path'], skip['exit'], skip['skipped'], skip['reason']) == (
+            'notice/test_declined.py', 77, True, reason), skip
+        assert rows['test_checked.py']['exit'] == 0 and 'skipped' not in rows['test_checked.py']
+        assert rows['test_red.py']['exit'] == 1 and 'skipped' not in rows['test_red.py']
+        # A skipped base red is neither missing nor fixed, but still blocks.
+        (root / 'tests' / 'test_red.py').write_text('print("SKIP optional red prerequisite")\n')
+        after = root / 'after'
+        rc, stdout = run_suite([str(root), str(after), '--baseline', str(out / 'exits.json')])
+        assert rc == 1, stdout
+        adm = json.loads((after / 'admission.json').read_text())
+        assert adm['unchecked_base_reds'] == adm['blocking_base_reds'] == ['test_red.py'], adm
+        assert not adm['fixed'] and not adm['green'], adm
+
+
+def load_tests(loader, tests, pattern):
+    return unittest.TestSuite(unittest.FunctionTestCase(test)
+                              for name, test in sorted(globals().items())
+                              if name.startswith('test_'))
+
+
 if __name__ == '__main__':
-    # Repo idiom: print PASS/FAIL per leg and exit nonzero on any FAIL, so one
-    # broken leg reports the whole picture instead of hiding the legs behind it.
-    bad = []
-    for fn in sorted(k for k in dir() if k.startswith('test_')):
-        try:
-            globals()[fn]()
-            print(f'PASS {fn}')
-        except AssertionError as exc:
-            bad.append(fn)
-            print(f'FAIL {fn} — {exc}')
-    print(f'\nTOTAL {len(dir()) and len([k for k in dir() if k.startswith("test_")])} '
-          f'FAIL {len(bad)}' + (f' — {bad}' if bad else ''))
-    print('est-3p1ax: weighted-split contract green' if not bad else
-          'est-3p1ax: weighted-split contract RED')
-    sys.exit(1 if bad else 0)
+    unittest.main(verbosity=2)

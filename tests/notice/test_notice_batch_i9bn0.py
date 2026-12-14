@@ -120,13 +120,27 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BUILD = HERE.parent
+BUILD = HERE.parents[1]      # hwsep-awr: this family lives one level down (tests/notice/)
 HOME = Path(os.environ.get("WF_TEST_HOME") or (HERE / "home-i9bn0"))
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")   # #71: the pin is the sandbox
 os.environ.pop("WF_WAKE_SINK_PORT", None)
 os.environ.pop("API_SERVER_KEY", None)
 sys.path.insert(0, str(BUILD))
+# AGENTS.md 4c rule 7 + the suite skip contract (hwsep-awr): the legs that drive
+# core's REAL plugin manager (13b/17) import hermes_cli.plugins at their use
+# site; on a core-less checkout or an unpacked ZIP that was a mid-file
+# ModuleNotFoundError crash (exit 1), not a decline. Guard it ONCE, before any
+# leg runs, so the case is a truthful whole-file skip with its reason printed —
+# a partial run followed by a decline would read as a partial skip, which the
+# suite does not treat as one.
+try:
+    import hermes_cli.plugins as _hp_guard  # noqa: F401
+except Exception as _guard_exc:  # ImportError today; any import-time break declines
+    print(f"SKIP-reason: hermes_cli.plugins is not importable here "
+          f"({type(_guard_exc).__name__}); est-i9bn0 legs drive core's real "
+          "plugin manager and cannot run without it (suite-runs-without-core case)")
+    raise SystemExit(0)
 if HOME.exists():
     shutil.rmtree(HOME)
 HOME.mkdir(parents=True)

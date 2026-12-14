@@ -3,8 +3,8 @@
 Two cards, one per surface the admission gate keeps: **diagnosis** (read path)
 and **consent** (release path). Both are operational contracts: each rule is a
 command plus the value it must produce. Tests that keep them honest:
-`tests/test_mechanic_admission_gate_104.py`; the measured ledger:
-`receipts/workflow-mechanic/admission-104.json`.
+`tests/test_mechanic_admission_gate_104.py` (source-only: repo checkout); the
+measured ledger: `receipts/workflow-mechanic/admission-104.json`.
 
 ## Diagnosis card (read path)
 
@@ -68,9 +68,9 @@ command plus the value it must produce. Tests that keep them honest:
 ## Verification commands
 
 ```sh
-python3 tests/test_mechanic_admission_gate_104.py        # L1+L2 green, L3 GATE-CLOSED
+python3 tests/test_mechanic_admission_gate_104.py        # source-only: L1+L2 green, L3 GATE-CLOSED
 WF_MECHANIC_CANDIDATE=<graph.json path> \
-  python3 tests/test_mechanic_admission_gate_104.py      # L3 binding on a vendoring PR
+  python3 tests/test_mechanic_admission_gate_104.py      # source-only: L3 binding on a vendoring PR
 ```
 
 A vendoring PR that does not set `WF_MECHANIC_CANDIDATE` in CI and pass all

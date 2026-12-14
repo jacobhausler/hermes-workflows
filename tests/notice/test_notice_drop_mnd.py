@@ -32,7 +32,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BUILD = HERE.parent
+BUILD = HERE.parents[1]      # hwsep-awr: this family lives one level down (tests/notice/)
 HOME = HERE / "home-mnd-drop"
 os.environ["HERMES_HOME"] = str(HOME)          # no config.yaml: no reachable route
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")

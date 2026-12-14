@@ -1,6 +1,7 @@
 # `general/` — the packaged starter set
 
-Seven scrubbed, estate-neutral graphs that ship with the plugin. The door
+The release ZIP includes the first five graphs below. The last two are
+checkout examples only. The plugin
 resolves `from: general/<name>` against them whenever your private library
 (``<runs_root>/library/general/``) misses, so a fresh install can run a real
 DAG without authoring anything first. Precedence is
@@ -16,22 +17,12 @@ the door.
 | `general/test-first-feature-slice` | one behavior is worth a red-green-proof slice | build chain + independent verifier that re-runs, not re-reads |
 | `general/fan-out-audit-census` | a tree needs a per-file audit with an honest tally | the 8 KB per-parent input cap by example: paths in item goals, schemas pin the `path` key |
 | `general/report-and-verify` | a producer will drop a report later and you want zero tokens while waiting | machine `wait` gate: fixed `until_argv`, `every_s`/`timeout_s`, timeout = failure |
-| `general/queue-executor` | a tracker/file queue has open items you want executed in parallel with receipts, not vibes | resume-from-disk lanes, independent re-run verify, owner's done-contract closing |
+| `general/queue-executor` | a tracker/file queue has open items you want executed in parallel with receipts | resume-from-disk lanes, independent re-run verify, owner's done-contract closing |
 | `general/decision-park` | one parked decision waits on the operator and you want a bounded, self-releasing operator atom with zero authoring | `hold_timeout` + a one-option `defer` default; the capture treats the answer as data (timer default != a result); the #475 hold-vs-wall law with its day cap pins the consumer to the hold ceiling |
 
-All seven route every agent through model **tiers** — no graph names a
-vendor model. Configure at least `worker` and `manager` in the plugin
-settings (see the README two levels up), e.g.:
-
-```yaml
-plugins:
-  entries:
-    hermes-workflows:
-      settings:
-        models:
-          worker: seat-fast      # placeholders: your own alias or model id
-          manager: seat-strong
-```
+The starters use your profile's default model. You do not need to configure
+tiers. Use `library` with the graph name to check which `run_context` values
+it needs before launching it.
 
 Customize one, then share it back: run it, tune it, `save` it under the same
 `general/` address to shadow it, and send the tuned graph to

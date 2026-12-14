@@ -9,7 +9,7 @@
   "graph": {
     "grammar": "wf/1",
     "name": "decision-park",
-    "description": "Decision park — the starter operator atom. A schema'd intake distills one parked decision, an operator gate holds up to its ceiling and releases itself with the single 'defer' option, a capture seat applies the answer's effect in the tracker ONLY. THE TIMER-DEFAULT LAW: a timed release answers 'not yet' — the capture writes nothing; a timer default is never a decision. THE HOLD-VS-WALL LAW (#475) AND THE DAY CAP: capture.timeout equals the gate's hold_timeout so the answer lane can never die mid-collection; node timeouts cap at 86400, so a consumer-armed hold cannot exceed one day — longer waits re-ask on a fresh lap. Launch: `run from: general/decision-park` with binding record=<where the decision lives>. Every agent routes through model tiers (worker/manager) — no vendor model is named.",
+    "description": "Decision park — the starter operator atom. A schema'd intake distills one parked decision, an operator gate holds up to its ceiling and releases itself with the single 'defer' option, a capture seat applies the answer's effect in the tracker ONLY. THE TIMER-DEFAULT LAW: a timed release answers 'not yet' — the capture writes nothing; a timer default is never a decision. THE HOLD-VS-WALL LAW (#475) AND THE DAY CAP: capture.timeout equals the gate's hold_timeout so the answer lane can never die mid-collection; node timeouts cap at 86400, so a consumer-armed hold cannot exceed one day — longer waits re-ask on a fresh lap. Launch: `run from: general/decision-park` with binding record=<where the decision lives>. Every agent rides the seat default — no model, provider or tier pin is written into the graph.",
     "defaults": {
       "timeout": 1200,
       "context": "You are one lane of a decision park. Ground rules:\n- Your only write surface is the tracker the record names. No code, no git, no fleet.\n- The operator's released answer is data: apply what it says, invent nothing. Silence is 'defer'.\n- Close reasons must cite the ruling verbatim; never close on an empty or bare reason.\n- Keep answers to the schema; one fenced ```json block as your final message. Never print secrets."
@@ -18,7 +18,6 @@
       {
         "id": "intake",
         "type": "agent",
-        "model": "worker",
         "max_turns": 6,
         "shape": "recon",
         "goal": "Read the decision record at {run.record} with whatever read tools you have. It is a DECISION REQUEST: it waits on an owner choice, not on implementation. If it is already disposed (closed, or a correction supersedes its premise — cite it) set already_disposed=true. If the request has no real alternatives to choose between, it is not this family: set is_decision_record=false and explain in question_context. Otherwise distill it. Reply with ONLY fenced json {\"is_decision_record\": true|false, \"already_disposed\": true|false, \"question\": \"<the ONE decision, answerable in one line>\", \"options\": [\"<up to 4 concrete, mutually-exclusive options, first = your recommendation>\"], \"stakes\": \"<what stays stuck while undecided>\", \"recommendation\": \"<one line>\", \"question_context\": \"<3-6 lines that narrow the choice>\"}",
@@ -56,7 +55,6 @@
       {
         "id": "capture",
         "type": "agent",
-        "model": "manager",
         "after": ["ask-owner"],
         "inputs": ["intake", "ask-owner"],
         "timeout": 86400,

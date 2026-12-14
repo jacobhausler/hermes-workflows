@@ -90,3 +90,9 @@ After patching, a workflow node that exhausts `max_turns` should arrive as
 `node.failed` with `error_class="cap_exhausted"` on the next run — the read model's
 `turn_report` tier note flips from `untyped` (the patch is absent) to `typed`
 (the note carries the bare tier value; see AGENTS.md §2d).
+
+The stock/patched boundary this file describes is enumerated and re-checked by
+[docs/stock-seams.md](stock-seams.md) and `tests/test_stock_seams_compat.py`:
+the probe keeps the stock record shape (four keys) as a documented fixture,
+tolerates its absence on every path, and reports — never assumes — whether the
+installed core is patched.

@@ -66,7 +66,7 @@ from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BUILD = HERE.parent
+BUILD = HERE.parents[1]      # hwsep-awr: this family lives one level down (tests/notice/)
 for _k in ("WF_WAKE_SINK_PORT", "API_SERVER_KEY", "API_SERVER_HOST",
            "API_SERVER_PORT", "WF_RUNS_ROOT"):
     os.environ.pop(_k, None)  # hermetic: no inherited endpoint may steer the wake

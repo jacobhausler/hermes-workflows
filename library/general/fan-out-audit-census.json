@@ -23,7 +23,6 @@
       {
         "id": "census",
         "type": "agent",
-        "model": "worker",
         "shape": "recon",
         "schema": {
           "type": "object",
@@ -49,7 +48,6 @@
       {
         "id": "lanes",
         "type": "agent",
-        "model": "worker",
         "shape": "review",
         "after": ["census"],
         "fanout": {
@@ -69,7 +67,6 @@
       {
         "id": "reconcile",
         "type": "agent",
-        "model": "manager",
         "shape": "review",
         "after": ["lanes"],
         "inputs": ["census"],

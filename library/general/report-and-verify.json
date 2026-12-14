@@ -19,7 +19,6 @@
       {
         "id": "prepare",
         "type": "agent",
-        "model": "worker",
         "shape": "build",
         "schema": {
           "type": "object",
@@ -50,7 +49,6 @@
       {
         "id": "verify",
         "type": "agent",
-        "model": "manager",
         "shape": "review",
         "after": ["await-report"],
         "inputs": ["prepare"],

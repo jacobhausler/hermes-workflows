@@ -23,8 +23,9 @@ copy state or workflow runs into the package, and do not copy one machine's
 ## Requirements (both machines)
 
 - Hermes Agent v2026.9.21 or newer (package version >=0.21.4) is required for
-  the measured stock quiet one-shot and turn-report contract. Older core
-  versions may skip plugin admission.
+  the measured stock quiet one-shot and turn-report contract. `plugin.yaml`
+  declares this floor. Bundled tests use a fake child CLI; they do not run
+  Hermes 0.21.4 or verify its plugin admission.
 - The process that SERVES the plugin API must be able to resolve the `hermes`
   CLI on its own. Supervised units (launchd plists, systemd units) and
   Desktop-app launches carry their own `PATH` and `HOME` and never inherit your
@@ -42,24 +43,33 @@ copy state or workflow runs into the package, and do not copy one machine's
 
 ## Verify and unpack on each machine that needs a component
 
-Place the ZIP and `.zip.sha256` sidecar together:
+Place the ZIP and `.zip.sha256` sidecar together in `$HOME`. The sidecar carries
+two rows and they verify at different stages: row 1 is the ZIP itself and resolves
+before extraction; row 2 is `install.json`, which lives inside the archive and
+therefore cannot resolve until after it. A single `sha256sum -c <sidecar>` before
+extraction exits 1 by design — verify the ZIP first, then the contents.
 
     cd "$HOME"
-    if command -v sha256sum >/dev/null; then sha256sum -c hermes-workflows-2.7.2.zip.sha256; else shasum -a 256 -c hermes-workflows-2.7.2.zip.sha256; fi
+    # 1. Pre-extract: the ZIP bytes only (row 1).
+    if command -v sha256sum >/dev/null; then head -n 1 hermes-workflows-2.7.2.zip.sha256 | sha256sum -c -; else head -n 1 hermes-workflows-2.7.2.zip.sha256 | shasum -a 256 -c -; fi
     PACKAGE_STAGE="$(mktemp -d "$HOME/hermes-workflows.XXXXXX")"
     unzip -q "$HOME/hermes-workflows-2.7.2.zip" -d "$PACKAGE_STAGE"
     PACKAGE_DIR="$PACKAGE_STAGE/hermes-workflows-2.7.2"
+    # 2. Post-extract: every shipped source file ...
     (cd "$PACKAGE_DIR" && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
+    # 3. Post-extract: the install.json row (row 2), whose sidecar path is
+    #    archive-relative — rebind it to the file this directory now holds.
+    (cd "$PACKAGE_DIR" && tail -n 1 "$HOME/hermes-workflows-2.7.2.zip.sha256" | sed 's#  hermes-workflows-2.7.2/install.json#  install.json#' | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi)
 
 Use `unzip` rather than Python `ZipFile.extractall` when running the tests: the
-archive stores executable modes, but Python extraction may discard them. In
-particular, `tests/fake` — the fake Hermes launcher the hermetic tests use in
-place of a real install — must stay executable. Keep the staging tree until
-verification completes. The in-package `SHA256SUMS` covers every shipped
-source file — by design the ledger itself and the pack-stamped
-`install.json` carry no self-referential row — including
-`desktop/plugin.js`, so the app half's provenance rides the same
-verification step.
+archive stores executable modes (the git index's, not a hand list), but Python
+extraction may discard them. In particular, `tests/fake` — the fake Hermes
+launcher the hermetic tests use in place of a real install — must stay
+executable. Keep the staging tree until verification completes. The in-package
+`SHA256SUMS` covers every shipped source file — by design the ledger itself
+carries no self-referential row, and the pack-stamped `install.json` is covered
+by the sidecar's second row instead — including `desktop/plugin.js`, so the app
+half's provenance rides the same verification step.
 
 ## Backend host — fresh install
 
@@ -281,11 +291,11 @@ launcher (`tests/fake`, executable) instead of a real Hermes install.
 
 The one canonical suite entry is the command CI runs sharded — locally
 `python3 scripts/suite.py . ci-out` executes every Python and Node test
-serially; CI slices the same sorted case list, weighted by measured per-case
-cost (`tests/timing.json`, the per-case manifest `scripts/timing_observe.py` writes from a real CI run), into `--shard i/8` lanes and
-fuses their ledgers back with `--merge` — bounds each test with its own
-timeout, sandboxes `HERMES_HOME`, and writes a pass/fail ledger plus per-test
-logs into the output directory:
+serially. CI uses `--shard i/8` and combines the shard ledgers with `--merge`.
+The source checkout supplies the timing manifest and its generator. When the
+manifest is absent, invalid, or stale, the suite runner splits the sorted list
+by position instead. The runner bounds each test by its timeout, sandboxes
+`HERMES_HOME`, and writes a pass/fail ledger and per-test logs:
 
     cd "$PACKAGE_DIR"
     test -x tests/fake

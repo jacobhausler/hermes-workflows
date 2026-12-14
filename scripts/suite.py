@@ -2,9 +2,15 @@
 """Serial bounded suite with durable per-case logs and atomic exit ledger.
 
 The ledger resets per run: exits.json reports the CURRENT pass only. Each row
-carries {test, exit, log} plus, additively since est-3p1ax, `s` — the case's
-wall seconds, which is what makes the weighted split and the lane-skew report
-possible; no existing key changed meaning.
+carries {test, path, exit, log, s}: basename (ledger/timing key), path relative
+to tests/, outcome, log, and wall seconds. Discovery is recursive; duplicate
+basenames are refused because they cannot share a ledger or log key.
+
+A successful child that ends with a SKIP declaration has outcome 77, not 0;
+its row carries skipped:true and the verbatim declaration as reason. A partial
+skip followed by the case's normal verdict is not a full skip. Declines do not
+fail the command on their own, but admission.green requires no declines. A
+baseline red cannot be fixed by skipping it.
 
 Sharding (CI wall clock, never serial semantics): `--shard I/N` runs a
 disjoint slice of the SAME sorted discovery list the serial pass uses, so the
@@ -32,8 +38,7 @@ Pass-gate admission contract (#17): with --baseline <exits.json> (a prior run's
 ledger, e.g. the clean base SHA), the run additionally writes admission.json
 next to exits.json carrying the EXACT red identities (test name + exit code)
 split into introduced vs pre-existing, plus fixed reds. The gate never waives
-anything: only a fully-green integrated SHA (zero reds, base or fix) is green
-and exits 0; pre-existing reds land in blocking_base_reds for a linked fix
+anything: only a fully checked integrated SHA with zero reds (base or fix) is green; pre-existing reds land in blocking_base_reds for a linked fix
 item, never hand-carried. Without --baseline every red is reported as
 introduced (there is no evidence it pre-existed).
 
@@ -60,9 +65,11 @@ pins HERMES_HOME/WF_RUNS_ROOT rather than trusting the caller.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 # ci-P1 (NEXTGEN-CI (d), S6 run-attempt law): the ledger grows run_attempt
@@ -97,6 +104,31 @@ _RUN_ATTEMPT = os.environ.get('GITHUB_RUN_ATTEMPT')
 # law map). 240 s stays: it is the deadline for the remaining fat integration
 # files, and the ratio pin re-grounds itself on each timing.json refresh.
 DEFAULT_PER_FILE_TIMEOUT_S = 240
+
+
+SKIP_EXIT = 77
+_SKIP_LINE = re.compile(r'SKIP(?:-reason:|:|[ \t])\s*\S')
+
+
+def skip_reason(path, rc):
+    if rc not in (0, SKIP_EXIT):
+        return None
+    # Legacy cases signal a decline in their output, not their exit status.
+    # Read only the verdict tail; a partial line at the boundary is not a verdict.
+    with path.open('rb') as log:
+        log.seek(0, 2)
+        start = max(0, log.tell() - (1 << 20))
+        log.seek(start)
+        if start:
+            log.readline()
+        lines = [line.strip() for line in log.read().decode('utf-8', 'replace').splitlines()
+                 if line.strip()]
+    if any(line.startswith('FAIL') for line in lines):
+        return None
+    # The siginfo probe prints this machine token even on a platform decline.
+    if lines and lines[-1] == 'QH32B_OK':
+        lines.pop()
+    return lines[-1] if lines and _SKIP_LINE.match(lines[-1]) else None
 
 
 def attempt_fields():
@@ -205,7 +237,7 @@ def weighted_lane(cases, weights, shard):
     return [cases[i] for i in sorted(lanes[shard[0]])], load[shard[0]]
 
 
-def admission(base_reds, reds, baseline_path=None, *, present):
+def admission(base_reds, reds, baseline_path=None, *, present, skips=None):
     """Diff red identities base vs fix. An identity match requires BOTH the
     test name and the exit code: the same test dying differently (1 vs 124) is
     a different failure and counts as introduced. A base red that does not
@@ -215,15 +247,24 @@ def admission(base_reds, reds, baseline_path=None, *, present):
     `fixed` therefore requires the test PRESENT (in `present`, the required set
     of every test the fix run executed) AND green. Zero discovery is a failed
     admission (#112): green requires a non-empty present set — a suite that
-    ran nothing never reports green."""
+    ran nothing never reports green.
+
+    Skip-aware (hwsep-awr): `reds` is the FAILING set only — a skip (exit 77)
+    is a real row that ran but declined its check, so it is neither a red nor
+    a fix. A base red whose re-run SKIPPED is reported in `unchecked_base_reds`
+    and BLOCKS: converting a known failure into a decline must not launder it
+    to green, the same law as `missing`."""
     base = dict(base_reds) if base_reds is not None else {}
+    skips = dict(skips or {})
     present = set(present)
     zero_discovery = not present
-    base_reds_only = {n: rc for n, rc in base.items() if rc != 0}
+    base_reds_only = {n: rc for n, rc in base.items() if rc not in (0, SKIP_EXIT)}
     introduced = sorted(n for n, rc in reds.items() if base.get(n) != rc)
     pre_existing = sorted(n for n, rc in reds.items() if base.get(n) == rc)
     missing = sorted(n for n in base_reds_only if n not in present)
-    fixed = sorted(n for n in base_reds_only if n in present and n not in reds)
+    unchecked_base_reds = sorted(n for n in base_reds_only
+                                 if n in skips)
+    fixed = sorted(n for n in base_reds_only if n in present and n not in reds and n not in skips)
     return {
         'baseline': None if baseline_path is None else str(baseline_path),
         # review F2: `base_reds` = RED identities only (rc != 0) — the shape the
@@ -235,10 +276,14 @@ def admission(base_reds, reds, baseline_path=None, *, present):
         'introduced': introduced,
         'pre_existing': pre_existing,
         'missing': missing,
-        'blocking_base_reds': sorted(set(pre_existing) | set(missing)),  # never waived
+        # a skip is a row that RAN and declined; its reason is the case's own
+        'skips': dict(sorted(skips.items())),
+        'unchecked_base_reds': unchecked_base_reds,
+        'blocking_base_reds': sorted(set(pre_existing) | set(missing)
+                                     | set(unchecked_base_reds)),  # never waived
         'fixed': fixed,
         'zero_discovery': zero_discovery,
-        'green': not reds and not missing and not zero_discovery,  # fully-green integrated SHA only
+        'green': not reds and not missing and not skips and not zero_discovery,
     }
 
 
@@ -322,6 +367,7 @@ def invalidate_receipts():
     if out.exists():
         (out / 'admission.json').unlink(missing_ok=True)
         (out / 'exits.json').unlink(missing_ok=True)
+        (out / 'done.json').unlink(missing_ok=True)
 
 
 # #112: validate the invocation BEFORE any out-dir side effects — an invalid
@@ -344,17 +390,13 @@ else:
 
 
 def receipt_tail(_rows, merged=False):
-    """ONE shared receipt tail for every pass mode (serial, shard, --merge):
-    fold reds/present -> admission() -> atomic admission.json + done.json ->
-    TOTAL/ADMISSION prints -> exit-code law. `merged` only decorates the TOTAL
-    line; the shard key rides iff --shard was given (parse_args enforces the
-    modes are exclusive, so a merged pass never carries one), and the
-    zero-discovery print is unreachable under --merge (an empty shard is
-    refused before the tail runs)."""
-    reds = {row['test']: row['exit'] for row in _rows if row['exit'] != 0}
-    present = {row['test'] for row in _rows}  # deleted-test detection (F1): executed set
+    """Write the same final receipts for serial, shard, and merge modes."""
+    skips = {row['test']: row['reason'] for row in _rows
+             if row['exit'] == SKIP_EXIT and row.get('skipped') is True and row.get('reason')}
+    reds = {row['test']: row['exit'] for row in _rows if row['exit'] != 0 and row['test'] not in skips}
+    present = {row['test'] for row in _rows}
     adm = admission(None if base_reds is None else dict(base_reds), reds,
-                    baseline_path=_baseline_path, present=present)
+                    baseline_path=_baseline_path, present=present, skips=skips)
     write_json_atomic(out / 'admission.json', adm)
     # ci-speed: completion marker — the ledger alone cannot prove the pass RAN TO
     # THE END (a SIGKILL leaves a valid, all-green partial ledger). --merge demands
@@ -366,12 +408,19 @@ def receipt_tail(_rows, merged=False):
                        **attempt_fields()})
     if adm['zero_discovery']:
         print(f'suite: zero cases discovered under {root / "tests"} — refusing green', flush=True)
-    print(f'TOTAL {len(_rows)} FAIL {sum(1 for r in _rows if r["exit"] != 0)}'
+    print(f'TOTAL {len(_rows)} FAIL {len(reds)}'
           f'{" (merged)" if merged else ""}', flush=True)
+    if skips:
+        if merged:
+            for name, reason in sorted(skips.items()):
+                print(f'suite: SKIP {name} — {reason}', flush=True)
+        print(f'suite: SKIPPED {len(skips)} of {len(_rows)} cases declined (exit {SKIP_EXIT})',
+              flush=True)
     if _baseline_path:
         print(f"ADMISSION introduced={len(adm['introduced'])} pre_existing={len(adm['pre_existing'])} "
-              f"missing={len(adm['missing'])} fixed={len(adm['fixed'])} green={'true' if adm['green'] else 'false'}", flush=True)
-    raise SystemExit(1 if (any(r['exit'] != 0 for r in _rows) or adm['missing']
+              f"missing={len(adm['missing'])} unchecked={len(adm['unchecked_base_reds'])} "
+              f"fixed={len(adm['fixed'])} green={'true' if adm['green'] else 'false'}", flush=True)
+    raise SystemExit(1 if (reds or adm['missing'] or adm['unchecked_base_reds']
                            or adm['zero_discovery']) else 0)
 
 
@@ -447,19 +496,23 @@ if _merge_dirs:
               flush=True)
     receipt_tail(_rows, merged=True)
 
+tests_dir = root / 'tests'
+py = sorted(p for p in tests_dir.rglob('test_*.py') if p.is_file())
+js = sorted(p for p in tests_dir.rglob('test_*.mjs') if p.is_file())
+_dupes = sorted(n for n, count in Counter(p.name for p in py + js).items() if count > 1)
+if _dupes:
+    print('suite: duplicate case basenames: ' + ', '.join(_dupes), flush=True)
+    invalidate_receipts()
+    raise SystemExit(2)
+cases = [[sys.executable, str(p)] for p in py] + [['node', '--experimental-strip-types', str(p)] for p in js]
+
 out.mkdir(parents=True, exist_ok=True)
 ledger = out / 'exits.json'
-# fb 3d2175e9cd75d2a1: a suite run reports the CURRENT pass only — reset the
-# ledger at start instead of appending to a stale dir's rows. Durability is
-# kept: the per-case atomic tmp+os.replace write below persists progress.
+# Reset the prior receipts before writing this invocation's per-case ledger.
+invalidate_receipts()
 rows = []
 write_json_atomic(ledger, [])
-# review F5: admission.json resets with the ledger — an interrupted re-run must
-# never leave a stale admission.json beside the fresh (partial) ledger.
-(out / 'admission.json').unlink(missing_ok=True)
-py = sorted((root / 'tests').glob('test_*.py'))
-js = sorted((root / 'tests').glob('test_*.mjs'))
-cases = [[sys.executable, str(p)] for p in py] + [['node', '--experimental-strip-types', str(p)] for p in js]
+
 if _shard:
     # ci-speed: this lane takes a DISJOINT slice of the sorted discovery list,
     # taken BEFORE any other filter, so the union over all shards is exactly the
@@ -580,12 +633,27 @@ for argv in cases:
     except Exception as exc:
         log.write_text(f'{type(exc).__name__}: {exc}\n')
         rc = 125
-    rows.append({'test': name, 'exit': rc, 'log': str(log),
-                 # est-3p1ax additive key: this case's wall seconds, which is what
-                 # --merge folds into the next shard plan. The stdout line keeps its
-                 # historical `name: rc` shape — consumers parse it by anchor, and the
-                 # ledger is the durable record.
-                 's': round(time.monotonic() - _t0, 2)})
+    row = {'test': name, 'path': Path(argv[-1]).relative_to(tests_dir).as_posix(),
+           'exit': rc, 'log': str(log),
+           # est-3p1ax additive key: this case's wall seconds, which is what
+           # --merge folds into the next shard plan. The stdout line keeps its
+           # historical `name: rc` shape — consumers parse it by anchor, and the
+           # ledger is the durable record.
+           's': round(time.monotonic() - _t0, 2)}
+    # Skip outcome contract (hwsep-awr): a case that declined its check is
+    # folded at 77 with its own printed reason — the row can never read green.
+    reason = skip_reason(log, rc)
+    if reason is not None:
+        row['exit'] = rc = SKIP_EXIT
+        row['skipped'] = True
+        row['reason'] = reason
+    elif rc == SKIP_EXIT:
+        # A child cannot use the reserved code without declaring what it skipped.
+        print(f'suite: {name}: exit {SKIP_EXIT} without a skip declaration', flush=True)
+        row['exit'] = rc = 1
+    rows.append(row)
     write_json_atomic(ledger, rows)
     print(f'{name}: {rc}', flush=True)
+    if reason is not None:
+        print(f'suite: SKIP {name} — {reason}', flush=True)
 receipt_tail(rows)

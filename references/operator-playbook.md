@@ -27,8 +27,8 @@ for unfinished work with no verified live runner (see operations.md).
   the lanes hit the timeout wall with zero commits shows the `timeout` was set
   from the shape preset instead of measured latency: set explicit `timeout` ≥
   `max_turns` × real per-call latency, or cut `max_turns`.
-- **Commit before the timeout kills the lane** — the repo's
-  `scripts/lane_recover.py` replays a dead lane's journaled `write_file`/`patch`
+- **Commit before the timeout kills the lane** — the [source-checkout recovery script](https://github.com/jacobhausler/hermes-workflows/blob/main/scripts/lane_recover.py)
+  replays a dead lane's journaled `write_file`/`patch`
   tool calls from its session database into a restore directory, so an
   uncommitted tree is recoverable but lossy; a committed WIP ("`git add -A &&
   git commit -m 'WIP (recovered)'`") is not. Encourage lanes to commit early and
@@ -76,10 +76,9 @@ for unfinished work with no verified live runner (see operations.md).
   command (`bank_cmd`: `git -C <lane> stash push -m redrive:<run>:<node>`) and the
   **`bank_patch` retrieval path `<run>/wip/<node>.patch`** — the offender row carries
   that string verbatim; `mkdir -p <run>/wip` first, the runner never creates it. Bank,
-  re-drive, done; if the tree is gone entirely, `scripts/lane_recover.py --run <run>
-  --node <node> --out <dir>` rebuilds it from the journaled tool calls. The exact five
-  commands, worktree paths, and the timeout-corpus harvest are on one page:
-  [scripts/lane-recovery.md](../scripts/lane-recovery.md).
+  re-drive, done; if the tree is gone, see the
+  [source-checkout recovery guide](https://github.com/jacobhausler/hermes-workflows/blob/main/scripts/lane-recovery.md) for commands,
+  worktree paths, and the timeout corpus.
 - **The clean-lane scan checks the will-rerun lanes, not every lane (#809,
   est-sy342.21).** At startup and in every door response one predicate
   (`wfcommon.lane_wreckage_scan` with `skip_committed=True`) probes only the nodes this

@@ -37,7 +37,7 @@ import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BUILD = HERE.parent
+BUILD = HERE.parents[1]      # hwsep-awr: this family lives one level down (tests/notice/)
 HOME = HERE / "home-mnd-funnel"
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")

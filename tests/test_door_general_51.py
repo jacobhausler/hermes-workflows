@@ -3,51 +3,74 @@
 door's packaged fallback.
 
 Contracts pinned here:
-  (1) PACKAGED SET WELL-FORMED: every packaged general/ entry is an envelope
-      {meta:{description,tags[,params]}, graph}, loads through the shared
-      normalizer, validates through the door's own validator, routes EVERY
-      agent via a tier key (worker|manager) — no literal model ids — and its
-      declared meta.params exactly cover its live {run.KEY} refs.
-  (2) EXEMPLARS: one graph carries the seed contract in its description
+  (1) PACKAGED SET WELL-FORMED, WITH NO HAND-KEPT NAME LIST: the set IS the
+      directory — every `library/general/*.json` is enumerated from disk and
+      must be a well-formed envelope {meta:{description,tags[,params]}, graph}
+      that loads through the shared normalizer, validates through the door's
+      own validator, and declares meta.params that exactly cover its live
+      {run.KEY} refs. A name list in the test could only disagree with the
+      shipped bytes (w1-03: the test claimed seven, the plugin shipped five,
+      and the shipped test was RED on INSTALL.md's documented install path).
+  (2) SEAT DEFAULT, NOT TIER PINS (w1-04): no packaged agent names a model,
+      provider or tier — a fresh install has no models table to resolve, so
+      every graph must validate and launch with the table EMPTY, and the baked
+      nodes must carry no route keys at all (they ride the seat default, which
+      AGENTS.md already declares the law for these graphs).
+  (3) EXEMPLARS: one graph carries the seed contract in its description
       (issue-triage), one parks on a machine wait gate whose until_argv is
       fixed argv containing no {run.*} placeholder (report-and-verify), one
       encodes the 8 KB per-parent input cap as file paths with the schema
       pinning the path key on both sides (fan-out-audit-census).
-  (3) RESOLUTION ORDER for `general/<name>`: runs_root library FIRST (a
+  (4) RESOLUTION ORDER for `general/<name>`: runs_root library FIRST (a
       shelved shadow wins on both resolve and launch), packaged fallback when
       every private root misses (launch works from a cold shelf), unknown
       names keep the typed nudge. The packaged directory is read-only: save
       never writes there and a shadow still wins.
 
-Standalone script (no pytest): PYTHONPATH=<repo> python3 tests/test_door_general_51.py
+Standalone script OR unittest module; both entry points run the same legs:
+  PYTHONPATH=<repo> python3 tests/test_door_general_51.py
+  python3 -m unittest tests.test_door_general_51 -v
 """
 import importlib.util
 import json
 import os
-import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+# The helper rides `tests/`, which is sys.path[0] only when the file is run
+# directly; under `python3 -m unittest` the interpreter's path holds the repo
+# root, so pin the helper's own directory (the module's one import seam).
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
 spec = importlib.util.spec_from_file_location("wf_door_51", ROOT / "__init__.py")
 door = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(door)
 import wf_test_isolation as _iso51; _iso51.install(door)
 
-PACKAGED = ["pr-review-light", "issue-triage", "test-first-feature-slice",
-            "fan-out-audit-census", "report-and-verify", "queue-executor",
-            "decision-park"]
-TIERS = {"worker": "test-fast-model", "manager": "test-strong-model"}
+# EMPTY models table: the whole point of the starter set is a fresh install
+# with nothing configured. Every leg below runs against this, so a tier pin
+# creeping back into a packaged graph reddens here instead of on an install.
+TIERS = {}
 
 SEED = {"work_queue": "a test queue", "decision_rule": "urgent when the pager rings",
         "owner_notify": "reply in channel"}
+ROUTE_KEYS = ("model", "provider", "tier")
 
 
 class Ctx:
     def __init__(self, tiers): self.t = tiers
     def get_config(self, k, d=None): return self.t if k == "models" else d
+
+
+def packaged_names():
+    """The ONE source of truth for what ships: the directory itself."""
+    return sorted(p.stem for p in door._packaged_general_root().glob("*.json"))
 
 
 def entry(name):
@@ -78,13 +101,17 @@ class DoorGeneral51(unittest.TestCase):
 
     # ---------------- (1) the packaged set is well-formed ----------------
 
-    def test_packaged_dir_exists_with_at_least_five_entries(self):
-        files = sorted(p.stem for p in door._packaged_general_root().glob("*.json"))
-        self.assertGreaterEqual(len(files), 5)
-        self.assertEqual(sorted(PACKAGED), sorted(files))
+    def test_packaged_set_is_enumerated_from_disk(self):
+        names = packaged_names()
+        self.assertGreaterEqual(len(names), 5, "the starter set cannot have collapsed")
+        # The set the door can resolve IS the set on disk — no second list.
+        for name in names:
+            self.assertEqual(door._packaged_general_root() / f"{name}.json",
+                             door._lib_read(f"general/{name}"),
+                             f"{name}: the door must resolve the packaged file on a cold shelf")
 
     def test_every_entry_envelope_tags_and_validation(self):
-        for name in PACKAGED:
+        for name in packaged_names():
             e = entry(name)
             self.assertIn("graph", e, f"{name}: {e.get('invalid')}")
             self.assertTrue(e["envelope"], f"{name}: starter entries ship the envelope")
@@ -98,22 +125,36 @@ class DoorGeneral51(unittest.TestCase):
             bad = door._validation_error(graph)
             self.assertIsNone(bad, f"{name}: {bad}")
 
-    def test_models_route_via_tiers_only(self):
-        for name in PACKAGED:
+    def test_no_agent_names_a_model_provider_or_tier(self):
+        """(2) w1-04: the pins are GONE, not merely resolvable. A packaged
+        graph that names a route cannot start on a fresh install (there is no
+        models table to resolve a tier against, and a vendor id is a hunt)."""
+        for name in packaged_names():
             for n in entry(name)["graph"]["nodes"]:
                 if n.get("type") == "agent":
-                    self.assertIn(n.get("model"), ("worker", "manager"),
-                                  f"{name}/{n['id']}: every agent names a TIER key as its model —"
-                                  " never a vendor id, never a bare unset")
-                    self.assertNotIn("provider", n)
-                    self.assertNotIn("tier", n)         # the resolver's stamp, not author-written
+                    for key in ROUTE_KEYS:
+                        self.assertNotIn(key, n,
+                                         f"{name}/{n['id']}: packaged graphs ride the seat "
+                                         f"default — no {key!r} pin")
 
     def test_declared_params_cover_the_live_refs(self):
-        for name in PACKAGED:
+        for name in packaged_names():
             e = entry(name)
             contract = door._common.run_context_contract(e["graph"], e["meta"].get("params"))
             self.assertEqual([], contract["missing"], f"{name}: refs without a declaration")
             self.assertEqual([], contract["dead"], f"{name}: declarations for dead refs")
+
+    def test_every_entry_validates_with_an_empty_models_table(self):
+        """(2) THE fresh-install path: validate is the door's dry run, and with
+        no models table at all it must still say ok (routes resolve to the seat
+        default, i.e. no model) for every shipped graph."""
+        for name in packaged_names():
+            r = door.act_validate({"graph": json.loads(
+                (door._packaged_general_root() / f"{name}.json").read_text(encoding="utf-8"))})
+            self.assertTrue(r.get("ok"), f"{name}: {r.get('errors')}")
+            for row in r.get("resolved_routes") or []:
+                self.assertIsNone(row["resolved"]["model"],
+                                  f"{name}: a seat-default route resolves to no model: {row}")
 
     # ---------------- (2) the three exemplars ----------------
 
@@ -162,8 +203,16 @@ class DoorGeneral51(unittest.TestCase):
         self.assertIn("run_id", started), started
         baked = json.loads((door.run_dir(started["run_id"]) / "graph.json").read_text())
         self.assertEqual(["prepare", "await-report", "verify"], [n["id"] for n in baked["nodes"]])
-        self.assertEqual("test-fast-model", baked["nodes"][0]["model"])   # tier baked at the door
-        self.assertEqual("worker", baked["nodes"][0]["tier"])
+        # (2) an EMPTY models table, so nothing was resolved: the door's route
+        # table says so in one word, no route was pinned (no ping to spend),
+        # and the baked agent carries no route key — it rides the seat default.
+        agent = baked["nodes"][0]
+        for key in ROUTE_KEYS:
+            self.assertNotIn(key, agent, f"baked agent must ride the seat default, not {key}")
+        self.assertEqual({"*": "(seat default)"}, started.get("models"))
+        self.assertEqual([{"provider": None, "model": None}],
+                         [row["resolved"] for row in started["routes"]])
+        self.assertEqual({"prepare", "verify"}, set(started["routes"][0]["nodes"]))
 
     def test_runs_root_library_wins_over_packaged(self):
         shadow = door.library_root() / "general" / "report-and-verify.json"

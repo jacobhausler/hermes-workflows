@@ -65,4 +65,4 @@ incidents that bought each rule.
   process is restarted or the knob moved. Pinned by
   `tests/test_seat_cap_provenance_w2n14.py`; the mint law itself rides the
   `_seat_pool_cap` docstring, the operator view is
-  [06-seats.md](../docs/runtime/06-seats.md) §Cap law.
+  [06-seats.md](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/runtime/06-seats.md) §Cap law.

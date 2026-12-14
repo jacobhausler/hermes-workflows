@@ -2,8 +2,8 @@
 
 The operating rules live in [../references/grammar.md](../references/grammar.md); this file is
 the fold of AGENTS.md §3c (bead hw-73c): the snippet, the gate/fan-out laws, and what
-each shipped TEMPLATE guarantees beside its author-run receipt. AGENTS.md stays under
-core's 32,000-char subdirectory-hint cap so a mid-run load drops no middle.
+each shipped template guarantees. Author-run receipts are in the source checkout.
+AGENTS.md stays under core's 32,000-char subdirectory-hint cap so a mid-run load drops no middle.
 
 ```json
 { "id": "lanes", "type": "agent",
@@ -63,8 +63,7 @@ the lanes are sharing a scratch, and only the receipt proves it too late.
 a review-council TEMPLATE (blind independent seats -> synthesis with mandatory
 verify-list). Its seats pin CAPABILITY CLASSES (`council_a`, `council_b`) bound
 through `settings.models` — no vendor model id appears in the file; an unbound
-class fails the launch closed. Author-run receipt:
-[receipts/blind-council/author-run.json](../receipts/blind-council/author-run.json).
+class fails the launch closed.
 [examples/build/triage-route.workflow.json](../examples/build/triage-route.workflow.json) is a
 queue-triage TEMPLATE (intake -> classifier -> complementary `when` +
 `on_skip: prune` carried by the arm heads themselves: operator escalation gate with
@@ -74,8 +73,6 @@ head hangs on the classifier and carries its own predicate (prune law: a cascade
 skip needs ALL `after` deps skipped, so only what hangs BEHIND a dead head
 cascade-prunes — the head's own `when` decides its fate); the fan-out head is an
 arm-scoped `batch-prep` forwarding the routine set, not the classifier itself.
-Author-run receipt:
-[receipts/triage-route/author-run.json](../receipts/triage-route/author-run.json).
 [examples/build/quorum-probe.workflow.json](../examples/build/quorum-probe.workflow.json) folds
 the speed/coverage contrast into one file: a `quorum`-raced probe fan-out whose
 report must state the cancelled straggler set honestly, beside a pinned
@@ -84,7 +81,7 @@ that reconciles survivors against an explicit master catalog so a dead lane prin
 as a loud coverage gap, never silent loss. The two fan-outs are sibling nodes with no
 branch gates, so every author/peer lap walks both folded modes in a single launch;
 laps exist per-engine-side, not per-mode.
-[examples/build/bulk-transform.workflow.json](../examples/build/bulk-transform.workflow.json) is a barrier-fan-out TEMPLATE (declared manifest -> per-file transform lanes -> audit that reconciles all_results against the manifest via an ancestor `inputs:` ref and re-checks the filesystem itself; evidence-without-command is a failed lane). Smoke-run on the author's deployment: [receipts/bulk-transform/author-run.json](../receipts/bulk-transform/author-run.json).
+[examples/build/bulk-transform.workflow.json](../examples/build/bulk-transform.workflow.json) is a barrier-fan-out TEMPLATE (declared manifest -> per-file transform lanes -> audit that reconciles all_results against the manifest via an ancestor `inputs:` ref and re-checks the filesystem itself; evidence-without-command is a failed lane). Smoke-run on the author's deployment.
 [examples/build/census-fanout.workflow.json](../examples/build/census-fanout.workflow.json) is a
 census TEMPLATE (fan-out auditing N generic machine items with a DETERMINISTIC
 TALLY): an echo roster node carries the master item list, a `quorum_mode:"all"` barrier
@@ -94,20 +91,8 @@ counts computed from the record, never prose. One item (battery-gauge) is a
 designed dead gauge so the tally's loud-row law is exercised on every run; the
 report node consumes the tally via `after_partial`. Two author laps — honest
 (dead gauge as a loud red row) and severed (a child cut from the record becomes
-a NAMED missing row): [receipts/census-fanout/author-run.json](../receipts/census-fanout/author-run.json).
-[examples/build/rubric-repair.workflow.json](../examples/build/rubric-repair.workflow.json) is a
-bounded-admission TEMPLATE (author -> blind rubric scoring of the committed artifact ->
-exactly one repair of the named findings -> frontier re-score -> second-disagreement STOP
-RULE -> exactly one disposition, echoed at zero tokens). The core ships no
-general loop engine — only the bounded `rework` loop-back edge (grammar.md:87)
-— so the loop here is structural: the re-score hangs behind the repair and a clean first pass
-cascade-prunes the whole repair arm; the STOP is a machine `when` on the re-score's
-`disagreements` count (>= 2 halts, < 2 admits), and blindness is carried by `inputs` —
-each scoring seat receives the artifact path only, never the author's or the repairer's
-claims. The re-score pins the capability class `council_a` (bind it in `settings.models`;
-an unbound class refuses the launch by name). Validated + pin-tested
-(`tests/test_examples_hw_gft.py`), not smoke-run.
-[examples/review/escalation-ladder.workflow.json](../examples/review/escalation-ladder.workflow.json) is a verify-then-branch TEMPLATE (builder -> fresh independent verifier -> when-pair carried by the two operator arm gates themselves: verified lands behind the land gate, failed escalates to an operator hold with the whole packet; the core's only loop idiom is the bounded `rework` edge (grammar.md:87) - retry ownership is spelled out, not implied). Both arms smoke-run: [receipts/escalation-ladder/author-run.json](../receipts/escalation-ladder/author-run.json).
+a NAMED missing row).
+[examples/review/escalation-ladder.workflow.json](../examples/review/escalation-ladder.workflow.json) is a verify-then-branch TEMPLATE (builder -> fresh independent verifier -> when-pair carried by the two operator arm gates themselves: verified lands behind the land gate, failed escalates to an operator hold with the whole packet; the core's only loop idiom is the bounded `rework` edge (grammar.md:87) - retry ownership is spelled out, not implied). Both arms were smoke-run.
 [examples/basics/exchange-run.workflow.json](../examples/basics/exchange-run.workflow.json) is the
 byte-portability TEACHING PAIR — the file itself is the artifact that travels the
 save → library → re-run loop (the loop's verbs, told in the description; the proof
@@ -115,9 +100,7 @@ laps live in the author receipt, never in node prose). An echo commits the token
 zero tokens, a courier copies it as pure data from its declared input, and the leaf
 proves the hand-off only by re-reading both committed records from its `## Inputs` —
 never from chat memory. No node names a model; children ride seat defaults.
-Author-run receipt: [receipts/exchange-run/author-run.json](../receipts/exchange-run/author-run.json).
 
-[examples/build/rubric-repair.workflow.json](../examples/build/rubric-repair.workflow.json) is the smallest honest admission pipeline TEMPLATE: author -> blind rubric -> one repair -> re-score -> stop rule -> one disposition, on existing grammar only. THE LAWS IT TEACHES: the rubric seat re-reads the record AS COMMITTED (never the author's narrative — an author that grades its own homework was not reviewed); exactly one repair round exists because a second disagreement is the STOP RULE routed to the operator with the open question named, not another loop (the core's only loop idiom is the bounded `rework` edge, grammar.md:87 — the round count lives in the bytes); and the disposition node fires on BOTH paths because it keeps one live dependency — the repair arm prunes on agreement, and a terminal-skipped sibling does not cascade-kill a node with a surviving dep. Validates cold.
 [examples/build/admission-lap.workflow.json](../examples/build/admission-lap.workflow.json) is the worked TYPED-LAUNCH-CONTRACT template: a top-level `params` block (pins carry content, a tune knob carries presence and patch), a `where` depth-ladder that keeps the audit lane OUT of the committed graph unless depth=full (the ladder's removed rung cascade-prunes), and a `by` verb-family patch that swaps the work node's goal per effective value. Its description walks the dispatcher flow: a zero-LLM guard prints one LAUNCH brief, the session launches with a run_context binding map, and the door refuses every missing/unknown binding in one answer BEFORE any write — while `library name:`/`/wf show` surface the contract (pins unfilled, tune defaults pre-filled) to dispatchers. Validates cold; the seams are door-time, so the run record shows the concrete graph either way.
 Library templates: `workflow {"action":"library","name":"<name>"}` or
 `/wf show <name>` lists required `{run.KEY}` inputs and an instantiate command.
@@ -167,8 +150,8 @@ overwrites uncommitted work in place), prescribes commit-tests-first + a
 throwaway detached worktree (or a named stash) for the RED state, and orders
 a WIP commit before the turn cap. A lane that still dies unbanked is not
 lost: its tool calls are journaled in the profile's state.db, and
-`python3 scripts/lane_recover.py --run <id> --node <node> [--out <dir>]`
-(or `--profile <name> --skey <key>`) replays the write_file/patch calls into
+the [source-checkout recovery script](https://github.com/jacobhausler/hermes-workflows/blob/main/scripts/lane_recover.py)
+replays the write_file/patch calls into
 a restore dir — triage list by default, files + an unmatched-patch report
 with `--out`; exit 2 no session, 3 nothing journaled. The db is opened
 read-only.
@@ -180,7 +163,7 @@ already exists`). The three exits (no-`-b` checkout, `worktree prune`,
 `branch -f`) with their measured refusal texts — and the fact that an
 uncommitted tree stays recoverable while the worktree path is free — live on
 the one recovery page:
-[../scripts/lane-recovery.md](../scripts/lane-recovery.md).
+[../scripts/lane-recovery.md](https://github.com/jacobhausler/hermes-workflows/blob/main/scripts/lane-recovery.md).
 
 ## Class notes: left_live_descendants (folded from AGENTS.md §3d for the hint cap)
 

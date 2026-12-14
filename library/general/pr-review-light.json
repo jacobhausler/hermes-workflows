@@ -11,7 +11,7 @@
   "graph": {
     "grammar": "wf/1",
     "name": "pr-review-light",
-    "description": "Lightweight PR review loop that runs on any git checkout. NODE MAP: collect (writes the unified diff and picks the riskiest changed files) -> lens (parallel per-file review lanes) -> synth (one verdict). SEED CONTRACT (run_context map, ALL keys required, plain text, no braces in values): 'repo_dir' = absolute path of the git checkout holding the PR's base; 'pr_ref' = a ref already fetchable in that clone (a remote branch name or fetched PR ref) naming the head to review; 'base_ref' = the ref to diff against (usually main). LAUNCH: run from:'general/pr-review-light' run_context:{'repo_dir':'/abs/path/to/clone','pr_ref':'origin/feature-x','base_ref':'origin/main'}. REVIEW-ONLY LAW: no node posts to a tracker, pushes, or merges; the verdict is advisory text you deliver yourself. Scratch rides the run dir ($HERMES_WF_RUN_DIR is exported to every child), so nothing is written outside it and concurrent dispatches never collide. Tiers used: worker (collect + lanes), manager (synthesis) - map both in the seat's settings.models. This graph also shows the fan-out pattern over a string list: lens lanes dispatch one per file collect named, reading file contents and diff hunks from disk rather than trusting injected prose.",
+    "description": "Lightweight PR review loop that runs on any git checkout. NODE MAP: collect (writes the unified diff and picks the riskiest changed files) -> lens (parallel per-file review lanes) -> synth (one verdict). SEED CONTRACT (run_context map, ALL keys required, plain text, no braces in values): 'repo_dir' = absolute path of the git checkout holding the PR's base; 'pr_ref' = a ref already fetchable in that clone (a remote branch name or fetched PR ref) naming the head to review; 'base_ref' = the ref to diff against (usually main). LAUNCH: run from:'general/pr-review-light' run_context:{'repo_dir':'/abs/path/to/clone','pr_ref':'origin/feature-x','base_ref':'origin/main'}. REVIEW-ONLY LAW: no node posts to a tracker, pushes, or merges; the verdict is advisory text you deliver yourself. Scratch rides the run dir ($HERMES_WF_RUN_DIR is exported to every child), so nothing is written outside it and concurrent dispatches never collide. Every agent rides the seat default - no model, provider or tier pin, so a fresh install runs it without authoring a models table. This graph also shows the fan-out pattern over a string list: lens lanes dispatch one per file collect named, reading file contents and diff hunks from disk rather than trusting injected prose.",
     "provenance": {
       "owner": "hermes-workflows",
       "source": "hermes-workflows/library/general/pr-review-light.json"
@@ -24,14 +24,12 @@
       {
         "id": "collect",
         "type": "agent",
-        "model": "worker",
         "shape": "recon",
         "goal": "Prepare the review packet for PR head {run.pr_ref} against {run.base_ref} in the clone at {run.repo_dir}. 1) Resolve both refs with git (rev-parse / rev-list --count) and capture the merge-base. 2) Write the unified diff (git diff <merge-base>...{run.pr_ref}) verbatim to $HERMES_WF_RUN_DIR/diff.patch. 3) List changed files. 4) Pick UP TO 6 files most worth a reviewer's minutes (logic and tests over docs and generated files). Reply with ONLY fenced json {\"diff_path\": \"<absolute path of diff.patch>\", \"base\": \"<merge-base sha>\", \"head\": \"<head sha>\", \"files\": [\"<repo-relative paths, review order>\"], \"notes\": \"<one line: size, anything unreadable or skipped and why>\"}"
       },
       {
         "id": "lens",
         "type": "agent",
-        "model": "worker",
         "shape": "review",
         "after": ["collect"],
         "fanout": {
@@ -51,7 +49,6 @@
       {
         "id": "synth",
         "type": "agent",
-        "model": "manager",
         "shape": "review",
         "after": ["lens"],
         "inputs": ["collect"],
