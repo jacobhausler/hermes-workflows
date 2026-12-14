@@ -8937,6 +8937,13 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
             # node row — present only when the record is a current verdict (a stale
             # record reads pending, never a fact; no key = byte-identical to main).
             nodes[n["id"]]["route_challenge"] = _rc
+        _bm = (rec or {}).get("billed_models")
+        if st in ("done", "partial", "failed") and isinstance(_bm, list) and _bm:
+            # SF273 routing: the record's exact-session main-loop model list rides
+            # the operator's node row beside the challenge. metrics.served_model may
+            # name the preferred node pin; this raw list keeps a later fallback
+            # visible instead of masking it. Honest absence: no key on legacy records.
+            nodes[n["id"]]["billed_models"] = [str(m) for m in _bm if m]
         if st in ("done", "partial"):
             receipts = external_effect_receipts(n, rec)
             if receipts:

@@ -708,7 +708,8 @@ def _stamp_served(meta, result, node=None, index=None):
             result["substrate_substituted"] = stamp
             if not result.get(wfcommon.SUBSTRATE_DISCLOSURE_KEY):
                 result[wfcommon.SUBSTRATE_DISCLOSURE_KEY] = wfcommon.substrate_disclosure_text(stamp)
-        if node.get("route_verified") and result.get("status") in ("done", "partial") and skey:
+        if (node.get("route_verified") and wfcommon.require_route_effective(node)
+                and result.get("status") in ("done", "partial", "failed") and skey):
             # sessions.model is only the FINAL route. Core's per-call usage table
             # preserves every main-loop model even when a later --continue switches
             # back to the pin. Auxiliary tasks are not this node's served route.
@@ -13036,7 +13037,7 @@ def _route_hold(result, node=None, final_served=None):
     settle seam logs the challenge once per node as `node.route_challenge`."""
     node = node or {}
     verified = node.get("route_verified")
-    if not verified or result.get("status") not in ("done", "partial"):
+    if not verified or result.get("status") not in ("done", "partial", "failed"):
         return result       # never mask a genuine death with the hold
     if not wfcommon.require_route_effective(node):
         node.pop("route_verified", None)      # the opted-out proof is void going forward
@@ -13065,6 +13066,11 @@ def _route_hold(result, node=None, final_served=None):
     # terminalization — the work already ran and billed; discarding a
     # artifact-backed done/partial harvest at recheck time lost whole verified
     # nodes to run.failed (incident: full VERIFIED output, terminalized anyway).
+    if result.get("status") == "failed":
+        result["route_challenge"] = (
+            f"route_unavailable: {lead} but the door proved {verified!r} alive at submit. "
+            "The original failure stands.")
+        return result
     result["route_challenge"] = (
         f"route_unavailable: {lead} but the door proved "
         f"{verified!r} alive at submit — core answered from another route. "

@@ -5813,6 +5813,11 @@ def act_status(args, _derived=None):
             # est-sy342.104 F1: the commit-with-note challenge rides BOTH payload
             # shapes (honest absence: no key on an unchallenged run).
             out["nodes"][nid]["route_challenge"] = v["route_challenge"]
+        if v.get("billed_models"):
+            # SF273 routing: expose the exact-session main-loop models on the same
+            # node row so a preferred metrics.served_model cannot mask a fallback
+            # (honest absence: no key on a legacy/unbilled record).
+            out["nodes"][nid]["billed_models"] = v["billed_models"]
         sm = _steer_state(r, nid, inbox_msgs=_inbox_msgs)
         if sm:
             out["nodes"][nid]["steer"] = sm

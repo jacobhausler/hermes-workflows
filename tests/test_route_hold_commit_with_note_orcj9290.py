@@ -222,6 +222,26 @@ check("C3b the settle seam logs ONE event carrying the verbatim note",
       and chal_b[0].get("error_class") == "route_unavailable"
       and chal_b[0].get("error") == res_b["route_challenge"], chal_b)
 
+# A child can reject its own fallback. Its failure must survive with the
+# conflicting usage evidence, even if the last model is the requested one.
+failed_b = wf._stamp_served({"_run": run_b}, {
+    "status": "failed", "error_class": "declared_failure", "error": "route refused",
+    "skey": skey_b}, copy.deepcopy(baked_b), index=0)
+check("failed attempt retains death and discloses fallback",
+      failed_b.get("status") == "failed" and failed_b.get("error_class") == "declared_failure"
+      and failed_b.get("error") == "route refused"
+      and sorted(failed_b.get("billed_models", [])) == ["aux-fallback", "model-pinned"]
+      and "aux-fallback" in failed_b.get("route_challenge", ""), failed_b)
+wf.save_node(run_b, node_b, {"a": node_b}, failed_b)
+for detail in (None, "full"):
+    args = {"action": "status", "run_id": rid_b}
+    if detail:
+        args["detail"] = detail
+    row = door.act_status(args)["nodes"]["a"]
+    check(f"status {detail} exposes both billed models on a failed attempt",
+          sorted(row.get("billed_models", [])) == ["aux-fallback", "model-pinned"]
+          and row.get("route_challenge") == failed_b["route_challenge"], row)
+
 # ---- C5: two fan-out items through ONE shared def (est-orcj9.290 B2) -------------
 # Every item of a fan-out commits through the same node def (wf.py 14028), so the
 # challenge must void the proof PER ITEM (the note on the record), never on the
