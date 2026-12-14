@@ -14,27 +14,32 @@ Hermes source code.
 ## Optional site settings
 
 The following keys belong under `plugins.entries.hermes-workflows.settings`
-in your profile's `config.yaml`. The plugin looks up paths and limits when
-it needs them. Changes do not move existing runs. Restart the serving process
-to change registered hooks or reload the plugin.
+in your profile's `config.yaml`. The **Read** column says when the value is
+taken, as the code path that reads it does: `call` means the key is resolved
+each time the feature runs, so an edit applies to the next run or tick without
+a restart; `mount` means the value is captured when the plugin registers, so
+restart the serving process to change it. Changing a key never moves an
+existing run.
 
-| Key | Purpose | Default |
-|---|---|---|
-| `models` | Map tier names used in custom graphs to model IDs | No mappings |
-| `runs_root` | Absolute directory for run records | `$HERMES_HOME/workflows` |
-| `hermes_bin` | CLI path for a service with a different search path | Environment override, then CLI discovery |
-| `profile` | Profile that launches delegated work | Active Hermes profile |
-| `max_concurrency` / `max_item_concurrency` | Limit concurrent nodes and fan-out items | 4 / 8 |
-| `enabled_hooks` | Restrict which hooks register | All supported hooks |
-| `tray` | Enable the Desktop tray | Off |
-| `orphan_watch` | Watch for runs that have lost their owner | On |
-| `park_watch` | Set a timeout for parked runs or disable the watchdog | On |
-| `notice_batch_window_s` | Set the notice batching interval | Plugin default |
-| `confidence_substrate` | Select the confidence mode | Plugin default |
+| Key | Purpose | Default | Read |
+|---|---|---|---|
+| `models` | Map tier names used in custom graphs to model IDs | No mappings | call (each door action resolves the table) |
+| `runs_root` | Absolute directory for run records | `$HERMES_HOME/workflows` | call (`wfcommon.runs_root()` at each use) |
+| `hermes_bin` | CLI path for a service with a different search path | Environment override, then CLI discovery | call (each spawn resolves the launcher) |
+| `profile` | Profile that launches delegated work | Active Hermes profile | call (resolved at each use) |
+| `max_concurrency` / `max_item_concurrency` | Limit concurrent nodes and fan-out items | 4 / 8 | call (read once at submit and baked into the run) |
+| `enabled_hooks` | Restrict which hooks register | All supported hooks | mount (hook registration at plugin load) |
+| `tray` | Enable the Desktop tray | Off | call (dashboard settings route, each request) |
+| `orphan_watch` | Watch for runs that have lost their owner | On | call (each watchdog tick) |
+| `park_watch` | Set a timeout for parked runs or disable the watchdog | On | call (each watchdog tick) |
+| `notice_batch_window_s` | Set the notice batching interval | Plugin default | call (each batching decision) |
+| `confidence_substrate` | Select the confidence mode | Plugin default | call (each confidence read) |
 
 The watchdog schedule is separate. Set `workflows.tick_schedule` at the
 **top level** of `config.yaml`, not under the plugin settings. The default is
-`every 2m`. The environment variable `WF_TICK_SCHEDULE` overrides it.
+`every 2m`. The environment variable `WF_TICK_SCHEDULE` overrides it. The value
+is read when the watchdog job is armed (`mount`); a change takes effect on the
+next serving-process restart.
 
 ## Optional turn reports
 

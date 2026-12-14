@@ -190,8 +190,11 @@ workflows:
   tick_schedule: every 2m
 ```
 
-- `models` maps names in your own graphs to model IDs. A node with no `model` uses the default route configured for this
-  Hermes profile. A node that names an unmapped tier is refused by name.
+- `models` maps names in your own graphs to model IDs. It is optional: the
+  bundled starters name no tier and need no mapping, so an empty table is a
+  valid configuration. A node with no `model` uses the default route configured
+  for this Hermes profile; a node that names an unmapped tier is refused by
+  name.
 - `runs_root` must be an absolute path. The default is
   `$HERMES_HOME/workflows`.
 - `hermes_bin` is the absolute path to the `hermes` CLI. Set it when the

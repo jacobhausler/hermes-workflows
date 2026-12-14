@@ -8,36 +8,23 @@ Two directories ship prose, never code, and the split is one line:
   front door (`AGENTS.md`) route a reader to: one file per subject, each one the
   authority for its own rules.
 
-This list is DERIVED from the directory by `tests/test_docs_link_census.py`
-(`--write` regenerates it). A file added without a row, a row without a file, or
-a file with no inbound link each fail the build — an orphan doc cannot exist
-here, it can only fail.
+This list is DERIVED from the shipped directory by `tests/test_docs_link_census.py`
+(`--write` regenerates it). A shipped file added without a row, a row without a
+file, or a file with no inbound link each fail the build — an orphan doc cannot
+exist here, it can only fail. Source-only docs (the pack denylist) are not
+members and get no row: the map ships, so every link in it must resolve inside
+the package.
 
 
 ## docs/
 
 | File | Title |
 |---|---|
-| [docs/PUBLISH-SCRUB.md](PUBLISH-SCRUB.md) | Publish scrub audit — 2026-09-24 |
-| [docs/card-toolresult-hook.md](card-toolresult-hook.md) | Proposed core hook: tool-result card rendering (optional, upstream-shaped) |
-| [docs/catalog/disclosure-check.md](catalog/disclosure-check.md) | Disclosure verification — clause-by-clause evidence |
-| [docs/catalog/pr-body.md](catalog/pr-body.md) | plugin-catalog: add `hermes-workflows` (community, automation) |
-| [docs/event-admission.md](event-admission.md) | Event admission — the wake-route law |
-| [docs/manifest-decisions.md](manifest-decisions.md) | Manifest decisions (publish pass, 2026-09-24) |
-| [docs/measurements/amend-journal-scan-latency.md](measurements/amend-journal-scan-latency.md) | Amend reload watch: scan-from-zero cost on long journals |
-| [docs/notice-ledger.md](notice-ledger.md) | Notice ledger — the funnel's durable facts (est-mnd, E10/E11/E13) |
-| [docs/orphan-held.md](orphan-held.md) | Orphan-held runs |
-| [docs/patched-core.md](patched-core.md) | Patched core: typed turn-cap deaths (optional) |
-| [docs/posture.md](posture.md) | North stars for agent workflow estates |
-| [docs/registered-jobs.md](registered-jobs.md) | Registered external jobs |
-| [docs/runtime/00-map.md](runtime/00-map.md) | Runtime doc map |
-| [docs/runtime/01-quickstart.md](runtime/01-quickstart.md) | Quickstart: your first workflow, end to end |
-| [docs/runtime/02-disposition.md](runtime/02-disposition.md) | The disposition table (E15, merged #684) |
-| [docs/runtime/03-incidents.md](runtime/03-incidents.md) | Incidents: dead lanes, walls, quarantine, recovery |
-| [docs/runtime/04-amendments.md](runtime/04-amendments.md) | Amendment evidence: admission ledger and application proof |
-| [docs/runtime/05-steering.md](runtime/05-steering.md) | The live steer mechanism (E14, merged #687) |
-| [docs/runtime/06-seats.md](runtime/06-seats.md) | Reading seats (hw-6og lineage; the query view was cut at SLIM-30 WP-21) |
-| [docs/showcase.md](showcase.md) | Showcase — four diagrams, four claims |
+| [docs/card-toolresult-hook.md](../docs/card-toolresult-hook.md) | Proposed core hook: tool-result card rendering (optional, upstream-shaped) |
+| [docs/getting-started.md](../docs/getting-started.md) | Getting started with Hermes Workflows |
+| [docs/orphan-held.md](../docs/orphan-held.md) | Orphan-held runs |
+| [docs/registered-jobs.md](../docs/registered-jobs.md) | Registered external jobs |
+| [docs/stock-seams.md](../docs/stock-seams.md) | What needs configuration? |
 
 ## references/
 

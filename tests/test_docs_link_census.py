@@ -8,8 +8,8 @@ the runtime map itself — was reachable from nothing, because the list of shipp
 docs was hand-maintained in a table that nothing re-derived.
 
 So the list is not maintained: `references/README.md` IS the generated map (one
-row per file under docs/**/*.md and references/*.md, titled from the file's own
-H1), and this probe holds both directions:
+row per SHIPPED file under docs/**/*.md and references/*.md, titled from the
+file's own H1), and this probe holds both directions:
 
   * map rows == the directory, exactly (a new file without a row fails; a row
     without a file fails — the map cannot go stale in either direction),
@@ -41,16 +41,28 @@ Two directories ship prose, never code, and the split is one line:
   front door (`AGENTS.md`) route a reader to: one file per subject, each one the
   authority for its own rules.
 
-This list is DERIVED from the directory by `tests/test_docs_link_census.py`
-(`--write` regenerates it). A file added without a row, a row without a file, or
-a file with no inbound link each fail the build — an orphan doc cannot exist
-here, it can only fail.
+This list is DERIVED from the shipped directory by `tests/test_docs_link_census.py`
+(`--write` regenerates it). A shipped file added without a row, a row without a
+file, or a file with no inbound link each fail the build — an orphan doc cannot
+exist here, it can only fail. Source-only docs (the pack denylist) are not
+members and get no row: the map ships, so every link in it must resolve inside
+the package.
 """
 
 
 def shipped():
-    docs = sorted((ROOT / "docs").rglob("*.md"))
-    refs = sorted(p for p in (ROOT / "references").glob("*.md") if p.name != "README.md")
+    # The map ships inside the package, so it lists MEMBERS only: a link to a
+    # source-only doc (the pack denylist) would dangle on every install. The
+    # membership set is the pack's own answer, never a second list.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_census_pack", ROOT / "scripts" / "pack.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    members = set(mod.member_paths(ROOT))
+    docs = sorted(p for p in (ROOT / "docs").rglob("*.md")
+                  if str(p.relative_to(ROOT)) in members)
+    refs = sorted(p for p in (ROOT / "references").glob("*.md")
+                  if p.name != "README.md" and str(p.relative_to(ROOT)) in members)
     return docs, refs
 
 
@@ -66,7 +78,10 @@ def render():
     docs, refs = shipped()
     out = [HEADER, "\n## docs/\n\n| File | Title |\n|---|---|"]
     for p in docs:
-        out.append(f"| [{p.relative_to(ROOT)}]({p.relative_to(ROOT / 'docs')}) | {title_of(p)} |")
+        # Targets are read from references/README.md, so a docs/ row links
+        # '../docs/…': a bare 'PUBLISH-SCRUB.md' would resolve beside the map
+        # and dangle inside the package (docs-surface drift check 8).
+        out.append(f"| [{p.relative_to(ROOT)}](../docs/{p.relative_to(ROOT / 'docs')}) | {title_of(p)} |")
     out.append("\n## references/\n\n| File | Title |\n|---|---|")
     for p in refs:
         out.append(f"| [{p.name}]({p.name}) | {title_of(p)} |")
