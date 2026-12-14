@@ -14,12 +14,13 @@ class IsolationReadback(unittest.TestCase):
     def test_install_checks_the_door(self):
         root = Path(__file__).resolve().parents[1]
         spec = importlib.util.spec_from_file_location("isolation_door", root / "__init__.py")
+        assert spec is not None and spec.loader is not None
         door = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(door)
 
         with tempfile.TemporaryDirectory(prefix="wf-isolation-decoy-") as tmp:
             decoy = Path(tmp).resolve() / "owner-runs"
-            door._CTX = SimpleNamespace(
+            door.__dict__["_CTX"] = SimpleNamespace(
                 get_config=lambda key, default: str(decoy) if key == "runs_root" else default
             )
             self.assertEqual(door.runs_root(), decoy)
