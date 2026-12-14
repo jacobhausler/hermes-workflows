@@ -74,14 +74,19 @@ const closed = ms => ({ status: 'done', events: [event(0, 'node.started', 'a'), 
   assert.deepEqual(offsets(tree), [0])
   assert.deepEqual(labels(tree), ['0'])
   assert.deepEqual(offsets(render(closed(1))), [0, 1], 'no fractional-ms mark invented when the entire wall is 1ms')
-  assert.deepEqual(labels(render(closed(1))), ['0', '1ms'])
+  assert.deepEqual(labels(render(closed(1))), ['0', '<1s'])
+  const shot = render(closed(1785284))
+  assert.equal(header(shot).children, '29m 45s')
+  assert.equal(labels(shot).at(-1), '29m 45s')
+  assert.equal(offsets(shot).at(-1), 1785284)
+  assert.equal(header(render(closed(59999))).children, '1m')
 }
 {
   const tree = render({ status: 'running', events: [event(0, 'node.started', 'a')], nodes: { a: { status: 'running' } } })
   assert.equal(header(tree).title, 'run wall span (first event → now)')
-  assert.equal(header(tree).children, '1.4s live')
-  assert.deepEqual(offsets(tree), [0, 500, 1000, 1400])
-  assert.deepEqual(labels(tree), ['0', '500ms', '1s', '1.4s'])
+  assert.equal(header(tree).children, '1s live')
+  assert.deepEqual(offsets(tree), [0, 1400])
+  assert.deepEqual(labels(tree), ['0', '1s'])
   assert.equal(clock(row(tree, 'a')).title, `child wall (node.started → unclosed) · ${localClock(0)} → (open span; duration shown to now)`)
 }
 {

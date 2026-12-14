@@ -6039,22 +6039,23 @@ export function GraphView({ detail }) {
 
 function formatTimelineOffset(ms) {
   if (ms === 0) return '0'
-  if (ms < 1000) return `${ms}ms`
-  const hours = Math.floor(ms / 3600000)
-  const minutes = Math.floor(ms / 60000) % 60
-  const seconds = (ms % 60000) / 1000
+  if (ms < 1000) return '<1s'
+  const whole = Math.round(ms / 1000)
+  const hours = Math.floor(whole / 3600)
+  const minutes = Math.floor(whole / 60) % 60
+  const seconds = whole % 60
   return [hours && `${hours}h`, minutes && `${minutes}m`, seconds && `${seconds}s`].filter(Boolean).join(' ')
 }
 
 function TimelineAxis({ total }) {
   const track = useRef(null)
   const [layout, setLayout] = useState(null)
-  const steps = [500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 10800000, 21600000, 43200000, 86400000, 604800000]
+  const steps = [1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 10800000, 21600000, 43200000, 86400000, 604800000]
   const week = steps[steps.length - 1]
   const step = steps.find(s => total / s <= 6) ?? Math.ceil(total / (5 * week)) * week
   const offsets = [0]
-  for (let off = step; off < total; off += step) offsets.push(off)
-  if (offsets.length === 1 && total > 1) offsets.push(Math.floor(total / 2))
+  // Keep the exact endpoint, not an interior tick with the same rounded label.
+  for (let off = step; off < Math.round(total / 1000) * 1000; off += step) offsets.push(off)
   if (total > 0) offsets.push(total)
 
   const x = off => off / (total || 1)
