@@ -130,9 +130,17 @@ You are contributing on behalf of a user. Do this, in order:
 
 1. **Search first.** `gh pr list --search "<keywords>"` and `gh issue list --search`.
    An open PR on the same issue → stop and tell your user; don't race it.
-2. **Read `AGENTS.md`** in the repo root — the file map, the build rule, the invariants.
-   Navigate the code by that map: grep, or the navigation tool recorded in the repo's
-   own gates/review notes — along with that tool's committed-output rule, if any.
+2. **Read `AGENTS.md`** in the repo root for lane rules and invariants. For the
+   three backend entry points, start here:
+
+   | File | Start here for |
+   |---|---|
+   | `__init__.py` | The `workflow` tool: action schemas, dispatch, launch preflight, and response payloads. |
+   | `wf.py` | Runner execution: scheduling, child launch, retry, and outcome commits. |
+   | `wfcommon.py` | Shared code for both: graph validation, routing and settings, admission state, and run reads. It also writes shared state, such as the admission ledger. |
+
+   Find callers with `git grep` or the optional navigation tool above. Do not
+   commit generated navigation output.
 3. **Reproduce before fixing.** Point at the `file:line` where the bug manifests and
    show your fix changes that line's behaviour. A plausible rationale is not a repro.
 4. **Smallest diff that passes R1–R10.** Sibling evidence per R8. No drive-by
