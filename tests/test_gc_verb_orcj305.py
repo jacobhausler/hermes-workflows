@@ -303,22 +303,22 @@ try:
     cli = json.loads(p.stdout)
 except ValueError:
     pass
-check("17 wf.py gc forwards to the door (json payload, exit 0)",
+check("20 wf.py gc forwards to the door (json payload, exit 0)",
       p.returncode == 0 and cli.get("action") == "gc" and cli.get("applied") is False,
       (p.stdout + p.stderr)[:300])
 p2 = subprocess.run([sys.executable, str(BUILD / "wf.py"), "gc", "--bogus=1"],
                     capture_output=True, text=True, env=env, cwd=str(BUILD))
-check("18 wf.py gc rejects unknown args with usage exit 2", p2.returncode == 2,
+check("21 wf.py gc rejects unknown args with usage exit 2", p2.returncode == 2,
       (p2.stdout + p2.stderr)[:200])
 
 # ---- 19. the superseded script is gone; the docs carry the contract -----------
 # Path built dynamically: a plain concatenation literal naming the unshipped
 # script would read as a dependency to the pack-closure sweep
 # (test_package_source_only_756); this is an absence ASSERTION instead.
-check("19 scripts/retention.py is deleted (the verb supersedes it)",
+check("22 scripts/retention.py is deleted (the verb supersedes it)",
       not (BUILD / "scripts" / ("retention" + ".py")).exists())
 ops = (BUILD / "references" / "operations.md").read_text(encoding="utf-8")
-check("20 operations.md states the gc contract, not the janitor escape hatch",
+check("23 operations.md states the gc contract, not the janitor escape hatch",
       "wf.py gc" in ops and "a deployment janitor may purge sealed runs" not in ops)
 
 shutil.rmtree(HOME, ignore_errors=True)
