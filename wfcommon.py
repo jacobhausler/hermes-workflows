@@ -1705,13 +1705,23 @@ def consolidate_tally(n_items, finals, inflight=0, pending_batch=None):
                         and not pending_batch else "consolidated_partial")}
 
 # ---------- est-fanout-straggler (sys-nxrhxo): the census-earned cohort floor ----------
-# Two independent offices measured their run shelves before picking the constant:
-# 36 cohorts (tail-past-cohort-median: median 153s, p90 5,693s; 16/36 >5min) and
-# 34 cohorts / 808 children at the >=10-item cut (p90 max/median 4.0, worst drag
-# 3,183s). GRACE_S=180 sits above the healthy-median tail of BOTH censuses. It is
-# an ENGINE CONSTANT, not an author knob (peer ruling: a threshold the timed party
-# can tune is culture, not a sign); a `fanout.straggler_grace_s` key is promoted
-# ONLY if a future census shows misfires — added at the census, not pre-hung.
+# GRACE_S=180 is a TAIL-WAKE THRESHOLD and it sits INSIDE the measured tail, not
+# above it — the two censuses (36 and 34 cohorts on the 2026-11 run shelves; the
+# second at the >=10-item cut, 808 children) say so plainly: the tail past the
+# cohort median ran 153 s at the MEDIAN and 5,693 s at p90, 16 of 36 cohorts
+# carried a tail past 5 min, p90 max/median 4.0, worst drag 3,183 s. So 180 s
+# clears the median tail by 27 s and is far under p90: a cohort whose straggler
+# is simply slow WILL be named at 3 minutes, by design — the cost of a wake that
+# turns out unnecessary is one owner turn, while a floor above p90 would sit past
+# five minutes and make the observation useless for exactly the cohorts it exists
+# to name. It is an ENGINE CONSTANT, not an author knob (peer ruling: a
+# threshold the timed party can tune is culture, not a sign); a
+# `fanout.straggler_grace_s` key is promoted ONLY when a census shows the floor
+# misfiring, and that census is now countable: every wake that names an item
+# which then commits within ONE grace window of the wake logs
+# `fanout.straggler_misfire` (the `fanout.stragglers` row carries floor_s and
+# oldest_open_age_s), so the evidence for a change is in the run ledgers — added
+# at the census, not pre-hung.
 STRAGGLER_GRACE_S = 180
 
 # ---------- bd_2026-11-13-eh1: the flipped fan-out default (2.0) ----------
@@ -1790,6 +1800,15 @@ SHAPE_PRESETS = {
 }
 DEFAULT_SHAPE = "build"
 
+# The OUTERMOST bound a graph may name for these two knobs — [hard cap]s, not
+# tuned numbers: a day is the widest wall a node's own timer can express and 200
+# the widest loop before the turn report becomes noise, and BOTH validator sites
+# (defaults + node) refuse a declared value above them instead of clamping it, so
+# an author's number always means what it says or the graph is rejected. They are
+# named once because two literals drifted before (w2-07 verified them identical).
+MAX_TIMEOUT_S = 86400          # [hard cap] one day: the widest expressible wall
+MAX_MAX_TURNS = 200            # [hard cap] turns per agent node
+
 def _defaults_errors(d):
     """Per-key rules for a graph-level `defaults:` block — the SAME checks a node key
     gets (numbers in range, reasoning from the enum, schema subset, provider needs
@@ -1802,7 +1821,7 @@ def _defaults_errors(d):
     for field, msg in _reject_unknown(d, DEFAULTS_KEYS, "defaults.{k}",
                                       "unknown key; allowed: {allowed_json}"):
         E(field, msg)
-    for k, hi in (("timeout", 86400), ("max_turns", 200)):
+    for k, hi in (("timeout", MAX_TIMEOUT_S), ("max_turns", MAX_MAX_TURNS)):
         v = d.get(k)
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
                               or v <= 0 or v > hi):
@@ -2680,7 +2699,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                                          "({FIELD}) requires a fan-out node — nothing "
                                          "resolves the token on a solo/echo commit "
                                          "(drop the braces or fan the node out)")
-        for k, hi in (("timeout", 86400), ("max_turns", 200)):
+        for k, hi in (("timeout", MAX_TIMEOUT_S), ("max_turns", MAX_MAX_TURNS)):
             v = n.get(k)
             if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0 or v > hi):
                 # fb-validator-duo (2026-09-26): value AND cap in every numeric-bound

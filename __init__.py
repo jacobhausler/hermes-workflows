@@ -5592,8 +5592,9 @@ def act_wait(args):
     # The wait-poll gate (perf lane wait-poll): the base loop re-derived the
     # ENTIRE read model every 2 s inside the gateway (~17 ms + one lock-probe
     # child per tick, up to the 330 s self-yield) and noticed a finished run
-    # only at the next tick (measured: median 1.96 s / worst 2.19 s after
-    # runner_exit.json landed). A tick now costs ONE stat — the exit receipt's
+    # only at the next tick (measured on 2.4.1, 2026-12-09, by the perf lane's
+    # repeated waits: median 1.96 s / worst 2.19 s after runner_exit.json landed
+    # — the lane recorded that spread, not its n). A tick now costs ONE stat — the exit receipt's
     # (mtime_ns, size), see _wait_receipt_sig — and a full derivation happens
     # when (a) the receipt moved, so a finished run is noticed within the next
     # sub-second tick at ANY point in the wait, or (b) _WAIT_FULL_S passed

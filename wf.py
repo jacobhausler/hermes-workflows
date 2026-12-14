@@ -1956,9 +1956,10 @@ def _terminal_digest(run, graph=None):
     """The compact terminal facts for a run.done/run.partial/run.failed wake.
 
     The wake text alone forced a follow-up `status` on the most common
-    journey (the agent-cost recon: an 18.8 KB status for a 40-node run —
-    88% of journey J1's bytes — existed ONLY because run.done carried no
-    digest). This is the runner-COMPUTED, inert, JSON-quoted pointer payload
+    journey (the agent-cost recon of 2026-12-07: an 18.8 KB status for the
+    lane's 40-node fixture run — 88 % of journey J1's bytes on that same
+    fixture, one run, its own measurement — existed ONLY because run.done
+    carried no digest). This is the runner-COMPUTED, inert, JSON-quoted pointer payload
     (#501/est-mnd position, see the authority-law block above): counts by
     node disposition plus the failed/partial node ids with their error_class
     — the harvest death cause a repair/amend decision needs (counts carry
@@ -2362,6 +2363,20 @@ WAKE_DEBOUNCE_WINDOW_S = 2.0
 # Only the repeat-prone mid-flight observation class coalesces; terminal and
 # gate wakes are single-instance-per-decision and unchanged.
 _WAKE_COALESCE = frozenset({"fanout.stragglers"})
+
+
+def _straggler_misfire(fired_at, index, fired_open, misfired, now, grace_s):
+    """w3-23 misfire census, the ONE rule: this completion is a MISFIRE of the
+    straggler floor when the wake NAMED this item (`index in fired_open`) and it
+    committed within ONE grace window of the wake (`now - fired_at <= grace_s`).
+    Pure — the clock is an argument — so the census rule is checkable without a
+    wall-clock race, and the boundary (exactly one window) is a stated choice:
+    the item landed inside the observation the wake exists to make. One row per
+    (wake, item): a re-armed wave carries a fresh census and counts its own.
+    The constant and the promotion rule: wfcommon.STRAGGLER_GRACE_S.
+    """
+    return (fired_at is not None and index in fired_open
+            and index not in misfired and now - fired_at <= grace_s)
 
 def _wake_debounce_dir(run):
     return run / "wake-debounce"
@@ -5116,6 +5131,11 @@ _DECODER = json.JSONDecoder()   # #111: stdlib decoder replaces the hand-written
 # this byte size the scan is skipped when no fence can be parsed, and the
 # caller gets the honest fallback / honest error naming the limit. Tune per
 # seat with WF_HARVEST_SCAN_MAX_BYTES. NEVER reintroduce a candidate-count cap.
+# [measured] 256 KB: the two shapes that motivated the guard were 906 KB of
+# pseudo-JSON (~14 s) and 400 KB of braces (~53 s) — the cap sits at the knee where
+# the scan still costs well under a second on either shape while staying far above
+# every legitimate answer measured on the shelves (the largest committed output
+# there is ~158 KB). Not a hard cap: WF_HARVEST_SCAN_MAX_BYTES retunes per seat.
 HARVEST_SCAN_MAX_BYTES = int(os.environ.get("WF_HARVEST_SCAN_MAX_BYTES") or (256 * 1024))
 
 def _scan_skipped(text):
@@ -6527,7 +6547,10 @@ def _note_turn_tier(run, node_id, report_path, rec=_TURN_REC_UNSET):
 # generation DRAINS the inbox line (never re-baked into the steer file, never
 # re-fed into the respawn prompt), so a stale 'budget left: N' can never lie
 # against a fresh budget.
-BUDGET_CUE_MARGIN = 5        # run.json meta `budget_cue_margin` overrides
+BUDGET_CUE_MARGIN = 5        # [chosen] turns of runway before the cap: enough for
+#                              one commit/push plus a fenced answer, small enough
+#                              that a 20-turn node is not cued at half its budget.
+#                              run.json meta `budget_cue_margin` overrides
 BUDGET_CUE_POLL_S = 1.0      # counter-read cadence while a capped spawn is live
 
 def _budget_cue_margin(meta):
@@ -6847,7 +6870,7 @@ def _classify_rc_output(out):
 # + ~17% headroom). The OUT-window harvest twins (jam8 T9, tmuu (d)) are
 # window-relative so the control keeps its meaning on any host. Set
 # WF_CONFIG_INPUT_WINDOW_MS to retime without a code change.
-_CONFIG_INPUT_WINDOW_MS = int(os.environ.get("WF_CONFIG_INPUT_WINDOW_MS", "3500"))
+_CONFIG_INPUT_WINDOW_MS = int(os.environ.get("WF_CONFIG_INPUT_WINDOW_MS", "3500"))  # [measured] 2982 ms + 17 %
 _CONFIG_INPUT_TOKENS = ("unknown provider", "not a known provider",
                         "provider not found", "no provider named")
 
@@ -7709,6 +7732,11 @@ def _metered_remaining(r):
     ms = r.get("ms") if isinstance(r.get("ms"), (int, float)) else 0
     return max(0.0, wall - ms / 1000.0)
 
+# [chosen] 120 s, deliberately the same width as FIRST_MESSAGE_S and deliberately
+# NOT the same constant: this bounds how stale a log/session write may be and
+# still count as "working" for the ONE extension (#11) — a minute of slack over the
+# 30 s heartbeat cadence the child writes, so a slow fold between tools still reads
+# as alive. Merging the two would tie the kill law to the grace law.
 _LOG_ACTIVITY_WINDOW_S = 120
 
 def _log_recent(lp, created):
@@ -7738,6 +7766,13 @@ def _session_recent(run, title, home=None):
     la = (row or {}).get("last_activity")
     return isinstance(la, (int, float)) and time.time() - la <= _LOG_ACTIVITY_WINDOW_S
 
+# [chosen] 120 s: twice the slowest honest cold start on the estate shelves at
+# the time (a first model call under a cold provider handshake), and short enough
+# that a genuinely wedged spawn costs one two-minute slot rather than a wall. A
+# run-level default, NEVER an author key (tier law: the timed party does not set
+# the clock). The same 120 sits beside it as _LOG_ACTIVITY_WINDOW_S — a SEPARATE
+# law (how recent a write must be to extend a wall), not a shared constant: this
+# one kills silence, that one rewards evidence.
 FIRST_MESSAGE_S = 120  # run-level default; NEVER an author key (tier law)
 
 def _first_message_s(meta):
@@ -15893,14 +15928,8 @@ def capture_fanout_inputs_batch(run, lock, node, byid, items):
     return {i: sk for i, sk, _ in plans if i in published}
 
 
-# ---------- est-fanout-straggler (sys-nxrhxo): the census-earned cohort floor ----------
-# Two independent offices measured their run shelves before picking the constant:
-# 36 cohorts (tail-past-cohort-median: median 153s, p90 5,693s; 16/36 >5min) and
-# 34 cohorts / 808 children at the >=10-item cut (p90 max/median 4.0, worst drag
-# 3,183s). GRACE_S=180 sits above the healthy-median tail of BOTH censuses. It is
-# an ENGINE CONSTANT, not an author knob (peer ruling: a threshold the timed party
-# can tune is culture, not a sign); a `fanout.straggler_grace_s` key is promoted
-# ONLY if a future census shows misfires — added at the census, not pre-hung.
+# The straggler floor lives in wfcommon: see wfcommon.STRAGGLER_GRACE_S (the ONE
+# statement of the census, the constant and the misfire-counter rule).
 
 
 def run_agent_node(run, meta, byid, node, outputs, steering):
@@ -16083,6 +16112,13 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # amend re-drive builds a fresh wave with a fresh ledger.
             launch_ts = {}
             census = {"finish": [], "dur": [], "fired": None,
+                      # w3-23: the misfire census — the instant a wake fired, the
+                      # item indices that wake NAMED, and which of them already
+                      # have a misfire row. A straggler named by a wake that then
+                      # commits within one grace window is the evidence a future
+                      # census needs to move STRAGGLER_GRACE_S (wfcommon's
+                      # constant block names the counting rule).
+                      "fired_at": None, "fired_open": set(), "misfired": set(),
                       # SLIM-30 WP-20 (A6): the wake fires ONCE per driven wave — the
                       # latch is wave-local (a respawn or re-drive builds a fresh wave and
                       # re-arms it; "retry is the straggler's second home" rides the wave,
@@ -16142,6 +16178,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         #             disc -> fresh AUDIT row only: the wake rides
                         #             the once-per-wave latch below.
                     census["fired"] = disc
+                    census["fired_at"] = time.time()
+                    census["fired_open"] = set(v["open"])
                     notice_new = not census["notified"]   # once per driven wave;
                     census["notified"] = True             # the coalescer eats bursts
                     silent = [j for j in v["open"] if j not in census["injected"]]
@@ -16151,14 +16189,25 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         noticed=notice_new)
                     if notice_new:
                         notify(run, "fanout.stragglers", key=disc, node=nid)
-            def _straggler_tick(r):
+            def _straggler_tick(r, index):
                 # A completing item records ITS completion, then re-evaluates the
                 # cohort — the event a wake names already carries this item (this
                 # runs right after its item.finished).
                 with strag_lock:
-                    census["finish"].append(time.time())
+                    now = time.time()
+                    census["finish"].append(now)
                     if isinstance(r.get("ms"), (int, float)):
                         census["dur"].append(r["ms"] / 1000.0)
+                    # w3-23 misfire counter: this item was NAMED by a wake and
+                    # committed inside one grace window of it — the floor did not
+                    # need to fire for this cohort. One row per (wake, item); a
+                    # re-armed wave (fresh census) can count its own.
+                    if _straggler_misfire(census["fired_at"], index,
+                                          census["fired_open"], census["misfired"],
+                                          now, grace_s):
+                        census["misfired"].add(index)
+                        log(run, "fanout.straggler_misfire", node=nid, index=index,
+                            within_s=round(now - census["fired_at"], 3), grace_s=grace_s)
                 _straggler_eval()
             def _straggler_wait_s():
                 # Crossing wait (wfperf/notify lane: notify): the verdict is a
@@ -16754,7 +16803,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # est-fanout-straggler: cohort census tick AFTER the canonical
                 # event — the ledger a wake names already carries this completion.
                 try:
-                    _straggler_tick(r)
+                    _straggler_tick(r, i)
                 except Exception as e:   # an observation never disturbs the wave
                     log(run, "item.commit.error", node=nid, index=i,
                         error=f"straggler-watch: {type(e).__name__}: {e}")
