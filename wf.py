@@ -17853,6 +17853,7 @@ def main(run_id):
 
 def _write_summary(run, graph, status, nodes):
     failed = []
+    has_failure_detail = False
     lines = [f"# Workflow '{graph.get('name', 'workflow')}' — {status}"]
     # est-p318w: every node, graph order, status + output. Rendering only
     # done/partial LEAVES left a bare header whenever the sole leaf was
@@ -17869,6 +17870,7 @@ def _write_summary(run, graph, status, nodes):
             _line += " (route_challenge)"
         severity = rec.get("status")
         if severity in ("failed", "partial"):
+            has_failure_detail = True
             if severity == "failed":
                 failed.append(n["id"])
             attempts = rec.get("attempts")
@@ -17879,6 +17881,10 @@ def _write_summary(run, graph, status, nodes):
             lines.append("\n```json\n"
                          + json.dumps(rec.get("output"), ensure_ascii=False, indent=2, default=str)
                          + "\n```")
+    # Structural dead ends and abort flags with no failed/partial node keep
+    # their existing no-summary contract; there is no failure detail to add.
+    if status == "failed" and not has_failure_detail:
+        return
     started = wfcommon._iso_epoch((jload(run / "run.json", {}) or {}).get("started"))
     duration = max(0, int(time.time() - started)) if started is not None else None
     meters = wfcommon.fold_child_metrics(wfcommon.run_child_metrics(run, graph=graph).values()) or {}
