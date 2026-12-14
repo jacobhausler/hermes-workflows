@@ -3697,7 +3697,7 @@ function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns, receipt = n
   })
 }
 
-export function NodeCard({ runId, def, st, gate, selected, owner, events, answered = null, hovered = false, revision = null }) {
+export function NodeCard({ runId, def, st, gate, selected, owner, events, answered = null, hovered = false, revision = null, onExpand }) {
   // S2's one-glyph law, kept LOCAL to the card: the harnesses that mount
   // NodeCard by extraction pass a fixed dependency list, and a shared glyph map
   // would have to join it. Same words as the fleet row's STATUS_GLYPH table.
@@ -3851,7 +3851,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             // the handler and the click dies silently (non-stack nodes never
             // opened the panel). Never call .get() on an atom.
             'data-graph-pill': true,
-            onClick: () => $selNode.set(selected ? null : { runId, nodeId: def.id }),
+            onClick: onExpand || (() => $selNode.set(selected ? null : { runId, nodeId: def.id })),
             className: 'w-full cursor-pointer text-left hover:text-foreground',
             style: { padding: contentGate ? '4px 18px 2px' : '8px 12px', minHeight: contentGate ? undefined : 44, background: 'none', border: 'none' },
             children: [
@@ -5593,7 +5593,7 @@ export function FanStack({ children, count, terminal, expanded, onToggleExpand, 
 // instead of reading like a launched arm still waiting on an answer.
 const NEVER_LAUNCHED = new Map()
 
-function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
+function ItemCard({ runId, def, row, picked, nodeSelected, ms, inline = false }) {
 
   // The tone table's colour column, resolved locally (S2 one-glyph law).
   // r4:record: the WORD tier reads NODE_TONE (the registered status inks) —
@@ -5635,7 +5635,8 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
     // regardless (item 22's purge law says layout facts never lean on a scanned
     // utility class, and appearance:none is not something the utility provides).
     style: {
-      width: 182, background: picked === row.index ? 'var(--wf-btn-fill, var(--wf-card-lift))' : 'var(--wf-card-lift)', opacity: 1,
+      ...(inline ? { width: '100%', minWidth: 0, minHeight: 44, padding: '6px 12px', cursor: 'pointer' } : { width: 182 }),
+      background: picked === row.index ? 'var(--wf-btn-fill, var(--wf-card-lift))' : 'var(--wf-card-lift)', opacity: 1,
       appearance: 'none', WebkitAppearance: 'none', color: 'inherit', font: 'inherit',
       ...(picked === row.index ? { borderColor: 'var(--wf-neutral)', boxShadow: '0 0 0 1px var(--wf-neutral)' } : null)
     },
@@ -5870,6 +5871,13 @@ export function GraphView({ detail }) {
           }, def.id)]
         }
         const st = states[def.id]
+        const fm = fanMeta(def)
+        const live = fm && fanRowPartition(fm.rows).live
+        const exp = isExpanded(def)
+        const toggle = () => {
+          $fanExpanded.set(exp ? null : { runId: detail.id, nodeId: def.id })
+          $fanItem.set(null)
+        }
         const card = jsx('div', {
           'data-node': def.id,
           onMouseEnter: () => setHoverId(def.id),
@@ -5881,67 +5889,30 @@ export function GraphView({ detail }) {
             // question with a later graph revision (est-iryzk stale door).
             revision: detail.graph_revision ?? null,
             answered: def.type === 'gate' ? gateAnswerFor(detail, def, st) : null,
+            onExpand: live?.length && !exp ? toggle : undefined,
             hovered: hoverId === def.id,
             selected: sel?.runId === detail.id && sel?.nodeId === def.id
           })
         }, def.id)
-        const fm = fanMeta(def)
         if (!fm) return [card]
-        const exp = isExpanded(def)
     // The stack retired its ghost links (attempt ticks are
         // static), so it no longer consumes the flow policy — the live/
         // dataFlow props and their GraphView-side derivation went with them.
         const stack = jsx(FanStack, {
           count: fm.count, terminal: fm.terminal, expanded: exp, children: card,
-          onToggleExpand: () => {
-            $fanExpanded.set(exp ? null : { runId: detail.id, nodeId: def.id })
-            if (exp) $fanItem.set(null)
-          }
+          onToggleExpand: live.length ? toggle : undefined
         }, def.id)
         // Expanded: compact per-item cards as siblings BELOW the stack —
         // never inside the [data-node] rect, so edges keep landing on the
         // stack's front card. Keyed by item index: late arrivals mount at
         // the end and never shift the rows already on screen.
-        if (!exp) return [stack]
-        // Item 5 (RC-16): more than six arms do NOT paint six-plus cards — the
-        // canvas gets ONE fan card carrying the counts sentence and a status bar
-        // with one segment per arm (the deck's 24-segment bar; the segment IS
-        // the arm, so the bar is the census and the card stays ≤120px tall).
-        // The arms themselves open as the 182×66 grid in the drawer, where the
-        // operator clicks. Six or fewer arms still read as individual cards —
-        // at that number the cards ARE the picture. The container pads 16px
-        // around the bbox so the wires land on the box, not on a card edge.
-        if (fm.rows.length > 6) {
-          return [stack, jsx('div', {
-            className: 'wf-fan-collapsed',
-            style: { padding: 16, marginLeft: -16 },
-            children: jsxs('div', {
-              style: { maxWidth: 'var(--wf-card-w)', minWidth: 220, borderRadius: 'var(--wf-radius-card)',
-                background: 'var(--wf-card-lift)', border: '1px solid var(--wf-hairline-strong)', padding: '10px 12px' },
-              children: [
-                jsxs('div', { className: 'wf-card-name', style: { display: 'flex', gap: 6, alignItems: 'baseline' }, children: [
-                  jsx('span', { children: def.id }),
-                  jsx('span', { style: { color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'var(--wf-numerals)' },
-                    children: `×${fm.rows.length}` })
-                ] }),
-                jsx('div', { className: 'wf-micro text-(--ui-text-tertiary)', children: fanCardCounts(fanCounts(fm.rows)) }),
-                // One segment per arm, in the arm's own tone — the bar IS the
-                // census, and a 24-arm fan reads it in one glance.
-                jsx('div', { className: 'wf-fan-bar', 'aria-hidden': true, children: fm.rows.map(r => {
-                  const st0 = String(r.status || 'pending').toLowerCase()
-                  return jsx('span', { title: `${r.index} ${st0}`,
-                    style: { background: (EDGE_TONE[st0] || EDGE_TONE.pending) } }, r.index)
-                }) })
-              ]
-            })
-          }, 'items')]
-        }
+        if (!exp || !live.length) return [stack]
         return [stack, jsxs('div', {
-          className: 'flex flex-col items-start',
-          style: { gap: 24, marginTop: -16, padding: 16, marginLeft: -16 },
-          children: fanRowPartition(fm.rows).live.map(r =>
+          role: 'group', 'aria-label': `${def.id} workers`,
+          style: { display: 'grid', width: 'var(--wf-card-w)', gap: 6, marginTop: -24 },
+          children: live.map(r =>
             jsx(ItemCard, {
-              runId: detail.id, def, row: r, picked: picked(def.id), ms: fmtDur(r.ms),
+              runId: detail.id, def, row: r, picked: picked(def.id), ms: fmtDur(r.ms), inline: true,
               nodeSelected: sel?.runId === detail.id && sel?.nodeId === def.id
             }, r.index))
         }, 'items')]

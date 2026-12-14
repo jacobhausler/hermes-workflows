@@ -63,6 +63,7 @@ const { GraphView } = new Function(
   'fanItems', 'fanCounts', 'fanRowPartition', 'depthMap', '$selNode', '$fanItem', '$fanExpanded',
   'useCanvasWidth', 'columnGroups', 'bandRows', 'CARD_W', 'NODE_TONE', 'edgeFlowPolicy',
   `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection', 'modelOf', 'modelChip', 'marksInView', 'markCueText', 'readMarkCensus', 'useMarkCensus', 'MarkCue'].map(grab).join('\n')}
+
     const useEffect = () => {}, navRestore = () => null
     ${grab('useGraphCamera')}
    ${grab('fanPageProjection')}
@@ -70,7 +71,7 @@ const { GraphView } = new Function(
 ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
 )(jsx, jsxs, box, cn, 'Dot', 'Vitals', s => s || 'unknown', ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,
    useValue, () => ({ current: null }), init => [typeof init === 'function' ? init() : init, () => {}], () => ({}), 'Edges', 'EmptyState',
-   props => jsx('div', { 'data-node-stub': props.def.id }),
+   props => jsx('div', { 'data-node-stub': props.def.id, onClick: props.onExpand }),
    fanItemsFn.fanItems, fanItemsFn.fanCounts,
    rows => ({ committed: (rows || []).filter(r => r.recorded), live: (rows || []).filter(r => !r.recorded) }),
    nodes => new Map(nodes.map(n => [n.id, (n.after || []).length ? 1 : 0])),
@@ -158,6 +159,24 @@ assert.deepEqual(mixedIds, ['r/f/0', 'r/f/1', 'r/f/2'], 'committed projection pl
 const pureLive = { ...detail(starts), nodes: { ...detail(starts).nodes, f: { status: 'running' } } }
 assert.deepEqual(itemBtns(view({ runId: 'r', nodeId: 'f' }, pureLive)).map(b => `r/f/${b.key}`).sort(),
   ['r/f/0', 'r/f/1', 'r/f/2'], 'pure live membership remains complete and unique')
+
+// A dynamic crew before its first finish must not expand into a second summary.
+for (const count of [9, 24]) {
+  const crew = detail(Array.from({length: count}, (_, index) => ({node:'f', index, event:'item.started'})))
+  crew.graph = { nodes: [nodes[0], {id:'f', after:['prep'], fanout:{items_from:'prep.items'}}] }
+  const closed = view(null, crew)
+  click(badgeOf(closed))
+  const target = calls.find(([key]) => key === 'fanExpanded')[1]
+  const buttons = itemBtns(view(target, crew))
+  assert.equal(buttons.length, count)
+  buttons.forEach((button, index) => {
+    assert.equal(button.props['data-item-identity'], `r/f/${index}`)
+    click(button)
+    assert.deepEqual(calls.find(([key]) => key === 'fanItem')[1], {runId:'r', nodeId:'f', index})
+  })
+  click(walk(closed).find(n => n.props?.['data-node-stub'] === 'f'))
+  assert.deepEqual(calls.find(([key]) => key === 'fanExpanded')[1], target)
+}
 
 // Synthetic Council shape and MF1 status split, through the actual page mount.
 const critics = { id: 'critics', after: ['charter'], fanout: { goal: 'c {index}', items: Array.from({ length: 6 }, () => ({})) } }
