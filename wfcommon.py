@@ -148,19 +148,17 @@ def graph_revision(run_dir):
     """Canonical run graph token: amendment-line count plus graph-byte digest.
 
     The same token scopes revision-bound UI receipts and the door's CAS checks.
+    w1-10: this is a SNAPSHOT law, not a separate counter read — amend appends
+    its amends.jsonl row BEFORE replacing graph.json, so read the bytes once and
+    delegate to graph_revision_for_snapshot; a torn pair (ledger row naming a
+    graph that did not land) has no nameable revision and returns None.
     """
     run_dir = Path(run_dir)
     try:
         data = (run_dir / "graph.json").read_bytes()
     except OSError:
         return None
-    seq = 0
-    try:
-        with (run_dir / "amends.jsonl").open("r", encoding="utf-8") as ledger:
-            seq = sum(1 for line in ledger if line.strip())
-    except OSError:
-        pass
-    return f"{seq}:{hashlib.sha256(data).hexdigest()[:16]}"
+    return graph_revision_for_snapshot(run_dir, data)
 
 def graph_json_bytes(graph):
     """THE graph.json serializer: the amend write and the runner's boot repair
@@ -280,6 +278,40 @@ class record_io:
             raise
 
 
+_READ_FAULT_CAP = 16
+_READ_FAULTS = []
+_READ_FAULTS_LOCK = threading.Lock()
+
+
+def _record_read_fault(p, exc):
+    """w3-06: bounded, fail-open record of a CORRUPT (not absent) read failure."""
+    try:
+        row = {"path": str(p), "error": type(exc).__name__}
+        with _READ_FAULTS_LOCK:
+            if row in _READ_FAULTS:
+                return
+            _READ_FAULTS.append(row)
+            if len(_READ_FAULTS) > _READ_FAULT_CAP:
+                del _READ_FAULTS[:-_READ_FAULT_CAP]
+    except Exception:
+        return
+
+
+def read_faults():
+    """Return the read-fault rows seen since the last read and clear the list.
+
+    Bounded to 16 rows, fail-open (a fault-recording failure can never break a
+    read). Absence (FileNotFoundError/NotADirectoryError in jload) records none.
+    """
+    try:
+        with _READ_FAULTS_LOCK:
+            out = list(_READ_FAULTS)
+            _READ_FAULTS.clear()
+        return out
+    except Exception:
+        return []
+
+
 def jload(p, default=None, *, object_pairs_hook=None):
     # est-7hp3f: explicit UTF-8 — a locale (C) decode would raise
     # UnicodeDecodeError on any non-ASCII row the UTF-8 writers emitted
@@ -289,7 +321,12 @@ def jload(p, default=None, *, object_pairs_hook=None):
             return json.loads(Path(p).read_text(encoding="utf-8"))
         return json.loads(Path(p).read_text(encoding="utf-8"),
                           object_pairs_hook=object_pairs_hook)
-    except Exception:
+    except (FileNotFoundError, NotADirectoryError):
+        return default
+    except Exception as exc:
+        # w3-06: keep the tree's tolerance (return the caller's default) but
+        # distinguish corrupt/unreadable bytes from absence for status/doctor.
+        _record_read_fault(p, exc)
         return default
 
 RUNNER_INT_SETTINGS = {

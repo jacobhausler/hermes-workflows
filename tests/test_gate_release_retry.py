@@ -153,6 +153,50 @@ class ReleaseRetry(unittest.TestCase):
         self.resume.assert_not_called()
         self.assert_receipt_unchanged(saved)
 
+    def test_post_write_failure_reports_effect_landed_and_retry_is_idempotent(self):
+        # The gate answer is durable, then a LATER step of the same release raises.
+        # The catch-all envelope must say effect=landed so the caller reconciles
+        # with status/release instead of blindly repeating the write.
+        with patch.object(self.door, "_resume_after_action",
+                          side_effect=RuntimeError("post-write boom")):
+            failed = self.release()
+        self.assertEqual(failed.get("effect"), "landed", failed)
+        self.assertIn("post-write boom", failed.get("error", ""))
+        self.assertTrue(self.receipt.exists())
+        first_bytes = self.receipt.read_bytes()
+        first_inode = self.receipt.stat().st_ino
+        self.assertEqual(json.loads(first_bytes)["answer"], self.answer)
+        # A retry carrying the same answer observes the durable answer; it does
+        # not rewrite the receipt and does not invite a second effect.
+        retry = self.release()
+        self.assertTrue(retry.get("ok"), retry)
+        self.assertIs(retry.get("already_answered"), True)
+        self.assertEqual(retry.get("at"), json.loads(first_bytes)["at"])
+        self.assertEqual(self.receipt.read_bytes(), first_bytes)
+        self.assertEqual(self.receipt.stat().st_ino, first_inode)
+        self.resume.assert_called_once_with(self.run_dir)
+
+    def test_pre_write_failure_reports_effect_none(self):
+        with patch.object(self.door, "_release_core",
+                          side_effect=RuntimeError("pre-write boom")):
+            failed = self.release()
+        self.assertEqual(failed.get("effect"), "none", failed)
+        self.assertIn("pre-write boom", failed.get("error", ""))
+        self.assertFalse(self.receipt.exists())
+
+    def test_failed_durable_replace_reports_effect_unknown(self):
+        # The write section was entered (the receipt temp file may exist) but the
+        # atomic replace did not land: effect=unknown is the honest answer; only
+        # "none" tells a caller a retry cannot duplicate a durable effect.
+        with patch.object(self.door.os, "replace", side_effect=OSError("disk full")):
+            failed = self.release()
+        self.assertEqual(failed.get("effect"), "unknown", failed)
+        self.assertFalse(self.receipt.exists())
+        # once the storage is healthy, the same answer lands once
+        retry = self.release()
+        self.assertTrue(retry.get("ok"), retry)
+        self.assertEqual(json.loads(self.receipt.read_bytes())["answer"], self.answer)
+
 
 if __name__ == "__main__":
     unittest.main()

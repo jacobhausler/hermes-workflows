@@ -7,6 +7,7 @@ state (one runner process per run, detached out of the caller's tree at spawn #8
 """
 import asyncio
 import contextlib
+import contextvars
 import importlib.util, json, math, os, re, select, shutil, stat, subprocess, sys, time
 import fcntl, hashlib, uuid
 from datetime import datetime, timezone
@@ -26,6 +27,29 @@ jload = _common.jload
 amend_preview = _common.amend_preview
 quote_json_parse_error = _common.quote_json_parse_error
 kind = _common.kind   # the door consults the ONE node-kind table (wfcommon.NODE_TYPES) via this
+
+# ---------- w2-04: per-call durable-effect answer ----------
+# The catch-all exception envelope must tell a caller whether a durable side
+# effect may have landed: only "none" is safe to retry blindly. Each action
+# arms the tracker just before its mutating section (none -> unknown) and marks
+# it immediately after its first durable write (unknown -> landed).
+_EFFECT = contextvars.ContextVar("wf_door_effect", default=None)
+
+
+def _effect_arm():
+    slot = _EFFECT.get()
+    if slot is not None and slot.get("effect") == "none":
+        slot["effect"] = "unknown"
+
+
+def _effect_mark(run_id=None):
+    slot = _EFFECT.get()
+    if slot is not None:
+        slot["effect"] = "landed"
+        if run_id:
+            slot["run_id"] = str(run_id)
+        elif slot.get("run_id") is None:
+            slot["run_id"] = None
 
 
 # bd_2026-11-13-9i1: the `start` verb's synthesizer — bound by path like its
@@ -3195,6 +3219,7 @@ def act_save(args):
                     tags = norm
                 else:
                     tags = []
+    _effect_arm()
     p.parent.mkdir(parents=True, exist_ok=True)
     graph = dict(graph, name=p.stem)
     # #126 (est-syim, owner ruling 2026-10-15): DEFAULT-ON provenance retires the RATIFY F5
@@ -3224,6 +3249,7 @@ def act_save(args):
         data = graph
     # Atomic replace (the release path's own idiom): a torn write loses an entry outright.
     _common.record_io.write(p, json.dumps(data, ensure_ascii=False, indent=2))
+    _effect_mark()
     saved = _lib_rel_name(p)   # #50: a general/<name> save must echo the replayable name
     out = {"saved": saved, "nodes": len(graph["nodes"]),
            "hint": f"re-run any time: workflow run from={saved}  |  /wf {saved}"}
@@ -4396,6 +4422,7 @@ def act_submit(args):
     ts = datetime.now(timezone.utc)
     rid = ts.strftime("%Y%m%d-%H%M%S") + "-" + _slug(graph.get("name"))
     n, path = 0, None
+    _effect_arm()
     while True:  # collision-resistant exclusive create (same law as _create_run)
         cand = d / f"{rid if n == 0 else rid + '-' + str(n)}.json"
         try:
@@ -4404,6 +4431,7 @@ def act_submit(args):
             break
         except FileExistsError:
             n += 1
+    _effect_mark(path.stem if path is not None else None)
     entry = {"submitted_at": ts.isoformat(timespec="seconds"),
              "submitted_by": submitted_by,
              "why_not_library": why,
@@ -4450,8 +4478,10 @@ def act_inbox(args):
                 graph_revision = os.environ.get("HERMES_WF_STEER_GRAPH_REVISION", "")
                 if re.fullmatch(r"[0-9]+:[0-9a-f]{16}", graph_revision):
                     fields["graph_revision"] = graph_revision
+                _effect_arm()
                 _common.append_event(Path(run_dir_env) if run_dir_env else Path(f).parent.parent,
                                      "steer.consumed", **fields)
+                _effect_mark()
             except OSError:
                 pass
         return {"ok": True, "steering": texts, "pulled": n,
@@ -5137,6 +5167,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     # mkdir(parents=True) gets a chance to mint them — the durability proof
     # must fsync the entry naming each newly created dir (blocker 3).
     _new_dirs = _new_ancestor_dirs(root)
+    _effect_arm()
     root.mkdir(parents=True, exist_ok=True)
     while True:  # collision-resistant exclusive create
         r = root / (rid if n == 0 else f"{rid}-{n}")
@@ -5146,6 +5177,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
             break
         except FileExistsError:
             n += 1
+    _effect_mark(rid)
     (r / "gates").mkdir(exist_ok=True)
     meta = {"name": graph.get("name", "workflow"), "hermes_bin": _hermes_bin(),
             "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -5488,6 +5520,56 @@ def _require_run(args):
         return None, {"error": "unknown run_id"}
     return r, None
 
+def _run_faults(r, faults=None):
+    """Faults from the shared read-fault register whose path lies under run dir r."""
+    rows = _common.read_faults() if faults is None else faults
+    out = []
+    root = Path(r)
+    for row in rows or ():
+        try:
+            p = Path(str((row or {}).get("path") or ""))
+            try:
+                p.relative_to(root)
+            except ValueError:
+                p.resolve().relative_to(root.resolve())
+            out.append(row)
+        except Exception:
+            continue
+    return out
+
+
+def _faults_for(path, faults):
+    want = Path(path)
+    out = []
+    for row in faults or ():
+        try:
+            got = Path(str((row or {}).get("path") or ""))
+            if got == want or got.resolve() == want.resolve():
+                out.append(row)
+        except Exception:
+            continue
+    return out
+
+
+def _unreadable_error(r, faults):
+    """One readable error naming each damaged file and its error type."""
+    parts = []
+    root = Path(r)
+    for row in (faults or [])[:4]:
+        p = Path(str((row or {}).get("path") or "?"))
+        try:
+            rel = str(p.relative_to(root))
+        except Exception:
+            try:
+                rel = str(p.resolve().relative_to(root.resolve()))
+            except Exception:
+                rel = p.name
+        parts.append(f"{rel}: {(row or {}).get('error') or 'error'}")
+    if faults and len(faults) > 4:
+        parts.append(f"(+{len(faults) - 4} more)")
+    return "run dir unreadable (" + ", ".join(parts) + ")"
+
+
 def act_status(args, _derived=None):
     if args.get("lane_key") is not None:
         key = args["lane_key"]
@@ -5513,6 +5595,11 @@ def act_status(args, _derived=None):
     else:
         r, st, resolved_via = _resolve_read_run(args.get("run_id"))
     if not st:
+        _faults = _run_faults(r)
+        if _faults:
+            return {"run_id": r.name, "status": "corrupt",
+                    "error": _unreadable_error(r, _faults),
+                    "corrupt": _faults}
         return {"error": f"no run at {r}"}
     full = str(args.get("detail") or "").lower() == "full"
     alive = st.get("runner_live", False)   # A2 (91b9a3de one-read law): THE ONE read
@@ -6023,6 +6110,9 @@ def act_status(args, _derived=None):
             if _pointed:
                 out["output_budget"] = {"limit": _budget, "payload_bytes": _payload_bytes,
                                         "pointed": _pointed}
+    _corrupt = _run_faults(r)
+    if _corrupt:
+        out["corrupt"] = _corrupt
     return out
 
 def _wait_foreign(args, st, resolved_via):
@@ -6106,12 +6196,16 @@ def act_wait(args):
             # heal falls through to the honest status answer — never a false
             # respawn over a live holder (the flock admission still makes even a
             # raced spawn a harmless WORKFLOW_BUSY loser).
+            _effect_arm()
             _wedge_heal = _common.heal_wedged_runner_lock(r)
             if _wedge_heal.get("reason") == "healed":
+                _effect_mark()
                 st = run_state(r)
                 top_alive = bool(st.get("runner_live"))
         if not top_alive:
+            _effect_arm()
             _respawn_runner(r)  # only this explicit wait resumes unfinished work
+            _effect_mark()
     # fb-validator-duo (2026-09-26): echo the clamp when it bites.
     raw_timeout = args.get("timeout", _common.WAIT_BLOCK_DEFAULT_S)
     requested = float(raw_timeout)
@@ -6142,7 +6236,9 @@ def act_wait(args):
         if spawn_tries >= 3 or time.time() - last_spawn < 1.0:
             return False
         last_spawn, spawn_tries = time.time(), spawn_tries + 1
+        _effect_arm()
         _respawn_runner(r)
+        _effect_mark()
         return True
     # The wait-poll gate (perf lane wait-poll): the base loop re-derived the
     # ENTIRE read model every 2 s inside the gateway (~17 ms + one lock-probe
@@ -6252,7 +6348,14 @@ def _graph_lock(r):
 
 def _gate_committed(r, gate_id, byid=None):
     if byid is None:
-        graph = jload(r / "graph.json") or {}
+        graph = jload(r / "graph.json")
+        if not graph:
+            # w3-06: a damaged graph cannot prove a gate uncommitted — fail
+            # closed for the release dedupe instead of rebuilding byid={}.
+            _bad = _faults_for(r / "graph.json", _common.read_faults())
+            if _bad:
+                return True
+            graph = {}
         byid = {n["id"]: n for n in graph.get("nodes", [])}
     gate = byid.get(gate_id)
     # A read-model "skipped" can be derived before any node record commits.
@@ -6362,6 +6465,10 @@ def _release_core(r, gate_id, answer, ui=False):
     it. Stopped/stopping runs still refuse; amend or re-run to continue."""
     graph = jload(r / "graph.json")
     if not graph:
+        _bad = _faults_for(r / "graph.json", _common.read_faults())
+        if _bad:
+            return {"ok": False, "error": _unreadable_error(r, _bad),
+                    "corrupt": _bad}
         return {"ok": False, "error": "unknown run"}
     if (r / "stop.request").exists() or run_state(r)["status"] == "stopped":
         return {"ok": False, "error": "run is stopped/stop pending — answer refused; amend or re-run to continue"}
@@ -6369,6 +6476,15 @@ def _release_core(r, gate_id, answer, ui=False):
     gate = byid.get(gate_id)
     if not gate or gate.get("type") != "gate":
         return {"ok": False, "error": "no such gate node in this run"}
+    gate_path = r / "gates" / f"{gate_id}.json"
+    old = jload(gate_path)
+    if old is None and gate_path.exists():
+        _bad = _faults_for(gate_path, _common.read_faults())
+        if _bad:
+            # An unreadable earlier answer is not an absent one: refusing the
+            # overwrite prevents a duplicate/conflicting effect.
+            return {"ok": False, "error": _unreadable_error(r, _bad),
+                    "corrupt": _bad}
     # w2-09: the merged read (operator slot first, machine slot fallback) is
     # authoritative on EVERY release attempt, not only when an operator file
     # already exists. A hold-expiry machine default therefore counts as
@@ -6405,9 +6521,11 @@ def _release_core(r, gate_id, answer, ui=False):
            "fp_rule_version": _common.FP_RULE_VERSION,
            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     if ui: rec["_ui"] = True
+    _effect_arm()
     (r / "gates").mkdir(exist_ok=True)
     p = r / "gates" / f"{gate_id}.json"
     _common.record_io.write(p, json.dumps(rec, ensure_ascii=False))
+    _effect_mark()
     try:   # PR-4: an answered gate is no longer orphan-held (advisory, fail-open)
         _orphan_watch.revoke_run(r.name, "release", by=_session_env("HERMES_SESSION_ID") or None)
     except Exception:
@@ -6471,7 +6589,10 @@ def act_release_lock(args):
     if resolved_via:   # #58 same law as wait: write verbs never cross roots
         return {"ok": False, "error": "run lives under a sibling root — release_lock "
                 "must be issued from the owning home"}
+    _effect_arm()
     res = _common.heal_wedged_runner_lock(r)
+    if res.get("ok"):
+        _effect_mark()
     out = {**res, "run_id": st["run_id"]}
     if res.get("ok"):
         out["hint"] = ("lane re-locked fresh; `wait` resumes unfinished work"
@@ -6835,8 +6956,10 @@ def act_steer(args):
     # mechanism per line — it would otherwise bake into a later spawn as well).
     pushed = None
     if node_status == "running":
+        _effect_arm()
         pushed = _steer_push(r, node["id"], args.get("text", ""))
         if pushed.get("delivered"):
+            _effect_mark()
             # R5 round 2: the event records the gateway's own answer (ack); the
             # wording claims only what the ack grounds — the gateway accepted
             # the text for the live session's running turn, and it joins that
@@ -6874,7 +6997,9 @@ def act_steer(args):
             return _stale
         _queued_revision = (_graph_revision(r)
                             if args.get("graph_revision") is not None else None)
+        _effect_arm()
         _common.record_io.append(r / "inbox.jsonl", inbox_blob)
+        _effect_mark()
     # #17: the door logs the queue; R5: when a push was TRIED and did not
     # deliver, the event says why (R4: a timed-out push may have landed on both
     # channels — the row says so; a repeated steer line is harmless, a lost one
@@ -7471,6 +7596,7 @@ def act_amend(args):
         # exist yet (a detached run's first amend: the door creates it with
         # its own graph.amended row) therefore costs nothing: the watch
         # reads from byte zero and only rows naming THIS request can credit.
+        _effect_arm()
         _append_amend_row(r, {
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "old": jload(r / "graph.json"), "new": new,
@@ -7478,6 +7604,7 @@ def act_amend(args):
             # whether the caller pinned it (cas:true = refused-if-stale).
             "base_revision": _base_rev,
             "cas": args.get("graph_revision") is not None})
+        _effect_mark()
         _common.record_io.write(r / "graph.json", _graph_json_bytes(new))
         _new_rev = _graph_revision(r)
         # est-sy342.50 (review round 3): the FULL new revision is the identity
@@ -7649,7 +7776,9 @@ def act_stop(args):
     # marker — inside the handoff window a live runner can consume the marker
     # and finalize every record, and the dial must name this run's own past.
     custody = _stop_custody(r)
+    _effect_arm()
     (r / "stop.request").write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    _effect_mark()
     try:   # PR-4: a stopped run is no longer orphan-held (advisory, fail-open)
         _orphan_watch.revoke_run(r.name, "stop", by=_session_env("HERMES_SESSION_ID") or None)
     except Exception:
@@ -7733,6 +7862,7 @@ def act_kill(args):
         return {"ok": True, "already": st["status"]}
     custody = _stop_custody(r, node=nid)   # est-orcj9.121: capture at the seam, before the marker
     kd = r / "kill"
+    _effect_arm()
     kd.mkdir(exist_ok=True)
     marker = kd / f"{nid}.json"
     # w2-26 (R2-13): the marker is BOUND TO THE DEFINITION it killed. An
@@ -7751,6 +7881,7 @@ def act_kill(args):
     marker.write_text(json.dumps({"node": nid,
                                   "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                   **_kstamp}))
+    _effect_mark()
     return {"ok": True, "node": nid,
             "note": "lane kill recorded; the live runner SIGKILLs this node's in-flight children "
                     "within ~2s and the node finishes failed with error_class=killed; sibling nodes "
@@ -7924,6 +8055,7 @@ def act_redrive(args):
         # An explicit retry retires the kill for the failed lane, even when its
         # fingerprint stays the same. Clear it before dropping the failed
         # receipt so a door crash still leaves the retry eligible.
+        _effect_arm()
         for nid in re_drive:
             (r / "kill" / f"{nid}.json").unlink(missing_ok=True)
         if mode == "new-fingerprint-rerun":
@@ -7975,6 +8107,7 @@ def act_redrive(args):
                                         for p in preserved],
                              prev_exit=rx.get("reason"),
                              scheduled_redrive="consumed" if consumed_request else None)
+        _effect_mark()
         _respawn_runner(r)                        # the ONE bridge: reaper (loud) then spawn
     st = run_state(r) or {}
     return {"ok": True, "action": "redrive", "run_id": (st.get("run_id") or r.name),
@@ -8513,6 +8646,7 @@ def act_doctor_version(args):
     this verb — it puts two version readings side by side (disk and memory);
     it is not a byte-identity check of the running code."""
     d = Path(args["plugin_dir"]).expanduser() if args.get("plugin_dir") else HERE
+    _common.read_faults()   # this call publishes only faults from its own reads
     # est-sy342.43: refuse the path AS GIVEN (main's own first act is this
     # stat), then resolve once, strictly, and derive every path below from
     # that one target. The as-given stat is what catches a broken walk on
@@ -8534,7 +8668,8 @@ def act_doctor_version(args):
     if inst_p.is_file():
         try:
             rec = json.loads(inst_p.read_text(encoding="utf-8", errors="replace"))
-        except (ValueError, OSError):
+        except (ValueError, OSError) as exc:
+            _common._record_read_fault(inst_p, exc)
             rec = {}
         if isinstance(rec, dict):
             packaged = rec.get("version")
@@ -8556,7 +8691,7 @@ def act_doctor_version(args):
     # version, read from disk above at call time. Two strings, no import-
     # machinery games — equal strings do not prove equal code (docstring).
     matches = (live == door_v) if (live is not None and door_v) else None
-    return {"live_version": live, "newest_packaged": packaged,
+    out = {"live_version": live, "newest_packaged": packaged,
             "source_commit": commit, "source_repo": repo,
             "drift": bool(packaged is not None and live is not None and packaged != live),
             "door_version": door_v,
@@ -8578,6 +8713,10 @@ def act_doctor_version(args):
             # invalid override is visible here as {source: default, ignored: …}
             # — the fallback never passes for a setting).
             "knobs": _knobs_report(always=True)}
+    _corrupt = _common.read_faults()
+    if _corrupt:
+        out["corrupt"] = _corrupt
+    return out
 
 
 _GC_RUNID_RE = re.compile(r"^\d{8}-\d{6}-")
@@ -9001,8 +9140,10 @@ def act_gc(args):
                    "age_days": round(age_days, 1), "bytes": size}
             counts["work_cut" if cut == "work" else "whole_cut"] += 1
             if apply:
+                _effect_arm()
                 try:
                     arc, digest, meta_big = _gc_tar_metadata(d, cold, d.name)
+                    _effect_mark()
                     row["archive"], row["sha256"] = str(arc), digest
                     if meta_big:
                         row["meta_skipped_big"] = meta_big
@@ -9043,7 +9184,9 @@ def act_gc(args):
         row = _gc_lane_verdict(path_str, decl["run_dir"])
         row["runs"] = decl["runs"]
         if row["verdict"] == "prunable" and apply:
+            _effect_arm()
             if _gc_lane_prune(row):
+                _effect_mark()
                 pruned += 1
         lanes.append(row)
 
@@ -9066,6 +9209,8 @@ def act_gc(args):
 ACTIONS = {verb: globals()[f"act_{verb}"] for verb in ACTION_ARG_KEYS}
 
 def handle(args, **kwargs):
+    _effect_slot = {"effect": "none", "run_id": None}
+    _effect_tok = _EFFECT.set(_effect_slot)
     try:
         fn = ACTIONS.get(args.get("action"))
         if not fn:
@@ -9087,7 +9232,16 @@ def handle(args, **kwargs):
         return json.dumps(fn(args), ensure_ascii=False, default=str)
     except Exception as e:
         import traceback
-        return json.dumps({"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-800:]})
+        out = {"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-800:],
+               # w2-04: only "none" proves no durable effect landed; "landed" and
+               # the honest "unknown" both tell the caller to reconcile with
+               # status instead of blindly repeating the action.
+               "effect": _effect_slot.get("effect") or "unknown"}
+        if _effect_slot.get("run_id"):
+            out["run_id"] = _effect_slot["run_id"]
+        return json.dumps(out)
+    finally:
+        _EFFECT.reset(_effect_tok)
 
 
 def _wf_command(raw_args):
