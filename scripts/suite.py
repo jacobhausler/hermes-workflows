@@ -34,10 +34,12 @@ explicitly unattributed. A ledger without its marker cannot prove it ran to
 completion. `--merge DIR [DIR...]` fuses shard out-dirs back into the SAME
 contract the serial pass emits: every named dir must carry a complete, non-empty
 ledger. Under GITHUB_RUN_ATTEMPT, a stamped shard from another attempt is
-refused; a shard without an attempt stamp is reported as legacy. Without
-that pin, stamped shard attempts must agree, stamped/legacy mixtures are refused,
-and a shared stamp is carried through; all-legacy attempts remain unstamped. Rows
-fuse and the admission + exit law is identical to the serial pass.
+refused; a shard without an attempt stamp is reported as legacy. Any accepted
+merge containing an unstamped shard remains unstamped; it does not inherit the
+current merge pin. Without that pin, stamped shard attempts must agree,
+stamped/legacy mixtures are refused, and a common stamped attempt is carried
+through; all-legacy attempts remain unstamped. Rows fuse and the admission + exit
+law is identical to the serial pass.
 
 Pass-gate admission contract (#17): with --baseline <exits.json> (a prior run's
 ledger paired with its subject-stamped done.json), the run writes admission.json
@@ -429,9 +431,9 @@ else:
     base_reds = None
 
 
-def receipt_tail(_rows, subject, merged=False, attempt=None):
+def receipt_tail(_rows, subject, merged=False, attempt=None, use_current_attempt=True):
     """Write the same final receipts for serial, shard, and merge modes."""
-    if attempt is None:
+    if attempt is None and use_current_attempt:
         attempt = _ATTEMPT
     skips = {row['test']: row['reason'] for row in _rows
              if row['exit'] == SKIP_EXIT and row.get('skipped') is True and row.get('reason')}
@@ -554,9 +556,11 @@ if _merge_dirs:
     # A crash during the merged write must not pair new rows with an old marker.
     (out / 'done.json').unlink(missing_ok=True)
     _subject = _subject_stamps[0][1] if _subject_stamps else None
-    _merge_attempt = _ATTEMPT
-    if _merge_attempt is None and _attempt_stamps:
-        _merge_attempt = _attempt_stamps[0][1]
+    _merge_attempt = None
+    if not _legacy_attempts:
+        _merge_attempt = _ATTEMPT
+        if _merge_attempt is None and _attempt_stamps:
+            _merge_attempt = _attempt_stamps[0][1]
     write_json_atomic(out / 'exits.json', _rows)
     # est-3p1ax: lane-cost telemetry, not a new authority. The fused ledger is
     # the observation; the manifest that drives the next split is written by
@@ -577,7 +581,8 @@ if _merge_dirs:
     elif _lane_costs:
         print('suite: lane case-time unknown (a lane reported no per-case timings)',
               flush=True)
-    receipt_tail(_rows, _subject, merged=True, attempt=_merge_attempt)
+    receipt_tail(_rows, _subject, merged=True, attempt=_merge_attempt,
+                 use_current_attempt=False)
 
 tests_dir = root / 'tests'
 paths = discover_paths(tests_dir)
