@@ -7165,7 +7165,22 @@ def act_kill(args):
     kd = r / "kill"
     kd.mkdir(exist_ok=True)
     marker = kd / f"{nid}.json"
-    marker.write_text(json.dumps({"node": nid, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}))
+    # w2-26 (R2-13): the marker is BOUND TO THE DEFINITION it killed. An
+    # identity-free marker is permanent, so redrive relaunched the lane and the
+    # fresh spawn died on arrival — every later generation of the same node id
+    # re-killed. The stamp is the target's OWN efp: the current def when the
+    # graph still carries it, else the spawn record's (a node an amendment
+    # dropped is still a legal kill target — overwatch O-9). amend/redrive move
+    # the identity and the marker stops applying by construction; a legacy
+    # marker without a stamp keeps the old meaning (always honored).
+    _kbyid = {n.get("id"): n for n in graph.get("nodes") or [] if isinstance(n, dict)}
+    _ktgt = _kbyid.get(nid)
+    _kefp = (_common.efp(_kbyid, _ktgt) if _ktgt is not None
+             else (jload(r / "nodes" / f"{nid}.json", {}) or {}).get("efp"))
+    _kstamp = {"efp": _kefp, "fp_rule_version": _common.FP_RULE_VERSION} if _kefp else {}
+    marker.write_text(json.dumps({"node": nid,
+                                  "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                  **_kstamp}))
     return {"ok": True, "node": nid,
             "note": "lane kill recorded; the live runner SIGKILLs this node's in-flight children "
                     "within ~2s and the node finishes failed with error_class=killed; sibling nodes "

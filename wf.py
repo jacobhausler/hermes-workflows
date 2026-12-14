@@ -9082,9 +9082,65 @@ def child_parent_watch(interval=CHILD_BELT_POLL_S, grace_s=CHILD_BELT_GRACE_S):
                 os._exit(70)                  # EX_TEMPFAIL — never exit clean
         time.sleep(interval)
 
+_KILL_DEF_CACHE = {}     # {run path: ((mtime_ns, size), byid, memo)} — one parse per graph change
+
+def _kill_defs(run):
+    """The CURRENT graph's byid for the kill check (w2-26), parsed once per
+    graph.json change: `_lane_killed` runs on every poll, but only an AMEND
+    moves the bytes, so the cost is one stat per call and one parse per
+    amendment — never a graph parse per poll. The memo rides the cache because
+    efp values are pure functions of the table they were computed on. Bounded:
+    a runner serves one run; the clear is the belt for a door-side fan of runs."""
+    try:
+        st = (run / "graph.json").stat()
+    except OSError:
+        return None
+    key = str(run)
+    stamp = (st.st_mtime_ns, st.st_size)
+    hit = _KILL_DEF_CACHE.get(key)
+    if hit is not None and hit[0] == stamp:
+        return hit[1], hit[2]
+    try:
+        g = json.loads((run / "graph.json").read_text())
+    except (OSError, ValueError):
+        return None
+    byid = {n.get("id"): n for n in (g.get("nodes") or []) if isinstance(n, dict)}
+    if len(_KILL_DEF_CACHE) > 32:
+        _KILL_DEF_CACHE.clear()
+    memo = {}
+    _KILL_DEF_CACHE[key] = (stamp, byid, memo)
+    return byid, memo
+
 def _lane_killed(run, nid):
-    """est-cl7t: a node-targeted lane kill (act_kill) marker exists for this node."""
-    return (run / "kill" / f"{nid}.json").exists()
+    """est-cl7t + w2-26: a node-targeted lane kill (act_kill) marker is honored
+    only while the definition it was stamped with is the CURRENT one. A killed
+    lane stays killed under its own efp; an amendment or redrive moves the
+    identity and the marker stops applying with no cleanup verb to run. A
+    marker with no stamp (legacy, or written before this rule) keeps the old
+    meaning — absence of proof is never proof of staleness. An unreadable
+    marker stands (fail-closed: the operator asked for the lane to die)."""
+    marker = run / "kill" / f"{nid}.json"
+    try:
+        m = json.loads(marker.read_text() or "{}")
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    if not isinstance(m, dict):
+        return True
+    stamped = m.get("efp")
+    if not stamped:
+        return True                      # legacy marker: honored as before
+    if m.get("fp_rule_version") not in (None, wfcommon.FP_RULE_VERSION):
+        return True                      # a foreign rule's identity is incomparable: stand
+    defs = _kill_defs(run)
+    if not defs:
+        return True                      # the graph is unreadable: never un-kill on a guess
+    byid, memo = defs
+    node = byid.get(nid)
+    if node is None:
+        return True                      # dropped by an amendment: the SPAWN was the target
+    return wfcommon.efp(byid, node, memo=memo) == stamped
 
 def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
     """est-2lcp8: the end of a lane-killed node attempt ENDS the whole child
