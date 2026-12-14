@@ -46,7 +46,8 @@ never /tmp — a dot-directory so every read model (which enumerates through
         o/<owner-key>/e/e-<ts>-<tid>.json   pending entries
         o/<owner-key>/c/<same name>          claimed in flight
         busy/<owner-key>                     {pid, boot, ts} marker
-        aliases.json                         {predecessor: successor} (capped)
+        aliases/<predecessor>.json          successor (capped)
+        aliases.json                        legacy aliases (read-only)
         .sweep-at                            cross-owner sweep throttle stamp
 
 Laws (orphan_watch idiom): stdlib only; fail-open everywhere (any public entry
@@ -255,43 +256,76 @@ def _key_dir(root, key):
 
 # ---------- H6: session lineage (aliases from rotation pairs + conv roots) ----
 
+def _alias_files(root):
+    files = []
+    try:
+        for path in (root / "aliases").glob("*.json"):
+            try:
+                files.append((path.stat().st_mtime_ns, path))
+            except OSError:
+                continue  # another writer may have pruned it
+    except OSError:
+        pass
+    # Newest first, then filename for equal filesystem timestamps: racing
+    # pruners should choose the same victims from the same snapshot.
+    return sorted(files, key=lambda row: (row[0], row[1].name), reverse=True)
+
+
 def _alias_map(root):
-    a = _load_json(root / "aliases.json", {})
-    return a if isinstance(a, dict) else {}
+    edges = {}
+    for _, path in _alias_files(root)[:ALIAS_CAP]:
+        successor = _load_json(path, None)
+        if isinstance(successor, str) and successor:
+            edges[path.stem] = successor
+    # Historical edges need no migration, lock, or rewrite. New edges win;
+    # the newest legacy entries fill only the remaining logical capacity.
+    legacy = _load_json(root / "aliases.json", {})
+    if isinstance(legacy, dict):
+        for pred in reversed(legacy):
+            if len(edges) >= ALIAS_CAP:
+                break
+            if isinstance(legacy[pred], str) and legacy[pred]:
+                edges.setdefault(pred, legacy[pred])
+    return edges
 
 
 def _note_alias(root, predecessor, successor):
     if not predecessor or not successor or predecessor == successor:
         return
     try:
-        a = _alias_map(root)
-        a[_safe(predecessor)] = _safe(successor)
-        while len(a) > ALIAS_CAP:                      # oldest insertion order
-            a.pop(next(iter(a)))
-        _atomic_write(root / "aliases.json", a)
+        directory = root / "aliases"
+        _atomic_write(directory / f"{_safe(predecessor)}.json", _safe(successor))
+        for mtime, path in _alias_files(root)[ALIAS_CAP:]:
+            try:
+                if path.stat().st_mtime_ns == mtime:
+                    path.unlink()
+            except OSError:
+                continue  # fail open even if the trim races or is refused
+        # Repair temp debris from interrupted publishers on the next write.
+        # A writer stalled this long may fail open rather than hold eviction.
+        cutoff = time.time() - ENTRY_MAX_AGE_S
+        for path in directory.glob("*.json.*.tmp"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                continue
     except Exception:
         pass
 
 
-def _closure(root, key):
+def _closure(root, key, *, _edges=None):
     """Every spool key that could name THIS conversation: the key itself plus
     its forward alias chain and its direct predecessors (bounded walk)."""
-    a = _alias_map(root)
-    k = _safe(key)
-    out, stack, hops = {k}, [k], 0
-    fwd = {}
-    for p, s in a.items():
-        fwd.setdefault(p, s)
-    while stack and hops < 8:
-        cur = stack.pop()
-        hops += 1
-        nxt = fwd.get(cur)
-        if nxt and nxt not in out:
-            out.add(nxt)
-            stack.append(nxt)
-    for p, s in a.items():
-        if s == k:
-            out.add(p)
+    edges = _alias_map(root) if _edges is None else _edges
+    k = cur = _safe(key)
+    out = {k}
+    for _ in range(8):
+        cur = edges.get(cur)
+        if not cur or cur in out:
+            break
+        out.add(cur)
+    out.update(p for p, s in edges.items() if s == k)
     return out
 
 
@@ -300,12 +334,15 @@ def _owner_keys(roots, session_id, conversation_id=None):
     bare string equality: the conversation root arrives via the
     transform_tool_result kwarg and rotation pairs via on_session_finalize)."""
     out, seen = [], set()
+    if not (conversation_id or session_id):
+        return []
     for root in roots:
+        edges = _alias_map(root)
         ids = set()
         if conversation_id:
-            ids.update(_closure(root, conversation_id))
+            ids.update(_closure(root, conversation_id, _edges=edges))
         if session_id:
-            ids.update(_closure(root, session_id))
+            ids.update(_closure(root, session_id, _edges=edges))
         for k in ids:
             if (root, k) not in seen:
                 seen.add((root, k))
@@ -356,8 +393,8 @@ def clear_busy(session_id):
 def note_rotation(predecessor, successor):
     """A session-lineage pair: `predecessor` dies, `successor` lives. Fired by
     `post_compaction` (the committed compression rotation) and by
-    `on_session_finalize` with a `new_session_id` (/new). The alias rides every
-    root's map and a live busy marker MOVES with the session, so rotation
+    `on_session_finalize` with a `new_session_id` (/new). The alias is written
+    to each root and a live busy marker MOVES with the session, so rotation
     never fakes idle and never strands a marker."""
     if not predecessor or not successor or predecessor == successor:
         return
