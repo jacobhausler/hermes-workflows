@@ -136,8 +136,13 @@ def _sites(source):
             kind, target = None, None
             if isinstance(call.func, ast.Attribute):
                 attr = call.func.attr
-                if attr in WRITE_ATTRS:
-                    kind, target = "write", call.func.value
+                base = call.func.value
+                if (attr in ("write", "append") and call.args
+                        and ((isinstance(base, ast.Name) and base.id == "record_io")
+                             or (isinstance(base, ast.Attribute) and base.attr == "record_io"))):
+                    kind, target = "write", call.args[0]
+                elif attr in WRITE_ATTRS:
+                    kind, target = "write", base
                 elif attr in REMOVE_ATTRS:
                     kind, target = "remove", call.func.value
                 elif attr in ("replace", "rename") and len(call.args) >= 2 \
@@ -200,6 +205,12 @@ class Register(unittest.TestCase):
         arts = {a for a, _fn, kind in _sites(src) if kind == "write"}
         self.assertEqual(arts, {"run.json", "notes.json"})
         self.assertEqual(sorted(arts - set(wfcommon.RUN_ARTIFACTS)), ["notes.json"])
+
+    def test_scan_sees_shared_publisher_and_appender(self):
+        src = ('def f(run):\n    wfcommon.record_io.write(run / "first.json", "{}")\n'
+               '    record_io.append(run / "second.jsonl", b"{}\\n")\n')
+        self.assertEqual({name for name, _, kind in _sites(src) if kind == "write"},
+                         {"first.json", "second.jsonl"})
 
     def test_scan_reads_are_not_writes(self):
         src = 'def f(run):\n    (run / "run.json").read_text()\n    (run / "run.json").open("rb")\n'
