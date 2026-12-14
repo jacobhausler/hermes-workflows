@@ -5737,16 +5737,31 @@ def _died_but_harvested(n, rec):
 # run_state per-node view, node_rec's interruption demotion, and any operator
 # read (wfcommon.disposition_of is importable from the door and the runner).
 
-DISPOSITION_BY_STATUS = {
-    "done": "SUCCEEDED",
-    "partial": "PARTIAL",
-    "failed": "FAILED",
-    "skipped": "SKIPPED",
-    "running": "UNKNOWN",
-    "interrupted": "UNKNOWN",
-    "registered": "UNKNOWN",
-}
 DISPOSITION_UNKNOWN = "UNKNOWN"
+# (committed node record, legacy disposition projection). `registered` is a
+# detached-job marker; `adopted` was never a key in the legacy projection.
+_RECORD_STATUS = {
+    "done": (True, "SUCCEEDED"),
+    "partial": (True, "PARTIAL"),
+    "failed": (True, "FAILED"),
+    "skipped": (True, "SKIPPED"),
+    "running": (False, DISPOSITION_UNKNOWN),
+    "interrupted": (False, DISPOSITION_UNKNOWN),
+    "registered": (False, DISPOSITION_UNKNOWN),
+    "adopted": (False, None),
+}
+DISPOSITION_BY_STATUS = {status: disposition for status, (_, disposition) in _RECORD_STATUS.items()
+                         if disposition is not None}
+NODE_STATUSES = frozenset(_RECORD_STATUS)
+COMMITTED_STATUSES = frozenset(status for status, (committed, _) in _RECORD_STATUS.items()
+                               if committed)
+PENDING_RECORD_STATUSES = NODE_STATUSES - COMMITTED_STATUSES
+
+
+def _is_committed_status(status):
+    # On-disk JSON can have a non-string, even unhashable, status.
+    return isinstance(status, str) and status in COMMITTED_STATUSES
+
 
 def disposition_of(status, error_class=None):
     """Total: (record status, error class) -> terminal disposition. A failed
@@ -5780,7 +5795,7 @@ def node_rec(r, n, byid, memo=None, legacy_memo=None):
                    "interruption": {k: v for k, v in interruption.items() if k != "claim"}}
     if st == "failed" and (rec or {}).get("error_class") == "cancelled":
         return "pending", rec   # stop != failure (#7): a resume re-drives cancelled work
-    if st in ("done", "partial", "failed", "skipped"):
+    if _is_committed_status(st):
         if record_efp_valid(rec, byid, n, memo=memo):
             if st == "failed" and _answer_harvest_valid(n, rec):
                 return "done", rec
@@ -5931,7 +5946,7 @@ def explain_stale(r, nid, index=None):
     Read model only: nodes/, graph.json, amends.jsonl are the only files read."""
     name = str(nid) + (f".{index}" if index is not None else "")
     rec = jload(Path(r) / "nodes" / f"{name}.json")
-    if not isinstance(rec, dict) or rec.get("status") not in ("done", "partial", "failed", "skipped"):
+    if not isinstance(rec, dict) or not _is_committed_status(rec.get("status")):
         return None
     cur_nodes = (jload(Path(r) / "graph.json") or {}).get("nodes")
     if not isinstance(cur_nodes, list):
@@ -7101,7 +7116,7 @@ def release_law(nodes, states, released=()):
         return all(edge_ok(n, a) for a in n.get("after", []))
     def deps_res(n):
         oo = n.get("order_only") or ()
-        return all(states.get(a) in ("done", "partial", "failed", "skipped")
+        return all(_is_committed_status(states.get(a))
                    or (a in oo and order_ok(a)) for a in n.get("after", []))
     def spliced(n):
         return [a for a in (n.get("order_only") or ()) if a in dead and order_ok(a)]
@@ -7821,7 +7836,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                           "fanout": bool(n.get("fanout")),
                           "disposition": disposition_of("running" if active else st,
                                                         (rec or {}).get("error_class")),
-                          "stale_of_amend": bool(rec) and st == "pending" and rec.get("status") in ("done", "partial", "failed", "skipped") or None}
+                          "stale_of_amend": bool(rec) and st == "pending" and _is_committed_status(rec.get("status")) or None}
         _rc = (rec or {}).get("route_challenge")
         if st in ("done", "partial", "failed") and isinstance(_rc, str) and _rc:
             # est-sy342.104 F1: the commit-with-note challenge rides the operator's
@@ -9035,7 +9050,7 @@ def _aggregate_item_fact(r, nid, index, graph=None, byid=None, fp_memo=None, leg
     output = aggregate.get("output")
     rows = output.get("all_results") if isinstance(output, dict) else None
     row = rows[index] if isinstance(rows, list) and index < len(rows) else None
-    if not isinstance(row, dict) or row.get("status") not in ("done", "partial", "failed", "skipped"):
+    if not isinstance(row, dict) or not _is_committed_status(row.get("status")):
         row = {"status": "superseded"}  # aggregate closed it, exact item verdict unknown
     return parent + ".json", row
 
@@ -9602,7 +9617,7 @@ def amend_preview(r, new_nodes, new_defaults=None):
         status[n["id"]] = st
         if (rec or {}).get("status") in ("done", "partial"):
             receipt[n["id"]] = rec
-        if st == "pending" and (rec or {}).get("status") in ("done", "partial", "failed", "skipped"):
+        if st == "pending" and _is_committed_status((rec or {}).get("status")):
             committed_mismatch.add(n["id"])  # committed but efp-stale
         elif st == "pending" and (rec is None or rec.get("status") == "running"):
             # never committed (pending, or RUNNING with only the spawn-time record):
