@@ -43,7 +43,8 @@ class GraphRevisionProjection(unittest.TestCase):
             expected_first = f"0:{hashlib.sha256(graph).hexdigest()[:16]}"
             self.assertEqual(first["graph_revision"], expected_first)
 
-            (run_dir / "amends.jsonl").write_text('{"new":{}}\n', encoding="utf-8")
+            (run_dir / "amends.jsonl").write_text(
+                '{"new":{"nodes":[{"id":"review","type":"gate"}]}}\n', encoding="utf-8")
             second = plugin_api._view(run_dir)
             expected_second = f"1:{hashlib.sha256(graph).hexdigest()[:16]}"
             self.assertEqual(second["graph_revision"], expected_second)

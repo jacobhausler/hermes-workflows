@@ -247,5 +247,35 @@ check("T8 graph_revision is a documented tool param",
       "graph_revision" in props and "graph_revision_stale" in props["graph_revision"].get("description", ""),
       sorted(props))
 
+# ---------- T9 (w1-10): graph_revision() is a SNAPSHOT, never a torn pair ----
+# amend appends its amends.jsonl row BEFORE atomically replacing graph.json.
+# A reader that counts rows and hashes graph.json separately can emit a token
+# (new seq, old sha) that names a revision that never existed. The one law is
+# graph_revision_for_snapshot: the token exists only when the ledger's last row
+# reserializes to the bytes actually read; otherwise it is None.
+r9 = fresh("20991009-000008-cas19-torn", A("g")["nodes"])
+_landed9 = json.loads((r9 / "graph.json").read_text())
+_phantom9 = A("not-yet-landed")
+(r9 / "amends.jsonl").write_text(json.dumps(
+    {"at": "2026-10-08T00:00:01+00:00", "old": _landed9, "new": _phantom9}) + "\n")
+check("T9 graph_revision() returns None for a torn snapshot (row appended, graph not replaced)",
+      wfcommon.graph_revision(r9) is None, wfcommon.graph_revision(r9))
+st9 = door.act_status({"run_id": r9.name})
+check("T9 status publishes graph_revision None instead of a token naming a state that never existed",
+      st9.get("graph_revision") is None, st9.get("graph_revision"))
+(r9 / "graph.json").write_text(json.dumps(_phantom9, ensure_ascii=False, indent=2))
+_rev9 = wfcommon.graph_revision(r9)
+check("T9 control: once the row's graph lands, the same function names 1:<sha16>",
+      _rev9 == "1:" + __import__("hashlib").sha256((r9 / "graph.json").read_bytes()).hexdigest()[:16],
+      _rev9)
+
+# torn ledger tail (the append itself mid-write) is also unknown, not a count
+r10 = fresh("20991009-000009-cas19-torn-tail", A("g")["nodes"])
+_g10 = json.loads((r10 / "graph.json").read_text())
+(r10 / "amends.jsonl").write_text(
+    json.dumps({"at": "T1", "old": _g10, "new": _g10}) + "\n" + '{"at": "T2", "old": ')
+check("T10 a torn amends tail returns None (never a mixed seq/hash token)",
+      wfcommon.graph_revision(r10) is None, wfcommon.graph_revision(r10))
+
 print(f"\n{len(FAILS)} FAILS" if FAILS else "\nALL PASS")
 sys.exit(1 if FAILS else 0)

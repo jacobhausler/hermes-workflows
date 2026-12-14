@@ -265,5 +265,198 @@ class ExitWriterSeam(unittest.TestCase):
         self.assertTrue(view.get("unproven"))
 
 
+class ReadFaultRegister(unittest.TestCase):
+    """w3-06: one read primitive must distinguish CORRUPT bytes from ABSENT bytes.
+
+    jload keeps the tree's tolerance (returns the caller's default) but records a
+    bounded read-fault row (path, error type) for every non-absence failure.
+    read_faults() clears on read; status/doctor_version publish the key only
+    when faults were seen (clean payloads stay byte-identical).
+    """
+
+    def setUp(self):
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        wfcommon.read_faults()   # drain any earlier process-wide fault rows
+        self.tmp = tempfile.TemporaryDirectory(prefix="wf-faultreg-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_absent_is_not_corrupt_and_read_clears(self):
+        missing = self.root / "missing.json"
+        self.assertEqual(wfcommon.jload(missing, {"d": 1}), {"d": 1})
+        self.assertEqual(wfcommon.read_faults(), [])
+        bad = self.root / "bad.json"
+        bad.write_text("{not json", encoding="utf-8")
+        self.assertEqual(wfcommon.jload(bad, {"d": 2}), {"d": 2})
+        faults = wfcommon.read_faults()
+        self.assertEqual(len(faults), 1, faults)
+        self.assertEqual(faults[0]["path"], str(bad))
+        self.assertEqual(faults[0]["error"], "JSONDecodeError")
+        self.assertEqual(wfcommon.read_faults(), [])
+
+    def test_not_a_directory_is_absence_and_named_errors_are_faults(self):
+        regular = self.root / "regular"
+        regular.write_text("x", encoding="utf-8")
+        self.assertIsNone(wfcommon.jload(regular / "child.json"))
+        self.assertEqual(wfcommon.read_faults(), [])
+        wfcommon.jload(self.root)      # IsADirectoryError: unreadable, not absent
+        faults = wfcommon.read_faults()
+        self.assertEqual(len(faults), 1, faults)
+        self.assertEqual(faults[0]["error"], "IsADirectoryError")
+
+    def test_register_is_bounded_to_16_rows(self):
+        for i in range(25):
+            p = self.root / f"bad{i}.json"
+            p.write_text("{", encoding="utf-8")
+            wfcommon.jload(p)
+        faults = wfcommon.read_faults()
+        self.assertEqual(len(faults), 16)
+        self.assertEqual(faults[-1]["path"], str(self.root / "bad24.json"))
+        self.assertEqual(wfcommon.read_faults(), [])
+
+
+class DoorCorruptState(unittest.TestCase):
+    """w3-06 + w2-04 through the real door: corrupt state is named, a damaged
+    run refuses writes, and a post-write failure carries an effect answer so a
+    blind retry cannot duplicate a durable effect."""
+
+    def setUp(self):
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        self.tmp = tempfile.TemporaryDirectory(prefix="wf-corrupt-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.runs = self.root / "runs"
+        self.runs.mkdir()
+        self.env = mock.patch.dict(os.environ, {
+            "HERMES_HOME": str(self.root / "home"),
+            "WF_RUNS_ROOT": str(self.runs),
+            "HERMES_WF_HERMES_BIN": "offline",
+        })
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "wf_corrupt_door_" + self.id().rsplit(".", 1)[-1], BUILD / "__init__.py")
+        self.door = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.door)
+        import wf_test_isolation
+        wf_test_isolation.install(self.door)
+        self.common = self.door._common
+        self.common.read_faults()
+
+    def tearDown(self):
+        try:
+            self.common.read_faults()
+        except Exception:
+            pass
+
+    def seed(self, rid, nodes=None):
+        r = self.runs / rid
+        (r / "nodes").mkdir(parents=True)
+        (r / "gates").mkdir()
+        graph = {"name": "faults", "nodes": nodes or [
+            {"id": "a", "type": "agent", "goal": "g"}]}
+        (r / "graph.json").write_text(json.dumps(graph))
+        (r / "run.json").write_text(json.dumps({"name": "faults"}))
+        (r / "events.jsonl").write_text('{"event":"run.started"}\n')
+        return r
+
+    def status(self, rid):
+        return json.loads(self.door.handle({"action": "status", "run_id": rid}))
+
+    def test_clean_status_has_no_corrupt_key_and_absent_run_stays_unknown(self):
+        self.seed("20260101-000001-fault-clean")
+        out = self.status("20260101-000001-fault-clean")
+        self.assertNotIn("corrupt", out)
+        self.assertIn("status", out)
+        missing = self.status("20260101-000002-fault-absent")
+        self.assertNotIn("corrupt", missing)
+        self.assertIn("no run at", missing.get("error", ""))
+
+    def test_corrupt_graph_reports_corrupt_with_path_instead_of_unknown_run(self):
+        r = self.seed("20260101-000003-fault-graph")
+        (r / "graph.json").write_text("{torn", encoding="utf-8")
+        out = self.status(r.name)
+        self.assertIn("corrupt", out, out)
+        self.assertTrue(out["corrupt"])
+        self.assertTrue(out["corrupt"][0]["path"].endswith("graph.json"))
+        self.assertIn("graph.json", out.get("error", ""))
+        self.assertIn("JSONDecodeError", out.get("error", ""))
+        self.assertNotIn("no run at", out.get("error", ""))
+        self.assertEqual(out.get("status"), "corrupt")
+
+    def test_corrupt_run_meta_and_node_record_are_published_with_paths(self):
+        r = self.seed("20260101-000004-fault-run")
+        (r / "run.json").write_text("{torn", encoding="utf-8")
+        out = self.status(r.name)
+        self.assertIn("status", out, out)
+        self.assertTrue(any(x["path"].endswith("run.json") for x in out.get("corrupt", [])),
+                        out.get("corrupt"))
+
+        r2 = self.seed("20260101-000005-fault-node")
+        (r2 / "nodes" / "a.json").write_text("{torn", encoding="utf-8")
+        out2 = self.status(r2.name)
+        self.assertIn("status", out2, out2)
+        self.assertTrue(any(x["path"].endswith("nodes/a.json") for x in out2.get("corrupt", [])),
+                        out2.get("corrupt"))
+
+    def test_release_refuses_corrupt_graph_and_gate_dedupe_fails_closed(self):
+        r = self.seed("20260101-000006-fault-release",
+                      nodes=[{"id": "g", "type": "gate", "question": "go?", "options": ["yes"]}])
+        (r / "graph.json").write_text("{torn", encoding="utf-8")
+        out = json.loads(self.door.handle({
+            "action": "release", "run_id": r.name, "gate_id": "g", "answer": "yes"}))
+        self.assertFalse(out.get("ok"), out)
+        self.assertIn("run dir unreadable", out.get("error", ""))
+        self.assertIn("graph.json", out.get("error", ""))
+        self.assertIn("JSONDecodeError", out.get("error", ""))
+        self.assertFalse((r / "gates" / "g.json").exists())
+        self.common.read_faults()
+        self.assertIs(self.door._gate_committed(r, "g"), True)
+
+    def test_doctor_version_publishes_corrupt_install_json(self):
+        d = self.root / "plug"
+        d.mkdir()
+        (d / "plugin.yaml").write_text("name: faults\nversion: 1.2.3\n", encoding="utf-8")
+        (d / "install.json").write_text(json.dumps({"version": "1.2.3"}), encoding="utf-8")
+        self.common.read_faults()
+        clean = self.door.act_doctor_version({"plugin_dir": str(d)})
+        self.assertNotIn("corrupt", clean)
+        (d / "install.json").write_text("{torn", encoding="utf-8")
+        self.common.read_faults()
+        bad = self.door.act_doctor_version({"plugin_dir": str(d)})
+        self.assertTrue(bad.get("corrupt"), bad)
+        self.assertTrue(any(x["path"].endswith("install.json") for x in bad["corrupt"]),
+                        bad.get("corrupt"))
+
+    def test_run_post_write_failure_reports_landed_and_created_run_is_reconcilable(self):
+        graph = {"name": "fault-run", "nodes": [{"id": "one", "type": "agent", "goal": "offline"}]}
+        with mock.patch.object(self.door, "_spawn_runner",
+                               side_effect=RuntimeError("spawn boom")):
+            out = json.loads(self.door.handle({"action": "run", "graph": graph}))
+        self.assertEqual(out.get("effect"), "landed", out)
+        self.assertIn("spawn boom", out.get("error", ""))
+        rid = out.get("run_id")
+        self.assertTrue(rid, out)
+        r = self.runs / rid
+        self.assertTrue((r / "graph.json").is_file())
+        self.assertTrue((r / "run.json").is_file())
+        # the created run is a fact status can reconcile — no blind retry needed
+        st = self.status(rid)
+        self.assertNotIn("error", st, st)
+        self.assertEqual(st.get("run_id"), rid)
+
+    def test_run_pre_write_failure_reports_none(self):
+        graph = {"name": "fault-run-pre", "nodes": [{"id": "one", "type": "agent", "goal": "offline"}]}
+        with mock.patch.object(self.door, "_input_graph",
+                               side_effect=RuntimeError("pre-write boom")):
+            out = json.loads(self.door.handle({"action": "run", "graph": graph}))
+        self.assertEqual(out.get("effect"), "none", out)
+        self.assertIn("pre-write boom", out.get("error", ""))
+        self.assertEqual(list(self.runs.iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
