@@ -27,7 +27,7 @@ class Notices(unittest.TestCase):
 
     def test_gate_hold_history_agrees_at_notify_and_fold(self):
         for close in ("run.done", "run.failed", "run.partial", "run.stopped", "run.blocked"):
-            for follows in ("steer.queued", "run.resumed", "gate.released"):
+            for follows in ("steer.queued", "run.resumed", "gate.released", "graph.reloaded"):
                 with self.subTest(close=close, follows=follows):
                     self.events("run.started", "gate.held", close, follows)
                     with patch.object(wf, "_wake_deliver", return_value=None) as deliver:

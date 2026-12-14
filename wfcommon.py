@@ -146,6 +146,9 @@ EVENT_CLASSES = {
     "run.blocked": ("terminal",),
     "run.started": ("gate_history_reset",),
     "run.resumed": ("gate_history_reset",),
+    # A runner can publish a tentative run.blocked then apply an amend in
+    # its terminal recheck without emitting another run.started/run.resumed.
+    "graph.reloaded": ("gate_history_reset",),
     "gate.released": ("gate_history_reset",),
 }
 
