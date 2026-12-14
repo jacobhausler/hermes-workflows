@@ -7570,7 +7570,13 @@ def _end_run_turns(meta, why="term"):
     run = meta.get("_run")
     if run is None:
         return
-    db = wfcommon.state_db()                        # the ONE state.db path law
+    # The home is the RUNNER's, not the door's/launcher's default: this scan
+    # runs inside `wf.py run`, where the resolved seat home is what the lane
+    # rows were written under (the door stamps it into the runner env, and a
+    # profile-scoped host resolves the owner's profile, not the launch root).
+    # `state_db()` with no argument would read the importing process's default
+    # and silently find nothing (est-sy342.5 R6x/K2: the exit dial named []).
+    db = wfcommon.state_db(hermes_home())           # the ONE state.db path law
     if not db.exists():
         return
     lo = f"wf:{Path(run).name}:"
