@@ -688,9 +688,7 @@ def _reap_silent_death(r):
                            "at": now_iso, "of_runner": pid,
                            "claim": {k: rec.get(k) for k in
                                      ("pid", "skey", "attempt", "efp", "fp_rule_version")}}
-                tmp = ir.with_name(f"{ir.name}.{os.getpid()}.tmp")
-                tmp.write_text(json.dumps(receipt))
-                os.replace(tmp, ir)
+                _common.record_io.write(ir, json.dumps(receipt))
         if reason.startswith("crashed (no exit record)"):
             # w3-07/D24 (joint closure with T09): the DOOR does not author a
             # runner verdict. This receipt used to be written to
@@ -710,9 +708,7 @@ def _reap_silent_death(r):
             rp = _run_death_claim(r)
             if not saved_rx.get("reason") and not rp.exists():
                 rp.parent.mkdir(parents=True, exist_ok=True)
-                tmp = rp.with_name(f"{rp.name}.{os.getpid()}.tmp")
-                tmp.write_text(json.dumps(receipt))
-                os.replace(tmp, rp)
+                _common.record_io.write(rp, json.dumps(receipt))
         _strip = lambda e: json.dumps({k: v for k, v in e.items() if k != "ts"},
                                       sort_keys=True)
         seen = set()
@@ -3192,9 +3188,7 @@ def act_save(args):
         # description rides top-level like 1.1 always wrote it — there is none here.
         data = graph
     # Atomic replace (the release path's own idiom): a torn write loses an entry outright.
-    tmp = p.with_name(f"{p.stem}.json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
-    os.replace(tmp, p)
+    _common.record_io.write(p, json.dumps(data, ensure_ascii=False, indent=2))
     saved = _lib_rel_name(p)   # #50: a general/<name> save must echo the replayable name
     out = {"saved": saved, "nodes": len(graph["nodes"]),
            "hint": f"re-run any time: workflow run from={saved}  |  /wf {saved}"}
@@ -5118,18 +5112,6 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
         except FileExistsError:
             n += 1
     (r / "gates").mkdir(exist_ok=True)
-    (r / "graph.json").write_text(json.dumps(graph, ensure_ascii=False, indent=2))
-    # est-2ek.1.641: the door's admission proof is durable BEFORE the runner
-    # spawns — every node this submit's ping proved alive gets its proved-alive
-    # receipt into the lane (the runner refuses any later spawn that would bill
-    # a different model, before submit). Best-effort: a receipt write failure
-    # never blocks the launch (the runner-side bake re-covers at first spawn).
-    try:
-        _common.bake_route_receipts(r, graph)   # lives in the privately-bound
-        # wfcommon (outbound review ask #1): baking through a spec-load of
-        # wf.py mutated the HOST sys.path and leaked a generic `wfcommon`.
-    except Exception:
-        pass
     meta = {"name": graph.get("name", "workflow"), "hermes_bin": _hermes_bin(),
             "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "fp_rule_version": _common.FP_RULE_VERSION,
@@ -5222,7 +5204,8 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
         and depth >= 1 else 1
     if parent_run_id:
         meta["parent_run_id"] = str(parent_run_id)
-    (r / "run.json").write_text(json.dumps(meta))
+    _common.record_io.write(r / "run.json", json.dumps(meta))
+    _common.record_io.write(r / "graph.json", _graph_json_bytes(graph))
     # AUTHORITY LAW (owner ruling, PR#97 review): every owner-facing automatic wake
     # is RUNNER-AUTHORED protocol text; graph-authored prose (gate questions etc.)
     # is attributed data — it lives in events.jsonl / status / the desktop card and
@@ -5231,16 +5214,22 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     # reads it for the probe context and never rewrites it). A run dir made outside
     # the door carries no stamp — status shows it, and a replaying runner stays
     # compatible (the text law lives in wf.notify itself, not in this file).
-    (r / "wake_protocol").write_text("runner-authored/v1\n")
+    _common.record_io.write(r / "wake_protocol", "runner-authored/v1\n")
+    # est-2ek.1.641: the door's admission proof is durable BEFORE the runner
+    # spawns — every node this submit's ping proved alive gets its proved-alive
+    # receipt into the lane (the runner refuses any later spawn that would bill
+    # a different model, before submit). Best-effort: a receipt write failure
+    # never blocks the launch (the runner-side bake re-covers at first spawn).
+    try:
+        _common.bake_route_receipts(r, graph)   # lives in the privately-bound
+        # wfcommon (outbound review ask #1): baking through a spec-load of
+        # wf.py mutated the HOST sys.path and leaked a generic `wfcommon`.
+    except Exception:
+        pass
     if lane_path is not None:
         entry = {"lane_key": args["lane_key"], "run_id": rid,
                  "claimed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-        tmp = lane_path.with_name(f"{lane_path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-        try:
-            tmp.write_text(json.dumps(entry, ensure_ascii=False))
-            os.replace(tmp, lane_path)
-        finally:
-            tmp.unlink(missing_ok=True)
+        _common.record_io.write(lane_path, json.dumps(entry, ensure_ascii=False))
     # est-2ek.1.199 (fb-fix STALL postmortem): a door launch returned a run_id
     # whose dir never landed under the durable root; the ledger loop slept 6h
     # on 'in_progress' because nothing ever proved the dir to the launcher.
@@ -6345,8 +6334,7 @@ def _release_core(r, gate_id, answer, ui=False):
     if ui: rec["_ui"] = True
     (r / "gates").mkdir(exist_ok=True)
     p = r / "gates" / f"{gate_id}.json"
-    tmp = p.with_name(f"{gate_id}.json.{os.getpid()}.tmp"); tmp.write_text(json.dumps(rec, ensure_ascii=False))
-    os.replace(tmp, p)
+    _common.record_io.write(p, json.dumps(rec, ensure_ascii=False))
     try:   # PR-4: an answered gate is no longer orphan-held (advisory, fail-open)
         _orphan_watch.revoke_run(r.name, "release", by=_session_env("HERMES_SESSION_ID") or None)
     except Exception:
@@ -6896,9 +6884,7 @@ def _steer_lines(path, cursor, hwm, with_ids=False):
                 and len(set(candidates)) == len(candidates)):
             source_ids = tuple(candidates)
     new_seen = seen + len(todo)
-    tmp = Path(cursor + f".{os.getpid()}.tmp")
-    tmp.write_text(str(new_seen), encoding="utf-8")
-    os.replace(tmp, cursor)
+    _common.record_io.write(cursor, str(new_seen))
     return (out, len(todo), source_ids) if with_ids else (out, len(todo))
 
 def _frozen_committed(r, old, new_nodes):
@@ -7417,9 +7403,7 @@ def act_amend(args):
             # whether the caller pinned it (cas:true = refused-if-stale).
             "base_revision": _base_rev,
             "cas": args.get("graph_revision") is not None})
-        tmp = r / f"graph.json.{os.getpid()}.tmp"
-        tmp.write_bytes(_graph_json_bytes(new))
-        os.replace(tmp, r / "graph.json")
+        _common.record_io.write(r / "graph.json", _graph_json_bytes(new))
         _new_rev = _graph_revision(r)
         # est-sy342.50 (review round 3): the FULL new revision is the identity
         # the reload watch credits — the sha16 half names the bytes THIS amend
@@ -7464,9 +7448,7 @@ def act_amend(args):
         meta.pop("knob_arg_keys", None)
         if (_name_changed or _includes or _include_notes
                 or _kab_before is not _MISSING):
-            mtmp = r / f"run.json.{os.getpid()}.tmp"
-            mtmp.write_text(json.dumps(meta, ensure_ascii=False))
-            os.replace(mtmp, r / "run.json")
+            _common.record_io.write(r / "run.json", json.dumps(meta, ensure_ascii=False))
     # est-2ek.1.641: an applied amend re-proves routes through this submit's
     # ping — bake the proved-alive receipts for the NEW defs (frozen replay-skip
     # nodes keep their committed receipt: the file is merged, never rewritten).
@@ -7493,9 +7475,7 @@ def act_amend(args):
             os.replace(_stop_resid, r / _STOP_CONSUMED)
         except OSError:
             pass
-    _rq = r / f"restart.request.{os.getpid()}.tmp"
-    _rq.write_text(_new_rev or "1")
-    os.replace(_rq, r / "restart.request")
+    _common.record_io.write(r / "restart.request", _new_rev or "1")
     mode = _resume_after_action(r, consumed=lambda: not (r / "restart.request").exists())
     # est-sy342.21 ask 1: THE LANE VERDICT rides this response, not just events.jsonl.
     # A respawn started by this handoff dies at the boot clean-lane assert when a

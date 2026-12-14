@@ -28,7 +28,7 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import fcntl, hashlib, importlib.util, json, os, re, shlex, subprocess, sys, threading, time
+import fcntl, hashlib, importlib.util, json, os, re, shlex, subprocess, sys, threading, time, uuid
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
@@ -245,12 +245,30 @@ def amend_commit_repair(run_dir):
                     return None        # a concurrent writer completed it
             except OSError:
                 return None
-            tmp = r / f"graph.json.{os.getpid()}.tmp"
-            tmp.write_bytes(want)
-            os.replace(tmp, p)
+            record_io.write(p, want)
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
     return graph_revision(r)
+
+
+class record_io:
+    """Publish already-encoded records. Claim/lock ordering stays with the caller."""
+
+    @staticmethod
+    def write(path, body, *, mode=0o666):
+        path = Path(path)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(body.encode("utf-8") if isinstance(body, str) else body)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
 
 
 def jload(p, default=None, *, object_pairs_hook=None):
@@ -5914,9 +5932,7 @@ def write_runner_exit_record(r, rec):
     failed write is diagnostics loss, never a reason to die differently."""
     try:
         p = Path(r) / "runner_exit.json"
-        tmp = p.with_name(f"runner_exit.json.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False))
-        os.replace(tmp, p)
+        record_io.write(p, json.dumps(rec, ensure_ascii=False))
         return True
     except Exception:
         return False
@@ -11774,9 +11790,7 @@ def bake_route_receipts(run, graph):
                 wrote = True
         if wrote:
             run.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2))
-            os.replace(tmp, p)
+            record_io.write(p, json.dumps(rec, ensure_ascii=False, indent=2))
     except OSError:
         pass                                   # receipt write best-effort; the HOLD is strict
     return wrote

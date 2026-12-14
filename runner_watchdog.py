@@ -257,13 +257,9 @@ def _redrive_ttl_s():
 
 
 def _write_json_atomic(p, obj):
-    """The one json write idiom in this module: land `obj` at `p` via a
-    per-process tmp name plus os.replace. True when the replace landed;
-    False on any OSError (every hook here is fail-open)."""
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.wd.tmp")
+    """Publish atomically; watchdog hooks fail open on filesystem errors."""
     try:
-        tmp.write_text(json.dumps(obj))
-        os.replace(tmp, p)
+        _COMMON.record_io.write(p, json.dumps(obj))
         return True
     except OSError:
         return False

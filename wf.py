@@ -149,9 +149,7 @@ def _route_receipt_bake(meta, node):
         if rec.get(node["id"]) == str(verified):
             return
         rec[node["id"]] = str(verified)
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2))
-        os.replace(tmp, p)
+        wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, indent=2))
     except OSError:
         pass                                   # receipt best-effort WRITE; the HOLD is strict
 
@@ -427,9 +425,7 @@ def _stale_route_receipt_clear(meta, node, spawn_no):
         if node["id"] not in rec:
             return False
         old = rec.pop(node["id"])
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2))
-        os.replace(tmp, p)
+        wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, indent=2))
     except OSError:
         return False
     log(run, "node.route_receipt_cleared", node=node["id"], cleared=old,
@@ -1158,9 +1154,7 @@ def _evidence_amendments(run, trigger):
                     nd.mkdir(parents=True, exist_ok=True)
                     doc = {"node": nid, "from_efp": from_efp, "to_efp": to_efp,
                            "amendment_rev": rev, "trigger": trigger, "applied_at": now()}
-                    tmp = nd / ("amendment-applied.json.%s.tmp" % os.getpid())
-                    tmp.write_text(json.dumps(doc, ensure_ascii=False))
-                    os.replace(tmp, nd / "amendment-applied.json")
+                    wfcommon.record_io.write(nd / "amendment-applied.json", json.dumps(doc, ensure_ascii=False))
             removed = [nid for nid in old_byid if nid not in new_byid]
             with open(boundary, "a") as f:
                 f.write(json.dumps({"ts": now(), "event": "amendment.applied",
@@ -1265,12 +1259,8 @@ def _respawn_attempt_record(run, meta, byid):
             orphaned=verd["orphaned"], stale_spawns=stale)
         try:
             p = run / "side_effects.reconcile.json"
-            tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps({"attempt": attempt,
-                                       "reconciled": verd["reconciled"],
-                                       "orphaned": verd["orphaned"],
-                                       "at": now()}))
-            os.replace(tmp, p)                         # atomic: durable verdict
+            wfcommon.record_io.write(p, json.dumps({"attempt": attempt, "reconciled": verd["reconciled"],
+                                                      "orphaned": verd["orphaned"], "at": now()}))
         except OSError:
             pass
         # az9: the boot scan IS a reconcile pass — one audit row per respawn
@@ -1895,9 +1885,7 @@ def _lease_heartbeat(run):
         if rec.get("pid") != os.getpid():
             return                                   # someone else owns the lease now
         rec["at"] = time.time()
-        tmp = run / f"{wfcommon.RUNNER_LEASE}.{os.getpid()}.tmp"
-        tmp.write_text(json.dumps(rec))
-        os.replace(tmp, run / wfcommon.RUNNER_LEASE)  # atomic publish
+        wfcommon.record_io.write(run / wfcommon.RUNNER_LEASE, json.dumps(rec))
     except OSError:
         pass                                          # legibility, never fatal
 
@@ -1906,9 +1894,7 @@ def _write_lease(run):
     try:
         rec = {"pid": os.getpid(), "boottime": _proc_boottime(os.getpid()),
                "at": time.time()}
-        tmp = run / f"{wfcommon.RUNNER_LEASE}.{os.getpid()}.tmp"
-        tmp.write_text(json.dumps(rec))
-        os.replace(tmp, run / wfcommon.RUNNER_LEASE)  # atomic publish
+        wfcommon.record_io.write(run / wfcommon.RUNNER_LEASE, json.dumps(rec))
     except OSError:
         pass
 
@@ -2044,9 +2030,7 @@ def save_node(run, node, byid, rec):
     rec["fp_rule_version"] = FP_RULE_VERSION
     p = run / "nodes" / f"{node['id']}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f"{node['id']}.json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
-    os.replace(tmp, p)  # atomic: a completed node file is a committed fact
+    wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=str))
     _mint_suite_proof(run, node, rec, byid)   # est-2ek.1.603 (no-op unless declared)
     if rec.get("status") == "failed":
         _notify_node_failure(run, node["id"])
@@ -2240,9 +2224,7 @@ def _rework_face_save(run, nid, face):
         face.pop(_retired, None)
     p = _rework_face_path(run, nid)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(face, ensure_ascii=False, default=str))
-    os.replace(tmp, p)   # same atomic law as save_node: a face is a committed fact
+    wfcommon.record_io.write(p, json.dumps(face, ensure_ascii=False, default=str))
 
 def _rework_face_drop(run, nid):
     try:
@@ -3210,9 +3192,7 @@ def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, st
         rec["prompt_path"] = str(prompt_path)   # A1: the prompt as sent, durable in logs/
     p = run / "nodes" / f"{_node_file(node, index)}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
-    os.replace(tmp, p)  # atomic: a reader never sees a half-written spawn record
+    wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=str))
 
 # ---------- est-2ek.1.765: the canonical per-item COMMIT (single writer) ----------
 # Defect (evidence run 20261006-191154-zap-priority-peer-queue): the fan-out
@@ -3374,9 +3354,7 @@ def commit_item_record(run, node, byid, index, result):
     if index is not None and str(os.environ.get("WF_TEST_KILL_ITEM_AT_FINALIZE", "")) == str(index):
         os.kill(os.getpid(), signal.SIGKILL)
     np.parent.mkdir(parents=True, exist_ok=True)
-    tmp = np.with_name(f"{np.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
-    os.replace(tmp, np)   # atomic: the committed fact, or the prior record
+    wfcommon.record_io.write(np, json.dumps(rec, ensure_ascii=False, default=str))
     return rec
 
 def item_records_certified(run, node, byid, results, replayed=()):
@@ -3418,9 +3396,7 @@ def item_records_certified(run, node, byid, results, replayed=()):
                 "problem": (problem[:300] if problem else None),
                 "at": now()}
             np = run / "nodes" / f"{_node_file(node, i)}.json"
-            tmp = np.with_name(f"{np.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
-            os.replace(tmp, np)
+            wfcommon.record_io.write(np, json.dumps(rec, ensure_ascii=False, default=str))
         except Exception:
             pass
     for i, r in enumerate(results):
@@ -3897,9 +3873,7 @@ def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
         if type(kb) is int:                  # (the generation's own currency)
             entry["kernel_boot"] = kb
         w[key] = entry
-        tmp = run / (RETRY_WINDOW_FILE + ".tmp")
-        tmp.write_text(json.dumps(w))
-        os.replace(tmp, run / RETRY_WINDOW_FILE)
+        wfcommon.record_io.write(run / RETRY_WINDOW_FILE, json.dumps(w))
 
 def _retry_window_clear(run, key):
     if key is None or run is None:
@@ -3910,9 +3884,7 @@ def _retry_window_clear(run, key):
             return
         w.pop(key)
         if w:
-            tmp = run / (RETRY_WINDOW_FILE + ".tmp")
-            tmp.write_text(json.dumps(w))
-            os.replace(tmp, run / RETRY_WINDOW_FILE)
+            wfcommon.record_io.write(run / RETRY_WINDOW_FILE, json.dumps(w))
         else:
             try:
                 (run / RETRY_WINDOW_FILE).unlink()
@@ -3955,9 +3927,7 @@ def _retry_window_park_revert(run, key, entry, base):
         nd = {k: v for k, v in d.items() if k != "park_pending"}
         nd["base"] = base
         w[key] = nd
-        tmp = run / (RETRY_WINDOW_FILE + ".tmp")
-        tmp.write_text(json.dumps(w))
-        os.replace(tmp, run / RETRY_WINDOW_FILE)
+        wfcommon.record_io.write(run / RETRY_WINDOW_FILE, json.dumps(w))
 
 def _window_proven_respawns(run, node_id, index, entry):
     """est-sy342.122: the respawn count a restart may TRUST — the spawns the
@@ -4115,9 +4085,7 @@ def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
         if nd == d:
             return
         w[key] = nd
-        tmp = run / (RETRY_WINDOW_FILE + ".tmp")
-        tmp.write_text(json.dumps(w))
-        os.replace(tmp, run / RETRY_WINDOW_FILE)
+        wfcommon.record_io.write(run / RETRY_WINDOW_FILE, json.dumps(w))
 
 def _retry_window_keep(meta, wkey, r):
     """est-9ceqc: the window survives iff the node settled on the same
@@ -4389,9 +4357,7 @@ def _note_turn_tier(run, node_id, report_path, rec=_TURN_REC_UNSET):
     try:
         if tier_path.exists():
             return                      # lock law: exactly once, never rewritten
-        tmp = tier_path.with_name(tier_path.name + ".tmp")
-        tmp.write_text(json.dumps({"tier": tier, "via": str(node_id), "at": now()}))
-        os.replace(tmp, tier_path)
+        wfcommon.record_io.write(tier_path, json.dumps({"tier": tier, "via": str(node_id), "at": now()}))
     except Exception:
         pass
 
@@ -4549,9 +4515,7 @@ def _quota_note(model, marker, provider=None):
                  "marker": (marker or "")[:200]}
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(p.parent))
-        with os.fdopen(fd, "w") as f: json.dump(data, f)
-        os.replace(tmp, p)
+        wfcommon.record_io.write(p, json.dumps(data), mode=0o600)
     except Exception:
         pass
 
@@ -5666,21 +5630,12 @@ def _child_spoke(lp):
 def _heartbeat_path(lp):
     return lp.with_name(lp.name + ".alive")
 
-def _atomic_json(p, obj):
-    """Plain write+replace publish — no fsynced variant is needed (the fsyncs in
-    this file sit on the APPEND channels, not here). The tmp carries the WRITER's
-    pid so concurrent stampers can never interleave a half-write into each other's
-    tmp before the replace."""
-    tmp = Path(str(p) + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(obj))
-    os.replace(tmp, p)
-
 def _stamp_heartbeat(hb, pid):
     try:
         # est-g255 P255-3: the observed child's kernel start tick rides the
         # stamp (#80 occupant identity) — a recycled pid can never prove life.
-        _atomic_json(hb, {"pid": int(pid), "ts": round(time.time(), 3),
-                          "boottime": _proc_boottime(int(pid))})
+        wfcommon.record_io.write(hb, json.dumps({"pid": int(pid), "ts": round(time.time(), 3),
+                          "boottime": _proc_boottime(int(pid))}))
     except OSError:
         pass   # evidence only: a failed stamp never kills a spawn
 
@@ -5731,7 +5686,7 @@ def _seat_prune_ledger(seats, kind, name, row, reason):
         p = Path(seats) / ".pruned.jsonl"
         try:
             if p.exists() and p.stat().st_size > 1_048_576:
-                os.replace(p, Path(str(p) + ".1"))
+                p.replace(Path(str(p) + ".1"))
         except OSError:
             pass
         rec = {"ts": round(time.time(), 3), "pruner": os.getpid(),
@@ -5829,17 +5784,12 @@ def _seat_pool_cap(seats, seed=None, source=None):
             # cap — a re-seeded cap never inherits its old writer's
             # attribution. If this fails, don't mint at all.
             src.unlink(missing_ok=True)
-            tmp = f.with_name(f".cap.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-            tmp.write_text(str(seed), encoding="utf-8")
-            os.replace(str(tmp), str(f))   # atomic: readers never see a partial cap
+            wfcommon.record_io.write(f, str(seed))
             cap_v = seed
             try:  # w2N-14: provenance rides WITH the mint — knob, writer pid, instant
-                tmp2 = src.with_name(f".cap.src.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-                tmp2.write_text(
-                    f"{source or 'unknown'} {os.getpid()} "
-                    f"{datetime.now(timezone.utc).isoformat(timespec='seconds')}\n",
-                    encoding="utf-8")
-                os.replace(str(tmp2), str(src))
+                wfcommon.record_io.write(
+                    src, f"{source or 'unknown'} {os.getpid()} "
+                    f"{datetime.now(timezone.utc).isoformat(timespec='seconds')}\n")
             except OSError as e2:
                 print(f"WORKFLOW_SEAT_POOL_WARN .cap recorded but its provenance "
                       f"(.cap.src) was not: {e2}; the mint is unattributed until "
@@ -6468,14 +6418,12 @@ def _seat_queue_register(own, name, enq, uid):
         own.parent.mkdir(parents=True, exist_ok=True)
         if own.is_file():
             return True
-        tmp = own.with_name(own.name + ".tmp")
-        tmp.write_text(json.dumps({"pid": os.getpid(),
-                                   "boottime": _proc_boottime(os.getpid()),
-                                   "uuid": uid, "name": str(name),
-                                   "enqueued": round(enq, 3),
-                                   "ts": round(time.time(), 3),
-                                   "hb": round(time.time(), 3)}))
-        os.replace(tmp, own)
+        wfcommon.record_io.write(own, json.dumps({"pid": os.getpid(),
+                           "boottime": _proc_boottime(os.getpid()),
+                           "uuid": uid, "name": str(name),
+                           "enqueued": round(enq, 3),
+                           "ts": round(time.time(), 3),
+                           "hb": round(time.time(), 3)}))
         return True
     except OSError:
         return False
@@ -6489,9 +6437,7 @@ def _seat_queue_beat(own, last_hb):
     try:
         row = json.loads(own.read_text())
         row["hb"] = round(now_s, 3)
-        tmp = own.with_name(own.name + ".tmp")
-        tmp.write_text(json.dumps(row))
-        os.replace(tmp, own)
+        wfcommon.record_io.write(own, json.dumps(row))
     except (OSError, ValueError):
         pass
     return now_s
@@ -6686,11 +6632,9 @@ def _seat_acquire(seats, name, cap, bounded_s, on_wait=None, abort=None,
                                               # the cancel-setter takes pre-set
                                 return None
                             t = seats / f"{safe}.{os.getpid()}.{uid}.json"
-                            tmp = t.with_name(t.name + ".tmp")
-                            tmp.write_text(json.dumps({"pid": os.getpid(), "name": str(name),
-                                                       "boottime": _proc_boottime(os.getpid()),
-                                                       "ts": round(time.time(), 3)}))
-                            os.replace(tmp, t)
+                            wfcommon.record_io.write(t, json.dumps({
+                                "pid": os.getpid(), "name": str(name),
+                                "boottime": _proc_boottime(os.getpid()), "ts": round(time.time(), 3)}))
                             return t
                         if live >= cap and anc is None:
                             return _SEAT_UNSUPPORTED
@@ -6724,9 +6668,7 @@ def _seat_bind(ticket, child_pid):
         row = json.loads(ticket.read_text())
         row["child"] = int(child_pid)
         row["child_boottime"] = _proc_boottime(int(child_pid))
-        tmp = ticket.with_name(ticket.name + ".tmp")
-        tmp.write_text(json.dumps(row))
-        os.replace(tmp, ticket)
+        wfcommon.record_io.write(ticket, json.dumps(row))
     except (OSError, ValueError):
         pass
 
@@ -10166,8 +10108,7 @@ def _poll_registered_job(meta, node, byid):
                     if _proc_alive(int(member)) and _proc_boottime(int(member)) == mt]
             if not live:
                 break
-            tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(rec)); os.replace(tmp, p)
+            wfcommon.record_io.write(p, json.dumps(rec))
             time.sleep(.1)
         artifact = Path(rec["artifact"])
         if not artifact.resolve().is_relative_to(Path(run).resolve()):
@@ -10186,8 +10127,7 @@ def _poll_registered_job(meta, node, byid):
         result["detached_job"] = {k: rec[k] for k in
                                   ("pid", "boottime", "boot_id", "artifact", "log_path")}
         rec.update(status="harvested", result=result)
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec)); os.replace(tmp, p)
+        wfcommon.record_io.write(p, json.dumps(rec))
         log(run, "job.harvested", node=node["id"], pid=pid, status=result["status"])
         return result
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -10296,9 +10236,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             rec = jload(np) or {}
             rec["status"] = "adopted"
             rec["adopted_at"] = now()
-            tmp = np.with_name(f"{np.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
-            os.replace(tmp, np)
+            wfcommon.record_io.write(np, json.dumps(rec, ensure_ascii=False, default=str))
         except Exception:
             pass
     ms = int((time.time() - started_epoch) * 1000)
@@ -13664,9 +13602,7 @@ def _steer_bake(run, node, index, spawn_no, graph_revision=None):
                 and all(c in "0123456789abcdef" for c in line_id)):
             rec["steer_line_id"] = line_id
         recs.append(rec)
-    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
-    tmp.write_text("\n".join(json.dumps(r) for r in recs) + ("\n" if recs else ""), encoding="utf-8")
-    os.replace(tmp, path)   # atomic: the child either sees the full bake or none
+    wfcommon.record_io.write(path, "\n".join(json.dumps(r) for r in recs) + ("\n" if recs else ""))
     cur.write_text("0", encoding="utf-8")
     bake_event = {"node": node["id"], "spawn_no": spawn_no, "n_lines": len(recs),
                   "drained_cues": drained, "mechanism": "bake-at-spawn"}
@@ -13787,10 +13723,8 @@ def _publish_fanout_inputs(run, lock, node, plans, width):
                 return set()                             # unrepresentable: retention lost
             if len(blob.encode("utf-8", errors="replace")) > _FANOUT_INPUTS_MAX_DOC:
                 return set()                             # over cap: retention lost, not guessed
-            tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
             try:
-                tmp.write_text(blob, encoding="utf-8")
-                os.replace(tmp, path)  # atomic: a reader sees the pruned or the full image
+                wfcommon.record_io.write(path, blob)
             except OSError:
                 try:
                     tmp.unlink(missing_ok=True)
@@ -13849,10 +13783,8 @@ def _publish_fanout_inputs(run, lock, node, plans, width):
         if len(blob.encode("utf-8", errors="replace")) > _FANOUT_INPUTS_MAX_DOC:
             return captured - {int(k) for k in entries_new}   # over cap — absent, not guessed
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
         try:
-            tmp.write_text(blob, encoding="utf-8")
-            os.replace(tmp, path)   # atomic: a reader sees the full capture or the old one
+            wfcommon.record_io.write(path, blob)
         except OSError:
             try:
                 tmp.unlink(missing_ok=True)
@@ -15151,9 +15083,7 @@ def _mint_suite_proof(run, node, rec, byid):
            "fp_rule_version": rec.get("fp_rule_version", FP_RULE_VERSION),
            "written_at": now()}
     p = wfcommon.suite_proof_token_path(run, node)
-    tmp = p.with_name(f"{node['id']}.suite-proof.json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(tok))
-    os.replace(tmp, p)   # atomic: a token is a committed fact like a node record
+    wfcommon.record_io.write(p, json.dumps(tok))
 
 def _set_abort_flag(run, node_id, source, reason=None):
     """WF-GRAFT-4 (est-f1w4u): persist the run's abort flag — run-dir
@@ -15166,9 +15096,7 @@ def _set_abort_flag(run, node_id, source, reason=None):
     p = run / "abort.json"
     rec = {"node": str(node_id), "source": str(source), "at": now(),
            "reason": (str(reason)[:300] if reason else None)}
-    tmp = p.with_name(f"abort.json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec, ensure_ascii=False))
-    os.replace(tmp, p)   # atomic: durable abort fact
+    wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False))
 
 _abort_flag = wfcommon.run_abort_flag   # ONE read of the flag, shared with the read model
 
@@ -15541,7 +15469,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             # The held marker IS the mirror; atomic: the keep-holding poll
             # rewrites it every 0.5 s and the dwell reader must never see a
             # torn file.
-            tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(hm)); os.replace(tmp, pk_path)
+            wfcommon.record_io.write(pk_path, json.dumps(hm))
             return
         rec = {"_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION, "kind": kind, "attempt": attempt, "started": t0,
                "deadline": deadline, "next_at": None, "owner_routing": _routing_face, **last, **extra}
@@ -15551,7 +15479,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             rec["owner_warned"] = True
         if watch:
             rec["watch"] = dict(watch)
-        tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(rec)); os.replace(tmp, pk_path)
+        wfcommon.record_io.write(pk_path, json.dumps(rec))
     if hold:
         # The held marker IS the hold's identity: a respawn re-derives the same
         # hold; an efp-invalid (amended) or since-less marker is a fresh hold.
@@ -15607,9 +15535,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                 or (_occ is not None and not (isinstance(_occ, dict) and _occ.get("_machine")))):
             p = run / "gates" / "machine" / f"{gate['id']}.json"
         p.parent.mkdir(exist_ok=True)
-        # pid-unique tmp: two park arms of the same run can race here.
-        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(rec, ensure_ascii=False)); os.replace(tmp, p)
+        wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False))
     # The persisted watchdog clock: a re-park inherits the elapsed window (a
     # restart must not buy a fresh park/hold); an efp-invalid mirror starts
     # clean — for a hold the clock rides INSIDE the held marker. An ENDED park
@@ -16027,9 +15953,7 @@ def close_budget_ledger(run, meta, capped, never):
     else:
         led["occurrences"] = [row]
     lp = run / "budget_ledger.json"
-    tmp = lp.with_name(f"budget_ledger.json.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(led, ensure_ascii=False))
-    os.replace(tmp, lp)                     # atomic: durable ledger
+    wfcommon.record_io.write(lp, json.dumps(led, ensure_ascii=False))
     return led
 
 
@@ -16124,15 +16048,11 @@ def _run_on_exit(run, graph, meta, status):
     receipt = {"node": nid, "inputs": facts, "status": rec.get("status"),
                "output": rec.get("output"), "error_class": rec.get("error_class"), "error": rec.get("error")}
     target = run / "on_exit_receipt.md"
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text("# Workflow postmortem\n\n```json\n" + json.dumps(receipt, indent=2, default=str) + "\n```\n")
-    os.replace(tmp, target)
+    wfcommon.record_io.write(target, '# Workflow postmortem\n\n```json\n' + json.dumps(receipt, indent=2, default=str) + '\n```\n')
     if not any(e.get("event") == "on_exit.finished" for e in events):
         log(run, "on_exit.finished", node=nid, run_status=facts["run_status"],
             status=rec.get("status"), error_class=rec.get("error_class"), receipt=target.name)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({**claim, "phase": "finished"}))
-    os.replace(tmp, path)
+    wfcommon.record_io.write(path, json.dumps({**claim, 'phase': 'finished'}))
 
 
 class Run:
@@ -17414,7 +17334,6 @@ def main(run_id):
                 emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
                 (run / "gates").mkdir(exist_ok=True)
                 _hpath = run / "gates" / f"{gate['id']}.held.json"
-                _htmp = _hpath.with_suffix(".tmp")
                 # The dwell clock survives re-seeding (same law as park_gate's
                 # re-park inheritance): an efp-valid existing face keeps its
                 # `since` and its watchdog clock — the boot-time park watchdog
@@ -17432,8 +17351,7 @@ def main(run_id):
                 if _hwatch is not None:
                     _hp["watch"] = {k: v for k, v in _hwatch.items()
                                     if k in ("blocked_since", "strikes")}
-                _htmp.write_text(json.dumps(_hp))
-                os.replace(_htmp, _hpath)
+                wfcommon.record_io.write(_hpath, json.dumps(_hp))
                 # est-sy342.36: the announce is the one gate.held seam whose
                 # verdict main discards — its send rides the same ONE bounded
                 # drain (the durable fact is the held face committed just
@@ -18459,10 +18377,7 @@ if __name__ == "__main__":
             if _DOOR_PROBE_PASS_S is not None:      # carry it back OUT
                 try:
                     _dg_seats.mkdir(parents=True, exist_ok=True)
-                    _dg_tmp = _dg_slot.with_name(_dg_slot.name + ".tmp")
-                    _dg_tmp.write_text(
-                        f"{_dg_t0w + (_DOOR_PROBE_PASS_S - _dg_t0m):.6f}")
-                    os.replace(_dg_tmp, _dg_slot)
+                    wfcommon.record_io.write(_dg_slot, f'{_dg_t0w + (_DOOR_PROBE_PASS_S - _dg_t0m):.6f}')
                 except OSError:
                     pass              # an unwritable pool loses the spacing, not the verdict
         print(json.dumps({"ok": True, "door_enabled": _door_enabled(),
