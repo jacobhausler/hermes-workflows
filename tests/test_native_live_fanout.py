@@ -106,6 +106,16 @@ assert.deepEqual(result.live,[0,1], 'native dashboard must show both started dyn
 """
     script = tmp / "tests" / "native-live-review.mjs"
     script.parent.mkdir(parents=True, exist_ok=True)
+    # The shim is a COPY of tests/test_fanout_expand.mjs, so its relative imports
+    # resolve against the COPY's directory: `./lib/plugin_harness.mjs` — the ONE
+    # stub-React loader the desktop half moved into (the merge's shared harness),
+    # which reads `../../desktop/plugin.js` from its own location. The staged tree
+    # mirrors tests/ + desktop/ already (plugin.js is copied above); stage the
+    # harness beside the script the same way, so the replay drives the real
+    # renderer instead of dying on a moved module (ERR_MODULE_NOT_FOUND).
+    lib = script.parent / "lib"
+    lib.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(REPO / "tests" / "lib" / "plugin_harness.mjs", lib / "plugin_harness.mjs")
     script.write_text(shim)
     visual = subprocess.run(["node", "--experimental-strip-types", str(script)],
                             env={**os.environ,

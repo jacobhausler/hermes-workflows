@@ -20,6 +20,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
+# est-sy342.133 FU-5: a door launch is a FRESH top-level family. A gateway-served
+# shell's HERMES_SESSION_ID (or a child shell's WF_RUN_ID/WF_RUN_DEPTH) would make
+# the door's depth gate join the TEST's own run and fail closed; the suite strips
+# the family per case, so a solo run must strip it here too (#945 B1).
+import wf_caller_scrub as _caller_scrub  # caller-scrub: est-sy342.133 FU-5 shared helper
+_caller_scrub.scrub_caller_identity()
 import wf_test_isolation
 
 spec = importlib.util.spec_from_file_location('fan_door', ROOT / '__init__.py')
