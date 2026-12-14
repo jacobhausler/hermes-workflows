@@ -28,6 +28,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -90,6 +91,24 @@ def steps(text):
     if name is not None:
         flush()
     return out
+
+
+def job_step_names(text):
+    """The displayed names in job and step order, not a global set of labels."""
+    jobs = re.split(r"(?m)^  ([\w-]+):\n", text.split("\njobs:\n", 1)[1])
+    return [(job, re.findall(r"(?m)^    name: (.+)$", body),
+             [name for name, _ in steps(body)])
+            for job, body in zip(jobs[1::2], jobs[2::2])]
+
+
+_mirror = subprocess.run([sys.executable, str(ROOT / "ci" / "workflow_mirror.py")],
+                         capture_output=True, text=True, timeout=10)
+check("GitHub CI job and ordered step names match the Forgejo projection",
+      _mirror.returncode == 0 and job_step_names(gh) == job_step_names(_mirror.stdout),
+      _mirror.stderr.strip() or "regenerate with bash ci/ci-parity.sh --write-github")
+check("GitHub CI is the generated Forgejo projection, including gate bodies",
+      _mirror.returncode == 0 and gh == _mirror.stdout,
+      "regenerate with bash ci/ci-parity.sh --write-github")
 
 
 def step_bodies(text, want):
@@ -913,5 +932,10 @@ check("…and that red rides the checkout key: the same tree with the key flippe
 # est-mwm7b.13 FU-6: the sweep's docstring line 1 read "ledger-ledger versions".
 check("the sweep docstring names the ledger once", "ledger-ledger" not in (ledger_sweep.__doc__ or ""))
 
+def test_forgejo_ci_contract():
+    assert not fails, ", ".join(fails)
+
+
 print(f"FAILS: {', '.join(fails) if fails else 'none'}")
-sys.exit(1 if fails else 0)
+if __name__ == "__main__":
+    sys.exit(1 if fails else 0)
