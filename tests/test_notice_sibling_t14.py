@@ -73,12 +73,14 @@ class SiblingHome(unittest.TestCase):
         self.assertIn("notify", wf_names)
 
     def test_pack_ships_the_sibling(self):
-        tree = ast.parse((BUILD / "scripts" / "pack.py").read_text(encoding="utf-8"))
-        files = next(node.value for node in tree.body
-                     if isinstance(node, ast.Assign)
-                     and getattr(node.targets[0], "id", "") == "INCLUDE_FILES")
-        listed = {elt.value for elt in files.elts if isinstance(elt, ast.Constant)}
-        self.assertIn("wf_notice.py", listed)
+        # Membership is the pack's own answer (the denylist model): ask it for
+        # the member set instead of parsing a hand table, so a rename of the
+        # membership mechanism cannot silently drop the sibling.
+        spec = importlib.util.spec_from_file_location(
+            "_t14_pack", BUILD / "scripts" / "pack.py")
+        pack = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pack)
+        self.assertIn("wf_notice.py", set(pack.member_paths(BUILD)))
 
     def test_load_is_by_path_into_the_runner_namespace_and_purity_holds(self):
         decoy = ModuleType("wf_notice")

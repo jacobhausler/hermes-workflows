@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import wfcommon                                  # noqa: E402
 
-BACKEND = ("__init__.py", "wf.py", "wfcommon.py", "notice_spool.py",
-           "orphan_watch.py", "runner_watchdog.py")
+BACKEND = ("__init__.py", "wf.py", "wfcommon.py", "wf_notice.py",
+           "notice_spool.py", "orphan_watch.py", "runner_watchdog.py")
 
 
 def texts():
@@ -43,15 +43,23 @@ class ImplicitQuorum(unittest.TestCase):
 
     def test_the_runner_and_the_advisory_read_it(self):
         src = texts()
-        self.assertIn("wfcommon.implicit_quorum(", src["wf.py"])
+        # T13 (w3-09): the ONE arithmetic lives in fan_quorum_face, and the
+        # runner schedules from its `quorum` face; the advisory text keeps
+        # naming implicit_quorum's own number. A second majority formula is
+        # still caught by test_formula_spelled_once.
+        self.assertIn("wfcommon.fan_quorum_face(", src["wf.py"])
         self.assertIn("implicit_quorum(n_wave)", src["wfcommon.py"])
 
 
 class BudgetCaps(unittest.TestCase):
     def test_pair_spelled_once(self):
-        hits = count_in('(("timeout", 86400), ("max_turns", 200))', texts())
+        # T13: the cap pair reads the one MAX constant pair; the numbers
+        # themselves are defined once, beside their basis comment.
+        hits = count_in('(("timeout", MAX_TIMEOUT_S), ("max_turns", MAX_MAX_TURNS))',
+                        texts())
         self.assertEqual(hits, {"wfcommon.py": 1},
                          f"the budget cap pair is re-typed: {hits}")
+        self.assertEqual((wfcommon.MAX_TIMEOUT_S, wfcommon.MAX_MAX_TURNS), (86400, 200))
 
     def test_both_validators_call_the_one_rule(self):
         src = (ROOT / "wfcommon.py").read_text(encoding="utf-8")
