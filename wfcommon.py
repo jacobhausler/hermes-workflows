@@ -112,9 +112,12 @@ def load_sibling(path, alias, *, required=False, binder=None, memo=True):
 def graph_revision_for_snapshot(run_dir, data):
     """Return the canonical revision for the exact graph bytes a runner loaded.
 
-    An amend appends its ledger row before atomically replacing graph.json. If
-    the last row's new graph does not re-serialize to `data`, the pair was read
-    mid-amend and the revision is unknown rather than a mixed seq/hash token.
+    An amend appends its ledger row before atomically replacing graph.json. If the
+    last row's new graph is not the graph `data` carries, the pair was read
+    mid-amend and the revision is unknown rather than a mixed seq/hash token. The
+    comparison is the GRAPH (`_graph_landed`), not the encoding: a run dir whose
+    graph.json was written by another serializer still has a nameable revision, and
+    calling that pair "unknown" would drop a revision the token can prove.
     """
     if not isinstance(data, bytes):
         return None
@@ -134,10 +137,9 @@ def graph_revision_for_snapshot(run_dir, data):
         graph = last.get("new") if isinstance(last, dict) else None
         if not isinstance(graph, dict):
             return None
-        expected = graph_json_bytes(graph)
     except (TypeError, ValueError):
         return None
-    if expected != data:
+    if not _graph_landed(data, graph):
         return None
     return f"{len(rows)}:{sha}"
 
@@ -170,13 +172,39 @@ def graph_json_bytes(graph):
         return None
 
 
+def _graph_landed(data, graph):
+    """Do these landed graph.json BYTES carry the same GRAPH as `graph`?
+
+    w2-29's "did it land?" question is about the GRAPH, not about the encoder. This
+    repo's own serializer (graph_json_bytes) is one encoding of it, and graph.json is
+    not guaranteed to have been written by it: a run dir minted by an older build, a
+    hand-edited graph, an externally seeded fixture all carry the same graph under
+    another whitespace/separator choice. Answering the byte question instead makes a
+    COMPLETE commit read as torn, and completing it REWRITES graph.json — which moves
+    the derived graph revision ("<seq>:<sha16>", the CAS token) under every caller
+    holding one: a fresh head read from `status` was refused `graph_revision_stale` by
+    the next amend, and the caller could never converge (issue #19's T1 shape).
+
+    Bytes that do not parse as a JSON object are not the landed graph.
+    """
+    if not isinstance(data, bytes):
+        return False
+    try:
+        return json.loads(data.decode("utf-8")) == graph
+    except (UnicodeDecodeError, ValueError):
+        return False
+
+
 def amend_commit_repair(run_dir):
     """w2-29 (D44): amends.jsonl is appended BEFORE graph.json is atomically
     replaced, so a crash between the two leaves a ledger row naming a graph that
     never landed. COMPLETION, never rollback: re-apply the last COMPLETE row's
     `new` bytes through tmp+replace under the door's own graph.lock, so a boot
     that reconciles can never race an amend in flight. A TORN tail is not
-    reconciled (the line it swallowed may carry a later graph). Idempotent.
+    reconciled (the line it swallowed may carry a later graph). Idempotent —
+    and the "already landed" test is the GRAPH (`_graph_landed`), never the
+    encoding, so a complete commit under any serializer is left byte-untouched
+    and its CAS head stays put.
     Returns the repaired revision, or None when there was nothing to do."""
     r = Path(run_dir)
     rows, torn = [], False
@@ -203,7 +231,7 @@ def amend_commit_repair(run_dir):
         return None
     p = r / "graph.json"
     try:
-        if p.read_bytes() == want:
+        if _graph_landed(p.read_bytes(), rows[-1]["new"]):
             return None
     except OSError:
         return None
@@ -211,7 +239,7 @@ def amend_commit_repair(run_dir):
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             try:
-                if p.read_bytes() == want:
+                if _graph_landed(p.read_bytes(), rows[-1]["new"]):
                     return None        # a concurrent writer completed it
             except OSError:
                 return None
