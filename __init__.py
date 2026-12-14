@@ -1255,6 +1255,33 @@ _ROUTE_MATCH_KEYS = ("model", "tier", "provider")
 # proof restores verbatim (replay-skip holds across amends); a re-resolved node's
 # bake is dropped and re-proved by this submit's ping (never trusted from the author).
 
+def _provider_pin_surface():
+    """w2-14: the surface an explicit `provider:` PIN is measured against.
+
+    Exactly the launch gate's declared half (`_provider_door_refusal`): the seat's
+    own `providers:` table plus the provider ids core reports as credentialed. A
+    routing aggregator's vendor namespaces are NOT provider claims and never enter
+    this set (est-2ek.1.46) — `anthropic/…` is a model literal, `provider: anthropic`
+    is a claim this set answers. An EMPTY surface means the seat declared no
+    provider surface at all, so the pin passes: absence of evidence never blocks
+    (#25), and the launch gate fails open on the same condition.
+
+    Integration note: this predicate plus `_route_intent_rows` are the door half of
+    plan T04's `parse_route(node)`; when that lands in wfcommon, they collapse into it.
+    """
+    declared = set(_configured_provider_ids())
+    cred, _vendors, prov = _credentialed_provider_catalog()
+    if prov.get("source") == _CRED_CATALOG_UNAVAILABLE:
+        return declared
+    return declared | {str(x) for x in (cred or set())}
+
+
+def _provider_claim_ok(provider):
+    """Is this explicit `provider:` a name the seat declares it serves?"""
+    surface = _provider_pin_surface()
+    return not surface or provider in surface
+
+
 def _resolve_models(nodes, committed=None, keep=(), default_provider=None, rows=None) -> tuple[str | None, dict | None, dict | None]:
     """Resolve tier keys in place and return (error, model_table, routes).
 
@@ -1350,7 +1377,15 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None, rows=
             tier = m
             n["model"] = m = tiers[m]
             n["tier"] = tier
-        elif "/" in m or m in known or provider:
+        elif "/" in m or m in known:
+            pass
+        elif provider and _provider_claim_ok(provider):
+            # w2-14: an OPAQUE literal model id under a provider the seat actually
+            # ROUTES stays admissible — preflight proves resolution, not liveness.
+            # The old arm accepted ANY present provider string as proof of a model
+            # it never checked: {model:'gpt-7-turbo-x', provider:'anything'} was
+            # admitted where the same model alone was refused. A claim with no
+            # surface to be unknown against still passes (#25 fail-open).
             pass
         else:
             near = _did_you_mean(m, sorted(set(tiers) | known))
@@ -3413,7 +3448,7 @@ def _route_intent_rows(graph, committed=None):
     model the seat never checked (see its `_provider_known` arm).
     """
     tiers, seat = model_tiers(), _seat_model_cfg()
-    surface = _seat_provider_ids(tiers, seat, _credentialed_provider_catalog())
+    surface = _provider_pin_surface()
     rows = []
     _nodes = graph.get("nodes")
     for n in (_nodes if isinstance(_nodes, list) else []):
@@ -3442,9 +3477,11 @@ def _route_intent_rows(graph, committed=None):
         if isinstance(provider, str) and provider and surface and provider not in surface:
             near = _did_you_mean(provider, sorted(surface))
             rows.append({"node": n.get("id"), "field": "provider",
-                         "msg": f"provider {provider!r} is not one this seat routes"
+                         "msg": "provider_unrouted — provider "
+                                + repr(provider) + " is not one this seat routes"
                                 + (f" — did you mean {near[0]!r}?" if near else "")
-                                + f"; known: {sorted(surface)}"})
+                                + f"; known: {sorted(surface)}; write a bare model id "
+                                  f"and let the seat default route it, or name one of those"})
     return rows
 
 
