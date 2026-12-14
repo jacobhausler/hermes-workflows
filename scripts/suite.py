@@ -26,15 +26,20 @@ malformed, or under-covered) the split is the historical position slice I::N.
 Either way the union law holds. The manifest is a HINT, never a gate, and the
 merge only REPORTS lane cost — refreshing the manifest stays the generator's
 job, because that is where its raise-citation law lives.
-Completed serial, shard, and merged passes write done.json
-({complete:true,total:N,subject:...}); the marker names the checkout HEAD (or
-hashes the discovered cases when there's no Git checkout). A ledger without
-its marker cannot prove it ran to completion.
-`--merge DIR [DIR...]` fuses shard out-dirs back into the SAME contract the
-serial pass emits: every named dir must carry a complete, non-empty ledger.
-Under GITHUB_RUN_ATTEMPT, a stamped shard from another attempt is refused;
-a shard without an attempt stamp is reported as legacy. Rows fuse and the
-admission + exit law is identical to the serial pass.
+Completed serial and shard passes write done.json ({complete:true,total:N,
+subject:...}); the marker names the checkout HEAD (or hashes the discovered cases
+when there's no Git checkout). A merge requires all stamped subjects to identify
+the receiving checkout and one another; all-legacy subjectless shards remain
+explicitly unattributed. A ledger without its marker cannot prove it ran to
+completion. `--merge DIR [DIR...]` fuses shard out-dirs back into the SAME
+contract the serial pass emits: every named dir must carry a complete, non-empty
+ledger. Under GITHUB_RUN_ATTEMPT, a stamped shard from another attempt is
+refused; a shard without an attempt stamp is reported as legacy. Any accepted
+merge containing an unstamped shard remains unstamped; it does not inherit the
+current merge pin. Without that pin, stamped shard attempts must agree,
+stamped/legacy mixtures are refused, and a common stamped attempt is carried
+through; all-legacy attempts remain unstamped. Rows fuse and the admission + exit
+law is identical to the serial pass.
 
 Pass-gate admission contract (#17): with --baseline <exits.json> (a prior run's
 ledger paired with its subject-stamped done.json), the run writes admission.json
@@ -426,8 +431,10 @@ else:
     base_reds = None
 
 
-def receipt_tail(_rows, subject, merged=False):
+def receipt_tail(_rows, subject, merged=False, attempt=None, use_current_attempt=True):
     """Write the same final receipts for serial, shard, and merge modes."""
+    if attempt is None and use_current_attempt:
+        attempt = _ATTEMPT
     skips = {row['test']: row['reason'] for row in _rows
              if row['exit'] == SKIP_EXIT and row.get('skipped') is True and row.get('reason')}
     reds = {row['test']: row['exit'] for row in _rows if row['exit'] != 0 and row['test'] not in skips}
@@ -439,10 +446,14 @@ def receipt_tail(_rows, subject, merged=False):
     # THE END (a SIGKILL leaves a valid, all-green partial ledger). --merge demands
     # this marker with total == len(ledger rows); a shard that died mid-pass is RED,
     # never a green slice.
-    write_json_atomic(out / 'done.json',
-                      {'complete': True, 'total': len(_rows), 'subject': subject,
-                       **({'shard': f'{_shard[0]}/{_shard[1]}'} if _shard else {}),
-                       **({'run_attempt': _ATTEMPT} if _ATTEMPT is not None else {})})
+    marker = {'complete': True, 'total': len(_rows)}
+    if subject is not None:
+        marker['subject'] = subject
+    if _shard:
+        marker['shard'] = f'{_shard[0]}/{_shard[1]}'
+    if attempt is not None:
+        marker['run_attempt'] = attempt
+    write_json_atomic(out / 'done.json', marker)
     if adm['zero_discovery']:
         print(f'suite: zero cases discovered under {root / "tests"} — refusing green', flush=True)
     print(f'TOTAL {len(_rows)} FAIL {len(reds)}'
@@ -470,6 +481,7 @@ if _merge_dirs:
         invalidate_receipts()
         raise SystemExit(2)
     _rows, _problems, _lane_costs = [], [], []
+    _subject_stamps, _legacy_subjects, _attempt_stamps, _legacy_attempts = [], [], [], []
     for _d in _merge_dirs:
         _led = Path(_d) / 'exits.json'
         try:
@@ -477,14 +489,26 @@ if _merge_dirs:
         except (OSError, ValueError) as _exc:
             _problems.append(f'shard ledger unusable ({_led}): {type(_exc).__name__}: {_exc}')
             continue
-        if _ATTEMPT is not None:
-            _mark = _led.with_name('done.json')
-            if 'run_attempt' not in _mk:
-                print(f'suite: shard marker ({_mark}): legacy shape without run_attempt', flush=True)
-            elif type(_mk['run_attempt']) is not int or _mk['run_attempt'] != _ATTEMPT:
+        _mark = _led.with_name('done.json')
+        if 'subject' in _mk:
+            _subject_stamps.append((_mark, _mk['subject']))
+        else:
+            _legacy_subjects.append(_mark)
+            print(f'suite: shard marker ({_mark}): legacy shape without subject', flush=True)
+        if 'run_attempt' in _mk:
+            if type(_mk['run_attempt']) is not int:
+                _problems.append(f'shard marker ({_mark}): run_attempt must be an integer, '
+                                 f'got {_mk["run_attempt"]!r}')
+                continue
+            _attempt_stamps.append((_mark, _mk['run_attempt']))
+            if _ATTEMPT is not None and _mk['run_attempt'] != _ATTEMPT:
                 _problems.append(f'shard marker ({_mark}): run_attempt={_mk["run_attempt"]!r} '
                                  f'does not match GITHUB_RUN_ATTEMPT={_ATTEMPT}')
                 continue
+        else:
+            _legacy_attempts.append(_mark)
+            if _ATTEMPT is not None:
+                print(f'suite: shard marker ({_mark}): legacy shape without run_attempt', flush=True)
         if not _srows:
             _problems.append(f'zero-discovery shard ({_led}) — a lane that ran '
                              'nothing is not a pass (#112)')
@@ -497,6 +521,25 @@ if _merge_dirs:
         _lane_costs.append((Path(_d).name,
                             float(sum(_timed)) if len(_timed) == len(_srows) else None))
         _rows.extend(_srows)
+    if _legacy_subjects and _subject_stamps:
+        _problems.append('mixed legacy and subject-stamped shards; one source cannot be established')
+    elif len({_subject for _mark, _subject in _subject_stamps}) > 1:
+        _stamps = ', '.join(f'{_mark}={_subject!r}'
+                            for _mark, _subject in _subject_stamps)
+        _problems.append(f'mixed subject stamps across shards: {_stamps}')
+    elif _subject_stamps:
+        _expected_subject = tree_subject(root)
+        _mark, _subject = _subject_stamps[0]
+        if _subject != _expected_subject:
+            _problems.append(f'foreign tree subject ({_mark}): {_subject!r} '
+                             f'does not match merge root subject={_expected_subject!r}')
+    if len({_attempt for _mark, _attempt in _attempt_stamps}) > 1:
+        _stamps = ', '.join(f'{_mark}={_attempt}'
+                            for _mark, _attempt in _attempt_stamps)
+        _problems.append(f'mixed run_attempt stamps across shards: {_stamps}')
+    if _ATTEMPT is None and _legacy_attempts and _attempt_stamps:
+        _problems.append('mixed legacy and run_attempt-stamped shards without '
+                         'a current attempt pin; one attempt cannot be established')
     if _problems:
         print('suite: merge refused:', flush=True)
         for _p in _problems:
@@ -512,7 +555,12 @@ if _merge_dirs:
     out.mkdir(parents=True, exist_ok=True)
     # A crash during the merged write must not pair new rows with an old marker.
     (out / 'done.json').unlink(missing_ok=True)
-    _subject = tree_subject(root)
+    _subject = _subject_stamps[0][1] if _subject_stamps else None
+    _merge_attempt = None
+    if not _legacy_attempts:
+        _merge_attempt = _ATTEMPT
+        if _merge_attempt is None and _attempt_stamps:
+            _merge_attempt = _attempt_stamps[0][1]
     write_json_atomic(out / 'exits.json', _rows)
     # est-3p1ax: lane-cost telemetry, not a new authority. The fused ledger is
     # the observation; the manifest that drives the next split is written by
@@ -533,7 +581,8 @@ if _merge_dirs:
     elif _lane_costs:
         print('suite: lane case-time unknown (a lane reported no per-case timings)',
               flush=True)
-    receipt_tail(_rows, _subject, merged=True)
+    receipt_tail(_rows, _subject, merged=True, attempt=_merge_attempt,
+                 use_current_attempt=False)
 
 tests_dir = root / 'tests'
 paths = discover_paths(tests_dir)
