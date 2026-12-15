@@ -22,6 +22,7 @@ tests/test_docs_surface_drift.py. -->
 - Workflow test isolation installs at the point where its pin is live: the no-env profile-home contract, the concurrency knob leg, the wake-scratch and wall-meter doors, and the clean-env subprocess leg of the next-cut authoring test all install `wf_test_isolation` after `WF_RUNS_ROOT` exists (and restore any deliberately unset env), instead of failing at import on a strict empty-pin refusal. `test_run_artifacts.py` scrubs the caller identity it exercised in-process.
 - The integration-claim crash injector now hooks the real atomic write path (`os.open`/`os.fdopen`/`os.replace`, including the `lanes/*.tmp` half-write) and exits `93` at the seam instead of matching `Path.write_text`; a phase that never reaches its seam fails loudly.
 - Docs lint and the metrics-fold parity test follow the actual retry-grant generation law (`_advance_grant_generation`, `retry-window.gen`, `grant_epoch`) and match metric-fold surface tokens only — the changelog assembler's independent `_fold` is not a metrics fold.
+- The cron tick bridge fails soft when the core cron-jobs surface changes shape: tick lookup, tick creation and tick teardown answer `None`/`False` instead of raising out of the watchdog's tick.
 ## 2.7.2 — 2026-12-13
 
 - desktop: the WORKFLOWS view ships the RC11 reskin — a complete visual
