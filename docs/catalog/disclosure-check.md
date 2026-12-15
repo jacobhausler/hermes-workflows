@@ -3,8 +3,8 @@
 Verification of the catalog submission disclosure for `hermes-workflows`
 (fix for NousResearch/hermes-agent#122099). Every clause below is checked
 against the source at this commit; `file:line` cites are exact at audit
-time; the cites below were re-pinned and re-read against the v2.7.4 tree
-(the 2.7.4 release changes documentation and media only; code lines are
+time; the cites below were re-pinned and re-read against the v2.7.5 tree
+(the 2.7.5 release changes documentation only; code lines are
 unchanged from v2.7.3), and the last full re-pin before that was the v2.1.1
 cut — between re-pins trust the clause, not the line number (AGENTS.md 4d
 requires re-pinning at every release cut).

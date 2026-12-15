@@ -8,7 +8,7 @@ draws the graph while it runs.
 
 Stock Hermes Agent 1.0.4 · Desktop + CLI · No core patch required · MIT
 
-![Workflows run list in Hermes Desktop](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.4/assets/workflows-list.png)
+![Workflows run list in Hermes Desktop](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.5/assets/workflows-list.png)
 
 *Hermes Desktop, Workflows 2.7 on stock Hermes Agent 1.0.4. Held gates stay at
 the top; completed runs keep wall-clock and token accounting.*
@@ -18,9 +18,9 @@ the top; completed runs keep wall-clock and token accounting.*
 - **A graph, not a prompt chain.** `after` edges order nodes and pass parent
   outputs as inputs. Schemas, budgets, retries, and per-node limits live in the
   graph, not in a wrapper script.
-- **Fan-out with accounting.** One node runs over many items with quorum.
-  Expand the group to see each lane's wall time, tokens, calls, tools, and
-  served model.
+- **Fan-out with accounting.** One node runs over many items, with a choice of
+  majority race, wait-all, or explicit quorum. Expand the group to see each
+  lane's wall time, tokens, calls, tools, and served model.
 - **Gates that actually park.** An operator gate waits at zero token cost until
   someone answers in Desktop, from the transcript card, or with `release`.
 - **Recovery is the normal path.** Fingerprint replay-skip resumes finished
@@ -29,20 +29,26 @@ the top; completed runs keep wall-clock and token accounting.*
 
 ## Fan-out, and the details behind it
 
-![Expanded fan-out in a finished workflow](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.4/assets/fanout.png)
+![Expanded fan-out in a finished workflow](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.5/assets/fanout.png)
 
 *The `design-review` run: `scope → review ×3 → summary`, with three parallel
 lanes expanded. The run is 58k input tokens, 2.8k output, 16 API calls, and 23
 tool calls in 23s wall.*
 
+Fan-out resolution is a policy, not only quorum. Waves of three or more default
+to an implicit majority race: un-started lanes cancel at quorum, while running
+lanes finish; waves of one or two wait for every item. Set `quorum_mode: "all"`
+to wait for every item, or `quorum: N` to race at an explicit threshold;
+`quorum_drain_s` bounds a race's drain.
+
 ## Gates hold the run; nothing spends while it waits
 
-![A held release gate in a workflow graph](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.4/assets/branch-gate.png)
+![A held release gate in a workflow graph](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.5/assets/branch-gate.png)
 
 *`release-gate` stops at `approve` with the question and options in the graph.
 The answer is durable, one-shot, and recorded on the run.*
 
-Version 2.7.4. The plugin runs on stock Hermes Agent. No patched core is required
+Version 2.7.5. The plugin runs on stock Hermes Agent. No patched core is required
 for graphs, fan-out, gates, or routing through the active profile or a node's
 `profile:`. Two optional core patches add per-node explicit `model`/`provider`
 pins and typed turn-cap deaths; see
@@ -72,7 +78,7 @@ Check it before you install:
 hermes plugins info hermes-workflows
 ```
 
-When the pin is older than 2.7.4, use the release ZIP or a Git commit.
+When the pin is older than 2.7.5, use the release ZIP or a Git commit.
 
 From a Git address:
 

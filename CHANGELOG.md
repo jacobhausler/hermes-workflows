@@ -5,6 +5,10 @@ release it describes. Paths named below (`tests/…`, `scripts/…`) are that tr
 addresses, not members of the current release ZIP; links are still resolved by
 tests/test_docs_surface_drift.py. -->
 
+## 2.7.5 — 2026-12-15
+
+- Documentation-only correction: public summaries no longer imply fan-outs are strictly quorum-shaped. The README feature bullet and fan-out section, press-kit long boilerplate, catalog entry description, and catalog submission body now name the actual resolution policies: default majority race (waves of three or more; waves of one or two wait for every item), `quorum_mode: "all"` wait-all, and explicit `quorum: N`, with `quorum_drain_s` bounding a race drain. Runtime code is identical to 2.7.4.
+
 ## 2.7.4 — 2026-12-15
 
 - The one plugin.yaml version reader (`wfcommon.manifest_version`) now carries a direct contract test: digits/dots value shape, honest-absence for quoted/lettered/suffixed/commented shapes, the line-anchored `^version:` rule, first-match-wins, whitespace tolerance, and live parity with `plugin_version()`, so a loosening of the reader goes red instead of changing which version a pack or the door reports.

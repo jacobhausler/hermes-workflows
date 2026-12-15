@@ -2,7 +2,8 @@ name: hermes-workflows
 repo: https://github.com/jacobhausler/hermes-workflows
 sha: REPLACE_AT_RELEASE
 description: Agent-owned workflow graphs for Hermes — a background runner executes a JSON DAG of agent
-  nodes, fan-outs (quorum) and operator/machine gates with fingerprint replay-skip resume, cooperative steer,
+  nodes, fan-outs (default majority race, wait-all, or explicit quorum) and operator/machine gates
+  with fingerprint replay-skip resume, cooperative steer,
   typed failure events and compact status payloads; ships a desktop DAG view, an inline transcript card
   and the authoring skill with measured budget recipes. Stock Hermes; profile/default routing works
   unpatched; optional core patches add per-node model/provider pins and typed turn caps.
@@ -11,7 +12,7 @@ tier: community
 category: automation
 requires_hermes: ">=0.21.4"
 docs_url: https://github.com/jacobhausler/hermes-workflows#readme
-version: "2.7.4"
+version: "2.7.5"
 image: https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/dag-review.png
 screenshots:
   - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/workflows-list.png
