@@ -356,7 +356,11 @@ DENIED_PATHS = frozenset({
 # Against 513be8cb: contributor instructions stay in the repository; add
 # tests/test_declared_status_pin_w1214.py and tests/test_isolation_readback.py.
 # Both run against packaged code. No retained mode changes; 719 members.
-APPROVED_MEMBERS_SHA256 = "69e00fe436d96ac21c2dfd06bef6c4dd9699cae928bcecc1d4f6aa02f07f7b5a"
+# Squash-compose of release/hw30-273 onto main retained main's PR #37 test
+# tests/test_wfcommon_contract_pins_batch9.py (with changelog.d/37.md): one
+# added source member, no removals or mode changes; 720 members. Reviewed against
+# candidate ZIP 77645bbf (719 members): delta is that single test.
+APPROVED_MEMBERS_SHA256 = "cbbb16f016d4c5e5e717dc6f650c8c16d42406ffeab42ae9b14c470fa00426da"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
