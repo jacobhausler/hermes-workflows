@@ -24,10 +24,14 @@ background process owned by the calling session, plus a desktop DAG view.
 
 Children are spawned as `hermes chat --query-file … --oneshot -Q --source workflow` —
 the stock quiet one-shot CLI contract. An authored `-m`/`--provider` pin RIDES the launch
-argv (est-2fdpl transit; the #483 door refuses inexpressible pins pre-Popen);
-resumed-session pin truth rides the paired core (operations.md).
-**No patched Hermes is required.** See
-[docs/patched-core.md](docs/patched-core.md) for the one optional field.
+argv (est-2fdpl transit; the #483 door refuses inexpressible pins pre-Popen) and needs a
+core that carries the `workflow-create-policy` fix. On unpatched stock Hermes 1.0.4 a
+pinned node dies `route_inexpressible`; use a `profile:` node whose target `config.yaml`
+completes the route (one profile per route), or run a patched core. Profile-heavy setups
+may prefer profile routes even with the patch. The plugin itself runs on stock Hermes —
+no patched core is required for graphs, gates, or profile/default routing. See
+[docs/patched-core.md](docs/patched-core.md) for the optional patches and the decision
+between profiles and per-node pins.
 
 ---
 
@@ -124,7 +128,10 @@ Rules that bite:
 - **Name `model` + `provider` per node only when routing matters.** An unset model
   rides the seat default — including fan-out children — so verify the seat default
   is the route you want; a usage-capped or wrong-provider default surfaces as
-  `provider_400`/`429` on every child.
+  `provider_400`/`429` on every child. On stock Hermes 1.0.4 a per-node
+  `model`/`provider` pin dies `route_inexpressible`; use a `profile:` node whose
+  target config carries the route, or apply the optional create-policy patch
+  ([docs/patched-core.md](docs/patched-core.md)).
 - **`after` orders AND injects.** Every direct parent's committed output lands under
   `## Inputs` automatically (8 KB per parent; an assembled-section budget applies — see references/grammar.md). Use `inputs:["a.key"]` only to pick a
   dotted path or a non-parent ancestor, or `fanout.items_from:"a.items"`. A missing

@@ -46,6 +46,21 @@ The watchdog schedule is separate. Set `workflows.tick_schedule` at the
 is read when the watchdog job is armed (`mount`); a change takes effect on the
 next serving-process restart.
 
+## Model and provider routing
+
+Stock Hermes 1.0.4 cannot carry a per-node `model`/`provider` pin through the
+titled child spawn Workflows uses: the child dies `route_inexpressible` with the
+resume-policy error. On stock, choose a route with a `profile:` node instead.
+Give each distinct route a Hermes profile whose `config.yaml` completes the
+route (`model.provider` beside `model.default`), add `workflow_team.json` with
+the launcher in `accept_from`, and put `"profile": "<name>"` on the node with no
+`model` or `provider` fields. One profile per distinct route. Profile-heavy
+setups may prefer this shape even with a patch; a node carrying both `profile`
+and `model`/`provider` still sends the pin and hits the stock refusal. The
+optional create-policy patch adds explicit per-node pins; see
+[patched-core.md](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md)
+for the decision table and patch details.
+
 ## Optional turn reports
 
 A stock quiet turn report contains `{pid, exit_code, error, reply}`. It can

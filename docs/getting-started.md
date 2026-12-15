@@ -5,7 +5,10 @@ will install the plugin, confirm the serving process loaded it, start a run,
 answer a gate, and read the result.
 
 Hermes Workflows 2.7.3 requires Hermes Agent 0.21.4 or newer, which is release
-v2026.9.21. It runs on stock Hermes. You do not need a patched core.
+v2026.9.21. It runs on stock Hermes. You do not need a patched core for graphs,
+gates, or profile/default routing. Per-node explicit `model`/`provider` pins
+need the optional create-policy patch; on stock 1.0.4 use a `profile:` node per
+route instead.
 
 ## Know which surface you are on
 
@@ -17,11 +20,12 @@ around it differ.
 | Checkout | A clone of the source repository at a commit. | `.git` exists, `tests/` and `scripts/` are populated, and `docs/` holds the full documentation tree. Some example catalog rows name graphs that exist only in the checkout. |
 | ZIP | The release package, extracted. | `install.json` and `SHA256SUMS` sit at the root, there is no `.git`, and `library/general/` contains the bundled starters. |
 | Config | Your settings in `$HERMES_HOME/config.yaml`. | Settings under `plugins.entries.hermes-workflows.settings`, plus the top-level `workflows.tick_schedule` key. |
-| Optional patch | A change to the Hermes core source. | Described in `docs/patched-core.md` in the source repository. It is not required and the plugin never applies it. |
+| Optional patch | A change to the Hermes core source. | Two optional patches: per-node `model`/`provider` pins and typed turn-cap deaths. Described in `docs/patched-core.md`; the plugin never applies them. |
 
 A ZIP or catalog install is the normal path for a user. A checkout is for
 running the source tests or changing the plugin. Config changes routing and
-paths. The optional patch changes one failure field, described at the end.
+paths. The optional patches add per-node model/provider pins and a typed
+turn-cap failure field; see the end.
 
 ## Step 1: install the plugin
 
@@ -229,17 +233,29 @@ to resume it.
 wrong or unavailable on this Hermes profile. Check the node's `model` and
 `provider`, and the profile default for nodes that omit both.
 
+**A pinned node dies with `route_inexpressible` on stock Hermes 1.0.4.** Stock
+cannot carry a per-node `model`/`provider` pin through the titled child spawn.
+Use a `profile:` node whose target `config.yaml` carries the route (one profile
+per route), or apply the optional create-policy patch. A node carrying both
+`profile` and `model`/`provider` still sends the pin and fails.
+
 **The plugin looks enabled but every run reads `unknown`.** You restarted the
 wrong process. Restart the unit that hosts `hermes serve`, not only the
 gateway's command layer.
 
-## The optional core patch
+## The optional core patches
 
-Stock Hermes records a child that dies on its `max_turns` cap as
-`error_class: unknown`. It keeps the partial output and the child log. The patch
-in `docs/patched-core.md` threads the loop's typed outcome into the quiet turn
-report, so the same death reads `error_class: cap_exhausted` with its reason.
+Stock Hermes 1.0.4 cannot carry an explicit per-node `model`/`provider` pin
+through the titled child spawn: the node dies `route_inexpressible`. On stock,
+use a `profile:` node whose target `config.yaml` completes the route, one profile
+per distinct route. Profile-heavy setups may prefer this even with a patched
+core. The create-policy patch adds per-node explicit pins.
 
-Nothing else changes. Apply the patch only if you want that typed field. The
-patch is SHA-stamped, and it lives in the source repository:
-[docs/patched-core.md](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md).
+Stock Hermes also records a child that dies on its `max_turns` cap as
+`error_class: unknown`. It keeps the partial output and the child log. The
+turn-report patch threads the loop's typed outcome into the quiet turn report,
+so the same death reads `error_class: cap_exhausted` with its reason.
+
+Apply only the patch you need. Both are described in
+[docs/patched-core.md](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md);
+the plugin never patches your core.

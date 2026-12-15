@@ -223,8 +223,11 @@ agent drives it.
 4. **One live smoke.** Configure a working model in Hermes, then run
    `examples/basics/smoke.json` without extra model or provider flags. Verify
    that `one`, both items of `fan`, and `two` finish and return actual results.
-   On Hermes 1.0.4, explicit route overrides can be refused when the child
-   resumes a titled session. Check actual model usage before relying on a pin.
+   On stock Hermes 1.0.4, per-node explicit `model`/`provider` pins are refused
+   when the child resumes a titled session (`route_inexpressible`). Use a
+   `profile:` node per route, or apply the optional create-policy patch; a node
+   carrying both `profile` and a pin still fails. See `docs/patched-core.md`.
+   Check actual model usage before relying on a pin.
 5. **Watchdog.** The first accepted launch arms one self-terminating core
    cron job, `hermes-workflows-tick` (`no_agent`, default cadence `every 2m`,
    tunable via `WF_TICK_SCHEDULE` or config `workflows.tick_schedule`); it

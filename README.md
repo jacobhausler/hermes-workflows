@@ -7,7 +7,7 @@ for a condition. A background process runs the graph outside the chat turn and
 writes every result to a run directory. Hermes Desktop can draw the graph while
 it runs.
 
-Version 2.7.3. The plugin runs on stock Hermes Agent. No patched core is required.
+Version 2.7.3. The plugin runs on stock Hermes Agent. No patched core is required for graphs, fan-out, gates, or routing through the active profile or a node's `profile:`. Two optional core patches add per-node explicit `model`/`provider` pins and typed turn-cap deaths; see [docs/patched-core.md](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md).
 
 A single agent turn has one context and one timeout. A graph splits a job into
 nodes with explicit dependencies, so a failure re-runs the affected node instead
@@ -194,7 +194,9 @@ workflows:
   bundled starters name no tier and need no mapping, so an empty table is a
   valid configuration. A node with no `model` uses the default route configured
   for this Hermes profile; a node that names an unmapped tier is refused by
-  name.
+  name. A mapped tier becomes a per-node model pin, so on stock Hermes 1.0.4 it
+  needs the optional create-policy patch; use profile-routed nodes instead, or
+  apply the patch.
 - `runs_root` must be an absolute path. The default is
   `$HERMES_HOME/workflows`.
 - `hermes_bin` is the absolute path to the `hermes` CLI. Set it when the
@@ -205,18 +207,30 @@ workflows:
 - `workflows.tick_schedule` sets the watchdog cadence. `WF_TICK_SCHEDULE` in
   the serving process's environment wins over the config value.
 
-## Stock Hermes and the optional core patch
+## Stock Hermes, profiles, and the optional core patches
 
-Everything in the graph engine runs on stock Hermes. One field is optional:
+Everything in the graph engine runs on stock Hermes. Two capabilities are
+optional and each has an unpatched alternative:
 
-| | Stock Hermes | With the optional core patch |
+| | Stock Hermes 1.0.4 | With the optional core patch |
 |---|---|---|
 | Graphs, fan-outs, gates, steer, resume, desktop view, cards | Works | Works |
+| A node that names its own `model` and `provider` | Refused at child resume (`route_inexpressible`); use a `profile:` node per route | Works with the create-policy patch |
 | A child that dies on its `max_turns` cap | `error_class: unknown`, with partial output and the child log preserved | `error_class: cap_exhausted`, with the loop's reason |
-| What to do | Nothing | Apply one SHA-stamped patch |
 
-After a failed child, `status` reports `turn_report: typed` or `untyped`. The
-patch and its checksum are in
+**Per-node model/provider pins** need a core that carries the gateway
+create-policy fix (`workflow-create-policy`, P07). Without it, choose a route by
+profile: give each distinct model/provider route a Hermes profile whose
+`config.yaml` sets `model.provider` and `model.default`, consent it in
+`workflow_team.json`, and put `"profile": "<name>"` on the node — with no
+`model` or `provider` fields. One profile per route; profile-heavy setups
+(planner, reviewer, cheap worker, each already its own profile) may prefer this
+shape even with a patched core. See
+[docs/patched-core.md](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md)
+for the patch decision, the stock failure, and the profile route.
+
+After a failed child, `status` reports `turn_report: typed` or `untyped` for the
+turn-cap patch. Patch details and checksums are in
 [docs/patched-core.md](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md).
 The plugin never patches your Hermes install.
 
@@ -265,7 +279,7 @@ copy at the same address shadows the packaged graph. `save`, `library` and
 | [references/operations.md](references/operations.md) | Run states, gate operations and recovery. Ships in the package. |
 | [examples/README.md](examples/README.md) | The example map. The ZIP carries 18 example graphs. Some catalog rows name graphs that live only in the source repository. |
 | [Getting started](docs/getting-started.md) | Install, verify, first run, gate and troubleshooting, in one page. |
-| [Patched core](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md) | The optional typed turn-cap patch. Source repository. |
+| [Patched core](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md) | The optional core patches and how to choose between stock profiles and per-node pins. Source repository. |
 | [Showcase](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/showcase.md) | Production diagrams with notes. Source repository. |
 | [AGENTS.md](https://github.com/jacobhausler/hermes-workflows/blob/main/AGENTS.md) | Repository map and contributor rules. Source repository. |
 | [CONTRIBUTING.md](https://github.com/jacobhausler/hermes-workflows/blob/main/CONTRIBUTING.md) | How to contribute. Source repository. |

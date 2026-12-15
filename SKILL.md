@@ -47,7 +47,11 @@ launch a replacement or mutate configuration.
 - RunBudget `budget:{tokens:N}` (graph root or node) caps metered tokens only, never `usd`; a capped run closes `partial` and `budget_ledger.json` names the never-launched.
 - Routing: an unset `model` rides the seat default, including fan-outs — name
   `model` (with `provider`) per node only when routing matters; never change
-  persistent model preferences to make a graph work. A configured tier, alias, or
+  persistent model preferences to make a graph work. On stock Hermes 1.0.4 a
+  per-node `model`/`provider` pin dies `route_inexpressible`; use a `profile:`
+  node whose target `config.yaml` completes the route (one profile per route),
+  or apply the optional create-policy patch. Profile-heavy setups may prefer
+  profile routes even with the patch. A configured tier, alias, or
   literal is a request, not a guarantee — inspect the returned routing table and its
   errors before trusting execution. Pins are fail-closed (`require_route`): a dead
   pin or fallback-ladder answer refuses the launch (`route_unavailable`) instead of
