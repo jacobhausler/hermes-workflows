@@ -234,8 +234,10 @@ agent drives it.
    revives dead runners and deletes itself once no run stays active — between
    runs there is no job and nothing fires.
 6. **Desktop half.** The installed app file's SHA-256 equals the
-   `desktop/plugin.js` row of the release `SHA256SUMS`, and the WORKFLOWS
-   strip renders (Settings → Plugins toggle, then Reload desktop plugins).
+   `desktop/plugin.js` row of the release `SHA256SUMS`, and the Workflows page
+   renders — a **Workflows** row in the left rail on Hermes Desktop 1.0.4
+   (also ⌘K → Workflows), or the WORKFLOWS strip on older shells (Settings →
+   Plugins toggle, then Reload desktop plugins if it is missing).
 
 ## Rollback
 
