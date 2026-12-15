@@ -11,12 +11,12 @@ tier: community
 category: automation
 requires_hermes: ">=0.21.4"
 docs_url: https://github.com/jacobhausler/hermes-workflows#readme
-version: "2.7.3"
+version: "2.7.4"
 image: https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/dag-review.png
 screenshots:
-  - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/dag-review.png
-  - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/branch-gate.png
+  - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/workflows-list.png
   - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/fanout.png
+  - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/branch-gate.png
 platforms: []
 capabilities:
   provides_tools:

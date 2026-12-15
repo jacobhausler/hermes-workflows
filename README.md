@@ -1,13 +1,53 @@
 # Hermes Workflows
 
-Hermes Workflows adds one tool, `workflow`, to Hermes Agent. Your agent describes
-a job as a JSON graph: agent nodes with goals, `after` edges that order them,
-fan-outs that run one node over many items, and gates that wait for a person or
-for a condition. A background process runs the graph outside the chat turn and
-writes every result to a run directory. Hermes Desktop can draw the graph while
-it runs.
+**Agent-owned workflow graphs for Hermes.** One `workflow` tool lets your agent
+run a job as a JSON DAG — agent nodes, fan-outs, operator gates, and joins — in a
+background runner outside the chat turn. Every node writes durable state; a
+failed branch can be re-run, a held gate spends no tokens, and Hermes Desktop
+draws the graph while it runs.
 
-Version 2.7.3. The plugin runs on stock Hermes Agent. No patched core is required for graphs, fan-out, gates, or routing through the active profile or a node's `profile:`. Two optional core patches add per-node explicit `model`/`provider` pins and typed turn-cap deaths; see [docs/patched-core.md](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md).
+Stock Hermes Agent 1.0.4 · Desktop + CLI · No core patch required · MIT
+
+![Workflows run list in Hermes Desktop](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.4/assets/workflows-list.png)
+
+*Hermes Desktop, Workflows 2.7 on stock Hermes Agent 1.0.4. Held gates stay at
+the top; completed runs keep wall-clock and token accounting.*
+
+## What you get
+
+- **A graph, not a prompt chain.** `after` edges order nodes and pass parent
+  outputs as inputs. Schemas, budgets, retries, and per-node limits live in the
+  graph, not in a wrapper script.
+- **Fan-out with accounting.** One node runs over many items with quorum.
+  Expand the group to see each lane's wall time, tokens, calls, tools, and
+  served model.
+- **Gates that actually park.** An operator gate waits at zero token cost until
+  someone answers in Desktop, from the transcript card, or with `release`.
+- **Recovery is the normal path.** Fingerprint replay-skip resumes finished
+  nodes; `amend` reuses unaffected results; `steer` delivers to a live child;
+  failures carry a typed `error_class`.
+
+## Fan-out, and the details behind it
+
+![Expanded fan-out in a finished workflow](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.4/assets/fanout.png)
+
+*The `design-review` run: `scope → review ×3 → summary`, with three parallel
+lanes expanded. The run is 58k input tokens, 2.8k output, 16 API calls, and 23
+tool calls in 23s wall.*
+
+## Gates hold the run; nothing spends while it waits
+
+![A held release gate in a workflow graph](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.4/assets/branch-gate.png)
+
+*`release-gate` stops at `approve` with the question and options in the graph.
+The answer is durable, one-shot, and recorded on the run.*
+
+Version 2.7.4. The plugin runs on stock Hermes Agent. No patched core is required
+for graphs, fan-out, gates, or routing through the active profile or a node's
+`profile:`. Two optional core patches add per-node explicit `model`/`provider`
+pins and typed turn-cap deaths; see
+[docs/patched-core.md](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md).
+Media and boilerplate: [docs/press-kit.md](docs/press-kit.md).
 
 A single agent turn has one context and one timeout. A graph splits a job into
 nodes with explicit dependencies, so a failure re-runs the affected node instead
@@ -32,7 +72,7 @@ Check it before you install:
 hermes plugins info hermes-workflows
 ```
 
-When the pin is older than 2.7.3, use the release ZIP or a Git commit.
+When the pin is older than 2.7.4, use the release ZIP or a Git commit.
 
 From a Git address:
 

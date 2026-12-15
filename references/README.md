@@ -23,6 +23,7 @@ the package.
 | [docs/card-toolresult-hook.md](../docs/card-toolresult-hook.md) | Proposed core hook: tool-result card rendering (optional, upstream-shaped) |
 | [docs/getting-started.md](../docs/getting-started.md) | Getting started with Hermes Workflows |
 | [docs/orphan-held.md](../docs/orphan-held.md) | Orphan-held runs |
+| [docs/press-kit.md](../docs/press-kit.md) | Hermes Workflows — press and media kit |
 | [docs/registered-jobs.md](../docs/registered-jobs.md) | Registered external jobs |
 | [docs/stock-seams.md](../docs/stock-seams.md) | What needs configuration? |
 
