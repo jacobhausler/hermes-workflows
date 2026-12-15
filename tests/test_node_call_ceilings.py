@@ -262,9 +262,13 @@ shutil.rmtree(_att_run, ignore_errors=True)
 NATIVE_REFUSAL = r'''
 import json, os, sys
 from pathlib import Path
+args=sys.argv[1:]
+if args[:2] == ["chat", "--help"]:
+    print("usage: hermes chat [-h] [--query-file PATH] [--oneshot] [-Q]")
+    print("  --max-provider-requests N   cap provider requests for this turn")
+    sys.exit(0)
 with Path(os.environ['FAKE_PID_LOG']).open('a') as log:
     print(os.getpid(),file=log)
-args=sys.argv[1:]
 prompt=Path(args[args.index('--query-file')+1]).read_text()
 expected='0' if 'NATIVE-ZERO' in prompt else '3'
 reason=('provider_request_ceiling_exceeded' if 'NATIVE-ZERO' in prompt
@@ -285,6 +289,78 @@ for prompt, cap, expect in (("NATIVE-ZERO", 0, "ceiling_exceeded"), ("NATIVE-ALT
           str({k:rec.get(k) for k in ("status","error_class","attempts")}))
 _, _, rec, pids = drive("NATIVE-PEER", {}, native_launcher)
 check("NATIVE-PEER runs with the original uncapped argv", rec.get("status")=="done" and len(pids)==1)
+
+# Stock CLI regression (review of catalog PR NousResearch/hermes-agent#170602):
+# a stock argparse rejects `--max-provider-requests` with rc=2 BEFORE any work.
+# These legs drive the real spawn seam with a launcher that behaves like that
+# CLI (help table without the flag; unknown flag exits 2), not a generated-argv
+# string check: on the pre-probe code the capped child never starts.
+STOCK_CLI = r'''
+import json, os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+if args[:2] == ["chat", "--help"]:
+    print("usage: hermes chat [-h] [--query-file PATH] [--oneshot] [-Q]")
+    print("  --display-title LABEL   display-only session label (creation metadata)")
+    sys.exit(0)
+if "--max-provider-requests" in args:
+    print("usage: hermes chat [-h] [--query-file PATH] [--oneshot] [-Q]", file=sys.stderr)
+    print("hermes chat: error: unrecognized arguments: --max-provider-requests",
+          file=sys.stderr)
+    sys.exit(2)
+with Path(os.environ['FAKE_PID_LOG']).open('a') as log:
+    print(os.getpid(), file=log)
+prompt = Path(args[args.index('--query-file') + 1]).read_text()
+if "STOCK-CEILING" in prompt and os.environ.get("HERMES_WF_TELEMETRY"):
+    key = os.environ["HERMES_WF_TELEMETRY"].replace("/", "_").replace("\\", "_").replace(":", "_")
+    d = Path(os.environ["HERMES_WF_RUN_DIR"]) / "telemetry"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / (key + ".json")).write_text(json.dumps(
+        {"api_calls": 4, "tool_calls": 1, "input_tokens": 40,
+         "output_tokens": 0, "total_tokens": 40}))
+    time.sleep(0.4)
+print('```json\n{"result":"canary"}\n```')
+'''
+stock_launcher = f"#!{sys.executable}\n" + STOCK_CLI
+
+resp, run_dir, rec, pids = drive("STOCK-OK", {"max_api_calls": 3}, stock_launcher)
+check("S1 stock CLI (no cap flag in help): a capped node launches and completes done",
+      isinstance(resp, dict) and bool(run_dir) and rec.get("status") == "done"
+      and len(pids) == 1,
+      str(resp)[:150] + str({k: rec.get(k) for k in ("status", "error_class", "error")})[:200])
+if run_dir:
+    ev = (run_dir / "events.jsonl").read_text() if (run_dir / "events.jsonl").is_file() else ""
+    check("S2 the omitted flag is MEASURED on the row (dispatch.plan omitted + dispatch.warn)",
+          "max_provider_requests" in ev and "omitted" in ev
+          and "max_provider_requests_unsupported" in ev, ev[-300:])
+else:
+    check("S2 the omitted flag is MEASURED on the row (dispatch.plan omitted + dispatch.warn)",
+          False, "no run")
+
+resp, run_dir, rec, pids = drive("STOCK-CEILING", {"max_api_calls": 3}, stock_launcher)
+check("S3 stock CLI with the flag omitted: runner-side telemetry ceiling still commits typed",
+      isinstance(resp, dict) and bool(run_dir) and rec.get("status") == "failed"
+      and rec.get("error_class") == "ceiling_exceeded" and rec.get("attempts") == 1,
+      str({k: rec.get(k) for k in ("status", "error_class", "attempts")}))
+
+DEAD_PROBE = r'''
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[:2] == ["chat", "--help"]:
+    print("usage: hermes chat [-h] [--query-file PATH] [--oneshot] [-Q]")
+    sys.exit(3)
+with Path(os.environ['FAKE_PID_LOG']).open('a') as log:
+    print(os.getpid(), file=log)
+print('```json\n{"result":"canary"}\n```')
+'''
+dead_launcher = f"#!{sys.executable}\n" + DEAD_PROBE
+resp, run_dir, rec, pids = drive("DEAD-PROBE", {"max_api_calls": 3}, dead_launcher)
+check("S4 undecidable probe fails closed typed: spawn refused, no child exec'd",
+      rec.get("status") == "failed" and rec.get("error_class") == "spawn"
+      and "capability probe undecidable" in str(rec.get("error") or "")
+      and len(pids) == 0,
+      str({k: rec.get(k) for k in ("status", "error_class", "error")})[:220])
 
 shutil.rmtree(_HOME, ignore_errors=True)
 print("RESULT", "PASS" if ok else "FAIL", flush=True)
