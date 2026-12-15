@@ -5,6 +5,12 @@ release it describes. Paths named below (`tests/…`, `scripts/…`) are that tr
 addresses, not members of the current release ZIP; links are still resolved by
 tests/test_docs_surface_drift.py. -->
 
+## 2.7.4 — 2026-12-15
+
+- The one plugin.yaml version reader (`wfcommon.manifest_version`) now carries a direct contract test: digits/dots value shape, honest-absence for quoted/lettered/suffixed/commented shapes, the line-anchored `^version:` rule, first-match-wins, whitespace tolerance, and live parity with `plugin_version()`, so a loosening of the reader goes red instead of changing which version a pack or the door reports.
+
+- Documentation and media refresh: a press-kit page, new Hermes Desktop screenshots for the Workflows run list, expanded fan-out, and held gate, a 2:1 catalog cover, and a rewritten README opening that leads with the product, the graph, and the stock/patched boundary. The catalog entry and submission body now point at the new media. No runtime code changes.
+
 ## 2.7.3 — 2026-12-14
 
 - The chat composer now shows only the work in play: the pill rail carries running, pending and held runs, and the tray below it keeps the runs that still need a person — held, partial, failed and interrupted. Clean history (done, stopped, cancelled) stays in Workflows. The tray caption reads "1 of 2 runs need you", agreeing with its own plural.

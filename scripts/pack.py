@@ -360,7 +360,11 @@ DENIED_PATHS = frozenset({
 # tests/test_wfcommon_contract_pins_batch9.py (with changelog.d/37.md): one
 # added source member, no removals or mode changes; 720 members. Reviewed against
 # candidate ZIP 77645bbf (719 members): delta is that single test.
-APPROVED_MEMBERS_SHA256 = "cbbb16f016d4c5e5e717dc6f650c8c16d42406ffeab42ae9b14c470fa00426da"
+# Press/media release: one added source member, docs/press-kit.md; no removals
+# or mode changes; 721 members. Assets are repo-only (DENIED_PREFIXES) and are
+# not package members. Reviewed against the 720-member v2.7.3 tree: delta is
+# that single doc.
+APPROVED_MEMBERS_SHA256 = "a65c53cda497687454ce6a4b565cd7bef5c352a3ffb5127c5246fb0ec88bd941"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

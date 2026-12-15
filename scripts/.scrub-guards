@@ -250,6 +250,13 @@ tests/test_route_door_av3oj.py
 # other "jacob" occurrence is ever covered.
 regex:^.*https://github\.com/jacobhausler/hermes-workflows/(blob|issues)/
 regex:^hermes plugins install jacobhausler/hermes-workflows$
+# Press-kit media: README and docs/press-kit.md carry the public repo root,
+# tagged release, asset tree, and raw image URLs for the current release. The
+# owner path is load-bearing for the published media; anchored to the exact
+# repository host/path so no other jacob/nous occurrence is covered.
+regex:^.*github\.com/jacobhausler/hermes-workflows(\s|\)|\]|$)
+regex:^.*github\.com/jacobhausler/hermes-workflows/(releases/tag|tree)/v2\.7\.4
+regex:^.*raw\.githubusercontent\.com/jacobhausler/hermes-workflows/
 
 # Public provider IDs from upstream hermes_cli/auth.py PROVIDER_REGISTRY,
 # not site model pins. Only these complete statements may match; a trailing
