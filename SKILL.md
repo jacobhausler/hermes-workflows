@@ -45,18 +45,15 @@ launch a replacement or mutate configuration.
   name a `shape`; see [budgets](references/budgets.md). A constant travels as an
   `echo` node, never an agent spawn.
 - RunBudget `budget:{tokens:N}` (graph root or node) caps metered tokens only, never `usd`; a capped run closes `partial` and `budget_ledger.json` names the never-launched.
-- Routing: an unset `model` rides the seat default, including fan-outs — name
-  `model` (with `provider`) per node only when routing matters; never change
-  persistent model preferences to make a graph work. On stock Hermes 1.0.4 a
-  per-node `model`/`provider` pin dies `route_inexpressible`; use a `profile:`
-  node whose target `config.yaml` completes the route (one profile per route),
-  or apply the optional create-policy patch. Profile-heavy setups may prefer
-  profile routes even with the patch. A configured tier, alias, or
-  literal is a request, not a guarantee — inspect the returned routing table and its
-  errors before trusting execution. Pins are fail-closed (`require_route`): a dead
-  pin or fallback-ladder answer refuses the launch (`route_unavailable`) instead of
-  billing another model; opt into the ladder with `require_route:false`. See
-  [grammar](references/grammar.md).
+- Routing: unset `model` rides the seat default (including fan-outs); name `model` (with
+  `provider`) per node only when routing matters; never change persistent model preferences
+  to make a graph work. On stock Hermes 1.0.4 a per-node `model`/`provider` pin dies
+  `route_inexpressible` — use a `profile:` node whose `config.yaml` completes the route
+  (one profile per route), or the optional create-policy patch; profile-heavy setups may
+  prefer profile routes even with the patch. A configured tier, alias, or literal is a
+  request, not a guarantee — inspect routing table/errors; pins fail closed (`require_route`)
+  on dead pins or fallback-ladder answers (`route_unavailable`); opt into the ladder with
+  `require_route:false`. See [grammar](references/grammar.md).
 - A `gate` with `question`+`options` holds until you present it and `release` the
   owner's answer; a decorative gate self-releases on `hold_timeout`+`default_option`;
   machine waits use `gate.wait`. Agents and gates share bounded `when`/`on_skip`: a false
