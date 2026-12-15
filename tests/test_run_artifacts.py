@@ -44,6 +44,8 @@ sys.path.insert(0, str(BUILD))
 
 import wf  # noqa: E402
 import wfcommon  # noqa: E402
+import wf_caller_scrub  # noqa: E402
+wf_caller_scrub.scrub_caller_identity()
 
 MODULES = ("wf.py", "wfcommon.py", "__init__.py", "orphan_watch.py",
            "runner_watchdog.py", "notice_spool.py", "park_watch.py", "cron_bridge.py",

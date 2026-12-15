@@ -231,7 +231,6 @@ spec = importlib.util.spec_from_file_location("hwbw_door_xfcps", str(ROOT / "__i
 door = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(door)
 import wf_test_isolation as _iso                      # noqa: E402
-_iso.install(door)
 
 
 class Owner:
@@ -249,6 +248,7 @@ def door_launch(run_env):
     root = tmp / f"door-{abs(hash(json.dumps(run_env, sort_keys=True)))}"
     with patch.dict(os.environ, {"WF_RUNS_ROOT": str(root / "runs")}, clear=False):
         (root / "runs" / "library").mkdir(parents=True, exist_ok=True)
+        _iso.install(door)  # #71 r5: strict pin lives inside the launch env pin
         with patch.object(door, "_CTX", Owner()), \
              patch.object(door, "_spawn_runner", lambda *a, **k: None), \
              patch.dict(os.environ, run_env):

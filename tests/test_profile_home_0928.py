@@ -54,7 +54,17 @@ spec = importlib.util.spec_from_file_location("hw_ph", str(BUILD / "__init__.py"
 assert spec is not None and spec.loader is not None
 hw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hw)
-import wf_test_isolation as _iso71_hw56; _iso71_hw56.install(hw)  # #71 r5: pin settings.runs_root alongside WF_RUNS_ROOT
+# #71 r5: install() enforces a non-empty pin at its seam, while this file owns the
+# no-env contract (WF_RUNS_ROOT stays unset so runs_root resolves via the profile
+# home). Install against the expected profile runs root, then restore the unset
+# env: install's resolver wrapper rides a missing env pin through to the untouched
+# original reader, so every assertion below still exercises no-env resolution.
+import wf_test_isolation as _iso71_hw56
+os.environ["WF_RUNS_ROOT"] = str(PROF / "workflows")
+try:
+    _iso71_hw56.install(hw)
+finally:
+    os.environ.pop("WF_RUNS_ROOT", None)   # profile-home no-env contract
 
 failures = []
 def check(name, ok, detail=""):

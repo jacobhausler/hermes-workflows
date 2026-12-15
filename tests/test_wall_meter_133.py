@@ -194,9 +194,9 @@ try:
     spec = importlib.util.spec_from_file_location("wf_door_133", ROOT / "__init__.py")
     door = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(door)
+    os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
     import wf_test_isolation as _iso133
     _iso133.install(door)  # #71 r5: pin settings.runs_root
-    os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
     with patch_active([spawn(iso(800))], extra_mods=[door._common]):
         st8c = wfcommon.run_state(r2)              # pin the same facts the door reads
         status = door.act_status({"run_id": "w133-near"})

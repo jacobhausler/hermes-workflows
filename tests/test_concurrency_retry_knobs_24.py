@@ -61,8 +61,20 @@ hw = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(hw)
 # stamp must be deterministically off for this process (a lane shell may export
 # the marker; install() setdefaults and will not override this force).
 os.environ["WF_TEST_SCRATCH"] = ""
+# #71 r5: install() enforces a non-empty pin; this door leg deliberately keeps
+# WF_RUNS_ROOT unset during calls (the exact-key contract forbids a launch_root
+# stamp). Install against this test's own RUNS root, then restore the unset env:
+# with the env pin absent the wrapper rides through to the original reader.
 import wf_test_isolation
-wf_test_isolation.install(hw)
+_saved_runs_root = os.environ.get("WF_RUNS_ROOT")
+os.environ["WF_RUNS_ROOT"] = str(RUNS)
+try:
+    wf_test_isolation.install(hw)
+finally:
+    if _saved_runs_root is None:
+        os.environ.pop("WF_RUNS_ROOT", None)
+    else:
+        os.environ["WF_RUNS_ROOT"] = _saved_runs_root
 
 def call(**a):
     return json.loads(hw.handle(a))
