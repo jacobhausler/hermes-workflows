@@ -4,7 +4,7 @@ This page takes you from an uninstalled plugin to one finished workflow. You
 will install the plugin, confirm the serving process loaded it, start a run,
 answer a gate, and read the result.
 
-Hermes Workflows 2.7.4 requires Hermes Agent 0.21.4 or newer, which is release
+Hermes Workflows 2.8.0 requires Hermes Agent 0.21.4 or newer, which is release
 v2026.9.21. It runs on stock Hermes. You do not need a patched core for graphs,
 gates, or profile/default routing. Per-node explicit `model`/`provider` pins
 need the optional create-policy patch; on stock 1.0.4 use a `profile:` node per
@@ -42,7 +42,7 @@ Check it first:
 hermes plugins info hermes-workflows
 ```
 
-When the pin is older than 2.7.4, use the ZIP in the next section or pass a
+When the pin is older than 2.8.0, use the ZIP in the next section or pass a
 release commit with `--ref`.
 
 ### From Git
@@ -94,7 +94,7 @@ hermes plugins list --plain --no-bundled
 ```
 
 Look for a row that names `hermes-workflows` and the version you installed. The
-ZIP in this guide installs 2.7.4.
+ZIP in this guide installs 2.8.0.
 
 In a fresh Hermes session, ask for the tool:
 
@@ -146,6 +146,26 @@ deadline.
 ```json
 {"action": "wait", "run_id": "<run_id>"}
 ```
+
+## Bundled starter graphs
+
+The release ZIP ships a starter set under `library/general/`. List it with
+`workflow{action:"library"}` and launch any entry with `from:`:
+
+```json
+{"action": "run", "from": "general/report-and-verify"}
+```
+
+Each starter's description carries its `SEED CONTRACT` and node map. The set
+covers review (pr-review-light, blind-council), verification
+(test-first-feature-slice, rubric-repair, receipt-join-verdict), routing and
+approval (approve-publish, branch-on-verdict, proof-gated-publish), fan-out
+(fan-out-audit-census, streaming-consolidate, swarm-map-reduce,
+bulk-transform), waiting (report-and-verify, sticky-zero-watch), and intake
+(issue-triage). A source checkout also carries queue-executor and
+decision-park. Every starter uses the seat default route and no starter
+requires a core patch. Read [library/general/README.md](../library/general/README.md)
+for the full map and which entries are checkout-only.
 
 ## Step 5: run a graph with a gate
 

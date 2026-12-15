@@ -1,0 +1,163 @@
+{
+  "meta": {
+    "description": "Fan-out with streaming consolidation: workers run in parallel while a reducer receives finished batches, then emits one tally; unaccounted lanes are named gaps.",
+    "tags": [
+      "use_case:fanout",
+      "domain:coverage",
+      "starter",
+      "consolidate",
+      "seeded"
+    ],
+    "params": {
+      "brief": {
+        "desc": "one goal to split into 2-6 independent worker checks"
+      }
+    }
+  },
+  "graph": {
+    "grammar": "wf/1",
+    "name": "streaming-consolidate",
+    "description": "Fan-out plus streaming consolidation. SEED CONTRACT (one run_context key, plain text, no braces in values): 'brief' = one goal to split into 2-6 independent worker checks. LAUNCH: run from:'general/streaming-consolidate' run_context:{'brief':'<goal to cover>'}. NODE MAP: frame (split the brief into 2-6 standalone checks, each carrying a name and a complete task) -> workers (wait-all fan-out, one lane per frame item; each returns status and evidence) -> reducer (an ordinary agent with consolidate:{from:'workers',batch:2}; finished batches stream in while stragglers still run, and the partner commits the machine tally). COVERAGE LAW: every frame item is either represented by a committed worker batch or NAMED missing; a missing lane is never a pass. The reducer counts from records, never prose. This starter shows the consolidate cell in its smallest useful form; clone it for long sweeps where waiting for the tail would delay the verdict. Every agent rides the seat default - no model, provider or tier pin.",
+    "provenance": {
+      "owner": "hermes-workflows",
+      "source": "hermes-workflows/library/general/streaming-consolidate.json"
+    },
+    "defaults": {
+      "timeout": 900,
+      "context": "You are one lane of a streaming fan-out. Ground rules: stay within the lane's assigned task; every claim needs evidence; the reducer counts from committed records and names missing lanes; keep answers to the schema; never print secrets."
+    },
+    "nodes": [
+      {
+        "id": "frame",
+        "type": "agent",
+        "shape": "recon",
+        "schema": {
+          "type": "object",
+          "required": [
+            "items"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 6,
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "task"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "task": {
+                    "type": "string",
+                    "minLength": 20
+                  }
+                }
+              }
+            }
+          }
+        },
+        "goal": "Split this brief into 2-6 independent checks that can run in parallel:\n{run.brief}\nEach item needs a short name and a standalone task brief (scope, what to inspect, what evidence to return). Do not do the work yourself. Reply with ONLY fenced json {\"items\": [{\"name\": \"<short id>\", \"task\": \"<standalone check brief>\"}]}"
+      },
+      {
+        "id": "workers",
+        "type": "agent",
+        "after": [
+          "frame"
+        ],
+        "shape": "build",
+        "fanout": {
+          "items_from": "frame.items",
+          "quorum_mode": "all",
+          "goal": "Execute this worker brief - {item.name}:\n{item.task}\nWork only on your brief. Return status pass, issue, or blocked, with at least one piece of evidence (command + observed output, or file:line). Never report a pass without evidence. Reply with ONLY fenced json {\"item\": \"{item.name}\", \"status\": \"pass|issue|blocked\", \"evidence\": [\"<command + observed output or file:line>\"], \"summary\": \"<one line>\"}",
+          "schema": {
+            "type": "object",
+            "required": [
+              "item",
+              "status",
+              "evidence",
+              "summary"
+            ],
+            "properties": {
+              "item": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pass",
+                  "issue",
+                  "blocked"
+                ]
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "summary": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "reducer",
+        "type": "agent",
+        "after": [
+          "workers"
+        ],
+        "inputs": [
+          "frame.items"
+        ],
+        "consolidate": {
+          "from": "workers",
+          "batch": 2
+        },
+        "shape": "review",
+        "schema": {
+          "type": "object",
+          "required": [
+            "dispatched",
+            "consolidated",
+            "missing",
+            "verdict",
+            "summary"
+          ],
+          "properties": {
+            "dispatched": {
+              "type": "integer"
+            },
+            "consolidated": {
+              "type": "integer"
+            },
+            "missing": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "clean",
+                "issues",
+                "incomplete"
+              ]
+            },
+            "summary": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "You are the consolidator for this streaming fan-out. Consume the committed worker batch records in ## Inputs and the frame item roster from frame. Count from records, never from prose: dispatched = frame item count; consolidated = items represented by a committed worker batch; missing names every frame item with no committed record or incomplete answer. A missing item or blocked worker makes the verdict incomplete unless an issue is already named; issues are collected from the worker summaries. Write the tally as the final answer. Reply with ONLY fenced json {\"dispatched\": <int>, \"consolidated\": <int>, \"missing\": [\"<item name>\"], \"verdict\": \"clean|issues|incomplete\", \"summary\": \"<one-line operator summary>\"}"
+      }
+    ]
+  }
+}

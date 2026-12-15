@@ -5,6 +5,12 @@ release it describes. Paths named below (`tests/…`, `scripts/…`) are that tr
 addresses, not members of the current release ZIP; links are still resolved by
 tests/test_docs_surface_drift.py. -->
 
+## 2.8.0 — 2026-12-15
+
+- Starter set expanded from five shipped graphs to fifteen. New generic starters under `library/general/`: `approve-publish`, `branch-on-verdict`, `blind-council`, `bulk-transform`, `swarm-map-reduce`, `rubric-repair`, `streaming-consolidate`, `proof-gated-publish`, `sticky-zero-watch`, and `receipt-join-verdict`. Every new starter declares its seeds in `meta.params` and a plain-text SEED CONTRACT, rides the seat default with no model/provider/tier pin, and names its read/write boundary. `library/general/README.md`, the root README, and the getting-started guide now explain the set by agent-operator task. No runtime code changes.
+
+- Documentation-only correction: public summaries no longer imply fan-outs are strictly quorum-shaped. The README feature bullet and fan-out section, press-kit long boilerplate, catalog entry description, and catalog submission body now name the actual resolution policies: default majority race (waves of three or more; waves of one or two wait for every item), `quorum_mode: "all"` wait-all, and explicit `quorum: N`, with `quorum_drain_s` bounding a race drain. Runtime code is identical to 2.7.4.
+
 ## 2.7.4 — 2026-12-15
 
 - The one plugin.yaml version reader (`wfcommon.manifest_version`) now carries a direct contract test: digits/dots value shape, honest-absence for quoted/lettered/suffixed/commented shapes, the line-anchored `^version:` rule, first-match-wins, whitespace tolerance, and live parity with `plugin_version()`, so a loosening of the reader goes red instead of changing which version a pack or the door reports.

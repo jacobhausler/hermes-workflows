@@ -1,0 +1,157 @@
+{
+  "meta": {
+    "description": "Route on a structured verdict: a judge returns ship or hold, complementary when/prune arms run one path, and an operator can override a hold before escalation.",
+    "tags": [
+      "use_case:routing",
+      "domain:decision",
+      "starter",
+      "branching",
+      "seeded"
+    ],
+    "params": {
+      "subject": {
+        "desc": "the statement, artifact, or claim the judge evaluates"
+      },
+      "rule": {
+        "desc": "the pass rule that makes the verdict ship, applied verbatim"
+      }
+    }
+  },
+  "graph": {
+    "grammar": "wf/1",
+    "name": "branch-on-verdict",
+    "description": "Two-arm branch on a structured verdict with a human override. SEED CONTRACT (run_context map, BOTH keys required, plain text, no braces in values): 'subject' = the statement, artifact, or claim under judgment; 'rule' = the pass rule that makes the verdict 'ship', quoted verbatim into the judge. LAUNCH: run from:'general/branch-on-verdict' run_context:{'subject':'<what to judge>','rule':'<what qualifies as ship>'}. NODE MAP: judge (typed {verdict: ship|hold, why}) -> hold (operator gate when verdict != 'ship', on_skip:prune, offers an override) or ship_it (agent when verdict == 'ship', on_skip:prune) -> escalate (after hold) -> join (reads the committed records to report which arm ran). The two arms name each other in alternate_validation so the pruned arm satisfies the skip ledger. Exactly one arm runs; an operator can override a hold but cannot silently skip the judge. Every agent rides the seat default - no model, provider or tier pin.",
+    "provenance": {
+      "owner": "hermes-workflows",
+      "source": "hermes-workflows/library/general/branch-on-verdict.json"
+    },
+    "defaults": {
+      "timeout": 900,
+      "context": "You are one lane of a verdict-routed branch. Ground rules: the judge decides from evidence, not vibes; the arms act only after their gate; the join reports committed records, not assumptions; keep answers to the schema; never print secrets."
+    },
+    "nodes": [
+      {
+        "id": "judge",
+        "type": "agent",
+        "shape": "recon",
+        "schema": {
+          "type": "object",
+          "required": [
+            "verdict",
+            "why"
+          ],
+          "properties": {
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "ship",
+                "hold"
+              ]
+            },
+            "why": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "Judge this subject:\n{run.subject}\nPass rule (apply verbatim):\n{run.rule}\nUse evidence you can inspect where the subject points to an artifact. Return 'ship' only when the pass rule is satisfied; otherwise return 'hold'. Reply with ONLY fenced json {\"verdict\": \"ship|hold\", \"why\": \"<one line grounded in what you inspected>\"}"
+      },
+      {
+        "id": "hold",
+        "type": "gate",
+        "after": [
+          "judge"
+        ],
+        "when": "out.judge.verdict != 'ship'",
+        "on_skip": "prune",
+        "alternate_validation": "ship_it",
+        "question": "The judge returned hold. Override and ship anyway, or stop?",
+        "context": "Answer 'stop' to leave the hold verdict standing, or 'override: ship anyway' to run the ship arm despite the judge.",
+        "options": [
+          "override: ship anyway",
+          "stop"
+        ]
+      },
+      {
+        "id": "ship_it",
+        "type": "agent",
+        "after": [
+          "judge"
+        ],
+        "when": "out.judge.verdict == 'ship'",
+        "on_skip": "prune",
+        "alternate_validation": "hold",
+        "inputs": [
+          "judge"
+        ],
+        "shape": "build",
+        "schema": {
+          "type": "object",
+          "required": [
+            "arm",
+            "echo"
+          ],
+          "properties": {
+            "arm": {
+              "type": "string"
+            },
+            "echo": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "The judge returned ship, so this arm is live. In a real deployment, carry out the ship action here; for this starter, report the arm and echo the judge's reason from ## Inputs. Reply with ONLY fenced json {\"arm\": \"ship\", \"echo\": \"<the judge's why>\"}"
+      },
+      {
+        "id": "escalate",
+        "type": "agent",
+        "after": [
+          "hold"
+        ],
+        "shape": "build",
+        "schema": {
+          "type": "object",
+          "required": [
+            "arm",
+            "note"
+          ],
+          "properties": {
+            "arm": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "The judge held or the operator stopped instead of overriding. Do not perform the ship action. Report that the hold path is live and what the operator decided (## Inputs carries the gate answer). Reply with ONLY fenced json {\"arm\": \"hold\", \"note\": \"<the operator answer and judge reason>\"}"
+      },
+      {
+        "id": "join",
+        "type": "agent",
+        "after": [
+          "ship_it",
+          "escalate"
+        ],
+        "inputs": [
+          "judge"
+        ],
+        "shape": "review",
+        "schema": {
+          "type": "object",
+          "required": [
+            "arms_seen"
+          ],
+          "properties": {
+            "arms_seen": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "goal": "You are the join. Under ## Inputs you have the judge's verdict; exactly one arm dependency is live and the other is skipped. Read the live arm's committed node record from the run directory (do not require inputs from a possibly pruned arm). Report which arm ran. Reply with ONLY fenced json {\"arms_seen\": [\"ship_it\"]} or {\"arms_seen\": [\"escalate\"]}"
+      }
+    ]
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "meta": {
+    "description": "Draft an artifact, hold for an explicit publish or rewrite answer, then run exactly one approved arm. Suits deploy, merge, send, or file-release steps.",
+    "tags": [
+      "use_case:publish",
+      "domain:operator-loop",
+      "starter",
+      "operator-gate",
+      "seeded"
+    ],
+    "params": {
+      "brief": {
+        "desc": "the outcome the draft should achieve, phrased for the operator to approve"
+      },
+      "publish_target": {
+        "desc": "where or how the approved artifact is published: a path, URL, command, or channel the operator authorizes"
+      }
+    }
+  },
+  "graph": {
+    "grammar": "wf/1",
+    "name": "approve-publish",
+    "description": "Operator-gated publish: draft an artifact, hold at an operator gate, then execute exactly one approved arm. SEED CONTRACT (run_context map, BOTH keys required, plain text, no braces in values): 'brief' = the outcome the draft should achieve, phrased for the operator to approve; 'publish_target' = where or how the approved artifact is published (a path, URL, command, or channel). LAUNCH: run from:'general/approve-publish' run_context:{'brief':'<what to draft>','publish_target':'<where it goes>'}. NODE MAP: draft (write the concrete artifact to the run dir and return its path) -> approve (operator gate: 'publish' or 'rewrite') -> publish_gate / rewrite_gate (complementary when gates; the unchosen arm prunes) -> publish (perform the authorized action at publish_target, reading back what actually happened) or rewrite (revise the draft in the run dir). Nothing is published without an explicit operator answer; the publish arm must not invent a destination or claim success without read-back. Every agent rides the seat default - no model, provider or tier pin.",
+    "provenance": {
+      "owner": "hermes-workflows",
+      "source": "hermes-workflows/library/general/approve-publish.json"
+    },
+    "defaults": {
+      "timeout": 900,
+      "context": "You are one lane of an operator-gated publish. Ground rules: the draft and rewrite lanes touch only the run workspace; the publish lane acts only at the operator-authorized target; never invent credentials, destinations, or success; every claim names what you observed; keep answers to the schema; never print secrets."
+    },
+    "nodes": [
+      {
+        "id": "draft",
+        "type": "agent",
+        "shape": "build",
+        "schema": {
+          "type": "object",
+          "required": [
+            "artifact_path",
+            "summary"
+          ],
+          "properties": {
+            "artifact_path": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "Create the draft artifact for this brief:\n{run.brief}\nWrite the artifact as a file inside your own work dir (use an absolute path under the run workspace) and report its path. Do not publish, push, send, or deploy anything in this step. Reply with ONLY fenced json {\"artifact_path\": \"<absolute path of the draft>\", \"summary\": \"<two lines on what the draft contains>\"}"
+      },
+      {
+        "id": "approve",
+        "type": "gate",
+        "after": [
+          "draft"
+        ],
+        "question": "Publish the drafted artifact to {run.publish_target}? Answer 'publish' to approve the publish arm, or 'rewrite' to send it back for changes.",
+        "context": "Choose 'publish' only if the draft is acceptable. Choose 'rewrite' to edit the draft without publishing. No external effect happens until you answer 'publish'.",
+        "options": [
+          "publish",
+          "rewrite"
+        ]
+      },
+      {
+        "id": "publish_gate",
+        "type": "gate",
+        "after": [
+          "approve"
+        ],
+        "when": "out.approve.answer == 'publish'",
+        "on_skip": "prune",
+        "wait": {
+          "wait_s": 0.01
+        }
+      },
+      {
+        "id": "rewrite_gate",
+        "type": "gate",
+        "after": [
+          "approve"
+        ],
+        "when": "out.approve.answer == 'rewrite'",
+        "on_skip": "prune",
+        "wait": {
+          "wait_s": 0.01
+        }
+      },
+      {
+        "id": "publish",
+        "type": "agent",
+        "after": [
+          "publish_gate"
+        ],
+        "shape": "build",
+        "schema": {
+          "type": "object",
+          "required": [
+            "published",
+            "detail"
+          ],
+          "properties": {
+            "published": {
+              "type": "boolean"
+            },
+            "detail": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "The operator approved publication. Publish the drafted artifact to the authorized target:\n{run.publish_target}\nUse only the tools and action that target names; never widen scope, invent a destination, or publish to a different place. Read back what the target shows after the action and report only what you observed. If the target is unusable or the action fails, set published=false and explain. Reply with ONLY fenced json {\"published\": <true only when the action completed and read-back confirms it>, \"detail\": \"<what you did and the read-back>\"}"
+      },
+      {
+        "id": "rewrite",
+        "type": "agent",
+        "after": [
+          "rewrite_gate"
+        ],
+        "shape": "build",
+        "schema": {
+          "type": "object",
+          "required": [
+            "artifact_path",
+            "summary"
+          ],
+          "properties": {
+            "artifact_path": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "The operator asked for a rewrite instead of publishing. Revise the draft artifact so it addresses the feedback implied by the request, write the revised version to a file in your own work dir, and report its path. Do not publish anything in this arm. Reply with ONLY fenced json {\"artifact_path\": \"<absolute path of the revised draft>\", \"summary\": \"<what changed>\"}"
+      }
+    ]
+  }
+}

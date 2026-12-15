@@ -1,0 +1,146 @@
+{
+  "meta": {
+    "description": "Apply one mechanical transform across a declared file roster, lane by lane, then audit every result against the roster and filesystem proof.",
+    "tags": [
+      "use_case:transform",
+      "domain:repo",
+      "starter",
+      "fan-out",
+      "seeded"
+    ],
+    "params": {
+      "work_root": {
+        "desc": "absolute path of the directory holding the files in scope"
+      },
+      "scope": {
+        "desc": "which files under work_root are in scope (filename pattern or explicit list)"
+      },
+      "rule": {
+        "desc": "the exact mechanical transformation to apply, with the proof to record"
+      }
+    }
+  },
+  "graph": {
+    "grammar": "wf/1",
+    "name": "bulk-transform",
+    "description": "Same mechanical transformation over a declared roster, applied lane by lane and audited against the roster. SEED CONTRACT (run_context map, ALL THREE keys required, plain text, no braces in values): 'work_root' = absolute path of the directory holding the files in scope; 'scope' = the filename pattern or explicit list selecting files under work_root; 'rule' = the exact mechanical transformation to apply and the before/after proof each lane must record. LAUNCH: run from:'general/bulk-transform' run_context:{'work_root':'<abs path>','scope':'<pattern or list>','rule':'<transform instruction>'}. NODE MAP: roster (enumerate the in-scope files as paths only, up to 40, no contents) -> transform (wait-all fan-out: one lane per file, apply exactly the rule, touch only that file, record a command and observed output proving the result) -> audit (reconcile every roster path against committed lanes AND spot-check the filesystem; name every missing, failed, or unproven path honestly). A lane's applied:false is an honest answer, not a contract failure; the audit turns it into a named coverage gap. No lane may create substitute files or claim a change without an observing command. Every agent rides the seat default - no model, provider or tier pin.",
+    "provenance": {
+      "owner": "hermes-workflows",
+      "source": "hermes-workflows/library/general/bulk-transform.json"
+    },
+    "defaults": {
+      "timeout": 900,
+      "context": "You are one lane of a bulk-transform workflow. Ground rules:\n- Touch ONLY the file named in your lane task, inside the declared work_root. No other writes.\n- Self-report is not proof: your evidence field carries a command you ran and what it printed.\n- If the file is missing or the transform cannot apply, say applied=false with the reason; never simulate success and never create substitute files.\n- Keep answers to the schema; one fenced json block as the final message; never print secrets."
+    },
+    "nodes": [
+      {
+        "id": "roster",
+        "type": "agent",
+        "shape": "recon",
+        "schema": {
+          "type": "object",
+          "required": [
+            "items",
+            "count"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "count": {
+              "type": "integer"
+            },
+            "notes": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "List UP TO 40 files under {run.work_root} that match this scope:\n{run.scope}\nReturn absolute paths only - never file contents. Do not transform anything in this step. Reply with ONLY fenced json {\"items\": [{\"path\": \"<absolute path>\"}], \"count\": <int>, \"notes\": \"<anything deliberately excluded and why>\"}"
+      },
+      {
+        "id": "transform",
+        "type": "agent",
+        "after": [
+          "roster"
+        ],
+        "shape": "build",
+        "fanout": {
+          "items_from": "roster.items",
+          "quorum_mode": "all",
+          "goal": "Apply this transformation to exactly one file:\n{run.rule}\nYour file: {item.path}\nTouch only that file inside {run.work_root}. Record a command and the observed output that proves the result. If the file does not exist or the rule cannot apply, report applied=false with the reason; never simulate success or create substitute files. Reply with ONLY fenced json {\"file\": \"{item.path}\", \"applied\": true|false, \"evidence\": \"<command + observed output>\"}",
+          "schema": {
+            "type": "object",
+            "required": [
+              "file",
+              "applied",
+              "evidence"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "applied": {
+                "type": "boolean"
+              },
+              "evidence": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "audit",
+        "type": "agent",
+        "after": [
+          "transform"
+        ],
+        "inputs": [
+          "roster"
+        ],
+        "shape": "review",
+        "schema": {
+          "type": "object",
+          "required": [
+            "complete",
+            "per_file",
+            "filesystem",
+            "verdict"
+          ],
+          "properties": {
+            "complete": {
+              "type": "boolean"
+            },
+            "per_file": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "filesystem": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "verdict": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "Reconcile the transform results against the roster (roster's committed manifest is in ## Inputs). For EVERY roster path check: was there a lane answer, did it report applied, and does its evidence name an observing command? Then spot-check {run.work_root} yourself with a read-only listing. If anything is missing, failed, or unsupported by evidence, name the incomplete set exactly; never report a full roster you cannot see. Reply with ONLY fenced json {\"complete\": true|false, \"per_file\": [\"<path>: applied|failed|no-answer — evidence verdict>\"], \"filesystem\": [\"<what exists that lanes did not report, or none>\"], \"verdict\": \"<one line the operator reads first>\"}"
+      }
+    ]
+  }
+}

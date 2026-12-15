@@ -1,0 +1,134 @@
+{
+  "meta": {
+    "description": "Proof-gated publish: an independent verifier runs the real checks and marks suite_proof; an operator approves; only then may the publishes node act.",
+    "tags": [
+      "use_case:publish",
+      "domain:verification",
+      "starter",
+      "proof-gate",
+      "seeded"
+    ],
+    "params": {
+      "target": {
+        "desc": "the directory, repository, or artifact the verifier should check"
+      },
+      "check_cmd": {
+        "desc": "the real verification command; exit 0 means the proof passed"
+      },
+      "publish_target": {
+        "desc": "where or how the approved change is published; requires explicit operator approval"
+      }
+    }
+  },
+  "graph": {
+    "grammar": "wf/1",
+    "name": "proof-gated-publish",
+    "description": "Verification-gated publication: a fresh verifier runs the real check command and marks suite_proof; an operator gate approves or holds; only the approved publish node carries publishes:true. SEED CONTRACT (run_context map, ALL THREE keys required, plain text, no braces in values): 'target' = the directory, repository, or artifact under verification; 'check_cmd' = the real verification command whose exit 0 is the proof; 'publish_target' = where or how the approved result is published. LAUNCH: run from:'general/proof-gated-publish' run_context:{'target':'<path>','check_cmd':'<command>','publish_target':'<destination>'}. NODE MAP: verify (independent; re-run check_cmd yourself; suite_proof:true; ok=false on any red or unexplained skip) -> approve (operator gate: publish or hold) -> publish_gate / hold_gate (complementary when gates) -> publish (publishes:true; perform only the approved action and read it back) or hold_note (echo: nothing published). The engine refuses the publisher unless a current suite_proof ancestor token exists, so a skip or failed proof cannot be bypassed by prose. Every agent rides the seat default - no model, provider or tier pin.",
+    "provenance": {
+      "owner": "hermes-workflows",
+      "source": "hermes-workflows/library/general/proof-gated-publish.json"
+    },
+    "defaults": {
+      "timeout": 900,
+      "context": "You are one lane of a proof-gated publish. Ground rules: the verifier trusts no builder claim and runs the named check itself; the publish node acts only after the proof and operator approval; never invent a destination or success; report observed results; keep answers to the schema; never print secrets."
+    },
+    "nodes": [
+      {
+        "id": "verify",
+        "type": "agent",
+        "shape": "review",
+        "suite_proof": true,
+        "schema": {
+          "type": "object",
+          "required": [
+            "ok",
+            "evidence",
+            "summary"
+          ],
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "evidence": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "Independently verify this target:\n{run.target}\nRun the real check command yourself from the target's working context:\n{run.check_cmd}\nDo not trust any prior claim that it passes. A nonzero exit, a missing dependency, or an unexplained skip means ok=false. Reply with ONLY fenced json {\"ok\": <true only when the real checks pass>, \"evidence\": \"<command + observed tail>\", \"summary\": \"<one line>\"}"
+      },
+      {
+        "id": "approve",
+        "type": "gate",
+        "after": [
+          "verify"
+        ],
+        "question": "Verification passed for {run.target}. Publish to {run.publish_target}? Answer 'publish' to approve the publish arm or 'hold' to keep it unshipped.",
+        "context": "Choose 'publish' only if the verification evidence is acceptable. Choose 'hold' to stop without publishing. Nothing is published without 'publish'.",
+        "options": [
+          "publish",
+          "hold"
+        ]
+      },
+      {
+        "id": "publish_gate",
+        "type": "gate",
+        "after": [
+          "approve"
+        ],
+        "when": "out.approve.answer == 'publish'",
+        "on_skip": "prune",
+        "wait": {
+          "wait_s": 0.01
+        }
+      },
+      {
+        "id": "hold_gate",
+        "type": "gate",
+        "after": [
+          "approve"
+        ],
+        "when": "out.approve.answer == 'hold'",
+        "on_skip": "prune",
+        "wait": {
+          "wait_s": 0.01
+        }
+      },
+      {
+        "id": "publish",
+        "type": "agent",
+        "after": [
+          "publish_gate"
+        ],
+        "publishes": true,
+        "shape": "build",
+        "schema": {
+          "type": "object",
+          "required": [
+            "published",
+            "detail"
+          ],
+          "properties": {
+            "published": {
+              "type": "boolean"
+            },
+            "detail": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "The proof and operator approval are in place. Publish the verified result to the authorized target:\n{run.publish_target}\nPerform only that action; never widen scope or invent a destination. Read back the published state and report what you observed. Reply with ONLY fenced json {\"published\": <true only when the action completed and read-back confirms it>, \"detail\": \"<what you did and the read-back>\"}"
+      },
+      {
+        "id": "hold_note",
+        "type": "echo",
+        "after": [
+          "hold_gate"
+        ],
+        "output": "Held: verification passed but the operator did not approve publication. Nothing was published."
+      }
+    ]
+  }
+}
