@@ -4565,6 +4565,15 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // own class is not ours to name, and a component host may sit between
   // .wf-fleet-row and it; the weight also outranks a host utility on the root.
   `.wf-rc11-root .wf-fleet-row *:has(.wf-fleet-identity):has(.wf-fleet-grid) { grid-template-columns: 0 minmax(0, 1fr) auto; column-gap: 0; padding-left: 0; padding-right: 0; }\n` +
+  // The stock SDK PanelListRow is a 28px single-line control (`h-7`, `h-full`,
+  // `truncate`). The fleet identity is multi-line and the row is flex, not grid:
+  // let the structural row grow and release the title clip so rows never paint
+  // one run's facts over its neighbour (27/42/43 local, 58 remote).
+  `.wf-rc11-root .wf-fleet-row > [data-panel-row] { height: auto; min-height: 64px; align-items: stretch; padding-top: 6px; padding-bottom: 6px; box-sizing: border-box; }\n` +
+  `.wf-rc11-root .wf-fleet-row > [data-panel-row] > button { height: auto; min-height: 52px; align-items: stretch; }\n` +
+  `.wf-rc11-root .wf-fleet-row > [data-panel-row] > button > span:has(.wf-fleet-identity) { white-space: normal; overflow: visible; text-overflow: clip; min-width: 0; }\n` +
+  `.wf-rc11-root .wf-fleet-row > [data-panel-row] > span:has(.wf-fleet-meta-wrap) { display: flex; align-items: center; }\n` +
+  `.wf-rc11-root .wf-fleet-row .wf-fleet-identity { justify-content: center; }\n` +
   `.wf-rc11-root .wf-fleet-row .wf-fleet-grid { margin-left: 14px; }\n` +
   `.wf-rc11-root .wf-fleet-row .wf-fleet-go { margin-left: 8px; }\n` +
   `.wf-fleet-band { padding: 0; }\n` +
@@ -6391,6 +6400,7 @@ export async function openRecordedSession(h, storedId) {
 // (never localStorage). mark/consume keep their ratified semantics: exactly
 // once, keyed to the SAME run/node, never a stale surface.
 const navTrail = { visits: [], lastFocusKey: null, scroll: {} }
+let navHadHandle = false
 export function markNavFocus(key) { navTrail.lastFocusKey = key || null }
 export function consumeNavFocus(key) {
   const hit = navTrail.lastFocusKey != null && navTrail.lastFocusKey === key
@@ -6483,6 +6493,10 @@ export function parseNavHandle(hash) {
     return { v: 1, view: x.view, run: x.run, node: x.node }
   } catch { return null }
 }
+export function navHashTransition(previousHadHandle, hash) {
+  const route = parseNavHandle(hash)
+  return { route, hadHandle: !!route, clear: !route && !!previousHadHandle }
+}
 function applyNavVisit(run, node) {
   $selRun.set(run)
   $selNode.set(node ? { runId: run, nodeId: node } : null)
@@ -6494,10 +6508,12 @@ function useWorkflowRoute(detail) {
   const incoming = useRef(null)
   useEffect(() => {
     const restore = () => {
-      const route = parseNavHandle(globalThis.location?.hash)
-      if (!route) return
-      incoming.current = route
-      applyNavVisit(route.run, route.node)
+      const next = navHashTransition(navHadHandle, globalThis.location?.hash)
+      navHadHandle = next.hadHandle
+      incoming.current = next.route
+      if (next.clear) { applyNavVisit(null, null); return }
+      if (!next.route) return
+      applyNavVisit(next.route.run, next.route.node)
     }
     restore()
     for (const ev of ['popstate', 'hashchange']) globalThis.addEventListener?.(ev, restore)
@@ -6515,7 +6531,10 @@ function useWorkflowRoute(detail) {
     if (replay) return
     const hash = navHandleForState(view, detail.id, node)
     if (globalThis.location?.hash === hash) return
-    try { globalThis.history?.pushState({ ...globalThis.history.state, workflowCamera: null, workflowEntry: true }, '', hash) } catch { /* host owns the URL */ }
+    try {
+      globalThis.history?.pushState({ ...globalThis.history.state, workflowCamera: null, workflowEntry: true }, '', hash)
+      navHadHandle = true
+    } catch { /* host owns the URL */ }
   }, [detail?.id, detail?.graph, sel?.runId, sel?.nodeId])
 }
 /** Copy the current handle — the designed pair: the ID lands on the clipboard
@@ -6567,11 +6586,18 @@ function RecordHeader({ detail }) {
   const toneKey = String(detail.status || '').toLowerCase()
   const tone = NODE_TONE[toneKey] && toneKey !== 'pending' && toneKey !== 'waiting' ? NODE_TONE[toneKey] : (NODE_TONE.stopped || NODE_TONE.pending)
   const goNode = nodeId => applyNavVisit(detail.id, nodeId)
+  const goList = () => {
+    applyNavVisit(null, null)
+    navHadHandle = false
+    if (String(globalThis.location?.hash || '').startsWith('#current=')) {
+      try {
+        globalThis.history?.replaceState({ ...globalThis.history.state, workflowCamera: null, workflowEntry: false }, '', '#/workflows')
+      } catch { /* host owns the URL */ }
+    }
+  }
   const back = () => {
-    const prior = navTrail.visits.filter(v => v.run && v.view !== 'session').slice(0, -1).at(-1)
-    if (prior && globalThis.history?.state?.workflowEntry) globalThis.history.back()
-    else if (prior) applyNavVisit(prior.run, prior.view === 'node' ? prior.id : null)
-    else if (sel) goNode(null)
+    if (sel) goNode(null)
+    else goList()
   }
   const handle = navHandleForState(sel ? 'node' : 'run', detail.id, sel?.nodeId || null)
   const copy = (key, value) => {
@@ -8674,6 +8700,26 @@ export default {
     })
 
     ctx.register({ id: 'page', area: ROUTES_AREA, data: { path: '/workflows' }, render: () => jsx(WorkflowsPage, {}) })
+
+    // Desktop 1.0.4's redesigned rail only lists plugin pages that contribute a
+    // sidebar.nav row; the route alone is reachable by hash but has no button.
+    // Same row shape as the Kanban plugin: pair the nav with a ⌘K palette entry.
+    ctx.register({
+      id: 'nav',
+      area: 'sidebar.nav',
+      order: 60,
+      data: { codicon: 'list-tree', label: 'Workflows', path: '/workflows' }
+    })
+    ctx.register({
+      id: 'open',
+      area: 'palette',
+      data: {
+        id: 'workflows.open',
+        label: 'Workflows',
+        keywords: ['workflows', 'workflow', 'runs', 'dag'],
+        run: () => host.navigate('/workflows')
+      }
+    })
 
     // SESSIONS | BOTS | WORKFLOWS: verbatim the hermes-bots pane pattern.
     // dock enforce: standing invariant — the pane re-homes into the sessions

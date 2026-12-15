@@ -247,6 +247,18 @@ check('rail density: 48px rows keep the pitch, a held question is never cut', ()
   assert.equal(q.props.children, 'Ship the exact build?', 'the exact question text still reaches the renderer')
 })
 
+check('host PanelListRow releases its 28px single-line height for fleet rows', () => {
+  const css = String(mod.MOTION_CSS)
+  assert.match(css, /\.wf-rc11-root \.wf-fleet-row > \[data-panel-row\] \{[^}]*height: auto[^}]*min-height: 64px/,
+    'fleet rows take content height instead of the host h-7 28px pitch')
+  assert.match(css, /\.wf-rc11-root \.wf-fleet-row > \[data-panel-row\] > button \{[^}]*height: auto[^}]*min-height: 52px/,
+    'the host row button grows with the identity and keeps the open target full-height')
+  assert.match(css, /button > span:has\(\.wf-fleet-identity\) \{[^}]*white-space: normal[^}]*overflow: visible/,
+    'the host title truncate no longer clips the multi-line fleet identity')
+  assert.match(css, /\.wf-rc11-root \.wf-fleet-row > \[data-panel-row\] > span:has\(\.wf-fleet-meta-wrap\) \{[^}]*display: flex[^}]*align-items: center/,
+    'the ledger meta stays vertically centered in the grown row')
+})
+
 check('continuation fade paints only while content sits below the cut', () => {
   const css = String(mod.MOTION_CSS)
   const listRule = css.match(/\[data-wf-width="narrow"\] \.wf-fleet-list \{[^}]*\}/)
