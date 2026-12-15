@@ -8,9 +8,8 @@ death under fixed code was capped by a dead boot's spend — the 18-day
 treadmill shape in miniature.
 
 Pins the observable outcome at the tick's generation boundary:
-  * the respawn the tick performs goes through a ledger whose `attempts` are
-    zeroed — the fresh runner's first-sighting refusal gate reads THIS boot's
-    spend, not the old boot's;
+  * the fresh runner sees zero predecessor grants through a bumped epoch;
+    the watchdog never rewrites the runner's ledger;
   * the deadline (the backoff pacer) and the attempt log survive the reset
     byte-shape intact: per-generation reset stays paced and evidence-preserving;
   * the reset is on the event record exactly once per boundary that actually
@@ -20,6 +19,7 @@ Pins the observable outcome at the tick's generation boundary:
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -120,10 +120,22 @@ with tempfile.TemporaryDirectory(prefix="wf-grants-") as scratch:
                                       "b#3": {"deadline": deadline, "attempts": 1,
                                               "log": []}}))
 
+        def epoch():
+            path = ra / "retry-window.gen"
+            return json.loads(path.read_text()) if path.exists() else 0
+
+        old_bytes = window.read_bytes()
         wd.tick(door=door)
         w = json.loads(window.read_text())
-        check("the reap zeroes the old generation's grants (no lifetime_cap_spent debt)",
-              w["a"]["attempts"] == 0 and w["b#3"]["attempts"] == 0, w)
+        import wf
+        def effective(key):
+            read_entry = getattr(wf, "_retry_window_entry", None)
+            return (read_entry(ra, key) if read_entry else json.loads(window.read_text())[key])["attempts"]
+
+        check("the reap expires old grants without mutating ledger bytes",
+              window.read_bytes() == old_bytes and epoch() == 1, w)
+        check("the runner reads its predecessor's grants as zero (no lifetime_cap_spent debt)",
+              effective("a") == 0 and effective("b#3") == 0, w)
         check("the backoff pacer survives the boundary byte-exact",
               w["a"]["deadline"] == deadline and w["b#3"]["deadline"] == deadline, w)
         check("the attempt log survives (record-vs-ledger evidence unharmed)",
@@ -141,14 +153,51 @@ with tempfile.TemporaryDirectory(prefix="wf-grants-") as scratch:
 
         # A fresh death under the NEW generation re-charges normally: the next
         # boundary resets THAT spend too — the ledger is per boot, not lifetime.
-        window.write_text(json.dumps({"a": {"deadline": deadline, "attempts": 1,
-                                            "log": log_entries[:1]}}))
+        wf._retry_window_save(ra, "a", deadline, 1, log_entries[:1])
+        old_bytes = window.read_bytes()
         wd.tick(door=door)
         evs = [json.loads(x) for x in (ra / "events.jsonl").read_text().splitlines()]
         check("post-heal transient deaths charge the fresh generation's own ledger",
-              json.loads(window.read_text())["a"]["attempts"] == 0
+              window.read_bytes() == old_bytes and epoch() == 2 and effective("a") == 0
               and sum(1 for e in evs if e.get("event") == "watchdog.grant_ledger_reset") == 2,
               evs[-3:])
+
+        # The census says dead. A second process admits just before this
+        # tick's grant check and publishes a grant under the runner lock.
+        # The stale tick may neither rewrite the file nor expire that grant.
+        original_lost_lanes = wd._lost_lanes
+        def admit_after_census(run):
+            lanes = original_lost_lanes(run)
+            if run == ra and not writers:
+                child = subprocess.Popen([sys.executable, "-c", """
+import fcntl, sys
+from pathlib import Path
+import wf
+run = Path(sys.argv[1])
+with (run / 'runner.lock').open('a+b') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    wf._retry_window_save(run, 'just-granted', 1000, 1)
+    print('admitted', flush=True)
+    sys.stdin.readline()
+""", str(ra)], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                writers.append(child)
+                if child.stdout.readline().strip() != "admitted":
+                    raise AssertionError("replacement runner failed to publish its grant")
+                admitted_bytes.append(window.read_bytes())
+            return lanes
+
+        writers, admitted_bytes = [], []
+        before_epoch = epoch()
+        wd._lost_lanes = admit_after_census
+        try:
+            wd.tick(door=door)
+            check("a stale watchdog tick cannot lose a grant from an admitted process",
+                  bool(admitted_bytes) and window.read_bytes() == admitted_bytes[0]
+                  and epoch() == before_epoch and effective("just-granted") == 1)
+        finally:
+            wd._lost_lanes = original_lost_lanes
+            for writer in writers:
+                writer.communicate(input="release\n", timeout=10)
 
         # Absent ledger: nothing invented, no event.
         window.unlink()

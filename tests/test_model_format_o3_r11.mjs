@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -21,8 +22,8 @@ const walk = node => Array.isArray(node) ? node.flatMap(walk)
 const text = node => walk(node).flatMap(n =>
   typeof n.props?.children === 'string' ? [n.props.children] : []).join(' ')
 
-const { modelOf, modelChip } = new Function('jsx', 'jsxs',
-  `${grab('modelOf')}\n${grab('modelChip')}\nreturn { modelOf, modelChip }`)(jsx, jsxs)
+// The model view-model is the MODULE's (import-with-stub harness), not a slice.
+const { modelOf, modelChip } = await loadPlugin()
 const configured = 'local-demo/worker-default'
 const full = 'openrouter/anthropic/meridian-reasoner-5-5-20261201-preview-extended-context'
 const served = { route: { model: full, provider: 'openrouter', attempt: 1, phase: 'live' } }

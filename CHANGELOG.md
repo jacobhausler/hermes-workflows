@@ -1,5 +1,28 @@
 # Changelog
 
+<!-- doc-refs: historical — a changelog entry cites the repository tree at the
+release it describes. Paths named below (`tests/…`, `scripts/…`) are that tree's
+addresses, not members of the current release ZIP; links are still resolved by
+tests/test_docs_surface_drift.py. -->
+
+## 2.7.3 — 2026-12-14
+
+- The chat composer now shows only the work in play: the pill rail carries running, pending and held runs, and the tray below it keeps the runs that still need a person — held, partial, failed and interrupted. Clean history (done, stopped, cancelled) stays in Workflows. The tray caption reads "1 of 2 runs need you", agreeing with its own plural.
+  * The sidebar's four status counts (Running, Held, Interrupted, Done) are independent toggles: clicking one hides that group while its count stays visible, and running work sorts first.
+  * A fan wider than six arms is no longer one mini card with a per-arm status bar: every arm is its own card, expanded inline under its parent with the same status, model and selection behaviour as any other worker card.
+  * Finished fan workers stay inside the collapsible group they launched from, so the canvas carries authored nodes only, and wires route around the open group instead of through its workers.
+  * Graph node cards are more compact — smaller insets, status and model on the name line — and a card's activity metrics are bounded to its plate instead of stretching it.
+  * Timeline labels read in whole seconds ("<1s", "29m 45s") and the axis keeps the true endpoint instead of a neighbouring tick with the same rounded label.
+  * Model chips keep their provenance word in every compact view — "serving", "served" or "configured"/"cfg" leads the model name, so a configured pin never reads like an observed model.
+  * Clicking a fan card opens its facts again, like every other node card; the fan count badge and "Group details →" remain the expansion controls.
+  * At the narrow rail the list no longer paints empty "Held · 0" bands, hiding every status pill says "No categories shown. Turn a status pill back on.", and the scope line names the categories that are hidden instead of a bare "3/4 categories".
+- A lane kill is bound to the definition it killed. The marker carries the node's fingerprint, so an amendment or redrive that gives the node a new definition retires it by itself and the amended lane relaunches normally instead of dying on arrival; a marker written before this rule keeps its old meaning, and the kill check now notices a changed definition from the graph's bytes rather than a file stamp that two rewrites can share.
+- The submit path's provider catalog read stays on core's cache-only faces, so it opens no external route on a host without those caches. The swap of those faces is captured, installed and restored under one lock: a submit never reads the raw window, and a failed install can no longer leave the serving process reading cache-only catalogs for the life of the process.
+- The one declared-terminal-status read law (`wfcommon.declared_status_is_done`) now carries a direct contract test: the four-word done set (done/ok/success/pass), stripped and lowercased membership, and the deliberate non-string refusal are pinned, so a widening or a coercion regression goes red instead of changing what counts as a finished child.
+- Workflow test isolation installs at the point where its pin is live: the no-env profile-home contract, the concurrency knob leg, the wake-scratch and wall-meter doors, and the clean-env subprocess leg of the next-cut authoring test all install `wf_test_isolation` after `WF_RUNS_ROOT` exists (and restore any deliberately unset env), instead of failing at import on a strict empty-pin refusal. `test_run_artifacts.py` scrubs the caller identity it exercised in-process.
+- The integration-claim crash injector now hooks the real atomic write path (`os.open`/`os.fdopen`/`os.replace`, including the `lanes/*.tmp` half-write) and exits `93` at the seam instead of matching `Path.write_text`; a phase that never reaches its seam fails loudly.
+- Docs lint and the metrics-fold parity test follow the actual retry-grant generation law (`_advance_grant_generation`, `retry-window.gen`, `grant_epoch`) and match metric-fold surface tokens only — the changelog assembler's independent `_fold` is not a metrics fold.
+- The cron tick bridge fails soft when the core cron-jobs surface changes shape: tick lookup, tick creation and tick teardown answer `None`/`False` instead of raising out of the watchdog's tick.
 ## 2.7.2 — 2026-12-13
 
 - desktop: the WORKFLOWS view ships the RC11 reskin — a complete visual

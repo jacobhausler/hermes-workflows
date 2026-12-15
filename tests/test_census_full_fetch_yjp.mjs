@@ -296,6 +296,19 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
     'counted total stays 237 while loaded reports 100 (F4 honesty rides the coverage rider)')
 }
 
+// (7b′) the attribution line's count noun is singular at exactly ONE row —
+// one count, one noun (the tray caption's law, review33 B1). The shipped line
+// read '1 runs · counts exact · ...' on a one-row census.
+{
+  const one = mount({ data: { runs: [row(1)], total: 1, loaded: 1, counts: { done: 1 } } })
+  assert.match(texts(one), /1 run · counts exact · magnitudes 2 s\.f\. · missing —/,
+    'a one-row census says "1 run"')
+  assert.doesNotMatch(texts(one), /1 runs/, 'never "1 runs"')
+  const two = mount({ data: { runs: [row(1), row(2)], total: 2, loaded: 2, counts: { done: 2 } } })
+  assert.match(texts(two), /2 runs · counts exact · magnitudes 2 s\.f\. · missing —/,
+    'the plural form is untouched')
+}
+
 // (7c) unknown totals remain unavailable.
 {
   const tree = mount({ data: { runs: FLEET100 } })

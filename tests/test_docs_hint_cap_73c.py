@@ -48,19 +48,30 @@ def check(name, cond, detail=""):
         fails += 1
 
 
-doc = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+# AGENTS.md is a source document. The fold's shipped checks still run in the ZIP.
+if (ROOT / ".git").exists() or not (ROOT / "SHA256SUMS").is_file():
+    doc = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
-# 1. THE SYMPTOM: what core's hint load would hand a mid-run session.
-head = int(MAX_HINT_CHARS * HEAD_RATIO)
-tail = int(MAX_HINT_CHARS * TAIL_RATIO)
-middle = doc[head:len(doc) - tail] if len(doc) > MAX_HINT_CHARS else ""
-lost = [s.strip() for s in middle.splitlines() if re.match(r"#{1,6} \S", s.strip())]
-check("AGENTS.md fits the 32,000-char hint cap (nothing silently dropped)",
-      len(doc) <= MAX_HINT_CHARS,
-      f"{len(doc)} chars over {MAX_HINT_CHARS}: the hint load drops {len(middle)} middle chars, "
-      f"taking the sections {lost[:6]}")
+    # What core's hint load would hand a mid-run session.
+    head = int(MAX_HINT_CHARS * HEAD_RATIO)
+    tail = int(MAX_HINT_CHARS * TAIL_RATIO)
+    middle = doc[head:len(doc) - tail] if len(doc) > MAX_HINT_CHARS else ""
+    lost = [s.strip() for s in middle.splitlines() if re.match(r"#{1,6} \S", s.strip())]
+    check("AGENTS.md fits the 32,000-char hint cap (nothing silently dropped)",
+          len(doc) <= MAX_HINT_CHARS,
+          f"{len(doc)} chars over {MAX_HINT_CHARS}: the hint load drops {len(middle)} middle chars, "
+          f"taking the sections {lost[:6]}")
+    check("AGENTS.md §3c points at the fold",
+          "references/example-tour.md" in doc, "reader has no path to the moved content")
+    fences = re.findall(r"^(`{3,}|`{2})\s*$", doc, re.M)
+    check("AGENTS.md fence parity (no consumed closing fence)",
+          len(fences) % 2 == 0 and "`Rules that bite:" not in doc,
+          f"{len(fences)} fence lines (odd = unterminated block)")
+    check("AGENTS.md §3b points at the folded settings variant",
+          "Folded out for the hint cap" in doc,
+          "stranded fold: reader of §3b has no path to the moved variant")
 
-# 2. THE FOLD, not a deletion: the tour lives on in references/ ...
+# The tour remains in references/, with the same fold guards (zap @ f3be8476).
 check("the §3c tour was folded into references/example-tour.md", FOLD.is_file(),
       "AGENTS.md is over the hint cap and no fold target exists")
 if FOLD.is_file():
@@ -70,18 +81,6 @@ if FOLD.is_file():
     check("the folded tour's links are valid from references/",
           not re.findall(r"\]\((?!https?:|#|\.\./)[^)]+\)", folded),
           "relative links must be ../-prefixed one level down")
-
-# 3. ... and the front door still points at it.
-check("AGENTS.md §3c points at the fold",
-      "references/example-tour.md" in doc, "reader has no path to the moved content")
-
-# 4. Review-round guards (zap @ f3be8476): the fold must not break fence parity,
-# must fold (not clone), and every folded section keeps its own pointer/headings.
-fences = re.findall(r"^(`{3,}|`{2})\s*$", doc, re.M)
-check("AGENTS.md fence parity (no consumed closing fence)",
-      len(fences) % 2 == 0 and "`Rules that bite:" not in doc,
-      f"{len(fences)} fence lines (odd = unterminated block)")
-if FOLD.is_file():
     paras = [p.strip() for p in folded.split("\n\n") if len(p.strip()) > 120]
     dupes = {p[:60] for p in paras if paras.count(p) > 1}
     check("the fold moves, never clones (no duplicated paragraphs)", not dupes,
@@ -91,9 +90,6 @@ if FOLD.is_file():
           "the §3b/§5 payloads need named sections in the fold file")
     check("no self-link inside the fold file",
           "../references/example-tour.md" not in folded)
-check("AGENTS.md §3b points at the folded settings variant",
-      "Folded out for the hint cap" in doc,
-      "stranded fold: reader of §3b has no path to the moved variant")
 
 print(f"TOTAL {total - fails} PASS {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)

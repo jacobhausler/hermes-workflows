@@ -1,5 +1,6 @@
 // L3 acceptance: the registration surface is exactly {transcript.directives,
-// routes, panes, one composer area}; the pane docks {pane:'sessions', pos:'center',
+// routes, panes, one composer area, sidebar.nav, palette}; the pane docks
+// {pane:'sessions', pos:'center',
 // enforce:true}; paneModel puts every RUNNING row on top and The Rest by
 // last action (agent-first, owner 2026-10-03 — no NEEDS YOU framing);
 // SMIL <animate> rides ONLY paths leaving running nodes; the MiniGraph ghost
@@ -90,8 +91,25 @@ const B = await loadPlugin('underside', { top: 'composer.top', underside: 'compo
 
 const { mod, regs } = A
 const areas = [...new Set(regs.map(r => r.area))].sort()
-assert.deepEqual(areas, ['composer.top', 'panes', 'routes', 'transcript.directives'],
-  `fallback SDK: areas registered must be exactly the four, got ${JSON.stringify(areas)}`)
+assert.deepEqual(areas, ['composer.top', 'palette', 'panes', 'routes', 'sidebar.nav', 'transcript.directives'],
+  `fallback SDK: areas registered must be exactly the six, got ${JSON.stringify(areas)}`)
+
+// Desktop 1.0.4's rail lists only plugin pages that contribute a sidebar.nav
+// row; the page route alone has no visible entry. Lock the nav row and the
+// palette door so a future register() edit cannot silently re-hide Workflows.
+{
+  const nav = regs.find(r => r.area === 'sidebar.nav')
+  assert.ok(nav, 'a sidebar.nav registration exists for the redesigned desktop rail')
+  assert.equal(nav.id, 'nav', 'sidebar.nav contribution id is nav')
+  assert.deepEqual(nav.data, { codicon: 'list-tree', label: 'Workflows', path: '/workflows' },
+    `sidebar.nav data must point at /workflows, got ${JSON.stringify(nav.data)}`)
+
+  const open = regs.find(r => r.area === 'palette')
+  assert.ok(open, 'a palette registration exists for ⌘K')
+  assert.equal(open.id, 'open', 'palette contribution id is open')
+  assert.equal(open.data.label, 'Workflows', 'palette label names Workflows')
+  assert.equal(typeof open.data.run, 'function', 'palette row has a runnable action')
+}
 
 // -- 1b. the underside-bearing SDK mounts the strip BELOW the composer dock -----
 {
@@ -100,7 +118,7 @@ assert.deepEqual(areas, ['composer.top', 'panes', 'routes', 'transcript.directiv
     `core >= v2026.7.30: the strip must register in 'composer.underside' (the floating strip below the composer dock), got ${JSON.stringify(bAreas)}`)
   assert.ok(!bAreas.includes('composer.top'),
     `with underside offered the strip must NOT also sit in 'composer.top' (one mount, not two), got ${JSON.stringify(bAreas)}`)
-  assert.deepEqual(bAreas.slice().sort(), ['composer.underside', 'panes', 'routes', 'transcript.directives'],
+  assert.deepEqual(bAreas.slice().sort(), ['composer.underside', 'palette', 'panes', 'routes', 'sidebar.nav', 'transcript.directives'],
     `underside SDK: exactly one composer area — the underside — plus the other three, got ${JSON.stringify(bAreas.slice().sort())}`)
   const strip = B.regs.find(r => r.id === 'session-strip')
   assert.equal(strip.area, 'composer.underside', 'the session-strip registration itself moved, not some other registration')
@@ -126,7 +144,7 @@ const { sessionStripArea } = mod
   assert.equal(cStrip.area, 'composer.tray',
     `tray SDK: the session-strip registration area is EXACTLY the tray key, got ${JSON.stringify(cStrip.area)}`)
   const cAreas = [...new Set(C.regs.map(r => r.area))].sort()
-  assert.deepEqual(cAreas, ['composer.tray', 'panes', 'routes', 'transcript.directives'],
+  assert.deepEqual(cAreas, ['composer.tray', 'palette', 'panes', 'routes', 'sidebar.nav', 'transcript.directives'],
     `tray SDK: the tray key replaces underside/top (one mount, never both), got ${JSON.stringify(cAreas)}`)
 }
 {

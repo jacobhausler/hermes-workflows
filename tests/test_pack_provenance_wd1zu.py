@@ -82,14 +82,28 @@ def guard_legs(pack) -> None:
         git(repo, "restore", "--staged", "tracked.txt")
         git(repo, "checkout", "--", "tracked.txt")
         (repo / "junk-dir").mkdir()
-        check("untracked residue outside the include patterns does not trip the guard",
+        check("untracked residue outside the pack surface does not trip the guard",
               pack.dirty_tree_report() == [])
 
+        # hwsep-qo3: membership is the Git index minus a denylist, so an
+        # untracked file is never a package candidate. The pre-qo3 leg mutated
+        # pack.INCLUDE_PATTERNS to prove a glob would swallow it; that surface no
+        # longer exists, and the honest pin is the structural one — untracked
+        # bytes cannot ship, so they cannot gate, while the SAME file staged is a
+        # member whose dirt does gate.
         (repo / "untracked_test_probe.py").write_text("x = 1\n", encoding="utf-8")
-        pack.INCLUDE_PATTERNS = ("untracked_*",)
-        report = pack.dirty_tree_report()
-        check("untracked file matched by an include pattern trips the guard",
-              any("untracked_test_probe.py" in line for line in report), repr(report))
+        check("untracked bytes are not package candidates (index membership)",
+              "untracked_test_probe.py" not in pack._candidate_paths(repo))
+        check("untracked file does not trip the guard (it cannot change a ZIP byte)",
+              pack.dirty_tree_report() == [])
+        git(repo, "add", "untracked_test_probe.py")
+        (repo / "untracked_test_probe.py").write_text("y = 2\n", encoding="utf-8")
+        check("the same file, staged, is a member and its dirt trips the guard",
+              "untracked_test_probe.py" in pack._candidate_paths(repo)
+              and any("untracked_test_probe.py" in line for line in pack.dirty_tree_report()),
+              repr(pack.dirty_tree_report()))
+        git(repo, "rm", "--cached", "-f", "-q", "untracked_test_probe.py")
+        (repo / "untracked_test_probe.py").unlink()
 
         os.environ["HERMES_WF_PACK_ALLOW_DIRTY"] = "1"
         check("explicit override silences the guard (non-git dist path seam)",

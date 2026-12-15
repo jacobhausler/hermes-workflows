@@ -101,6 +101,16 @@ def commit(repo: Path, name: str) -> str:
     return git(repo, "rev-parse", "HEAD").stdout.strip()
 
 
+def commit_files(repo: Path, files: dict[str, str], message: str) -> str:
+    for name, text in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    git(repo, "add", "--", *files)
+    git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
 def tag(repo: Path, name: str, annotated: bool = True) -> None:
     if annotated:
         git(repo, "-c", "tag.gpgsign=false", "tag", "-a", name, "-m", name)
@@ -181,7 +191,10 @@ st = clga.tag_state("v2.0.0", rL)
 check("local refs/tags reads as refs with the peeled commit",
       st["state"] == "refs" and st["peeled"] == cL, st)
 
-# --- 4. fold refuses the collision before writing anything ---------------------------
+# --- 4. fold refuses collisions, but local-only HEAD is a publication resume ------
+rMatch = make_repo(with_origin=True)
+commit(rMatch, "at-head.txt"); tag(rMatch, "v2.0.0")
+commit(rL, "past-tag.txt")
 d = tmp()
 (d / "changelog.d").mkdir()
 (d / "changelog.d" / "coll.md").write_text("bump: major\nfeat: collides\n", encoding="utf-8")
@@ -194,13 +207,85 @@ check("the refusal wrote no byte", (d / "CHANGELOG.md").read_text() == CHANGELOG
 check("the refusal consumed no fragment", (d / "changelog.d" / "coll.md").is_file())
 r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
         "--repo", str(rL), "--current", "1.4.13")
-check("the same refusal fires against a LOCAL ref (refs/tags, no network)",
-      r.returncode != 0 and "already exists" in (r.stdout + r.stderr), r.stdout + r.stderr)
-(d / "changelog.d" / "coll.md").write_text("feat: floor is free\n", encoding="utf-8")
+check("the same refusal fires against a LOCAL ref pointing away from HEAD",
+      git(rL, "rev-parse", "HEAD").stdout.strip() != cL
+      and r.returncode != 0 and "already exists" in (r.stdout + r.stderr)
+      and "published identity" not in r.stderr and "different number" not in r.stderr,
+      r.stdout + r.stderr)
+r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
+        "--repo", str(rMatch), "--current", "1.4.13")
+check("a local-only tag at HEAD with pending entries refuses publication advice",
+      r.returncode == 1 and "already exists" in r.stderr
+      and "git push" not in r.stdout + r.stderr
+      and (d / "CHANGELOG.md").read_text() == CHANGELOG
+      and (d / "changelog.d" / "coll.md").is_file(), r.stdout + r.stderr)
+
+# Exact U07 reproduction: current version is 2.7.3, pending patch makes 2.7.4,
+# but a local tag was prematurely placed at HEAD before folding the fragment.
+rPremature = make_repo(with_origin=True)
+base_changelog = ("# Changelog\n\n## Unreleased\n\n"
+                  "## 2.7.3\n\n- prior release\n")
+commit_files(rPremature, {
+    "plugin.yaml": "name: fixture\nversion: 2.7.3\n",
+    "CHANGELOG.md": base_changelog,
+}, "base release state")
+tag(rPremature, "v2.7.4")
+pending = fdir({"pending.md": "fix: not folded yet\n"})
+r = cli("fold", "--dir", str(pending), "--changelog", str(rPremature / "CHANGELOG.md"),
+        "--repo", str(rPremature), "--current", "2.7.3")
+check("U07 base repro: tag at HEAD plus an unfurled entry refuses, with no push advice",
+      r.returncode == 1 and "already exists" in r.stderr
+      and "git push" not in r.stdout + r.stderr
+      and (rPremature / "CHANGELOG.md").read_text() == base_changelog
+      and (pending / "pending.md").is_file(), r.stdout + r.stderr)
+
+# A no-fragment retry must still refuse when the tag name disagrees with the
+# version declared in the tagged commit, even if the caller supplies that name.
+rWrong = make_repo(with_origin=True)
+wrong_changelog = ("# Changelog\n\n## Unreleased\n\n"
+                   "## 2.7.4\n\n- release text\n")
+commit_files(rWrong, {
+    "plugin.yaml": "name: fixture\nversion: 2.7.3\n",
+    "CHANGELOG.md": wrong_changelog,
+}, "mismatched release state")
+tag(rWrong, "v2.7.4")
+empty = fdir({"README.md": "no pending fragments\n"})
+r = cli("fold", "--dir", str(empty), "--changelog", str(rWrong / "CHANGELOG.md"),
+        "--repo", str(rWrong), "--current", "2.7.4")
+check("a HEAD tag whose version disagrees with committed plugin.yaml refuses",
+      r.returncode == 1 and "resume" in r.stderr.lower()
+      and "git push" not in r.stdout + r.stderr, r.stdout + r.stderr)
+
+# A genuine completed cut carries the matching version and first release block
+# in the tagged commit; retry after interruption may advise publishing it.
+rDone = make_repo(with_origin=True)
+release_changelog = ("# Changelog\n\n## Unreleased\n\n"
+                     "## 2.0.0\n\n- landed release entry\n\n"
+                     "## 1.4.0\n\n- shipped entry\n")
+commit_files(rDone, {
+    "plugin.yaml": "name: fixture\nversion: 2.0.0\n",
+    "CHANGELOG.md": release_changelog,
+}, "completed release")
+tag(rDone, "v2.0.0")
+done = fdir({"README.md": "no pending fragments\n"})
+r = cli("fold", "--dir", str(done), "--changelog", str(rDone / "CHANGELOG.md"),
+        "--repo", str(rDone), "--current", "2.0.0")
+check("a completed matching cut resumes publication after interruption",
+      r.returncode == 0 and "already cut" in r.stdout
+      and "git push origin refs/tags/v2.0.0" in r.stdout, r.stdout + r.stderr)
+
+# Once origin holds the same identity, refs must not mask it.
+git(rMatch, "push", "-q", "origin", "refs/tags/v2.0.0")
+r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
+        "--repo", str(rMatch), "--current", "1.4.13")
+check("a published tag stays a refusal even when the local tag matches HEAD",
+      r.returncode == 1 and "published identity cannot be re-issued" in r.stderr
+      and "git push" not in r.stdout + r.stderr and "different number" not in r.stderr, r)
+(d / "changelog.d" / "coll.md").write_text("fix: floor is free\n", encoding="utf-8")
 r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
         "--repo", str(rO), "--current", "1.4.13")
 check("a free floor folds clean and prints the floor",
-      r.returncode == 0 and "- feat: floor is free" in (d / "CHANGELOG.md").read_text()
+      r.returncode == 0 and "- fix: floor is free" in (d / "CHANGELOG.md").read_text()
       and "floor v1.4.14" in (r.stdout + r.stderr), r.stdout + r.stderr)
 d2 = tmp()
 (d2 / "changelog.d").mkdir()
@@ -234,13 +319,13 @@ check("a declared version with no tag anywhere is not a re-issue",
       rep["reissue"] is False and rep["next"] == "1.10.0", rep)
 g = make_repo(with_origin=True)           # release state: HEAD IS the tagged commit
 cG = commit(g, "a.txt"); tag(g, "v" + CUR); git(g, "push", "-q", "origin", "main", "--tags")
-r = cli("plan", "--dir", str(fdir({"pn.md": "bump: patch\nfeat: next\n"})),
+r = cli("plan", "--dir", str(fdir({"pn.md": "bump: patch\nfix: next\n"})),
         "--repo", str(g), "--current", CUR, "--json")
 rep = json.loads(r.stdout)
 check("at the tagged commit the cut is ok and names the floor",
       r.returncode == 0 and rep["ok"] and rep["next"] == NXTP
       and rep["declared_tag"]["peeled"] == cG, rep)
-r = cli("plan", "--dir", str(fdir({"pn.md": "bump: patch\nfeat: next\n"})),
+r = cli("plan", "--dir", str(fdir({"pn.md": "bump: patch\nfix: next\n"})),
         "--repo", str(rU), "--current", CUR, "--json")
 rep = json.loads(r.stdout)
 check("fail-closed: an unverifiable uniqueness check refuses the plan",
@@ -263,7 +348,18 @@ led.mkdir(parents=True)
     "- [x] L-2 Second, closed by its checkbox\n", encoding="utf-8")
 (empty_ledger := led / "empty.md").write_text(
     "# ledger\n\nno rows at this shape\n", encoding="utf-8")
-green_dir = fdir({"pn.md": "bump: patch\nfeat: next\n"})
+# A claimed new graph key sets a body floor even when the header tries to lower it.
+feature = "Adds a new top-level graph key `handoff_mode`.\n"
+for header, status in (("", 0), ("bump: patch\n", 1), ("bump: minor\n", 0)):
+    fp = fdir({"keys.md": header + feature})
+    r = cli("plan", "--dir", str(fp), "--repo", str(g), "--json")
+    rep = json.loads(r.stdout)
+    check(f"plan reads minor from a new graph key ({header.strip() or 'no label'})",
+          r.returncode == status and rep["bumps"] == {"keys": "minor"}
+          and rep["bump"] == "minor" and (status == 0 or any(
+              "keys.md" in why and "patch" in why and "minor" in why for why in rep["refusals"])), r)
+
+green_dir = fdir({"pn.md": "bump: patch\nfix: next\n"})
 r = cli("plan", "--dir", str(green_dir), "--repo", str(g), "--current", CUR,
         "--adjudication-ledger", str(open_ledger), "--json")
 rep = json.loads(r.stdout)

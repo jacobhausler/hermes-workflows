@@ -11,7 +11,7 @@
   "graph": {
     "grammar": "wf/1",
     "name": "test-first-feature-slice",
-    "description": "Test-first delivery of ONE feature slice. SEED CONTRACT (run_context map, ALL THREE keys required, plain text, no braces): 'repo_dir' = absolute path of the checkout; 'slice' = exactly ONE behavior, phrased so a test can pin it (surfaces at most one slice per run - a list is a queue you dispatch twice); 'test_cmd' = the repo's own command line that runs the relevant tests from the repo root and exits nonzero on failure. LAUNCH: run from:'general/test-first-feature-slice' run_context:{'repo_dir':'/abs/path','slice':'<one behavior>','test_cmd':'<repo test command>'}. NODE MAP: red (write the failing test, prove it fails for the RIGHT reason) -> green (minimum implementation to pass, never weaken the test) -> verify (fresh independent re-run of {run.test_cmd} plus a hollowing spot-check: a verifier that only trusts the builder's word is a stamp, not a check). The red node commits the test file but nothing passes yet BY DESIGN - a run stopped between red and green leaves a committed failing test, so resume or stop deliberately, never by accident. Commits are the nodes' job inside {run.repo_dir} only; the verifier commits nothing. Tiers: worker for red and green, manager for verify.",
+    "description": "Test-first delivery of ONE feature slice. SEED CONTRACT (run_context map, ALL THREE keys required, plain text, no braces): 'repo_dir' = absolute path of the checkout; 'slice' = exactly ONE behavior, phrased so a test can pin it (surfaces at most one slice per run - a list is a queue you dispatch twice); 'test_cmd' = the repo's own command line that runs the relevant tests from the repo root and exits nonzero on failure. LAUNCH: run from:'general/test-first-feature-slice' run_context:{'repo_dir':'/abs/path','slice':'<one behavior>','test_cmd':'<repo test command>'}. NODE MAP: red (write the failing test, prove it fails for the RIGHT reason) -> green (minimum implementation to pass, never weaken the test) -> verify (fresh independent re-run of {run.test_cmd} plus a hollowing spot-check: a verifier that only trusts the builder's word is a stamp, not a check). The red node commits the test file but nothing passes yet BY DESIGN - a run stopped between red and green leaves a committed failing test, so resume or stop deliberately, never by accident. Commits are the nodes' job inside {run.repo_dir} only; the verifier commits nothing. Every agent rides the seat default — no model, provider or tier pin is written into the graph.",
     "provenance": {
       "owner": "hermes-workflows",
       "source": "hermes-workflows/library/general/test-first-feature-slice.json"
@@ -24,7 +24,6 @@
       {
         "id": "red",
         "type": "agent",
-        "model": "worker",
         "shape": "build",
         "schema": {
           "type": "object",
@@ -40,7 +39,6 @@
       {
         "id": "green",
         "type": "agent",
-        "model": "worker",
         "shape": "build",
         "after": ["red"],
         "schema": {
@@ -57,7 +55,6 @@
       {
         "id": "verify",
         "type": "agent",
-        "model": "manager",
         "shape": "review",
         "after": ["green"],
         "schema": {

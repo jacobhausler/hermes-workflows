@@ -4,7 +4,8 @@ sha: REPLACE_AT_RELEASE
 description: Agent-owned workflow graphs for Hermes — a background runner executes a JSON DAG of agent
   nodes, fan-outs (quorum) and operator/machine gates with fingerprint replay-skip resume, cooperative steer,
   typed failure events and compact status payloads; ships a desktop DAG view, an inline transcript card
-  and the authoring skill with measured budget recipes. Stock Hermes; no patched core required.
+  and the authoring skill with measured budget recipes. Stock Hermes; profile/default routing works
+  unpatched; optional core patches add per-node model/provider pins and typed turn caps.
 maintainer: jacobhausler
 tier: community
 category: automation

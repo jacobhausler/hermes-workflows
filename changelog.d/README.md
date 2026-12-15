@@ -66,10 +66,18 @@ render to the same entry.
 A fragment's **first line** may declare how its change floors the next release:
 
 ```
-bump: patch      (default — omit the line)
+bump: patch
 bump: minor
 bump: major
 ```
+
+The body supplies a minimum class even without a label. `feat:` / `feat(scope):`,
+an explicit claim of a new graph key, or a toggle claim such as `are independent
+toggles: clicking …` sets a minor floor. `BREAKING CHANGE:` / `type(scope)!:` sets
+a major floor. Otherwise the inferred floor is patch. These are recognizable
+claims, not a general prose classifier: label changes the assembler cannot infer.
+A label may raise, but cannot lower, the body floor. `plan --json` reports the
+effective class in `bumps`, even when an under-label makes it exit 1.
 
 * `minor` — any new feature. A new top-level graph key **must** be `minor`: the
   `GRAPH_KEY_MIN_VERSION` precedent floors every new key at the next FEATURE
@@ -104,18 +112,27 @@ refuses too: the strict gate never reads an absent file as a closed one.
 
 The release commit runs `fold`. It validates the directory first — the same refusals
 `check` applies — so a bad fragment fails the release instead of being silently
-consumed. Entries then land above the existing `## Unreleased` content,
-the consumed fragments are deleted (that deletion is the idempotence guard — a second
-`fold` over an empty directory changes nothing, and a fragment whose text is already in
-the changelog is refused rather than duplicated), and the section heading is then renamed
-to the version being cut, per the release recipe.
+consumed. Entries then land above the existing `## Unreleased` content before any
+fragment is deleted. If killed during deletion, rerun the same command: when all
+remaining fragments are exact, whole entries in `Unreleased`, it only removes
+those files and prints `already folded: consumed N`. A mixed match, a match only
+in released history, or a retry with `--keep` still refuses. The release operator
+then renames the section to the version being cut.
 
-Before writing, a non-empty `fold` also runs the uniqueness gate: the computed floor's
-tag (`plan`'s `next`) must not already exist in `refs/tags` or on `origin` — the cut
-refuses rather than re-issue a published identity. A tag lookup that cannot reach
-`origin` prints a WARN and proceeds (fold stays runnable at 03:00Z); `plan` is the
-fail-closed inventory gate, so run it first.
+Before writing, a non-empty `fold` runs the uniqueness gate on `plan`'s `next`.
+An unpublished local tag already at HEAD reports the cut as done and prints the
+non-force `git push origin refs/tags/v<version>` command. This also works after
+all fragments are consumed, using the declared version tag. A tag on `origin`
+blocks a new fold; a local tag pointing away from HEAD also refuses. Neither
+case asks for a renumber. If the origin lookup is unavailable, `fold` warns and
+`plan` remains the fail-closed uniqueness gate.
 
-`fold` touches the `## Unreleased` region and no other byte of the changelog. History
-above it, including every entry written by hand before this directory existed, is left
-as found.
+### Rotating released history
+
+At an authorized release, start rotation with `fold --archive`. The command
+keeps the latest five released blocks alongside `Unreleased`. Older blocks move
+byte-for-byte to the sibling `CHANGELOG-archive.md`, linked once from the main
+file. Once the archive exists, later non-empty folds rotate automatically.
+The assembler writes the archive before shortening the main file; a retry
+recognizes an already archived suffix without copying it twice. Without an
+archive or `--archive`, released blocks are left in the main file untouched.

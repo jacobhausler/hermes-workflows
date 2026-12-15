@@ -39,7 +39,19 @@ def run(package, test, env):
     return result, result.stdout + result.stderr
 
 
-spec = importlib.util.spec_from_file_location("pack_1nkx", ROOT / "scripts/pack.py")
+BUILDER = ROOT / "scripts/pack.py"
+# The builder is checkout-only (hwsep-qo3: scripts/pack.py is denied from the
+# package), so from an unpacked ZIP this case cannot run its own premise. That
+# is a truthful whole-case decline under the suite skip contract — not a crash,
+# and not a silent PASS.
+if not BUILDER.is_file():
+    print("SKIP-reason: scripts/pack.py is not shipped (the builder runs from "
+          "the checkout only); release-ZIP rebuild leg deferred "
+          "(suite-runs-from-package case)")
+    raise SystemExit(0)
+
+
+spec = importlib.util.spec_from_file_location("pack_1nkx", BUILDER)
 assert spec and spec.loader
 pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
@@ -56,9 +68,10 @@ with tempfile.TemporaryDirectory(prefix="zip-1nkx-") as tmp:
         mode = ((z.getinfo(prefix + "tests/fake-b1").external_attr >> 16) & 0o111
                 if "tests/fake-b1" in members else 0)
         check("A: fake-b1 ships executable", mode == 0o111, oct(mode))
-        check("A: fake-b1 is explicitly included and executable",
-              "tests/fake-b1" in pack.INCLUDE_FILES and
-              "tests/fake-b1" in pack.EXECUTABLE_FILES)
+        check("A: fake-b1 is a tracked member whose tree mode is executable",
+              "tests/fake-b1" in members
+              and "tests/fake-b1" in pack.EXECUTABLE_FILES
+              and "tests/fake-b1" in pack._executable_members())
         check("B: the ZIP has no git metadata",
               not any(n.startswith(".git/") or n == ".git" for n in members))
         gp = z.read(prefix + PIN).decode("utf-8")

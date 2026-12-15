@@ -118,10 +118,16 @@ re-drive is idempotent", computed from `side_effects.jsonl` + node records +
 Companion facts for the same incident: silent death is loud — a respawn over a
 runner that died without a verdict writes `runner.reaped` + per-live-child
 `node.interrupted` rows to `events.jsonl` BEFORE the replacement spawns; the
-retry-grant ledger's reset-per-generation law is
-`runner_watchdog.py` (`_reset_grant_ledger`, P40 — every tick-respawn zeroes
-the persisted grants before booting the new generation; the pacer deadline
-and attempt log survive).
+retry-grant generation law is `runner_watchdog.py`'s
+`_advance_grant_generation` (P40): on every watchdog tick-respawn and door
+`redrive`, under `runner.lock`, it advances the monotone epoch in
+`retry-window.gen` before booting the new generation. `wfcommon.retry_window_generation`
+reads that persisted epoch, and `wfcommon.retry_window_entry` treats any entry
+whose `grant_epoch` is older than it as closed — only `attempts` is zeroed, so
+the old grants die with their generation while the pacer deadline and attempt
+log survive. The retired grant counts ride the `watchdog.grant_ledger_reset`
+event as `{grants: {<wkey>: <n>}}` and the door `redrive` answer's
+`grant_ledger_reset` field.
 Amendment application at the boundary writes
 `nodes/<name>/amendment-applied.json` + `logs/boundary.log` — see
 [04-amendments.md](04-amendments.md).

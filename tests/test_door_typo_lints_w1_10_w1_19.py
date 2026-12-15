@@ -84,12 +84,26 @@ check("w1-10: the row names the gate, the segment, the closed set, and says dead
       and "gate" in rows[0]["msg"] and "closed" in rows[0]["msg"]
       and "this branch is dead" in rows[0]["msg"], json.dumps(rows))
 
-VALID_SEGS = ["answer", "at", "_def", "fp_rule_version", "_machine"]
+VALID_SEGS = ["answer", "answer_detail", "answer_raw", "at", "_def",
+              "fp_rule_version", "_machine", "owner_routing"]
 rows = when_rows([dict(SOLO), dict(GATE),
                   {"id": "go", "type": "agent", "after": ["approve"], "goal": "x",
                    "when": " and ".join(f"out.approve.{s} != 'zz'" for s in VALID_SEGS)}])
-check("w1-10 (negative control): human-gate answer/meta segments stay silent",
+check("w1-10/w2-05 (negative control): gate answer/meta/split segments stay silent",
       rows == [], json.dumps(rows))
+
+# w2-06: the closed gate field set is enforced at SUBMIT, so an unknown gate
+# field cannot reach runtime and silently prune its branch. Runtime re-validation
+# (admission=False) keeps accepting persisted historical graphs (R10).
+_TYPO_GATE = [dict(SOLO), dict(GATE),
+              {"id": "go", "type": "agent", "after": ["approve"], "goal": "x",
+               "when": "out.approve.verdict == 'yes'"}]
+sub_errs = W.validate_graph_errors(_TYPO_GATE, admission=True)
+check("w2-06: an unknown gate when-ref is a typed submit refusal, not a dead branch",
+      any(e["node"] == "go" and e["field"] == "when" and "'verdict'" in e["msg"]
+          and "closed" in e["msg"] for e in sub_errs), json.dumps(sub_errs))
+check("w2-06 (compat): runtime re-validation still accepts a persisted shape (admission=False)",
+      W.validate_graph_errors(_TYPO_GATE) == [], json.dumps(W.validate_graph_errors(_TYPO_GATE)))
 
 TIMER = {"id": "t", "type": "gate", "after": ["solo"], "wait": {"wait_s": 60}}
 rows = when_rows([dict(SOLO), dict(TIMER),
@@ -138,8 +152,14 @@ rows = when_rows(mut)
 check("w1-10: the answer->verdict typo earns one row per referencing gate",
       sorted(r["node"] for r in rows) == ["publish_gate", "rewrite_gate"]
       and all("'verdict'" in r["msg"] for r in rows), json.dumps(rows))
-check("w1-10: the typo row is ADVISORY — the mutated graph still validates ok",
-      door._validation_error(mut) is None, json.dumps(door._validation_error(mut) or ""))
+mut_err = door._validation_error(mut)
+check("w2-06: the typo'd gate when-ref is refused at submit (unknown when-ref never silently prunes)",
+      isinstance(mut_err, dict)
+      and sorted(r.get("node") for r in mut_err.get("errors", [])
+                 if r.get("field") == "when") == ["publish_gate", "rewrite_gate"]
+      and all("'verdict'" in r.get("msg", "") for r in mut_err.get("errors", [])
+              if r.get("field") == "when"),
+      json.dumps(mut_err or "")[:500])
 
 with tempfile.TemporaryDirectory(prefix="w110-cli-") as home:
     env = dict(os.environ, HERMES_HOME=home, WF_RUNS_ROOT=str(Path(home) / "wf"))
@@ -151,11 +171,11 @@ with tempfile.TemporaryDirectory(prefix="w110-cli-") as home:
         out = json.loads(r.stdout)
     except Exception:
         out = {}
-    check("w1-10: wf.py validate --json carries the when rows in the envelope, rc=0",
-          r.returncode == 0 and out.get("ok") is True
-          and sorted(w.get("node") for w in out.get("warnings", [])
-                     if isinstance(w, dict) and w.get("field") == "when")
-          == ["publish_gate", "rewrite_gate"], f"rc={r.returncode} out={r.stdout[:300]}")
+    check("w2-06: wf.py validate --json refuses the gate-field typo (rc=1, ok False, when errors)",
+          r.returncode == 1 and out.get("ok") is False
+          and sorted(e.get("node") for e in out.get("errors", [])
+                     if isinstance(e, dict) and e.get("field") == "when")
+          == ["publish_gate", "rewrite_gate"], f"rc={r.returncode} out={r.stdout[:400]}")
 
 # ---------- w1-19: after-ref near-miss candidates + banked example ------------
 

@@ -32,7 +32,7 @@
 //      carry EXACTLY {done,failed,stopped,partial}; interrupted is excluded in
 //      both files (a source-regex law — the cross-language pin of the owner).
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -192,20 +192,30 @@ for (const [name, f] of Object.entries({ trayRunModel, trayLiveModel, splitRuns,
     'a running row beside one partial states the pill total and the attention count separately (plural noun -> plural verb, review33 B1)')
 }
 
-// -- (5) OWNERSHIP: both client copies speak the one vocabulary -------------------
+// -- (5) OWNERSHIP: ONE vocabulary table, no second copy --------------------------
 {
-  const grab = text => {
-    const m = text.match(/^const TERMINAL = new Set\(\[([^\]]*)\]\)/m)
-    assert.ok(m, 'the file declares the fallback `const TERMINAL = new Set([...])` literal')
-    return m[1].split(',').map(s => s.trim().replace(/'/g, '')).sort()
-  }
-  assert.deepEqual(grab(src), ['done', 'failed', 'partial', 'stopped'],
-    "plugin.js fallback copy == the owner's RUN_TERMINAL vocabulary (pinned cross-language in the python suite)")
-  assert.deepEqual(grab(mirror), ['done', 'failed', 'partial', 'stopped'],
-    'runtray.mjs mirror carries the same vocabulary (mirror parity law)')
+  // w2-03: the hand-copied `const TERMINAL = new Set([...])` is GONE. The words
+  // live in exactly one exported table, in the owner's order, and the legacy
+  // read falls back to it. A copy that reappears anywhere in the file re-reds
+  // this case — that is the whole point of the table.
+  assert.deepEqual([...mod.RUN_STATUS.terminal], ['done', 'partial', 'failed', 'stopped'],
+    'the run-terminal fallback is the owner vocabulary, in the owner order')
+  assert.deepEqual([...mod.RUN_STATUS.live], ['running', 'pending'], 'live words are declared once')
+  assert.deepEqual([...mod.RUN_STATUS.ended],
+    ['done', 'partial', 'failed', 'stopped', 'skipped', 'cancelled'],
+    'the child census adds exactly the two child-only endings')
+  assert.ok(!mod.RUN_STATUS.terminal.includes('interrupted'),
+    'interrupted is EXCLUDED from the terminal set (resumable, not terminal)')
   for (const text of [src, mirror])
-    assert.ok(!/const TERMINAL = new Set\(\[[^\]]*'interrupted'/.test(text),
-      'interrupted is EXCLUDED from the terminal set in both client files (resumable, not terminal)')
+    assert.equal((text.match(/new Set\(\['done'/g) || []).length, 0,
+      'no hand-copied terminal set survives in the desktop half')
+  // ...and no TEST may re-declare it either: a suite that copies the vocabulary
+  // guards the copy, not the law (w2-03's own complaint).
+  const SELF = 'test_terminal_partial_w2n08.mjs' // this pin names the shape it bans
+  const offenders = readdirSync(join(here, '..', 'tests'))
+    .filter(f => f.endsWith('.mjs') && f !== SELF)
+    .filter(f => readFileSync(join(here, '..', 'tests', f), 'utf8').includes("new Set(['done'"))
+  assert.deepEqual(offenders, [], `no test re-declares the terminal vocabulary: ${offenders}`)
 }
 
 try { rmSync(tmp, { recursive: true, force: true }) } catch {}

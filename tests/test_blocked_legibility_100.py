@@ -62,6 +62,8 @@ class BlockedLegibility100(unittest.TestCase):
         run_id = started["run_id"]
         r = self.runs / run_id
         meta = json.loads((r / "run.json").read_text())
+        self.assertNotIn("spawn_ledger_drive", meta)
+        self.assertEqual((r / "spawn-ledger.drive").read_text(), "spawn-ledger-drive/v1\n")
         self.assertNotIn("concurrency", meta)
         self.assertNotIn("item_concurrency", meta)
         run = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", run_id],

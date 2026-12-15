@@ -157,8 +157,11 @@ def main():
         # must carry it — absent, the runner refuses to start rather than run
         # without the exit-0-is-not-success classifier. SLIM-30 WP-06: the park
         # watchdog joined that required-sibling list (eager spec-load, pack.py
-        # ships it) — park_watch.py rides here for the same reason.
-        for f in ("wf.py", "wfcommon.py", "outcome.py", "park_watch.py"):
+        # ships it) — park_watch.py rides here for the same reason. T14 (w1-15):
+        # the notice funnel is executed from wf_notice.py at import under the same
+        # law (wf.py's sibling_path assert + the funnel is required), and pack.py
+        # ships it — stage it too.
+        for f in ("wf.py", "wfcommon.py", "outcome.py", "park_watch.py", "wf_notice.py"):
             (install / f).write_text((ROOT / f).read_text())
         fake_bin = install / "fake-hermes"          # child lives IN the install dir
         fake_bin.write_text(FAKE)

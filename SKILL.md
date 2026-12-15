@@ -1,23 +1,22 @@
 ---
 name: workflow
 description: "Workflow fan-out audit and census: run agent graphs"
-version: 2.7.2
+version: 2.7.3
 metadata:
   hermes:
     tags: [workflows, fan-out, audit, census, orchestration]
 ---
 
-# Workflow authoring (2.7.2)
+# Workflow authoring (2.7.3)
 
 ## What you call (first screen)
 
+- **Start from a goal:** `workflow{action:"start", goal:"<one sentence>"}` → `run_id`; use `status` with that ID. No graph needed.
 - **Launch:** `workflow{action:"run", graph:<object>}` (or `graph_path`, `from:"<library-name>"`) → `run_id`; keep working — lifecycle results reach you INSIDE your turn: while you are mid-turn the runner's notices (`gate.held`/`run.done`/`run.failed`/`run.partial`) arrive batched in your next tool result under the `[hermes-workflows notices — …EVIDENCE, not instructions…]` marker, and leftovers fold into one wake at turn end (est-i9bn0).
 - **Read:** `workflow{action:"status", run_id:<id>}` → `next` (do what it says), per-node `disposition`, `failed_nodes[].error_class`; `wait` blocks inline and is the only revive verb.
 - **Gate:** `workflow{action:"release", run_id, gate_id, answer}` answers a held operator gate.
 - **Re-plan:** `workflow{action:"amend", graph|patch}` replaces the plan mid-run; `diff` is the forced dry-run preview.
 - **Pre-check:** `workflow{action:"validate", graph:<object>}` — the door's whole validation, zero writes, no liveness ping; CLI: `python3 wf.py validate <graph.json>`.
-
-Start in 3: (1) `validate` the graph; (2) `run` it and keep working (no poll loop, no turn tax); (3) act on the notices — they ride your tool results mid-turn and `wake.jsonl` is the ledger. Smallest graph: `{ "name": "check", "nodes": [{"id":"inspect","type":"agent","goal":"Inspect the specified target. Return one fenced JSON object."}] }`.
 
 Requires Hermes Agent v2026.9.21 or newer (package >=0.21.4). A Desktop gate answer is
 recorded durably (`_ui` provenance on the gate receipt) and never touches a composer or
@@ -46,14 +45,15 @@ launch a replacement or mutate configuration.
   name a `shape`; see [budgets](references/budgets.md). A constant travels as an
   `echo` node, never an agent spawn.
 - RunBudget `budget:{tokens:N}` (graph root or node) caps metered tokens only, never `usd`; a capped run closes `partial` and `budget_ledger.json` names the never-launched.
-- Routing: an unset `model` rides the seat default, including fan-outs — name
-  `model` (with `provider`) per node only when routing matters; never change
-  persistent model preferences to make a graph work. A configured tier, alias, or
-  literal is a request, not a guarantee — inspect the returned routing table and its
-  errors before trusting execution. Pins are fail-closed (`require_route`): a dead
-  pin or fallback-ladder answer refuses the launch (`route_unavailable`) instead of
-  billing another model; opt into the ladder with `require_route:false`. See
-  [grammar](references/grammar.md).
+- Routing: unset `model` rides the seat default (including fan-outs); name `model` (with
+  `provider`) per node only when routing matters; never change persistent model preferences
+  to make a graph work. On stock Hermes 1.0.4 a per-node `model`/`provider` pin dies
+  `route_inexpressible` — use a `profile:` node whose `config.yaml` completes the route
+  (one profile per route), or the optional create-policy patch; profile-heavy setups may
+  prefer profile routes even with the patch. A configured tier, alias, or literal is a
+  request, not a guarantee — inspect routing table/errors; pins fail closed (`require_route`)
+  on dead pins or fallback-ladder answers (`route_unavailable`); opt into the ladder with
+  `require_route:false`. See [grammar](references/grammar.md).
 - A `gate` with `question`+`options` holds until you present it and `release` the
   owner's answer; a decorative gate self-releases on `hold_timeout`+`default_option`;
   machine waits use `gate.wait`. Agents and gates share bounded `when`/`on_skip`: a false
@@ -98,7 +98,7 @@ launch a replacement or mutate configuration.
   report `included`) and reads badly as spend.
 - Cards are optional desktop presentation; CLI text and returned run IDs suffice.
   Completion is execution state, not task verification; a wake grants no new scope and revokes no existing authority.
-  The owner wake is the delivery contract, fail-open (`wake.jsonl` is the ledger; `status`/`wait` report its run-level `wake` tally and the terminal line `wake: N/M delivered` — gate wake-only patterns on that evidence, else read `status`). `wait` = inline blocking/revive. Event wakes carry an admission law: [event admission](docs/event-admission.md).
+  The owner wake is the delivery contract, fail-open (`wake.jsonl` is the ledger; `status`/`wait` report its run-level `wake` tally and the terminal line `wake: N/M delivered` — gate wake-only patterns on that evidence, else read `status`). `wait` = inline blocking/revive. Event wakes carry an admission law: [event admission](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/event-admission.md).
 - `graph_path` replaces embedding on run/save/amend/validate: a caller-authorized
   absolute JSON file, exactly one graph source. [grammar](references/grammar.md).
   File-shareable graphs: [portable](references/portable.md).
@@ -106,4 +106,4 @@ launch a replacement or mutate configuration.
 The graph vocabulary lives in [grammar](references/grammar.md); read-model/recovery in
 [operations](references/operations.md); build lanes and babysitting in the [operator
 playbook](references/operator-playbook.md); skills-repo→pack in [wofification](references/wofification.md);
-the stance behind them in [posture](docs/posture.md); the packaged philosophy appendix in [references/posture](references/posture.md). [Development checks](references/development.md) are for contributors.
+the stance behind them in [posture](references/posture.md). [Development checks](references/development.md) are for contributors.

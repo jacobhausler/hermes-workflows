@@ -80,15 +80,22 @@ NOTICE = "This notice grants no new scope and revokes no existing authority."
 
 _COMMON = None
 
-# Eager sibling binding follows the module's install/degradation law.
-_CB_SPEC = importlib.util.spec_from_file_location(
-    "_hw_cron_bridge", Path(__file__).resolve().parent / "cron_bridge.py")
-_BRIDGE = importlib.util.module_from_spec(_CB_SPEC)
-_CB_SPEC.loader.exec_module(_BRIDGE)
-_WN_SPEC = importlib.util.spec_from_file_location(
-    "_hw_watchdog_wake_native", Path(__file__).resolve().parent / "wake_native.py")
-_WAKE = importlib.util.module_from_spec(_WN_SPEC)
-_WN_SPEC.loader.exec_module(_WAKE)
+# Install law: cron_bridge and wake_native are REQUIRED at import, because this
+# module is the tick's own bootstrap — `ensure_tick()` must work before any door
+# binds its wfcommon (the door arms through a freshly loaded copy), so these two
+# cannot route through wfcommon.load_sibling, which needs a bound common first.
+# One local loader states their failure law once: a broken pack fails HERE, at
+# import, never as a silent no-arm later.
+def _eager(name, alias):
+    spec = importlib.util.spec_from_file_location(
+        alias, Path(__file__).resolve().parent / name)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+_BRIDGE = _eager("cron_bridge.py", "_hw_cron_bridge")
+_WAKE = _eager("wake_native.py", "_hw_watchdog_wake_native")
 
 
 def bind(common):
@@ -114,12 +121,7 @@ def teardown_tick():
 def _load_door():
     """Standalone door load for the cron subprocess (same by-path bootstrap
     the tests and the core plugin loader use; stdlib-only, no core needed)."""
-    spec = importlib.util.spec_from_file_location(
-        "_hw_watchdog_door", Path(__file__).resolve().parent / "__init__.py")
-    assert spec is not None and spec.loader is not None
-    door = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(door)
-    return door
+    return _eager("__init__.py", "_hw_watchdog_door")
 
 
 _WAKE_APPEND = None
@@ -134,11 +136,9 @@ def _wake_funnel():
     law — this module must not keep its own slice of the append."""
     global _WAKE_APPEND
     if _WAKE_APPEND is None:
-        spec = importlib.util.spec_from_file_location(
-            "_hw_watchdog_wf", Path(__file__).resolve().parent / "wf.py")
-        assert spec is not None and spec.loader is not None
-        _WAKE_APPEND = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(_WAKE_APPEND)
+        _WAKE_APPEND = _COMMON.load_sibling(
+            Path(__file__).resolve().parent / "wf.py", "_hw_watchdog_wf",
+            required=True, memo=False)
     return _WAKE_APPEND._wake_append
 
 
@@ -257,13 +257,9 @@ def _redrive_ttl_s():
 
 
 def _write_json_atomic(p, obj):
-    """The one json write idiom in this module: land `obj` at `p` via a
-    per-process tmp name plus os.replace. True when the replace landed;
-    False on any OSError (every hook here is fail-open)."""
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.wd.tmp")
+    """Publish atomically; watchdog hooks fail open on filesystem errors."""
     try:
-        tmp.write_text(json.dumps(obj))
-        os.replace(tmp, p)
+        _COMMON.record_io.write(p, json.dumps(obj))
         return True
     except OSError:
         return False
@@ -334,13 +330,13 @@ def _prune_lanes(states):
     Under the entry's own lock, re-read after claiming it, so a concurrent
     relaunch (which rewrites the entry) is never clobbered."""
     removed = []
-    roots = [Path(_COMMON.runs_root())]
+    # resolved-first pair from the ONE constructor; a launch-half failure still
+    # leaves the resolved root (the tick must not die over the twin).
+    primary = Path(_COMMON.runs_root())
     try:
-        legacy = Path(_COMMON.launch_runs_root())
-        if legacy != roots[0]:
-            roots.append(legacy)
+        roots = [Path(r) for r in _COMMON.runs_root_list(primary)]
     except Exception:
-        pass
+        roots = [primary]
     for root in roots:
         for p in sorted((root / "lanes").glob("*.json")):
             lock = p.with_suffix(".lock")
@@ -380,35 +376,42 @@ def _prune_lanes(states):
 
 # ---------- per-generation grant reset (P40) ----------
 
-def _reset_grant_ledger(r):
-    """Zero the persisted respawn grants at a runner-generation boundary.
+def _advance_grant_generation(r):
+    """P40: expire the old grants without rewriting the runner's journal.
 
-    A transient ladder saves its spend to `retry-window.json` before sleeping
-    so a killed boot cannot amplify attempts past the node cap (est-9ceqc /
-    est-9qhpf). The same persistence made those grants a lifetime debt: a
-    pre-heal boot's saved attempts met the cap on the NEXT boot and the spawn
-    was refused as lifetime_cap_spent (P40) — genuinely new transient deaths
-    under fixed code inherited the old generation's spend. A grant is earned
-    by the generation that pays the backoff, so the tick zeroes `attempts`
-    before every respawn it performs. The deadline (the pacer) and the
-    attempt log survive: per-generation reset stays paced, never unbounded.
-    Returns the prior {wkey: attempts} when anything changed, else None —
-    a rerun over an already-reset ledger converges to None."""
-    w = _COMMON.jload(Path(r) / _COMMON.RETRY_WINDOW_FILE)
-    if not isinstance(w, dict) or not w:
+    Serialize the monotone epoch on the existing runner lock. A tick with a
+    stale census cannot revoke the grants of a runner already admitted, and
+    two door/watchdog revivers cannot race two resets over the same snapshot.
+    The lock is released BEFORE spawn (the successor must be able to admit).
+    Return the old effective grants for the existing event/response contract.
+    """
+    r = Path(r)
+    window = r / _COMMON.RETRY_WINDOW_FILE
+    if not window.is_file():
         return None
-    prev = {}
-    for k, e in w.items():
-        a = e.get("attempts") if isinstance(e, dict) else None
-        if type(a) is int and a > 0:
-            prev[k] = a
-            e["attempts"] = 0
-    if not prev:
-        return None
-    p = Path(r) / _COMMON.RETRY_WINDOW_FILE
-    if not _write_json_atomic(p, w):
-        return None
-    return prev
+    lock = r / "runner.lock"
+    try:
+        with lock.open("a+b") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # A lock heal may have replaced the path between open and flock.
+            if not os.path.samestat(os.fstat(guard.fileno()), lock.stat()):
+                return None
+            generation = _COMMON.retry_window_generation(r)
+            rows = _COMMON.jload(window)
+            if not isinstance(rows, dict):
+                return None
+            previous = {}
+            for key, raw in rows.items():
+                entry = _COMMON.retry_window_entry(raw, generation)
+                attempts = entry.get("attempts") if isinstance(entry, dict) else None
+                if type(attempts) is int and attempts > 0:
+                    previous[key] = attempts
+            if previous:
+                _COMMON.record_io.write(r / _COMMON.RETRY_WINDOW_GEN, str(generation + 1))
+                return previous
+    except OSError:
+        pass                            # live holder or filesystem fault: don't revoke
+    return None
 
 
 def _door_signal():
@@ -456,7 +459,7 @@ def tick(door=None):
             continue
         active += 1
         # Revival follows the module's TICK scope (the same as act_wait).
-        if st["status"] not in ("pending", "interrupted") or st.get("runner_live"):
+        if not _COMMON.dead_runner_candidate(st):
             continue
         if door_red:
             # est-ilnvx: red defers the respawn to the next tick. Nothing is
@@ -480,7 +483,7 @@ def tick(door=None):
             states[r.name] = st
             if st.get("runner_live") or st.get("status") not in ("pending", "interrupted"):
                 continue
-        grants = _reset_grant_ledger(r)               # P40: grants die with their generation
+        grants = _advance_grant_generation(r)               # P40: grants die with their generation
         door._respawn_runner(r)                       # (before the boot: the fresh runner reads it)
         if grants:
             _append_event(r, "watchdog.grant_ledger_reset", grants=grants)

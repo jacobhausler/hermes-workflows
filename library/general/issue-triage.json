@@ -24,7 +24,6 @@
       {
         "id": "intake",
         "type": "agent",
-        "model": "worker",
         "shape": "recon",
         "schema": {
           "type": "object",
@@ -47,7 +46,6 @@
       {
         "id": "classify",
         "type": "agent",
-        "model": "worker",
         "shape": "review",
         "after": ["intake"],
         "schema": {
@@ -64,7 +62,6 @@
       {
         "id": "lap-report",
         "type": "agent",
-        "model": "manager",
         "shape": "publish",
         "after": ["classify"],
         "schema": {

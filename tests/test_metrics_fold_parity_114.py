@@ -11,12 +11,19 @@ value, or the key is absent on both — and no level ever reports a numeric
 surface, so its rule is the same numeric-or-absent contract driven from the shared
 fixture rows.
 
-R8 sibling completeness — the complete fold call set (re-verified at this base):
-  - door:      __init__.py act_status per-node line fold + run total (~:3010-3037);
-  - dashboard: dashboard/plugin_api.py _view -> _fold_metrics at the node line
-               (~:163), fan-out item_metrics (~:169) and the run rollup (~:175);
-  - no third fold: `grep -rn 'api_calls|child_metrics|_fold' scripts/` is EMPTY
-               (rc=1, re-verified at 2d97807 and at this base).
+R8 sibling completeness — the complete metrics-fold call set (re-verified at
+this base):
+  - door:      __init__.py act_status -> wfcommon.run_child_metrics and the
+               per-node fold via wfcommon.node_metrics_group + run total
+               (~:5872-5925);
+  - dashboard: dashboard/plugin_api.py _view -> wfcommon.run_child_metrics
+               (~:392), node_metrics_group (~:497), fan-out item_metrics and
+               the run rollup through wfcommon.fold_child_metrics (~:520, ~:551);
+  - no third fold: scripts/ carries no metrics-fold marker (`api_calls`,
+               `api_calls_known`, `child_metrics`, `fold_child_metrics`,
+               `node_metrics_group`, `_fold_metrics`) — re-verified at this base.
+               The changelog assembler's independent `_fold` is a changelog
+               fold, not a metrics fold, and is deliberately not a marker here.
 Every fold is driven through the identical grid; each drives the SAME seeded
 sessions rows (NULL api_call_count = the issue's {api_calls: 0,
 api_calls_known: false} shape). Assertions ride the returned dicts only, never
@@ -230,12 +237,16 @@ class FoldParity114(unittest.TestCase):
                          f"item 1 reports numeric api_calls while unknown: {items[1]}")
 
     def test_r8_no_third_fold(self):
-        # The complete fold call set is door act_status + dashboard _view/_fold_metrics:
-        # scripts/ (the CLI/read-model side) must stay fold-free — re-verifies the
-        # grep that was empty at 2d97807 and at this base.
+        # The complete metric-fold call set is door act_status + dashboard _view
+        # (run_child_metrics / node_metrics_group / fold_child_metrics):
+        # scripts/ (the CLI/read-model side) must stay metric-fold-free. A bare
+        # `_fold` is not a metrics marker (scripts/changelog_assemble.py folds
+        # changelog fragments), so match the metrics fold's own surface tokens.
+        fold_tokens = ("api_calls", "api_calls_known", "child_metrics",
+                       "fold_child_metrics", "node_metrics_group", "_fold_metrics")
         hits = [p for p in (ROOT / "scripts").iterdir()
                 if p.is_file() and any(t in p.read_text(errors="replace")
-                                       for t in ("api_calls", "child_metrics", "_fold"))]
+                                       for t in fold_tokens)]
         self.assertEqual([p.name for p in hits], [],
                          "a third fold appeared under scripts/ — the parity matrix must grow")
 

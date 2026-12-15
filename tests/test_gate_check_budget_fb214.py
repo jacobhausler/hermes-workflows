@@ -83,6 +83,22 @@ def park_case(root, name, wait):
     return run, wf.park_gate(run, gate, {"g": gate}, lambda: None)
 
 
+def committed_answer(run):
+    """The gate's committed answer, read the way wfcommon.gate_answer_valid reads it.
+
+    w2-33 split, not lock: the machine default owns `gates/<id>.machine.json` (never
+    the door's `gates/<id>.json`, so an operator release landing between the park's
+    pre-empt read and its write can never be replaced by the default); the operator
+    slot stays authoritative and pre-split runs carry their auto-release there. Both
+    faces are the same record shape, so the case reads the slot that exists instead
+    of pinning one of the two.
+    """
+    for p in (run / "gates" / "g.json", run / "gates" / "g.machine.json"):
+        if p.exists():
+            return json.loads(p.read_text())
+    raise FileNotFoundError(run / "gates" / "g.machine.json")
+
+
 def engine_case(root):
     # A 0.6s probe under a 0.2s cadence releases ONLY because the budget is
     # decoupled: at base every attempt was SIGKILLed at the cadence wall and
@@ -93,7 +109,7 @@ def engine_case(root):
         "every_s": 0.2, "check_timeout_s": 5, "timeout_s": 30})
     check(outcome == "released", "sleep(0.6) probe releases under a 0.2s cadence + 5s budget", outcome)
     check(time.time() - t0 < 10, "the release lands inside a tenth of the park budget (no base-style 30s burn)")
-    answ = json.loads((run / "gates" / "g.json").read_text())
+    answ = committed_answer(run)
     check(answ["answer"] == "check" and answ["last_exit"] == 0 and answ["attempt"] == 1,
           "released answer is a genuine first attempt", answ)
     check(answ["check_budget_s"] == 5.0, "the committed record names the actual per-attempt cap", answ)

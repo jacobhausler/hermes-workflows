@@ -73,7 +73,16 @@ r = RUNS / "mnd-hold"
 (r / "run.json").write_text(json.dumps({"owner": {"session_id": "hold-mnd"}}))
 (r / "wake_protocol").write_text("runner-authored/v1")
 _SINCE = time.time() - 123
-(r / "gates" / "g1.held.json").write_text(json.dumps({"since": _SINCE}))
+
+
+def stamp_hold(gate):
+    (r / "gates" / "g1.held.json").write_text(json.dumps({
+        "since": _SINCE, "_def": wf.efp({"g1": gate}, gate),
+        "fp_rule_version": wf.FP_RULE_VERSION,
+    }))
+
+
+stamp_hold(GATE)
 
 def rows():
     return [json.loads(l) for l in (r / "wake.jsonl").read_text().splitlines()]
@@ -116,6 +125,14 @@ check("machine-readable subject on the row (stdlib parse, no substring hunting)"
 # ---- re-fire: an amended question adjudicates against the last hold ----
 amended = dict(GATE, question="Ship the change? v2 (Bearer SYNTHHOLD says hi)")
 (r / "graph.json").write_text(json.dumps({"name": "mnd-hold", "nodes": [amended]}))
+# The preceding definition's marker is still present. The notice may date
+# from the prior delivery, but not from that stale marker's older epoch.
+stale, _ = wf._gate_hold_pointers(r, "gate.held", "g1:hdefB", "g1", None, rows())
+check("the amended gate cannot inherit an older definition's marker clock",
+      dict(stale)["gate_held_at"] == row["ts"], str(dict(stale)["gate_held_at"]))
+# Supply a valid face at the same controlled epoch to keep the notice-render
+# timestamp assertions independent of the scheduler's choice of a new epoch.
+stamp_hold(amended)
 wf.notify(r, "gate.held", key="g1:hdefB", node="g1")
 row2 = rows()[-1]
 t2 = row2["text"]

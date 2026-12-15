@@ -18,6 +18,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const plugin = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -38,8 +39,9 @@ const cardSrc = grab('function DirectiveCard({ id }) {')
 const inertSrc = grab('function DirectiveInert({ id }) {')
 const raSrc = grab('export function retryAvailability(run) {')
 const retryEvents = plugin.match(/^const RETRY_EVENTS = [^\n]+/m)[0]
-const TERMINAL = new Set(['done', 'failed', 'stopped', 'partial'])
-const runIsTerminal = r => typeof r?.terminal === 'boolean' ? r.terminal : TERMINAL.has(r?.status)
+// The terminal law is the MODULE's exported predicate — this file declares no
+// copy of the vocabulary (w2-03).
+const { runIsTerminal } = await loadPlugin()
 const retryAvailability = new Function('runIsTerminal', `${retryEvents}\n${raSrc}; return retryAvailability`)(runIsTerminal)
 
 const jsx = (type, props, key) => ({ type, props: props || {}, key })

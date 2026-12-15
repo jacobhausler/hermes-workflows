@@ -70,9 +70,21 @@ def main() -> None:
                 )
         first_bytes, second_bytes = first.read_bytes(), second.read_bytes()
         check("identical source trees produce byte-identical archives", first_bytes == second_bytes)
-        check("sidecar pins the archive bytes",
-              first.with_suffix(".zip.sha256").read_text(encoding="utf-8")
-              == f"{hashlib.sha256(first_bytes).hexdigest()}  first.zip\n")
+        # Two-row sidecar, two verification stages (INSTALL.md's block):
+        # row 1 is the ZIP and resolves pre-extract; row 2 is the generated
+        # install.json, which cannot exist until after extraction. Pinning the
+        # order is what makes the documented pre-extract check truthful.
+        sidecar_rows = first.with_suffix(".zip.sha256").read_text(encoding="utf-8").splitlines()
+        check("sidecar pins the archive bytes (row 1, pre-extract)",
+              len(sidecar_rows) == 2
+              and sidecar_rows[0] == f"{hashlib.sha256(first_bytes).hexdigest()}  first.zip")
+        check("sidecar row 2 is the install.json digest at its archive-relative path",
+              len(sidecar_rows) == 2 and sidecar_rows[1].startswith(
+                  hashlib.sha256(zipfile.ZipFile(first).read(
+                      f"hermes-workflows-{VERSION}/install.json")).hexdigest())
+              and sidecar_rows[1].endswith(f"  hermes-workflows-{VERSION}/install.json"))
+        check("pre-extract a full sidecar check is expected to fail (row 2 is not on disk)",
+              not (temp / f"hermes-workflows-{VERSION}/install.json").exists())
 
         with zipfile.ZipFile(first) as archive:
             members = set(archive.namelist())
@@ -94,7 +106,7 @@ def main() -> None:
                       "examples/build/quorum-probe.workflow.json",
                       "examples/build/census-fanout.workflow.json", "examples/review/escalation-ladder.workflow.json", "examples/build/bulk-transform.workflow.json", "examples/build/admission-lap.workflow.json",
                       "examples/release/release-lifecycle.workflow.json", "examples/release/issue-to-pr.workflow.json", "examples/release/submit-pr.workflow.json", "references/portable.md",
-                      "tests/test_packaging.py", "tests/test_fanout_ui.mjs", "tests/test_card_frontend_contract.mjs",
+                      "tests/test_fanout_ui.mjs", "tests/test_card_frontend_contract.mjs",
                       "tests/fixtures/mac-source.txt", "tests/test_inline_header.mjs",
                       "tests/fixtures/fanout-live-24.mjs",
                       "references/grammar.md", "references/operations.md",
@@ -122,8 +134,7 @@ def main() -> None:
             check("audit helper ships: scripts/pr_tag_audit.py is in the ZIP (explicit include decision)",
                   "scripts/pr_tag_audit.py" in packed_scripts)
             check("pack-list contract: ZIP scripts/ set equals the exact declared packed set",
-                  packed_scripts == {"scripts/pack.py",
-                                      "scripts/pr_tag_audit.py", "scripts/suite.py",
+                  packed_scripts == {"scripts/pr_tag_audit.py", "scripts/suite.py",
                                       # est-zee7e: the pin-delta re-pin gate ships
                                       # because its shipped test exec-loads it from
                                       # the package root (est-4vnq finding-4 shape).
@@ -147,7 +158,11 @@ def main() -> None:
                                       "scripts/wofify.py",
                                       # est-clrlx (PR #547): the release merge gate ships
                                       # beside its shipped test (est-4vnq finding-4 law).
-                                      "scripts/release_merge_gate.py"})
+                                      "scripts/release_merge_gate.py",
+                                      # T15 / w1-14: the read-only liveness-shadow census
+                                      # ships beside the read model it measures (the same
+                                      # finding-4 rule; wfcommon.liveness_shadow is the law).
+                                      "scripts/liveness_shadow.py"})
             # wf165d: the no-silent-middle half only has a premise in a REPO
             # checkout — the source-only scripts (make_public.py,
             # lane_recover.py) never travel inside the ZIP, so from the
@@ -168,29 +183,32 @@ def main() -> None:
                 test_side_source_only = {"make_public.py", "lane_recover.py",
   # est-d2eyc (PR #467, SH-07): estate shelf census — scans the shelf library,
   # run-dir roots, and seat profiles; source-only, declared in pack.py
-  # SOURCE_ONLY_SCRIPTS.
+  # DENIED_PATHS.
   "shelf-census.py",
   # ci-P1 (NEXTGEN-CI (e)): estate-ci observe instruments (timing/registry/
   # md-input census + preflight observer); source-only, declared in pack.py
-  # SOURCE_ONLY_SCRIPTS.
+  # DENIED_PATHS.
   "timing_observe.py", "registry_observe.py", "md_inputs_observe.py",
   "ci_preflight_observe.py",
   # #477 (est-xl5n5): the gate lint is the refuse seam of source-only
-  # make_public.py; declared source-only in pack.py SOURCE_ONLY_SCRIPTS.
+  # make_public.py; declared source-only in pack.py's DENIED_PATHS.
   "gate_lint.py",
   "admission_ledger.py",
   # est-0izi7 (PR #531): the changelog.d fragment assembler is release-commit
   # tooling over the checkout's changelog.d/ — declared source-only in pack.py
-  # SOURCE_ONLY_SCRIPTS.
+  # DENIED_PATHS.
   "changelog_assemble.py",
   # est-fj629 (gauntlet-1 line 9): the census scan-latency bench regenerates
   # docs/measurements/census-scan-latency.json — measurement tooling, declared
-  # source-only in pack.py SOURCE_ONLY_SCRIPTS.
+  # source-only in pack.py's DENIED_PATHS.
   "bench_census_latency.py",
   # est-orcj9.18.1 (PR #927): the skip-ledger blast-radius census audits the
   # shelf library, run-dir roots, and repo examples — estate vocabulary,
-  # declared source-only in pack.py SOURCE_ONLY_SCRIPTS.
-  "skip_ledger_census.py"}
+  # declared source-only in pack.py DENIED_PATHS.
+  "skip_ledger_census.py",
+  # hwsep-qo3: the builder runs from the checkout, never from the ZIP — a
+  # shipped pack.py would let an installed seat rebuild a different archive.
+  "pack.py"}
                 check("pack-list contract: every repo scripts/*.py is packed or declared source-only (no silent middle)",
                       {p.name for p in (ROOT / "scripts").glob("*.py")} ==
                       {Path(s).name for s in packed_scripts} | test_side_source_only)
@@ -199,8 +217,35 @@ def main() -> None:
                 assert ledger_spec is not None and ledger_spec.loader is not None
                 pack_ledger = importlib.util.module_from_spec(ledger_spec)
                 ledger_spec.loader.exec_module(pack_ledger)
-                check("ledger cross-check: the test-side source-only set equals pack.py SOURCE_ONLY_SCRIPTS",
-                      test_side_source_only == {Path(n).name for n in pack_ledger.SOURCE_ONLY_SCRIPTS})
+                # The ledger moved from an include table to index-minus-denylist
+                # (hwsep-qo3): the cross-check follows — the test-side set must
+                # equal the scripts/*.py rows the denylist actually denies, and
+                # every one of them must really be refused by _denied().
+                denied_scripts = {Path(n).name for n in pack_ledger.DENIED_PATHS
+                                  if n.startswith("scripts/") and n.endswith(".py")}
+                check("ledger cross-check: the test-side source-only set equals pack.py's denied scripts",
+                      test_side_source_only == denied_scripts)
+                check("ledger cross-check: every source-only script is denied by pack.py's own predicate",
+                      all(pack_ledger._denied(f"scripts/{name}")
+                          for name in sorted(test_side_source_only)))
+                check("the builder itself never ships (scripts/pack.py is denied)",
+                      root + "scripts/pack.py" not in members
+                      and pack_ledger._denied("scripts/pack.py"))
+                check("every builder-driving test is source-only with a reason (hwsep-qo3)",
+                      all(n in pack_ledger.DENIED_PATHS
+                          for n in pack_ledger.SOURCE_ONLY_TESTS)
+                      and all(root + n not in members for n in pack_ledger.SOURCE_ONLY_TESTS)
+                      and all(pack_ledger.SOURCE_ONLY_TESTS[n].strip()
+                              for n in pack_ledger.SOURCE_ONLY_TESTS))
+                # The rename law is about the EIGHT extracted files: each is
+                # nested once and no flat twin survives. New flat notice tests
+                # (sibling/alias pins) are not renames and are allowed.
+                _nested = {m.rsplit("/", 1)[-1] for m in members
+                           if m.startswith(root + "tests/notice/test_notice_")}
+                _flat = {m.rsplit("/", 1)[-1] for m in members
+                         if m.startswith(root + "tests/test_notice_")}
+                check("renamed notice tests are reachable at their new path (hwsep-awr), old flat names gone",
+                      len(_nested) == 8 and not (_nested & _flat))
             else:
                 print("SKIP pack-list repo-side half: no .git — running from an "
                       "unpacked ZIP/archive, where the premise does not exist")
@@ -264,6 +309,9 @@ def main() -> None:
                   root + "tests/conftest.py" in members)
             checksum_text = archive.read(root + "SHA256SUMS").decode("utf-8")
             rows = [line.split("  ", 1) for line in checksum_text.splitlines()]
+            check("AGENTS.md stays in the repository, out of the ZIP and its source ledger",
+                  (ROOT / "AGENTS.md").is_file() and root + "AGENTS.md" not in members
+                  and all(row[-1] != "AGENTS.md" for row in rows))
             check("SHA256SUMS verifies every pinned source entry",
                   bool(rows) and all(len(row) == 2 and root + row[1] in members
                                      and hashlib.sha256(archive.read(root + row[1])).hexdigest() == row[0]
@@ -281,6 +329,20 @@ def main() -> None:
             with zipfile.ZipFile(first) as archive:
                 archive.extractall(unpacked)
             pkg = unpacked / root.rstrip("/")
+            doc_gate = [sys.executable, "tests/test_docs_surface_drift.py"]
+            result = subprocess.run(doc_gate, cwd=pkg, capture_output=True, text=True, timeout=30)
+            check("the shipped doc gate passes on the extracted ZIP without Git or the packer",
+                  result.returncode == 0 and "PASS 8 " in result.stdout
+                  and "unresolved=0 " in result.stdout)
+            # Leave a target on disk but not in SHA256SUMS. The existing gate
+            # must reject a new local link to it, not switch to a directory scan.
+            (pkg / "AGENTS.md").touch()
+            with (pkg / "README.md").open("a", encoding="utf-8") as readme:
+                readme.write("\n[Unshipped contributor guide](AGENTS.md)\n")
+            result = subprocess.run(doc_gate, cwd=pkg, capture_output=True, text=True, timeout=30)
+            check("check 8 rejects a link to a denied doc even when it exists on disk",
+                  result.returncode == 1 and "FAIL 8 " in result.stdout
+                  and "link AGENTS.md" in result.stdout)
             core_allowlist = {"hermes_constants", "fastapi"}  # supplied by the pinned /opt/hermes env
             missing: dict[str, list[str]] = {}
             for test_file in sorted(pkg.glob("tests/test_*.py")):
@@ -338,7 +400,7 @@ def main() -> None:
     # was the other half of this row's title, so the loop took the one-read
     # shape and keeps the documented behavior with a pin instead.
     # Repo-side premise only: make_public.py is source-only (pack.py
-    # SOURCE_ONLY_SCRIPTS), so an unpacked-ZIP run has no script to execute —
+    # DENIED_PATHS), so an unpacked-ZIP run has no script to execute —
     # same SKIP posture as the pack-list leg.
     if (ROOT / ".git").exists():
         def publish_fixture(files: dict[str, bytes]) -> tuple[int, str, set[str] | None]:

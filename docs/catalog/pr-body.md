@@ -92,11 +92,20 @@ tags newest → older: `v2026.9.24` PASS, `v2026.9.21` PASS, `v2026.9.14` FAIL
 
 ## Relationship to a patched core
 
-None required. Stock Hermes records a child that dies on its turn cap as
+The plugin runs on stock Hermes. Stock graphs can route nodes through the active
+profile's default or through a node `profile:`; that covers ordinary role-heavy
+setups. A per-node explicit `model`/`provider` pin needs a core that carries
+the gateway create-policy fix (`workflow-create-policy`, P07): stock Hermes
+1.0.4 refuses `-m`/`--provider` when the child resumes its titled session and
+records `route_inexpressible`. Without the patch, give each route a profile and
+select it with `profile:`; a node carrying both `profile` and a pin still fails.
+
+Stock Hermes also records a child that dies on its turn cap as
 `error_class: unknown` (partial output and log preserved). Upstream PR #121041
 (CLOSED unmerged as of 2026-12-07) would add `turn_exit_reason` to the quiet
-turn report; with the optional patch the same death is typed `cap_exhausted`.
-The plugin reads the field if present and says `unknown` if not — if an
-upstream release ever writes it natively, the distinction disappears. Nothing
-auto-patches anyone's core, and `status` reports which tier a failed
-child ran under (`turn_report: typed|untyped`).
+turn report; with the optional turn-report patch the same death is typed
+`cap_exhausted`. The plugin reads the field if present and says `unknown` if not
+— if an upstream release ever writes it natively, the distinction disappears.
+Nothing auto-patches anyone's core, and `status` reports which tier a failed
+child ran under (`turn_report: typed|untyped`). Patch details and the decision
+table live in `docs/patched-core.md`.

@@ -160,6 +160,23 @@ def strag_lines(r):
             out.append(e)
     return out
 
+def misfire_rows(r):
+    """w3-23: the misfire census rows — a wake that named an item which then
+    committed inside ONE grace window of the wake."""
+    p = r / "events.jsonl"
+    if not p.exists():
+        return []
+    out = []
+    for line in p.read_text().splitlines():
+        try:
+            e = json.loads(line)
+        except Exception:
+            continue
+        if e.get("event") == "fanout.straggler_misfire":
+            out.append(e)
+    return out
+
+
 def strag_wakes(r):
     p = r / "wake.jsonl"
     if not p.exists():
@@ -207,6 +224,9 @@ if lb:
           str(e.get("oldest_open_age_s")))
     check("B silent-classification field present (budget_cue-derived)",
           isinstance(e.get("silent"), list), str(e.get("silent")))
+check("B a straggler that lands ~10 s after the wake is NOT a misfire "
+      "(the counter would be useless if it counted every slow tail)",
+      misfire_rows(rb) == [], json.dumps(misfire_rows(rb))[:200])
 wb = strag_wakes(rb)
 check("B fat tail: EXACTLY ONE straggler wake probe row", len(wb) == 1,
       f"rows={json.dumps(wb)[:300]}")
@@ -268,6 +288,37 @@ check("C zero straggler-watchdog errors (pre-fix: the verdict instant raised and
       len(errs_c) == 0, f"errors={json.dumps(errs_c)[:300]}")
 check("C run completes (the smoke observes, it does not interfere)",
       json.loads((rc_ / "nodes" / "fan.json").read_text())["status"] == "done")
+
+# ---- D. w3-23 misfire census: the rule, then the wave wiring.
+_rule = getattr(wf, "_straggler_misfire", None)
+check("D rule: an item the wake NAMED that commits 1 s after a 4 s-grace wake is"
+      " a misfire", _rule is not None and _rule(1000.0, 4, {4, 5}, set(), 1001.0, 4.0))
+check("D rule: exactly one window counts as inside (boundary is inclusive)",
+      _rule is not None and _rule(1000.0, 4, {4}, set(), 1004.0, 4.0))
+check("D rule: past the window is a genuine straggler, not a misfire",
+      _rule is not None and not _rule(1000.0, 4, {4}, set(), 1004.01, 4.0))
+check("D rule: an item the wake did NOT name is never a misfire",
+      _rule is not None and not _rule(1000.0, 9, {4, 5}, set(), 1000.1, 4.0))
+check("D rule: no wake fired => no misfire (the counter cannot precede the event)",
+      _rule is not None and not _rule(None, 4, set(), set(), 1000.1, 4.0))
+check("D rule: one row per (wake, item) — an already-counted item stays counted off",
+      _rule is not None and not _rule(1000.0, 4, {4}, {4}, 1000.1, 4.0))
+# A forced POSITIVE at the wave level is deliberately not asserted: whether a
+# named item lands inside the window is exactly the measurement the counter
+# exists to report, and a fixture tuned to force it would be tuning the
+# observation (child startup alone varies 1-25 s between a quiet host and a
+# loaded one, which is the same order as the window). So the wave leg pins the
+# two things that are invariant: the counter never invents a row for a cohort
+# whose items landed outside the window (case B: 2 s grace, ~10 s late), and any
+# row that does appear is honest — a named index, inside the window, one per
+# (wake, item). The positive path is the pure rule above plus the log call that
+# reads it.
+check("D wiring: no misfire row for a cohort whose named items landed far outside"
+      " the window", misfire_rows(rb) == [], json.dumps(misfire_rows(rb))[:200])
+check("D wiring: the counter rides the same census the wake row names (a fired wake"
+      " left a stragglers row in each wave ledger)",
+      len(strag_lines(rb)) == 1 and len(strag_lines(rc_)) >= 1,
+      f"b={len(strag_lines(rb))} c={len(strag_lines(rc_))}")
 
 print("DONE fanout_stragglers_nxr", "OK" if fails == 0 else "FAIL")
 sys.exit(0 if fails == 0 else 1)

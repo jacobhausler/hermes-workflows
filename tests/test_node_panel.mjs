@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -61,10 +62,10 @@ const code = [
   constGrab('EDGE_TONE'), constGrab('FACT_TONE'), constGrab('UNKNOWN'), constGrab('TAIL_BYTES'),
   constGrab('defaultTabFor'), constGrab('unk'), constGrab('factText'), constGrab('logBase'), constGrab('attemptNo'),
   constGrab('idleS'), grab('activityOf'),
-  grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
-  constGrab('fanCounts'), constGrab('fanSummary'),
   grab('useNodeLogTail'), grab('modelOf'), grab('modelChip'), grab('NodePanel')
 ].join('\n')
+
+const { fanItems, itemLabel, renderGoal, fanCounts, fanSummary } = await loadPlugin()
 
 let queries = [] // every useQuery config the panel builds, in build order
 let apiUrls = [] // every URL an api() call actually fetched
@@ -80,6 +81,8 @@ function render({ detail, sel, fanItem = null, tab = null, running }) {
     // 2.1 (N02): the dive is rendered INSIDE the panel now — the harness
     // feeds the hook/adapter identifiers the DivePanel body resolves.
     'useRef', 'useEffect', 'host',
+    // The fan view-model is the MODULE's (harness import), never a slice.
+    'fanItems', 'itemLabel', 'renderGoal', 'fanCounts', 'fanSummary',
     code + '; return NodePanel'
   )(
     a => (a === $selNode ? $selNode.get() : $fanItem.get()),
@@ -98,7 +101,8 @@ function render({ detail, sel, fanItem = null, tab = null, running }) {
     'Dot', 'Badge', 'Button',
     VitalsStub,
     'Fragment', jsx, jsxs,
-    () => ({ current: null }), () => {}, { openSession: async () => {} }
+    () => ({ current: null }), () => {}, { openSession: async () => {} },
+    fanItems, itemLabel, renderGoal, fanCounts, fanSummary
   )
   return NodePanel({ detail })
 }

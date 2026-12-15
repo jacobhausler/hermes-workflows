@@ -19,6 +19,7 @@ import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(new URL(import.meta.url).pathname)
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -244,6 +245,18 @@ check('rail density: 48px rows keep the pitch, a held question is never cut', ()
   }, thisChat: false, widthTier: 'narrow' })
   const [q] = find(row, e => String(e.props?.className || '').split(/\s+/).includes('wf-fleet-question-line'))
   assert.equal(q.props.children, 'Ship the exact build?', 'the exact question text still reaches the renderer')
+})
+
+check('host PanelListRow releases its 28px single-line height for fleet rows', () => {
+  const css = String(mod.MOTION_CSS)
+  assert.match(css, /\.wf-rc11-root \.wf-fleet-row > \[data-panel-row\] \{[^}]*height: auto[^}]*min-height: 64px/,
+    'fleet rows take content height instead of the host h-7 28px pitch')
+  assert.match(css, /\.wf-rc11-root \.wf-fleet-row > \[data-panel-row\] > button \{[^}]*height: auto[^}]*min-height: 52px/,
+    'the host row button grows with the identity and keeps the open target full-height')
+  assert.match(css, /button > span:has\(\.wf-fleet-identity\) \{[^}]*white-space: normal[^}]*overflow: visible/,
+    'the host title truncate no longer clips the multi-line fleet identity')
+  assert.match(css, /\.wf-rc11-root \.wf-fleet-row > \[data-panel-row\] > span:has\(\.wf-fleet-meta-wrap\) \{[^}]*display: flex[^}]*align-items: center/,
+    'the ledger meta stays vertically centered in the grown row')
 })
 
 check('continuation fade paints only while content sits below the cut', () => {
@@ -569,7 +582,8 @@ const grab = name => {
   for (; j < src.length; j++) if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break
   return src.slice(i, j + 1)
 }
-const routeEdge = new Function(`${grab('routeEdge')}; return routeEdge`)()
+// The wire router is the MODULE's export (import-with-stub harness).
+const { routeEdge } = await loadPlugin()
 const legs = d => {
   const t = d.match(/[MHV]|-?\d+(?:\.\d+)?/g); const out = []; let x = 0, y = 0, i = 0
   while (i < t.length) {
@@ -703,6 +717,22 @@ check('band wrap clears a gate card\'s overflowing body (hb), ports still on h',
 
   const bandTexts = tree => find(tree, e => e.props?.className === 'wf-fleet-band').map(e => e.props.children)
   const pills = tree => find(tree, e => e.type === 'button' && e.props['aria-pressed'] != null)
+
+  check('narrow rail scrolls directly and selects through one full-row button', () => {
+    sdk.queries.list = { runs: ['stopped', 'held', 'running', 'done'].map(status => ({ id: status, name: status, status })) }
+    const tree = narrow.WorkflowsPane({})
+    assert.deepEqual(bandTexts(tree), ['Running · 1', 'Held · 1', 'Interrupted · 1', 'Done · 1'])
+    assert.equal(find(tree, e => e.type === sdk.ScrollArea).length, 0, 'no second SDK viewport around the scrolling rail')
+    const [list] = find(tree, e => e.props?.className?.split(' ').includes('wf-fleet-list'))
+    assert.equal(typeof list.props.onScroll, 'function')
+    const row = narrow.PaneRow({widthTier: 'narrow', run: {id: 'stop', name: 'A long title', status: 'stopped'}})
+    assert.equal(row.type, 'button')
+    assert.equal(row.props.style.height, '100%')
+    assert.equal(find(row.props.children, e => e.type === 'button').length, 0)
+    row.props.onClick()
+    assert.equal(narrow.$selRun.get(), 'stop')
+    sdk.queries.list = {runs: []}
+  })
 
   check('narrow rail paints no zero-count band (F7)', () => {
     sdk.queries.list = { runs: ['running', 'held', 'done'].map((status, i) => ({ id: `r${i}`, name: `r${i}`, status })) }

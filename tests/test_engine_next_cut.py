@@ -50,6 +50,27 @@ class EngineNextCut(unittest.TestCase):
         (run / "gates" / f"{gate}.json").write_text(json.dumps(
             {"answer": answer, "_def": wfcommon.efp(nodes, nodes[gate])}))
 
+    def release_via_door(self, run, gate, answer):
+        import importlib.util
+        saved = {k: os.environ.get(k) for k in ("HERMES_HOME", "WF_RUNS_ROOT")}
+        os.environ["HERMES_HOME"] = str(self.home)
+        os.environ["WF_RUNS_ROOT"] = str(self.home / "workflows")
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "engine_next_door_release", ROOT / "__init__.py")
+            assert spec is not None and spec.loader is not None
+            door = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(door)
+            res = door._release_core(run, gate, answer)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertTrue(res.get("ok"), res)
+        return res
+
     def states(self, run):
         return {k: v["status"] for k, v in wfcommon.run_state(run)["nodes"].items()}
 
@@ -108,17 +129,20 @@ class EngineNextCut(unittest.TestCase):
         self.assertIsNotNone(wfcommon.when_expr_ok("out.judge.clean == maybe"))
 
     def test_approve_publish_example_each_answer_runs_one_arm(self):
-        for answer, live, dead in (("publish", "publish", "rewrite"),
-                                   ("rewrite", "rewrite", "publish")):
+        for tag, answer, live, dead in (
+                ("publish", "publish", "publish", "rewrite"),
+                ("rewrite", "rewrite", "rewrite", "publish"),
+                ("scoped-publish", "publish: ship the note to prod", "publish", "rewrite"),
+                ("scoped-rewrite", "rewrite: tighten line two", "rewrite", "publish")):
             with self.subTest(answer=answer):
                 graph = self.example("approve-publish")
                 self.assertEqual(wfcommon.validate_graph_errors(graph["nodes"]), [])
                 for n in graph["nodes"]:
                     if n["type"] == "agent":
                         n["goal"] = 'JSON:{"result":"' + n["id"] + '"}'
-                run = self.run_graph("approve-" + answer, graph)
+                run = self.run_graph("approve-" + tag, graph)
                 self.step(run, "WORKFLOW_HELD")
-                self.release(run, "approve", answer)
+                self.release_via_door(run, "approve", answer)
                 self.step(run, "WORKFLOW_DONE")
                 statuses = self.states(run)
                 self.assertEqual((statuses[live], statuses[dead]), ("done", "skipped"))
@@ -127,6 +151,55 @@ class EngineNextCut(unittest.TestCase):
                 state = wfcommon.run_state(run)
                 self.assertEqual((state["status"], state["done"], state["total"]),
                                  ("done", len(graph["nodes"]), len(graph["nodes"])))
+
+    def test_gated_publish_scoped_answer_selects_exactly_one_arm(self):
+        for tag, answer, live, dead in (
+                ("publish", "publish: copy staged.bin to release/", "publish", "rewrite"),
+                ("rewrite", "rewrite: tighten line two", "rewrite", "publish")):
+            with self.subTest(answer=answer):
+                graph = self.example("gated-publish.workflow")
+                answers = {
+                    "draft": {"artifact": "note", "draft": "three lines"},
+                    "publish": {"result": "published"},
+                    "rewrite": {"result": "rewrite-requested", "handoff": "tighten"},
+                }
+                for n in graph["nodes"]:
+                    if n["type"] == "agent":
+                        n["goal"] = "JSON:" + json.dumps(answers.get(n["id"], {"ok": True}))
+                self.assertEqual(wfcommon.validate_graph_errors(graph["nodes"]), [])
+                run = self.run_graph("gated-" + tag, graph)
+                self.step(run, "WORKFLOW_HELD")
+                self.release_via_door(run, "approve", answer)
+                self.step(run, "WORKFLOW_DONE")
+                statuses = self.states(run)
+                self.assertEqual((statuses[live], statuses[dead]), ("done", "skipped"))
+                self.assertEqual((statuses[live + "_gate"], statuses[dead + "_gate"]),
+                                 ("done", "skipped"))
+                self.assertEqual(wfcommon.run_state(run)["status"], "done")
+
+    def test_triage_route_scoped_gate_answer_is_structured_for_its_consumer(self):
+        graph = self.example("triage-route.workflow")
+        answers = {
+            "intake": {"items": [], "count": 0},
+            "classify": {"has_urgent": True, "routine": [], "urgent": [],
+                         "ambiguous": [], "rule_citations": "test", "routine_empty": False},
+            "handle-urgent": {"acted": []},
+            "report": {"lane": "urgent", "seen": 0, "done": [],
+                       "ambiguous_for_owner": []},
+        }
+        for n in graph["nodes"]:
+            if n["type"] == "agent":
+                n["goal"] = "JSON:" + json.dumps(answers.get(n["id"], {"ok": True}))
+        self.assertEqual(wfcommon.validate_graph_errors(graph["nodes"]), [])
+        run = self.run_graph("triage-scoped", graph)
+        self.step(run, "WORKFLOW_HELD")
+        raw = "act: refund pw-101 up to $50"
+        self.release_via_door(run, "escalate", raw)
+        self.step(run, "WORKFLOW_DONE")
+        rec = json.loads((run / "gates" / "escalate.json").read_text())
+        self.assertEqual((rec.get("answer"), rec.get("answer_detail"), rec.get("answer_raw")),
+                         ("act", "refund pw-101 up to $50", raw))
+        self.assertEqual(self.states(run)["handle-urgent"], "done")
 
     def test_branch_example_ship_hold_and_mixed_join(self):
         for verdict, live, dead in (("ship", "ship_it", "escalate"),

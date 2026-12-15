@@ -8,12 +8,17 @@ determinism evidence, not provenance. The gate: build() refuses unless
 `git status --porcelain` over the declared pack surface is empty, with the
 documented waiver HERMES_WF_PACK_ALLOW_DIRTY.
 
-Legs U1-U7 drive the gate predicate against scratch git repos (hermetic:
+Legs U1-U8 drive the gate predicate against scratch git repos (hermetic:
 config isolation, no dependence on this checkout's state); E-legs drive the
 real scripts/pack.py subprocess at this checkout and branch on whether git
-answers here (a git checkout must refuse dirt; an unpacked ZIP root has no
-claim to gate and must still build). RED at the base commit: no refusal path
+answers here (a git checkout must gate tracked dirt; an unpacked ZIP root has
+no claim to gate and must still build). RED at the base commit: no refusal path
 exists before this fix.
+
+hwsep-qo3 note: membership is now the Git index minus a denylist, so an
+UNTRACKED file is never a candidate and never changes a ZIP byte. The untracked
+legs assert that law directly (not a removed check: the old "globs would
+swallow it" premise no longer exists).
 """
 from __future__ import annotations
 
@@ -102,13 +107,27 @@ try:
               pack.clean_gate_refusal(FAKE_SHA, root=repo) is not None)
         os.environ.pop("HERMES_WF_PACK_ALLOW_DIRTY")
 
-        # ---- U5: untracked file under a pack GLOB refuses ---------------------
+        # ---- U5: untracked bytes are never candidates (index membership) ------
+        # hwsep-qo3 replaced the include-glob surface with index-minus-denylist:
+        # an untracked file cannot enter member_paths() at all, so it cannot
+        # change a ZIP byte and must NOT gate. The pre-qo3 leg asserted the
+        # opposite (globs would swallow it); that assertion is now false by
+        # construction, not merely inconvenient.
         git(repo, "checkout", "--", "tests/test_a.py")
         (repo / "tests" / "test_untracked.py").write_text("swallowed\n", encoding="utf-8")
+        check("U5 untracked file is not a member and does not gate",
+              "tests/test_untracked.py" not in pack._candidate_paths(repo)
+              and pack.clean_gate_refusal(FAKE_SHA, root=repo) is None,
+              repr(pack.clean_gate_refusal(FAKE_SHA, root=repo)))
+
+        # ---- U5b: the same file GATED (staged) does gate ----------------------
+        git(repo, "add", "tests/test_untracked.py")
         refusal = pack.clean_gate_refusal(FAKE_SHA, root=repo)
-        check("U5 untracked file the globs would swallow refuses",
-              refusal is not None and "tests/test_untracked.py" in (refusal or ""),
+        check("U5b staging that file turns it into a member whose dirt refuses",
+              "tests/test_untracked.py" in pack._candidate_paths(repo)
+              and refusal is not None and "tests/test_untracked.py" in (refusal or ""),
               repr(refusal))
+        git(repo, "rm", "--cached", "-f", "-q", "tests/test_untracked.py")
 
         # ---- U6: dirt OUTSIDE the pack surface never gates --------------------
         (repo / "tests" / "test_untracked.py").unlink()
@@ -152,24 +171,21 @@ try:
                  "--output", str(out)],
                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=300)
             if is_git:
-                check("E1 untracked pack-surface file: real pack.py refuses",
-                      result.returncode != 0, result.stdout[-300:])
-                joined = result.stdout + result.stderr
-                check("E2 the refusal names the path, the env, and the asserted-stamp law",
-                      "tests/test_w2n05_e2e_fixture.py" in joined
-                      and "HERMES_WF_PACK_ALLOW_DIRTY" in joined
-                      and "asserted" in joined, joined[-400:])
-                check("E3 refusal leaves no half-built archive",
-                      not out.exists()
-                      and not Path(str(out) + ".tmp").exists())
-                result = subprocess.run(
-                    [sys.executable, str(ROOT / "scripts" / "pack.py"),
-                     "--output", str(out)],
-                    cwd=ROOT, env={**env, "HERMES_WF_PACK_ALLOW_DIRTY": "1"},
-                    capture_output=True, text=True, timeout=300)
-                check("E4 with the waiver the same tree builds",
+                # hwsep-qo3: membership is the Git index, so an untracked file
+                # under the old glob surface cannot be swallowed into the ZIP at
+                # all — the honest e2e claim is "builds, and the untracked bytes
+                # are absent", not "refuses". The refusal path for REAL dirt is
+                # U3/U4 in-process over the same predicate build() calls.
+                check("E1 untracked pack-surface file is not a candidate and does not gate",
+                      "tests/test_w2n05_e2e_fixture.py" not in pack._candidate_paths(ROOT)
+                      and pack.clean_gate_refusal(FAKE_SHA, root=ROOT) is None)
+                check("E2 the real builder builds with untracked residue present",
                       result.returncode == 0 and out.exists(),
                       (result.stdout + result.stderr)[-400:])
+                with zipfile.ZipFile(out) as archive:
+                    names = archive.namelist()
+                check("E3 untracked bytes are absent from the archive (index membership only)",
+                      not any(n.endswith("test_w2n05_e2e_fixture.py") for n in names))
             else:
                 check("E1 unpacked root (git cannot answer, no pin) builds",
                       result.returncode == 0 and out.exists(),

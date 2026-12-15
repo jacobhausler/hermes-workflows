@@ -102,8 +102,8 @@ check("ast: unparsable python -> None (fail closed upstream)",
 
 # --- core units: est-gbim parser (both endpoints), stubbed git --------------------
 class _R:
-    def __init__(self, rc, out):
-        self.returncode, self.stdout = rc, out
+    def __init__(self, rc, out, err=b""):
+        self.returncode, self.stdout, self.stderr = rc, out, err
 
 
 _orig_git_bytes = pdc._git_bytes
@@ -129,6 +129,38 @@ try:
           pdc.changed_files(".", "base", "head") == [])
     pdc._git_bytes = lambda rd, *a: _R(128, b"")
     check("parser: git failure -> None (fail closed)",
+          pdc.changed_files(".", "base", "head") is None)
+    _rename_skip = (
+        b"warning: exhaustive rename detection was skipped due to too many files.\n"
+        b"warning: you may want to set your diff.renameLimit variable to at least "
+        b"3767 and retry the command.\n")
+    _calls = []
+    _responses = [
+        _R(0, b"R100\0old/pkg.py\0runner/pkg.py\0", _rename_skip),
+        _R(0, b"R100\0old/pkg.py\0runner/pkg.py\0"),
+    ]
+
+    def _fake_rename_limit(rd, *a):
+        _calls.append(a)
+        return _responses.pop(0)
+
+    pdc._git_bytes = _fake_rename_limit
+    check("parser: exact rename-limit warning retried with explicit limit, both endpoints kept",
+          pdc.changed_files(".", "base", "head")
+          == [("R100", "old/pkg.py", "runner/pkg.py")]
+          and _calls[0] == ("diff", "-z", "--name-status", "base..head")
+          and _calls[1] == ("-c", "diff.renameLimit=3767", "diff", "-z",
+                            "--name-status", "base..head"),
+          f"calls={_calls!r}")
+    pdc._git_bytes = lambda rd, *a: _R(0, b"M\0a.py\0", b"warning: damaged object\n")
+    check("parser: unrelated git stderr still fails closed",
+          pdc.changed_files(".", "base", "head") is None)
+    pdc._git_bytes = lambda rd, *a: _R(0, b"BOGUS\0x\0", _rename_skip)
+    check("parser: rename-limit warning with malformed stdout still fails closed",
+          pdc.changed_files(".", "base", "head") is None)
+    _responses = [_R(0, b"", _rename_skip), _R(0, b"", _rename_skip)]
+    pdc._git_bytes = lambda rd, *a: _responses.pop(0)
+    check("parser: warning again on retry still fails closed",
           pdc.changed_files(".", "base", "head") is None)
 finally:
     pdc._git_bytes = _orig_git_bytes
@@ -396,6 +428,30 @@ with tempfile.TemporaryDirectory(prefix="pdc-test-") as td:
     r = run_check(td / "clean" / "lib", old_g, head(repo))
     check("integration: not a git repo -> exit 2",
           r.returncode == 2, f"rc={r.returncode} out={(r.stdout + r.stderr).strip()[-200:]}")
+
+    # case I: tiny real repo with a low diff.renameLimit forces git's rename-limit
+    # warning; the gate retries with the requested limit instead of failing closed.
+    repo = seed_repo(td, "rename-limit")
+    bodies = {}
+    for i in range(5):
+        bodies[i] = (f"def f{i}():\n    return {i}\n\n\n"
+                     f"def helper():\n    value = {i}\n    return value\n")
+        write(repo, f"pkg/f{i}.py", bodies[i])
+    commit(repo, "pin old")
+    old_i = head(repo)
+    for i in range(5):
+        git(repo, "mv", f"pkg/f{i}.py", f"pkg/g{i}.py")
+        write(repo, f"pkg/g{i}.py", bodies[i] + "\n# changed\n")
+    commit(repo, "renamed + comment-only change")
+    git(repo, "config", "diff.renameLimit", "1")
+    r = run_check(repo, old_i, head(repo))
+    out = r.stdout + r.stderr
+    check("integration: low renameLimit warning is retried (exit 0, not fail-closed)",
+          r.returncode == 0 and "OK" in r.stdout,
+          f"rc={r.returncode} out={out.strip()[-200:]}")
+    check("integration: rename-limit warning stays visible (not suppressed)",
+          "rename detection was skipped" in out,
+          f"out={out.strip()[-200:]}")
 
 print(f"TOTAL {total} FAIL {fails}")
 sys.exit(1 if fails else 0)

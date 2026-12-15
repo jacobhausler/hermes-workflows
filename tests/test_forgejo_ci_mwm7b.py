@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Forgejo CI lane contract (est-mwm7b): .forgejo/workflows/ci.yml mirrors the
-GitHub gates on the estate runner without any hosted action.
+"""Forgejo CI lane contract (est-mwm7b): the trunk workflow owns the gates.
+The generated GitHub mirror keeps its own hosting adapter. Job labels and
+ordered step names, then the entire generated file, must match the projection.
 
 Pinned, in the order the checks run: no job container; ledgers travel through
 the forge's generic package registry and no step names an absolute host path;
@@ -28,6 +29,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -90,6 +92,24 @@ def steps(text):
     if name is not None:
         flush()
     return out
+
+
+def job_step_names(text):
+    """The displayed names in job and step order, not a global set of labels."""
+    jobs = re.split(r"(?m)^  ([\w-]+):\n", text.split("\njobs:\n", 1)[1])
+    return [(job, re.findall(r"(?m)^    name: (.+)$", body),
+             [name for name, _ in steps(body)])
+            for job, body in zip(jobs[1::2], jobs[2::2])]
+
+
+_mirror = subprocess.run([sys.executable, str(ROOT / "ci" / "workflow_mirror.py")],
+                         capture_output=True, text=True, timeout=10)
+check("GitHub CI job and ordered step names match the Forgejo projection",
+      _mirror.returncode == 0 and job_step_names(gh) == job_step_names(_mirror.stdout),
+      _mirror.stderr.strip() or "regenerate with bash ci/ci-parity.sh --write-github")
+check("GitHub CI is the generated Forgejo projection, including gate bodies",
+      _mirror.returncode == 0 and gh == _mirror.stdout,
+      "regenerate with bash ci/ci-parity.sh --write-github")
 
 
 def step_bodies(text, want):
@@ -352,7 +372,7 @@ for leg in ("Validate plugin against pinned hermes",
             "PR-tag doc audit (CONTRIBUTING: stale open-PR tags block)"):
     check(f"leg pinned by name: {leg}", bool(step_bodies(ci, leg)))
 
-pin_expr = r"sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml"
+pin_expr = r"sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .forgejo/workflows/ci.yml"
 PIN_STEP = "Image pin equals the CI pin"
 # A comparison whose failure is swallowed is not a check: the review's other
 # spelling of the same hole was `test "$IMG" = "$PIN" || true` sitting green at
@@ -387,9 +407,12 @@ check("every job that runs tests asserts the image's baked pin, compares it, and
 check("…and the pin has teeth: `|| true` and `|| :` on the comparison each redden it (FU-2)",
       all(any("launders" in o for o in pin_step_offences(mutate(ci, kind)))
           for kind in ("pin-true", "pin-colon")))
-check("image build reads the same pin", pin_expr in img)
+# The separately deployed image workflow still consumes the generated pin at
+# this compatibility path. The byte-equality gate above ties it to Forgejo.
+check("image build reads the generated mirror pin",
+      pin_expr.replace(".forgejo/", ".github/") in img)
 m = re.search(r"^  HERMES_PIN: ([0-9a-f]{40})", gh, re.M)
-check("the GitHub ci.yml still writes HERMES_PIN where the expression reads it", m is not None)
+check("the GitHub ci.yml still writes HERMES_PIN where the image reads it", m is not None)
 
 # The claim the headers make. `gates` runs no tests and does not assert the
 # baked pin, which is correct — so the headers may not say "every job".
@@ -912,6 +935,77 @@ check("…and that red rides the checkout key: the same tree with the key flippe
 
 # est-mwm7b.13 FU-6: the sweep's docstring line 1 read "ledger-ledger versions".
 check("the sweep docstring names the ledger once", "ledger-ledger" not in (ledger_sweep.__doc__ or ""))
+
+# Local parity must not treat a successful dispatcher as proof that CI completed,
+# and its portable commands must be rendered from the marked Forgejo steps. Exercise
+# the real wrapper with a private fake crun; it records, but never executes, payload.
+def _parity_fixture(root):
+    for rel in ("ci/ci-parity.sh", "ci/workflow_mirror.py", "ci/parity_cache.py",
+                "ci/github-ci.yml.in", "ci/local-job.sh.in", ".forgejo/workflows/ci.yml"):
+        src = ROOT / rel
+        if src.is_file():
+            dst = root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            _shutil.copy2(src, dst)
+    fakebin = root.parent / "fakebin"
+    fakebin.mkdir(parents=True, exist_ok=True)
+    fake_crun = fakebin / "crun"
+    fake_crun.write_text(
+        '#!/bin/sh\n'
+        'for last do :; done\n'
+        'printf "%s" "$last" > "$PARITY_CAPTURE"\n'
+        'printf "%s" "$FAKE_CRUN_OUTPUT"\n'
+        'exit "$FAKE_CRUN_RC"\n', encoding="utf-8")
+    fake_crun.chmod(0o755)
+    return fakebin
+
+
+def _parity_dispatch(root, fakebin, capture, output="", status=0):
+    env = {
+        "HOME": str(capture.parent / "home"),
+        "HERMES_HOME": str(capture.parent / "hermes"),
+        "TMPDIR": str(capture.parent / "tmp"),
+        "WF_RUNS_ROOT": str(capture.parent / "runs"),
+        "PATH": f"{fakebin}:/opt/hermes/.venv/bin:/usr/local/bin:/usr/bin:/bin",
+        "PYTHONPATH": "/opt/hermes",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PARITY_CAPTURE": str(capture),
+        "FAKE_CRUN_OUTPUT": output,
+        "FAKE_CRUN_RC": str(status),
+    }
+    for key in ("HOME", "HERMES_HOME", "TMPDIR", "WF_RUNS_ROOT"):
+        Path(env[key]).mkdir(parents=True, exist_ok=True)
+    return _subprocess.run(["bash", "ci/ci-parity.sh"], cwd=root, env=env,
+                           capture_output=True, text=True, timeout=30)
+
+
+with tempfile.TemporaryDirectory() as _parity_tmp:
+    _parity_home = Path(_parity_tmp)
+    _parity_root = _parity_home / "fixture"
+    _parity_root.mkdir()
+    _parity_bin = _parity_fixture(_parity_root)
+    _capture_before = _parity_home / "payload-before.sh"
+    _no_marker = _parity_dispatch(_parity_root, _parity_bin, _capture_before)
+    _source = _parity_root / ".forgejo/workflows/ci.yml"
+    _source_text = _source.read_text(encoding="utf-8")
+    _portable = 'python3 scripts/make_public.py "$(mktemp -d)/public-tree"'
+    _changed = 'python3 scripts/make_public.py "$(mktemp -d)/changed-public-tree"'
+    _changed_source = _source_text.replace(_portable, _changed, 1)
+    _mutation_unique = _changed_source != _source_text and _source_text.count(_portable) == 1
+    if _mutation_unique:
+        _source.write_text(_changed_source, encoding="utf-8")
+    _capture_after = _parity_home / "payload-after.sh"
+    _mutated = _parity_dispatch(_parity_root, _parity_bin, _capture_after,
+                                output="CI_PARITY=GREEN\n")
+    _before_payload = _capture_before.read_text(encoding="utf-8") if _capture_before.exists() else ""
+    _after_payload = _capture_after.read_text(encoding="utf-8") if _capture_after.exists() else ""
+check("transport-only success without CI_PARITY=GREEN fails closed",
+      _no_marker.returncode != 0 and "CI_PARITY" in (_no_marker.stderr + _no_marker.stdout),
+      f"rc={_no_marker.returncode}")
+check("mutating a portable Forgejo command changes the dispatched local job",
+      _mutation_unique and _mutated.returncode == 0 and _before_payload != _after_payload
+      and "changed-public-tree" in _after_payload,
+      f"mutation={_mutation_unique} dispatch_rc={_mutated.returncode}")
 
 print(f"FAILS: {', '.join(fails) if fails else 'none'}")
 sys.exit(1 if fails else 0)

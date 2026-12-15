@@ -1704,7 +1704,7 @@ def leg_xv():
     # the release assembler will, and read the same two claims out of the entry
     # it produces (once the fragment is gone the folded CHANGELOG is the source,
     # which is what `frag` already read). The assembler itself is SOURCE-ONLY
-    # (scripts/pack.py SOURCE_ONLY_SCRIPTS) while this test ships, so the fold
+    # (a scripts/*.py row in pack.py's DENIED_PATHS) while this test ships, so the fold
     # face sits behind the checkout guard `script_deps` recognises — the
     # est-sy342.87 / #884 shape — otherwise an unpacked package dies at the
     # load and the sweep in tests/test_package_source_only_756.py reddens

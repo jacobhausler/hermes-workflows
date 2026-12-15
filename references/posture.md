@@ -23,7 +23,3 @@ A law with no wedge is a preference wearing a law's coat.
 **Every law pairs with a receipt the package itself holds.** Not a chat log, not a memory:
 the test that fails at the base commit, the event line in the run ledger, the `wake.jsonl`
 row, the committed node record. A claim that cannot cite a shipped record is prose.
-
-The same stance ships in table form as `docs/posture.md` in the repo docs tree; that
-copy documents the stance layer but does not ride the pack ZIP — this appendix is the
-shipped copy. One evidence base behind both; keep them honest to each other.

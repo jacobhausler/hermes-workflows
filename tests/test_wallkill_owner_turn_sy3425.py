@@ -638,16 +638,21 @@ def row_R10_gateway_absent(home):
     # The soundness half: an ABSENT gateway over a FRESH row is leg E's shape
     # — someone is writing. The window is paid, and a no-delta window still
     # passes as quiet_window, never as the absence skip.
+    fresh_at = time.time()
     c = sqlite3.connect(str(db))
     c.execute("update sessions set last_activity_at=? where title=?",
-              (time.time(), title))
+              (fresh_at, title))
     c.commit()
     c.close()
     r2 = run_dir(home, "runs-r10b")
+    # Slow commits or fixture setup can age the row past the 0.4 s window.
+    # Fix only the runner's wall clock; the observation deadline stays monotonic.
     t1 = time.monotonic()
     with patch.object(wf, "_WAKE_NATIVE", owner), \
          patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
-         patch.object(wf, "hermes_home", lambda: Path(r2).parent.parent):
+         patch.object(wf, "hermes_home", lambda: Path(r2).parent.parent), \
+         patch.object(wf, "time", wraps=time) as clock:
+        clock.time.return_value = fresh_at
         out2 = wf._owner_turn_gate(meta_for(r2), dead_rec(r2))
     paid = time.monotonic() - t1
     check("R10 an absent gateway over a FRESH row still pays the window"
@@ -1076,6 +1081,48 @@ def row_B2_carriers_pin(home):
         json.dumps({"status": "failed", "error_class": "timeout"}) + "\n")
     wf.log(r5, "run.blocked", reason="carrier-only face")
     probe("redrive-history carrier", r5, "wf:rb10:n:old0005.rb10")
+
+
+def row_B3_spawn_ledger_drive_compat(home):
+    """The v1 drive marker lives outside the frozen run.json shape. New runs
+    must ignore duplicate legacy started telemetry when the sidecar is present;
+    old runs without it keep the started-event fallback, and pre-fix runs with
+    the legacy run.json marker remain readable."""
+    Path(home).mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(Path(home) / "state.db"))
+    c.execute("create table sessions (title text, api_call_count int)")
+    c.commit()
+    c.close()
+
+    def probe(tag, *, sidecar=False, legacy_marker=False, expect_prior):
+        r = run_dir(home, tag, {"spawn_ledger_drive": 1} if legacy_marker else None)
+        if sidecar:
+            (r / "spawn-ledger.drive").write_text("spawn-ledger-drive/v1\n")
+        wf.log(r, "node.started", node="n", skey=f"wf:{tag}:n:first")
+        wf.log(r, "node.started", node="n", skey=f"wf:{tag}:n:second")
+        calls = []
+
+        def spawn(**kw):
+            calls.append(kw)
+            return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                    "skey": f"wf:{tag}:n:new", "attempts": 1}
+
+        with patch.object(wf, "hermes_home", lambda: Path(home)), \
+             patch.object(wf, "_final_quiesce", lambda m, rr, k, i: rr):
+            out = wf._drive_retry_ladders(meta_for(r), spawn, "node",
+                                          {"node": "n"}, {"id": "n"})
+        if expect_prior:
+            check(f"B3 {tag}: legacy event evidence still enters the prior-attempt fence",
+                  calls == [] and out.get("retry_refused") == "evidence_unreadable",
+                  json.dumps(out)[:220])
+        else:
+            check(f"B3 {tag}: drive marker prevents legacy telemetry from fencing a fresh spawn",
+                  len(calls) == 1 and out.get("status") == "done",
+                  json.dumps(out)[:220])
+
+    probe("rb11-sidecar", sidecar=True, expect_prior=False)
+    probe("rb12-legacy-events", expect_prior=True)
+    probe("rb13-legacy-marker", legacy_marker=True, expect_prior=False)
 
 
 def row_K5_kill_mirror(home):
@@ -1651,7 +1698,8 @@ def main():
                row_R10_gateway_absent, row_R11_stop_label, row_R12_tool_park,
                row_R13_heartbeat_park, row_F2_redrive_front,
                row_B1_corrupt_fresh_front,
-               row_B2_fresh_never_opens_db, row_B2_carriers_pin):
+               row_B2_fresh_never_opens_db, row_B2_carriers_pin,
+               row_B3_spawn_ledger_drive_compat):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
             fn(home / "seat")

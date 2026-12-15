@@ -155,7 +155,11 @@ def find_tick():
     cj = _jobs()
     if cj is None:
         return None
-    for job in cj.list_jobs(include_disabled=True):
+    try:
+        jobs = cj.list_jobs(include_disabled=True)
+    except Exception:
+        return None
+    for job in jobs:
         if job.get("name") == TICK_NAME:
             return job
     return None
@@ -174,10 +178,13 @@ def ensure_tick(core_config=None):
         except ValueError:
             pass
         return existing["id"]
-    shim = write_shim(TICK_NAME, "tick")
-    job = cj.create_job(prompt=None, schedule=tick_schedule(core_config),
-                        name=TICK_NAME, script=str(shim), no_agent=True)
-    return job["id"]
+    try:
+        shim = write_shim(TICK_NAME, "tick")
+        job = cj.create_job(prompt=None, schedule=tick_schedule(core_config),
+                            name=TICK_NAME, script=str(shim), no_agent=True)
+        return job["id"]
+    except Exception:
+        return None
 
 
 def teardown_tick():
@@ -188,7 +195,10 @@ def teardown_tick():
     existing = find_tick()
     if existing is None:
         return False
-    return bool(cj.remove_job(existing["id"]))
+    try:
+        return bool(cj.remove_job(existing["id"]))
+    except Exception:
+        return False
 
 
 def selfcheck_tick(run=None):

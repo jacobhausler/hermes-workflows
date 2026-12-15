@@ -238,7 +238,62 @@ check("16 grace>age refuses typed, cuts nothing",
 bad2 = gc(runs_roots=[str(ROOT)], grace_days="x")
 check("16b non-integer window refuses typed", bool(bad2.get("error")), json.dumps(bad2)[:200])
 
-# ---- 17. CLI rides the same door ----------------------------------------------
+# ---- 17. malformed apply values refuse before reading/cutting roots ------------
+invalid_apply = [
+    ("string false", "false"),
+    ("integer one", 1),
+    ("integer zero", 0),
+    ("null", None),
+    ("empty list", []),
+    ("non-empty list", ["false"]),
+]
+for i, (label, value) in enumerate(invalid_apply):
+    root = RUNS / f"bad-apply-{i}"
+    root.mkdir()
+    run = mk_run(root, f"20261214-16000{i}-sentinel", age_days=30,
+                 extra_root=("sentinel.txt",))
+    sentinel = run / "sentinel.txt"
+    before = sentinel.read_text()
+    bad_apply = gc(runs_roots=[str(root)], grace_days=2, age_days=14,
+                   apply=value)
+    unchanged = (run.is_dir() and sentinel.is_file()
+                 and sentinel.read_text() == before
+                 and (run / "work" / "lane-a" / "blob.bin").is_file())
+    check(f"17 malformed apply {label} refuses without touching sentinel",
+          bool(bad_apply.get("error"))
+          and bad_apply.get("error_type") == "gc_bad_arg"
+          and bad_apply.get("applied") is not True
+          and not bad_apply.get("cuts") and unchanged,
+          json.dumps(bad_apply)[:250])
+
+# Literal booleans retain their established dry/apply behavior.
+false_root = RUNS / "literal-false"
+false_root.mkdir()
+false_run = mk_run(false_root, "20261214-170000-false", age_days=30,
+                   extra_root=("sentinel.txt",))
+false_sentinel = false_run / "sentinel.txt"
+false_before = false_sentinel.read_text()
+false_result = gc(runs_roots=[str(false_root)], grace_days=2, age_days=14,
+                  apply=False)
+check("18 literal false stays dry and preserves sentinel",
+      false_result.get("applied") is False
+      and any(c.get("run_id") == false_run.name for c in false_result.get("cuts", []))
+      and false_run.is_dir() and false_sentinel.read_text() == false_before)
+
+true_root = RUNS / "literal-true"
+true_root.mkdir()
+true_run = mk_run(true_root, "20261214-170001-true", age_days=30,
+                  extra_root=("sentinel.txt",))
+true_result = gc(runs_roots=[str(true_root)], grace_days=2, age_days=14,
+                 apply=True)
+true_row = next((c for c in true_result.get("cuts", [])
+                 if c.get("run_id") == true_run.name), {})
+check("19 literal true still cuts and archives the run",
+      true_result.get("applied") is True and not true_run.exists()
+      and not (true_run / "sentinel.txt").exists()
+      and Path(true_row.get("archive") or "").is_file())
+
+# ---- 20. CLI rides the same door ----------------------------------------------
 env = {**os.environ, "HERMES_HOME": str(HOME), "WF_RUNS_ROOT": str(RUNS)}
 p = subprocess.run([sys.executable, str(BUILD / "wf.py"), "gc",
                     f"--runs-root={ROOT2}", "--grace-days=2", "--age-days=14", "--json"],
@@ -248,22 +303,22 @@ try:
     cli = json.loads(p.stdout)
 except ValueError:
     pass
-check("17 wf.py gc forwards to the door (json payload, exit 0)",
+check("20 wf.py gc forwards to the door (json payload, exit 0)",
       p.returncode == 0 and cli.get("action") == "gc" and cli.get("applied") is False,
       (p.stdout + p.stderr)[:300])
 p2 = subprocess.run([sys.executable, str(BUILD / "wf.py"), "gc", "--bogus=1"],
                     capture_output=True, text=True, env=env, cwd=str(BUILD))
-check("18 wf.py gc rejects unknown args with usage exit 2", p2.returncode == 2,
+check("21 wf.py gc rejects unknown args with usage exit 2", p2.returncode == 2,
       (p2.stdout + p2.stderr)[:200])
 
 # ---- 19. the superseded script is gone; the docs carry the contract -----------
 # Path built dynamically: a plain concatenation literal naming the unshipped
 # script would read as a dependency to the pack-closure sweep
 # (test_package_source_only_756); this is an absence ASSERTION instead.
-check("19 scripts/retention.py is deleted (the verb supersedes it)",
+check("22 scripts/retention.py is deleted (the verb supersedes it)",
       not (BUILD / "scripts" / ("retention" + ".py")).exists())
 ops = (BUILD / "references" / "operations.md").read_text(encoding="utf-8")
-check("20 operations.md states the gc contract, not the janitor escape hatch",
+check("23 operations.md states the gc contract, not the janitor escape hatch",
       "wf.py gc" in ops and "a deployment janitor may purge sealed runs" not in ops)
 
 shutil.rmtree(HOME, ignore_errors=True)

@@ -123,10 +123,19 @@ def test_readme_first_screen_is_exactly_three_steps():
     assert not broken, f"first screen still brands a 'workflows {broken[0]}' CLI that ships nowhere"
 
 
-def test_shapes_are_on_the_map():
+def test_map_rows_resolve_to_files():
+    """Behavior, not prose (hwsep-iyc w1-08): every graph a map row NAMES must be
+    a file on disk. The old pin asserted two file names appeared in the map text —
+    a prose-presence check that stayed green while the same map also handed
+    readers five rows for graphs the release ZIP does not carry, and that would
+    break the moment those rows were deleted. Resolving each row is the property
+    that matters (a row naming a missing file is a lie); whether the row also
+    ships is the pack resolver's question, tests/test_docs_surface_drift.py."""
     text = README.read_text(encoding="utf-8")
-    for row in ("council-shape.workflow.json", "crew-shape.workflow.json"):
-        assert row in text, f"README map is missing the {row} row"
+    rows = re.findall(r"\]\(([a-z]+/[^)\s]+\.json)\)", text)
+    assert rows, "examples/README.md parsed no graph rows — did the map shape change?"
+    missing = sorted({t for t in rows if not (README.parent / t).is_file()})
+    assert not missing, f"map row(s) name a file that does not exist: {missing}"
 
 
 if __name__ == "__main__":

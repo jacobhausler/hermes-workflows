@@ -22,6 +22,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadPlugin } from './lib/plugin_harness.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
@@ -78,8 +79,10 @@ const constGrab = name => {
   const i = src.indexOf(`const ${name} =`)
   assert.ok(i >= 0, `plugin.js must define const ${name}`)
   const rest = src.slice(i + 1)
-  const nx = Math.min(...['\nconst ', '\nfunction ', '\n\n'].map(p => { const j = rest.indexOf(p); return j < 0 ? rest.length : j }))
-  return src.slice(i, i + 1 + nx)
+  const nx = Math.min(...['\nexport const ', '\nconst ', '\nfunction ', '\n\n'].map(p => { const j = rest.indexOf(p); return j < 0 ? rest.length : j }))
+  // A slice that would run into a neighbouring `export const` stops there and
+  // strips the export keyword it already carries (house idiom, test_ship20_graph).
+  return src.slice(i, i + 1 + nx).replace(/^export\s+/gm, '')
 }
 
 // bd_2026-11-13-cj2: NodePanel/WorkflowsPage mount the real marked nav block
@@ -118,10 +121,13 @@ const sharedConsts = [
   constGrab('defaultTabFor'), constGrab('unk'), constGrab('factText'), constGrab('logBase'), constGrab('attemptNo'),
   constGrab('idleS'), grab('activityOf'),
   constGrab('CARD_W'), grab('modelOf'), grab('modelChip'),
-  grab('fmtDur'), grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
-  constGrab('fanCounts'), constGrab('fanSummary'),
+  grab('fmtDur'),
   grab('useNodeLogTail')
 ]
+
+// The fan view-model is the MODULE's (import-with-stub harness); this file
+// never re-slices the status vocabulary or the census.
+const { fanItems, itemLabel, renderGoal, fanCounts, fanSummary } = await loadPlugin()
 
 function makeNodeCard(srcCode) {
   return new Function(
@@ -159,6 +165,7 @@ function makeNodePanel(srcCode) {
     'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', 'jsx', 'jsxs',
     // 2.1 (N02): DivePanel renders inside the panel — harness plumbing only.
     'useRef', 'useEffect', 'host',
+    'fanItems', 'itemLabel', 'renderGoal', 'fanCounts', 'fanSummary',
     sharedConsts.join('\n') + '\n' + srcCode + '; return NodePanel'
   )(
     a => (a === $selNode ? $selNodeHolder.v : a === $fanItem ? $fanItemHolder.v : null),
@@ -175,7 +182,8 @@ function makeNodePanel(srcCode) {
     s => s || 'unknown',
     o => (o == null ? '' : typeof o === 'string' ? o : JSON.stringify(o, null, 2)),
     'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', jsx, jsxs,
-    () => ({ current: null }), () => {}, { openSession: async () => {} }
+    () => ({ current: null }), () => {}, { openSession: async () => {} },
+    fanItems, itemLabel, renderGoal, fanCounts, fanSummary
   )
 }
 

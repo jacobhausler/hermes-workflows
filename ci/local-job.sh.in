@@ -1,0 +1,53 @@
+set -uo pipefail; rc=0
+apt-get update -qq >/dev/null 2>&1
+apt-get install -y -qq curl ca-certificates tar xz-utils >/dev/null 2>&1
+NODE_V=v22.18.0
+NODE_A=$(dpkg --print-architecture); case "$NODE_A" in amd64) NODE_A=x64;; arm64) NODE_A=arm64;; esac
+curl -fsSL "https://nodejs.org/dist/$NODE_V/node-$NODE_V-linux-$NODE_A.tar.xz" -o /tmp/node.tar.xz \
+  && tar -xJf /tmp/node.tar.xz -C /opt \
+  && ln -sf "/opt/node-$NODE_V-linux-$NODE_A/bin/node" /usr/local/bin/node \
+  && ln -sf "/opt/node-$NODE_V-linux-$NODE_A/bin/npm" /usr/local/bin/npm \
+  || echo "WARN: node $NODE_V fetch failed — node arms ride apt nodejs 18"
+if [ -n "@{python}" ]; then
+  apt-get install -y -qq "python@{python}" "python@{python}-venv" python3-pip git openssh-client rsync python3-jsonschema nodejs npm >/dev/null 2>&1 \
+    || echo "WARN: python@{python} unavailable in the image — suite arms ride the image-default interpreter"
+fi
+apt-get install -y -qq git openssh-client rsync python3-jsonschema nodejs npm python3-pip >/dev/null 2>&1 || echo "WARN: apt partial"
+git config --global --add safe.directory '*'
+PIN=@{pin}
+if command -v hermes >/dev/null 2>&1 && hermes --version >/dev/null 2>&1; then
+  echo "HERMES: already present"
+elif [ -d /tmp/hermes-agent ] && [ ! -d /tmp/hermes-agent/.git ]; then
+  echo "WARN: /tmp/hermes-agent exists but is not a git repo (a stale scratch dir poisons the clone target; rm it)"
+  echo "WARN: pinned core bootstrap skipped"
+else
+  git clone -q https://github.com/NousResearch/hermes-agent /tmp/hermes-agent \
+    && git -C /tmp/hermes-agent checkout -q "$PIN" \
+    && python3 -m pip install -q --break-system-packages uv >/dev/null 2>&1 \
+    && export UV_PROJECT_ENVIRONMENT=/usr/local/hermes-agent-env \
+    && uv sync --python 3.14 --directory /tmp/hermes-agent >/dev/null 2>&1 \
+    && /usr/local/hermes-agent-env/bin/python3 -c 'pass' \
+    && printf '#!/bin/sh\nexec uv run --project /tmp/hermes-agent hermes "$@"\n' > /usr/local/bin/hermes \
+    && chmod +x /usr/local/bin/hermes \
+    || echo "WARN: pinned core bootstrap failed"
+fi
+# The suite's git legs (ls-files, scrub audit) require an index in the synced
+# copy. This also applies when the pinned core was already available.
+git rev-parse --verify HEAD >/dev/null 2>&1 || { git init -q && git add -A \
+  && git -c user.email=ci@invalid -c user.name=ci commit -qm ci-init; } || exit 1
+echo "=== suite (canonical entry) ==="
+@{suite} || rc=1
+echo "=== node ESM parse ==="
+{
+@{desktop}
+} || rc=1
+for f in $(git ls-files "bin/*.js"); do node --check "$f" || rc=1; done
+[ -f tests/test_edge_routing.mjs ] && { node --experimental-strip-types tests/test_edge_routing.mjs || rc=1; }
+echo "=== plugins validate (pinned core) ==="
+@{validate} || { hermes --version 2>/dev/null || echo "NOTE: core absent — validate unrunnable in this image"; rc=1; }
+echo "=== doctor ==="
+hermes doctor 2>&1 | tail -2 || true
+echo "=== scrub audit ==="
+@{scrub} 2>&1 | tail -2 || rc=1
+echo "CI_PARITY=$([ $rc -eq 0 ] && echo GREEN || echo RED)"
+exit $rc

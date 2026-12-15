@@ -92,7 +92,7 @@ export const Fragment = 'Fragment'
   const {
     storedSessionIds, latestStoredSessionId, ownerStoredSessionId,
     openRecordedSession, SessionLink, markNavFocus, consumeNavFocus, parseNavHandle, navHandleForState,
-    gateViewAction, $selRun, $selNode
+    navHashTransition, gateViewAction, $selRun, $selNode
   } = mod
 
   const A = 'local-' + 'a'.repeat(64)
@@ -257,6 +257,15 @@ export const Fragment = 'Fragment'
     for (const bad of ['#current=%xy', navHandleForState('node', '../other', node), navHandleForState('session', run, node)]) {
       assert.equal(parseNavHandle(bad), null)
     }
+    // Back to the list hash clears only a route that came from a workflow handle;
+    // entering /workflows from another surface with a selected run keeps it.
+    assert.deepEqual(navHashTransition(false, '#/workflows'), { route: null, hadHandle: false, clear: false })
+    assert.equal(navHashTransition(true, '#/workflows').clear, true)
+    assert.equal(navHashTransition(true, '').clear, true)
+    const restored = navHashTransition(true, navHandleForState('node', run, node))
+    assert.equal(restored.clear, false)
+    assert.equal(restored.hadHandle, true)
+    assert.deepEqual(restored.route, { v: 1, view: 'node', run, node })
     assert.equal(openCalls().length, before, 'route parsing never calls the recorded-session adapter')
   }
 
