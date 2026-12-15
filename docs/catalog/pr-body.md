@@ -43,7 +43,7 @@ to the Workflows pane; no mock computer UI.
 | 2 — exact pin | at the next catalog re-pin, `sha` is the 40-char commit of the newest tag (currently `v2.8.2`); `image`/`screenshots` are raw URLs pinned to the same SHA |
 | 3 — no self-updater | No update checks; the only outbound HTTP is the core-client liveness ping and the wake POST to core's configured api_server, loopback by default (`wf.py:2116-2131`); the P1 outbound bridge (`hooks_outbound.py`) shipped OFF and was DELETED in the SLIM-30 shrink; zero `fetch(` in `desktop/plugin.js`; the plugin never loads code it did not ship |
   | 6 — capabilities match | `provides_tools: [workflow]`; 11 hooks declared. Two are spawn-env-gated: `post_api_request` and `post_tool_call` register only inside runner-spawned workflow children, where the runner pins the `HERMES_WF_TELEMETRY` join key in the child spawn environment — anywhere else, zero registrations. The other nine are the shipped surface — `pre_tool_call` (est-sy342.74 lane delete-fence: refuses delete-verb targets outside the node's own writable root for workflow children only; a guard, not a sandbox) and the est-i9bn0 notice-batch surface (`transform_tool_result`, `pre_llm_call`, `post_llm_call`, `post_compaction` + the `on_session_finalize` lineage pair) plus the orphan-watch quartet — registered behind the operator's `enabled_hooks` allow-list (unset = shipped surface; a malformed list registers NOTHING — fail-closed), every handler fail-open advisory; the orphan-watch quartet is default-ON advisory, disabled with `orphan_watch: false`. No opt-in hook groups remain: the P3 subagent ledger (P3) and the P5 approval bridge were both retired in the SLIM-30 shrink. The P1 outbound bridge (`hooks_outbound.py`) was retired in the SLIM-30 shrink; it never rode the hook surface. No middleware; `requires_env: []` — the runner's `HERMES_WF_STEER_*` vars are plugin-internal IPC set by the runner for its own children, never user-provided (`docs/manifest-decisions.md`) |
-| 7 — install scanner | `hermes plugins validate .` → `Validation passed.`, security scan `safe`, zero `caution` findings |
+| 7 — install scanner | `hermes plugins validate .` → `Validation passed.` (exit 0), **not** a clean `safe` scan: `security scan — caution` plus private-core-import warnings, left visible here for the maintainer review rule 7 requires. Scanner findings: `destructive_home_rm` (`tests/test_lane_delete_fence_sy342_74.py:237`), `destructive_root_rm` (`tests/test_lane_delete_fence_sy342_74.py:161`, `:226`), `proc_access` (`wf.py:8407`, `:8412`), `python_os_environ` (`report-and-verify.json:43`), `python_os_popen` (`bench_census_latency.py:122`). Also: 22 private-core-import warnings (`__init__.py:1173` … `notice_spool.py:952`, full list in the validate output) and one `provides_hooks declares post_api_request, post_tool_call but register() did not register them` warning (spawn-env-gated by design, rule 6) |
 | 8 — desktop surface | `desktop/plugin.js` imports only `@hermes/plugin-sdk` / `react`; gate answers are recorded through the plugin's own REST API via the SDK (`ctx.rest`, `desktop/plugin.js:4390`) and surface as a durable receipt with a View-exact-gate action; no composer submit/insertText (retired, #716), no app DOM reach, no private composer events |
 | 9 — dependencies | None. Stdlib-only Python; no `python_dependencies`, no `pyproject.toml` |
 
@@ -80,17 +80,18 @@ The floor was measured against the flags the spawn passed at that pin
 `HERMES_QUIET_TURN_REPORT_FILE` turn-report contract in
 `hermes_cli/quiet_single_query.py`. That walk measures the HISTORICAL argv.
 Today's spawn argv is a different set and neither set is a subset of the
-other: `--oneshot` always rides (`wf.py:9888`) and `--display-title` /
-`--max-provider-requests` are optional shapes (`wf.py:9918,9925`), while
+other: `--oneshot` always rides and `--display-title` /
+`--max-provider-requests` are optional shapes, each capability-gated on the
+runner's shared `chat --help` probe (`_cli_help_probe`, exact token), while
 `--max-turns`/`--run-budget`/`--reasoning`/`--toolsets` are no longer built
 (runner-side caps since SLIM-30 WP-10, docs/catalog/disclosure-check.md §2).
 The CI pin below (a clone of `hermes-agent` at `v0.23.6`) therefore proves only
 the baseline `--oneshot` argv — not the older walk, and not the optional shapes:
 at that pin `--display-title` and `--max-provider-requests` are unrecognized
-arguments (rc 2). The two differ in what the runner does about it: it omits
-`--display-title` when the capability probe at `wf.py:9907` finds no support,
-but it sends `--max-provider-requests` unprobed whenever `max_api_calls` is set
-(`wf.py:9924`), so a capped launch needs a CLI that accepts the flag
+arguments (rc 2). The probe covers both: `--display-title` is omitted when the
+help table lacks it, `--max-provider-requests` is omitted on a CLI that does
+not advertise it (the runner-side telemetry ceiling still enforces
+`max_api_calls`), and an undecidable probe refuses the spawn typed
 (`references/operations.md`, per-node ceilings). The published floor ships as the
 historical measurement it is. Walking published
 tags newest → older: `v2026.9.24` PASS, `v2026.9.21` PASS, `v2026.9.14` FAIL
