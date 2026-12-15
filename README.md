@@ -8,7 +8,7 @@ draws the graph while it runs.
 
 Stock Hermes Agent 1.0.4 · Desktop + CLI · No core patch required · MIT
 
-![Workflows run list in Hermes Desktop](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.5/assets/workflows-list.png)
+![Workflows run list in Hermes Desktop](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.0/assets/workflows-list.png)
 
 *Hermes Desktop, Workflows 2.7 on stock Hermes Agent 1.0.4. Held gates stay at
 the top; completed runs keep wall-clock and token accounting.*
@@ -29,7 +29,7 @@ the top; completed runs keep wall-clock and token accounting.*
 
 ## Fan-out, and the details behind it
 
-![Expanded fan-out in a finished workflow](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.5/assets/fanout.png)
+![Expanded fan-out in a finished workflow](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.0/assets/fanout.png)
 
 *The `design-review` run: `scope → review ×3 → summary`, with three parallel
 lanes expanded. The run is 58k input tokens, 2.8k output, 16 API calls, and 23
@@ -43,12 +43,12 @@ to wait for every item, or `quorum: N` to race at an explicit threshold;
 
 ## Gates hold the run; nothing spends while it waits
 
-![A held release gate in a workflow graph](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.7.5/assets/branch-gate.png)
+![A held release gate in a workflow graph](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.0/assets/branch-gate.png)
 
 *`release-gate` stops at `approve` with the question and options in the graph.
 The answer is durable, one-shot, and recorded on the run.*
 
-Version 2.7.5. The plugin runs on stock Hermes Agent. No patched core is required
+Version 2.8.0. The plugin runs on stock Hermes Agent. No patched core is required
 for graphs, fan-out, gates, or routing through the active profile or a node's
 `profile:`. Two optional core patches add per-node explicit `model`/`provider`
 pins and typed turn-cap deaths; see
@@ -78,7 +78,7 @@ Check it before you install:
 hermes plugins info hermes-workflows
 ```
 
-When the pin is older than 2.7.5, use the release ZIP or a Git commit.
+When the pin is older than 2.8.0, use the release ZIP or a Git commit.
 
 From a Git address:
 
@@ -297,13 +297,23 @@ The ZIP includes these starters under `library/general/`:
 | Address | Use it when |
 |---|---|
 | `general/pr-review-light` | An open pull request needs an advisory second read. |
-| `general/issue-triage` | A queue needs a standing rule applied unattended. |
+| `general/blind-council` | A decision needs independent review seats and a synthesis that carries dissent. |
 | `general/test-first-feature-slice` | One behavior needs a red, green and proof slice. |
-| `general/fan-out-audit-census` | A tree needs a per-file audit with a tally. |
+| `general/rubric-repair` | An artifact must clear a written rubric with at most one repair pass. |
+| `general/receipt-join-verdict` | Several producer receipts must become one independent verdict. |
+| `general/fan-out-audit-census` | A tree needs a per-file audit with an honest tally. |
+| `general/issue-triage` | A queue needs a standing rule applied unattended. |
+| `general/streaming-consolidate` | Parallel workers finish at different times and batches should reach the reducer as they land. |
+| `general/swarm-map-reduce` | A goal should be framed into independent slices and reduced to one table. |
+| `general/bulk-transform` | One mechanical transform must land across a declared file roster. |
+| `general/sticky-zero-watch` | A marker must stay clear for consecutive polls before releasing. |
+| `general/approve-publish` | A drafted artifact needs explicit approval before an effect arm runs. |
+| `general/branch-on-verdict` | A typed judge answer should route work between ship and hold arms. |
+| `general/proof-gated-publish` | A publish must be impossible without a fresh verification proof. |
 | `general/report-and-verify` | A producer will drop a report later and you want zero tokens while waiting. |
 
 A source checkout at the same commit also carries `general/queue-executor` and
-`general/decision-park`. Check what your install has:
+`general/decision-park` as checkout examples. Check what your install has:
 
 ```sh
 ls "$HERMES_HOME/plugins/hermes-workflows/library/general"
@@ -311,9 +321,10 @@ ls "$HERMES_HOME/plugins/hermes-workflows/library/general"
 
 Resolution order for `from: "general/<name>"` is your library under the runs
 root first, the legacy launch root second, and the packaged set last. A saved
-copy at the same address shadows the packaged graph. `save`, `library` and
-`submit` cover customizing and sharing a graph. See
-[library/general/README.md](library/general/README.md).
+copy at the same address shadows the packaged graph. See
+[library/general/README.md](library/general/README.md) for seed contracts,
+node maps, and which starters are read-only; `save`, `library` and `submit`
+cover customizing and sharing a graph.
 
 ## Learn more
 

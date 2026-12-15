@@ -1,0 +1,310 @@
+{
+  "meta": {
+    "description": "Frame a brief into 2-8 standalone worker slices, fan them out, aggregate coverage and gaps from the record, and report one table.",
+    "tags": [
+      "use_case:orchestration",
+      "domain:fanout",
+      "starter",
+      "map-reduce",
+      "seeded"
+    ],
+    "params": {
+      "brief": {
+        "desc": "the swarm goal and done predicate"
+      },
+      "shape": {
+        "desc": "partition, race, or mixed"
+      },
+      "rule": {
+        "desc": "race selection rule: first pass, rank all, best-of, or not provided"
+      },
+      "grounding": {
+        "desc": "shared readable paths, or not provided"
+      }
+    }
+  },
+  "graph": {
+    "grammar": "wf/1",
+    "name": "swarm-map-reduce",
+    "description": "Generic swarm map-reduce: frame a brief into 2-8 worker slices, fan them out, aggregate coverage and gaps from the record, and report one consolidated table. SEED CONTRACT (run_context map, ALL FOUR keys required as plain text, no braces in values): 'brief' = the goal and done predicate; 'shape' = partition | race | mixed; 'rule' = first pass | rank all | best-of for races/mixed, or not provided for plain partition; 'grounding' = shared readable paths, or not provided. LAUNCH: run from:'general/swarm-map-reduce' run_context:{'brief':'<goal and done predicate>','shape':'partition','rule':'not provided','grounding':'not provided'}. NODE MAP: frame (emit 2-8 standalone worker briefs) -> workers (wait-all fan-out; each returns PASS, ISSUES, or BLOCKED with evidence) -> aggregate (count dispatched vs committed from the record; name every missing/failed item as a gap and never count a gap as a pass; apply the declared race rule when shape is race or mixed) -> report (one table; copy aggregate's counts and issues verbatim, never recount). Every agent rides the seat default - no model, provider or tier pin.",
+    "provenance": {
+      "owner": "hermes-workflows",
+      "source": "hermes-workflows/library/general/swarm-map-reduce.json"
+    },
+    "defaults": {
+      "timeout": 1200,
+      "context": "You are one node of a swarm map-reduce graph. Do only your phase. Persist any artifact before your turn budget ends; reply with bare JSON matching the schema. Honesty law: a gap is never a pass and every tally comes from committed records, never prose."
+    },
+    "nodes": [
+      {
+        "id": "frame",
+        "type": "agent",
+        "shape": "recon",
+        "goal": "Swarm Phase A (Frame). Launch bindings: brief='{run.brief}', shape='{run.shape}', rule='{run.rule}', grounding='{run.grounding}' ('not provided' = none; if a binding arrives as an unrendered run_context keys literal, derive from the conversation). (1) State the done predicate and the report/artifact the swarm must return. (2) Choose the shape from the binding: partition into independent slices; race N workers on identical briefs; or mixed. For race/mixed the selection rule (first pass / rank all / best-of) must come from the rule binding — declare it in the output before anything spawns. (3) Split the work into 2-8 worker items; each item's brief stands ALONE: goal, scope, the exact slice or race arm, how to verify, and what to report (PASS / ISSUES / BLOCKED with evidence). Workers that verify or measure commits must name the exact SHAs in the brief; measurement briefs also name the method (sample count, what one sample is, order) and the worker records both. Workers that write get their own writable output path (create the parent dirs now). Include the grounding paths verbatim in every brief where relevant.",
+        "schema": {
+          "type": "object",
+          "required": [
+            "done_predicate",
+            "shape",
+            "selection_rule",
+            "items"
+          ],
+          "properties": {
+            "done_predicate": {
+              "type": "string",
+              "minLength": 10
+            },
+            "shape": {
+              "type": "string",
+              "description": "partition | race | mixed"
+            },
+            "selection_rule": {
+              "type": "string",
+              "description": "first pass | rank all | best-of | n/a (partition)"
+            },
+            "shape_note": {
+              "type": "string",
+              "description": "anything the single-lane fan-out could not express (e.g. requested model race)"
+            },
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "description": "HARD CAP: 2-8 items (maxItems 8 — the 2-8 law; more than 8 slices means the partition is too fine: merge slices). Each entry is one standalone worker brief.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "brief"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "short slice/arm id, e.g. slice-auth, race-arm-2"
+                  },
+                  "brief": {
+                    "type": "string",
+                    "minLength": 80,
+                    "description": "the complete standalone worker brief"
+                  },
+                  "output_path": {
+                    "type": "string",
+                    "description": "own writable output, when the worker writes"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "workers",
+        "type": "agent",
+        "after": [
+          "frame"
+        ],
+        "shape": "build",
+        "on_fail": "skip",
+        "fanout": {
+          "items_from": "frame.items",
+          "goal": "Swarm worker '{name}' (Phase B, Fan out). Execute this standalone brief exactly — it contains your goal, scope, verification method, and what to report:\n\n{brief}\n\nRules: report PASS, ISSUES, or BLOCKED, never a vague maybe; a worker that can prove a defect reports ISSUES and lists EVERY issue it can prove, not only the first; every claim carries evidence (command + observed output or file:line); if your brief names SHAs or a measurement method, record both in your reply exactly as given; write any output to your named output_path. Modify nothing outside your named output path. End with the bare JSON reply contract.",
+          "schema": {
+            "type": "object",
+            "required": [
+              "item",
+              "status",
+              "evidence"
+            ],
+            "properties": {
+              "item": {
+                "type": "string",
+                "description": "echo the slice/arm name you were given"
+              },
+              "status": {
+                "type": "string",
+                "description": "PASS | ISSUES | BLOCKED"
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "commands + observed outputs / file:line proving each claim"
+              },
+              "issues": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "every provable defect, one line each (empty unless status=ISSUES)"
+              },
+              "shas": {
+                "type": "string",
+                "description": "echo the exact SHAs your brief named, when named"
+              },
+              "method": {
+                "type": "string",
+                "description": "echo the measurement method you actually used, when your brief named one"
+              },
+              "output_path": {
+                "type": "string",
+                "description": "where you wrote output, if any"
+              }
+            }
+          },
+          "quorum_mode": "all"
+        }
+      },
+      {
+        "id": "aggregate",
+        "type": "agent",
+        "after": [
+          "frame",
+          "workers"
+        ],
+        "inputs": [
+          "frame.done_predicate",
+          "frame.shape",
+          "frame.selection_rule",
+          "frame.items"
+        ],
+        "goal": "Swarm Phase C (Aggregate). Under ## Inputs: the master item roster from frame (done_predicate/shape/selection_rule and frame.items — the roster stands even when a worker lane dies) and, auto-injected as a direct parent, the machine record workers (when the fan-out committed: workers.all_results = every fan-out item's reply, plus failed_items; when a dropout caught it, the block is absent or reads {\"skipped\":\"on_fail\"} — read nodes/workers.json and the per-item records nodes/workers.<index>.json, then treat every roster item without a committed record as a named gap). Account from the RECORD, never prose: (1) every required slice needs a result — compute dispatched vs committed and NAME every missing/failed item; a missing result is a gap, and a gap does not count as a pass. (2) Drop — count as a gap, naming it — any result that does not record the SHAs and method its brief named. Upstream law respawns that worker once; a static graph cannot, so record the gap and recommend the respawn in recovery; after a second miss upstream records a gap — same accounting applies here. (3) For race/mixed, apply the declared selection rule from the record (first pass / rank all / best-of) and show which result wins and why. (4) Collect every ISSUES one-liner. TRUNCATION LAW: input blocks are capped — if any inputs block shows a truncation marker like '[truncated N chars; full record at nodes/<name>.json]', read that named nodes/...json file in full BEFORE computing the census; never census off a truncated block. Do not paste raw worker dumps.",
+        "schema": {
+          "type": "object",
+          "required": [
+            "dispatched",
+            "committed",
+            "gaps",
+            "coverage_complete",
+            "issue_lines",
+            "verdict"
+          ],
+          "properties": {
+            "dispatched": {
+              "type": "integer"
+            },
+            "committed": {
+              "type": "integer"
+            },
+            "gaps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "item",
+                  "reason"
+                ],
+                "properties": {
+                  "item": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "missing | failed | dropped-for-missing-shas-or-method | second-miss"
+                  }
+                }
+              }
+            },
+            "coverage_complete": {
+              "type": "boolean"
+            },
+            "race_outcome": {
+              "type": "string",
+              "description": "winner + rule applied, when shape is race/mixed"
+            },
+            "issue_lines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "verdict": {
+              "type": "string",
+              "description": "pass | issues | incomplete — incomplete when any gap exists"
+            },
+            "recovery": {
+              "type": "string",
+              "description": "named respawns/re-runs the gap list calls for"
+            }
+          }
+        }
+      },
+      {
+        "id": "report",
+        "type": "agent",
+        "after": [
+          "aggregate"
+        ],
+        "inputs": [
+          "aggregate",
+          "frame.done_predicate",
+          "frame.selection_rule"
+        ],
+        "shape": "build",
+        "goal": "Swarm Phase D (Report). One consolidated report from the aggregate record — copy its dispatched/committed/gaps numbers and issue lines VERBATIM, never recount or round. Format: the done predicate and whether it holds; a results table (slice | status | one-liner evidence); issue one-liners; gaps and dropouts, each with its reason; the race rule and outcome when used; the recovery list. Write the report to a markdown file under the run workspace and commit its path plus the same content as structured JSON. Do not paste raw worker dumps.",
+        "schema": {
+          "type": "object",
+          "required": [
+            "headline",
+            "table",
+            "issues",
+            "gaps",
+            "verdict",
+            "report_path"
+          ],
+          "properties": {
+            "headline": {
+              "type": "string",
+              "minLength": 10
+            },
+            "table": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "slice",
+                  "status",
+                  "one_liner"
+                ],
+                "properties": {
+                  "slice": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "one_liner": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "issues": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "gaps": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "race": {
+              "type": "string"
+            },
+            "verdict": {
+              "type": "string",
+              "description": "pass | issues | incomplete — copied from aggregate"
+            },
+            "report_path": {
+              "type": "string",
+              "minLength": 2
+            }
+          }
+        }
+      }
+    ]
+  }
+}

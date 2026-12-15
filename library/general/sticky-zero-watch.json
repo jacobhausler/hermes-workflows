@@ -1,0 +1,100 @@
+{
+  "meta": {
+    "description": "Zero-token polling watch that releases only after a marker is clear for three consecutive polls; a broken probe resets the streak and never banks credit.",
+    "tags": [
+      "use_case:wait",
+      "domain:monitoring",
+      "starter",
+      "wait-gate",
+      "sticky-zero"
+    ]
+  },
+  "graph": {
+    "grammar": "wf/1",
+    "name": "sticky-zero-watch",
+    "description": "Machine-wait watch with a sticky-zero confirmation rule. No run_context seeds: the handoff root comes from the environment, like report-and-verify. ROOT = ${WF_STICKY_ROOT:-$HERMES_HOME/wf-sticky-watch}. EXTERNAL CONTRACT: a producer writes the exact string 'ok' to ROOT/ready when its condition is healthy; writing 'broken' simulates a probe error for testing. The machine gate polls every 15s at zero token cost and exits 0 only after THREE CONSECUTIVE clear ticks; a non-ok value resets the streak to 0, and a probe error marks the probe broken so the next clear starts from 0 rather than banking stale credit. A timeout is a failure, never an approval. NODE MAP: prepare (create ROOT, clear stale ready/clear_ticks/probe_broken, write request.json) -> watch (fixed-argv machine gate) -> report (reads the gate outcome and reports what was observed). Keep the gate argv literal: it must never carry {run.KEY} placeholders. Every agent rides the seat default - no model, provider or tier pin.",
+    "provenance": {
+      "owner": "hermes-workflows",
+      "source": "hermes-workflows/library/general/sticky-zero-watch.json"
+    },
+    "defaults": {
+      "timeout": 900,
+      "context": "You are one lane of a zero-token watch. Ground rules: touch only the agreed handoff root; never fabricate a ready marker; report the real probe state; keep answers to the schema; never print secrets."
+    },
+    "nodes": [
+      {
+        "id": "prepare",
+        "type": "agent",
+        "shape": "build",
+        "schema": {
+          "type": "object",
+          "required": [
+            "root",
+            "request_path",
+            "cleared"
+          ],
+          "properties": {
+            "root": {
+              "type": "string"
+            },
+            "request_path": {
+              "type": "string"
+            },
+            "cleared": {
+              "type": "boolean"
+            }
+          }
+        },
+        "goal": "Open the watch state under ROOT = ${WF_STICKY_ROOT:-$HERMES_HOME/wf-sticky-watch} (resolve it with your shell; do not invent a different path). 1) mkdir -p ROOT. 2) Remove stale ROOT/ready, ROOT/clear_ticks, and ROOT/probe_broken so a previous lap cannot release this one. 3) Write ROOT/request.json describing the watch: the producer should write the exact string 'ok' to ROOT/ready when healthy; three consecutive clear polls release the gate; a timeout is failure. 4) Read the request back. Reply with ONLY fenced json {\"root\": \"<resolved ROOT>\", \"request_path\": \"<ROOT/request.json>\", \"cleared\": <true only if stale state is absent>}"
+      },
+      {
+        "id": "watch",
+        "type": "gate",
+        "after": [
+          "prepare"
+        ],
+        "context": "Machine gate - no operator question. Parked at zero tokens until ROOT/ready reads 'ok' for three consecutive polls. A probe error resets the streak. Timeout at 900s FAILS this run; silence is not approval.",
+        "wait": {
+          "until_argv": [
+            "/usr/bin/python3",
+            "-c",
+            "import os,pathlib,sys\nR=pathlib.Path(os.environ.get('WF_STICKY_ROOT') or ((os.environ.get('HERMES_HOME') or '~/.hermes') + '/wf-sticky-watch')).expanduser()\nK=R/'clear_ticks'\nB=R/'probe_broken'\ntry:\n    r=(R/'ready').read_text().strip()\nexcept OSError:\n    r=''\nif r=='broken':\n    K.write_text('0'); B.write_text('broken')\n    print('sticky-zero-watch: probe broken; streak reset', file=sys.stderr)\n    sys.exit(2)\nprev=B.exists(); B.unlink(missing_ok=True)\nn=(int(K.read_text()) if K.exists() else 0)\nif prev: n=0\nn=n+1 if r=='ok' else 0\nK.write_text(str(n))\nif n>=3:\n    print('sticky-zero-watch: released after %d clear ticks' % n)\n    sys.exit(0)\nprint('sticky-zero-watch: %d/3 clear ticks' % n, file=sys.stderr)\nsys.exit(1)"
+          ],
+          "every_s": 30,
+          "timeout_s": 900
+        }
+      },
+      {
+        "id": "report",
+        "type": "agent",
+        "after": [
+          "watch"
+        ],
+        "inputs": [
+          "prepare"
+        ],
+        "shape": "review",
+        "schema": {
+          "type": "object",
+          "required": [
+            "released",
+            "ready_value",
+            "note"
+          ],
+          "properties": {
+            "released": {
+              "type": "boolean"
+            },
+            "ready_value": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "The watch gate has returned. Read ROOT/ready and prepare's committed root from ## Inputs. Report the observed value and whether the gate released. Do not claim success if the marker is missing or differs. Reply with ONLY fenced json {\"released\": <true if watch released>, \"ready_value\": \"<the exact ready contents or empty>\", \"note\": \"<one line>\"}"
+      }
+    ]
+  }
+}

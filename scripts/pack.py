@@ -364,7 +364,10 @@ DENIED_PATHS = frozenset({
 # or mode changes; 721 members. Assets are repo-only (DENIED_PREFIXES) and are
 # not package members. Reviewed against the 720-member v2.7.3 tree: delta is
 # that single doc.
-APPROVED_MEMBERS_SHA256 = "a65c53cda497687454ce6a4b565cd7bef5c352a3ffb5127c5246fb0ec88bd941"
+# Starter expansion: ten added source members under library/general/; no
+# removals or mode changes; 731 members. Reviewed against the 721-member
+# v2.7.4 tree: delta is those ten starter JSONs.
+APPROVED_MEMBERS_SHA256 = "1195f25f129db5f1f44da65f48860d94c9a1d9cab4d9bb2c5282653425ed810b"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

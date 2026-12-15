@@ -1,0 +1,188 @@
+{
+  "meta": {
+    "description": "Join producer receipts into one independent verdict: check every claim against artifacts and commands, read live state back, and name unbacked claims as blockers.",
+    "tags": [
+      "use_case:verify",
+      "domain:receipts",
+      "starter",
+      "fan-out",
+      "read-only",
+      "seeded"
+    ],
+    "params": {
+      "receipts": {
+        "desc": "a directory of receipt files or a JSON file listing receipt paths and claims"
+      },
+      "live_state": {
+        "desc": "the read-only commands or URLs used to read current state back; never mutate"
+      }
+    }
+  },
+  "graph": {
+    "grammar": "wf/1",
+    "name": "receipt-join-verdict",
+    "description": "Read-only receipt join: inventory producer receipts, verify each claim against an artifact or command, read live state back, and emit one re-derived verdict. SEED CONTRACT (run_context map, BOTH keys required, plain text, no braces in values): 'receipts' = a directory of receipt files or a JSON manifest listing receipt paths; 'live_state' = read-only commands, paths, or URLs used to read current state back. LAUNCH: run from:'general/receipt-join-verdict' run_context:{'receipts':'<path>','live_state':'<read-only check>'}. NODE MAP: inventory (list receipt paths and producers; cap at 40) -> claim_join (one fan-out lane per receipt; every claim must name an artifact or command and its observed result; missing backing is flagged unbacked; read live_state read-only) -> verdict (re-derive counts from inventory and committed item records; missing receipts and unbacked claims are blockers, never passes). Read-only end to end: no tracker writes, no publications, no tree edits. Every agent rides the seat default - no model, provider or tier pin.",
+    "provenance": {
+      "owner": "hermes-workflows",
+      "source": "hermes-workflows/library/general/receipt-join-verdict.json"
+    },
+    "defaults": {
+      "timeout": 1200,
+      "context": "You are one lane of a receipt join. Ground rules: read-only; every claim needs an artifact, command, or live read-back; a producer's self-report is a claim, not evidence; count from records, never prose; name every missing receipt or unbacked claim; keep answers to the schema; never print secrets."
+    },
+    "nodes": [
+      {
+        "id": "inventory",
+        "type": "agent",
+        "shape": "recon",
+        "schema": {
+          "type": "object",
+          "required": [
+            "receipts",
+            "count"
+          ],
+          "properties": {
+            "receipts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "producer"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "producer": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "count": {
+              "type": "integer"
+            },
+            "notes": {
+              "type": "string"
+            }
+          }
+        },
+        "goal": "Inventory the receipts named by {run.receipts}. If it is a directory, list its receipt files; if it is a JSON manifest, read the listed receipt paths. Do not verify claims yet and do not edit anything. List UP TO 40 receipts with the path and the producer named inside each receipt (use 'unknown' if absent). Reply with ONLY fenced json {\"receipts\": [{\"path\": \"<absolute path>\", \"producer\": \"<producer name>\"}], \"count\": <int>, \"notes\": \"<anything skipped and why>\"}"
+      },
+      {
+        "id": "claim_join",
+        "type": "agent",
+        "after": [
+          "inventory"
+        ],
+        "shape": "review",
+        "fanout": {
+          "items_from": "inventory.receipts",
+          "quorum_mode": "all",
+          "goal": "Verify exactly ONE producer receipt: {item.path} (producer: {item.producer}). Read the receipt. Separate its claims from its evidence. For each claim, find the artifact, command output, or live read-back that supports or refutes it; use only read-only checks and the live_state instruction: {run.live_state}. A claim with no artifact/command backing is unbacked; a PASS with no exit status or observed output is unbacked; counts without an enumerating source are unbacked. Do not edit, post, or publish anything. Reply with ONLY fenced json {\"receipt\": \"{item.path}\", \"producer\": \"{item.producer}\", \"claims\": <int>, \"backed\": <int>, \"unbacked\": [\"<claim + why unbacked>\"], \"readback\": \"<what you independently observed>\", \"status\": \"clean|blockers|incomplete\"}"
+        },
+        "schema": {
+          "type": "object",
+          "required": [
+            "receipt",
+            "producer",
+            "claims",
+            "backed",
+            "unbacked",
+            "readback",
+            "status"
+          ],
+          "properties": {
+            "receipt": {
+              "type": "string"
+            },
+            "producer": {
+              "type": "string"
+            },
+            "claims": {
+              "type": "integer"
+            },
+            "backed": {
+              "type": "integer"
+            },
+            "unbacked": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "readback": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "clean",
+                "blockers",
+                "incomplete"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "verdict",
+        "type": "agent",
+        "after": [
+          "claim_join"
+        ],
+        "inputs": [
+          "inventory"
+        ],
+        "shape": "review",
+        "schema": {
+          "type": "object",
+          "required": [
+            "receipts_expected",
+            "receipts_answered",
+            "missing_receipts",
+            "unbacked_claims",
+            "blockers",
+            "verdict"
+          ],
+          "properties": {
+            "receipts_expected": {
+              "type": "integer"
+            },
+            "receipts_answered": {
+              "type": "integer"
+            },
+            "missing_receipts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "unbacked_claims": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "blockers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "clean",
+                "blockers",
+                "incomplete"
+              ]
+            }
+          }
+        },
+        "goal": "Re-derive the verdict from records, not prose. inventory's committed roster is in ## Inputs; claim_join's item records carry one result per receipt (if an input block is truncated, read nodes/claim_join.<index>.json before counting). Compute receipts_expected from the roster and receipts_answered from committed clean/blockers items; missing_receipts is every roster path with no committed record. Unbacked claims are blockers; a missing receipt is incomplete. Do not copy a producer's headline number. No writes outside the run workspace. Reply with ONLY fenced json {\"receipts_expected\": <int>, \"receipts_answered\": <int>, \"missing_receipts\": [\"<path>\"], \"unbacked_claims\": [\"<receipt: claim>\"], \"blockers\": [\"<one line per blocker>\"], \"verdict\": \"clean|blockers|incomplete\"}"
+      }
+    ]
+  }
+}
