@@ -15,6 +15,8 @@ SOURCE_ONLY_TESTS = {
     # est-kccmn: gates the source-only tests/timing.json orphan rows and
     # proves the source-only timing_observe.py prunes deleted cases.
     "tests/test_timing_manifest_orphans_kccmn.py",
+    # PR #54: drives the source-only tests/observe_outcome_cj2.mjs harness.
+    "tests/test_observe_outcome_argv_guard_cj2.py",
     # est-mwm7b.5: drives the source-only timing generator over a loopback
     # fake forge; the script does not exist at an unpacked root.
     "tests/test_timing_observe_forge_mwm7b5.py",

@@ -278,6 +278,9 @@ DENIED_PATHS = frozenset({
     "tests/md_inputs.txt",
     "tests/observe_outcome_cj2.mjs",
     "tests/registry.json",
+    # PR #54: this guard drives the denied observe_outcome_cj2.mjs harness;
+    # keep the test checkout-only so the ZIP does not reference an unshipped fixture.
+    "tests/test_observe_outcome_argv_guard_cj2.py",
     # est-11zco: executes the source-only registry_observe.py census; the
     # ledger and its generator are checkout-only observe instruments.
     "tests/test_registry_fresh_11zco.py",
@@ -378,10 +381,9 @@ DENIED_PATHS = frozenset({
 # no removals or mode changes; 733 members. Delta is that single test.
 # Sweep-c JSONL iterator pin: one added source member tests/test_wfcommon_contract_pins_batch10.py;
 # no removals or mode changes; 734 members. Delta is that single test.
-# wp-w601/cross-lane low-sev folds: two added source members
-# tests/test_observe_outcome_argv_guard_cj2.py + changelog.d/est-7gazp.md;
-# no removals or mode changes; 735 members. Delta those two files.
-APPROVED_MEMBERS_SHA256 = "b153ed6c441f16989f7633a9b2acafb5033b28710a8db53b84b16cdb9cf380f8"
+# PR #54: the observe_outcome argv guard test is source-only (drives the denied
+# tests/observe_outcome_cj2.mjs fixture); no member change; 734 members.
+APPROVED_MEMBERS_SHA256 = "6c1c5730b428d9fe43d77cfcdc10a2fa5f3809b321edb548490e8491d2f55242"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
@@ -409,6 +411,7 @@ SOURCE_ONLY_TESTS = {
     "tests/test_post_exit_strip_xwvu9.py": "asserts a runtime module lands in the built ZIP",
     "tests/test_lane_hygiene_shipped_w105.py": "asserts the packed lane preamble against pack.py's source-only roster; the roster does not ship",
     "tests/test_timing_manifest_orphans_kccmn.py": "gates the source-only committed tests/timing.json against the tree and proves timing_observe.py prunes deleted cases; neither the manifest nor the generator ships",
+    "tests/test_observe_outcome_argv_guard_cj2.py": "drives the source-only tests/observe_outcome_cj2.mjs harness (denied from the ZIP); the harness does not ship",
 }
 
 
