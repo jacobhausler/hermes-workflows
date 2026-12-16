@@ -396,8 +396,9 @@ DENIED_PATHS = frozenset({
 # tests/test_admission_door_ilnvx.py -> tests/test_admission_broker_ilnvx.py,
 # tests/test_door_red_probe_sy34259.py -> tests/test_admission_broker_red_probe_sy34259.py,
 # tests/test_door_stamp_bytes_1t0j.py -> tests/test_admission_broker_stamp_bytes_1t0j.py;
-# total remains 741 members; recomputed digest 3998013a… on the 2.8.1 tree.
-APPROVED_MEMBERS_SHA256 = "3998013aabecd02d52aec2410bef5b300f5fc2051a8dc0eabd49e9c913d68601"
+# plus Cited-path advisory (est-oochu): one added source member
+# tests/test_cited_path_warnings_oochu.py; no removals or mode changes; 742 members.
+APPROVED_MEMBERS_SHA256 = "9853f86d13c8f7d7ad9a463df50fa0c43f8f7d32e9eacb56fe0651ffe6573405"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
