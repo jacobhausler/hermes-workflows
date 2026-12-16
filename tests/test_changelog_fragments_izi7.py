@@ -147,6 +147,39 @@ check("pending_bumps reads the class from line 1",
       clg.pending_bumps(d / "changelog.d"))
 shutil.rmtree(d)
 
+# --- 3c. a wrong-extension fragment is refused, never silently skipped ----------
+# wp-route-strip (BUGHUNT-v203 row 28): 64568b61 shipped its release note as
+# `changelog.d/frozen-route-strip-removed.removed`; the `*.md` glob counted zero
+# fragments, the release cut clean, and the note was hand-written instead. Any
+# regular file the assembler cannot consume is now a refusal in check/plan/fold.
+d = tree({"524.md": "feat: the fragment the assembler reads\n",
+          "524.removed": "feat: the note it would silently skip\n"}, CHANGELOG)
+v = clg.violations(d / "changelog.d")
+check("check() refuses a wrong-extension fragment instead of silently skipping it",
+      any("unknown fragment extension" in line and "524.removed" in line for line in v), v)
+_r = subprocess.run([sys.executable, str(SCRIPT), "check", "--dir", str(d / "changelog.d")],
+                    capture_output=True, text=True)
+check("CLI check exits nonzero on a wrong-extension fragment, naming the file",
+      _r.returncode != 0 and "524.removed" in _r.stdout, f"rc={_r.returncode} {_r.stdout[:300]}")
+try:
+    clg.fold(d / "changelog.d", d / "CHANGELOG.md")
+    refused = False
+except clg.Violation as exc:
+    refused = "unknown fragment extension" in str(exc)
+check("fold refuses a wrong-extension fragment instead of cutting a clean release",
+      refused)
+check("that refusal wrote nothing and consumed neither file",
+      (d / "CHANGELOG.md").read_text() == CHANGELOG
+      and (d / "changelog.d" / "524.md").is_file()
+      and (d / "changelog.d" / "524.removed").is_file())
+shutil.rmtree(d)
+
+d = tree({"525.md": "feat: dotfile neighbour\n"}, CHANGELOG)
+(d / "changelog.d" / ".gitkeep").write_text("")
+check("a dotfile is filesystem metadata, never a fragment refusal",
+      clg.violations(d / "changelog.d") == [], clg.violations(d / "changelog.d"))
+shutil.rmtree(d)
+
 # --- 4. fold: keep-both, region-scoped, consuming --------------------------------
 d = tree({"501.md": "feat: first\n  detail line\n", "502.md": "fix: second\n"}, CHANGELOG)
 consumed = clg.fold(d / "changelog.d", d / "CHANGELOG.md")

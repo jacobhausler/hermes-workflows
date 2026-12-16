@@ -336,6 +336,7 @@ DENIED_PATHS = frozenset({
     "tests/test_ship20_tray_order.mjs",
     "tests/test_skip_pass_bead_close_ikeon.py",
     "tests/test_terminal_partial_w2n08.mjs",
+    "tests/test_timing_manifest_orphans_kccmn.py",
     "tests/test_timing_observe_forge_mwm7b5.py",
     "tests/test_ui2_proof_driver.mjs",
     "tests/timing.json",
@@ -406,6 +407,7 @@ SOURCE_ONLY_TESTS = {
     "tests/test_version_truth_159.py": "pins install.json provenance as the builder writes it",
     "tests/test_post_exit_strip_xwvu9.py": "asserts a runtime module lands in the built ZIP",
     "tests/test_lane_hygiene_shipped_w105.py": "asserts the packed lane preamble against pack.py's source-only roster; the roster does not ship",
+    "tests/test_timing_manifest_orphans_kccmn.py": "gates the source-only committed tests/timing.json against the tree and proves timing_observe.py prunes deleted cases; neither the manifest nor the generator ships",
 }
 
 

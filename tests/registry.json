@@ -1971,7 +1971,7 @@
   {
     "case": "test_package_source_only_756.py",
     "tier": 1,
-    "burn": "est-mwm7b.5",
+    "burn": "est-kccmn",
     "order_group": null,
     "after": []
   },
@@ -3514,6 +3514,13 @@
     "case": "test_tiers.py",
     "tier": 1,
     "burn": "#71",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_timing_manifest_orphans_kccmn.py",
+    "tier": 1,
+    "burn": "est-kccmn",
     "order_group": null,
     "after": []
   },

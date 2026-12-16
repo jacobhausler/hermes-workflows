@@ -93,8 +93,9 @@ KERN_PROC_PID mib(1,14,1,pid) returns a SANITIZED kinfo_proc whose p_stat
 byte and embedded pid remain truth (live 2/3, zombie 5; a never-lived or
 reaped pid answers 0 bytes), and mib(1,49,pid) (KERN_ARGMAX here,
 KERN_PROCARGS2 layout) decodes argv verified byte-identical to /bin/ps
-command=. The shipped process seams (wfcommon._verify_spawn_rec @5805/@4834,
-wf._proc_alive @6662, wf._ppid_of @6187) all fall back to `ps` exactly there.
+command=. The shipped process seams (wfcommon._verify_spawn_rec,
+wfcommon._spawn_rec_identity, wf._proc_alive, wf._ppid_of) all fall back to
+`ps` exactly there.
 This shim answers their shapes from those kernel channels: stat= from p_stat
 (SIDL I, SRUN R, SSLEEP S, SSTOP T, SZOMB Z; unknown state -> ?), command=
 from the decoded argv, no pid or no kernel row -> exit 1 (no row, like ps).
