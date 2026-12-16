@@ -2,9 +2,14 @@
 """Serial bounded suite with durable per-case logs and atomic exit ledger.
 
 The ledger resets per run: exits.json reports the CURRENT pass only. Each row
-carries {test, path, exit, log, s}: basename (ledger/timing key), path relative
-to tests/, outcome, log, and wall seconds. Discovery is recursive; duplicate
-basenames are refused because they cannot share a ledger or log key.
+carries {test, path, exit, log, s, pass, skip, fail}: basename (ledger/timing
+key), path relative to tests/, outcome, log, wall seconds, and the per-test
+pass/skip/fail tallies — non-null integers counted from the case's own leading
+PASS/FAIL/SKIP verdict lines (0 when the case printed none). The tallies are
+counts, not outcomes: a case that exits 0 after recording a skip still shows
+its skip count, so a file exit can never absorb recorded skips invisibly
+(est-y1kgk). Discovery is recursive; duplicate basenames are refused because
+they cannot share a ledger or log key.
 
 A successful child that ends with a SKIP declaration has outcome 77, not 0;
 its row carries skipped:true and the verbatim declaration as reason. A partial
@@ -124,6 +129,24 @@ DEFAULT_PER_FILE_TIMEOUT_S = 240
 
 SKIP_EXIT = 77
 _SKIP_LINE = re.compile(r'SKIP(?:-reason:|:|[ \t])\s*\S')
+# est-y1kgk: per-test verdict lines start with PASS/FAIL/SKIP followed by the
+# end of the line, whitespace, ':', or (for SKIP) '-reason:'. The lookahead
+# excludes prose lookalikes (FAILURES PRESENT, FAILME, PASSED, SKIP-FIELDS).
+_TALLY_LINE = re.compile(r'^(PASS|FAIL|SKIP)(?=$|[\s:]|-reason:)')
+_TALLY_KEY = {'PASS': 'pass', 'FAIL': 'fail', 'SKIP': 'skip'}
+
+
+def log_tally(path):
+    """Count the case's own leading PASS/FAIL/SKIP verdict lines. Always three
+    non-null ints (0 when absent), streamed line-by-line so no log size bound
+    decides the tally."""
+    tally = {'pass': 0, 'skip': 0, 'fail': 0}
+    with path.open('rb') as log:
+        for raw in log:
+            m = _TALLY_LINE.match(raw.decode('utf-8', 'replace').lstrip())
+            if m:
+                tally[_TALLY_KEY[m.group(1)]] += 1
+    return tally
 
 
 def skip_reason(path, rc):
@@ -829,6 +852,9 @@ for argv in cases:
            # historical `name: rc` shape — consumers parse it by anchor, and the
            # ledger is the durable record.
            's': round(time.monotonic() - _t0, 2)}
+    # est-y1kgk: per-test tallies ride the same row as the per-file exit, so
+    # an exit-0 case that recorded a skip cannot hide it. Non-null always.
+    row.update(log_tally(log))
     # Skip outcome contract (hwsep-awr): a case that declined its check is
     # folded at 77 with its own printed reason — the row can never read green.
     reason = skip_reason(log, rc)
