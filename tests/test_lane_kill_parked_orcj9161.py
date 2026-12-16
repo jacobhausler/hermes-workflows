@@ -31,7 +31,7 @@ stale-record law). Three legs, all red on the pre-fix bytes:
   L3 seat-park, kill with NO amend (the exact zero): the same parked lane is
      killed without any field patch. Exactly zero target `node.started` rows
      after the kill marker, nothing launched, terminal `killed` record.
-  L2 door-park (the cheaper twin of item (a)): the real `_door_gate_wait` parks
+  L2 door-park (the cheaper twin of item (a)): the real `_admission_broker_gate_wait` parks
      the spawn on its documented input (a hand-seeded red ledger), the kill
      marker makes the door's own `abort` speak, and `run_child` relabels that
      `cancelled` refusal as `killed` at its return site, keeping the door's real
@@ -643,7 +643,7 @@ try:
     (r2 / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 1, "node_timeout": 10}))
     seats2 = HOME / "seats-l2"
     seats2.mkdir(parents=True)
-    led = seats2 / door._common.DOOR_FILE_NAME if hasattr(door, "_common") else seats2 / "door.jsonl"
+    led = seats2 / door._common.ADMISSION_BROKER_FILE_NAME if hasattr(door, "_common") else seats2 / "door.jsonl"
     # the documented input for a red door: >=3 convoy outcomes inside the storm window
     led.write_text("".join(json.dumps({"ts": int(time.time() - i), "runner": "hand", "outcome": "convoy"},
                                       separators=(",", ":")) + "\n" for i in (1, 2, 3)))

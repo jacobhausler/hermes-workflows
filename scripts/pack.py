@@ -392,7 +392,12 @@ DENIED_PATHS = frozenset({
 # tests/test_suite_skip_tally_y1kgk.py,
 # tests/test_event_sink_one_writer_s3ly5.py,
 # tests/test_adopt_child_stub_shape.py. No removals or mode changes; 741 members.
-APPROVED_MEMBERS_SHA256 = "caf42754570ef26d5c3019e883ea7469cd1f927a186195744d312e01c3c1a6a9"
+# Admission-broker namespace (est-ud1cl): three source members RENAMED only —
+# tests/test_admission_door_ilnvx.py -> tests/test_admission_broker_ilnvx.py,
+# tests/test_door_red_probe_sy34259.py -> tests/test_admission_broker_red_probe_sy34259.py,
+# tests/test_door_stamp_bytes_1t0j.py -> tests/test_admission_broker_stamp_bytes_1t0j.py;
+# total remains 741 members; recomputed digest 3998013a… on the 2.8.1 tree.
+APPROVED_MEMBERS_SHA256 = "3998013aabecd02d52aec2410bef5b300f5fc2051a8dc0eabd49e9c913d68601"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

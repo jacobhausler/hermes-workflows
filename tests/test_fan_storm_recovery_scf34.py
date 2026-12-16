@@ -3,7 +3,7 @@
 bounded recovery from the storm it arms.
 
 (3) pins that create failures are visible to admission end to end: a ledger
-fixture holding two of them reads amber through door_view and the next spawn
+fixture holding two of them reads amber through admission_broker_view and the next spawn
 rides a bounded pause before the create even starts, then runs to done (the
 fail-open amber law — pause once, spawn anyway). (4) pins the other half: the
 arm is a lapse, not a latch, so a run that ended storm-held re-drives and
@@ -43,7 +43,7 @@ SEATS_D = str(HOME / "seats-door")
 
 # ================= (3) FIXTURE-ARMED AMBER PAUSES THE NEXT CREATE ============
 # Seed this leg's own ledger with two create deaths (no convoy), then launch a
-# HEALTHY run: the gate must read amber through door_view (create_recent=2)
+# HEALTHY run: the gate must read amber through admission_broker_view (create_recent=2)
 # and park the spawn once (the bounded amber pause) BEFORE the create — the
 # admission door now sees create failures end to end.
 seats = Path(SEATS_D)

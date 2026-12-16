@@ -1118,7 +1118,7 @@ WORKFLOW_PARAMS = {
         "items": {"type": "array", "description": "dispatch (required): the batch — a non-empty list, admitted IN LIST ORDER (insertion order is the contract, collapse-to-one law). Each element is a string (its own key) or an object: `key` names it (else the canonical JSON of the whole object does), `run_context` merges OVER the materialized run_context_template for that item, `name` overrides the run name, and any other field is readable to a {item.field} placeholder. Scalars take their canonical JSON as the key. Answer: one typed row per item (`{item, run_id, state: admitted|held|refused, reason}`; held reasons door-wait / seat-wait / dedup) — a batch with held rows is still `ok:true`, and admitted items are ordinary runs; full shape incl. the one park, `no_park` and the CLI: references/grammar.md §Dispatch."},
         "run_context_template": {"type": "object", "description": "dispatch (optional): the per-item run_context template. String leaves may embed `{item}` (the item key) or `{item.field}` (one field of an object item; non-strings ride as canonical JSON text); an unknown or malformed field ask refuses THAT item typed (`dispatch_item_template`), never the batch. Containers recurse for placeholder purposes, but run's own law stays whole: the run_context map admits only non-empty string VALUES, so a template carrying a dict/int/list leaf refuses that ONE item with run's own typed message (propagated verbatim, never softened) — the portable template is a map of string leaves. The materialized dict then binds exactly what `run` binds — graph `params` contracts and {run.KEY} placeholders included; dispatch adds no second binder."},
         "lane_key_template": {"type": "string", "description": "dispatch (optional): per-item lane key; may embed `{item}`/`{item.field}` like the context template. DEFAULT derives `<team>/dispatch-<slug>-<sha12-of-item-key>` (or no team prefix) so a re-dispatch of an unfinished item dedupes to one held-dedup row naming the incumbent — run's lane law verbatim. Pass the EMPTY STRING to disable dedup (every dispatch spawns)."},
-        "wait_s": {"type": "number", "description": "dispatch (optional, default 120 — the gate's own red-park ceiling — capped at 600): the ONE batch park's budget, shared across the whole call and taken INSIDE the existing admission gate (_door_gate_wait: its own park slice, re-read, and probe law, never a second scheduler). It bounds the door-wait only; seat-wait and dedup rows report immediately (the seat pool's own pacing lives in the runners). 0 is the no-park shape."},
+        "wait_s": {"type": "number", "description": "dispatch (optional, default 120 — the gate's own red-park ceiling — capped at 600): the ONE batch park's budget, shared across the whole call and taken INSIDE the existing admission gate (_admission_broker_gate_wait: its own park slice, re-read, and probe law, never a second scheduler). It bounds the door-wait only; seat-wait and dedup rows report immediately (the seat pool's own pacing lives in the runners). 0 is the no-park shape."},
         "no_park": {"type": "boolean", "description": "dispatch (optional, default false): true = fan-and-report for scheduler callers — read the door/seat truth once per item, admit what passes NOW, report the rest as held rows; the call never sleeps. Re-invoke to retry: the derived lane key dedupes a retry only while the item's incumbent run is UNFINISHED — once it reaches a terminal status (done/partial/failed/stopped) a re-dispatch admits a NEW run."},
     },
     "required": ["action"],
@@ -5726,7 +5726,7 @@ def act_status(args, _derived=None):
         # numbers come from the shared ledger tail, parsed once per read; an
         # unreadable ledger reports signal "unknown", never a fabricated value
         # (4c.8). Absent the opt-in key, the payload is byte-identical.
-        out["door"] = _common.door_view(_common.door_ledger_path())
+        out["door"] = _common.admission_broker_view(_common.admission_broker_ledger_path())
     # w2-23: the instant `runner_live`/`runner_lock` hold at — the read model
     # stamps its own observation, so freshness is a payload fact, never an
     # inference from when the consumer happened to call. Honest absence: a
@@ -8219,7 +8219,7 @@ def act_redrive(args):
 # lane dedup, durability proof, detached spawn): a consumed admission is an
 # ordinary run in every read surface, and the batch layer adds exactly two
 # things — {item}/{item.field} template materialization and ONE bounded wait
-# taken inside the engine's existing admission gate (wf._door_gate_wait), never
+# taken inside the engine's existing admission gate (wf._admission_broker_gate_wait), never
 # a second scheduler. Seat pressure, the door knob and that wait are read in a
 # SHORT-LIVED wf.py PROCESS (`wf.py dispatch-gate`), the same shape by which a
 # launch runs `wf.py run`: the door must not import the runner at all (the
@@ -8276,7 +8276,7 @@ def _dispatch_gate_child(req):
                 return out, None
     return None, f"no JSON answer on stdout: {(cp.stdout or '')[-120:]!r}"
 
-DISPATCH_PARK_DEFAULT_S = 120.0    # _DOOR_PARK_MAX_S: the gate's own red-park ceiling
+DISPATCH_PARK_DEFAULT_S = 120.0    # _ADMISSION_BROKER_PARK_MAX_S: the gate's own red-park ceiling
 DISPATCH_PARK_MAX_S = 600.0        # the documented knob cap
 DISPATCH_BATCH_TTL_S = 86400       # park-event scratch dirs are one-day, self-reaping
 _DISPATCH_TPL_FIELD = re.compile(r"\{item(?:\.([^{}]*))?\}")
@@ -8445,7 +8445,7 @@ def act_dispatch(args):
     door_blocked = seat_blocked = False
     door_err = None
     last_seat_read = 0.0     # cadence clock for the fan's seat re-reads
-    door = _common.door_view(_common.door_ledger_path())
+    door = _common.admission_broker_view(_common.admission_broker_ledger_path())
     seats_view = None
     probe, probe_why = _dispatch_gate_child({"wait_s": 0.0})
     if probe is None and probe_why != "absent":
@@ -8500,7 +8500,7 @@ def act_dispatch(args):
                 "park_dir": str(gd),
                 "park_name": f"dispatch:{batch_id}"})
             span = round(time.monotonic() - t0, 2)
-            door = _common.door_view(_common.door_ledger_path())
+            door = _common.admission_broker_view(_common.admission_broker_ledger_path())
             if pr is None:
                 # The park child died: the batch stays held (nothing was
                 # launched), and the row's detail names the real cause. The

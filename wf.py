@@ -5101,7 +5101,7 @@ DEAD_SESSION_NOISE = "found but has no messages"
 # self-heal (an attribution-gated fresh-skey rung, the `create_retry` run arg)
 # stays deleted — the reversal rides the EXISTING ladder, no new knob. The
 # death stamps the door ledger `create_failed` (fast-shape only, the convoy
-# wall) and paces the run's refill (see _door_gate_wait). Gateway create
+# wall) and paces the run's refill (see _admission_broker_gate_wait). Gateway create
 # contention under launch burst is the real disease and stays core-side (#782).
 def _is_session_create_line(l):
     """The two-sided identity pin of the CLI's titled-create refusal — a line
@@ -5866,6 +5866,11 @@ def _seats_dir():
     return Path(d) if d else runs_root() / ".seats"
 
 # ---------- est-ilnvx: W0 admission door — the gate + stamp on the spawn path ----------
+# NAMESPACE (est-ud1cl): broker symbols are `_admission_broker_*` /
+# `_ADMISSION_BROKER_*` / `ADMISSION_BROKER_ENV` — never bare `_DOOR_*` (the
+# tool door owns `_door_module`, the CLI's __init__.py bind). The wire names
+# (env `WORKFLOW_DOOR`, ledger `door.jsonl`, class `door_wait`, `door.*`
+# events) are contracts and stay as shipped.
 # The seat pool bounds CONCURRENCY; the door bounds the CREATE RATE (tonight's
 # convoy deaths happened inside the seat limits — the pool cannot substitute,
 # the door cannot replace the pool). The estimator and the ledger live in
@@ -5873,31 +5878,31 @@ def _seats_dir():
 # is the single gate point before Popen and the single stamp at the seam the
 # child's first death is classified. WORKFLOW_DOOR=off is the escape hatch:
 # fail-open exactly, for diagnosis.
-DOOR_ENV = "WORKFLOW_DOOR"
-_DOOR_AMBER_PAUSE_S = 15.0      # amber: ONE bounded pause, spawn-anyway after
-_DOOR_PARK_MAX_S = 120.0        # red: park = min(remaining wall * 0.5, this)
+ADMISSION_BROKER_ENV = "WORKFLOW_DOOR"
+_ADMISSION_BROKER_AMBER_PAUSE_S = 15.0      # amber: ONE bounded pause, spawn-anyway after
+_ADMISSION_BROKER_PARK_MAX_S = 120.0        # red: park = min(remaining wall * 0.5, this)
 # est-sy342.59: a red park re-read cannot go green on its own (the park is
 # shorter than the storm window and a parked broker records nothing new), so
 # an aged-out-only red passes the spawn through as a PROBE instead of dying
 # terminal. Probe passes of ONE runner process are spaced so a run's retried
 # creates never share a start second (>= 1.0 s by construction; the wall-law
 # below bounds the spacing wait like every other park in this function).
-_DOOR_PROBE_SPACING_S = 1.5     # min gap between consecutive probe passes
-_DOOR_PROBE_PASS_S = None       # monotonic instant of this process's last
+_ADMISSION_BROKER_PROBE_SPACING_S = 1.5     # min gap between consecutive probe passes
+_ADMISSION_BROKER_PROBE_PASS_S = None       # monotonic instant of this process's last
                                 # probe pass (slot reserved under the lock)
-_DOOR_PROBE_LOCK = threading.Lock()
-_DOOR_FAST_DEATH_MS = 60_000    # a rc!=0 death at/inside this is convoy-shaped
-_DOOR_UNOWNED_TCLASSES = frozenset({"crashed"})  # deaths NO child turn owns —
+_ADMISSION_BROKER_PROBE_LOCK = threading.Lock()
+_ADMISSION_BROKER_FAST_DEATH_MS = 60_000    # a rc!=0 death at/inside this is convoy-shaped
+_ADMISSION_BROKER_UNOWNED_TCLASSES = frozenset({"crashed"})  # deaths NO child turn owns —
 #  the ONLY convoy candidates (empty capture / external signal / on_exit
 #  crash). A typed child-side death (config_input, cap_exhausted, ratelimit,
 #  an untyped report the harvest classed) proves the create was absorbed.
 
-def _door_enabled():
+def _admission_broker_enabled():
     """The one knob (spec §6): anything but `off` is on. Off == the ledger is
     neither read nor written: today's blind-spawn path, byte-identical."""
-    return str(os.environ.get(DOOR_ENV, "on")).strip().lower() != "off"
+    return str(os.environ.get(ADMISSION_BROKER_ENV, "on")).strip().lower() != "off"
 
-def _door_abort_sleep(seconds, abort):
+def _admission_broker_abort_sleep(seconds, abort):
     """Interruptible bounded park. False when `abort` spoke during the wait
     (stop, lane kill, or a satisfied quorum cut the park short — a parked
     broker that is no longer wanted never resumes into a cancel race).
@@ -5989,7 +5994,7 @@ def _scf_ledger_death(out, rc, ms, tclass, lane_killed):
     return (tclass is None and isinstance(rc, int) and rc > 0
             and not lane_killed
             and isinstance(ms, (int, float)) and not isinstance(ms, bool)
-            and ms <= _DOOR_FAST_DEATH_MS
+            and ms <= _ADMISSION_BROKER_FAST_DEATH_MS
             and not _classify_config_input(out, ms)[0]
             and _classify_rc_output(out)[0] == "session_create_failed")
 
@@ -6015,7 +6020,7 @@ def _scf_ledger_death(out, rc, ms, tclass, lane_killed):
 # other door park keeps) spawns blind rather than manufacturing a timeout.
 # The pass is loud on the run ledger as ONE `door.spacing` event carrying
 # `spacing_ms`, so the knob retunes on data. The reservation is taken as the
-# LAST act before admit (every None return of `_door_gate_wait` routes
+# LAST act before admit (every None return of `_admission_broker_gate_wait` routes
 # through it — one gate point): a typed refusal never books the pool a slot,
 # and a park cannot re-converge spawns that spacing separated; a blind pass
 # on wall pressure or a cancel during the paid wait still costs the pool the
@@ -6085,12 +6090,12 @@ def _spawn_space_gate(abort, rem):
     if need <= 0:
         return 0, False                                   # slot already open: no wait
     t0 = time.monotonic()                                 # paid wait starts here
-    if not _door_abort_sleep(need, abort):
+    if not _admission_broker_abort_sleep(need, abort):
         return int((time.monotonic() - t0) * 1000), True  # cancelled mid-spacing
     return int((time.monotonic() - t0) * 1000), False
 
 
-def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
+def _admission_broker_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
     """The ONE gate point, before Popen and before the seat acquire (a door
     wait must never hold a global agent seat hostage). Returns a typed refusal
     dict, or None to let the spawn through. Never raises: a broker that
@@ -6111,14 +6116,14 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
     cannot manufacture a timeout).
     est-sy342.59: a red park's re-read decides by whether a NEW storm outcome
     landed during the park (the (newest storm stamp, rows carrying it) pair
-    from door_view, read before the park and again at the re-read — the
+    from admission_broker_view, read before the park and again at the re-read — the
     ledger compared with itself, never a whole-second stamp against a
     fractional clock). A
     still-live storm keeps the typed refusal; a red that is only the old
     outcomes aging passes the spawn as a spaced PROBE (door.probe) — the park
     could never go green on its own, and terminal-on-ageing-red dead-lettered
     every retried create whatever the retry budget."""
-    if not _door_enabled():
+    if not _admission_broker_enabled():
         return None
     _w0 = time.time()
     _rem0 = (float(wall) if isinstance(wall, (int, float))
@@ -6166,13 +6171,13 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
         log(run, "door.park", park_s=round(wait, 3), node=node["id"], index=index,
             spawn=spawn_no, signal="create_hold", convoy_recent=None,
             ewma_per_min=None)
-        if not _door_abort_sleep(wait, abort):
+        if not _admission_broker_abort_sleep(wait, abort):
             return {"status": "failed",
                     "error": "cancelled while held at the admission door by the "
                              "run's create-failure backoff",
                     "error_class": "cancelled",
                     "ms": int((time.time() - _w0) * 1000)}
-    view = wfcommon.door_view(_seats_dir() / wfcommon.DOOR_FILE_NAME)
+    view = wfcommon.admission_broker_view(_seats_dir() / wfcommon.ADMISSION_BROKER_FILE_NAME)
     sig = view.get("signal")
     if sig not in ("red", "amber"):
         return _admit()                              # green/unknown: spacing at the pass
@@ -6192,7 +6197,7 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
           "create_recent": view.get("create_recent"),
           "ewma_per_min": view.get("ewma_per_min")}
     if sig == "red":
-        park = min(rem * 0.5, _DOOR_PARK_MAX_S)
+        park = min(rem * 0.5, _ADMISSION_BROKER_PARK_MAX_S)
         # the ratelimit-park law: a park fires only when the wait plus a real
         # respawn window (>= 15 % of the wall, floor 0.25 s) still fits inside
         # the remaining wall — otherwise zero parks and the honest refusal now.
@@ -6200,7 +6205,7 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
             return {"status": "failed",
                     "error": f"door_wait: admission door red ({_armed_n} storm "
                              f"outcomes — convoy + create failures — in "
-                             f"{int(wfcommon.DOOR_STORM_WINDOW_S)}s) and "
+                             f"{int(wfcommon.ADMISSION_BROKER_STORM_WINDOW_S)}s) and "
                              f"{int(rem)}s of node wall cannot afford a bounded park; the "
                              f"spawn never happened (WORKFLOW_DOOR=off to bypass, status "
                              f"seats:true to read the door)",
@@ -6209,7 +6214,7 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
         # est-sy342.59 R1: "did a NEW storm outcome land during the park" is
         # decided by comparing the LEDGER with itself — the (newest storm
         # stamp, rows carrying it) pair of the pre-park read against the
-        # same pair at the re-read. The native door_stamp writer int()s its
+        # same pair at the re-read. The native admission_broker_stamp writer int()s its
         # ts, so a whole-second stamp is never cut against a fractional
         # clock instant: a landing inside the park's FIRST fractional second
         # sits at or below any such cut and would pass as an aged red.
@@ -6220,15 +6225,15 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
         # (unknown mid-park) fail-open to the probe like every other
         # un-derivable door datum.
         _pre_pair = (view.get("storm_newest_ts"), view.get("storm_newest_count"))
-        if not _door_abort_sleep(park, abort):
+        if not _admission_broker_abort_sleep(park, abort):
             return {"status": "failed",
                     "error": "cancelled while parked at the admission door",
                     "error_class": "cancelled",
                     "ms": int((time.time() - w0) * 1000)}
-        view = wfcommon.door_view(_seats_dir() / wfcommon.DOOR_FILE_NAME)
+        view = wfcommon.admission_broker_view(_seats_dir() / wfcommon.ADMISSION_BROKER_FILE_NAME)
         if view.get("signal") != "red":
             return _admit()                           # the park bought a cooler door
-        # est-sy342.59: the park is shorter than DOOR_STORM_WINDOW_S and the
+        # est-sy342.59: the park is shorter than ADMISSION_BROKER_STORM_WINDOW_S and the
         # outcomes that armed the red are the parked spawn's own, seconds old
         # — while the parked spawns are the only ones trying, the re-read is
         # red BY CONSTRUCTION (the amber branch's own reasoning, applied to
@@ -6254,7 +6259,7 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
                              f"the door)",
                     "error_class": "door_wait",
                     "ms": int((time.time() - w0) * 1000), "door": dict(ev)}
-        global _DOOR_PROBE_PASS_S
+        global _ADMISSION_BROKER_PROBE_PASS_S
         # R2 (est-sy342.59): the spacing wait is part of the admission wait —
         # the ratelimit-park law bounds the WHOLE wait (park + this probe's
         # spacing) with the same 15 % respawn reserve, cut against the
@@ -6275,16 +6280,16 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
         # the acquisition can never pass and book on a stale elapsed.
         # A cancel after the booking is a run ending anyway, not a slot to
         # hand back.
-        with _DOOR_PROBE_LOCK:
+        with _ADMISSION_BROKER_PROBE_LOCK:
             _nowm = time.monotonic()
             _el = time.time() - w0
             rem2 = max(0.25, rem - _el)
-            _slot = (_nowm if _DOOR_PROBE_PASS_S is None else
-                     max(_nowm, _DOOR_PROBE_PASS_S + _DOOR_PROBE_SPACING_S))
+            _slot = (_nowm if _ADMISSION_BROKER_PROBE_PASS_S is None else
+                     max(_nowm, _ADMISSION_BROKER_PROBE_PASS_S + _ADMISSION_BROKER_PROBE_SPACING_S))
             _need = _slot - _nowm
             _fits = _el + _need + max(0.15 * rem, 0.25) <= rem
             if _fits:
-                _DOOR_PROBE_PASS_S = _slot          # the pass is decided
+                _ADMISSION_BROKER_PROBE_PASS_S = _slot          # the pass is decided
         if not _fits:
             return {"status": "failed",
                     "error": f"door_wait: admission door red past the "
@@ -6299,7 +6304,7 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
         if _need > 0:
             log(run, "door.park", park_s=round(_need, 3),
                 **{**ev, "signal": "probe_spacing"})
-            if not _door_abort_sleep(_need, abort):
+            if not _admission_broker_abort_sleep(_need, abort):
                 return {"status": "failed",
                         "error": "cancelled while spacing at the admission door",
                         "error_class": "cancelled",
@@ -6309,10 +6314,10 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
     # amber: ONE bounded pause, spawn anyway after it — thin or recovering
     # data must never park-until-clear (a parked broker records nothing new,
     # so red-to-green would need a spawn the red is preventing).
-    pause = min(_DOOR_AMBER_PAUSE_S, rem * 0.5)
+    pause = min(_ADMISSION_BROKER_AMBER_PAUSE_S, rem * 0.5)
     if pause > 0:
         log(run, "door.park", park_s=round(pause, 3), **ev)
-        if not _door_abort_sleep(pause, abort):
+        if not _admission_broker_abort_sleep(pause, abort):
             return {"status": "failed",
                     "error": "cancelled while paused at the admission door",
                     "error_class": "cancelled",
@@ -11455,17 +11460,17 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # est-ilnvx: the ONE admission-door gate point — before Popen, before the
     # seat (a door park must never hold a global agent seat). Refusal is the
     # seat_wait twin: typed, the spawn never happened, re-drive re-gates.
-    _door_r = _door_gate_wait(run, node, index, spawn_no, wall, _cancelled)
-    if _door_r is not None:
+    _admission_broker_r = _admission_broker_gate_wait(run, node, index, spawn_no, wall, _cancelled)
+    if _admission_broker_r is not None:
         # est-orcj9.161: a lane killed while parked at the door is a KILL, not a
         # cancel. The door's park refusals carry `cancelled`, and the resume law
         # re-drives `cancelled` (wfcommon node_rec), so the run-lifetime marker
         # would re-spend a zero-ms attempt every pass. Relabelled AT THIS RETURN
         # SITE only — the door's bytes and its park timing are untouched.
-        if _door_r.get("error_class") == "cancelled" and _lane_killed(run, node["id"]):
-            _door_r = {**_door_r, "error": "killed by lane kill before spawn",
+        if _admission_broker_r.get("error_class") == "cancelled" and _lane_killed(run, node["id"]):
+            _admission_broker_r = {**_admission_broker_r, "error": "killed by lane kill before spawn",
                        "error_class": "killed"}
-        elif (_door_r.get("error_class") == "cancelled"
+        elif (_admission_broker_r.get("error_class") == "cancelled"
                 and seat_cancel is not None and seat_cancel.is_set()
                 and not meta["_stop"].is_set()):
             # est-40zxg.22 (B1): a quorum drain that lands while this spawn is
@@ -11478,11 +11483,11 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             # RETURN SITE only — the door's bytes and its park timing are
             # untouched (the est-orcj9.161 pattern).
             _q_suffix, _q_snap = _cancel_evidence(run, node["id"], index, None)
-            _door_r = {**_door_r,
-                       "error": (_door_r.get("error") or "")
+            _admission_broker_r = {**_admission_broker_r,
+                       "error": (_admission_broker_r.get("error") or "")
                                 + " (quorum already met)" + _q_suffix,
                        "cancel_evidence": _q_snap}
-        return {**_door_r, "spawn": spawn_no, "attempts": 1, **route}
+        return {**_admission_broker_r, "spawn": spawn_no, "attempts": 1, **route}
     try:
         _seat_cap, _seat_src = _seat_pool_seed()
         # est-mg5o2 x est-2ek.1.856: ONE validated resolution feeds both jobs —
@@ -12069,17 +12074,17 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # the same two-sided pin _classify_rc_output uses; see
     # _scf_ledger_death and the block comment under _is_session_create_line).
     # Never raises, never costs the verdict: the ledger observes.
-    if _door_enabled():
+    if _admission_broker_enabled():
         _scf_death = _scf_ledger_death(out, rc, ms, tclass,
                                        _lane_killed(run, node["id"]))
         _dout = ("convoy" if early_death else
                  "create_failed" if _scf_death else
                  "accepted" if (timed_out or rc == 0) else
-                 "other" if (rc is None or ms > _DOOR_FAST_DEATH_MS
-                             or tclass not in _DOOR_UNOWNED_TCLASSES
+                 "other" if (rc is None or ms > _ADMISSION_BROKER_FAST_DEATH_MS
+                             or tclass not in _ADMISSION_BROKER_UNOWNED_TCLASSES
                              or _lane_killed(run, node["id"])) else
                  "convoy")
-        wfcommon.door_stamp(_seats_dir() / wfcommon.DOOR_FILE_NAME,
+        wfcommon.admission_broker_stamp(_seats_dir() / wfcommon.ADMISSION_BROKER_FILE_NAME,
                             run.name, _dout, ms=ms)
         if _scf_death:
             # The hold duration is the rung THIS death's attempt draws on the
@@ -18388,9 +18393,9 @@ if __name__ == "__main__":
     # JSON is the arm's whole request, {"wait_s": <float>, "park_dir": <path or
     # null>, "park_name": <str or null>}; `wait_s` <= 0 or a null `park_dir` is
     # the READ-ONLY shape (no gate call, no probe-slot touch). The arm applies
-    # the runner's OWN admission laws VERBATIM — _door_enabled, _seat_pool_cap
+    # the runner's OWN admission laws VERBATIM — _admission_broker_enabled, _seat_pool_cap
     # (seed=None: the recorded cap, never a write), _seat_live_tickets, and
-    # _door_gate_wait (the ONE gate point, with its park slice, ledger-vs-itself
+    # _admission_broker_gate_wait (the ONE gate point, with its park slice, ledger-vs-itself
     # re-read and probe-pair spacing) — and prints ONE JSON line
     # {ok, door_enabled, seats:{live,cap}, park:{waited_s,outcome,detail}}, so
     # the batch's per-item verdicts stay the GATE's verdicts rather than a
@@ -18420,7 +18425,7 @@ if __name__ == "__main__":
         _dg_ov = os.environ.get("WORKFLOW_DOOR_PROBE_SPACING_S", "").strip()
         if _dg_ov:
             try:
-                _DOOR_PROBE_SPACING_S = float(_dg_ov)
+                _ADMISSION_BROKER_PROBE_SPACING_S = float(_dg_ov)
             except ValueError:
                 pass
         _dg_seats = _seats_dir()
@@ -18428,14 +18433,14 @@ if __name__ == "__main__":
         _dg_slot = _dg_seats / ".dispatch-probe"
         _dg_park = {"waited_s": 0.0, "outcome": None, "detail": None}
         if _dg_dir and _dg_wait > 0:
-            class _GateDir:               # _door_gate_wait needs a dir name and
+            class _GateDir:               # _admission_broker_gate_wait needs a dir name and
                 def __init__(self, d, nm):   # a hold-lookup name, nothing else
                     self._d, self.name = str(d), nm
                 def __fspath__(self):
                     return self._d
             try:                      # carry the booked slot IN (wall -> monotonic)
                 _dg_wall = float(_dg_slot.read_text().strip())
-                _DOOR_PROBE_PASS_S = (_dg_t0m - max(0.0, _dg_t0w - _dg_wall))
+                _ADMISSION_BROKER_PROBE_PASS_S = (_dg_t0m - max(0.0, _dg_t0w - _dg_wall))
             except (OSError, ValueError):
                 pass                  # no slot, unreadable slot: first probe ever
             _dg_deadline = time.monotonic() + _dg_wait
@@ -18447,7 +18452,7 @@ if __name__ == "__main__":
             # the whole spacing interval for a spawn that happens later in the
             # runner as a SECOND booking — the pool was charged twice per
             # dispatched item. Every other door law still applies verbatim.
-            _dg_gate = _door_gate_wait(_GateDir(_dg_dir, _dg_name or "dispatch"),
+            _dg_gate = _admission_broker_gate_wait(_GateDir(_dg_dir, _dg_name or "dispatch"),
                                        {"id": "dispatch"}, None, 0, _dg_wait,
                                        lambda: time.monotonic() >= _dg_deadline,
                                        reserve=False)
@@ -18459,13 +18464,13 @@ if __name__ == "__main__":
                                        else str(_dg_gate.get("error_class")))
             else:
                 _dg_park["outcome"] = "cleared"
-            if _DOOR_PROBE_PASS_S is not None:      # carry it back OUT
+            if _ADMISSION_BROKER_PROBE_PASS_S is not None:      # carry it back OUT
                 try:
                     _dg_seats.mkdir(parents=True, exist_ok=True)
-                    wfcommon.record_io.write(_dg_slot, f'{_dg_t0w + (_DOOR_PROBE_PASS_S - _dg_t0m):.6f}')
+                    wfcommon.record_io.write(_dg_slot, f'{_dg_t0w + (_ADMISSION_BROKER_PROBE_PASS_S - _dg_t0m):.6f}')
                 except OSError:
                     pass              # an unwritable pool loses the spacing, not the verdict
-        print(json.dumps({"ok": True, "door_enabled": _door_enabled(),
+        print(json.dumps({"ok": True, "door_enabled": _admission_broker_enabled(),
                           "seats": {"live": _seat_live_tickets(_dg_seats),
                                     "cap": _seat_pool_cap(_dg_seats, seed=None)},
                           "park": _dg_park}))

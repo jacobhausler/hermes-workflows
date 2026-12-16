@@ -24,7 +24,7 @@ Why the tests are shaped this way (laws pinned here):
   internal knowledge, and none of them spawns a doomed run directory (the
   runs-root census is asserted unchanged).
 - The default park rides the EXISTING gate (bead acceptance 3): T6d lets
-  _door_gate_wait itself do the arithmetic (park slice, ledger-vs-itself
+  _admission_broker_gate_wait itself do the arithmetic (park slice, ledger-vs-itself
   re-read, probe-pair spacing). Since B1 the park and the pressure reads run
   in a short-lived `wf.py dispatch-gate` child — the door must not import the
   runner — so the gate's spacing is pinned through the CHILD's env
@@ -80,7 +80,7 @@ def _door_leg(s):
 def _red_ledger(seats, age_s=10.0):
     """Three storm-arm outcomes (the door's own vocabulary: convoy +
     create_failed) one storm: the minimal ledger that arms a red at
-    `now - age_s`, well inside DOOR_STORM_WINDOW_S."""
+    `now - age_s`, well inside ADMISSION_BROKER_STORM_WINDOW_S."""
     lines = []
     for outcome, n in (("convoy", 2), ("create_failed", 1)):
         for i in range(n):

@@ -60,7 +60,7 @@
     "timeout_s": 17
   },
   {
-    "case": "test_admission_door_ilnvx.py",
+    "case": "test_admission_broker_ilnvx.py",
     "wall_s": 11.3,
     "timeout_s": 34
   },
@@ -580,7 +580,7 @@
     "timeout_s": 3
   },
   {
-    "case": "test_door_red_probe_sy34259.py",
+    "case": "test_admission_broker_red_probe_sy34259.py",
     "wall_s": 43.8,
     "timeout_s": 132
   },
@@ -590,7 +590,7 @@
     "timeout_s": 31
   },
   {
-    "case": "test_door_stamp_bytes_1t0j.py",
+    "case": "test_admission_broker_stamp_bytes_1t0j.py",
     "wall_s": 0.1,
     "timeout_s": 1
   },

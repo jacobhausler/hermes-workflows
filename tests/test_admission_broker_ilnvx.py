@@ -6,7 +6,7 @@ the fleet soak (that rides the release lap).
 Scale law this suite proves at every fan size the owner demanded (1/10/100/
 1k/10k+ items), arithmetic first, asserts after:
 
-  A ledger line is fixed-format <= DOOR_LINE_CAP_B (256 B), one write() below
+  A ledger line is fixed-format <= ADMISSION_BROKER_LINE_CAP_B (256 B), one write() below
   PIPE_BUF, so any spawn rate costs one O_APPEND syscall and reads cost one
   bounded <=128 KB tail. The AGE cap (1200 s) is the operative bound at every
   realistic rate: at R creates/min the file holds at most 20*R lines, and the
@@ -33,7 +33,7 @@ through the real runner against tests/fake (red parks a spawn, off passes,
 accepted stamps, status seats:true payload) | E the watchdog consumes the
 same signal (red tick defers every revival).
 
-Run: python3 tests/test_admission_door_ilnvx.py
+Run: python3 tests/test_admission_broker_ilnvx.py
 """
 import importlib.util
 import json
@@ -84,7 +84,7 @@ RUNS.mkdir()
 # ---------------- A — the pure estimator on a fake clock ----------------
 N = 1_000_000.0            # fake clock; every ts below is relative to N
 def est(lines, now=N):
-    return wfc.door_estimate(lines, now)
+    return wfc.admission_broker_estimate(lines, now)
 
 e = est([])
 check("A1 empty ledger is green (fail-open read, blind spawn)",
@@ -125,7 +125,7 @@ check("A9 lines older than the age cap are outside the window (skipped)",
 # 1 + 1/2 + 1/4; the Poisson kernel of the half-life-H exponential is H/ln2,
 # so rate/min = ln2/H * 60 * sum(w).
 e = est([line(N, "accepted"), line(N - 300, "accepted"), line(N - 600, "accepted")])
-want = (math.log(2.0) / wfc.DOOR_EWMA_HALFLIFE_S) * 60.0 * 1.75
+want = (math.log(2.0) / wfc.ADMISSION_BROKER_EWMA_HALFLIFE_S) * 60.0 * 1.75
 check("A6 EWMA drifts accepted arrivals at half-life 300 s (exact kernel)",
       abs(e["ewma_per_min"] - want) < 1e-9,
       f"got {e['ewma_per_min']} want {want}")
@@ -135,18 +135,18 @@ check("A8 torn final line (no newline / partial json) skipped like any unparseab
       e["signal"] == "amber" and e["convoy_recent"] == 2)
 
 # ---------------- B — the ledger file: trim caps, rename-only, degraded ----
-LED = SEATS / wfc.DOOR_FILE_NAME
+LED = SEATS / wfc.ADMISSION_BROKER_FILE_NAME
 
 seed(LED, [line(N - 5000), line(N - 100, "convoy")])   # one line past the age cap
-wfc.door_stamp(LED, "w1", "accepted", now=N - 5000)    # stamps an old line...
-wfc.door_stamp(LED, "w2", "accepted", now=N)           # ...which the next stamp trims
+wfc.admission_broker_stamp(LED, "w1", "accepted", now=N - 5000)    # stamps an old line...
+wfc.admission_broker_stamp(LED, "w2", "accepted", now=N)           # ...which the next stamp trims
 recs = [json.loads(l) for l in LED.read_text().splitlines()]
 check("B1 age cap: over-age lines are trimmed at the next stamp, in-window kept, fresh appended",
       [r0["ts"] for r0 in recs] == [N - 100, N],
       f"{recs}")
 
 seed(LED, [line(N - i, "accepted") for i in range(2005)])
-wfc.door_stamp(LED, "w3", "accepted", now=N)
+wfc.admission_broker_stamp(LED, "w3", "accepted", now=N)
 check("B2 count cap: 2005 in-window lines trim to <= 2000 + the fresh stamp",
       LED.read_text().count("\n") <= 2001,
       f"{LED.read_text().count(chr(10))} lines")
@@ -155,10 +155,10 @@ pad = "z" * 200
 seed(LED, [json.dumps({"ts": int(N), "runner": pad, "outcome": "accepted"},
                       separators=(",", ":")) for _ in range(600)])   # ~147 KB
 seed_path_ino_before = LED.stat().st_ino
-wfc.door_stamp(LED, "w4", "accepted", now=N)
+wfc.admission_broker_stamp(LED, "w4", "accepted", now=N)
 after = LED.stat()
 check("B3 size cap: a >128 KB ledger trims to the byte cap plus one line",
-      after.st_size <= wfc.DOOR_SIZE_CAP + wfc.DOOR_LINE_CAP_B,
+      after.st_size <= wfc.ADMISSION_BROKER_SIZE_CAP + wfc.ADMISSION_BROKER_LINE_CAP_B,
       f"{after.st_size} bytes")
 check("B3b trim is rename-only: the path changed inode (never truncate-in-place)",
       after.st_ino != seed_path_ino_before)
@@ -169,16 +169,16 @@ check("B3b trim is rename-only: the path changed inode (never truncate-in-place)
 seed(LED, [json.dumps({"ts": int(N), "runner": pad, "outcome": "accepted"},
                       separators=(",", ":")) for _ in range(600)])
 old_fd = os.open(LED, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
-wfc.door_stamp(LED, "w5", "accepted", now=N)           # triggers the trim
+wfc.admission_broker_stamp(LED, "w5", "accepted", now=N)           # triggers the trim
 os.write(old_fd, line(N, "convoy", runner="old-fd-continuity").encode() + b"\n")
 os.close(old_fd)
-fresh = wfc.door_tail(LED)
+fresh = wfc.admission_broker_tail(LED)
 joined = "\n".join(fresh)
 check("B4 old-fd writes strand on the dying inode (bounded sample loss, no hole)",
       "old-fd-continuity" not in joined
       and json.loads(fresh[-1])["runner"] == "w5")
 seed(LED, [line(N - i) for i in range(5)])
-wfc.door_stamp(LED, "w6", "accepted", now=N)
+wfc.admission_broker_stamp(LED, "w6", "accepted", now=N)
 check("B4b after a rename, a fresh append lands on the new inode",
       any(json.loads(l)["runner"] == "w6" for l in LED.read_text().splitlines()))
 
@@ -186,27 +186,27 @@ check("B4b after a rename, a fresh append lands on the new inode",
 # (EACCES, the same errno family as ENOSPC). The writer must degrade: appends
 # skipped, file never grows, reads report unknown (fail-open blind spawn), and
 # the second stamp after the dir recovers re-attempts the trim once and clears.
-seed(SEATS / "d2" / wfc.DOOR_FILE_NAME,
+seed(SEATS / "d2" / wfc.ADMISSION_BROKER_FILE_NAME,
      [line(N - 1300), line(N - 5)])
-LED2 = SEATS / "d2" / wfc.DOOR_FILE_NAME
+LED2 = SEATS / "d2" / wfc.ADMISSION_BROKER_FILE_NAME
 size_before = LED2.stat().st_size
 os.chmod(SEATS / "d2", 0o555)
-wfc.door_stamp(LED2, "w7", "accepted", now=N)          # trim needed, fails
+wfc.admission_broker_stamp(LED2, "w7", "accepted", now=N)          # trim needed, fails
 check("B5 degraded writer: failed trim skips the append — file never grew, and"
       " every read of it is unknown (the degraded-writer behavior, read through the"
       " canonical surface)",
       LED2.stat().st_size == size_before
-      and wfc.door_view(LED2, now=N)["signal"] == "unknown")
+      and wfc.admission_broker_view(LED2, now=N)["signal"] == "unknown")
 os.chmod(SEATS / "d2", 0o755)
-wfc.door_stamp(LED2, "w8", "accepted", now=N)          # second stamp re-attempts once
+wfc.admission_broker_stamp(LED2, "w8", "accepted", now=N)          # second stamp re-attempts once
 recs = [json.loads(l) for l in LED2.read_text().splitlines()]
 check("B5b degraded clears on the next stamp: trim ran, file is bounded and real",
-      wfc.door_view(LED2, now=N)["signal"] != "unknown"
+      wfc.admission_broker_view(LED2, now=N)["signal"] != "unknown"
       and [r["ts"] for r in recs] == [N - 5, N])
 check("B6 missing ledger reads unknown; an empty one reads green",
-      wfc.door_view(SEATS / "nope" / wfc.DOOR_FILE_NAME)["signal"] == "unknown"
+      wfc.admission_broker_view(SEATS / "nope" / wfc.ADMISSION_BROKER_FILE_NAME)["signal"] == "unknown"
       and (seed(LED, [])) is None
-      and wfc.door_view(LED, now=N)["signal"] == "green")
+      and wfc.admission_broker_view(LED, now=N)["signal"] == "green")
 
 # ---------------- C — the gate point (real clock, sub-second walls) --------
 RUN_DIR = RUNS / "gate-probe"
@@ -216,7 +216,7 @@ LED.unlink(missing_ok=True)
 seed(LED, [line(time.time() - i, "convoy") for i in (1, 2, 3)])
 
 t0 = time.time()
-r = wfmod._door_gate_wait(RUN_DIR, NODE, 0, 1, 4, lambda: False)
+r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 0, 1, 4, lambda: False)
 dt = time.time() - t0
 evs = [json.loads(l) for l in (RUN_DIR / "events.jsonl").read_text().splitlines()]
 # est-sy342.59: the -1/-2/-3 rows age during the 2 s wall-clamped park and
@@ -224,7 +224,7 @@ evs = [json.loads(l) for l in (RUN_DIR / "events.jsonl").read_text().splitlines(
 # red dead-lettered every retried create whatever the retry budget. The
 # aged-only red now passes as a probe; the live-storm refusal (a NEW outcome
 # landing during the park) is the D1 contract leg below and the (C) leg of
-# tests/test_door_red_probe_sy34259.py.
+# tests/test_admission_broker_red_probe_sy34259.py.
 check("C1 red ledger parks the spawn; a re-read red ONLY from aging passes as a probe",
       r is None and 1.5 < dt < 6.0
       and any(e["event"] == "door.park" and e["signal"] == "red" for e in evs)
@@ -242,7 +242,7 @@ check("C1c a parked broker records nothing new (no self-starvation fuel)",
 LED.unlink()
 seed(LED, [line(time.time() - 1, "convoy")])
 t0 = time.time()
-r = wfmod._door_gate_wait(RUN_DIR, NODE, 1, 1, 0.2, lambda: False)
+r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 1, 1, 0.2, lambda: False)
 dt = time.time() - t0
 check("C2 amber is ONE bounded pause then spawn-anyway",
       r is None and 0.05 < dt < 3.0,
@@ -254,7 +254,7 @@ check("C2b the amber pause emits its own door.park",
 LED.unlink()
 seed(LED, [line(time.time() - 1), line(time.time() - 2)])
 t0 = time.time()
-r = wfmod._door_gate_wait(RUN_DIR, NODE, 2, 1, 30, lambda: False)
+r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 2, 1, 30, lambda: False)
 check("C3 green passes blind with no event and no sleep",
       r is None and (time.time() - t0) < 0.2)
 
@@ -263,13 +263,13 @@ LED.unlink()
 seed(LED, [line(time.time() - i, "convoy") for i in (1, 2, 3)])
 parks_before = (RUN_DIR / "events.jsonl").read_text().count("door.park")
 t0 = time.time()
-r = wfmod._door_gate_wait(RUN_DIR, NODE, 3, 1, 4, lambda: False)
+r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 3, 1, 4, lambda: False)
 check("C4 WORKFLOW_DOOR=off passes a red ledger blind, instantly, no events",
       r is None and (time.time() - t0) < 0.2
       and (RUN_DIR / "events.jsonl").read_text().count("door.park") == parks_before)
 os.environ.pop("WORKFLOW_DOOR", None)
 
-r = wfmod._door_gate_wait(RUN_DIR, NODE, 4, 1, 4, lambda: True)
+r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 4, 1, 4, lambda: True)
 check("C5 an abort that speaks during the pause cancels (never spawns into a cancel)",
       r is not None and r["error_class"] == "cancelled")
 
@@ -290,7 +290,7 @@ def mk_run(name, env_extra, timeout_node=6):
                    env=env, capture_output=True, text=True, timeout=120)
     rec = json.loads((r / "nodes" / "solo.json").read_text())
     evs = [json.loads(l) for l in (r / "events.jsonl").read_text().splitlines()]
-    led = SEATS / name / wfc.DOOR_FILE_NAME
+    led = SEATS / name / wfc.ADMISSION_BROKER_FILE_NAME
     led_lines = ([json.loads(l) for l in led.read_text().splitlines()]
                  if led.exists() else [])
     spawns = len(list((r / "logs").glob("*.a*.log"))) if (r / "logs").exists() else 0
@@ -306,7 +306,7 @@ def mk_run(name, env_extra, timeout_node=6):
 # never races the runner's boot time. The refusal itself still costs no
 # ledger row: the 4th line is the test's own mid-park stamp, not the parked
 # launch's.
-seed(SEATS / "d1" / wfc.DOOR_FILE_NAME,
+seed(SEATS / "d1" / wfc.ADMISSION_BROKER_FILE_NAME,
      [line(time.time() - i, "convoy") for i in (1, 2, 3)])
 def _storm_during_park():
     _ev = RUNS / "d1" / "events.jsonl"
@@ -324,7 +324,7 @@ def _storm_during_park():
                                                  # of a 3 s park: at least
                                                  # one stamp lands BEFORE the
                                                  # re-read takes its snapshot
-        with open(SEATS / "d1" / wfc.DOOR_FILE_NAME, "a") as f:
+        with open(SEATS / "d1" / wfc.ADMISSION_BROKER_FILE_NAME, "a") as f:
             f.write(line(time.time(), "convoy") + "\n")
         time.sleep(0.25)
 threading.Thread(target=_storm_during_park, daemon=True).start()
@@ -343,7 +343,7 @@ check("D1c the parked launch stamped nothing (every ledger row is a hand row —
       str(led_lines)[:200])
 
 # D2 the escape hatch against the same red: byte-identical blind spawn.
-seed(SEATS / "d2r" / wfc.DOOR_FILE_NAME,
+seed(SEATS / "d2r" / wfc.ADMISSION_BROKER_FILE_NAME,
      [line(time.time() - i, "convoy") for i in (1, 2, 3)])
 rec, evs, led_lines, spawns = mk_run("d2r", {"WORKFLOW_DOOR": "off"})
 check("D2 WORKFLOW_DOOR=off: the red ledger is ignored, the child runs and commits done",
@@ -368,7 +368,7 @@ rec, evs, led_lines, spawns = mk_run("d6", {"FAKE_MODE": "typed_maxturns"})
 check("D6 fast typed child-side death stamps other, not convoy (door stays green)",
       rec["status"] == "failed" and rec["error_class"] == "cap_exhausted"
       and len(led_lines) == 1 and led_lines[0]["outcome"] == "other"
-      and wfc.door_view(SEATS / "d6" / wfc.DOOR_FILE_NAME)["signal"] == "green",
+      and wfc.admission_broker_view(SEATS / "d6" / wfc.ADMISSION_BROKER_FILE_NAME)["signal"] == "green",
       json.dumps({"rec": rec.get("error_class"), "led": led_lines}))
 spec = importlib.util.spec_from_file_location("hw_door_ilnvx", BUILD / "__init__.py")
 door_mod = importlib.util.module_from_spec(spec)
@@ -382,7 +382,7 @@ d = st_on.get("door") or {}
 check("D4 status seats:true attaches door:{signal, ewma_per_min, convoy_recent, ledger_path}",
       d.get("signal") == "green" and isinstance(d.get("ewma_per_min"), (int, float))
       and d.get("convoy_recent") == 0
-      and d.get("ledger_path") == str(SEATS / "d3" / wfc.DOOR_FILE_NAME),
+      and d.get("ledger_path") == str(SEATS / "d3" / wfc.ADMISSION_BROKER_FILE_NAME),
       json.dumps(d))
 check("D4b the payload is byte-identical minus the opt-in key",
       "door" not in st_off
@@ -412,7 +412,7 @@ WD = RUNS / "wd-pending"
 (WD / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 1,
                                          "node_timeout": 6}))
 os.environ["WF_SEATS_DIR"] = str(SEATS / "wd")
-seed(SEATS / "wd" / wfc.DOOR_FILE_NAME,
+seed(SEATS / "wd" / wfc.ADMISSION_BROKER_FILE_NAME,
      [line(time.time() - i, "convoy") for i in (1, 2, 3)])
 out = rwd.tick(door=door_mod)
 wd_events = ([json.loads(l) for l in (WD / "events.jsonl").read_text().splitlines()]
@@ -422,7 +422,7 @@ check("E1 red tick defers every respawn: signal red, zero revived, one respawn_d
       and out["revived"] == []
       and [e for e in wd_events if e["event"] == "watchdog.respawn_deferred"],
       json.dumps(out))
-seed(SEATS / "wd" / wfc.DOOR_FILE_NAME, [line(time.time(), "accepted")])
+seed(SEATS / "wd" / wfc.ADMISSION_BROKER_FILE_NAME, [line(time.time(), "accepted")])
 os.environ["WORKFLOW_DOOR"] = "off"
 out = rwd.tick(door=door_mod)
 check("E2 WORKFLOW_DOOR=off makes the watchdog deaf to the door (signal 'off', no defers)",

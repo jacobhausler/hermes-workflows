@@ -74,3 +74,25 @@ local tip and the merged result was red eleven ways, each one inside the missing
 hunks. The cut-lap item in
 [release-and-catalog.md](release-and-catalog.md) is the same law seen from the
 release side; a lane whose verify lap amends after the push pushes again.
+
+## Admission-broker naming (est-ud1cl)
+
+The W0 admission door (est-ilnvx, "the admission broker") owns a reserved
+namespace so a grep never has to sort it out of the tool-door mass:
+
+- Python surface: `admission_broker_*` / `ADMISSION_BROKER_*` in `wfcommon.py`
+  (ledger, estimator, tail, view, stamp, caps), `_admission_broker_*` /
+  `_ADMISSION_BROKER_*` / `ADMISSION_BROKER_ENV` in `wf.py` and
+  `runner_watchdog._admission_broker_signal`.
+- Test files: the admission-broker suites carry the `test_admission_broker_`
+  filename prefix, reserved for this surface (a new admission-broker case goes
+  beside the ilnvx, stamp-bytes and red-probe suites). Never add `test_door_*`
+  cases for this surface — that prefix is the tool/validation door's.
+- Bare `door` stays the tool entry point: `__init__.py`, `DOOR_ERROR_CLASSES`,
+  `door_reload_note`, `_door_example`, `_door_module`, `test_door_*`.
+
+The WIRE names are contracts, not naming surface: the on-disk ledger
+`door.jsonl`, the `WORKFLOW_DOOR` env knob, the `door_wait` error class, the
+`door.park` / `door.probe` / `door.spacing` events and the `status seats:true`
+key `door`. Renaming an on-disk file or a published error class is a breaking
+change (and splits a mixed-version fleet's ledger); leave them as shipped.
