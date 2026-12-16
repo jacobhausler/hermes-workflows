@@ -6358,8 +6358,7 @@ def _ppid_of(pid):
         except ValueError:
             pass
     try:
-        return int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True,
-                                  text=True, timeout=2).stdout.strip())
+        return int(wfcommon._ps_out("-o", "ppid=", "-p", str(pid)))
     except Exception:
         return None
 
@@ -6803,8 +6802,7 @@ def _proc_alive(pid):
         return not rest[0].startswith("Z")
     # else: unreadable row — the ps fallback below decides
     try:  # macOS/BSD: no procfs (or an unreadable row) — ps is the only channel
-        row = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
-                             capture_output=True, text=True, timeout=2).stdout.strip()
+        row = wfcommon._ps_out("-o", "stat=", "-p", str(pid))
         return bool(row) and not row.startswith("Z")   # #448: empty row = gone
     except Exception:
         return True   # os.kill 0 proved existence; unknown state is not death
@@ -11136,6 +11134,21 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     prompt += ("\n\nRun dir: " + str(run.resolve())
                + " — gateway-served shells lack $HERMES_WF_RUN_DIR; set it with "
                  "export HERMES_WF_RUN_DIR='" + str(run.resolve()) + "'.")
+    # est-tfssm (wp-route-strip row 14): the runner holds this spawn's attempt
+    # key (the exact `--continue` title it passes), and a re-drive spawns a NEW
+    # attempt under the next key while the dead attempt's worktree may still be
+    # live — two attempts raced one lane and an in-flight patch was blamed on an
+    # "unattributed mid-session writer". State the key on the build shape only
+    # (lane preamble surface; golden-solo prompt bytes stay frozen), beside the
+    # Run dir line in the GOAL half so the fan-out identity law is untouched.
+    if skey and _is_build_lane(node):
+        _attempt_key = f"{skey}#a{attempt}"
+        prompt += ("\n\nAttempt key: " + _attempt_key
+                   + " — your session's attempt key (the runner's --continue key). "
+                     "Name it when you report a change you did not make in the lane; "
+                     "a re-drive spawns under the next attempt key. Gateway-served "
+                     "shells lack $HERMES_WF_ATTEMPT; set it with "
+                     "export HERMES_WF_ATTEMPT='" + _attempt_key + "'.")
     if inputs:
         prompt += "\n\n" + inputs
     if steering:
@@ -11366,6 +11379,12 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                # (which reads HERMES_WF_PROCTREE_*) would read nothing.
                **{SIDECAR_ENV_PATH: str(_sidecar_path(run)),
                   SIDECAR_ENV_SPAWN: token})
+    # est-tfssm (wp-route-strip row 14): the attempt key the prompt states rides
+    # the child env too on the build shape; a parent runner's key is never
+    # inherited by a nested child of another shape.
+    env.pop("HERMES_WF_ATTEMPT", None)
+    if skey and _is_build_lane(node):
+        env["HERMES_WF_ATTEMPT"] = f"{skey}#a{attempt}"
     # fb 625a3241: WORK_DIR_NOTE advertises wd as durable; under a safe root it must
     # also be writable. Append the child's OWN dir only; unset/'' = unrestricted in
     # core, so leave it exactly as inherited (setting it would newly restrict).

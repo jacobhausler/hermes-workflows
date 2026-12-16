@@ -12,6 +12,9 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ONLY_TESTS = {
+    # est-kccmn: gates the source-only tests/timing.json orphan rows and
+    # proves the source-only timing_observe.py prunes deleted cases.
+    "tests/test_timing_manifest_orphans_kccmn.py",
     # est-mwm7b.5: drives the source-only timing generator over a loopback
     # fake forge; the script does not exist at an unpacked root.
     "tests/test_timing_observe_forge_mwm7b5.py",
@@ -122,6 +125,9 @@ SOURCE_ONLY_TESTS = {
     "tests/test_release_zip_1nkx.py",
     "tests/test_version_truth_159.py",
     "tests/test_post_exit_strip_xwvu9.py",
+    # est-11zco: executes the source-only scripts/registry_observe.py census
+    # against the checkout-only tests/registry.json ledger.
+    "tests/test_registry_fresh_11zco.py",
 }
 # A shipped test that loads/executes `<root> / "scripts" / "<file>"` needs that file in the ZIP.
 # est-sy342.87: this spelling scan is REPLACED by the guard-aware dependency
