@@ -3,6 +3,11 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const [source, dir, cases] = process.argv.slice(2)
+if (!source || !dir || !cases) {
+  console.error('usage: node tests/observe_outcome_cj2.mjs <desktop/plugin.js> <out-dir> <cases.json>')
+  console.error('  argv-driven harness for the cj2 python suites; not a standalone suite')
+  process.exit(2)
+}
 const write = (name, src) => writeFileSync(join(dir, name + '.mjs'), src)
 globalThis.calls = []
 write('sdk', `
