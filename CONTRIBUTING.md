@@ -64,6 +64,10 @@ also requires `httpx2` — without it `tests/test_census_pages_full_yjp.py` dies
 alone is not enough). CI installs `httpx2` beside the pinned hermes; locally:
 `uv run --with fastapi --with httpx2 python3 tests/test_census_pages_full_yjp.py`.
 
+Node.js >= 18 must be on PATH for the `node` lines above, `tests/test_diagram_law.py`
+V2 (the vendored diagram renderer), and the `.mjs` suite cases; CI supplies it via
+`actions/setup-node@v4`. On a node-less box V2 reports a named FAIL, not a traceback.
+
 `graphify` is **optional local navigation** (AGENTS.md 4b′): run it to check callers,
 but its output is never committed — a `graphify-out/` path in your PR diff is
 deleted by review.
