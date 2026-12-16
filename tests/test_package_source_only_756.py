@@ -15,6 +15,9 @@ SOURCE_ONLY_TESTS = {
     # est-kccmn: gates the source-only tests/timing.json orphan rows and
     # proves the source-only timing_observe.py prunes deleted cases.
     "tests/test_timing_manifest_orphans_kccmn.py",
+    # 2.8.1 optional patches: reads the repo-only docs/patched-core.md guide;
+    # docs/patched-core.md is not shipped in the ZIP.
+    "tests/test_optional_patches_v104.py",
     # est-mwm7b.5: drives the source-only timing generator over a loopback
     # fake forge; the script does not exist at an unpacked root.
     "tests/test_timing_observe_forge_mwm7b5.py",

@@ -338,6 +338,7 @@ DENIED_PATHS = frozenset({
     "tests/test_terminal_partial_w2n08.mjs",
     "tests/test_timing_manifest_orphans_kccmn.py",
     "tests/test_timing_observe_forge_mwm7b5.py",
+    "tests/test_optional_patches_v104.py",
     "tests/test_ui2_proof_driver.mjs",
     "tests/timing.json",
 })
@@ -378,7 +379,11 @@ DENIED_PATHS = frozenset({
 # no removals or mode changes; 733 members. Delta is that single test.
 # Sweep-c JSONL iterator pin: one added source member tests/test_wfcommon_contract_pins_batch10.py;
 # no removals or mode changes; 734 members. Delta is that single test.
-APPROVED_MEMBERS_SHA256 = "6c1c5730b428d9fe43d77cfcdc10a2fa5f3809b321edb548490e8491d2f55242"
+# Optional core patches: three added source members under patches/ (README.md,
+# p01-core-turn-report-v1.0.4.patch, p07-gateway-create-policy-v1.0.4.patch);
+# no removals or mode changes; 737 members. The packaging pin test is source-only
+# (reads the repo-only patched-core guide), so it is not a member.
+APPROVED_MEMBERS_SHA256 = "525c0b28208f292c78558bc2a23dc04929b7b22ddeeec14e546b03241413a05b"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
@@ -406,6 +411,7 @@ SOURCE_ONLY_TESTS = {
     "tests/test_post_exit_strip_xwvu9.py": "asserts a runtime module lands in the built ZIP",
     "tests/test_lane_hygiene_shipped_w105.py": "asserts the packed lane preamble against pack.py's source-only roster; the roster does not ship",
     "tests/test_timing_manifest_orphans_kccmn.py": "gates the source-only committed tests/timing.json against the tree and proves timing_observe.py prunes deleted cases; neither the manifest nor the generator ships",
+    "tests/test_optional_patches_v104.py": "reads the repo-only docs/patched-core.md guide plus patches/README.md; docs/patched-core.md is not shipped in the package",
 }
 
 
