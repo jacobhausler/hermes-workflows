@@ -181,6 +181,9 @@ jobs:
           python -m pip install -q uv
           printf 'Pillow==13.0.0\n' > /tmp/hermes-pin-overrides.txt
           uv pip install --system -e /tmp/hermes-agent --override /tmp/hermes-pin-overrides.txt
+          # Fresh starlette's TestClient requires httpx2 (est-4c8qo):
+          # tests/test_census_pages_full_yjp.py dies without it.
+          uv pip install --system httpx2
           hermes --version || true
 
 @{step.desktop}

@@ -65,9 +65,19 @@ def main() -> None:
                 cwd=ROOT, capture_output=True, text=True, env=pack_env,
             )
             if result.returncode != 0:
-                raise AssertionError(
-                    f"pack.py exit {result.returncode}:\n{result.stdout}\n{result.stderr}"
-                )
+                detail = f"pack.py exit {result.returncode}:\n{result.stdout}\n{result.stderr}"
+                if "refusing to pack: the tree is not clean on the pack surface" in detail:
+                    # est-sop6z: a lane following "run targeted suites" hits the
+                    # pack provenance gate before its first commit. Print the
+                    # refusal as a named FAIL check with the fix, not a bare
+                    # traceback the lane cannot action.
+                    print("FAIL dirty-tree pack refusal (w2N-05): the tracked pack surface differs "
+                          "from HEAD — commit or revert those paths before running test_packaging.py, "
+                          "or set HERMES_WF_PACK_ALLOW_DIRTY=1 only to build a deliberately dirty "
+                          "surface (the stamp is then asserted, not derived)")
+                    print(detail)
+                    raise SystemExit(1)
+                raise AssertionError(detail)
         first_bytes, second_bytes = first.read_bytes(), second.read_bytes()
         check("identical source trees produce byte-identical archives", first_bytes == second_bytes)
         # Two-row sidecar, two verification stages (INSTALL.md's block):

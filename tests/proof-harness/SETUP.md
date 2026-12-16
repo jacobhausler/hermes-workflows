@@ -30,6 +30,13 @@ Evidence lands at `DIR/captures/*.png` (0444), `DIR/contents/*.txt` (0444),
 plugin sha256, repo head + merge-base pinning "current merged head", seeded
 run ids, config-before/after, teardown survivors).
 
+**Bench-local seams, not shipped files.** `first-reply-observer.ts` and
+`proof-prewarm-gate.ts` are files in the pinned app checkout
+(`apps/desktop/electron/`), sliced by the harness from that checkout — they are
+bench-local seams, never shipped with hermes-workflows. `identity.json`
+`dirty_entries >= 1` is expected on a valid bench capture (the pinned app
+checkout carries untracked bench-local entries; tracked drift is still refused).
+
 ## The coverage case (bd_2026-11-13-yjp)
 
 `--case coverage` proves the full-census fetch states on the REAL surface: a
@@ -184,7 +191,8 @@ route laws this mode enforces:
   remaining)`, stop on covered, clip at the pinned `RUNS_MAX_PAGES` — the
   `desktop/plugin.js` `runsIndexFetcher` arithmetic, pinned by the focused
   test). They NEVER come from the count of sampled witness ids: the observer
-  (`first-reply-observer.ts` `boundedResponseIds`) records at most the FIRST
+  (`first-reply-observer.ts` — a bench-local seam sliced from the pinned app
+  checkout, not shipped in this repo — `boundedResponseIds`) records at most the FIRST
   8 ids of every response body, so witness-id counts say nothing about
   windows. The seam fixture is a real 101-row census (needle at position 0,
   needle at position `RUNS_PAGE_SIZE`), and the registered walk is the REAL
