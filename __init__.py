@@ -8115,10 +8115,10 @@ def act_redrive(args):
             consumed_request = (r / wd.REDRIVE_NAME).exists()
             if consumed_request:
                 wd._drop_redrive(r)
-                wd._append_event(r, "watchdog.redrive_consumed", mode=mode)
+                wd.append_event(r, "watchdog.redrive_consumed", mode=mode)
             grants = wd._advance_grant_generation(r)    # P40: expire the old grants
             if grants:
-                wd._append_event(r, "watchdog.grant_ledger_reset", grants=grants)
+                wd.append_event(r, "watchdog.grant_ledger_reset", grants=grants)
         _common.append_event(r, "run.redriven", mode=mode, re_drive=re_drive,
                              preserved=[p["node"] + (f".{p['item']}" if "item" in p else "")
                                         for p in preserved],

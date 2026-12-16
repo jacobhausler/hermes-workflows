@@ -1123,9 +1123,9 @@ def _evidence_amendments(run, trigger):
                 continue
             boundary.parent.mkdir(parents=True, exist_ok=True)
             if not isinstance(row, dict):
-                with open(boundary, "a") as f:
-                    f.write(json.dumps({"ts": now(), "event": "amendment.row_torn",
-                                        "rev": rev, "trigger": trigger}) + "\n")
+                wfcommon.append_event_lines(
+                    run, [{"ts": now(), "event": "amendment.row_torn",
+                           "rev": rev, "trigger": trigger}], sink=boundary)
                 evidenced.add(rev)
                 continue
             old_byid = {n["id"]: n for n in (row.get("old") or {}).get("nodes", [])}
@@ -1159,12 +1159,11 @@ def _evidence_amendments(run, trigger):
                            "amendment_rev": rev, "trigger": trigger, "applied_at": now()}
                     wfcommon.record_io.write(nd / "amendment-applied.json", json.dumps(doc, ensure_ascii=False))
             removed = [nid for nid in old_byid if nid not in new_byid]
-            with open(boundary, "a") as f:
-                f.write(json.dumps({"ts": now(), "event": "amendment.applied",
-                                    "rev": rev, "trigger": trigger, "added": added,
-                                    "removed": removed,
-                                    "changed": changed_rows,
-                                    "unchanged": unchanged}) + "\n")
+            wfcommon.append_event_lines(
+                run, [{"ts": now(), "event": "amendment.applied",
+                       "rev": rev, "trigger": trigger, "added": added,
+                       "removed": removed, "changed": changed_rows,
+                       "unchanged": unchanged}], sink=boundary)
             evidenced.add(rev)
             # est-orcj9.364: an amend that rewires the flag CARRIER clears the
             # stale abort.json. First-flag-wins governs the run's own timeline
