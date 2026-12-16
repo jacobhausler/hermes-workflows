@@ -372,7 +372,11 @@ DENIED_PATHS = frozenset({
 # f181.../2.8.0 tree: delta is that single test.
 # Load-sensitivity hardening: one added source member tests/test_suite_stress_p4eia.py;
 # no removals or mode changes; 733 members. Delta is that single test.
-APPROVED_MEMBERS_SHA256 = "67d529bdfdf9a01eaa509f754003113469f81c97a941f58885d4af375382fb68"
+# Observation-only submit route guard (est-orcj9.204): one added source member
+# tests/test_observation_only_route_orcj9204.py; no removals or mode changes;
+# 734 members. Reviewed against the 733-member c34f59d tree: delta is that
+# single test.
+APPROVED_MEMBERS_SHA256 = "46eec559f235b9a6cd00eeb4f8353d4b5b68801dbec08eb6809c35f5def376dd"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
