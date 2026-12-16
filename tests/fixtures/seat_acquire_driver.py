@@ -65,15 +65,17 @@ if _nps:
             return super().read_bytes()
     wf.Path = _NoProcPath
     if _nps == "full":
+        # Patch the shared subprocess MODULE (not wf's name binding): the ps
+        # fallback has ONE home in wfcommon (_ps_out) and wf.wfcommon.subprocess
+        # is the same module object — patching only wf.subprocess would leave
+        # the product's ps channel live. Bites at base AND head.
         _real_run = _sp_mod.run
         def _run_no_ps(*a, **k):
             argv0 = a[0] if a else k.get("args") or k.get("cmd")
             if isinstance(argv0, (list, tuple)) and argv0 and str(argv0[0]).endswith("ps"):
                 raise OSError(2, "no ps (simulated)")
             return _real_run(*a, **k)
-        wf.subprocess = type("sp", (), {"run": staticmethod(_run_no_ps),
-                                        "PIPE": _sp_mod.PIPE,
-                                        "DEVNULL": _sp_mod.DEVNULL})
+        setattr(_sp_mod, "run", _run_no_ps)
 
 # nested-lending probe: seed a holder ticket whose child pid is THIS process —
 # a nested runner launched from inside a seat (the parent seat waits on us, so

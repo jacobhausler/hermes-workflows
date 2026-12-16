@@ -14,6 +14,20 @@
     "after": []
   },
   {
+    "case": "test_11_integration_crash_resume.py",
+    "tier": 1,
+    "burn": "est-bwqq1",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_11_integration_lane_supervisor.py",
+    "tier": 1,
+    "burn": "est-bwqq1",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_11_integration_team.py",
     "tier": 1,
     "burn": "#71",
@@ -28,9 +42,37 @@
     "after": []
   },
   {
+    "case": "test_actionable_transition_identity_610.py",
+    "tier": 1,
+    "burn": "610",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_actionable_transition_wake_610.py",
+    "tier": 1,
+    "burn": "610",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_admission_door_ilnvx.py",
+    "tier": 1,
+    "burn": "est-ilnvx",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_admission_ledger_85.py",
     "tier": 1,
     "burn": "85",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_admission_ledger_rows_104.py",
+    "tier": 1,
+    "burn": "104",
     "order_group": null,
     "after": []
   },
@@ -42,9 +84,23 @@
     "after": []
   },
   {
+    "case": "test_agent_goal_placeholder_warnings.py",
+    "tier": 1,
+    "burn": "est-7o1pw",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_alias_explicit_provider_ping_55z04.py",
     "tier": 1,
     "burn": "est-55z04",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_alias_provider_inheritance.py",
+    "tier": 1,
+    "burn": "est-sy342.3",
     "order_group": null,
     "after": []
   },
@@ -63,9 +119,44 @@
     "after": []
   },
   {
+    "case": "test_always_settle_w95h7.py",
+    "tier": 1,
+    "burn": "est-w95h7",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_amend_bound_preamble_838.py",
     "tier": 1,
     "burn": "est-2ek.1.838",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amend_door_text_sy34249.py",
+    "tier": 1,
+    "burn": "est-sy342.49",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amend_handoff_truth_83v.py",
+    "tier": 1,
+    "burn": "83v",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amend_invalidate_ack_orcj141.py",
+    "tier": 1,
+    "burn": "est-orcj9.141",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amend_preview_compact_sy34251.py",
+    "tier": 1,
+    "burn": "est-sy342.51",
     "order_group": null,
     "after": []
   },
@@ -80,6 +171,90 @@
     "case": "test_amend_rebake_034849a2.py",
     "tier": 1,
     "burn": "034849a2",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amend_rebind_run_context_qohvi.py",
+    "tier": 1,
+    "burn": "est-qohvi",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amend_record_ownership_sy34268.py",
+    "tier": 1,
+    "burn": "est-sy342.68",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amend_reload_observed_sy34250.py",
+    "tier": 1,
+    "burn": "est-sy342.50",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amend_reset_semantics_sy34238.py",
+    "tier": 1,
+    "burn": "est-sy342.38",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amend_stale_lane_no_extension_sy34249.py",
+    "tier": 1,
+    "burn": "est-sy342.49",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amended_abort_clear_364.py",
+    "tier": 1,
+    "burn": "est-orcj9.364",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amended_roster_race_cj2.py",
+    "tier": 1,
+    "burn": "cj2",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_amendment_evidence_e18.py",
+    "tier": 1,
+    "burn": "e18",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_argv_residency_7ncu0.py",
+    "tier": 1,
+    "burn": "7ncu0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_asks166_fixture_isolation_sy34286.py",
+    "tier": 1,
+    "burn": "est-sy342.86",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_attention_floor_qi1sq.mjs",
+    "tier": 1,
+    "burn": "est-qi1sq",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_auth_redact_mwm7b22.py",
+    "tier": 1,
+    "burn": "est-mwm7b.22",
     "order_group": null,
     "after": []
   },
@@ -105,9 +280,16 @@
     "after": []
   },
   {
+    "case": "test_bench_retention_4fy.mjs",
+    "tier": 1,
+    "burn": "est-corrupt-while-",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_blocked_legibility_100.py",
     "tier": 1,
-    "burn": "100",
+    "burn": "est-z717",
     "order_group": null,
     "after": []
   },
@@ -122,6 +304,13 @@
     "case": "test_budget_cue_bbfy.py",
     "tier": 1,
     "burn": "est-bbfy",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_budget_fanout_gates_ps8i9.py",
+    "tier": 1,
+    "burn": "est-ps8i9",
     "order_group": null,
     "after": []
   },
@@ -154,6 +343,34 @@
     "after": []
   },
   {
+    "case": "test_census_pages_full_yjp.py",
+    "tier": 1,
+    "burn": "est-ey31s",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_census_parts_truth_wf07.py",
+    "tier": 1,
+    "burn": "wf07",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_changelog_fragments_izi7.py",
+    "tier": 1,
+    "burn": "est-0izi7",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_child_managed_sy342_127.py",
+    "tier": 1,
+    "burn": "est-sy342.127",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_child_write_grant_2mhl.py",
     "tier": 1,
     "burn": "est-2mhl",
@@ -161,9 +378,30 @@
     "after": []
   },
   {
+    "case": "test_ci_shard_rerun_sy342152.py",
+    "tier": 1,
+    "burn": "est-sy342.152",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_clean_lane_1660.py",
     "tier": 1,
     "burn": "est-2ek.1.660",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_clip_head_tail_par_qx7.py",
+    "tier": 1,
+    "burn": "est-tscez",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_completed_seat_nonzero_rc.py",
+    "tier": 1,
+    "burn": "est-fjac6",
     "order_group": null,
     "after": []
   },
@@ -178,6 +416,13 @@
     "case": "test_concurrency_bake_100.py",
     "tier": 1,
     "burn": "100",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_concurrency_retry_knobs_24.py",
+    "tier": 1,
+    "burn": "24",
     "order_group": null,
     "after": []
   },
@@ -199,6 +444,27 @@
     "case": "test_config_input_tmuu.py",
     "tier": 1,
     "burn": "est-tmuu",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_config_lite_lookup.py",
+    "tier": 1,
+    "burn": "est-ckvki",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_consolidate_effect_gate_5e1.py",
+    "tier": 1,
+    "burn": "5e1",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_continuous_sched_oaro.py",
+    "tier": 1,
+    "burn": "est-40zxg.22",
     "order_group": null,
     "after": []
   },
@@ -231,9 +497,37 @@
     "after": []
   },
   {
+    "case": "test_cue_evictor_sole_fold_sy34232.py",
+    "tier": 1,
+    "burn": "est-sy342.32",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_current_attempt_metrics.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_current_attempt_replay_cj2.py",
+    "tier": 1,
+    "burn": "cj2",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_current_attempt_turnover_cj2.py",
+    "tier": 1,
+    "burn": "est-sy342.137",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_current_graph_amend_cj2.py",
+    "tier": 1,
+    "burn": "cj2",
     "order_group": null,
     "after": []
   },
@@ -245,9 +539,51 @@
     "after": []
   },
   {
+    "case": "test_dead_end_names_pruned_sy342_56.py",
+    "tier": 1,
+    "burn": "est-sy342.56",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_dead_node_completion.py",
+    "tier": 1,
+    "burn": "est-3acn",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_death_loud_3qo.py",
+    "tier": 1,
+    "burn": "3qo",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_declared_status_pin_w1214.py",
+    "tier": 1,
+    "burn": "est-r50jx",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_defaults_schema_union.py",
+    "tier": 1,
+    "burn": "est-j14j3",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_deleted_cwd_resume_5c37b19.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_derived_contract_3h2e1.py",
+    "tier": 1,
+    "burn": "est-3h2e1",
     "order_group": null,
     "after": []
   },
@@ -259,9 +595,93 @@
     "after": []
   },
   {
+    "case": "test_digest_spelling_sy342_13.py",
+    "tier": 1,
+    "burn": "est-sy342.13",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_dispatch_caps_hw-sp9.py",
+    "tier": 1,
+    "burn": "hw-sp9",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_dispatch_verb.py",
+    "tier": 1,
+    "burn": "est-b9s2o",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_display_authority_pair_cj2.py",
+    "tier": 1,
+    "burn": "est-only",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_disposition_table_25t.py",
+    "tier": 1,
+    "burn": "est-25t",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_docs_flag_strip_w2n12.py",
+    "tier": 1,
+    "burn": "est-yq2xq",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_docs_hint_cap_73c.py",
+    "tier": 1,
+    "burn": "73c",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_docs_hw-3c2.py",
+    "tier": 1,
+    "burn": "hw-3c2",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_docs_hw-3ft.py",
+    "tier": 1,
+    "burn": "est-partial",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_docs_hw-4qt.py",
+    "tier": 1,
+    "burn": "hw-4qt",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_docs_state_root_hw3hs.py",
+    "tier": 1,
+    "burn": "hw3hs",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_docs_surface_drift.py",
     "tier": 1,
     "burn": "est-4vnq",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_doctor_process_truth_sy342_43.py",
+    "tier": 1,
+    "burn": "est-sy342.43",
     "order_group": null,
     "after": []
   },
@@ -273,9 +693,23 @@
     "after": []
   },
   {
+    "case": "test_door_examples_z79.py",
+    "tier": 1,
+    "burn": "z79",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_door_general_51.py",
     "tier": 1,
-    "burn": "est-first-feature-slice",
+    "burn": "51",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_door_hygiene_guards_737.py",
+    "tier": 1,
+    "burn": "est-sy342.133",
     "order_group": null,
     "after": []
   },
@@ -287,9 +721,16 @@
     "after": []
   },
   {
+    "case": "test_door_pipeline_parity.py",
+    "tier": 1,
+    "burn": "est-sy342.133",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_door_quorum_copy.py",
     "tier": 1,
-    "burn": "est-2ek.1.80",
+    "burn": "est-orcj9.515",
     "order_group": null,
     "after": []
   },
@@ -301,9 +742,30 @@
     "after": []
   },
   {
+    "case": "test_door_red_probe_sy34259.py",
+    "tier": 1,
+    "burn": "est-sy342.59",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_door_sibling_root_58.py",
     "tier": 1,
     "burn": "58",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_door_stamp_bytes_1t0j.py",
+    "tier": 1,
+    "burn": "1t0j",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_door_typo_lints_w1_10_w1_19.py",
+    "tier": 1,
+    "burn": "19",
     "order_group": null,
     "after": []
   },
@@ -322,9 +784,30 @@
     "after": []
   },
   {
+    "case": "test_dt_twin_guard_sy342_139.py",
+    "tier": 1,
+    "burn": "est-sy342.139",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_effects_receipt_pygyy.py",
     "tier": 1,
     "burn": "est-pygyy",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_efp_memo_tables.py",
+    "tier": 1,
+    "burn": "est-byft8",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_engine_join_seams.py",
+    "tier": 1,
+    "burn": "est-sy342.133",
     "order_group": null,
     "after": []
   },
@@ -350,6 +833,13 @@
     "after": []
   },
   {
+    "case": "test_exact_attempt_bind_cj2.py",
+    "tier": 1,
+    "burn": "est-only",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_example_blind_council.py",
     "tier": 1,
     "burn": "#89",
@@ -371,6 +861,13 @@
     "after": []
   },
   {
+    "case": "test_examples_params_hw-nul.py",
+    "tier": 1,
+    "burn": "#457",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_execution_clocks_p02.py",
     "tier": 1,
     "burn": "p02",
@@ -378,9 +875,23 @@
     "after": []
   },
   {
+    "case": "test_exit0_is_not_success_imp1z.py",
+    "tier": 1,
+    "burn": "est-imp1z",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_explain_stale_0929.py",
     "tier": 1,
     "burn": "0929",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fail_closed_f1w4u.py",
+    "tier": 1,
+    "burn": "est-f1w4u",
     "order_group": null,
     "after": []
   },
@@ -401,7 +912,7 @@
   {
     "case": "test_failures_0923.py",
     "tier": 1,
-    "burn": "est-2ek.1.762",
+    "burn": "est-9ceqc",
     "order_group": null,
     "after": []
   },
@@ -413,6 +924,69 @@
     "after": [
       "ALL_OTHERS_IN_LANE"
     ]
+  },
+  {
+    "case": "test_fan_count_sentence_r5.mjs",
+    "tier": 1,
+    "burn": "est-iryzk",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fan_create_retry_scf34.py",
+    "tier": 1,
+    "burn": "est-sy342.34",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fan_item_ledger_e17.py",
+    "tier": 1,
+    "burn": "e17",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fan_items_derived_42.py",
+    "tier": 1,
+    "burn": "est-sy342.42",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fan_quorum_echo_axy.py",
+    "tier": 1,
+    "burn": "est-sy342.133",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fan_race_advisory_orcj9_604.py",
+    "tier": 1,
+    "burn": "est-orcj9.604",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fan_redrive_preserve_sy342_40.py",
+    "tier": 1,
+    "burn": "est-sy342.40",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fan_refill_hold_scf34.py",
+    "tier": 1,
+    "burn": "est-sy342.34",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fan_storm_recovery_scf34.py",
+    "tier": 1,
+    "burn": "est-sy342.34",
+    "order_group": null,
+    "after": []
   },
   {
     "case": "test_fanout_cell_dcd.py",
@@ -432,6 +1006,13 @@
     "case": "test_fanout_expand.mjs",
     "tier": 1,
     "burn": "#11",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fanout_input_generation_cj2.py",
+    "tier": 1,
+    "burn": "cj2",
     "order_group": null,
     "after": []
   },
@@ -471,6 +1052,20 @@
     "after": []
   },
   {
+    "case": "test_fb_e1_partial_default_gate_q.py",
+    "tier": 1,
+    "burn": "est-orcj9.60",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_fence_law_docs_pin_sy342129.py",
+    "tier": 1,
+    "burn": "est-sy342.129",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_findrun_twin_t1kk.py",
     "tier": 1,
     "burn": "est-t1kk",
@@ -492,6 +1087,13 @@
     "after": []
   },
   {
+    "case": "test_forgejo_ci_mwm7b.py",
+    "tier": 1,
+    "burn": "est-mwm7b",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_fp_rule_95d70102.py",
     "tier": 1,
     "burn": "95d70102",
@@ -506,9 +1108,107 @@
     "after": []
   },
   {
+    "case": "test_from_searched_roots_orcj965.py",
+    "tier": 1,
+    "burn": "est-orcj9.65",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_g6_meta_ref_atom_xgop6.py",
+    "tier": 1,
+    "burn": "est-xgop6",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_g6_meta_ref_door_xgop6.py",
+    "tier": 1,
+    "burn": "est-xgop6",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_gate_answer_flows_00e46adb.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_check_budget_fb214.py",
+    "tier": 1,
+    "burn": "est-orcj9.214",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_hold_payload_mnd.py",
+    "tier": 1,
+    "burn": "est-mnd",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_hold_stale_render_sy342_11.py",
+    "tier": 1,
+    "burn": "est-sy342.11",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_hybrid_question_wait_un6.py",
+    "tier": 1,
+    "burn": "un6",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_lint_477.py",
+    "tier": 1,
+    "burn": "477",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_out_skip_pass_w2n10.py",
+    "tier": 1,
+    "burn": "w2n10",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_owner_routing_orcj215.py",
+    "tier": 1,
+    "burn": "est-orcj9.215",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_park_residency_lenient_orcj9233.py",
+    "tier": 1,
+    "burn": "est-orcj9.233",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_receipt_focus_iryzk.mjs",
+    "tier": 1,
+    "burn": "est-iryzk",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_repark_after_timeout_sy34262.py",
+    "tier": 1,
+    "burn": "est-sy342.62",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gate_skip_fields_1ek89.py",
+    "tier": 1,
+    "burn": "est-1ek89",
     "order_group": null,
     "after": []
   },
@@ -520,9 +1220,51 @@
     "after": []
   },
   {
+    "case": "test_gateway_stop_cancel_orcj9121.py",
+    "tier": 1,
+    "burn": "est-orcj9.121",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_gc_verb_orcj305.py",
+    "tier": 1,
+    "burn": "est-orcj9.305",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_goal_placeholder_door_warn.py",
+    "tier": 1,
+    "burn": "est-orcj9.44",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_golden_seat_no_inherited_identity_862.py",
     "tier": 1,
     "burn": "est-2ek.1.862",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_grant_ledger_generation_3qo.py",
+    "tier": 1,
+    "burn": "3qo",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_graph_card_answer_door.mjs",
+    "tier": 1,
+    "burn": "est-iryzk",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_graph_legacy_pin_hw_sl0.py",
+    "tier": 1,
+    "burn": "sl0",
     "order_group": null,
     "after": []
   },
@@ -541,6 +1283,27 @@
     "after": []
   },
   {
+    "case": "test_h51_header_band.mjs",
+    "tier": 1,
+    "burn": "est-9cgsg",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_handoff_truth_release_stop_gexk5.py",
+    "tier": 1,
+    "burn": "est-gexk5",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_harness_probe_and_park_races.py",
+    "tier": 1,
+    "burn": "est-harness",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_harvest_cap_retry_ggqs.py",
     "tier": 1,
     "burn": "est-ggqs",
@@ -551,6 +1314,13 @@
     "case": "test_harvest_scan_guard.py",
     "tier": 1,
     "burn": "est-gg96",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_harvest_workdir_c4wx4.py",
+    "tier": 1,
+    "burn": "est-c4wx4",
     "order_group": null,
     "after": []
   },
@@ -572,6 +1342,20 @@
     "case": "test_honest_status_jam_a3.py",
     "tier": 1,
     "burn": "est-a3-",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_hook_abandon_safety.py",
+    "tier": 1,
+    "burn": "#157",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_hwsep_tnz_door.py",
+    "tier": 1,
+    "burn": "est-sy342.133",
     "order_group": null,
     "after": []
   },
@@ -604,6 +1388,13 @@
     "after": []
   },
   {
+    "case": "test_item_record_clip_rucmf.py",
+    "tier": 1,
+    "burn": "est-rucmf",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_jec0_recursion_containment.py",
     "tier": 1,
     "burn": "est-jec0",
@@ -614,6 +1405,34 @@
     "case": "test_join_kind_hack.py",
     "tier": 1,
     "burn": "sprint101w2_C1",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_kill_live_sibling_sy342151.py",
+    "tier": 1,
+    "burn": "est-sy342.151",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_kill_verdict_status_tv4.py",
+    "tier": 1,
+    "burn": "tv4",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_killer_attribution_32b.py",
+    "tier": 1,
+    "burn": "est-6226",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_lane_delete_fence_sy342_74.py",
+    "tier": 1,
+    "burn": "est-sy342.74",
     "order_group": null,
     "after": []
   },
@@ -632,9 +1451,37 @@
     "after": []
   },
   {
+    "case": "test_lane_hygiene_shipped_w105.py",
+    "tier": 1,
+    "burn": "w105",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_lane_kill_child_tree_2lcp8.py",
+    "tier": 1,
+    "burn": "est-2lcp8",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_lane_kill_cl7t.py",
     "tier": 1,
     "burn": "est-cl7t",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_lane_kill_managed_turn_sy342_139.py",
+    "tier": 1,
+    "burn": "est-sy342.139",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_lane_kill_parked_orcj9161.py",
+    "tier": 1,
+    "burn": "est-orcj9.161",
     "order_group": null,
     "after": []
   },
@@ -660,6 +1507,27 @@
     "after": []
   },
   {
+    "case": "test_lane_verdict_door_sy34221.py",
+    "tier": 1,
+    "burn": "est-sy342.21",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_lane_wreckage_retry_orcj9_383.py",
+    "tier": 1,
+    "burn": "est-orcj9.383",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_launch_root_primary_w2n13.py",
+    "tier": 1,
+    "burn": "w2n13",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_launcher_config.py",
     "tier": 1,
     "burn": "#71",
@@ -674,6 +1542,13 @@
     "after": []
   },
   {
+    "case": "test_launcher_resolution_w2n15.py",
+    "tier": 1,
+    "burn": "w2n15",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_library.py",
     "tier": 1,
     "burn": "#71",
@@ -684,6 +1559,13 @@
     "case": "test_library_b2b.py",
     "tier": 1,
     "burn": "b2b",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_library_check_digest_hw2mb.py",
+    "tier": 1,
+    "burn": "hw2mb",
     "order_group": null,
     "after": []
   },
@@ -705,6 +1587,13 @@
     "case": "test_library_corrupt_prev_yzoy.py",
     "tier": 1,
     "burn": "est-yzoy",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_library_door_orcj9592.py",
+    "tier": 1,
+    "burn": "est-orcj9.592",
     "order_group": null,
     "after": []
   },
@@ -744,6 +1633,27 @@
     "after": []
   },
   {
+    "case": "test_lifecycle_numeric_view_models.mjs",
+    "tier": 1,
+    "burn": "17739101",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_lifecycle_old_run_replay.py",
+    "tier": 1,
+    "burn": "est-sy342.122",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_lifetime_bound_redrive_9qhpf.py",
+    "tier": 1,
+    "burn": "est-9qhpf",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_list_root_280.py",
     "tier": 1,
     "burn": "est-2ek.1.280",
@@ -765,6 +1675,20 @@
     "after": []
   },
   {
+    "case": "test_liveness_shadow_t15.py",
+    "tier": 1,
+    "burn": "t15",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_locale_ledger_est7hp3f.py",
+    "tier": 1,
+    "burn": "est-7hp3f",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_lock_wedge_44b.py",
     "tier": 1,
     "burn": "44b",
@@ -781,7 +1705,7 @@
   {
     "case": "test_machine_watch_94.py",
     "tier": 1,
-    "burn": "94",
+    "burn": "est-bwqq1",
     "order_group": null,
     "after": []
   },
@@ -842,9 +1766,16 @@
     "after": []
   },
   {
+    "case": "test_model_format_o3_r11.mjs",
+    "tier": 1,
+    "burn": "20261201",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_model_law_dad50be0.py",
     "tier": 1,
-    "burn": "dad50be0",
+    "burn": "est-sy342.42",
     "order_group": null,
     "after": []
   },
@@ -856,6 +1787,41 @@
     "after": []
   },
   {
+    "case": "test_model_route_o3.py",
+    "tier": 1,
+    "burn": "o3",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_models_collapse_agentbytes.py",
+    "tier": 1,
+    "burn": "est-sy342.51",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_motion_record_binding.mjs",
+    "tier": 1,
+    "burn": "2daa44e4",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_native_first_load_concurrency.py",
+    "tier": 1,
+    "burn": "#647",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_nested_depth_knob_sy342110.py",
+    "tier": 1,
+    "burn": "est-sy342.110",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_nested_gate_run_dir_243.py",
     "tier": 1,
     "burn": "243",
@@ -863,9 +1829,44 @@
     "after": []
   },
   {
+    "case": "test_node_call_ceilings.py",
+    "tier": 1,
+    "burn": "est-wqml6",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_node_facts.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_node_metrics_receipt_r4.py",
+    "tier": 1,
+    "burn": "est-only",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_node_telemetry_sidecar_wqml6.py",
+    "tier": 1,
+    "burn": "est-wqml6",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_notice_sibling_t14.py",
+    "tier": 1,
+    "burn": "t14",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_notify_docstring_settled_replay_sy342_73.py",
+    "tier": 1,
+    "burn": "est-sy342.73",
     "order_group": null,
     "after": []
   },
@@ -905,6 +1906,13 @@
     "after": []
   },
   {
+    "case": "test_operator_vocabulary.py",
+    "tier": 1,
+    "burn": "est-sy342.44",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_originator_lookup_wk7l.py",
     "tier": 1,
     "burn": "est-wk7l",
@@ -919,6 +1927,20 @@
     "after": []
   },
   {
+    "case": "test_outcome_classifier_imp1z.py",
+    "tier": 1,
+    "burn": "est-imp1z",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_output_clip_x92v7.py",
+    "tier": 1,
+    "burn": "est-x92v7",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_owner_session_override_z717.py",
     "tier": 1,
     "burn": "est-z717",
@@ -926,9 +1948,23 @@
     "after": []
   },
   {
+    "case": "test_pack_provenance_w2n05.py",
+    "tier": 1,
+    "burn": "w2n05",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_pack_provenance_wd1zu.py",
+    "tier": 1,
+    "burn": "wd1zu",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_package_source_only_756.py",
     "tier": 1,
-    "burn": "est-xwvu9",
+    "burn": "est-kccmn",
     "order_group": null,
     "after": []
   },
@@ -956,7 +1992,7 @@
   {
     "case": "test_papercuts_0922b.py",
     "tier": 1,
-    "burn": "est-2ek.1.762",
+    "burn": "est-sy342.42",
     "order_group": null,
     "after": []
   },
@@ -968,9 +2004,30 @@
     "after": []
   },
   {
+    "case": "test_park_watchdog.py",
+    "tier": 1,
+    "burn": "#23",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_parked_gate_pump_sy34231.py",
+    "tier": 1,
+    "burn": "est-sy342.31",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_partial_block_87.py",
     "tier": 1,
     "burn": "est-on-death",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_partial_release_hw-sq1.py",
+    "tier": 1,
+    "burn": "hw-sq1",
     "order_group": null,
     "after": []
   },
@@ -989,9 +2046,23 @@
     "after": []
   },
   {
+    "case": "test_persisted_retry_window_9ceqc.py",
+    "tier": 1,
+    "burn": "est-9ceqc",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_personal_path_scrub_867.py",
     "tier": 1,
     "burn": "est-2ek.1.867",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_pill_fit_jf71c.mjs",
+    "tier": 1,
+    "burn": "est-jf71c",
     "order_group": null,
     "after": []
   },
@@ -1031,6 +2102,13 @@
     "after": []
   },
   {
+    "case": "test_poll_storm_bound_40zxg17.py",
+    "tier": 1,
+    "burn": "est-40zxg.17",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_pool_seat_cap_fifo_mg5o2.py",
     "tier": 1,
     "burn": "est-mg5o2",
@@ -1059,6 +2137,13 @@
     "after": []
   },
   {
+    "case": "test_pr_compliance_forge_mwm7b16.py",
+    "tier": 1,
+    "burn": "est-mwm7b.16",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_pr_tag_audit.py",
     "tier": 1,
     "burn": "est-4vnq",
@@ -1069,6 +2154,20 @@
     "case": "test_preflight_liveness_152be7f7.py",
     "tier": 1,
     "burn": "152be7f7",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_private_core_imports.py",
+    "tier": 1,
+    "burn": "est-i3d1b",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_private_core_imports_softguard.py",
+    "tier": 1,
+    "burn": "est-v367p",
     "order_group": null,
     "after": []
   },
@@ -1094,6 +2193,13 @@
     "after": []
   },
   {
+    "case": "test_proctree_nonleader_40zxg24.py",
+    "tier": 1,
+    "burn": "est-40zxg.24",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_profile_home_0928.py",
     "tier": 1,
     "burn": "0928",
@@ -1101,9 +2207,37 @@
     "after": []
   },
   {
+    "case": "test_profile_route_guard_pcg.py",
+    "tier": 1,
+    "burn": "#708",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_progress_channel_128.py",
     "tier": 1,
     "burn": "128",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_prompt_run_dir_ced.py",
+    "tier": 1,
+    "burn": "20261117",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_proof_harness_first_dial_order.mjs",
+    "tier": 1,
+    "burn": "est-path.ts",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_proof_harness_repro.mjs",
+    "tier": 1,
+    "burn": "20261123",
     "order_group": null,
     "after": []
   },
@@ -1157,9 +2291,51 @@
     "after": []
   },
   {
+    "case": "test_quorum_default_flip_eh1.py",
+    "tier": 1,
+    "burn": "est-06xk",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_quorum_drain_deadline_06xk.py",
     "tier": 1,
     "burn": "est-06xk",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_quorum_flip_replay_eh1.py",
+    "tier": 1,
+    "burn": "eh1",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_quorum_mode_eh1.py",
+    "tier": 1,
+    "burn": "eh1",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_quota_horizonless_25t.py",
+    "tier": 1,
+    "burn": "est-25t",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_r5_fixture_colclamp_r5.mjs",
+    "tier": 1,
+    "burn": "82c2a59a",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_r5_layout.mjs",
+    "tier": 1,
+    "burn": "est-iryzk",
     "order_group": null,
     "after": []
   },
@@ -1185,6 +2361,20 @@
     "after": []
   },
   {
+    "case": "test_rc11_card_receipt_focus_iryzk.mjs",
+    "tier": 1,
+    "burn": "est-iryzk",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_rc11_gate_focus_owner_iryzk.mjs",
+    "tier": 1,
+    "burn": "#4",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_reap_receipt_o79j.py",
     "tier": 1,
     "burn": "o79j",
@@ -1199,6 +2389,55 @@
     "after": []
   },
   {
+    "case": "test_reconcile_pass_az9.py",
+    "tier": 1,
+    "burn": "az9",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_record_census_held_g503x.mjs",
+    "tier": 1,
+    "burn": "est-g503x",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_recovery_readout_e16.py",
+    "tier": 1,
+    "burn": "e16",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_redrive_seed_qh6.py",
+    "tier": 1,
+    "burn": "qh6",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_redrive_verb_692.py",
+    "tier": 1,
+    "burn": "692",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_refusal_facts_t7yod.py",
+    "tier": 1,
+    "burn": "est-t7yod",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_refusal_render_zmpx8.mjs",
+    "tier": 1,
+    "burn": "est-zmpx8",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_register_surface.mjs",
     "tier": 1,
     "burn": "#22",
@@ -1206,9 +2445,44 @@
     "after": []
   },
   {
+    "case": "test_registry_fresh_11zco.py",
+    "tier": 1,
+    "burn": "est-11zco",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_release_identity_crew2a.py",
+    "tier": 1,
+    "burn": "crew2a",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_release_lock_sibling_root_58.py",
+    "tier": 1,
+    "burn": "58",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_release_merge_gate_clrlx.py",
+    "tier": 1,
+    "burn": "est-clrlx",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_release_zip_1nkx.py",
     "tier": 1,
     "burn": "1nkx",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_repo_lane_decl_h951x.py",
+    "tier": 1,
+    "burn": "est-h951x",
     "order_group": null,
     "after": []
   },
@@ -1241,6 +2515,13 @@
     "after": []
   },
   {
+    "case": "test_resume_override_aryh.py",
+    "tier": 1,
+    "burn": "est-2fdpl",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_resume_spawn_log_hls8y.py",
     "tier": 1,
     "burn": "est-hls8y",
@@ -1251,6 +2532,13 @@
     "case": "test_retry_knobs_23c.py",
     "tier": 1,
     "burn": "23c",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_retry_window_generation.py",
+    "tier": 1,
+    "burn": "est-9qhpf",
     "order_group": null,
     "after": []
   },
@@ -1269,9 +2557,37 @@
     "after": []
   },
   {
+    "case": "test_rework_bounded_790.py",
+    "tier": 1,
+    "burn": "est-sy342.4",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_rework_face_hygiene_sy34216.py",
+    "tier": 1,
+    "burn": "est-sy342.16",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_rework_loop_459.py",
+    "tier": 1,
+    "burn": "est-sy342.4",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_route_bake_cron_45b038.py",
     "tier": 1,
-    "burn": "45b038",
+    "burn": "est-sy342.20",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_route_door_av3oj.py",
+    "tier": 1,
+    "burn": "est-av3oj",
     "order_group": null,
     "after": []
   },
@@ -1283,9 +2599,23 @@
     "after": []
   },
   {
+    "case": "test_route_gate_dialog_25t.py",
+    "tier": 1,
+    "burn": "est-25t",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_route_hold_commit_with_note_orcj9290.py",
+    "tier": 1,
+    "burn": "est-orcj9.290",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_route_hold_optout_retry_w56.py",
     "tier": 1,
-    "burn": "est-2ek.1.641",
+    "burn": "est-orcj9.290",
     "order_group": null,
     "after": []
   },
@@ -1300,6 +2630,20 @@
     "case": "test_route_substitution_641.py",
     "tier": 1,
     "burn": "est-2ek.1.641",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_route_substitution_core_alias.py",
+    "tier": 1,
+    "burn": "#641",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_routes_echo_grouping_sy34220.py",
+    "tier": 1,
+    "burn": "est-sy342.20",
     "order_group": null,
     "after": []
   },
@@ -1339,6 +2683,13 @@
     "after": []
   },
   {
+    "case": "test_run_terminal_owner_w2n08.py",
+    "tier": 1,
+    "burn": "w2n08",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_run_tray.mjs",
     "tier": 1,
     "burn": "#230",
@@ -1360,6 +2711,20 @@
     "after": []
   },
   {
+    "case": "test_runner_watchdog_ip975.py",
+    "tier": 1,
+    "burn": "est-ip975",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_runs_offloop_ey31s.py",
+    "tier": 1,
+    "burn": "est-ey31s",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_runs_root_realpath_7ps8.py",
     "tier": 1,
     "burn": "est-7ps8",
@@ -1367,9 +2732,23 @@
     "after": []
   },
   {
+    "case": "test_s20_label_child.py",
+    "tier": 1,
+    "burn": "est-2fdpl",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_safe_root_workdir.py",
     "tier": 1,
     "burn": "est-2ek.1.772",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_sandbox_conftest_z2heo.py",
+    "tier": 1,
+    "burn": "z2heo",
     "order_group": null,
     "after": []
   },
@@ -1384,6 +2763,13 @@
     "case": "test_save_stale_literals_245.py",
     "tier": 1,
     "burn": "est-2ek.1.245",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_sched_live_before_record_sy342_29.py",
+    "tier": 1,
+    "burn": "est-sy342.29",
     "order_group": null,
     "after": []
   },
@@ -1416,9 +2802,37 @@
     "after": []
   },
   {
+    "case": "test_schema_rejection_values_25t.py",
+    "tier": 1,
+    "burn": "est-25t",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_schema_values_e25_25t.py",
+    "tier": 1,
+    "burn": "est-25t",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_scrub_nul_readme_580.py",
+    "tier": 1,
+    "burn": "580",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_scrub_surface_1w0hoy.py",
+    "tier": 1,
+    "burn": "1w0hoy",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_scrub_yml_166b.py",
     "tier": 1,
-    "burn": "166b",
+    "burn": "est-sy342.65",
     "order_group": null,
     "after": []
   },
@@ -1454,6 +2868,13 @@
     "case": "test_seat_cap_override_856.py",
     "tier": 1,
     "burn": "est-2ek.1.856",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_seat_cap_provenance_w2n14.py",
+    "tier": 1,
+    "burn": "w2n14",
     "order_group": null,
     "after": []
   },
@@ -1535,9 +2956,37 @@
     "after": []
   },
   {
+    "case": "test_selected_final_cj2.mjs",
+    "tier": 1,
+    "burn": "est-unknown",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_selected_item_identity_cj2.py",
+    "tier": 1,
+    "burn": "cj2",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_selected_item_ownership_cj2.py",
+    "tier": 1,
+    "burn": "cj2",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_self_review_422_1866.py",
     "tier": 1,
     "burn": "est-2ek.1.866",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_session_create_terminal_scf.py",
+    "tier": 1,
+    "burn": "est-sy342.2",
     "order_group": null,
     "after": []
   },
@@ -1565,7 +3014,7 @@
   {
     "case": "test_session_wake_matrix_101.py",
     "tier": 1,
-    "burn": "101",
+    "burn": "est-7rudf",
     "order_group": null,
     "after": []
   },
@@ -1577,9 +3026,44 @@
     "after": []
   },
   {
+    "case": "test_settle_skey_seek.py",
+    "tier": 1,
+    "burn": "#71",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_settled_item_truth_cj2.py",
+    "tier": 1,
+    "burn": "est-local",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_shard_weights_3p1ax.py",
+    "tier": 1,
+    "burn": "est-3p1ax",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_shelf_census_husk_hw0y7.py",
+    "tier": 1,
+    "burn": "hw0y7",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_shelf_discovery_validation_828.py",
     "tier": 1,
     "burn": "est-2ek.1.828",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_shelf_drift_husks_dv8q4.py",
+    "tier": 1,
+    "burn": "est-dv8q4",
     "order_group": null,
     "after": []
   },
@@ -1591,9 +3075,93 @@
     "after": []
   },
   {
+    "case": "test_ship20_fleet_window.mjs",
+    "tier": 1,
+    "burn": "est-qzw4q",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_ship20_gate_door.py",
+    "tier": 1,
+    "burn": "est-2ek.1.762",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_ship20_graph.mjs",
+    "tier": 1,
+    "burn": "#733",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_ship20_tray_order.mjs",
+    "tier": 1,
+    "burn": "est-s20",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_side_effect_rows_reader_vy6j8.py",
+    "tier": 1,
+    "burn": "est-vy6j8",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_silent_death_reaper_8.py",
     "tier": 1,
     "burn": "8",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_skey_title_budget.py",
+    "tier": 1,
+    "burn": "est-i9bn0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_skill_docs.py",
+    "tier": 1,
+    "burn": "est-orcj9.18",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_skill_shelf_save_4ut.py",
+    "tier": 1,
+    "burn": "4ut",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_skip_ledger_examples_heavy_sy342_123.py",
+    "tier": 1,
+    "burn": "est-sy342.123",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_skip_ledger_examples_light_sy342_123.py",
+    "tier": 1,
+    "burn": "est-sy342.123",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_skip_ledger_orcj9_18_1.py",
+    "tier": 1,
+    "burn": "est-orcj9.18.1",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_skip_pass_bead_close_ikeon.py",
+    "tier": 1,
+    "burn": "est-ikeon",
     "order_group": null,
     "after": []
   },
@@ -1612,6 +3180,20 @@
     "after": []
   },
   {
+    "case": "test_spawn_expressibility_483.py",
+    "tier": 1,
+    "burn": "est-8cs1o",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_spawn_identity_title_sy34260.py",
+    "tier": 1,
+    "burn": "est-sy342.60",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_spawn_ledger_8.py",
     "tier": 1,
     "burn": "est-effort",
@@ -1622,6 +3204,13 @@
     "case": "test_spawn_seat_cap_scrub_mg5o2.py",
     "tier": 1,
     "burn": "est-mg5o2",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_spawn_spacing_40zxg22.py",
+    "tier": 1,
+    "burn": "est-40zxg.22",
     "order_group": null,
     "after": []
   },
@@ -1670,7 +3259,7 @@
   {
     "case": "test_sprint101w2_C3-fanout-gates.py",
     "tier": 1,
-    "burn": "#12",
+    "burn": "est-40zxg.22",
     "order_group": null,
     "after": []
   },
@@ -1689,9 +3278,37 @@
     "after": []
   },
   {
+    "case": "test_state_db_final_errors_sy342120.py",
+    "tier": 1,
+    "burn": "est-sy342.119",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_status_clock_fold_sy34220.py",
+    "tier": 1,
+    "burn": "est-sy342.20",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_status_next.py",
     "tier": 1,
     "burn": "95d7010295d70102",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_steer_delivery_truth_42t.py",
+    "tier": 1,
+    "burn": "est-2ek.1.762",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_steer_ledger_density_5gq61.mjs",
+    "tier": 1,
+    "burn": "est-5gq61",
     "order_group": null,
     "after": []
   },
@@ -1703,6 +3320,20 @@
     "after": []
   },
   {
+    "case": "test_steer_push_sy3426.py",
+    "tier": 1,
+    "burn": "est-sy342.6",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_steer_receipts_cg10.py",
+    "tier": 1,
+    "burn": "est-first",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_steer_truth_0924.py",
     "tier": 1,
     "burn": "0924",
@@ -1710,9 +3341,23 @@
     "after": []
   },
   {
+    "case": "test_stop_core_handoff_kwb.py",
+    "tier": 1,
+    "burn": "20261125",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_stop_reason_status_95.py",
     "tier": 1,
     "burn": "est-2ek.1.95",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_stored_session_order_cj2.py",
+    "tier": 1,
+    "burn": "cj2",
     "order_group": null,
     "after": []
   },
@@ -1731,6 +3376,27 @@
     "after": []
   },
   {
+    "case": "test_suite_dash_outdir_116.py",
+    "tier": 1,
+    "burn": "est-sy342.116",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_suite_perfile_deadline_581.py",
+    "tier": 1,
+    "burn": "est-jggzt",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_suite_pythonpath_1w0hoy.py",
+    "tier": 1,
+    "burn": "1w0hoy",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_suite_runs_root_762.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
@@ -1743,6 +3409,13 @@
     "case": "test_suite_stale_receipt_m11.py",
     "tier": 1,
     "burn": "m11",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_suite_stress_p4eia.py",
+    "tier": 1,
+    "burn": "est-p4eia",
     "order_group": null,
     "after": []
   },
@@ -1775,9 +3448,51 @@
     "after": []
   },
   {
+    "case": "test_tail_events_window.py",
+    "tier": 1,
+    "burn": "est-sy342.35",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_terminal_handoff_boundary_r19.py",
     "tier": 1,
-    "burn": "r19",
+    "burn": "est-i9bn0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_terminal_partial_w2n08.mjs",
+    "tier": 1,
+    "burn": "est-3acn",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_terminal_session_settle_sy342113.py",
+    "tier": 1,
+    "burn": "est-sy342.113",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_tick_bridge.py",
+    "tier": 1,
+    "burn": "est-ip975",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_tick_pinned_launcher_p41.py",
+    "tier": 1,
+    "burn": "est-z2heo",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_tiebreak_law_1n7gx.py",
+    "tier": 1,
+    "burn": "est-1n7gx",
     "order_group": null,
     "after": []
   },
@@ -1796,9 +3511,23 @@
     "after": []
   },
   {
+    "case": "test_timing_manifest_orphans_kccmn.py",
+    "tier": 1,
+    "burn": "est-kccmn",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_timing_observe_forge_mwm7b5.py",
+    "tier": 1,
+    "burn": "est-mwm7b.5",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_tool_bridge_settings_9c41e2b7.py",
     "tier": 1,
-    "burn": "9c41e2b7",
+    "burn": "est-orcj9.288",
     "order_group": null,
     "after": []
   },
@@ -1810,6 +3539,20 @@
     "after": []
   },
   {
+    "case": "test_tool_free_helper_netting_sy342_19.py",
+    "tier": 1,
+    "burn": "est-sy342.19",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_tray_attention_fixture.mjs",
+    "tier": 1,
+    "burn": "#33",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_tree_quiesce_reap.py",
     "tier": 1,
     "burn": "987654321",
@@ -1817,9 +3560,23 @@
     "after": []
   },
   {
+    "case": "test_turn_accounting_contract_lw1eh.py",
+    "tier": 1,
+    "burn": "est-lw1eh",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_unconditional_version_stamp.py",
     "tier": 1,
     "burn": "est-0sj4",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_unlabeled_shelf_l8i.py",
+    "tier": 1,
+    "burn": "l8i",
     "order_group": null,
     "after": []
   },
@@ -1859,6 +3616,13 @@
     "after": []
   },
   {
+    "case": "test_validate_argv_474.py",
+    "tier": 1,
+    "burn": "474",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_validate_run_ref.py",
     "tier": 1,
     "burn": "#84",
@@ -1880,16 +3644,30 @@
     "after": []
   },
   {
+    "case": "test_viewer_disconnect_orcj9129.py",
+    "tier": 1,
+    "burn": "est-orcj9.129",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_wait_payload_76.py",
     "tier": 1,
-    "burn": "76",
+    "burn": "est-sy342.41",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wait_receipt_gate.py",
+    "tier": 1,
+    "burn": "#651",
     "order_group": null,
     "after": []
   },
   {
     "case": "test_waitgate_0923.py",
     "tier": 1,
-    "burn": "est-2ek.1.762",
+    "burn": "est-7ncu0",
     "order_group": null,
     "after": []
   },
@@ -1897,6 +3675,34 @@
     "case": "test_wake_catchall_jbcrw.py",
     "tier": 1,
     "burn": "est-jbcrw",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wake_debounce_trailing_zmizd.py",
+    "tier": 1,
+    "burn": "est-zmizd",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wake_delivery_truth_orcj27.py",
+    "tier": 1,
+    "burn": "est-orcj9.27",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wake_exit_502_orcj157.py",
+    "tier": 1,
+    "burn": "est-orcj9.157",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wake_first_class_25t.py",
+    "tier": 1,
+    "burn": "est-25t",
     "order_group": null,
     "after": []
   },
@@ -1915,6 +3721,27 @@
     "after": []
   },
   {
+    "case": "test_wake_silent_tiers_1f7cn.py",
+    "tier": 1,
+    "burn": "est-1f7cn",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wake_test_scratch_xfcps.py",
+    "tier": 1,
+    "burn": "est-xfcps",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wake_tristate_7rudf.py",
+    "tier": 1,
+    "burn": "est-7rudf",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_wall_extend_session_595.py",
     "tier": 1,
     "burn": "est-2ek.1.595",
@@ -1922,9 +3749,100 @@
     "after": []
   },
   {
+    "case": "test_wall_invariant_475.py",
+    "tier": 1,
+    "burn": "475",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_wall_meter_133.py",
     "tier": 1,
     "burn": "133",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wall_truth_42t.py",
+    "tier": 1,
+    "burn": "est-2ek.1.762",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wallkill_owner_turn_sy3425.py",
+    "tier": 1,
+    "burn": "est-sy342.5",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_contract_pins_batch10.py",
+    "tier": 1,
+    "burn": "est-5x8xm",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_contract_pins_batch3.py",
+    "tier": 1,
+    "burn": "est-ckxqk",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_contract_pins_batch4.py",
+    "tier": 1,
+    "burn": "est-vgxp2",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_contract_pins_batch5.py",
+    "tier": 1,
+    "burn": "est-77m53",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_contract_pins_batch6.py",
+    "tier": 1,
+    "burn": "est-7nn1j",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_contract_pins_batch7.py",
+    "tier": 1,
+    "burn": "est-82bzb",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_contract_pins_batch8.py",
+    "tier": 1,
+    "burn": "est-4v1fi",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_contract_pins_batch9.py",
+    "tier": 1,
+    "burn": "est-uom5i",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_validator_contracts_batch2_vq9.py",
+    "tier": 1,
+    "burn": "est-y5yon",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_validator_contracts_par_c9k.py",
+    "tier": 1,
+    "burn": "est-2tm8s",
     "order_group": null,
     "after": []
   },
