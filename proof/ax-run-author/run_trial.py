@@ -39,10 +39,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    "incumbent": {"commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
-                  "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"},
-    "candidate": {"commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
-                  "tree": "34d75ecda94319735514b39a6dd98c410048673b"},
+    arm: {"commit": pin["commit"], "tree": pin["tree"]}
+    for arm, pin in json.loads((HERE / "authoring-plan.json").read_text())["pins"].items()
 }
 
 # Concrete shapes binding the prose shapes in cases.json (AXA-02).
