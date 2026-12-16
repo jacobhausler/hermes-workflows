@@ -1,0 +1,2 @@
+bump: patch
+* The one JSONL row iterator (`wfcommon.iter_jsonl_rows` — behind `events.jsonl` and the runner's spawn-ledger replay) now carries a direct contract test: dict rows in file order, malformed/blank/invalid-UTF-8/non-object lines skipped as corruption tolerance, no-trailing-newline tolerance, empty-file zero rows, and the lazy-generator OSError boundary, so a change in what the ledger readers skip goes red instead of silently dropping rows.
