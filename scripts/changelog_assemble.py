@@ -40,6 +40,10 @@ NAMING  `<PR-number>.md` once the number exists, otherwise `<lane-token>.md`
         Ordering: numeric
         keys first, ascending, then the rest by key — so the assembled order is a
         function of the directory alone, never of filesystem walk order.
+        A regular file in the directory with any other extension (dotfiles
+        excepted) is a REFUSAL in `check`/`plan`/`fold`: the assembler only
+        consumes `*.md`, so a wrong-extension fragment would otherwise vanish
+        with no failure — the note lost and the release cut clean (wp-route-strip).
 
 IDEMPOTENCE  publish the changelog before unlinking fragments. A retry consumes
         exact whole entries already in Unreleased, unless `--keep` was set;
@@ -130,7 +134,8 @@ def _core():
             _CORE["mod"] = None
     return _CORE["mod"]
 
-FRAG_GLOB = "*.md"
+FRAG_SUFFIX = ".md"
+FRAG_GLOB = "*" + FRAG_SUFFIX
 README_NAME = "README.md"
 SECTION = "## Unreleased"
 UNRELEASED_HEADER = re.compile(r"^## Unreleased[ \t]*\r?$", re.M)
@@ -153,6 +158,19 @@ def fragments(dirn: Path) -> list[tuple[str, Path]]:
             continue
         out.append((p.stem, p))
     return sorted(out, key=lambda kp: order_key(kp[0]))
+
+
+def strays(dirn: Path) -> list[Path]:
+    """Regular files in `dirn` that the `*.md` glob would silently skip.
+
+    A fragment under any other extension (`x.removed`, `x.md.bak`, `x.txt`) is
+    invisible to `fragments()`. A release then folds nothing for it, cuts clean,
+    and the note is lost with no failure (wp-route-strip: v2.1.0's `.removed`
+    fragment). Dot-prefixed files are filesystem metadata, not fragments.
+    """
+    return [p for p in sorted(dirn.iterdir())
+            if p.is_file() and not p.name.startswith(".")
+            and not p.name.endswith(FRAG_SUFFIX)]
 
 
 def order_key(stem: str) -> tuple[int, int, str]:
@@ -253,6 +271,9 @@ def violations(dirn: Path) -> list[str]:
     """Every `check` failure as a line naming the file and the reason."""
     bad: list[str] = []
     seen_text: dict[str, str] = {}
+    for path in strays(dirn):
+        bad.append(f"{path.name}: unknown fragment extension (only .md fragments are "
+                   f"consumed — rename to <key>.md or delete)")
     for stem, path in fragments(dirn):
         if not KEY_STEM.match(stem):
             bad.append(f"{path.name}: illegal fragment key (use <PR-number>.md or <lane-token>.md)")

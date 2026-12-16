@@ -39,9 +39,16 @@ def check(name, cond, detail=None):
 
 
 FAKE = r'''#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 args = sys.argv[1:]
-q = open(args[args.index("--query-file") + 1], encoding="utf-8").read() if "--query-file" in args else ""
+qp = args[args.index("--query-file") + 1] if "--query-file" in args else None
+q = open(qp, encoding="utf-8").read() if qp else ""
+if qp:   # spawn trace: the argv and attempt-env this child was actually launched with
+    try:
+        with open(qp + ".trace.json", "w", encoding="utf-8") as fh:
+            json.dump({"argv": args, "attempt_env": os.environ.get("HERMES_WF_ATTEMPT")}, fh)
+    except OSError:
+        pass
 if "LIST:" in q:
     print("```json\n" + json.dumps({"result": ["x", "y"]}) + "\n```")
 else:
@@ -75,6 +82,7 @@ def mk_run(home, name, graph, fake_bin):
 def step(home, run_id, cwd):
     env = dict(os.environ, HERMES_HOME=str(home), WF_RUNS_ROOT=str(home / "workflows"))
     env.pop("WF_RUNS_ROOT", None)
+    env.pop("HERMES_WF_ATTEMPT", None)
     p = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", run_id],
                        env=env, text=True, capture_output=True, timeout=120, cwd=str(cwd))
     out = p.stdout + p.stderr
@@ -169,6 +177,30 @@ def main():
         check("the exit is named: scripts/lane_recover.py", "scripts/lane_recover.py" in pb)
         check("turn-budget line: commit BEFORE the cap", "BEFORE the cap" in pb)
 
+        # ---- est-tfssm (wp-route-strip row 14): the attempt key the runner holds ----
+        # A re-drive spawns a new attempt under the next key while the dead attempt's
+        # worktree may still be live; the build-lane prompt must name the exact
+        # --continue title this spawn was launched with, and so must the env pin.
+        def trace(name):
+            tp = run / "logs" / f"{name}.a0.prompt.md.trace.json"
+            return json.loads(tp.read_text(encoding="utf-8")) if tp.exists() else {}
+
+        for name in ("build", "lane", "items.0", "items.1"):
+            t = trace(name)
+            argv = t.get("argv", [])
+            cont = argv[argv.index("--continue") + 1] if "--continue" in argv else ""
+            ptxt = prompt(name)
+            check(f"{name}: prompt names the exact --continue attempt key ({cont})",
+                  bool(cont) and f"Attempt key: {cont}" in ptxt, (cont, ptxt[-500:]))
+            check(f"{name}: export hint and env pin carry the same key",
+                  f"export HERMES_WF_ATTEMPT='{cont}'" in ptxt and t.get("attempt_env") == cont,
+                  (t.get("attempt_env"), cont))
+        for name in ("review", "plain"):
+            t = trace(name)
+            check(f"{name}: non-build node gets NO attempt key (prompt, env; golden bytes frozen)",
+                  "Attempt key:" not in prompt(name) and "HERMES_WF_ATTEMPT" not in prompt(name)
+                  and t.get("attempt_env") is None, t)
+
         # ---- def-hash neutrality: no leak into any record ----
         hits = leaks(run)
         check("tokens ABSENT from graph.json, nodes/*.json and run.json", not hits, hits)
@@ -212,6 +244,35 @@ def main():
               text.find(wf.LANE_HYGIENE_TOKEN) < text.find("## Resume from a dead attempt") < text.find("again\n"),
               (r, text[:500]))
         check("bounded resume: exactly one lane-hygiene block", text.count(wf.LANE_HYGIENE_TOKEN) == 1)
+
+    # ---- est-tfssm unit: the key is the runner's attempt key, not the prompt's spawn number
+    with tempfile.TemporaryDirectory(prefix="lane37-attemptkey-") as t:
+        tmp = Path(t)
+        home, fake_bin = home_and_fake(tmp)
+        graph = {"name": "ak", "nodes": [
+            {"id": "b", "type": "agent", "goal": "build it", "shape": "build"},
+            {"id": "r", "type": "agent", "goal": "review it", "shape": "review"}]}
+        run = mk_run(home, "ak", graph, fake_bin)
+        import threading
+        byid = {n["id"]: n for n in graph["nodes"]}
+        texts = {}
+        for nid, attempt, skey in (("b", 2, "unitkey-b"), ("r", 0, "unitkey-r")):
+            meta = {"_run": run, "hermes_bin": str(fake_bin), "_stop": threading.Event(),
+                    "_procs": {}, "_procs_lock": threading.Lock(), "_spawn_n": {}, "_retries_left": 3}
+            try:
+                wf.run_child(meta, byid[nid], byid, byid[nid]["goal"], "", None,
+                             attempt=attempt, skey=skey)
+            except Exception as e:
+                texts[nid] = f"exception: {e!r}"
+                continue
+            pf = run / "logs" / f"{nid}.a0.prompt.md"
+            texts[nid] = pf.read_text(encoding="utf-8") if pf.exists() else ""
+        check("build lane prompt carries skey#a<attempt> (attempt=2, spawn_no=0)",
+              "Attempt key: unitkey-b#a2" in texts["b"]
+              and "export HERMES_WF_ATTEMPT='unitkey-b#a2'" in texts["b"], texts["b"][-500:])
+        check("review shape prompt carries no attempt key and no env name",
+              "Attempt key:" not in texts["r"] and "HERMES_WF_ATTEMPT" not in texts["r"],
+              texts["r"][-400:])
 
     print(("ALL PASS" if not FAILS else f"FAILED: {FAILS}"))
     sys.exit(1 if FAILS else 0)

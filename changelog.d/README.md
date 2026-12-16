@@ -58,8 +58,10 @@ One entry per fragment. Prose only:
   normalizing either indentation style you happen to write;
 * no conflict markers (if you are resolving a rebase, resolve the rebase).
 
-`check` refuses the above, refuses an empty fragment, and refuses two fragments that
-render to the same entry.
+`check` refuses the above, refuses an empty fragment, refuses a wrong-extension
+file (anything but `.md`, dotfiles excepted — the assembler consumes only `*.md`,
+so it would otherwise be silently skipped), and refuses two fragments that render
+to the same entry.
 
 ## Bump class (the machine-checkable version law)
 
