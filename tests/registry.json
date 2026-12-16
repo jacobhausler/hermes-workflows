@@ -56,9 +56,23 @@
     "after": []
   },
   {
-    "case": "test_admission_door_ilnvx.py",
+    "case": "test_admission_broker_ilnvx.py",
     "tier": 1,
     "burn": "est-ilnvx",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_admission_broker_red_probe_sy34259.py",
+    "tier": 1,
+    "burn": "est-sy342.59",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_admission_broker_stamp_bytes_1t0j.py",
+    "tier": 1,
+    "burn": "1t0j",
     "order_group": null,
     "after": []
   },
@@ -749,23 +763,9 @@
     "after": []
   },
   {
-    "case": "test_door_red_probe_sy34259.py",
-    "tier": 1,
-    "burn": "est-sy342.59",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_door_sibling_root_58.py",
     "tier": 1,
     "burn": "58",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_door_stamp_bytes_1t0j.py",
-    "tier": 1,
-    "burn": "1t0j",
     "order_group": null,
     "after": []
   },
