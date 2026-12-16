@@ -3639,7 +3639,7 @@ def _where_pruned_ids(graph, binding):
             d = p.get(slot)
             if not isinstance(d, dict) or d.get("kind") != "tune":
                 continue
-            if isinstance(val, str) and val.strip() and val in (d.get("domain") or []):
+            if isinstance(val, str) and val.strip() and isinstance(d.get("domain"), list) and val in d["domain"]:
                 eff[slot] = val
     removed = set()
     for n in nodes:
@@ -3651,7 +3651,11 @@ def _where_pruned_ids(graph, binding):
         nid = n.get("id")
         if not isinstance(nid, str):
             continue
-        if eff.get(where.get("param")) not in where.get("in", []):
+        param = where.get("param")
+        domain = where.get("in", [])
+        if not isinstance(param, str) or not isinstance(domain, list):
+            continue
+        if eff.get(param) not in domain:
             removed.add(nid)
     changed = True
     while changed:

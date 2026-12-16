@@ -202,5 +202,21 @@ finally:
     (door._seat_provider_ids, door._configured_provider_ids,
      door._credentialed_provider_catalog) = saved
 
+# ---- O5: malformed where shapes fall through to the validator, never TypeError ----
+bad_where = copy.deepcopy(OBSERVE_GRAPH)
+bad_where["nodes"][1]["where"] = {"param": ["mode"], "in": ["observe"]}
+check("malformed where param list is left to validation, not raised",
+      door._where_pruned_ids(bad_where, {"mode": "observe"}) == frozenset())
+bad_where["nodes"][1]["where"] = {"param": "mode", "in": None}
+check("malformed where in:null is left to validation, not raised",
+      door._where_pruned_ids(bad_where, {"mode": "observe"}) == frozenset())
+set_ping(dead_models={"dead-1", "dead-2"})
+spawn_before = len(_spawned)
+bad_where["nodes"][1]["where"] = {"param": ["mode"], "in": ["observe"]}
+out = door.act_run({"graph": bad_where, "run_context": {"mode": "observe"}})
+check("act_run returns a structured refusal for malformed where",
+      bool(out.get("error")) and "trace" not in out
+      and len(_spawned) == spawn_before, out)
+
 print("FAILS", fails)
 sys.exit(1 if fails else 0)
