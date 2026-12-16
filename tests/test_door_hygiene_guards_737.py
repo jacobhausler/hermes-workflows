@@ -1,22 +1,17 @@
 #!/usr/bin/env python3
 """Door hygiene guards: unknown-action and #42 owner-settings fail-closed."""
-import importlib.util
-import json
-import os
-import tempfile
+import importlib.util, json, os, tempfile  # noqa: E401
 from pathlib import Path
+import wf_caller_scrub as _scrub
 
 os.environ["HERMES_HOME"] = tempfile.mkdtemp(prefix="wf-door-hygiene-")
 os.environ["WF_RUNS_ROOT"] = str(Path(os.environ["HERMES_HOME"]) / "workflows")
 ROOT = Path(__file__).resolve().parents[1]
+_scrub.scrub_caller_identity()  # fresh top-level test family (est-sy342.133 FU-5)
 spec = importlib.util.spec_from_file_location("wf_door_hygiene_737", ROOT / "__init__.py")
 wf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wf)
-try:
-    import wf_test_isolation as _iso
-    _iso.install(wf)
-except Exception:
-    pass
+# wf_test_isolation pins settings.runs_root alongside WF_RUNS_ROOT (door tests); no run commit here.
 
 
 def test_unknown_action_lists_sorted_actions():
