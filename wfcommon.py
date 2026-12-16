@@ -425,11 +425,20 @@ def inbox_line(row):
     return blob if len(blob) <= RUN_LINE_CAP_B else None
 
 
-def append_event_lines(run_dir, events):
-    """Append complete event rows, one capped O_APPEND write per row."""
-    path = Path(run_dir) / "events.jsonl"
+def append_event_lines(run_dir, events, sink=None):
+    """Append complete event rows, one capped O_APPEND write per row.
+
+    `sink` is an optional explicit path for a second event sink carrying the
+    same row shape (logs/boundary.log): the ONE writer, never a second
+    json.dumps site. Default sink: <run_dir>/events.jsonl (the literal stays
+    at the write site so the run-artifact register's AST scan still sees it).
+    """
     for ev in events:
-        record_io.append(path, _event_blob(ev))
+        blob = _event_blob(ev)
+        if sink is None:
+            record_io.append(Path(run_dir) / "events.jsonl", blob)
+        else:
+            record_io.append(Path(sink), blob)
 
 def append_event(run_dir, event, **fields):
     """The ONE events.jsonl writer: appends one line

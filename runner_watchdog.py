@@ -144,7 +144,10 @@ def _wake_funnel():
 
 # ---------- reap scene ----------
 
-def _append_event(r, event, **fields):
+def append_event(r, event, **fields):
+    """PUBLIC watchdog event emitter (the door calls it for the watchdog
+    ledger rows it consumes: redrive_consumed, grant_ledger_reset). Diagnostics
+    only, so an event-write OSError is swallowed at this call site."""
     try:
         _COMMON.append_event(r, event, **fields)
     except OSError:
@@ -275,7 +278,7 @@ def _schedule_redrive(r, reason):
     if not (isinstance(row, dict) and _epoch_num(row.get("expires_at"))):
         row = {"at": now, "expires_at": now + _redrive_ttl_s(),
                "reason": reason, "tries": 1}
-        _append_event(r, "watchdog.redrive_scheduled", at=now,
+        append_event(r, "watchdog.redrive_scheduled", at=now,
                       expires_at=row["expires_at"], reason=reason)
     else:
         row["tries"] = int(row.get("tries") or 0) + 1
@@ -301,7 +304,7 @@ def _expired_redrive(r):
         return False
     _drop_redrive(r)
     at = row.get("at")
-    _append_event(r, "watchdog.redrive_expired", reason=row.get("reason"),
+    append_event(r, "watchdog.redrive_expired", reason=row.get("reason"),
                   age_s=round(time.time() - float(at), 1) if isinstance(at, (int, float)) else None)
     return True
 
@@ -468,7 +471,7 @@ def tick(door=None):
             # work for one more beat. A watchdog that revives everything at
             # once re-creates the fleet-night shape wholesale at the gateway.
             deferred += 1
-            _append_event(r, "watchdog.respawn_deferred", signal=door_sig)
+            append_event(r, "watchdog.respawn_deferred", signal=door_sig)
             continue
         _expired_redrive(r)                        # the continuation expires itself, receipts enforce
         pid, lanes = _corpse_pid(r), _lost_lanes(r)
@@ -486,7 +489,7 @@ def tick(door=None):
         grants = _advance_grant_generation(r)               # P40: grants die with their generation
         door._respawn_runner(r)                       # (before the boot: the fresh runner reads it)
         if grants:
-            _append_event(r, "watchdog.grant_ledger_reset", grants=grants)
+            append_event(r, "watchdog.grant_ledger_reset", grants=grants)
         if pid or lanes:
             wakes.append({"run": r.name, "pid": pid, "lanes": lanes,
                           "wake": _notify_reap(
