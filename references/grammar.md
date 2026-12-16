@@ -308,6 +308,10 @@ Two structural primitives, evaluated at the DOOR, before any write:
   presence. An effective value outside `in` removes the node, and removal
   cascade-prunes its descendants (the `on_skip:"prune"` grammar, applied before
   the graph exists rather than after it dies). This is the depth-ladder idiom.
+  Removed nodes are unreachable at the door: route intent and route resolution
+  measure only the kept graph (est-orcj9.204), so an observation-only binding
+  that prunes a mutation branch neither resolves nor pings its pinned routes,
+  while every kept node keeps the fail-closed #25 route checks.
 * `by: {<tune slot>: {<case>: <patch object>}}` on an `agent`/`gate`/`echo`
   node (join rejects the key) — value-conditional
   patch, shallow-merged onto the node in deterministic order; patch keys must
