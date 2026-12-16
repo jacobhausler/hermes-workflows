@@ -1913,6 +1913,13 @@
     "after": []
   },
   {
+    "case": "test_optional_patches_v104.py",
+    "tier": 1,
+    "burn": "v104",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_originator_lookup_wk7l.py",
     "tier": 1,
     "burn": "est-wk7l",

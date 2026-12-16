@@ -3,7 +3,9 @@
 The plugin runs on stock Hermes Agent. Graphs, fan-outs, gates, steer, resume,
 the desktop view, and routing through the active profile or a node's `profile:`
 all work unpatched. Two optional Hermes core patches add capabilities the
-plugin can use; this plugin never applies either patch itself.
+plugin can use; this plugin never applies either patch itself. Both patch files
+ship in this repository under [`patches/`](../patches/README.md), pinned to
+Hermes Agent v1.0.4.
 
 | What you need | Stock Hermes 1.0.4 | Core with the corresponding patch |
 |---|---|---|
@@ -28,6 +30,23 @@ node's launch policy into the titled session. With that fix, a
 node's authored `model` and `provider` ride the spawn argv and serve the
 requested route. The delta is small: two files, +23/-11 against 1.0.4
 (`hermes_cli/gateway_session_store.py`, `hermes_cli/main.py`).
+
+### The patch
+
+The pinned patch ships at
+[`patches/p07-gateway-create-policy-v1.0.4.patch`](../patches/p07-gateway-create-policy-v1.0.4.patch),
+base Hermes Agent v1.0.4 (`3158e0779add50282a6fa69e16e4eb2a26a9a623`).
+
+- sha256: `db8cbe5f29826c1a745465c5590d91b9690632b6491d68b88088021c21d650b3`
+- two files, +23/-11 (`hermes_cli/gateway_session_store.py`, `hermes_cli/main.py`)
+
+From the root of a Hermes Agent v1.0.4 source checkout:
+
+```sh
+sha256sum /path/to/hermes-workflows/patches/p07-gateway-create-policy-v1.0.4.patch
+git apply --check /path/to/hermes-workflows/patches/p07-gateway-create-policy-v1.0.4.patch
+git apply /path/to/hermes-workflows/patches/p07-gateway-create-policy-v1.0.4.patch
+```
 
 ### Without the patch: choose a profile route
 
@@ -80,10 +99,9 @@ only by the `-z` usage-file path, which this spawn contract does not use.
 
 The patch threads the loop's typed outcome into the quiet report as
 `turn_exit_reason` (e.g. `max_iterations_reached(60/60)`), touching
-`hermes_cli/quiet_single_query.py`, `hermes_cli/cli_single_query.py`, and
-`tests/hermes_cli/test_quiet_single_query.py`. A writer that never heard of the
-field still produces a valid record; a failed turn still exits 1 — the field is
-additive.
+`hermes_cli/quiet_single_query.py` and `hermes_cli/cli_single_query.py`.
+A writer that never heard of the field still produces a valid record; a failed
+turn still exits 1 — the field is additive.
 
 ### What the plugin gains
 
@@ -98,32 +116,32 @@ prose for it, which is exactly why the typed channel matters.
 
 ### The patch
 
-Same content as the nightly carry `carried/core-turn-report.patch`
-(base commit `fcd6e78`, 2026-09-24):
+The pinned patch ships at
+[`patches/p01-core-turn-report-v1.0.4.patch`](../patches/p01-core-turn-report-v1.0.4.patch),
+base Hermes Agent v1.0.4 (`3158e0779add50282a6fa69e16e4eb2a26a9a623`).
 
-- sha256: `0d7108260af3775def898829b230d7c2ca3fff554be432c5635d1cb9642ca8b3`
+- sha256: `245899754bf946b6cd8ad7a56e63ecd5288393ff53299a8e2561a2a33004b975`
+- two files, +12/-5 (`hermes_cli/cli_single_query.py`,
+  `hermes_cli/quiet_single_query.py`)
 
 Check your copy before applying:
 
 ```sh
-sha256sum core-turn-report.patch   # macOS: shasum -a 256
+sha256sum /path/to/hermes-workflows/patches/p01-core-turn-report-v1.0.4.patch
 ```
 
 ### Apply (source install only)
 
-From the root of a hermes **source** checkout (a `pip install -e` / built-from-source
-install — a packaged binary has nothing to patch):
+From the root of a Hermes Agent v1.0.4 **source** checkout (a `pip install -e` /
+built-from-source install — a packaged binary has nothing to patch):
 
 ```sh
-# from the build-source root, with the patch file beside you
-git apply core-turn-report.patch
+git apply --check /path/to/hermes-workflows/patches/p01-core-turn-report-v1.0.4.patch
+git apply /path/to/hermes-workflows/patches/p01-core-turn-report-v1.0.4.patch
 ```
 
-Run the patch's bundled tests (expect 7 passed; unpatched the same file is 3 failed):
-
-```sh
-python3 -m pytest tests/hermes_cli/test_quiet_single_query.py -q
-```
+The stock v1.0.4 test tree does not carry a quiet-report test for this field; use
+the round-trip verification below.
 
 ### Verify
 
