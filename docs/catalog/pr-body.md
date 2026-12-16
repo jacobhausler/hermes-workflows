@@ -20,7 +20,7 @@ screenshots, [`docs/press-kit.md`](https://github.com/jacobhausler/hermes-workfl
 for boilerplate and media, `AGENTS.md` (agent front door: install / operate /
 contribute), `INSTALL.md`.
 
-## Screenshots (2.8.0)
+## Screenshots (2.8.1)
 
 The catalog `image` and three `screenshots` are raw URLs pinned to the same
 commit as `sha`:
@@ -40,7 +40,7 @@ to the Workflows pane; no mock computer UI.
 
 | Rule | Evidence |
 |---|---|
-| 2 — exact pin | at the next catalog re-pin, `sha` is the 40-char commit of the newest tag (currently `v2.8.0`); `image`/`screenshots` are raw URLs pinned to the same SHA |
+| 2 — exact pin | at the next catalog re-pin, `sha` is the 40-char commit of the newest tag (currently `v2.8.1`); `image`/`screenshots` are raw URLs pinned to the same SHA |
 | 3 — no self-updater | No update checks; the only outbound HTTP is the core-client liveness ping and the wake POST to core's configured api_server, loopback by default (`wf.py:2116-2131`); the P1 outbound bridge (`hooks_outbound.py`) shipped OFF and was DELETED in the SLIM-30 shrink; zero `fetch(` in `desktop/plugin.js`; the plugin never loads code it did not ship |
   | 6 — capabilities match | `provides_tools: [workflow]`; 11 hooks declared. Two are spawn-env-gated: `post_api_request` and `post_tool_call` register only inside runner-spawned workflow children, where the runner pins the `HERMES_WF_TELEMETRY` join key in the child spawn environment — anywhere else, zero registrations. The other nine are the shipped surface — `pre_tool_call` (est-sy342.74 lane delete-fence: refuses delete-verb targets outside the node's own writable root for workflow children only; a guard, not a sandbox) and the est-i9bn0 notice-batch surface (`transform_tool_result`, `pre_llm_call`, `post_llm_call`, `post_compaction` + the `on_session_finalize` lineage pair) plus the orphan-watch quartet — registered behind the operator's `enabled_hooks` allow-list (unset = shipped surface; a malformed list registers NOTHING — fail-closed), every handler fail-open advisory; the orphan-watch quartet is default-ON advisory, disabled with `orphan_watch: false`. No opt-in hook groups remain: the P3 subagent ledger (P3) and the P5 approval bridge were both retired in the SLIM-30 shrink. The P1 outbound bridge (`hooks_outbound.py`) was retired in the SLIM-30 shrink; it never rode the hook surface. No middleware; `requires_env: []` — the runner's `HERMES_WF_STEER_*` vars are plugin-internal IPC set by the runner for its own children, never user-provided (`docs/manifest-decisions.md`) |
 | 7 — install scanner | `hermes plugins validate .` → `Validation passed.`, security scan `safe`, zero `caution` findings |

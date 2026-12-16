@@ -77,6 +77,13 @@
     "after": []
   },
   {
+    "case": "test_adopt_child_stub_shape.py",
+    "tier": 1,
+    "burn": "est-mu9xn",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_agent_experience_p01.py",
     "tier": 1,
     "burn": "p01",
@@ -829,6 +836,13 @@
     "case": "test_error_classes_exhaustive_vb65.py",
     "tier": 1,
     "burn": "vb65",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_event_sink_one_writer_s3ly5.py",
+    "tier": 1,
+    "burn": "est-s3ly5",
     "order_group": null,
     "after": []
   },
@@ -1881,6 +1895,20 @@
     "case": "test_numeric_type_validation_113.py",
     "tier": 1,
     "burn": "113",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_observation_only_route_orcj9204.py",
+    "tier": 1,
+    "burn": "est-orcj9.204",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_observe_outcome_argv_guard_cj2.py",
+    "tier": 1,
+    "burn": "cj2",
     "order_group": null,
     "after": []
   },
@@ -3411,6 +3439,13 @@
     "after": [
       "ALL_OTHERS_IN_LANE"
     ]
+  },
+  {
+    "case": "test_suite_skip_tally_y1kgk.py",
+    "tier": 1,
+    "burn": "est-y1kgk",
+    "order_group": null,
+    "after": []
   },
   {
     "case": "test_suite_stale_receipt_m11.py",

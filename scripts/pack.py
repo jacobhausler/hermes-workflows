@@ -278,6 +278,9 @@ DENIED_PATHS = frozenset({
     "tests/md_inputs.txt",
     "tests/observe_outcome_cj2.mjs",
     "tests/registry.json",
+    # PR #54: this guard drives the denied observe_outcome_cj2.mjs harness;
+    # keep the test checkout-only so the ZIP does not reference an unshipped fixture.
+    "tests/test_observe_outcome_argv_guard_cj2.py",
     # est-11zco: executes the source-only registry_observe.py census; the
     # ledger and its generator are checkout-only observe instruments.
     "tests/test_registry_fresh_11zco.py",
@@ -381,9 +384,15 @@ DENIED_PATHS = frozenset({
 # no removals or mode changes; 734 members. Delta is that single test.
 # Optional core patches: three added source members under patches/ (README.md,
 # p01-core-turn-report-v1.0.4.patch, p07-gateway-create-policy-v1.0.4.patch);
-# no removals or mode changes; 737 members. The packaging pin test is source-only
-# (reads the repo-only patched-core guide), so it is not a member.
-APPROVED_MEMBERS_SHA256 = "525c0b28208f292c78558bc2a23dc04929b7b22ddeeec14e546b03241413a05b"
+# the packaging pin test is source-only (reads the repo-only patched-core guide).
+# PR #54: the observe_outcome argv guard test is source-only (drives the denied
+# tests/observe_outcome_cj2.mjs fixture); no member change.
+# 2.8.1 train (PRs #46/#49/#56/#57): four added source members
+# tests/test_observation_only_route_orcj9204.py,
+# tests/test_suite_skip_tally_y1kgk.py,
+# tests/test_event_sink_one_writer_s3ly5.py,
+# tests/test_adopt_child_stub_shape.py. No removals or mode changes; 741 members.
+APPROVED_MEMBERS_SHA256 = "caf42754570ef26d5c3019e883ea7469cd1f927a186195744d312e01c3c1a6a9"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
@@ -412,6 +421,7 @@ SOURCE_ONLY_TESTS = {
     "tests/test_lane_hygiene_shipped_w105.py": "asserts the packed lane preamble against pack.py's source-only roster; the roster does not ship",
     "tests/test_timing_manifest_orphans_kccmn.py": "gates the source-only committed tests/timing.json against the tree and proves timing_observe.py prunes deleted cases; neither the manifest nor the generator ships",
     "tests/test_optional_patches_v104.py": "reads the repo-only docs/patched-core.md guide plus patches/README.md; docs/patched-core.md is not shipped in the package",
+    "tests/test_observe_outcome_argv_guard_cj2.py": "drives the source-only tests/observe_outcome_cj2.mjs harness (denied from the ZIP); the harness does not ship",
 }
 
 

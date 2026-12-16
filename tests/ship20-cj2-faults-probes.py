@@ -560,10 +560,10 @@ def _adoption_lap(mode):
             captured["verified"] = verified
         return verified
 
-    def adopt(meta, n, i, child, schema, **kw):
+    def adopt(meta, node, index, child, schema, fo_cancel=None):
         check(proc.poll() is None and child["skey"] == key + "#a0",
               mode + ": adopt seam child identity")
-        result = original_adopt(meta, n, i, child, schema, **kw)
+        result = original_adopt(meta, node, index, child, schema, fo_cancel=fo_cancel)
         memo.append(meta["_adopt_result"][f"review:0:{proc.pid}"])
         return result
 
