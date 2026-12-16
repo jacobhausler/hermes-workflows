@@ -278,6 +278,9 @@ DENIED_PATHS = frozenset({
     "tests/md_inputs.txt",
     "tests/observe_outcome_cj2.mjs",
     "tests/registry.json",
+    # est-11zco: executes the source-only registry_observe.py census; the
+    # ledger and its generator are checkout-only observe instruments.
+    "tests/test_registry_fresh_11zco.py",
     "tests/stub_gwsigterm6226_parent.py",
     "tests/stub_orphan_666_child.py",
     "tests/stub_orphan_child.py",
@@ -333,6 +336,7 @@ DENIED_PATHS = frozenset({
     "tests/test_ship20_tray_order.mjs",
     "tests/test_skip_pass_bead_close_ikeon.py",
     "tests/test_terminal_partial_w2n08.mjs",
+    "tests/test_timing_manifest_orphans_kccmn.py",
     "tests/test_timing_observe_forge_mwm7b5.py",
     "tests/test_ui2_proof_driver.mjs",
     "tests/timing.json",
@@ -372,11 +376,12 @@ DENIED_PATHS = frozenset({
 # f181.../2.8.0 tree: delta is that single test.
 # Load-sensitivity hardening: one added source member tests/test_suite_stress_p4eia.py;
 # no removals or mode changes; 733 members. Delta is that single test.
+# Sweep-c JSONL iterator pin: one added source member tests/test_wfcommon_contract_pins_batch10.py;
+# no removals or mode changes; 734 members. Delta is that single test.
 # Observation-only submit route guard (est-orcj9.204): one added source member
-# tests/test_observation_only_route_orcj9204.py; no removals or mode changes;
-# 734 members. Reviewed against the 733-member c34f59d tree: delta is that
-# single test.
-APPROVED_MEMBERS_SHA256 = "46eec559f235b9a6cd00eeb4f8353d4b5b68801dbec08eb6809c35f5def376dd"
+# tests/test_observation_only_route_orcj9204.py; combined with main's sweep-c test,
+# no removals or mode changes; 735 members.
+APPROVED_MEMBERS_SHA256 = "03b7af3d8fb8359f2f309338ade1b3faeb7a47c123946c4d23ffd16956224474"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
@@ -403,6 +408,7 @@ SOURCE_ONLY_TESTS = {
     "tests/test_version_truth_159.py": "pins install.json provenance as the builder writes it",
     "tests/test_post_exit_strip_xwvu9.py": "asserts a runtime module lands in the built ZIP",
     "tests/test_lane_hygiene_shipped_w105.py": "asserts the packed lane preamble against pack.py's source-only roster; the roster does not ship",
+    "tests/test_timing_manifest_orphans_kccmn.py": "gates the source-only committed tests/timing.json against the tree and proves timing_observe.py prunes deleted cases; neither the manifest nor the generator ships",
 }
 
 

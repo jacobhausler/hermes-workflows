@@ -3641,9 +3641,18 @@ def _where_pruned_ids(graph, binding):
                 continue
             if isinstance(val, str) and val.strip() and val in (d.get("domain") or []):
                 eff[slot] = val
-    removed = {n.get("id") for n in nodes
-               if isinstance(n, dict) and isinstance(n.get("where"), dict)
-               and eff.get(n["where"].get("param")) not in n["where"].get("in", [])}
+    removed = set()
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        where = n.get("where")
+        if not isinstance(where, dict):
+            continue
+        nid = n.get("id")
+        if not isinstance(nid, str):
+            continue
+        if eff.get(where.get("param")) not in where.get("in", []):
+            removed.add(nid)
     changed = True
     while changed:
         changed = False
@@ -3651,7 +3660,10 @@ def _where_pruned_ids(graph, binding):
             if not isinstance(n, dict):
                 continue
             nid = n.get("id")
-            if nid not in removed and removed & set(n.get("after") or []):
+            after = n.get("after")
+            if (isinstance(nid, str) and nid not in removed
+                    and isinstance(after, list)
+                    and any(isinstance(a, str) and a in removed for a in after)):
                 removed.add(nid)
                 changed = True
     return frozenset(removed)
@@ -3697,7 +3709,8 @@ def _route_intent_rows(graph, committed=None, skip=()):
     for n in (_nodes if isinstance(_nodes, list) else []):
         if not isinstance(n, dict) or kind(n).spawns is not True:
             continue
-        if n.get("id") in skip:
+        nid = n.get("id")
+        if isinstance(nid, str) and nid in skip:
             continue
         tier, model = n.get("tier"), n.get("model")
         if tier is not None and model is not None and tiers.get(tier) != model:
@@ -3724,7 +3737,8 @@ def _route_intent_rows(graph, committed=None, skip=()):
     # accept set. ONE row, head == the launch refusal: a second per-node phrasing is the
     # dialect drift this collapses.
     active_graph = ({"nodes": [n for n in _nodes
-                               if not isinstance(n, dict) or n.get("id") not in skip]}
+                               if not isinstance(n, dict)
+                               or not (isinstance(n.get("id"), str) and n.get("id") in skip)]}
                     if skip and isinstance(_nodes, list) else graph)
     claims = _provider_unrouted_claims(active_graph, pins_only=True)
     if claims:

@@ -49,6 +49,16 @@ with a one-line pointer in `AGENTS.md`** (the file's own rule 5), and folds move
 content rather than deleting it — the cap guard also pins that the folded tour
 still exists in `references/` and stays linked from the front door.
 
+## Doc-lane prose: match the file's own wrapping
+
+A prose lane's line-count delta is only meaningful against the file's own wrapping.
+`references/operations.md` is written as paragraph monoliths — one long line per
+paragraph, several past 1,000 chars — and re-wrapping its long prose lines to ~90
+columns adds 619 lines for byte-identical prose (353 → 972 lines at this tip;
+measured by wrapping every non-table, non-list line over 90 chars at width 90),
+which eats a net-deletion pass's win. Reflow a paragraph you edit to the file's
+existing style; never "improve" its wrapping in the same diff.
+
 ## Merge only the tree that was verified
 
 A lane's gates prove the tree THEY ran on. Before a merge or a cut, diff the

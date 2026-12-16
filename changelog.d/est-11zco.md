@@ -1,0 +1,2 @@
+bump: patch
+* `tests/registry.json` is regenerated from the current tree (283 stale rows -> 556) and now carries a suite gate: `tests/test_registry_fresh_11zco.py` runs `scripts/registry_observe.py --check` and fails the PR that leaves the burn-token ledger stale, so it can no longer rot silently. The settlement keeps the ledger (a named NEXTGEN-CI (c) registry input) rather than deleting it; the gate and its ledger are both declared source-only in `scripts/pack.py`.
