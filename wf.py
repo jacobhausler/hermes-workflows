@@ -6358,8 +6358,7 @@ def _ppid_of(pid):
         except ValueError:
             pass
     try:
-        return int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True,
-                                  text=True, timeout=2).stdout.strip())
+        return int(wfcommon._ps_out("-o", "ppid=", "-p", str(pid)))
     except Exception:
         return None
 
@@ -6803,8 +6802,7 @@ def _proc_alive(pid):
         return not rest[0].startswith("Z")
     # else: unreadable row — the ps fallback below decides
     try:  # macOS/BSD: no procfs (or an unreadable row) — ps is the only channel
-        row = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
-                             capture_output=True, text=True, timeout=2).stdout.strip()
+        row = wfcommon._ps_out("-o", "stat=", "-p", str(pid))
         return bool(row) and not row.startswith("Z")   # #448: empty row = gone
     except Exception:
         return True   # os.kill 0 proved existence; unknown state is not death

@@ -5820,6 +5820,16 @@ def heal_wedged_runner_lock(r, between_check_and_commit=None):
             pass
         os.close(bfd)
 
+def _ps_out(*args, check=False):
+    """The ONE `ps` invocation shape (est-0jqhb / w601 fold): every /proc-less
+    (macOS/BSD) or unreadable-row fallback asks ps through here — `args` is the
+    argv AFTER `ps`, stdout is whitespace-stripped. `check=True` raises
+    CalledProcessError on ps's exit 1 (no such pid row), which each caller's
+    except clause already treats as unknown; the 2 s timeout is the shared
+    bound. The /proc-first parse has its own home in wf._proc_stat_rest."""
+    return subprocess.run(["ps", *args], capture_output=True, text=True,
+                          check=check, timeout=2).stdout.strip()
+
 def runner_pid(r, pid_path=None):
     """The ONE wf.pid reader: the recorded runner pid as int, or None when the
     file is absent, unreadable, or unparseable. No liveness claim and no
@@ -5882,8 +5892,7 @@ def _runner_pid_alive(r, pid_path=None):
             except OSError:
                 pass
         except OSError:  # macOS/BSD: ps gives state AND full command
-            row = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "stat=", "-o", "command="],
-                                 capture_output=True, text=True, check=True, timeout=2).stdout.strip()
+            row = _ps_out("-ww", "-p", str(pid), "-o", "stat=", "-o", "command=", check=True)
             state, cmd = row.split(None, 1)
             argv = shlex.split(cmd)
         return not state.startswith("Z") and len(argv) >= 3 and Path(argv[-3]).name == "wf.py" \
@@ -8128,13 +8137,10 @@ def _spawn_rec_identity(rec):
             ppid = int(fields[1])
             cmd = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").replace("\0", " ")
         except OSError:  # macOS/BSD: verify state and identity without procfs.
-            row = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "stat=", "-o", "command="],
-                                 capture_output=True, text=True, check=True, timeout=2).stdout
-            state, cmd = row.strip().split(None, 1)
+            row = _ps_out("-ww", "-p", str(pid), "-o", "stat=", "-o", "command=", check=True)
+            state, cmd = row.split(None, 1)
             try:
-                ppid = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)],
-                                          capture_output=True, text=True, check=True,
-                                          timeout=2).stdout.strip())
+                ppid = int(_ps_out("-o", "ppid=", "-p", str(pid), check=True))
             except (OSError, ValueError, subprocess.SubprocessError):
                 ppid = None   # ps without a ppid column: absent, never guessed
         if state.startswith("Z") or title not in cmd.split():

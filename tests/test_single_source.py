@@ -142,5 +142,33 @@ class RefusalRow(unittest.TestCase):
         self.assertEqual(errs[0]["example"].get("type"), "agent")
 
 
+class PsFallback(unittest.TestCase):
+    """est-0jqhb (w601 fold): the ps-fallback shape had no single home."""
+
+    def test_ps_invocation_spelled_once(self):
+        hits = {name: len(re.findall(r'subprocess\.run\(\["ps"', text))
+                for name, text in texts().items()}
+        hits = {k: v for k, v in hits.items() if v}
+        self.assertEqual(hits, {"wfcommon.py": 1},
+                         f"a second ps invocation shape: {hits}")
+
+    def test_every_fallback_asks_the_one_helper(self):
+        src = texts()
+        self.assertEqual(src["wfcommon.py"].count("_ps_out("), 4,
+                         "def + three call sites in wfcommon")
+        self.assertEqual(src["wf.py"].count("wfcommon._ps_out("), 2,
+                         "_ppid_of and _proc_alive route through the one helper")
+
+    def test_shape_and_strip(self):
+        from unittest.mock import patch
+        class _R:
+            stdout = "  1234\n"
+        with patch.object(wfcommon.subprocess, "run", return_value=_R()) as run:
+            self.assertEqual(wfcommon._ps_out("-o", "ppid=", "-p", "42"), "1234")
+        argv = run.call_args[0][0]
+        self.assertEqual(argv, ["ps", "-o", "ppid=", "-p", "42"])
+        self.assertEqual(run.call_args[1].get("timeout"), 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
