@@ -417,7 +417,7 @@ def _advance_grant_generation(r):
     return None
 
 
-def _door_signal():
+def _admission_broker_signal():
     """The W0 admission-door read at tick time (est-ilnvx): (red?, signal).
     Red means the create rate is convoying — respawns DEFER to the next tick.
     This is the structural fix for the synchronized-respawn class
@@ -430,7 +430,7 @@ def _door_signal():
             return False, "off"
         if _COMMON is None:
             return False, "unknown"
-        sig = _COMMON.door_view(_COMMON.door_ledger_path()).get("signal")
+        sig = _COMMON.admission_broker_view(_COMMON.admission_broker_ledger_path()).get("signal")
         return sig == "red", sig
     except Exception:
         return False, "unknown"
@@ -449,7 +449,7 @@ def tick(door=None):
     scanned = _COMMON.iter_run_dirs([_COMMON.runs_root()])
     lock_states = _COMMON.runner_lock_states(scanned)
     active, revived, wakes, pruned = 0, [], [], []
-    door_red, door_sig = _door_signal()
+    broker_red, broker_sig = _admission_broker_signal()
     deferred = 0
     states = {}
     for r in scanned:
@@ -464,14 +464,14 @@ def tick(door=None):
         # Revival follows the module's TICK scope (the same as act_wait).
         if not _COMMON.dead_runner_candidate(st):
             continue
-        if door_red:
+        if broker_red:
             # est-ilnvx: red defers the respawn to the next tick. Nothing is
             # consumed — the redrive continuation stays on disk, the death
             # scene receipts stand; the run simply remains honest orphaned
             # work for one more beat. A watchdog that revives everything at
             # once re-creates the fleet-night shape wholesale at the gateway.
             deferred += 1
-            append_event(r, "watchdog.respawn_deferred", signal=door_sig)
+            append_event(r, "watchdog.respawn_deferred", signal=broker_sig)
             continue
         _expired_redrive(r)                        # the continuation expires itself, receipts enforce
         pid, lanes = _corpse_pid(r), _lost_lanes(r)
@@ -500,7 +500,7 @@ def tick(door=None):
         revived.append(st["run_id"])
     pruned += _prune_lanes(states)
     out = {"active": active, "revived": revived, "wakes": wakes, "pruned": pruned}
-    out["door"] = {"signal": door_sig, "respawns_deferred": deferred}
+    out["door"] = {"signal": broker_sig, "respawns_deferred": deferred}
     out["watchdog"] = ensure_tick() if active else {"removed": teardown_tick()}
     return out
 

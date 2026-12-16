@@ -22,7 +22,7 @@ splitter can actually move.
 
 THE LAWS, and the case that now pins each:
 
-  (0) ESTIMATOR LEDGER FIXTURES — door_estimate/door_view read create_failed
+  (0) ESTIMATOR LEDGER FIXTURES — admission_broker_estimate/admission_broker_view read create_failed
       rows as designed;      tests/test_fan_create_retry_scf34.py
   (1) SAME-ITEM RETRY — a fan item whose child exits session_create_failed is
       re-driven by the node's transient ladder (a stubbed create that fails
@@ -38,7 +38,7 @@ THE LAWS, and the case that now pins each:
       author opted the item out of the ladder (retry.transient=0);
       tests/test_fan_refill_hold_scf34.py
   (3) NON-GREEN ADMISSION ON CREATE FAILURES — a ledger fixture holding two
-      create failures reads amber through door_view AND pauses the next
+      create failures reads amber through admission_broker_view AND pauses the next
       spawn's gate (door.park signal=amber) before the create even starts;
       tests/test_fan_storm_recovery_scf34.py
   (4) BOUNDED RECOVERY — the arm is a lapse, not a latch: a run that ended
@@ -156,7 +156,7 @@ class Harness:
             return []
 
     def door_rows(self, seats_dir, run_id):
-        p = Path(seats_dir) / wfcommon.DOOR_FILE_NAME
+        p = Path(seats_dir) / wfcommon.ADMISSION_BROKER_FILE_NAME
         if not p.exists():
             return []
         return [r0 for r0 in (json.loads(ln) for ln in p.read_text().splitlines())

@@ -179,7 +179,7 @@ def use_default_knob():
 
 def gate(run, wall=60.0, i=0, spawn=1, abort=lambda: False):
     t0 = time.time()
-    r = wfmod._door_gate_wait(run, NODE, i, spawn, wall, abort)
+    r = wfmod._admission_broker_gate_wait(run, NODE, i, spawn, wall, abort)
     # est-sy342.109 item 4: the fourth value is the RECORDED reservation the call
     # just booked (None when the door touched no stamp). The gap legs assert on
     # that instant — the number the pool wrote — instead of `dt`/`end`, which are
@@ -255,7 +255,7 @@ CHILD = (
     "import wf\n"
     "run = Path(os.environ['HW_RUN'])\n"
     "for i in range(3):\n"
-    "    r = wf._door_gate_wait(run, {'id': 'lane'}, i, i + 1, 60.0, lambda: False)\n"
+    "    r = wf._admission_broker_gate_wait(run, {'id': 'lane'}, i, i + 1, 60.0, lambda: False)\n"
     "    assert r is None, r\n"
     "    try:\n"
     "        sv = float((Path(os.environ['HW_SEATS']) / 'spawn-stamp.txt')"
@@ -484,7 +484,7 @@ with wfmod._CREATE_HOLD_LOCK:
 ends6 = []
 t6 = time.monotonic()
 def _hold_pass(i):
-    r = wfmod._door_gate_wait(run6, NODE, i, i + 1, 60.0, lambda: False)
+    r = wfmod._admission_broker_gate_wait(run6, NODE, i, i + 1, 60.0, lambda: False)
     assert r is None, r
     ends6.append(time.monotonic())
 ts6 = [threading.Thread(target=_hold_pass, args=(i,)) for i in range(4)]

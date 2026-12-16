@@ -25,10 +25,10 @@ h = lib.Harness(HOME)
 wfc = lib.wfcommon
 row = lib.row
 
-# ================= (0) PURE LEDGER FIXTURES — door_estimate / door_view =====
+# ================= (0) PURE LEDGER FIXTURES — admission_broker_estimate / admission_broker_view =====
 NOW = 1_000_000.0
 
-est = wfc.door_estimate([row(NOW - 10, "create_failed"),
+est = wfc.admission_broker_estimate([row(NOW - 10, "create_failed"),
                          row(NOW - 40, "accepted"),
                          row(NOW - 50, "accepted")], NOW)
 h.check("fixture: ONE create failure in the window reads NON-GREEN (amber), "
@@ -36,28 +36,28 @@ h.check("fixture: ONE create failure in the window reads NON-GREEN (amber), "
         est["signal"] == "amber" and est["create_recent"] == 1
         and est["convoy_recent"] == 0, str(est))
 
-est = wfc.door_estimate([row(NOW - 10, "create_failed"),
+est = wfc.admission_broker_estimate([row(NOW - 10, "create_failed"),
                          row(NOW - 20, "create_failed"),
                          row(NOW - 30, "create_failed"),
                          row(NOW - 40, "accepted")], NOW)
 h.check("fixture: a create-failure burst (>=3, thin-data rule met) reads RED",
         est["signal"] == "red" and est["create_recent"] == 3, str(est))
 
-est = wfc.door_estimate([row(NOW - 10, "convoy"),
+est = wfc.admission_broker_estimate([row(NOW - 10, "convoy"),
                          row(NOW - 20, "create_failed"),
                          row(NOW - 30, "create_failed")], NOW)
 h.check("fixture: convoy and create failures ARM TOGETHER (2+1 >= 3 -> red)",
         est["signal"] == "red" and est["convoy_recent"] == 1
         and est["create_recent"] == 2, str(est))
 
-est = wfc.door_estimate([row(NOW - 200, "create_failed"),
+est = wfc.admission_broker_estimate([row(NOW - 200, "create_failed"),
                          row(NOW - 210, "create_failed"),
                          row(NOW - 220, "create_failed"),
                          row(NOW - 40, "accepted")], NOW)
 h.check("fixture: create failures aged out of the storm window read GREEN",
         est["signal"] == "green" and est["create_recent"] == 0, str(est))
 
-est_old = wfc.door_estimate([row(NOW - 10, "convoy"),
+est_old = wfc.admission_broker_estimate([row(NOW - 10, "convoy"),
                              row(NOW - 20, "accepted"),
                              row(NOW - 30, "other")], NOW)
 h.check("fixture: a pre-34 ledger (no create_failed rows) estimates exactly as "
@@ -69,8 +69,8 @@ led = HOME / "fixture-door"
 led.mkdir(parents=True, exist_ok=True)
 (led / "door.jsonl").write_text(
     row(NOW, "create_failed") + "\n" + row(NOW - 5, "create_failed") + "\n")
-view = wfc.door_view(led / "door.jsonl", now=NOW + 1)
-h.check("door_view: seats:true payload carries signal amber + create_recent 2 "
+view = wfc.admission_broker_view(led / "door.jsonl", now=NOW + 1)
+h.check("admission_broker_view: seats:true payload carries signal amber + create_recent 2 "
         "from a retained-ledger fixture (the field read of that 14:10Z instant "
         "was green with seven create deaths behind it)",
         view["signal"] == "amber" and view["create_recent"] == 2

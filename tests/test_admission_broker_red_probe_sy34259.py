@@ -5,8 +5,8 @@ into a terminal death for every retried create.
 Defect shape (field runs 20261207-032010-hw-burndown-refix and
 20261207-025043-hw-burndown-door-b): three nodes of one run died
 session_create_failed in the same second; each retry parked the full
-_DOOR_PARK_MAX_S (120 s), re-read the door once, and died `door_wait` —
-because the park is shorter than DOOR_STORM_WINDOW_S (180 s) and the rows
+_ADMISSION_BROKER_PARK_MAX_S (120 s), re-read the door once, and died `door_wait` —
+because the park is shorter than ADMISSION_BROKER_STORM_WINDOW_S (180 s) and the rows
 that arm the red are the parked nodes' OWN, seconds old. A parked broker
 records nothing new, so while the parked nodes are the only ones trying the
 door can never turn green inside the park: the refusal was deterministic
@@ -18,9 +18,9 @@ The law this file pins (operator ruling R1/R2):
   (A) after a red park, a re-read that is still red decides by whether a NEW
       storm outcome landed DURING the park — by comparing the LEDGER with
       ITSELF: the (newest storm stamp, rows carrying it) pair read before the
-      park against the same pair at the re-read (`door_view` gains that pair,
+      park against the same pair at the re-read (`admission_broker_view` gains that pair,
       `storm_newest_ts` + `storm_newest_count`). A whole-second ledger stamp
-      is never compared against a fractional wall clock — `door_stamp` int()s
+      is never compared against a fractional wall clock — `admission_broker_stamp` int()s
       its ts, so a stamp-vs-clock cut misses a landing inside the park's
       first fractional second. Aging only ever LOWERS the pair; a rise is
       always a landing;
@@ -49,13 +49,13 @@ The law this file pins (operator ruling R1/R2):
       once its ladder is spent — bounded spawns, bounded attempts, bounded
       wall, never an endless probe loop.
 
-Legs A-E drive the real `_door_gate_wait` in-process on short injected
-parks (`_DOOR_PARK_MAX_S` patched down — the park law recomputes from it
+Legs A-E drive the real `_admission_broker_gate_wait` in-process on short injected
+parks (`_ADMISSION_BROKER_PARK_MAX_S` patched down — the park law recomputes from it
 verbatim); legs F-G are real runner launches against `tests/fake` with a
 short backoff schedule. The file runs in seconds; nothing sleeps a real
 120 s park.
 
-Run: python3 tests/test_door_red_probe_sy34259.py
+Run: python3 tests/test_admission_broker_red_probe_sy34259.py
 """
 import datetime
 import json
@@ -96,7 +96,7 @@ def line(ts, outcome="create_failed", runner="hand"):
     return json.dumps({"ts": ts, "runner": runner, "outcome": outcome},
                       separators=(",", ":"))
 
-LED = SEATS_GATE / wfc.DOOR_FILE_NAME
+LED = SEATS_GATE / wfc.ADMISSION_BROKER_FILE_NAME
 def seed(rows):
     LED.parent.mkdir(parents=True, exist_ok=True)
     LED.write_text("".join(l + "\n" for l in rows))
@@ -117,8 +117,8 @@ def door_gate_without_sleep(*args):
     def skip_sleep(seconds, abort):
         sleep_requests.append(seconds)
         return not abort()
-    with mock.patch.object(wfmod, "_door_abort_sleep", side_effect=skip_sleep):
-        result = wfmod._door_gate_wait(*args)
+    with mock.patch.object(wfmod, "_admission_broker_abort_sleep", side_effect=skip_sleep):
+        result = wfmod._admission_broker_gate_wait(*args)
     return result, sleep_requests
 
 def iso(ts):
@@ -129,20 +129,20 @@ HOME.mkdir(parents=True)
 RUNS.mkdir()
 RUN_DIR.mkdir()
 
-# ============ (0) the new door_view pair (pure, fake clock) =================
+# ============ (0) the new admission_broker_view pair (pure, fake clock) =================
 NOW = 1_000_000.0
-est = wfc.door_estimate([line(NOW - 50, "convoy"), line(NOW - 30, "create_failed"),
+est = wfc.admission_broker_estimate([line(NOW - 50, "convoy"), line(NOW - 30, "create_failed"),
                          line(NOW - 10, "create_failed"), line(NOW - 10, "create_failed"),
                          line(NOW - 20, "accepted")],
                         NOW)
-check("(0a) door_estimate exposes storm_newest_ts = the NEWEST in-window storm "
+check("(0a) admission_broker_estimate exposes storm_newest_ts = the NEWEST in-window storm "
       "(convoy|create_failed) outcome's ts, and storm_newest_count = how many "
       "rows carry it — accepted rows move neither",
       "storm_newest_ts" in est and "storm_newest_count" in est
       and est.get("storm_newest_ts") == NOW - 10
       and est.get("storm_newest_count") == 2
       and est["signal"] == "red", str(est))
-est = wfc.door_estimate([line(NOW, "accepted"), line(NOW - 5, "other")], NOW)
+est = wfc.admission_broker_estimate([line(NOW, "accepted"), line(NOW - 5, "other")], NOW)
 check("(0b) no storm rows => storm_newest_ts/count are honest absence (None), "
       "not a fabricated zero", "storm_newest_ts" in est
       and est.get("storm_newest_ts") is None
@@ -151,11 +151,11 @@ check("(0b) no storm rows => storm_newest_ts/count are honest absence (None), "
 led0 = HOME / "fixture0"
 led0.mkdir()
 (led0 / "door.jsonl").write_text(line(NOW - 30, "create_failed") + "\n")
-v = wfc.door_view(led0 / "door.jsonl", now=NOW)
-check("(0c) door_view carries both fields through", "storm_newest_ts" in v
+v = wfc.admission_broker_view(led0 / "door.jsonl", now=NOW)
+check("(0c) admission_broker_view carries both fields through", "storm_newest_ts" in v
       and v.get("storm_newest_ts") == NOW - 30
       and v.get("storm_newest_count") == 1, str(v))
-v = wfc.door_view(HOME / "nope" / "door.jsonl", now=NOW)
+v = wfc.admission_broker_view(HOME / "nope" / "door.jsonl", now=NOW)
 check("(0d) the unknown path carries both as null (never absent, never invented)",
       "storm_newest_ts" in v and v.get("storm_newest_ts") is None
       and "storm_newest_count" in v and v.get("storm_newest_count") is None
@@ -164,11 +164,11 @@ check("(0d) the unknown path carries both as null (never absent, never invented)
 # ============ in-process gate legs on injected short parks =================
 _ABSENT = object()      # main has no probe state at all: legs must FAIL per
                         # assertion there, never die on an AttributeError
-_saved = (wfmod._DOOR_PARK_MAX_S,
-          getattr(wfmod, "_DOOR_PROBE_SPACING_S", _ABSENT),
-          getattr(wfmod, "_DOOR_PROBE_PASS_S", _ABSENT))
+_saved = (wfmod._ADMISSION_BROKER_PARK_MAX_S,
+          getattr(wfmod, "_ADMISSION_BROKER_PROBE_SPACING_S", _ABSENT),
+          getattr(wfmod, "_ADMISSION_BROKER_PROBE_PASS_S", _ABSENT))
 try:
-    wfmod._DOOR_PARK_MAX_S = 0.5          # injected short park (the law reads
+    wfmod._ADMISSION_BROKER_PARK_MAX_S = 0.5          # injected short park (the law reads
                                           # the constant verbatim at call time)
 
     # ---- (A) red with NO new storm outcome during the park => PROBE -------
@@ -186,7 +186,7 @@ try:
           "through as a probe: NO refusal, and the park itself still rode "
           "door.park signal=red and the shared pause seam was called once",
           r is None and len(parks) == 1 and len(sleeps) == 1
-          and 0 < sleeps[0] <= wfmod._DOOR_PARK_MAX_S
+          and 0 < sleeps[0] <= wfmod._ADMISSION_BROKER_PARK_MAX_S
           and parks[0].get("park_s") == round(sleeps[0], 3),
           f"sleep_requests={sleeps} r={r} evs={evs}")
     check("(A2) the pass logs door.probe with the door.park field set (park_s, "
@@ -205,13 +205,13 @@ try:
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
     seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
           line(t_now - 3, "create_failed")])
-    r2 = wfmod._door_gate_wait(RUN_DIR, NODE, 1, 1, 6, lambda: False)
+    r2 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 1, 1, 6, lambda: False)
     probes2 = [e for e in evs_of(RUN_DIR) if e.get("event") == "door.probe"]
     spaced = [e for e in evs_of(RUN_DIR) if e.get("event") == "door.park"
               and e.get("signal") == "probe_spacing"]
     gap = iso(probes2[0]["ts"]) - iso(probes[0]["ts"]) if len(probes2) == 1 else -1
     check("(B) the second probe of the SAME runner process is spaced behind the "
-          "first (>= the shipped _DOOR_PROBE_SPACING_S, > 1 s so retried "
+          "first (>= the shipped _ADMISSION_BROKER_PROBE_SPACING_S, > 1 s so retried "
           "creates of one run cannot share a start second): the wait itself "
           "is loud (door.park signal=probe_spacing)",
           r2 is None and len(probes2) == 1 and len(spaced) == 1
@@ -219,7 +219,7 @@ try:
           f"gap={gap:.2f} evs={evs_of(RUN_DIR)}")
     check("(B2) the shipped spacing constant guarantees different seconds "
           "(>= 1.0 s between consecutive probe passes of one process)",
-          getattr(wfmod, "_DOOR_PROBE_SPACING_S", 0.0) >= 1.0)
+          getattr(wfmod, "_ADMISSION_BROKER_PROBE_SPACING_S", 0.0) >= 1.0)
 
     # ---- (C) a storm outcome that lands DURING the park keeps the refusal -
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
@@ -237,9 +237,9 @@ try:
             time.sleep(0.35)
     th = threading.Thread(target=_mid_park_stamp, daemon=True)
     th.start()
-    wfmod._DOOR_PARK_MAX_S = 1.5
-    r3 = wfmod._door_gate_wait(RUN_DIR, NODE, 2, 1, 6, lambda: False)
-    wfmod._DOOR_PARK_MAX_S = 0.5
+    wfmod._ADMISSION_BROKER_PARK_MAX_S = 1.5
+    r3 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 2, 1, 6, lambda: False)
+    wfmod._ADMISSION_BROKER_PARK_MAX_S = 0.5
     th.join(timeout=5)
     evs = evs_of(RUN_DIR)
     check("(C) a red re-read after a NEW storm outcome landed during the park is "
@@ -258,8 +258,8 @@ try:
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
     seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
           line(t_now - 3, "create_failed")])
-    wfmod._DOOR_PROBE_SPACING_S = 3.0
-    wfmod._DOOR_PROBE_PASS_S = time.monotonic()   # a probe just passed
+    wfmod._ADMISSION_BROKER_PROBE_SPACING_S = 3.0
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = time.monotonic()   # a probe just passed
     r4, sleeps4 = door_gate_without_sleep(
         RUN_DIR, NODE, 3, 1, 1.2, lambda: False)
     parks4 = [e for e in evs_of(RUN_DIR)
@@ -270,11 +270,11 @@ try:
           r4 is not None and r4.get("error_class") == "door_wait"
           and "probe spacing" in r4.get("error", "")
           and len(parks4) == 1 and len(sleeps4) == 1
-          and 0 < sleeps4[0] <= wfmod._DOOR_PARK_MAX_S
+          and 0 < sleeps4[0] <= wfmod._ADMISSION_BROKER_PARK_MAX_S
           and parks4[0].get("park_s") == round(sleeps4[0], 3),
           f"sleep_requests={sleeps4} parks={parks4} r={r4}")
-    wfmod._DOOR_PROBE_SPACING_S = _saved[1]
-    wfmod._DOOR_PROBE_PASS_S = None
+    wfmod._ADMISSION_BROKER_PROBE_SPACING_S = _saved[1]
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
 
     # ---- (E) untouched branches: zero-park refusal + amber pause ----------
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
@@ -303,7 +303,7 @@ try:
           and amber6[0].get("park_s") == round(sleeps6[0], 3),
           f"sleep_requests={sleeps6} parks={parks6} r={r6}")
 
-    # ---- (R1) the native-writer legs (operator R1): REAL door_stamp bytes,
+    # ---- (R1) the native-writer legs (operator R1): REAL admission_broker_stamp bytes,
     # PRODUCTION park durations on a VIRTUAL clock. The held head compared
     # the ledger's whole-second stamp with the fractional park start, so a
     # storm row landing in the park's FIRST fractional second (its int stamp
@@ -330,7 +330,7 @@ try:
             return getattr(self._r, k)
 
     # the test module's own `time` binding is the REAL module (bound before
-    # any patch), so door_stamp/wf look virtual while this file keeps wall
+    # any patch), so admission_broker_stamp/wf look virtual while this file keeps wall
     # clocks for its own bookkeeping.
     _sm_time, _wf_time = sys.modules["time"], wfmod.time
 
@@ -342,7 +342,7 @@ try:
         RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
         LED.unlink(missing_ok=True)
         for ts_spec, runner_name in seeds:
-            wfc.door_stamp(LED, runner_name, "create_failed",
+            wfc.admission_broker_stamp(LED, runner_name, "create_failed",
                            now=VT_EPOCH + ts_spec)
         vt = _VT(time, VT_EPOCH + 100.6)        # park starts at :100.6
         landed = []
@@ -350,21 +350,21 @@ try:
             # the sleep loop polls abort at every virtual slice: land the
             # row inside the park, deterministically, after park start.
             if land_at is not None and not landed and vt.t >= VT_EPOCH + land_at:
-                wfc.door_stamp(LED, "midpark", "create_failed",
+                wfc.admission_broker_stamp(LED, "midpark", "create_failed",
                                now=VT_EPOCH + land_at)
                 landed.append(1)
             return False
         sys.modules["time"] = vt
         wfmod.time = vt
         try:
-            r = wfmod._door_gate_wait(RUN_DIR, NODE, idx, 1, 300, _abort)
+            r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, idx, 1, 300, _abort)
         finally:
             sys.modules["time"] = _sm_time
             wfmod.time = _wf_time
         return r, evs_of(RUN_DIR), landed
 
-    wfmod._DOOR_PARK_MAX_S = 120.0              # PRODUCTION park duration
-    wfmod._DOOR_PROBE_PASS_S = None
+    wfmod._ADMISSION_BROKER_PARK_MAX_S = 120.0              # PRODUCTION park duration
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
     r_a, evs_a, landed_a = _r1_gate([(97.4, "hand"), (98.4, "hand"),
                                      (100.2, "hand")], 100.8, 6)
     parks_a = [e for e in evs_a if e.get("event") == "door.park"
@@ -381,7 +381,7 @@ try:
           and not [e for e in evs_a if e.get("event") == "door.probe"],
           f"r={r_a} parks={parks_a} landed={landed_a}")
 
-    wfmod._DOOR_PROBE_PASS_S = None
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
     r_b, evs_b, landed_b = _r1_gate([(40.4, "hand"), (97.4, "hand"),
                                      (99.4, "hand")], 100.8, 6)
     check("(R1b) the equal-count rollover — one old outcome AGES OUT of the "
@@ -396,7 +396,7 @@ try:
           and not [e for e in evs_b if e.get("event") == "door.probe"],
           f"r={r_b} landed={landed_b}")
 
-    wfmod._DOOR_PROBE_PASS_S = None
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
     r_c, evs_c, landed_c = _r1_gate([(97.4, "hand"), (98.4, "hand"),
                                      (99.4, "hand")], None, 6)
     parks_c = [e for e in evs_c if e.get("event") == "door.park"
@@ -408,8 +408,8 @@ try:
           not landed_c and r_c is None and len(parks_c) == 1
           and parks_c[0]["park_s"] == 120.0 and len(probes_c) == 1,
           f"r={r_c} parks={parks_c} probes={probes_c}")
-    wfmod._DOOR_PARK_MAX_S = 0.5
-    wfmod._DOOR_PROBE_PASS_S = None             # virtual slot must not leak
+    wfmod._ADMISSION_BROKER_PARK_MAX_S = 0.5
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None             # virtual slot must not leak
 
     # ---- (R2) the spacing-slot and elapsed-wall legs (operator R2): a
     # probe that will not pass must not move the shared spacing slot, and
@@ -417,13 +417,13 @@ try:
     # gate call began, not the scheduled park. REAL clock, injected short
     # parks, shipped spacing constant. RED at the held head: it stored the
     # slot before the fit check and cut the fit against the scheduled park.
-    wfmod._DOOR_PROBE_PASS_S = None
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
     seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
           line(t_now - 3, "create_failed")])
-    r_1 = wfmod._door_gate_wait(RUN_DIR, NODE, 7, 1, 10, lambda: False)
-    slot_1 = wfmod._DOOR_PROBE_PASS_S           # L1 passed with no gap owed
-    r_2 = wfmod._door_gate_wait(RUN_DIR, NODE, 8, 1, 0.7, lambda: False)
+    r_1 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 7, 1, 10, lambda: False)
+    slot_1 = wfmod._ADMISSION_BROKER_PROBE_PASS_S           # L1 passed with no gap owed
+    r_2 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 8, 1, 0.7, lambda: False)
     check("(R2a1) the first probe passes; the second, refused for lack of "
           "wall AFTER its park, does NOT move the shared spacing slot (the "
           "slot still marks L1's real pass). L2 err=%s"
@@ -431,10 +431,10 @@ try:
           r_1 is None and slot_1 is not None
           and r_2 is not None and r_2.get("error_class") == "door_wait"
           and "probe spacing" in r_2.get("error", "")
-          and wfmod._DOOR_PROBE_PASS_S == slot_1,
-          f"slot_1={slot_1} now={wfmod._DOOR_PROBE_PASS_S} r2={r_2}")
+          and wfmod._ADMISSION_BROKER_PROBE_PASS_S == slot_1,
+          f"slot_1={slot_1} now={wfmod._ADMISSION_BROKER_PROBE_PASS_S} r2={r_2}")
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
-    r_3 = wfmod._door_gate_wait(RUN_DIR, NODE, 9, 1, 10, lambda: False)
+    r_3 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 9, 1, 10, lambda: False)
     spaced3 = [e for e in evs_of(RUN_DIR) if e.get("event") == "door.park"
                and e.get("signal") == "probe_spacing"]
     check("(R2a2) a probe with enough wall after a REFUSED probe waits only "
@@ -444,7 +444,7 @@ try:
           r_3 is None and len(spaced3) == 1
           and spaced3[0]["park_s"] <= 1.55,
           f"spaced={spaced3} r3={r_3}")
-    wfmod._DOOR_PROBE_PASS_S = None
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
 
     # (R2b) a park that wakes LATE: a scheduled 0.8 s park consumes 1.9 s of
     # a 2.0 s wall (virtual clock, one forced wake overrun). The fit check
@@ -454,7 +454,7 @@ try:
         RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
         LED.unlink(missing_ok=True)
         for k in range(3):
-            wfc.door_stamp(LED, "hand", "create_failed",
+            wfc.admission_broker_stamp(LED, "hand", "create_failed",
                            now=VT_EPOCH + 499.0 + k * 0.3)
         vt = _VT(time, VT_EPOCH + 500.0)
         woke = []
@@ -466,14 +466,14 @@ try:
         sys.modules["time"] = vt
         wfmod.time = vt
         try:
-            wfmod._DOOR_PARK_MAX_S = 0.8
-            return wfmod._door_gate_wait(RUN_DIR, NODE, 10, 1, 2, _late_wake), \
+            wfmod._ADMISSION_BROKER_PARK_MAX_S = 0.8
+            return wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 10, 1, 2, _late_wake), \
                 evs_of(RUN_DIR)
         finally:
             sys.modules["time"] = _sm_time
             wfmod.time = _wf_time
-            wfmod._DOOR_PARK_MAX_S = 0.5
-            wfmod._DOOR_PROBE_PASS_S = None
+            wfmod._ADMISSION_BROKER_PARK_MAX_S = 0.5
+            wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
     r_4, evs_4 = _r2b_gate()
     check("(R2b) a park that overruns its schedule is refused when what is "
           "left of the wall falls below the respawn reserve — the fit check "
@@ -483,8 +483,8 @@ try:
           and "probe spacing" in r_4.get("error", "")
           and not [e for e in evs_4 if e.get("event") == "door.probe"],
           f"r={r_4} evs={evs_4}")
-    wfmod._DOOR_PARK_MAX_S = 0.5
-    wfmod._DOOR_PROBE_PASS_S = None
+    wfmod._ADMISSION_BROKER_PARK_MAX_S = 0.5
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
 
     # ---- (R3) ONE lock hold makes the whole spacing decision (operator hold
     # 2, ITEM 1): the held head reads the last pass under the lock, RELEASES,
@@ -518,7 +518,7 @@ try:
             self.release()
             return False
 
-    wfmod._DOOR_PROBE_PASS_S = None
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
     seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
           line(t_now - 3, "create_failed")])
@@ -527,13 +527,13 @@ try:
     att_r3.mkdir(parents=True)
     q_r3 = att_r3 / "q.txt"
     q_r3.write_text("REVIEW dp59 r3\n")
-    _lock0 = wfmod._DOOR_PROBE_LOCK
+    _lock0 = wfmod._ADMISSION_BROKER_PROBE_LOCK
     bar_r3 = threading.Barrier(3)
     refusal_r3 = {}
 
     def _r3_gate_then_spawn(k):
         bar_r3.wait()                   # all three reach the gate together
-        r = wfmod._door_gate_wait(RUN_DIR, NODE, 20 + k, 1, 10,
+        r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 20 + k, 1, 10,
                                   lambda: False)
         if r is not None:
             refusal_r3[k] = r
@@ -550,7 +550,7 @@ try:
                                 FAKE_CREATE_SHARED="1",
                                 FAKE_ATTEMPT_DIR=str(att_r3)),
                        capture_output=True, text=True, timeout=30)
-    wfmod._DOOR_PROBE_LOCK = _YieldReleaseLock(_lock0, 0.05)
+    wfmod._ADMISSION_BROKER_PROBE_LOCK = _YieldReleaseLock(_lock0, 0.05)
     try:
         ths_r3 = [threading.Thread(target=_r3_gate_then_spawn, args=(k,))
                   for k in range(3)]
@@ -559,7 +559,7 @@ try:
         for t in ths_r3:
             t.join(timeout=60)
     finally:
-        wfmod._DOOR_PROBE_LOCK = _lock0
+        wfmod._ADMISSION_BROKER_PROBE_LOCK = _lock0
     claim_r3 = att_r3 / "claims" / "shared"
     missing_r3 = [n for n in (0, 1, 2) if not (claim_r3 / str(n)).is_file()]
     starts_r3 = sorted((claim_r3 / str(n)).stat().st_mtime
@@ -581,7 +581,7 @@ try:
           "three children in one second logged none)",
           len(spaced_r3) == 2 and all(e["park_s"] >= 1.0 for e in spaced_r3),
           str([(e.get("park_s")) for e in spaced_r3])[:300])
-    wfmod._DOOR_PROBE_PASS_S = None
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
 
     # ---- (R4) the spacing decision reads ONLY clocks sampled INSIDE the
     # lock (operator hold 3, ITEM 1): the held head samples the elapsed wall
@@ -611,18 +611,18 @@ try:
             self.release()
             return False
 
-    wfmod._DOOR_PROBE_PASS_S = None
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
     seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
           line(t_now - 3, "create_failed")])
-    wfmod._DOOR_PARK_MAX_S = 0.1          # the REAL 0.10 s red park
-    _lock1 = wfmod._DOOR_PROBE_LOCK
-    wfmod._DOOR_PROBE_LOCK = _DelayAcquireLock(_lock1, 0.35)
+    wfmod._ADMISSION_BROKER_PARK_MAX_S = 0.1          # the REAL 0.10 s red park
+    _lock1 = wfmod._ADMISSION_BROKER_PROBE_LOCK
+    wfmod._ADMISSION_BROKER_PROBE_LOCK = _DelayAcquireLock(_lock1, 0.35)
     try:
-        r_5 = wfmod._door_gate_wait(RUN_DIR, NODE, 11, 1, 0.6, lambda: False)
+        r_5 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 11, 1, 0.6, lambda: False)
     finally:
-        wfmod._DOOR_PROBE_LOCK = _lock1
-        wfmod._DOOR_PARK_MAX_S = 0.5
+        wfmod._ADMISSION_BROKER_PROBE_LOCK = _lock1
+        wfmod._ADMISSION_BROKER_PARK_MAX_S = 0.5
     check("(R4) a deschedule between the elapsed-wall sample and the probe "
           "lock buys no pass: 0.60 s wall, real 0.10 s red park, forced "
           "0.35 s delay before the lock — the gate returns the typed "
@@ -631,13 +631,13 @@ try:
           "slot is untouched",
           r_5 is not None and r_5.get("error_class") == "door_wait"
           and "probe spacing" in r_5.get("error", "")
-          and wfmod._DOOR_PROBE_PASS_S is None
+          and wfmod._ADMISSION_BROKER_PROBE_PASS_S is None
           and not [e for e in evs_of(RUN_DIR) if e.get("event") == "door.probe"],
-          f"r={r_5} slot={wfmod._DOOR_PROBE_PASS_S}")
-    wfmod._DOOR_PROBE_PASS_S = None
+          f"r={r_5} slot={wfmod._ADMISSION_BROKER_PROBE_PASS_S}")
+    wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
 finally:
-    (wfmod._DOOR_PARK_MAX_S, wfmod._DOOR_PROBE_SPACING_S,
-     wfmod._DOOR_PROBE_PASS_S) = _saved
+    (wfmod._ADMISSION_BROKER_PARK_MAX_S, wfmod._ADMISSION_BROKER_PROBE_SPACING_S,
+     wfmod._ADMISSION_BROKER_PROBE_PASS_S) = _saved
 
 # ============ e2e legs against the real runner + fake child =================
 SCHEMA = {"type": "object", "properties": {"result": {"type": "string"}},
@@ -685,7 +685,7 @@ seats_f = HOME / "seats-f"
 shutil.rmtree(seats_f, ignore_errors=True)
 seats_f.mkdir(parents=True)
 (t_now := time.time())
-(seats_f / wfc.DOOR_FILE_NAME).write_text(line(t_now - 10, "create_failed",
+(seats_f / wfc.ADMISSION_BROKER_FILE_NAME).write_text(line(t_now - 10, "create_failed",
                                                runner="prior") + "\n")
 r_f = mk_run("dp59-fan", [{
     "id": "f", "type": "agent", "goal": "REVIEW dp59 base", "timeout": 12,
@@ -717,7 +717,7 @@ missing_f = [n for n in (3, 4, 5) if not (claim_f / str(n)).is_file()]
 starts_f = sorted((claim_f / str(n)).stat().st_mtime for n in (3, 4, 5)) \
     if not missing_f else []
 led_f = [json.loads(l) for l in
-         (seats_f / wfc.DOOR_FILE_NAME).read_text().splitlines()]
+         (seats_f / wfc.ADMISSION_BROKER_FILE_NAME).read_text().splitlines()]
 own_f = [x for x in led_f if x.get("runner") == "dp59-fan"]
 by_q = {str((x.get("item") or {}).get("q")): x for x in items_f}
 check("(F) ACCEPT(1)+(3): three simultaneous create deaths with DEFAULT retries "
@@ -760,7 +760,7 @@ seats_g = HOME / "seats-g"
 shutil.rmtree(seats_g, ignore_errors=True)
 seats_g.mkdir()
 t_seed = time.time()
-(seats_g / wfc.DOOR_FILE_NAME).write_text("".join(
+(seats_g / wfc.ADMISSION_BROKER_FILE_NAME).write_text("".join(
     line(t_seed - off, "create_failed", runner="prior") + "\n"
     for off in (30, 40, 50)))
 r_g = mk_run("dp59-storm", [{"id": "solo", "type": "agent",
