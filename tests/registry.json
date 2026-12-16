@@ -406,6 +406,13 @@
     "after": []
   },
   {
+    "case": "test_cited_path_warnings_oochu.py",
+    "tier": 1,
+    "burn": "est-oochu",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_clean_lane_1660.py",
     "tier": 1,
     "burn": "est-2ek.1.660",

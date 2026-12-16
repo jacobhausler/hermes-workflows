@@ -100,7 +100,7 @@ check("env-rooted / templated / glob / relative / URL / prose-slash / lone-root 
 old_home = os.environ.get("HOME")
 os.environ["HOME"] = str(tmp)
 try:
-    check("$HOME/<missing> expands against HOME and warns", 
+    check("$HOME/<missing> expands against HOME and warns",
           len(F([node("w", goal=f"read $HOME/{missing.name}")])) == 1)
 except Exception as exc:  # pragma: no cover
     check(f"$HOME expansion pin raised: {exc}", False)
