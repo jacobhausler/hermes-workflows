@@ -377,7 +377,9 @@ DENIED_PATHS = frozenset({
 # no removals or mode changes; 733 members. Delta is that single test.
 # Sweep-c JSONL iterator pin: one added source member tests/test_wfcommon_contract_pins_batch10.py;
 # no removals or mode changes; 734 members. Delta is that single test.
-APPROVED_MEMBERS_SHA256 = "6c1c5730b428d9fe43d77cfcdc10a2fa5f3809b321edb548490e8491d2f55242"
+# wp-w102 low-sev: tests/test_adopt_child_stub_shape.py + changelog.d/est-mu9xn.md
+# added; no removals or mode changes. Delta those two files.
+APPROVED_MEMBERS_SHA256 = "a3403983093197966ba3a509bf4892093ec010485c3de62cb9aef781b59531c8"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
