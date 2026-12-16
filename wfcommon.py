@@ -321,8 +321,15 @@ RUNNER_INT_SETTINGS = {
     # [measured] 256 KB: knee of the 906 KB/~14 s and 400 KB/~53 s scans;
     #   largest committed output on the shelves ~158 KB.
     "WF_HARVEST_SCAN_MAX_BYTES": (256 * 1024, True),
-    # [measured] 2982 ms (slowest honest arg-parse death, n=36) + ~17 %.
-    "WF_CONFIG_INPUT_WINDOW_MS": (3500, False),
+    # [measured, then stress-retimed] 2982 ms (slowest honest arg-parse death,
+    #   n=36) + ~17 % gave 3500 ms; the verified --stress 8 pass then flipped
+    #   test_config_input_tmuu red because at loadavg ~30 the loaded
+    #   interpreter-start floor crossed 3.5 s (a deterministic config death was
+    #   recorded unknown and fired a ladder respawn). In-window deaths measured
+    #   0.9-1.6 s under that load; honest transients die at 20 s+. New default
+    #   8000 ms = 6.5 s observed floor + ~23 % headroom. jam8 overrides to
+    #   15000 via WF_CONFIG_INPUT_WINDOW_MS.
+    "WF_CONFIG_INPUT_WINDOW_MS": (8000, False),
 }
 
 

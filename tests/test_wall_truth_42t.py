@@ -64,28 +64,35 @@ def rec_of(r, nid="a"):
     return json.loads((r / "nodes" / f"{nid}.json").read_text())
 
 # ------------------------------------------------------------------ W1: E24
-# A node that EXTENDS and still dies: timeout 4 => one +50% (2 s) session-basis
-# grant; the pulse outlives the extended 6 s wall => the death names declared
-# 4 vs effective 6 and the grant that moved it. Honored wall => no clamp event.
+# A node that EXTENDS and still dies: timeout 12 => one +50% (6 s) session-basis
+# grant; the pulse outlives the extended 18 s wall => the death names declared
+# 12 vs effective 18 and the grant that moved it. Honored wall => no clamp event.
+# est-jwhw0.1 re-budget (class fix of the overhaul@019d8864/af5d1528 retimes):
+# the old 4 s wall sat inside the spawn floor observed under >=8-way suite
+# contention (child interp start + first state.db commit eat seconds there), so
+# the session line was not yet live AT the wall and the grant snapshot came back
+# EMPTY — red under load, green solo. Declared 12 s clears the measured loaded
+# floor with margin; the 60 s pulse dwarfs the 18 s extended wall, so exactly
+# one session-basis grant and a wall death are load-deterministic.
 (HOME / "fake.log").write_text("")
-r = mk("t42t-extend", [{"id": "a", "type": "agent", "goal": "SLOW", "timeout": 4}])
-runx("t42t-extend", {"FAKE_MODE": "session_pulse", "FAKE_SESSION_SEC": "9"})
+r = mk("t42t-extend", [{"id": "a", "type": "agent", "goal": "SLOW", "timeout": 12}])
+runx("t42t-extend", {"FAKE_MODE": "session_pulse", "FAKE_SESSION_SEC": "60"})
 rec = rec_of(r)
 ext = [e for e in events(r) if e.get("event") == "node.extended"]
 check("W1 one node.extended grant moved the wall (the event already existed; kept)",
-      len(ext) == 1 and ext[0].get("extra_s") == 2, json.dumps(ext))
+      len(ext) == 1 and ext[0].get("extra_s") == 6, json.dumps(ext))
 check("W1 died on the wall, class timeout",
       rec.get("status") == "failed" and rec.get("error_class") == "timeout",
       json.dumps({k: rec.get(k) for k in ("status", "error_class", "error")})[:250])
 err = rec.get("error", "")
 check("W1 failure text names declared-vs-effective",
-      "declared 4s" in err and "effective 6s" in err, err)
+      "declared 12s" in err and "effective 18s" in err, err)
 check("W1 failure text names the extension grant that moved it",
-      "+2s extension grant" in err, err)
+      "+6s extension grant" in err, err)
 acct = rec.get("wall_account")
 check("W1 structured wall_account present and exact",
-      isinstance(acct, dict) and acct.get("declared_s") == 4 and acct.get("effective_s") == 6
-      and len(acct.get("grants") or []) == 1 and acct["grants"][0]["extra_s"] == 2
+      isinstance(acct, dict) and acct.get("declared_s") == 12 and acct.get("effective_s") == 18
+      and len(acct.get("grants") or []) == 1 and acct["grants"][0]["extra_s"] == 6
       and acct["grants"][0]["basis"] == "session", json.dumps(acct))
 check("W1 honored wall => no clamp event (honest absence)",
       not any(e.get("event") == "node.timeout_clamped" for e in events(r)),
@@ -94,16 +101,22 @@ check("W1 honored wall => no clamp event (honest absence)",
 # ------------------------------------------------------------------ W2: E24
 # The park clamp moves the respawn's wall BELOW the declared number: LOUD at
 # the bake, and the clamped spawn still answers.
+# est-jwhw0.1 re-budget: at declared 30 s a loaded box could burn most of the
+# wall before the banner death, starving the park+respawn leg (the clamp event
+# or the clamped spawn's answer then died on the wall). At 90 s the park math
+# (1.5 s worst-case wait + 15% respawn window) still forces a clamp BELOW the
+# declared wall, and the fast-answering respawn wins any observed load floor.
 (HOME / "fake.log").write_text("")
 att = HOME / "att-w2"; shutil.rmtree(att, ignore_errors=True)
-r = mk("t42t-park", [{"id": "a", "type": "agent", "goal": "GO park-clamp", "timeout": 30}],
+r = mk("t42t-park", [{"id": "a", "type": "agent", "goal": "GO park-clamp", "timeout": 90}],
        ratelimit_interval=1.5, ratelimit_jitter=0.0, retry_budget=6)
-runx("t42t-park", {"FAKE_MODE": "ratelimit", "FAKE_RL_FAILS": "1", "FAKE_ATTEMPT_DIR": str(att)})
+runx("t42t-park", {"FAKE_MODE": "ratelimit", "FAKE_RL_FAILS": "1", "FAKE_ATTEMPT_DIR": str(att)},
+     timeout=240)
 cl = [e for e in events(r) if e.get("event") == "node.timeout_clamped"]
 check("W2 the parked respawn's clamp is an event fact at the bake",
-      len(cl) == 1 and cl[0].get("declared_s") == 30
+      len(cl) == 1 and cl[0].get("declared_s") == 90
       and isinstance(cl[0].get("effective_s"), (int, float))
-      and 0 < cl[0]["effective_s"] < 30 and cl[0].get("reasons") == ["park_cap"],
+      and 0 < cl[0]["effective_s"] < 90 and cl[0].get("reasons") == ["park_cap"],
       json.dumps(cl))
 check("W2 the clamped spawn still delivered the node done",
       rec_of(r).get("status") == "done", json.dumps(rec_of(r))[:200])
