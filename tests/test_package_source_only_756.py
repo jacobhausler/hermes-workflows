@@ -18,6 +18,8 @@ SOURCE_ONLY_TESTS = {
     # 2.8.1 optional patches: reads the repo-only docs/patched-core.md guide;
     # docs/patched-core.md is not shipped in the ZIP.
     "tests/test_optional_patches_v104.py",
+    # PR #54: drives the source-only tests/observe_outcome_cj2.mjs harness.
+    "tests/test_observe_outcome_argv_guard_cj2.py",
     # est-mwm7b.5: drives the source-only timing generator over a loopback
     # fake forge; the script does not exist at an unpacked root.
     "tests/test_timing_observe_forge_mwm7b5.py",

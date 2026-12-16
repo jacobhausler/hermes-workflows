@@ -15,6 +15,7 @@ row, or an invented class in the table, fails the build.
 
 Pure stdlib. Run: python3 tests/test_docs_hw-3c2.py
 """
+import re
 import sys
 from pathlib import Path
 
@@ -46,12 +47,14 @@ check("the columns are the bead's triple",
       "signature" in doc.lower() and "where it surfaces" in doc.lower()
       and "documented repair" in doc.lower())
 
-# the table proper: markdown rows whose first cell is a backticked class name
+# the table proper: markdown rows whose first cell is a backticked class name.
+# Cells split on UNESCAPED pipes only: a cell may legally carry a literal \|
+# (e.g. typed\|untyped in the unknown row), which is not a column boundary.
 rows = []
 for line in doc.splitlines():
     if not line.startswith("|"):
         continue
-    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
     if len(cells) < 4 or cells[0].startswith("---") or set(cells[0]) <= set("-: "):
         continue
     if cells[0].strip("`") == "error_class":
@@ -59,6 +62,15 @@ for line in doc.splitlines():
     rows.append(cells)
 
 classes = [c[0].strip("`") for c in rows]
+check("every table row is exactly 4 cells (no joined rows; a missing newline at a merge seam "
+      "merges two rows into one line)",
+      all(len(c) == 4 for c in rows),
+      f"rows with != 4 cells: {[(c[0], len(c)) for c in rows if len(c) != 4]!r}")
+# self-check: the joinery leg must catch the v2.0.2 merge seam (two rows on one line)
+joined = "| `fanout_empty` | a | b | c || `unresolved_model` | d | e | f |"
+joined_cells = [c.strip() for c in re.split(r"(?<!\\)\|", joined.strip().strip("|"))]
+check("row-joinery self-check: a joined line yields more than 4 cells",
+      len(joined_cells) > 4)
 check("every table row names a class in backticks",
       all(c[0].startswith("`") and c[0].endswith("`") for c in rows),
       f"bare-name rows: {[c[0] for c in rows if not c[0].startswith('`')]}")
