@@ -1,2 +1,0 @@
-bump: patch
-Observation-only submit path (est-orcj9.204): route intent now mirrors the params `where` cascade-prune before measuring author route claims, so a mutation branch pruned by an observation-only binding (e.g. a remediation template with `params.mode=observe`) is never resolved, pinged or refused at submit; reachable nodes keep fail-closed #25 route checks unchanged. The remediation template exposes the `mode` tune (`observe` prunes `needs_fix` and its fix/verify descendants before route resolution; `remediate` default keeps the full mutation lane).

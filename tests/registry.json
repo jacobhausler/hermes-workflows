@@ -1899,6 +1899,20 @@
     "after": []
   },
   {
+    "case": "test_observation_only_route_orcj9204.py",
+    "tier": 1,
+    "burn": "est-orcj9.204",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_observe_outcome_argv_guard_cj2.py",
+    "tier": 1,
+    "burn": "cj2",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_old_door_resume_152.py",
     "tier": 1,
     "burn": "est-locked",
@@ -3425,6 +3439,13 @@
     "after": [
       "ALL_OTHERS_IN_LANE"
     ]
+  },
+  {
+    "case": "test_suite_skip_tally_y1kgk.py",
+    "tier": 1,
+    "burn": "est-y1kgk",
+    "order_group": null,
+    "after": []
   },
   {
     "case": "test_suite_stale_receipt_m11.py",
