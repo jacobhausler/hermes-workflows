@@ -77,6 +77,13 @@
     "after": []
   },
   {
+    "case": "test_adopt_child_stub_shape.py",
+    "tier": 1,
+    "burn": "est-mu9xn",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_agent_experience_p01.py",
     "tier": 1,
     "burn": "p01",
