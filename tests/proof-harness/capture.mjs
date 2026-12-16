@@ -78,7 +78,8 @@
 // Environment knobs: UI2_PROOF_APP_REPO (hermes-agent checkout),
 // UI2_PROOF_HERMES_BIN (hermes CLI), UI2_PROOF_HOME (real Hermes home,
 // default ~/.hermes). Bench knobs: --cdp-port, --renderer-port, --keep,
-// --no-prebuild, --plan, --paint-budget S (first-paint budget; raise on a
+// --no-prebuild (prebuild is the DEFAULT; there is no --prebuild flag, it is an
+// unknown argument exit 2), --plan, --paint-budget S (first-paint budget; raise on a
 // loaded box — field-proven: load avg 45 during a crew wave starves the
 // 60 s default and the run dies exit 5 while healthy).
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -538,6 +539,7 @@ const USAGE = `usage: node tests/proof-harness/capture.mjs [--case CASE] [--only
 default case: baseline; --only tokens: directive,pane,tray,gate,toast (or full
 surface names; without an explicit --case, tokens that select nothing from the
 default case resolve the case when exactly one implemented case declares them);
+prebuild is the DEFAULT (there is no --prebuild flag; --no-prebuild skips it);
 default out: tests/proof-harness/captured/run-<ts>
 cases: see tests/proof-harness/cases.json (setup: tests/proof-harness/SETUP.md)`;
 
@@ -3839,7 +3841,7 @@ async function main() {
         order: 'no-pre-ensure-before-first-request',
         desktop_log: desktopLogPath,
         first_terminal: firstTerminal || { outcome: 'unobserved',
-          note: 'no [hermes:api] failure or [hermes:api-reply] line for GET /api/status within the paint budget — the run stops BEFORE recovery (reason=no_first_terminal_reply)'},
+          note: 'no [hermes:api] failure or [hermes:api-reply] line for GET /api/status within the paint budget — on Linux this line lands only under the mount-after-ready ordering (renderer mounts after the backend reports ready); the run stops BEFORE recovery (reason=no_first_terminal_reply)'},
         discovery,
       };
     }
@@ -3851,7 +3853,7 @@ async function main() {
     // unobserved record (identity.json below), then bail — the outer finally
     // tears the bench down and the recovery ensure NEVER RUNS.
     if (identity.boundary.first_terminal.outcome === 'unobserved') {
-      die(EX.boot, `first terminal line for the app's own GET /api/status never observed in ${desktopLogPath} within the paint budget (reason=no_first_terminal_reply); discovery recorded separately, never readiness — stopped BEFORE the recovery ensure`);
+      die(EX.boot, `first terminal line for the app's own GET /api/status never observed in ${desktopLogPath} within the paint budget (reason=no_first_terminal_reply); on Linux it lands only under the mount-after-ready ordering (renderer mounts after the backend reports ready) — discovery recorded separately, never readiness — stopped BEFORE the recovery ensure`);
     }
     // The driver's own (formerly PRE-)ensure now warms the fork under OUR
     // paint budget — paying the fresh-profile bootstrap cost the app's boot

@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Build a publishable tree from git ls-files, refusing to emit private strings.
+"""Build a publishable tree from the git index plus untracked working-tree files,
+refusing to emit private strings.
 
-Copies every tracked file (via `git -C <repo> ls-files`) EXCEPT:
+The enumeration is `git ls-files --cached --others --exclude-standard`: tracked
+files come from the index, and new UNSTAGED files are included from the working
+tree (minus .gitignore) so a pre-commit audit cannot silently miss them. `git add`
+is still required before commit, but not before the audit.
+
+Copies every listed file (via `git -C <repo> ls-files …`) EXCEPT:
   - docs/PUBLISH-SCRUB.md            (the audit itself quotes private strings)
   - .git/  __pycache__  tests/home*  *.log
   - .forgejo/                        (the estate forge's own CI lane: runner
@@ -137,7 +143,8 @@ def main() -> int:
         print(f"refusing: target exists and is not empty: {target}", file=sys.stderr)
         return 1
 
-    listed = subprocess.run(["git", "-C", str(repo), "ls-files"],
+    listed = subprocess.run(["git", "-C", str(repo), "ls-files", "--cached",
+                             "--others", "--exclude-standard"],
                             capture_output=True, text=True, check=True).stdout.splitlines()
     # Unreadable is not text: a listed file whose bytes cannot be read is
     # dropped here — before the audit AND before the copy — exactly as a

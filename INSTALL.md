@@ -37,8 +37,9 @@ copy state or workflow runs into the package, and do not copy one machine's
   naming the launcher it tried — the reliable fix is `settings.hermes_bin`
   with the absolute CLI path (note a root-owned unit resolves `~` to the
   unit's `HOME`, not the user's).
-- `python3` (or an explicit Python 3 interpreter path) and `unzip`; on macOS
-  `shasum -a 256` substitutes for `sha256sum`.
+- `python3` (or an explicit Python 3 interpreter path); `unzip` or `bsdtar` when
+  available (the unpack block below has a stdlib Python + chmod-restore fallback
+  for hosts without either); on macOS `shasum -a 256` substitutes for `sha256sum`.
 - Node.js is needed only to run the desktop-half syntax gate and the suite.
 
 ## Verify and unpack on each machine that needs a component
@@ -53,7 +54,25 @@ extraction exits 1 by design — verify the ZIP first, then the contents.
     # 1. Pre-extract: the ZIP bytes only (row 1).
     if command -v sha256sum >/dev/null; then head -n 1 hermes-workflows-2.8.0.zip.sha256 | sha256sum -c -; else head -n 1 hermes-workflows-2.8.0.zip.sha256 | shasum -a 256 -c -; fi
     PACKAGE_STAGE="$(mktemp -d "$HOME/hermes-workflows.XXXXXX")"
-    unzip -q "$HOME/hermes-workflows-2.8.0.zip" -d "$PACKAGE_STAGE"
+    if command -v unzip >/dev/null; then
+      unzip -q "$HOME/hermes-workflows-2.8.0.zip" -d "$PACKAGE_STAGE"
+    elif command -v bsdtar >/dev/null; then
+      bsdtar -xf "$HOME/hermes-workflows-2.8.0.zip" -C "$PACKAGE_STAGE"
+    else
+      python3 - "$HOME/hermes-workflows-2.8.0.zip" "$PACKAGE_STAGE" <<'PY'
+import os, stat, sys, zipfile
+zip_path, dest = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(zip_path) as zf:
+    zf.extractall(dest)
+    for info in zf.infolist():
+        mode = (info.external_attr >> 16) & 0o777
+        if not mode or info.is_dir():
+            continue
+        path = os.path.join(dest, info.filename)
+        if os.path.isfile(path):
+            os.chmod(path, stat.S_IMODE(mode))
+PY
+    fi
     PACKAGE_DIR="$PACKAGE_STAGE/hermes-workflows-2.8.0"
     # 2. Post-extract: every shipped source file ...
     (cd "$PACKAGE_DIR" && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
@@ -61,9 +80,11 @@ extraction exits 1 by design — verify the ZIP first, then the contents.
     #    archive-relative — rebind it to the file this directory now holds.
     (cd "$PACKAGE_DIR" && tail -n 1 "$HOME/hermes-workflows-2.8.0.zip.sha256" | sed 's#  hermes-workflows-2.8.0/install.json#  install.json#' | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi)
 
-Use `unzip` rather than Python `ZipFile.extractall` when running the tests: the
-archive stores executable modes (the git index's, not a hand list), but Python
-extraction may discard them. In particular, `tests/fake` — the fake Hermes
+The archive stores executable modes (the git index's, not a hand list), and plain
+Python `ZipFile.extractall` discards them. The block above prefers `unzip`, then
+`bsdtar`, and falls back to Python extraction plus a chmod-restore of every
+member's stored mode — so the suite-at-unpacked-root leg has a working path on
+hosts without `unzip`. In particular, `tests/fake` — the fake Hermes
 launcher the hermetic tests use in place of a real install — must stay
 executable. Keep the staging tree until verification completes. The in-package
 `SHA256SUMS` covers every shipped source file — by design the ledger itself

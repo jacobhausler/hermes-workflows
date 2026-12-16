@@ -53,6 +53,7 @@ RUN test -n "$HERMES_PIN" \
  && git -C /tmp/hermes-agent checkout -q "$HERMES_PIN" \
  && printf 'Pillow==13.0.0\n' > /tmp/hermes-pin-overrides.txt \
  && uv pip install --system -e /tmp/hermes-agent --override /tmp/hermes-pin-overrides.txt \
+ && uv pip install --system httpx2 \
  && hermes --version \
  && node --version \
  && gh --version

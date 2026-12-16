@@ -57,6 +57,13 @@ python3 scripts/pr_tag_audit.py                   # release step: every `(open P
                                                   # rewritten to (shipped in vX) in that release commit
 ```
 
+Fresh-environment dependency line (est-4c8qo, so historical PR recipes replay):
+the pinned-hermes install brings `fastapi`/`pyyaml`, and fresh `starlette.testclient`
+also requires `httpx2` — without it `tests/test_census_pages_full_yjp.py` dies at
+`RuntimeError: starlette.testclient requires the httpx2 package` (`uv run --with fastapi`
+alone is not enough). CI installs `httpx2` beside the pinned hermes; locally:
+`uv run --with fastapi --with httpx2 python3 tests/test_census_pages_full_yjp.py`.
+
 `graphify` is **optional local navigation** (AGENTS.md 4b′): run it to check callers,
 but its output is never committed — a `graphify-out/` path in your PR diff is
 deleted by review.
