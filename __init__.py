@@ -4005,6 +4005,10 @@ def act_validate(args):
     # the prompt (no fan-out render stands in front of it) — the door calls the
     # SAME warn-only scan the fan-out render uses. Advisory, never a refusal.
     warnings.extend(_common.agent_goal_placeholder_warnings(graph))
+    # est-oochu (L-4): a goal/context/question citing an absolute path that does
+    # not exist on this host is a plan-time-fiction claim — name it before any
+    # child spawns (warn, never refuse: an output path stays legal).
+    warnings.extend(_common.cited_path_warnings(graph))
     # est-orcj9.604: a fan-out with no authored quorum policy takes the 2.0
     # default RACE (n>=3 cancels its un-started items at the implicit majority)
     # — the author learns the tail can drop BEFORE launch, on the same channel.
@@ -4718,6 +4722,7 @@ def _launch_warnings(args, graph, lib_name):
     is set only when this list is non-empty."""
     return (_node_id_warnings(graph) + _common.wall_invariant_warnings(graph)
             + _common.agent_goal_placeholder_warnings(graph)  # est-orcj9.44: warn, never refuse
+            + _common.cited_path_warnings(graph)              # est-oochu: plan-time-fiction path citation
             + _fan_race_advisories(graph)                     # est-orcj9.604: the default race is named, not silent
             + _unlabeled_shelf_warnings(args, graph, lib_name))
 

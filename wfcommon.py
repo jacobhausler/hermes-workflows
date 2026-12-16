@@ -7679,6 +7679,80 @@ def agent_goal_placeholder_warnings(nodes):
     return rows
 
 
+_RE_CITED_PATH = re.compile(r"(?<![A-Za-z0-9_./:$}~-])(?:~|\$HOME)?/[^\s`'\"]*")
+_CITED_PATH_TRAIL = ".,:;!?)]}\"'"
+
+
+def _cited_path_missing(tok):
+    """True only when `tok` is an absolute host location this process can settle:
+    the root expands and os.path.exists answers False. An unexpandable `~` or an
+    OSError is unresolvable, never a missing claim (fail-open, silent)."""
+    p = tok
+    if p.startswith("$HOME"):
+        home = os.environ.get("HOME") or ""
+        if not home:
+            return False
+        p = home + p[len("$HOME"):]
+    elif p.startswith("~"):
+        exp = os.path.expanduser(p)
+        if exp == p or exp.startswith("~"):
+            return False
+        p = exp
+    try:
+        return not os.path.exists(p)
+    except (OSError, ValueError):
+        return False
+
+
+def cited_path_warnings(nodes):
+    """est-oochu (BUGHUNT-v203(a)3 / L-4): advisory {node, field, msg} rows for an
+    authored goal/context/question (or a fan-out goal) that cites an ABSOLUTE
+    filesystem path which does not exist on this host at validate time — the
+    plan-time-fiction hazard (a brief naming a receipts/ file or a fixture that
+    was never written; the lane then burns a turn proving the path is fiction).
+    The law is cite artifacts as GENERATED (the producing node's output, or a
+    run-dir path), never by an intended absolute path that does not exist yet;
+    the row names the path and that advice at validate/launch, before any child
+    spawns. Env-rooted ($HERMES_HOME/...), templated ({run.KEY}, <id>, *, globs)
+    and relative tokens are runtime/origin-unknown — no root this check may
+    guess — and are skipped, as are paths that cannot be expanded. Warn, never
+    refuse: an output path a child is told to create is legal and stays legal.
+    Accepts a node list or a graph object, like validate_graph_warnings."""
+    if isinstance(nodes, dict):
+        nodes = nodes.get("nodes")
+    rows = []
+    if not isinstance(nodes, list):
+        return rows
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        fields = [(f, n[f]) for f in ("goal", "context", "question")
+                  if isinstance(n.get(f), str)]
+        fo = n.get("fanout")
+        if isinstance(fo, dict) and isinstance(fo.get("goal"), str):
+            fields.append(("fanout.goal", fo["goal"]))
+        for field, text in fields:
+            seen = []
+            for m in _RE_CITED_PATH.finditer(text):
+                tok = m.group(0).split("#", 1)[0].rstrip(_CITED_PATH_TRAIL)
+                rootlen = 6 if tok.startswith("$HOME") else (1 if tok.startswith("~") else 0)
+                tail = tok[rootlen:]
+                if not tail.strip("/") or re.search(r"[<>{}*$…]", tail):
+                    continue                      # root alone, or templated/glob: unverifiable
+                if tok not in seen:
+                    seen.append(tok)
+            missing = [t for t in seen if _cited_path_missing(t)]
+            if missing:
+                rows.append({"node": n.get("id"), "field": field,
+                             "msg": "cited path(s) " + ", ".join(missing)
+                                    + " do not exist on this host at validate time — cite "
+                                      "artifacts as generated (the producing node's output or "
+                                      "a run-dir path), not by an intended absolute path; an "
+                                      "output path a child is told to create stays legal; "
+                                      "advisory, execution unchanged"})
+    return rows
+
+
 _FAN_DEFAULT_RACE_OPTOUT = (
     "author \"quorum_mode\":\"all\" to wait for every item (a sweep, census or "
     "ledger must not drop a lane), or an explicit \"quorum\" to name the bar "
