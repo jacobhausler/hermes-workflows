@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""est-orcj9.204 — observation-only keeper-remediate submit must not require
+"""est-orcj9.204 — observation-only remediation-template submit must not require
 mutation-route availability.
 
-2026-10-30: the keeper-remediate submit was refused before any run because the
+2026-10-30: the observation-only submit was refused before any run because the
 diagnose and gated-fix nodes pinned Anthropic and both answered 429, even though
 the PARK review needed fix_commands=[] (no mutation). The local workaround was a
 hand-cut diagnosis-only graph.
@@ -82,7 +82,7 @@ def set_ping(dead_models=()):
 
 
 OBSERVE_GRAPH = {
-    "name": "keeper-remediate-observe-probe",
+    "name": "remediation-observe-probe",
     "params": {
         "mode": {
             "kind": "tune",

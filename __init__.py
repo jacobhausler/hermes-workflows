@@ -3618,7 +3618,7 @@ def _where_pruned_ids(graph, binding):
     est-orcj9.204: the door runs route intent BEFORE `_validation_error` and BEFORE
     defaults fill, while `_params_resolve` (run's launch binder) materializes
     `where` AFTER defaults fill. A mutation branch gated out by a tune value (the
-    keeper-remediate observation-only mode) is therefore still present during route
+    remediation template's observation-only mode) is therefore still present during route
     intent: a pinned/unroutable provider on a branch this launch will never run used
     to refuse the whole submit. Mirror `_params_resolve`'s cascade-prune here so
     route checks see only the nodes this launch keeps. Best-effort and read-only:
