@@ -64,6 +64,17 @@ for unfinished work with no verified live runner (see operations.md).
   every premise you bake into a successor goal — a head sha, a merge state, a
   pushed branch — and re-verify claimed outputs against ground truth before
   trusting a completion stamp.
+- **Cite artifacts as generated, not intended.** A brief, plan or goal that names a
+  receipt, fixture or doc path asserts that path exists at consumption time; a path
+  that existed only at plan time is a doc lie the lane then pays a turn to disprove
+  (the campaign's `receipts/` dir that never existed, the fixture that was a
+  runtime-generated temp home). Verify every path you write into a goal before you
+  commit it, and name an output by its producer (the node's output, or a run-dir
+  path) instead of an absolute path that does not exist yet. The door's validate and
+  launch warn on an absolute path cited in a goal/context/question that does not
+  exist on this host (`cited path(s) …`), so the row is visible before any child
+  spawns — env-rooted (`$HERMES_HOME/…`), templated (`{run.KEY}`, `<id>`, globs) and
+  relative tokens are skipped as runtime/origin-unknown.
 - **Amend re-queues a failed or expired node only when its effective
   fingerprint moves.** Budget keys (`timeout`, `max_turns`) never move it, so a
   budgets-only amend leaves a dead node dead: change a definition-bearing field,
