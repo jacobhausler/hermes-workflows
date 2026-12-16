@@ -122,6 +122,9 @@ SOURCE_ONLY_TESTS = {
     "tests/test_release_zip_1nkx.py",
     "tests/test_version_truth_159.py",
     "tests/test_post_exit_strip_xwvu9.py",
+    # est-11zco: executes the source-only scripts/registry_observe.py census
+    # against the checkout-only tests/registry.json ledger.
+    "tests/test_registry_fresh_11zco.py",
 }
 # A shipped test that loads/executes `<root> / "scripts" / "<file>"` needs that file in the ZIP.
 # est-sy342.87: this spelling scan is REPLACED by the guard-aware dependency
