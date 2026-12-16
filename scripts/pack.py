@@ -278,6 +278,9 @@ DENIED_PATHS = frozenset({
     "tests/md_inputs.txt",
     "tests/observe_outcome_cj2.mjs",
     "tests/registry.json",
+    # est-11zco: executes the source-only registry_observe.py census; the
+    # ledger and its generator are checkout-only observe instruments.
+    "tests/test_registry_fresh_11zco.py",
     "tests/stub_gwsigterm6226_parent.py",
     "tests/stub_orphan_666_child.py",
     "tests/stub_orphan_child.py",
