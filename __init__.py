@@ -3612,8 +3612,58 @@ def act_library(args):
         out["unstamped"] = [r["name"] for r in rows if not r.get("source_digest")]
     return out
 
-def _route_intent_rows(graph, committed=None):
+def _where_pruned_ids(graph, binding):
+    """Node ids the params `where` seam will remove from THIS launch.
+
+    est-orcj9.204: the door runs route intent BEFORE `_validation_error` and BEFORE
+    defaults fill, while `_params_resolve` (run's launch binder) materializes
+    `where` AFTER defaults fill. A mutation branch gated out by a tune value (the
+    keeper-remediate observation-only mode) is therefore still present during route
+    intent: a pinned/unroutable provider on a branch this launch will never run used
+    to refuse the whole submit. Mirror `_params_resolve`'s cascade-prune here so
+    route checks see only the nodes this launch keeps. Best-effort and read-only:
+    malformed params are left to the params contract and structural validator to
+    refuse; this helper only answers which ids would be removed under an effective
+    all-tune binding.
+    """
+    if not isinstance(graph, dict):
+        return frozenset()
+    p = graph.get("params")
+    nodes = graph.get("nodes")
+    if not isinstance(p, dict) or not isinstance(nodes, list):
+        return frozenset()
+    eff = {slot: d["default"] for slot, d in p.items()
+           if isinstance(d, dict) and d.get("kind") == "tune" and "default" in d}
+    if isinstance(binding, dict):
+        for slot, val in binding.items():
+            d = p.get(slot)
+            if not isinstance(d, dict) or d.get("kind") != "tune":
+                continue
+            if isinstance(val, str) and val.strip() and val in (d.get("domain") or []):
+                eff[slot] = val
+    removed = {n.get("id") for n in nodes
+               if isinstance(n, dict) and isinstance(n.get("where"), dict)
+               and eff.get(n["where"].get("param")) not in n["where"].get("in", [])}
+    changed = True
+    while changed:
+        changed = False
+        for n in nodes:
+            if not isinstance(n, dict):
+                continue
+            nid = n.get("id")
+            if nid not in removed and removed & set(n.get("after") or []):
+                removed.add(nid)
+                changed = True
+    return frozenset(removed)
+
+
+def _route_intent_rows(graph, committed=None, skip=()):
     """hwsep-tnz w2-14: the author's ROUTE INTENT, read off the author bytes.
+
+    `skip` (est-orcj9.204) = node ids the launch's params `where` seam prunes before
+    the graph exists. Route intent measures reachable nodes only; an unreachable
+    mutation branch must not block an observation-only submit with route claims it
+    will never run. Fail-closed enforcement on the kept nodes is unchanged.
 
     Run BEFORE defaults fill (a defaults-inherited model is not an authored one), so
     the two claims below are exactly what the author wrote:
@@ -3642,9 +3692,12 @@ def _route_intent_rows(graph, committed=None):
     """
     tiers = model_tiers()
     rows = []
+    skip = set(skip or ())
     _nodes = graph.get("nodes")
     for n in (_nodes if isinstance(_nodes, list) else []):
         if not isinstance(n, dict) or kind(n).spawns is not True:
+            continue
+        if n.get("id") in skip:
             continue
         tier, model = n.get("tier"), n.get("model")
         if tier is not None and model is not None and tiers.get(tier) != model:
@@ -3670,7 +3723,10 @@ def _route_intent_rows(graph, committed=None):
     # text (provenance + configured catalog + vendor namespaces on stderr) and the same
     # accept set. ONE row, head == the launch refusal: a second per-node phrasing is the
     # dialect drift this collapses.
-    claims = _provider_unrouted_claims(graph, pins_only=True)
+    active_graph = ({"nodes": [n for n in _nodes
+                               if not isinstance(n, dict) or n.get("id") not in skip]}
+                    if skip and isinstance(_nodes, list) else graph)
+    claims = _provider_unrouted_claims(active_graph, pins_only=True)
     if claims:
         rows.append({"node": None, "field": "provider",
                      "msg": _provider_unrouted_text(claims)})
@@ -3688,7 +3744,8 @@ def _admission(graph, args, *, launch=False, run_dir=None, committed=None, keep=
         expand includes            (the ONE door choke point; stripped on expand)
         _validation_error          (structure + node grammar + the knob family,
                                     which composes inside it, + artifact/ownership)
-        route intent               (w2-14, author bytes, launch only)
+        route intent               (w2-14, author bytes, launch only; skips nodes
+                                    the params `where` seam will prune)
         defaults fill              (one resolved truth before any later gate)
         [bind]                     (caller middleware: run's params/run_context
                                     binder, amend's re-bind + frozen set)
@@ -3710,7 +3767,10 @@ def _admission(graph, args, *, launch=False, run_dir=None, committed=None, keep=
         # BEFORE _validation_error: that pass strips an author-copied route_verified,
         # and route intent reads the stamp as the door's own bake mark (see its
         # docstring). Order is pinned by test_require_route_25 F2 + the w2-14 case.
-        rows = _route_intent_rows(graph, committed)
+        # est-orcj9.204: skip nodes the launch's params `where` seam prunes — route
+        # intent measures only the reachable graph, not an unreachable mutation arm.
+        _skip_where = _where_pruned_ids(graph, args.get("run_context"))
+        rows = _route_intent_rows(graph, committed, skip=_skip_where)
         if rows:
             return None, None, _refusal(rows)
     bad = _validation_error(graph, run_dir=run_dir)
