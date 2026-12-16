@@ -100,7 +100,7 @@ class EnvCasts(unittest.TestCase):
                          (256 * 1024, None))
         value, row = wfcommon.env_int("WF_CONFIG_INPUT_WINDOW_MS",
                                       environ={"WF_CONFIG_INPUT_WINDOW_MS": ""})
-        self.assertEqual((value, row["field"]), (3500, "WF_CONFIG_INPUT_WINDOW_MS"))
+        self.assertEqual((value, row["field"]), (8000, "WF_CONFIG_INPUT_WINDOW_MS"))
 
     def test_defect_rows_ride_validate_warnings(self):
         real = os.environ.get("WF_CONFIG_INPUT_WINDOW_MS")
@@ -124,7 +124,7 @@ class EnvCasts(unittest.TestCase):
                              cwd=str(ROOT), env=env, capture_output=True, text=True,
                              timeout=120)
         self.assertEqual(out.returncode, 0, out.stderr[-2000:])
-        self.assertEqual(out.stdout.split(), ["262144", "3500"])
+        self.assertEqual(out.stdout.split(), ["262144", "8000"])
 
     def test_register_job_bad_pid_is_usage_exit_2(self):
         env = isolated_env()

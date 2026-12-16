@@ -370,7 +370,9 @@ DENIED_PATHS = frozenset({
 # Door-hygiene guard test: one added source member tests/test_door_hygiene_guards_737.py;
 # no removals or mode changes; 732 members. Reviewed against the 731-member
 # f181.../2.8.0 tree: delta is that single test.
-APPROVED_MEMBERS_SHA256 = "c4a40a23de2c4eebc9fb115283a8c738f02fd320c8a8b31ee1a17c8db480ad62"
+# Load-sensitivity hardening: one added source member tests/test_suite_stress_p4eia.py;
+# no removals or mode changes; 733 members. Delta is that single test.
+APPROVED_MEMBERS_SHA256 = "67d529bdfdf9a01eaa509f754003113469f81c97a941f58885d4af375382fb68"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

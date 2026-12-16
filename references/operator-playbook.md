@@ -231,7 +231,7 @@ Read the class, not the prose.
 | `cancelled` | A `stop`, or a fan-out straggler at quorum; the run reads `stopped` | `wait` re-drives it — never a failure |
 | `cap_exhausted` | The core's own `max_iterations_reached(n/m)` stamp | Raise the cap with answer-writing calls counted, or split the node (budgets.md) |
 | `ceiling_exceeded` | A telemetry sample observed the node over its declared `max_api_calls`/`max_input_tokens`; the child tree is killed and the error names ceiling and observed value | Amend the declared ceiling, or tighten the node's work so it fits — terminal, neither ladder touches it (grammar.md) |
-| `config_input` | rc!=0 within ~3.5 s of spawn (WF_CONFIG_INPUT_WINDOW_MS retimes) + `Unknown provider '<alias>' …` marker | Fix the provider pin or seat config; a re-run dies identically |
+| `config_input` | rc!=0 within ~8 s of spawn (WF_CONFIG_INPUT_WINDOW_MS retimes) + `Unknown provider '<alias>' …` marker | Fix the provider pin or seat config; a re-run dies identically |
 | `crashed` | Lane exited without a typed artifact receipt (e.g. `crashed: graph invalid`) | Correct the graph/definition and amend — a recorded fatal crash is not wait-recoverable |
 | `declared_failure` | The child's own `node_outcome` token declared failure | Read the child's answer; deterministic, outside both ladders |
 | `door_wait` | The W0 admission door refused the spawn BEFORE Popen: create-rate red (>=3 convoy+create outcomes in 180 s, DOOR_STORM_WINDOW_S) and the bounded park could not be afforded or was still red — the seat_wait twin, the child never existed | Re-drive re-gates once the storm window ages out; read the door (`seats:true`); `WORKFLOW_DOOR=off` bypasses the broker (operations.md, admission door) |

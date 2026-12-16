@@ -69,11 +69,22 @@ hermes checkout on the path pin it themselves (repo convention: the pinned
 core rides sys.path via site-packages, and tests import hermes_constants
 directly or fall back per their own contract), exactly as the suite already
 pins HERMES_HOME/WF_RUNS_ROOT rather than trusting the caller.
+
+Stress (est-jwhw0.1): `--stress N` runs the pass (serial or shard) under a
+VERIFIED loaded box — N busy-worker subprocesses spin for the whole run, the
+parent probes every one at every case boundary, and a worker that dies early
+fails the pass (a silently unloaded box cannot certify load-insensitivity).
+Per-case liveness counts + loadavg samples land in `stress.json` beside the
+ledger — the receipt a load-sensitive acceptance cites (e.g. "two full serial
+passes at --stress 8"). `--stress` rides run modes only; `--merge` runs
+nothing and refuses it. Workers self-kill with the parent (PR_SET_PDEATHSIG on
+Linux) so a SIGKILLed suite never leaks CPU.
 """
 import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -186,6 +197,70 @@ def read_completed_ledger(path, *, require_subject=False):
         if not isinstance(subject, str) or not subject.strip():
             raise ValueError(f'{marker_path} lacks a tree subject')
     return rows, marker
+
+
+# ---- --stress N (est-jwhw0.1): VERIFIED loaded-box runs ----------------------------
+# N busy workers spin for the whole pass; the parent probes every one at every
+# case boundary (no sampling optimism — a worker that dies early FAILS the
+# stress verification, because a box that silently unloaded cannot certify
+# load-insensitivity). Workers pin a parent-death kill (Linux PR_SET_PDEATHSIG,
+# the arg is SIGKILL=9) so even a SIGKILLed suite leaks no spinners; the stop
+# in finalize covers every normal exit path. Samples land in stress.json beside
+# the ledger: {mode, workers, min_live, samples:[per-case live+loadavg], verified}.
+_BUSY_LOOP_SRC = (
+    "import ctypes, math\n"
+    "try:\n"
+    "    ctypes.CDLL('libc.so.6').prctl(1, 9, 0, 0, 0)\n"
+    "except OSError:\n"
+    "    pass\n"
+    "while True:\n"
+    "    for _ in range(10000):\n"
+    "        math.sqrt(_)\n"
+)
+
+def load_avg_1m():
+    try:
+        return os.getloadavg()[0]
+    except OSError:
+        return None
+
+def spawn_stress_workers(n, env):
+    # env: the suite's own scrubbed child env — the load must be indistinguishable
+    # from the pass's real CPU work (no inherited agent identity in the workers).
+    ws = []
+    for k in range(n):
+        p = subprocess.Popen([sys.executable, '-B', '-c', _BUSY_LOOP_SRC],
+                             env=env, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ws.append({'idx': k, 'pid': p.pid, 'p': p})
+    return ws
+
+def stress_heartbeat(ws, samples, case_name, why):
+    """Probe ALL workers at a case boundary; append one sample."""
+    for w in ws:
+        rc = w['p'].poll()
+        if rc is not None and 'died_rc' not in w:
+            w['died_rc'] = rc
+            w['died_at'] = round(time.time(), 3)
+    live = sum(1 for w in ws if w['p'].poll() is None)
+    samples.append({'why': why, 'case': case_name, 'live': live,
+                    'loadavg': load_avg_1m(), 't': round(time.time(), 3)})
+    return live
+
+def stop_stress_workers(ws):
+    for w in ws:
+        try:
+            w['p'].terminate()
+        except OSError:
+            pass
+    for w in ws:
+        try:
+            w['p'].wait(timeout=5)
+        except Exception:
+            try:
+                os.killpg(os.getpgid(w['pid']), signal.SIGKILL)   # whole group
+            except OSError:
+                pass
 
 
 def load_baseline(path):
@@ -343,6 +418,7 @@ def parse_args(argv):
     shard = None            # (i, n) for --shard i/n
     merge_dirs = None       # list of shard out-dirs for --merge
     per_file_timeout = DEFAULT_PER_FILE_TIMEOUT_S
+    stress = 0              # --stress N: N busy workers alive for the whole pass
     rest = argv[3:]
     i = 0
     while i < len(rest):
@@ -379,6 +455,19 @@ def parse_args(argv):
                 print(f'suite: --per-file-timeout must be >= 1, got {pft}', flush=True)
                 raise SystemExit(2)
             per_file_timeout, i = pft, i + 2
+        elif rest[i] == '--stress':
+            if i + 1 >= len(rest):
+                print('suite: --stress needs an integer worker count (e.g. --stress 8)', flush=True)
+                raise SystemExit(2)
+            try:
+                sn = int(rest[i + 1])
+            except ValueError:
+                print(f'suite: --stress needs an integer, got {rest[i+1]!r}', flush=True)
+                raise SystemExit(2)
+            if sn < 1:
+                print(f'suite: --stress needs >= 1, got {sn}', flush=True)
+                raise SystemExit(2)
+            stress, i = sn, i + 2
         elif rest[i] == '--merge':
             merge_dirs = rest[i + 1:]
             if not merge_dirs:
@@ -391,10 +480,13 @@ def parse_args(argv):
     if shard and merge_dirs:
         print('suite: --shard and --merge are exclusive modes', flush=True)
         raise SystemExit(2)
-    return root, out, baseline, shard, merge_dirs, per_file_timeout
+    if merge_dirs and stress:
+        print('suite: --stress is a run-mode load knob; --merge runs nothing to load', flush=True)
+        raise SystemExit(2)
+    return root, out, baseline, shard, merge_dirs, per_file_timeout, stress
 
 
-root, out, _baseline_path, _shard, _merge_dirs, _per_file_timeout = parse_args(sys.argv)
+root, out, _baseline_path, _shard, _merge_dirs, _per_file_timeout, _stress_n = parse_args(sys.argv)
 
 
 def invalidate_receipts():
@@ -406,6 +498,7 @@ def invalidate_receipts():
         (out / 'admission.json').unlink(missing_ok=True)
         (out / 'exits.json').unlink(missing_ok=True)
         (out / 'done.json').unlink(missing_ok=True)
+        (out / 'stress.json').unlink(missing_ok=True)
         # Only entries this suite could have named, not caller-owned logs.
         for log in out.glob('test_*.log'):
             if log.name.endswith(('.py.log', '.mjs.log')) and (log.is_symlink() or log.is_file()):
@@ -431,7 +524,8 @@ else:
     base_reds = None
 
 
-def receipt_tail(_rows, subject, merged=False, attempt=None, use_current_attempt=True):
+def receipt_tail(_rows, subject, merged=False, attempt=None, use_current_attempt=True,
+                 stress_ok=True):
     """Write the same final receipts for serial, shard, and merge modes."""
     if attempt is None and use_current_attempt:
         attempt = _ATTEMPT
@@ -469,7 +563,7 @@ def receipt_tail(_rows, subject, merged=False, attempt=None, use_current_attempt
               f"missing={len(adm['missing'])} unchecked={len(adm['unchecked_base_reds'])} "
               f"fixed={len(adm['fixed'])} green={'true' if adm['green'] else 'false'}", flush=True)
     raise SystemExit(1 if (reds or adm['missing'] or adm['unchecked_base_reds']
-                           or adm['zero_discovery']) else 0)
+                           or adm['zero_discovery'] or not stress_ok) else 0)
 
 
 # --merge fuses shard out-dirs instead of running anything: the ledger IS the
@@ -675,6 +769,12 @@ _base_env = {k: v for k, v in os.environ.items()
              # sys-1w0hoy (ask 1, via #580): strip ambient PYTHONPATH so an
              # agent-terminal/cron leak can never decide suite outcomes.
              and k != 'PYTHONPATH'}
+_stress_workers, _stress_samples, _stress_ok = [], [], True
+if _stress_n:
+    _stress_workers = spawn_stress_workers(_stress_n, _base_env)
+    print('suite: --stress %d — workers %s' % (
+        _stress_n, ','.join(str(w['pid']) for w in _stress_workers)), flush=True)
+    stress_heartbeat(_stress_workers, _stress_samples, None, 'spawn')
 # est-40zxg.22 (closing pass 3): the suite owns the pacing the tests see. Spawn
 # spacing ships default-on and reddens timing-premised files under CI load;
 # which file surfaces is a load lottery (eight, then two, then C3's flush legs),
@@ -745,4 +845,19 @@ for argv in cases:
     print(f'{name}: {rc}', flush=True)
     if reason is not None:
         print(f'suite: SKIP {name} — {reason}', flush=True)
-receipt_tail(rows, _subject)
+    if _stress_workers:
+        stress_heartbeat(_stress_workers, _stress_samples, name, 'case')
+if _stress_workers:
+    stress_heartbeat(_stress_workers, _stress_samples, None, 'final')
+    stop_stress_workers(_stress_workers)
+    _deaths = [{'idx': w['idx'], 'pid': w['pid'], 'rc': w.get('died_rc'),
+                'at': w.get('died_at')} for w in _stress_workers if 'died_rc' in w]
+    _min_live = min((s['live'] for s in _stress_samples), default=0)
+    _stress_ok = bool(_stress_samples) and _min_live >= _stress_n and not _deaths
+    _st = {'mode': ('shard %d/%d' % _shard) if _shard else 'serial',
+           'workers': _stress_n, 'min_live': _min_live, 'deaths': _deaths,
+           'verified': _stress_ok, 'samples': _stress_samples}
+    write_json_atomic(out / 'stress.json', _st)
+    print(f"STRESS workers={_stress_n} min_live={_min_live} deaths={len(_deaths)} "
+          f"verified={'true' if _stress_ok else 'false'}", flush=True)
+receipt_tail(rows, _subject, stress_ok=_stress_ok)

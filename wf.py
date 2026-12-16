@@ -4729,7 +4729,19 @@ def _classify_rc_output(out):
 # + ~17% headroom). The OUT-window harvest twins (jam8 T9, tmuu (d)) are
 # window-relative so the control keeps its meaning on any host. Set
 # WF_CONFIG_INPUT_WINDOW_MS to retime without a code change (default [measured]:
-# 3500 ms, one read in wfcommon.RUNNER_INT_SETTINGS).
+# 8000 ms, one read in wfcommon.RUNNER_INT_SETTINGS).
+#
+# est-jwhw0.1 retime (2026-12-02, verified --stress 8 measurement): the first
+# full serial pass under >=8-way stress flipped the tmuu live legs red — a
+# deterministic config death was RECORDED AS UNKNOWN (ladder + one respawn)
+# because at host loadavg ~30 the child's interpreter start alone pushed the
+# death past 3.5 s (sibling measurements on the same box put the loaded spawn
+# floor at ~5.6 s: the knobs24 resume leg at 4.9-5.6 s). In-window config
+# deaths still land at 0.9-1.6 s under that load; honest transient deaths
+# (transport ladder) die at 20 s+. Window = observed loaded spawn floor 6.5 s
+# + ~23% headroom = 8000 ms — still an order of magnitude below any real
+# provider-registry-established death, so the precision guard keeps its teeth.
+# jam8's env-override (15000) is unaffected.
 _CONFIG_INPUT_TOKENS = ("unknown provider", "not a known provider",
                         "provider not found", "no provider named")
 
