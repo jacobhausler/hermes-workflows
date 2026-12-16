@@ -2,18 +2,26 @@
 """Generate matrix.json + trial.graph.json for the AX authoring cohort.
 bd_2026-11-13-s20-ax-run-author — deterministic, stdlib-only, idempotent:
 python3 build_graph.py   # rewrites matrix.json and trial.graph.json
+python3 build_graph.py --root /new/run/root   # re-seal: bake another root in place
 
 Frozen inputs it binds: authoring-plan.json (cell x arm x rep matrix, pins),
 cases/cases.json (oracles), scoring/receipt.schema.json (receipt fields).
+
+Re-seal law: the baked root, the ledger under it, the gate-entrypoint name and
+every provenance string in the graph (plan id, pins, cell/arm/rep counts, bead)
+derive from this file's own location and authoring-plan.json — nothing is
+retyped. Copy the kit dir to the new root, run it there (its dir IS the root),
+or pass --root. No hand path-rewrites.
 """
+import argparse
 import json
+import os
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author"
-GATE_ENTRY = "/home/hermes/.hermes/scripts/ax-run-author-gatecheck.py"
-PRODUCT = "/home/hermes/.hermes/work/ship20-estate-resume/product"
-LEDGER = ROOT + "/ledger"
+DEFAULT_PRODUCT = "/home/hermes/.hermes/work/ship20-estate-resume/product"
+GATE_DIR = (Path(os.environ.get("HERMES_HOME")
+                 or (Path.home() / ".hermes")) / "scripts")
 
 CELL_LEGS = {
     "AXA-01": ("cold launch: live legs L1-L3 — workflow start for each of the "
@@ -73,7 +81,7 @@ CONTROL_LEGS = {
 
 STEPS = (
     "STEPS: 1) python3 $R/run_trial.py setup --case @CELL@ --arm @ARM@ "
-    "--seat-root $S --product " + PRODUCT + " (prints seat paths + t0). "
+    "--seat-root $S --product @PRODUCT@ (prints seat paths + t0). "
     "2) @LEGS@ 3) friction: append verbatim lines ONLY from a human/agent in "
     "this attempt to $S/friction.jsonl (missing report is a behavioral zero; "
     "empty file allowed, omission not). 4) receipt: python3 $R/run_trial.py "
@@ -89,8 +97,8 @@ STEPS = (
 )
 
 RULES = (
-    "AX authoring-cohort trial seat (plan ax-authoring-cohort-20261130). "
-    "R=" + ROOT + " (frozen root), L=" + LEDGER + " (ledger), "
+    "AX authoring-cohort trial seat (plan @PLAN@). "
+    "R=@ROOT@ (frozen root), L=@LEDGER@ (ledger), "
     "S=L/seats/<trial_id>. Isolated state: never write outside S and L; "
     "HERMES_HOME=$S/home for every door touch, WF_RUNS_ROOT unset (the "
     "default resolver must mint). Frozen envelope per attempt: 600 s wall, "
@@ -105,41 +113,70 @@ RULES = (
 )
 
 
-def goal_for(tid, cell, arm, rep, kind, receipt):
+def goal_for(tid, cell, arm, rep, kind, receipt, ctx):
     legs = (CONTROL_LEGS if kind == "control" else CELL_LEGS)[cell]
     legs = legs.replace("@ARM@", arm).replace("@TID@", tid)
-    out = (STEPS.replace("@CELL@", cell).replace("@ARM@", arm)
-                .replace("@TID@", tid).replace("@REP@", str(rep))
-                .replace("@RECEIPT@", receipt).replace("@LEGS@", legs))
+    out = STEPS
+    for tok, val in (("@CELL@", cell), ("@ARM@", arm), ("@TID@", tid),
+                     ("@REP@", str(rep)), ("@RECEIPT@", receipt),
+                     ("@LEGS@", legs), ("@ROOT@", ctx["root"]),
+                     ("@LEDGER@", ctx["ledger"]), ("@PRODUCT@", ctx["product"])):
+        out = out.replace(tok, val)
     return (f"Trial slot {tid}: cell {cell}, arm {arm}, rep {rep}, kind "
             f"{kind}. " + out)
 
 
-def main():
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Generate matrix.json + trial.graph.json for the AX "
+                    "authoring cohort (deterministic, stdlib-only, idempotent).")
+    ap.add_argument("--root", default=str(HERE),
+                    help="run root baked into every path (default: this file's "
+                         "dir — a re-seal copies the kit dir to the new root "
+                         "and runs it there)")
+    ap.add_argument("--product", default=DEFAULT_PRODUCT,
+                    help="product checkout path passed to run_trial.py setup")
+    ap.add_argument("--gate-entry", default=None,
+                    help="machine-gate entrypoint path (default: "
+                         "~/.hermes/scripts/<root dir name>-gatecheck.py)")
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    root_path = Path(args.root).resolve()
+    root = str(root_path)
+    ledger = root + "/ledger"
+    gate_entry = (args.gate_entry
+                  or str(GATE_DIR / (root_path.name + "-gatecheck.py")))
+    ctx = {"root": root, "ledger": ledger, "product": args.product}
+
     plan = json.loads((HERE / "authoring-plan.json").read_text())
     items, matrix = [], []
     for cell in plan["cells"]:
         for arm in plan["arms"]:
             for rep in range(1, plan["reps"] + 1):
                 tid = f"{cell}:{arm}:{rep}"
-                receipt = f"{LEDGER}/receipts/{tid.replace(':', '_')}.json"
+                receipt = f"{ledger}/receipts/{tid.replace(':', '_')}.json"
                 items.append({"trial_id": tid, "cell": cell, "arm": arm,
                               "rep": rep, "kind": "trial",
                               "goal": goal_for(tid, cell, arm, rep, "trial",
-                                               receipt)})
+                                               receipt, ctx)})
                 matrix.append({"trial_id": tid, "cell": cell, "arm": arm,
                                "rep": rep, "kind": "trial",
                                "pin": plan["pins"][arm], "receipt": receipt})
-    for arm in plan["arms"]:
-        cell = "AXA-07"
-        tid = f"{cell}:{arm}:0"
-        ctrl = f"{LEDGER}/controls/{cell}_{arm}.json"
-        items.append({"trial_id": tid, "cell": cell, "arm": arm, "rep": 0,
-                      "kind": "control",
-                      "goal": goal_for(tid, cell, arm, 0, "control", ctrl)})
-        matrix.append({"trial_id": tid, "cell": cell, "arm": arm, "rep": 0,
-                       "kind": "control", "pin": plan["pins"][arm],
-                       "receipt": ctrl})
+    trial_slots = len(items)
+    for cell in plan["controls"]:
+        for arm in plan["arms"]:
+            tid = f"{cell}:{arm}:0"
+            ctrl = f"{ledger}/controls/{cell}_{arm}.json"
+            items.append({"trial_id": tid, "cell": cell, "arm": arm,
+                          "rep": 0, "kind": "control",
+                          "goal": goal_for(tid, cell, arm, 0, "control", ctrl,
+                                           ctx)})
+            matrix.append({"trial_id": tid, "cell": cell, "arm": arm,
+                           "rep": 0, "kind": "control",
+                           "pin": plan["pins"][arm], "receipt": ctrl})
     (HERE / "matrix.json").write_text(
         json.dumps({"plan_id": plan["plan_id"], "n_slots": len(items),
                     "cells": plan["cells"], "controls": plan["controls"],
@@ -147,25 +184,51 @@ def main():
                     "pins": plan["pins"], "items": matrix},
                    indent=1) + "\n")
 
+    # provenance derived from the plan, never retyped: plan id, pins,
+    # cell/arm/rep counts, control cells, bead
+    pins = plan["pins"]
+    description = (
+        "AX authoring + first-launch cohort: entire frozen matrix "
+        f"({len(plan['cells'])} cells x {len(plan['arms'])} arms x "
+        f"{plan['reps']} reps) + {'/'.join(plan['controls'])} control battery "
+        f"at paired pins incumbent {pins['incumbent']['commit'][:8]} / "
+        f"candidate {pins['candidate']['commit'][:8]}. {plan['cohort_bead']}.")
+    rules = RULES.replace("@PLAN@", plan["plan_id"]) \
+                 .replace("@ROOT@", root).replace("@LEDGER@", ledger)
+    tally_goal = (
+        "Score the authoring cohort with the FROZEN scorer and name every "
+        f"gap. argv: cd {root} && python3 scoring/scorer.py --plan "
+        "authoring-plan.json "
+        f"--receipts {ledger}/receipts --out {ledger}/report/cohort-report.json "
+        "(exit 0 = ok, exit 3 = not ok). Also verify each control battery in "
+        f"{ledger}/controls/ is green, that transcripts/ and exits/ have one "
+        "file per banked trial_id, and that the receipts dir holds the plan's "
+        f"{trial_slots} trial slots. The scorer's missing_slots list is the "
+        "honest denominator — report missing cells by name and NEVER convert "
+        "a missing slot into a pass or a fail. Reply ONE fenced JSON {ok, "
+        "report_path, missing_slots, controls_green, denominators_named} "
+        "(denominators per cell/arm exactly as the frozen report prints "
+        f"them). Then copy {ledger}/report/, receipts/, controls/, "
+        "transcripts/, exits/ into "
+        f"{root}/banked/<run_id>/ as the raw receipt bundle (plain copy; no "
+        "git).")
+
     graph = {
         "name": "ax-run-author-cohort",
-        "description": ("AX authoring + first-launch cohort: entire frozen "
-                        "matrix (6 cells x 2 arms x 10 reps) + AXA-07 control "
-                        "battery at paired pins incumbent 9d84714f / candidate "
-                        "93701e6. bd_2026-11-13-s20-ax-run-author."),
+        "description": description,
         "concurrency": 4,
         "item_concurrency": 16,
         "defaults": {"timeout": 600, "max_turns": 20, "require_route": False},
         "nodes": [
             {"id": "prewarm", "type": "gate", "after": [],
              "wake_tier": "quiet",
-             "wait": {"until_argv": ["python3", GATE_ENTRY,
-                                     "--stamp", LEDGER + "/gate.json"],
+             "wait": {"until_argv": ["python3", gate_entry,
+                                     "--stamp", ledger + "/gate.json"],
                       "every_s": 60, "timeout_s": 1800}},
             {"id": "trials", "type": "agent", "after": ["prewarm"],
              "goal": ("Run this trial slot end-to-end per the goal; bank the "
                       "receipt; reply the fenced JSON."),
-             "context": RULES,
+             "context": rules,
              "max_api_calls": 20,
              "retry": {"transient": 3, "bounded": 2},
              "wake_tier": "quiet",
@@ -182,24 +245,7 @@ def main():
              "fanout": {"items": items}},
             {"id": "tally", "type": "agent", "after": ["trials"],
              "shape": "review",
-             "goal": ("Score the authoring cohort with the FROZEN scorer and "
-                      "name every gap. argv: cd " + ROOT + " && python3 "
-                      "scoring/scorer.py --plan authoring-plan.json "
-                      "--receipts " + LEDGER + "/receipts --out " + LEDGER +
-                      "/report/cohort-report.json (exit 0 = ok, exit 3 = not "
-                      "ok). Also verify each control battery in " + LEDGER +
-                      "/controls/ is green, that transcripts/ and exits/ have "
-                      "one file per banked trial_id, and that the receipts "
-                      "dir holds the plan's 120 trial slots. The scorer's "
-                      "missing_slots list is the honest denominator — report "
-                      "missing cells by name and NEVER convert a missing slot "
-                      "into a pass or a fail. Reply ONE fenced JSON {ok, "
-                      "report_path, missing_slots, controls_green, "
-                      "denominators_named} (denominators per cell/arm exactly "
-                      "as the frozen report prints them). Then copy " + LEDGER +
-                      "/report/, receipts/, controls/, transcripts/, exits/ "
-                      "into " + ROOT + "/banked/<run_id>/ as the raw receipt "
-                      "bundle (plain copy; no git)."),
+             "goal": tally_goal,
              "timeout": 600},
         ],
         "result": "tally",
@@ -208,7 +254,8 @@ def main():
         json.dumps(graph, indent=1) + "\n")
     print(f"authored {len(items)} items ({len(plan['cells'])} cells x "
           f"{len(plan['arms'])} arms x {plan['reps']} reps + "
-          f"{len(plan['controls'])} controls) -> trial.graph.json, matrix.json")
+          f"{len(plan['controls'])} controls) -> trial.graph.json, matrix.json "
+          f"(root={root})")
 
 
 if __name__ == "__main__":

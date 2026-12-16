@@ -1,6 +1,6 @@
 {
  "name": "ax-run-author-cohort",
- "description": "AX authoring + first-launch cohort: entire frozen matrix (6 cells x 2 arms x 10 reps) + AXA-07 control battery at paired pins incumbent 9d84714f / candidate 93701e6. bd_2026-11-13-s20-ax-run-author.",
+ "description": "AX authoring + first-launch cohort: entire frozen matrix (6 cells x 2 arms x 10 reps) + AXA-07 control battery at paired pins incumbent 9d84714f / candidate 93701e63. bd_2026-11-13-s20-ax-run-author.",
  "concurrency": 4,
  "item_concurrency": 16,
  "defaults": {
