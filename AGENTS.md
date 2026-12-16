@@ -69,8 +69,9 @@ cp desktop/plugin.js ~/.hermes/desktop-plugins/hermes-workflows/plugin.js
 shasum -a 256 ~/.hermes/desktop-plugins/hermes-workflows/plugin.js   # compare to the repo's file
 ```
 
-The app fs-watches that directory and hot-loads. If the WORKFLOWS tab is missing from
-the SESSIONS | BOTS | WORKFLOWS strip: Settings → Plugins (toggle on), then ⌘K →
+The app watches that directory, but hot-load is not deployment proof: quit and reopen
+Hermes (⌘Q + reopen) is the deterministic proof. If the WORKFLOWS tab is still missing
+from the side rail: Settings → Plugins (toggle on), then ⌘K →
 *Reload desktop plugins*.
 
 ### 2c. From a release zip
