@@ -124,21 +124,29 @@ check("V1 vendored oven exists (recipe names no estate path)",
 
 import tempfile as _tf
 with _tf.TemporaryDirectory() as _td:
-    _rp = subprocess.run([shutil.which("node") or "node",
-                          os.path.join(GEN_DIR, "renderers", "workflow", "render-workflow.mjs"),
-                          os.path.join(ROOT, "examples", "diagrams", "smoke.candidate.json"),
-                          os.path.join(_td, "a.html")],
-                         capture_output=True, text=True, cwd=ROOT)
-    _rp2 = subprocess.run([shutil.which("node") or "node",
-                           os.path.join(GEN_DIR, "renderers", "workflow", "render-workflow.mjs"),
-                           os.path.join(ROOT, "examples", "diagrams", "smoke.candidate.json"),
-                           os.path.join(_td, "b.html")],
-                          capture_output=True, text=True, cwd=ROOT)
-    same = (_rp.returncode == 0 == _rp2.returncode
-            and open(os.path.join(_td, "a.html"), "rb").read()
-            == open(os.path.join(_td, "b.html"), "rb").read())
-    check("V2 vendored renderer runs bare and is byte-deterministic", same,
-          (_rp.stderr + _rp2.stderr)[:200])
+    _node = shutil.which("node")
+    if _node is None:
+        # Honest FAIL, not a raw FileNotFoundError traceback: node >= 18 is a
+        # suite precondition (AGENTS.md 4b; CI installs it via setup-node).
+        check("V2 vendored renderer runs bare and is byte-deterministic", False,
+              "node not found on PATH — install Node.js >= 18 (the vendored "
+              "renderer and the suite's .mjs cases require it)")
+    else:
+        _rp = subprocess.run([_node,
+                              os.path.join(GEN_DIR, "renderers", "workflow", "render-workflow.mjs"),
+                              os.path.join(ROOT, "examples", "diagrams", "smoke.candidate.json"),
+                              os.path.join(_td, "a.html")],
+                             capture_output=True, text=True, cwd=ROOT)
+        _rp2 = subprocess.run([_node,
+                               os.path.join(GEN_DIR, "renderers", "workflow", "render-workflow.mjs"),
+                               os.path.join(ROOT, "examples", "diagrams", "smoke.candidate.json"),
+                               os.path.join(_td, "b.html")],
+                              capture_output=True, text=True, cwd=ROOT)
+        same = (_rp.returncode == 0 == _rp2.returncode
+                and open(os.path.join(_td, "a.html"), "rb").read()
+                == open(os.path.join(_td, "b.html"), "rb").read())
+        check("V2 vendored renderer runs bare and is byte-deterministic", same,
+              (_rp.stderr + _rp2.stderr)[:200])
 
 # A3 spelled-numeral ban: word-count card refused, shape vocabulary accepted
 with _tf.TemporaryDirectory() as _td:
