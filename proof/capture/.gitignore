@@ -1,3 +1,0 @@
-# make-mock.py scratch: the engine runs live here and get baked away into
-# mock/payloads.mjs. Disposable by law (see SHOOT.md); never a committed artifact.
-.gen/

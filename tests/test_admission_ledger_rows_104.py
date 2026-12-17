@@ -31,8 +31,8 @@ def refuses(view, label):
     except al.LedgerError:
         check(label, True)
 
-COMMITTED = json.loads((ROOT / "receipts" / "workflow-mechanic"
-                        / "admission-104.json").read_text())
+COMMITTED = json.loads((ROOT / "tests" / "fixtures"
+                        / "workflow-mechanic-admission-104.json").read_text())
 tam = lambda: copy.deepcopy(COMMITTED)
 
 old = tam(); old["consent_battery"].pop("rows"); old["blind_holdout"].pop("admission_laps")

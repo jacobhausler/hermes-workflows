@@ -33,8 +33,7 @@ and a running lane always lands its answer (the bounded kill is authored:
 operator-gated publish TEMPLATE built from the approve-publish seed (draft -> owner
 gate -> complementary `when`+`on_skip:"prune"` pair on the answer -> exactly one
 arm; no node names a vendor model — role vocabulary lives in prose, routing is the
-seat default). Launch seeds `run_context:{"artifact":"<name>"}`. Validate + author
-run tested (receipts/gated-publish/).
+seat default). Launch seeds `run_context:{"artifact":"<name>"}`. Validate-tested.
 [examples/release/machine-watch.workflow.json](../examples/release/machine-watch.workflow.json) is a
 scheduled-watcher TEMPLATE (zero-token machine-gate poll, releases on exit 0;
 launch with `lane_key` so cron double-fire dedupes; timeout fails loudly for

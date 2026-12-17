@@ -67,7 +67,7 @@ checkout. The release ZIP does not include its fixture ledger or test.
 ## Verification commands
 
 Run these commands from the repository root. The check reads
-`receipts/workflow-mechanic/admission-104.json` in the source checkout.
+`tests/fixtures/workflow-mechanic-admission-104.json` in the source checkout.
 
 ```sh
 python3 tests/test_mechanic_admission_gate_104.py        # source-only: L1+L2 green, L3 GATE-CLOSED

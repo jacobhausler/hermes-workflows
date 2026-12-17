@@ -24,17 +24,13 @@ manifest digests BEFORE save, always pass `source=`, absolute `graph_path`, and
 expect machine-baked gate argv to refuse off the owning machine — is
 [Adopting an external pack](../references/operations.md#adopting-an-external-pack).
 
-In the source checkout, a `receipts/<name>/author-run.json` file records an
-example run against a live target. The receipt pins the
-graph digest and the run ids of the laps that proved each arm (including the
-halt arms — a template whose failure path has never fired is a decoration).
-The rows without a receipts dir are validated cold (structural tests +
-`validate`, run on a seat with whatever capability classes the row pins
-bound — on a clean seat those class-pinned rows refuse the launch BY NAME
-until you bind them, as their descriptions state), not smoke-run — treat
-them as blueprints, not proofs.
+Each example is validated cold (structural tests + `validate`); run it on a seat
+with whatever capability classes its description pins bound — on a clean seat
+class-pinned rows refuse the launch BY NAME until you bind them, as their
+descriptions state. Treat examples as blueprints, not live-run proofs; author-run
+receipts are not shipped in the public tree.
 
-Diagrams and author-run receipts are in the source checkout, not the release ZIP.
+Diagrams are in the source checkout, not the release ZIP.
 
 ## Primitives first
 
