@@ -341,6 +341,7 @@ cover customizing and sharing a graph.
 | [Patched core](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/patched-core.md) | The optional core patches and how to choose between stock profiles and per-node pins. Source repository. |
 | [Showcase](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/showcase.md) | Production diagrams with notes. Source repository. |
 | [AGENTS.md](https://github.com/jacobhausler/hermes-workflows/blob/main/AGENTS.md) | Repository map and contributor rules. Source repository. |
+| [Repository layout](docs/repo-layout.md) | Why root files stay flat and which trees own what. Source repository. |
 | [CONTRIBUTING.md](https://github.com/jacobhausler/hermes-workflows/blob/main/CONTRIBUTING.md) | How to contribute. Source repository. |
 
 ## License
