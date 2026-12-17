@@ -400,7 +400,7 @@ DENIED_PATHS = frozenset({
 # Sweep-c graph.json serializer pin (est-wgur9): one added source member
 # tests/test_wfcommon_contract_pins_batch11.py; no removals or mode changes; 743 members.
 # Delta is that single test.
-APPROVED_MEMBERS_SHA256 = "5fb341c85c97d48d0e2be21ccd1894e8a0e34bab93bee9caa0655683199e4ca9"
+APPROVED_MEMBERS_SHA256 = "afa2cdb878ae2a5b765b445b2dfe2b8b78fe46bc7f7e95f163dc3485c83cef59"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
