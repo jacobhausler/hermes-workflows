@@ -24,6 +24,11 @@
 #   (hw-ci-ledgers/<run id>/shard-N.tgz), because a run's jobs can land on
 #   different hosts. `gates` deletes its run's ledgers when green and sweeps
 #   any older than a day, so the store stays bounded.
+# - Two package tokens, split by blast radius (est-mwm7b.14, option (a)). The
+#   shard publish step and every gates ledger step hold FJ_LEDGER_TOKEN, a
+#   ledger-only identity whose package write reaches hw-ci-ledgers and nothing
+#   else; the org-wide packages token (FJ_PACKAGES_TOKEN) stays in ci-image.yml
+#   alone, whose job runs no suite code.
 # - The once-per-run legs (plugin validate, desktop ESM parse) run once in
 #   `plugin-contract` instead of once per lane.
 # The check named `gates` stays the required check; shard lanes are
@@ -167,7 +172,7 @@ jobs:
       - name: Publish the shard ledger (pass or fail)
         if: always()
         env:
-          FJ: ${{ secrets.FJ_PACKAGES_TOKEN }}
+          FJ: ${{ secrets.FJ_LEDGER_TOKEN }}
         run: |
           set -eu
           D="ci-out-shard-${{ matrix.shard }}"
@@ -248,7 +253,7 @@ jobs:
         # as missing — the fan-in still refuses a partial run.
         if: needs.preflight.outputs.skip_lanes != 'true'
         env:
-          FJ: ${{ secrets.FJ_PACKAGES_TOKEN }}
+          FJ: ${{ secrets.FJ_LEDGER_TOKEN }}
         run: |
           set -eu
           BASE="$GITHUB_SERVER_URL/api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID"
@@ -290,7 +295,7 @@ jobs:
       - name: Drop this run's ledgers (green only)
         if: success()
         env:
-          FJ: ${{ secrets.FJ_PACKAGES_TOKEN }}
+          FJ: ${{ secrets.FJ_LEDGER_TOKEN }}
         run: |
           curl -s -o /dev/null -w "drop $GITHUB_RUN_ID: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" \
             "$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID"
@@ -298,7 +303,7 @@ jobs:
       - name: Sweep ledgers older than a day
         if: always()
         env:
-          FJ: ${{ secrets.FJ_PACKAGES_TOKEN }}
+          FJ: ${{ secrets.FJ_LEDGER_TOKEN }}
         run: |
           set -u
           API="$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}"
@@ -306,8 +311,10 @@ jobs:
           # page is the forge's page size, not the size of the store.
           # The token is this step's env (its own $FJ), never argv: argv rides
           # the helper's own procfs cmdline, readable by every same-uid process
-          # while it runs (est-mwm7b.13 MERGE-2). Which secret is here stays an
-          # owner call (est-mwm7b.14); only the channel changed.
+          # while it runs (est-mwm7b.13 MERGE-2). The secret is the ledger-only
+          # one (est-mwm7b.14 option (a)): it writes hw-ci-ledgers and nothing
+          # else, so suites running in the other steps cannot reach a haus
+          # package.
           python3 .forgejo/scripts/ledger_sweep.py --api "$API" --name "$LEDGERS" \
             | while read -r v; do
                 curl -s -o /dev/null -w "drop $v: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" "$API/generic/$LEDGERS/$v"

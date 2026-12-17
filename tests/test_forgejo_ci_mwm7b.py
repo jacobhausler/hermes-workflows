@@ -13,8 +13,9 @@ demands plugin-contract by name, drops its own ledgers on green, and sweeps the
 store with a helper that pages until an empty page; every once-per-run leg is
 pinned by its own step name; no `uses:` anywhere under .forgejo/workflows; the
 workflows name only narrow secrets — dotted OR bracket form, in every file — and
-the image push holds its registry token only in the step that uses it; the
-publish tree never ships .forgejo/.
+the image push holds its registry token only in the step that uses it; the org-wide
+packages token stays in ci-image.yml while the shard workflow names only the
+ledger-only package token (est-mwm7b.14); the publish tree never ships .forgejo/.
 
 Stdlib only; prints PASS/FAIL lines, exit 0 = green. In the publish tree
 `.forgejo/` is absent (make_public.py excludes it), so the file prints a SKIP
@@ -427,7 +428,7 @@ for path, text in ((CI, ci), (IMG, img)):
 # a third workflow named extra.yaml slipped past the uses:, runs-on and secrets
 # rules purely by its suffix (est-mwm7b.13 FU-4, the width half of est-mwm7b.3 F4).
 WF_GLOBS = ("*.yml", "*.yaml")
-ALLOWED_SECRETS = {"FJ_PACKAGES_TOKEN"}
+ALLOWED_SECRETS = {"FJ_PACKAGES_TOKEN", "FJ_LEDGER_TOKEN"}
 SECRET_NAME = re.compile(r"secrets\s*(?:\.\s*|\[\s*['\"])([A-Za-z0-9_]+)")
 
 
@@ -441,8 +442,10 @@ def wf_file_offences(text, want_runners):
 
     Every step of a job can read whatever that job holds (host mode: one uid, one
     container, steps in sequence), so the forge workflows name only narrow
-    secrets: FJ_PACKAGES_TOKEN is user hwci-publish, write:package and nothing
-    else. A site-admin token here is readable by every test the suite runs, and
+    secrets: FJ_PACKAGES_TOKEN is user hwci-publish, write:package across the
+    org, and stays in ci-image.yml alone; FJ_LEDGER_TOKEN is the ledger-only
+    package identity (est-mwm7b.14 option (a)) the shard workflow may name. A
+    site-admin token here is readable by every test the suite runs, and
     so is any GitHub token: the PR-tag audit reads the forge's own PRs with the
     job token instead. est-mwm7b.3 F4: both secret spellings count."""
     out = {}
@@ -757,7 +760,7 @@ SWEEP = "Sweep ledgers older than a day"
 check("gates sweeps with the forge-only helper, paging the list and handing the token by env",
       "python3 .forgejo/scripts/ledger_sweep.py --api" in run_text(one_step(ci, SWEEP))
       and "--token" not in run_text(one_step(ci, SWEEP))
-      and re.search(r"^ {10}FJ: \$\{\{ secrets\.FJ_PACKAGES_TOKEN \}\}$", one_step(ci, SWEEP), re.M) is not None
+      and re.search(r"^ {10}FJ: \$\{\{ secrets\.FJ_LEDGER_TOKEN \}\}$", one_step(ci, SWEEP), re.M) is not None
       and "pkgs.json" not in ci)
 
 _SHA = "a" * 40
@@ -886,6 +889,44 @@ check("the image push holds its registry token only in the step that uses it",
       re.search(r"^ {8}env:$", _push, re.M) is not None
       and re.search(r"^ {10}REGISTRY_TOKEN: \$\{\{ secrets\.FJ_PACKAGES_TOKEN \}\}$", _push, re.M) is not None
       and len(re.findall(r"^ *REGISTRY_TOKEN:", img, re.M)) == 1)
+
+# est-mwm7b.14 option (a), owner-approved 2026-12-16: the org-wide packages
+# token (hwci-publish, write on every package under the org) stays in
+# ci-image.yml, whose job runs no suite code; the shard workflow names only the
+# ledger-only package token, and only in the four steps that spend it, so PR
+# code run by a suite cannot write or delete any other package.
+LEDGER_TOKEN = "FJ_LEDGER_TOKEN"
+LEDGER_STEPS = (PUBLISH, FETCH, DROP, SWEEP)
+
+
+def ledger_token_offences(ci_text, img_text):
+    """why the token split is not the approved one, as a list (empty = split)."""
+    bad = []
+    named = SECRET_NAME.findall(ci_text)
+    img_named = SECRET_NAME.findall(img_text)
+    if "FJ_PACKAGES_TOKEN" in named:
+        bad.append("ci.yml still names the org-wide packages token")
+    if LEDGER_TOKEN in img_named:
+        bad.append("ci-image.yml names the ledger-only token")
+    if named != [LEDGER_TOKEN] * len(LEDGER_STEPS):
+        bad.append(f"ci.yml names {named!r}, want only {LEDGER_TOKEN} in {list(LEDGER_STEPS)}")
+    for step in LEDGER_STEPS:
+        if not re.search(rf"^ {{10}}FJ: \$\{{\{{ secrets\.{LEDGER_TOKEN} \}}\}}$",
+                         one_step(ci_text, step), re.M):
+            bad.append(f"{step}: no 10-space FJ env handing the ledger token")
+    return bad
+
+
+check("the token split: ci.yml names only the ledger-only token in the four steps that spend it, "
+      "and ci-image.yml alone keeps the org-wide packages token",
+      not ledger_token_offences(ci, img), "; ".join(ledger_token_offences(ci, img)))
+_org_back = ci.replace(f"secrets.{LEDGER_TOKEN}", "secrets.FJ_PACKAGES_TOKEN", 1)
+_ledger_in_img = img.replace("secrets.FJ_PACKAGES_TOKEN", f"secrets.{LEDGER_TOKEN}", 1)
+check("…and the split pin has teeth: the shard publish step back on the org-wide token, "
+      "or the ledger token in ci-image.yml, each reddens it",
+      _org_back != ci and any("org-wide" in o for o in ledger_token_offences(_org_back, img))
+      and _ledger_in_img != img
+      and any("ci-image.yml" in o for o in ledger_token_offences(ci, _ledger_in_img)))
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import make_public  # noqa: E402

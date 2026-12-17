@@ -1,6 +1,6 @@
 # Generated from .forgejo/workflows/ci.yml + ci/github-ci.yml.in.
 # Regenerate: bash ci/ci-parity.sh --write-github
-# Forgejo source SHA-256: 9d5cae32d0d8c9a465d69003921ed92a1a95a31bb498a833a18c496d68418a95
+# Forgejo source SHA-256: f12053c5d189703ad91159273d21a6f521a94898349fbcba9507c93244a7d07e
 # CI for hermes-workflows: the same gates the release integrator runs by hand,
 # fanned out to bound PR wall clock. Census 2026-12-07 over 23 completed runs (20
 # with full step data): run wall 17 min median / 25 min max, ~73 runner-minutes
