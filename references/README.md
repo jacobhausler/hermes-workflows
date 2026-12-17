@@ -25,6 +25,7 @@ the package.
 | [docs/orphan-held.md](../docs/orphan-held.md) | Orphan-held runs |
 | [docs/press-kit.md](../docs/press-kit.md) | Hermes Workflows — press and media kit |
 | [docs/registered-jobs.md](../docs/registered-jobs.md) | Registered external jobs |
+| [docs/repo-layout.md](../docs/repo-layout.md) | Repository layout |
 | [docs/stock-seams.md](../docs/stock-seams.md) | What needs configuration? |
 
 ## references/
