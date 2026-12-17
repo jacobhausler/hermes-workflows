@@ -5,7 +5,7 @@ The stub is the reusable *->PR second half: it must refuse unsafe branches
 before spending a token on drafting, re-run validation itself rather than
 believing a claim, hold for a human before any external effect, and verify
 the live PR independently of the submitter. These checks pin that skeleton;
-the dogfood receipts under receipts/submit-pr/ carry the live proof.
+live dogfood receipts are not shipped in the public tree.
 """
 import json, sys, pathlib
 
