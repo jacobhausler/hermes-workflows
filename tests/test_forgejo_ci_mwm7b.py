@@ -286,7 +286,7 @@ check("lane-time prints the metric line and propagates the child exit code",
       "lane-resources:" in _lw and "waitstatus_to_exitcode" in _lw and "os.wait4" in _lw)
 PUBLISH = "Publish the shard ledger (pass or fail)"
 check("every lane publishes its ledger, pass or fail, and gates fetches each",
-      ci.count("api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID") == 2
+      ci.count("api/packages/$LEDGER_OWNER/generic/$LEDGERS/$GITHUB_RUN_ID") == 2
       and one_step(ci, PUBLISH) != "")
 check("a lane publishes even when its suite died",
       re.search(r"^ {8}if: always\(\)$", one_step(ci, PUBLISH), re.M) is not None)

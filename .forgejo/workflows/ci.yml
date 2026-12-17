@@ -68,6 +68,7 @@ env:
   PYTHON_VERSION: "3.14"
   SHARDS: "16"
   LEDGERS: hw-ci-ledgers
+  LEDGER_OWNER: haus-ci-ledgers
 
 jobs:
   preflight:
@@ -178,7 +179,7 @@ jobs:
           D="ci-out-shard-${{ matrix.shard }}"
           test -d "$D" || { echo "no ledger dir (suite never started)"; exit 0; }
           tar czf "$D.tgz" "$D"
-          URL="$GITHUB_SERVER_URL/api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID/shard-${{ matrix.shard }}.tgz"
+          URL="$GITHUB_SERVER_URL/api/packages/$LEDGER_OWNER/generic/$LEDGERS/$GITHUB_RUN_ID/shard-${{ matrix.shard }}.tgz"
           # a re-run of this lane replaces its own file (the registry refuses a duplicate)
           curl -s -o /dev/null -X DELETE -H "Authorization: token $FJ" "$URL" || true
           curl -fsS -X PUT -H "Authorization: token $FJ" --upload-file "$D.tgz" "$URL"
@@ -256,7 +257,7 @@ jobs:
           FJ: ${{ secrets.FJ_LEDGER_TOKEN }}
         run: |
           set -eu
-          BASE="$GITHUB_SERVER_URL/api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID"
+          BASE="$GITHUB_SERVER_URL/api/packages/$LEDGER_OWNER/generic/$LEDGERS/$GITHUB_RUN_ID"
           for i in $(seq 0 $((SHARDS - 1))); do
             if curl -fsS -H "Authorization: token $FJ" -o "shard-$i.tgz" "$BASE/shard-$i.tgz"; then
               tar xzf "shard-$i.tgz"
@@ -298,7 +299,7 @@ jobs:
           FJ: ${{ secrets.FJ_LEDGER_TOKEN }}
         run: |
           curl -s -o /dev/null -w "drop $GITHUB_RUN_ID: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" \
-            "$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID"
+            "$GITHUB_SERVER_URL/api/v1/packages/$LEDGER_OWNER/generic/$LEDGERS/$GITHUB_RUN_ID"
 
       - name: Sweep ledgers older than a day
         if: always()
@@ -306,7 +307,7 @@ jobs:
           FJ: ${{ secrets.FJ_LEDGER_TOKEN }}
         run: |
           set -u
-          API="$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}"
+          API="$GITHUB_SERVER_URL/api/v1/packages/$LEDGER_OWNER"
           # The helper pages the list itself until a page comes back empty: one
           # page is the forge's page size, not the size of the store.
           # The token is this step's env (its own $FJ), never argv: argv rides
