@@ -259,7 +259,6 @@ DENIED_PATHS = frozenset({
     "scripts/admission_ledger.py",
     "scripts/bench_census_latency.py",
     "scripts/changelog_assemble.py",
-    "scripts/ci_preflight_observe.py",
     "scripts/gate_lint.py",
     "scripts/lane-recovery.md",
     "scripts/lane_recover.py",

@@ -195,11 +195,9 @@ def main() -> None:
   # run-dir roots, and seat profiles; source-only, declared in pack.py
   # DENIED_PATHS.
   "shelf-census.py",
-  # ci-P1 (NEXTGEN-CI (e)): estate-ci observe instruments (timing/registry/
-  # md-input census + preflight observer); source-only, declared in pack.py
-  # DENIED_PATHS.
+  # ci-P1 (NEXTGEN-CI (e)): observe instruments (timing/registry/md-input
+  # census); source-only, declared in pack.py DENIED_PATHS.
   "timing_observe.py", "registry_observe.py", "md_inputs_observe.py",
-  "ci_preflight_observe.py",
   # #477 (est-xl5n5): the gate lint is the refuse seam of source-only
   # make_public.py; declared source-only in pack.py's DENIED_PATHS.
   "gate_lint.py",

@@ -155,16 +155,6 @@ tests/test_skip_pass_bead_close_ikeon.py
 # rule 4 - same class as est-q2nwx.
 regex:haus-docs rules/pr-diagram-standard
 
-# ---- nextgen-ci P1 observe instruments (PR p1-observe-instruments) ----
-# The contract pin handle: the pinned reusable workflow, the preflight that
-# resolves it, and the P2-preview `uses:` line are the estate-ci contract
-# HANDLE — the pin IS the verification pointer a cold reader checks (same
-# GUARD class as the Core-10 #4 peer-clean-run stub and the advisories-URL
-# regex above). The timing generator's own handle was removed (derived from
-# git origin); only the CONTRACT handle remains, anchored by the handle
-# itself so a stray 'jacobhausler' anywhere else still fires. GUARD per
-# AGENTS.md rule 4 / docs/PUBLISH-SCRUB.md.
-regex:jacobhausler/estate-ci
 # ---- hw-83v (2026-10-21): amend-handoff truth test fixture ----
 # GUARD. tests/test_amend_handoff_truth_83v.py feeds a SYNTHETIC config (model
 # aliases + worker/manager/frontier mappings) purely to exercise the amend
