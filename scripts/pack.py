@@ -398,7 +398,10 @@ DENIED_PATHS = frozenset({
 # tests/test_door_stamp_bytes_1t0j.py -> tests/test_admission_broker_stamp_bytes_1t0j.py;
 # plus Cited-path advisory (est-oochu): one added source member
 # tests/test_cited_path_warnings_oochu.py; no removals or mode changes; 742 members.
-APPROVED_MEMBERS_SHA256 = "9853f86d13c8f7d7ad9a463df50fa0c43f8f7d32e9eacb56fe0651ffe6573405"
+# Sweep-c graph.json serializer pin (est-wgur9): one added source member
+# tests/test_wfcommon_contract_pins_batch11.py; no removals or mode changes; 743 members.
+# Delta is that single test.
+APPROVED_MEMBERS_SHA256 = "08132af7a0813efc1c9e2c9d778d5e9c4813d05bfc4a67dfb93eee29ce6b0e69"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
