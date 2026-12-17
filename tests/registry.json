@@ -3833,6 +3833,13 @@
     "after": []
   },
   {
+    "case": "test_wfcommon_contract_pins_batch11.py",
+    "tier": 1,
+    "burn": "est-wgur9",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_wfcommon_contract_pins_batch3.py",
     "tier": 1,
     "burn": "est-ckxqk",
