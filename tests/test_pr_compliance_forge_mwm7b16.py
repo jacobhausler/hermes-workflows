@@ -24,13 +24,18 @@ instead of passing.
   5-6   C1/C8 pass, and a diff PNG with no leading prose header is C8-red.
   6b    the C8 header counts on line 3 too — the spec's grep is line-scoped,
         not first-line-scoped (verdict 8 F1).
+  6c    a `## Why` header behind a lone CR is NOT a line start (split on \n
+        alone): the same body is C8-red — the C8 half of the splitlines pin
+        (est-mwm7b.21 FU-1).
   7     a PNG that exists in the tree but is NOT in this PR's diff is C1-red —
         the fake answers its contents route with 200, so a tree-read gate would
         go green here and does not.
   8-11  the AM set, read the way `git diff --diff-filter=AM` reads it: `added`
         and a modified PNG count (on this forge a binary modification is
         spelled `unchanged` at 0/0); `deleted`, `renamed` and a PNG outside
-        docs/pr-diagrams/ do not.
+        docs/pr-diagrams/ do not. 10c-10d drive the two text spellings the set
+        also keeps — this forge's `changed` and the API docs' `modified` — to
+        C1/C8 (est-mwm7b.21 FU-2).
   12    paging: a full 50-row page 1 keeps the walk going, the PNG on page 2
         decides, and the exact page/limit queries are pinned.
   13-18 fail closed: HTTP 500, HTTP 404, a refused connection, a non-JSON body,
@@ -119,6 +124,10 @@ ROW_PNG_ADDED = {"filename": PNG, "status": "added", "additions": 0, "deletions"
 # answers `unchanged`, not `changed` (verdict 8 H1). Live binary rows are 0/0
 # too — forge PR #2: `examples/diagrams/operator-atom.png added 0/0`.
 ROW_UNCHANGED_PNG = {"filename": PNG, "status": "unchanged", "additions": 0, "deletions": 0}
+# The two text spellings ADDED_OR_MODIFIED also keeps (est-mwm7b.21 FU-2): this
+# forge's own text spelling `changed` and the API docs' `modified`.
+ROW_PNG_CHANGED = {"filename": PNG, "status": "changed", "additions": 4, "deletions": 2}
+ROW_PNG_MODIFIED = {"filename": PNG, "status": "modified", "additions": 4, "deletions": 2}
 ROW_DELETED_PNG = {"filename": PNG, "status": "deleted"}
 ROW_RENAMED_PNG = {"filename": PNG, "status": "renamed"}
 ROW_OUTSIDE = {"filename": "docs/architecture/other.png", "status": "added"}
@@ -290,6 +299,11 @@ code, lines, forge, seen = run("Short intro line.\n\n## Why\n\nThe port restores
 check("6b the C8 header counts on line 3, not only line 1 (one request, then C1/C8)",
       code == 0 and any(pc.OK_C18 in l for l in lines)
       and seen == [f"{FILES_ROUTE}?page=1&limit=50"], f"seen {seen}, {lines}")
+code, lines, _, _ = run("intro\r## Why\n\nThe port restores the gate.\n", [ROW_PNG_ADDED])
+check("6c a `## Why` header behind a lone CR is not a line start: grep splits on \\n alone, so "
+      "the same body is C8-red (est-mwm7b.21 FU-1 — the C8 half of F3's splitlines pin)",
+      code == 1 and pc.ERR_C8 in "\n".join(lines)
+      and any("deciding rule C8" in l for l in lines), lines)
 
 # ---- 7: an inherited PNG is not this PR's diagram ---------------------------
 code, lines, forge, seen = run(PROBLEM, [ROW_CODE])
@@ -319,6 +333,11 @@ code, lines, _, _ = run("## Summary\n\nNo problem section here.\n", [ROW_UNCHANG
 check("10b the modified-PNG row reaches the C8 predicate too: same `unchanged` row, no prose header, is C8-red",
       code == 1 and pc.ERR_C8 in "\n".join(lines)
       and any("deciding rule C8" in l for l in lines), lines)
+for label, row in (("10c the text spelling `changed` on a PNG row reaches C1/C8", ROW_PNG_CHANGED),
+                   ("10d the API-docs spelling `modified` on a PNG row reaches C1/C8", ROW_PNG_MODIFIED)):
+    code, lines, _, _ = run(PROBLEM, [row])
+    check(label + " (est-mwm7b.21 FU-2)", code == 0 and any(pc.OK_C18 in l for l in lines)
+          and any(PNG in l for l in lines), lines)
 
 # ---- 12: paging, with the PNG on page 2 -------------------------------------
 page1 = [{"filename": f"src/f{i}.py", "status": "changed"} for i in range(pc.PAGE_LIMIT)]
