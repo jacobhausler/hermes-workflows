@@ -405,7 +405,8 @@ DENIED_PATHS = frozenset({
 # tests/test_wfcommon_contract_pins_batch11.py; no removals or mode changes; 743 members.
 # Delta is that single test.
 # Sweep-c event-class pin (est-y27zd): one added source member tests/test_wfcommon_contract_pins_batch12.py; no removals or mode changes; 747 members. Delta is that single test.
-APPROVED_MEMBERS_SHA256 = "0a40a29c89873563c91cb5373d5182f706ed046720540a5b7d4b8b013adababf"
+# Sweep-c rework-faces pin (est-k2ekt): one added source member tests/test_wfcommon_contract_pins_batch13.py; no removals or mode changes; 748 members. Delta is that single test.
+APPROVED_MEMBERS_SHA256 = "82708be7872958c5f990ee00aa63af774122fa21b0db115f3a1a567c0849e955"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
