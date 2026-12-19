@@ -407,9 +407,9 @@ DENIED_PATHS = frozenset({
 # Public-tree cleanup (PR #67): receipts/ and proof/ were already ZIP-denied;
 # docs/repo-layout.md is the one new doc member; the surviving admission ledger
 # fixture moved to tests/fixtures/ and stays denied; the two capture assets two
-# shipped tests still read (shell.css, boot.mjs) moved to tests/fixtures/proof-capture;
+# shipped tests still read (shell.css, boot.txt) moved to tests/fixtures/proof-capture;
 # 746 members.
-APPROVED_MEMBERS_SHA256 = "f6c9ef35ea2006d5b0fd778382f2be6a4f79ca4af3bf6fa0a7d2881c4a18818c"
+APPROVED_MEMBERS_SHA256 = "ecbcdbdd30a05101ad5cdaf9fe5911b27192f30003c2c347b8b5303fb8d4f4d6"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, 'fixtures', 'proof-capture', 'shell.css'), 'utf8')
-const boot = readFileSync(join(here, 'fixtures', 'proof-capture', 'boot.mjs'), 'utf8')
+const boot = readFileSync(join(here, 'fixtures', 'proof-capture', 'boot.txt'), 'utf8')
 
 let fails = 0
 const check = (name, ok, got) => {
