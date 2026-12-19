@@ -241,6 +241,7 @@ DENIED_PATHS = frozenset({
     "SECURITY.md",
     "SHA256SUMS",
     "docs/PUBLISH-SCRUB.md",
+    "docs/desktop-overhaul-r0-9-ruling.md",  # repo-only ruling record (R0-9 keep/delete): decision record, not a package doc
     "docs/event-admission.md",
     "docs/manifest-decisions.md",
     "docs/notice-ledger.md",
