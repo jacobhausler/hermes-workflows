@@ -28,6 +28,7 @@ import gzip
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -117,10 +118,13 @@ class FakeForge:
     """Route table over a loopback HTTP server; records every path asked for."""
 
     def __init__(self, ledgers=True, total_line="TOTAL 4 FAIL 1 (merged)",
-                 versions=("4242", "4100")):
+                 versions=("4242", "4100"), run_meta=None):
         self.ledgers = ledgers           # False simulates the green-pass DELETE
         self.total_line = total_line
         self.versions = list(versions)
+        # per-run-id event/prettyref/status for the runs route; anything else is a
+        # completed push to main (est-mwm7b.23 F2's skipped-version legs)
+        self.run_meta = dict(run_meta or {})
         self.seen = []
         outer = self
 
@@ -145,9 +149,14 @@ class FakeForge:
                          "created_at": "2026-12-09T00:00:00Z"}
                         for v in outer.versions]).encode()
                     return self._send(200, body)
-                if p == f"/api/v1/repos/{REPO}/actions/runs/{RUN_ID}":
+                m_run = re.match(r"^/api/v1/repos/%s/actions/runs/(\d+)$"
+                                 % re.escape(REPO), p)
+                if m_run:
+                    rid = int(m_run.group(1))
+                    meta = {"event": "push", "prettyref": "main", "status": "failure"}
+                    meta.update(outer.run_meta.get(str(rid), {}))
                     return self._send(200, json.dumps(
-                        {"id": RUN_ID, "status": "failure",
+                        {"id": rid, **meta,
                          "html_url": RUN_URL.replace("RUNURL", outer.base)}).encode())
                 if p == f"/api/v1/repos/{REPO}/actions/runs/{RUN_ID}/jobs":
                     return self._send(200, json.dumps(JOBS).encode())
@@ -258,6 +267,53 @@ with tempfile.TemporaryDirectory() as td:
               and "github.com" not in p.stdout, p.stdout[-300:])
     finally:
         ff.stop()
+
+    # ---- D3/D4: default selection walks past a cancelled PR version (F2) -------
+    ff = FakeForge(versions=("4300", "4242", "4100"),
+                   run_meta={"4300": {"event": "pull_request", "prettyref": "#99",
+                                      "status": "cancelled"}})
+    try:
+        p, _ = run_gen(tmp, ff.base, ["--source", "ledger"])
+        check("D3 default run selection walks past a cancelled PR version to the newest "
+              "completed push to main (est-mwm7b.23 F2)",
+              p.returncode == 0 and f"run={RUN_ID}" in p.stdout, p.stdout[:400])
+        check("D4 the skipped version is named with why",
+              "skipped ledger version 4300" in p.stdout
+              and "pull_request" in p.stdout and "cancelled" in p.stdout, p.stdout[:400])
+    finally:
+        ff.stop()
+    ff = FakeForge(versions=("4300",), run_meta={"4300": {"event": "pull_request",
+                                                          "prettyref": "#99",
+                                                          "status": "cancelled"}})
+    try:
+        p, _ = run_gen(tmp, ff.base, ["--source", "ledger"])
+        check("D5 no completed main-push version refuses and names every skipped version",
+              p.returncode != 0 and "no completed push to main" in (p.stdout + p.stderr)
+              and "4300" in (p.stdout + p.stderr), (p.stdout[-300:], p.stderr[-300:]))
+    finally:
+        ff.stop()
+
+    # ---- H: explicit --source without a forge URL refuses cleanly (F1) ---------
+    # _derive_forge reads the SCRIPT's own checkout, so "no forge at all" is a copy
+    # of the script in a tree with no git remotes.
+    nogit = tmp / "nogit"
+    (nogit / "scripts").mkdir(parents=True, exist_ok=True)
+    nogit_script = nogit / "scripts" / "timing_observe.py"
+    nogit_script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    h_env = {k: v for k, v in os.environ.items() if k != "FORGE_URL"}
+    h_env["FORGE_TOKEN"] = "t"      # reach the forge client, not the token refusal
+    for label, src in (("H1", "log"), ("H2", "ledger")):
+        p = subprocess.run([sys.executable, str(nogit_script), "--source", src,
+                            "--run-id", str(RUN_ID), "--repo", REPO,
+                            "--existing", str(tmp / "timing.json"),
+                            "--out", str(tmp / "timing.json")],
+                           capture_output=True, text=True, timeout=120, env=h_env,
+                           cwd=str(tmp))
+        both = p.stdout + p.stderr
+        check(f"{label} explicit --source {src} with no --forge and no forge remote refuses "
+              f"cleanly, no traceback (est-mwm7b.23 F1)",
+              p.returncode != 0 and "AttributeError" not in both
+              and "--forge" in both and "Traceback" not in both, both[-300:])
 
     # ---- E: task-log fallback source (green run: ledgers gone, logs kept)
     ff = FakeForge(ledgers=False)

@@ -335,6 +335,32 @@ def total_from_gates_log(forge, gates_job):
     return None
 
 
+def pick_default_run(forge, versions):
+    """(run_id, run, skipped) — the newest surviving ledger version whose run is a
+    COMPLETED push to main; `skipped` names every version passed over and why.
+
+    The ledger list is every run that still has a ledger, which includes cancelled
+    and pull_request passes; taking versions[0] blindly selected a cancelled PR
+    run and then refused it (est-mwm7b.23 F2)."""
+    skipped = []
+    for ver in versions:
+        run = forge.run(ver)
+        if run is None:
+            skipped.append(f'{ver}: the forge has no run with that id')
+            continue
+        event, ref, status = run.get('event'), run.get('prettyref'), run.get('status')
+        # A build that does not answer event/prettyref leaves the old newest-version
+        # behaviour intact; when they are present they must say push to main.
+        if (event is not None and event != 'push') or (ref and ref != 'main'):
+            skipped.append(f'{ver}: {event} {ref!r} (status {status!r}) is not a push to main')
+            continue
+        if status not in ('success', 'failure'):
+            skipped.append(f'{ver}: status {status!r} is not a completed run')
+            continue
+        return ver, run, skipped
+    return None, None, skipped
+
+
 def parse_forge(a, forge_url, repo):
     token = os.environ.get('FORGE_TOKEN', '').strip()
     if not token:
@@ -353,9 +379,17 @@ def parse_forge(a, forge_url, repo):
             sys.exit(f'timing_observe: package {a.package} has no surviving versions — '
                      f'every recent pass was green (ledgers deleted) and swept; '
                      f'measure --source log --run-id <id> instead')
-        run_id = versions[0]
+        run_id, run, skipped = pick_default_run(forge, versions)
+        for line in skipped:
+            print(f'timing_observe: skipped ledger version {line} (default run selection '
+                  f'wants the newest completed push to main)')
+        if run_id is None:
+            sys.exit('timing_observe: no completed push to main among the surviving ledger '
+                     'versions:\n  - ' + '\n  - '.join(skipped)
+                     + '\nname the run you measured with --run-id')
+    else:
+        run = forge.run(run_id)
 
-    run = forge.run(run_id)
     if run is None:
         sys.exit(f'timing_observe: forge has no run id {run_id} (this is the '
                  f'GITHUB_RUN_ID — the ledger version — not the run NUMBER shown '
@@ -483,6 +517,18 @@ def main():
                     a.repo = forge_repo
             else:
                 source = 'github'
+    elif source in ('ledger', 'log') and not a.forge:
+        # An EXPLICIT forge source resolves its URL and repo TOGETHER: deriving
+        # only the repo left a.forge None and the client died
+        # AttributeError: 'NoneType' object has no attribute 'rstrip'
+        # (est-mwm7b.23 F1). Refuse cleanly when there is no forge at all.
+        forge_url, forge_repo = _derive_forge()
+        if not forge_url:
+            sys.exit(f'timing_observe: --source {source} needs --forge (or FORGE_URL) or a '
+                     f'non-github git remote to derive the forge URL from')
+        a.forge = forge_url
+        if a.repo is None:
+            a.repo = forge_repo
     if source == 'github' and a.source != 'github':
         print(FALLBACK_NOTICE)
 
