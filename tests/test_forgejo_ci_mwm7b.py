@@ -790,6 +790,34 @@ def name_is_encoded():
             and " " not in seen[0].full_url)
 
 
+def empty_sweep_silent():
+    """a sweep with nothing stale writes zero bytes, so the workflow's
+    `while read -r v` loop runs zero times instead of firing `drop : 404`."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Forge(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"[]")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Forge)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    buf = io.StringIO()
+    try:
+        rc = ledger_sweep.main(["--api", f"http://127.0.0.1:{srv.server_port}/api/v1/packages/org",
+                                "--name", "hw-ci-ledgers"], now=_now, out=buf)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    return rc == 0 and buf.getvalue() == ""
+
+
 SWEEP_LEGS = [
     ("the sweep pages until an empty page, and reports a version once",
      lambda: (lambda sink: ledger_sweep.stale_versions(fake_store({1: _rows, 2: _page2}, sink),
@@ -808,6 +836,8 @@ SWEEP_LEGS = [
     ("the sweep's CLI reads its forge token from the step env and refuses it on argv", cli_token_from_env),
     ("a non-list page stops the sweep on that page, visibly, without paging to the bound", non_list_page),
     ("the sweep percent-encodes the package name it filters on", name_is_encoded),
+    ("the sweep's CLI prints nothing when no version is stale — an empty line would fire "
+     "one DELETE with an empty version (est-mwm7b.20 L-1)", empty_sweep_silent),
 ]
 if hasattr(ledger_sweep, "stale_versions") and hasattr(ledger_sweep, "main"):
     for _name, _leg in SWEEP_LEGS:

@@ -142,7 +142,12 @@ def main(argv=None, fetcher=None, now=None, out=None):
     if fetcher is None:
         fetcher = lambda page: _fetch_page(args.api, args.name, page,  # noqa: E731
                                            os.environ.get(TOKEN_ENV))
-    print("\n".join(stale_versions(fetcher, args.name, now)), file=out or sys.stdout)
+    versions = stale_versions(fetcher, args.name, now)
+    if versions:
+        # Nothing to drop prints nothing: an empty `print("")` emitted one blank
+        # line, which the workflow's `while read -r v` loop read as an empty
+        # version and fired `drop : 404` on every green pass (est-mwm7b.20 L-1).
+        print("\n".join(versions), file=out or sys.stdout)
     return 0
 
 
