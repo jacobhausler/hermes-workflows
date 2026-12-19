@@ -128,6 +128,8 @@ Use a terminal, decision-only agent node with no automatically runnable work des
 
 Desktop cards use `::workflow{id="<run_id>"}` and are optional presentation. Plain CLI text and run IDs suffice. Backend and desktop installations are separate.
 
+Hermes Mobile is a native gateway client, not a Desktop plugin host: the plugin's `workflow` tool, `workflow` skill, `/wf` command and `/api/plugins/hermes-workflows/` routes reach a mobile session through the shared gateway, and the manifest `config_schema` gives the Plugins hub (Desktop and the mobile app's Plugins screen) the owner-settings form. The desktop DAG view and the `::workflow{id}` card are Desktop-only.
+
 **Cards are paste-only.** The backend card ledger and its reminder/append hooks (`card-ledger.json`, `post_tool_call` add, `pre_llm_call` remind, `transform_llm_output` append) were deleted (WP-R16): a card is presentation convenience, the wake is the delivery contract, and the model's paste is the ship. The door still emits the exact `card` line (`::workflow{id="<run_id>"}`) on run and status payloads for optional pasting; the desktop app renders the directive.
 
 ## Execution clocks (read-only)

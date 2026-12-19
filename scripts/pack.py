@@ -409,7 +409,10 @@ DENIED_PATHS = frozenset({
 # fixture moved to tests/fixtures/ and stays denied; the two capture assets two
 # shipped tests still read (shell.css, boot.txt) moved to tests/fixtures/proof-capture;
 # 746 members.
-APPROVED_MEMBERS_SHA256 = "ecbcdbdd30a05101ad5cdaf9fe5911b27192f30003c2c347b8b5303fb8d4f4d6"
+# Hermes Mobile plugin surface (est-thzoj): one added source member
+# tests/test_mobile_plugin_surface.py; no removals or mode changes; 747 members.
+# Delta is that single test.
+APPROVED_MEMBERS_SHA256 = "745d5dc8e9755a2d9eaf9e37b65a79d07565cc73fccafd91be720f5694f8d00c"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

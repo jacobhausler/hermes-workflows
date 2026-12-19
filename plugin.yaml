@@ -10,6 +10,61 @@ author: "Jacob Hausler"
 license: MIT
 homepage: https://github.com/jacobhausler/hermes-workflows
 requires_hermes: ">=0.21.4"  # v2026.9.21: measured stock -Q CLI and quiet turn-report contract
+# Declared owner settings: the Plugins hub (Desktop and Hermes Mobile) renders
+# this schema as the plugin's settings form and writes through plugins.manage
+# settings, the same plugins.entries.hermes-workflows.settings keys the plugin
+# reads at call time. Ambiguous shapes (park_watch: bool | seconds) stay
+# config.yaml-only.
+config_schema:
+  models:
+    type: dict
+    label: Model tier map
+    description: Map tier names used in custom graphs to model IDs or provider/model routes.
+  runs_root:
+    type: str
+    label: Runs root
+    description: Absolute directory for workflow run records. Empty uses $HERMES_HOME/workflows.
+  hermes_bin:
+    type: str
+    label: Hermes CLI path
+    description: Absolute path to the hermes CLI when the serving process cannot find it on PATH.
+  profile:
+    type: str
+    label: Launch profile
+    description: Hermes profile used to launch delegated workflow work. Empty uses the active profile.
+  max_concurrency:
+    type: int
+    label: Max concurrent nodes
+    default: 4
+    description: Owner cap on simultaneous agent nodes per run (positive integer, default 4).
+  max_item_concurrency:
+    type: int
+    label: Max concurrent fan-out items
+    default: 8
+    description: Owner cap on simultaneous fan-out items per run (positive integer, default 8).
+  enabled_hooks:
+    type: list
+    label: Enabled hooks
+    description: Restrict which plugin hooks register. Unset registers every supported hook; an empty list registers none.
+  tray:
+    type: bool
+    label: Desktop tray
+    default: false
+    description: Enable the Desktop live-run tray.
+  orphan_watch:
+    type: bool
+    label: Orphan watch
+    default: true
+    description: Watch for runs that have lost their owner.
+  notice_batch_window_s:
+    type: number
+    label: Notice batch window (seconds)
+    default: 60
+    description: Seconds to batch workflow notices into one wake; 0 or less closes the spool and uses the immediate wake path.
+  confidence_substrate:
+    type: str
+    label: Confidence substrate
+    description: A provider/model route or comma-separated fallback ladder consulted only when a pinned route proves unavailable. Empty disables.
 provides_tools:
   - workflow
 provides_hooks:
