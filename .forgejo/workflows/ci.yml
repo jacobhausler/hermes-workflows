@@ -180,9 +180,17 @@ jobs:
           test -d "$D" || { echo "no ledger dir (suite never started)"; exit 0; }
           tar czf "$D.tgz" "$D"
           URL="$GITHUB_SERVER_URL/api/packages/$LEDGER_OWNER/generic/$LEDGERS/$GITHUB_RUN_ID/shard-${{ matrix.shard }}.tgz"
+          # The Authorization header rides curl's config on STDIN, never argv:
+          # a command-line argument sits in the process's cmdline listing,
+          # readable by every same-uid process for curl's whole life
+          # (est-mwm7b.20 item 1).
+          fj() { curl -K - "$@" <<EOF
+          header = "Authorization: token $FJ"
+          EOF
+          }
           # a re-run of this lane replaces its own file (the registry refuses a duplicate)
-          curl -s -o /dev/null -X DELETE -H "Authorization: token $FJ" "$URL" || true
-          curl -fsS -X PUT -H "Authorization: token $FJ" --upload-file "$D.tgz" "$URL"
+          fj -s -o /dev/null -X DELETE "$URL" || true
+          fj -fsS -X PUT --upload-file "$D.tgz" "$URL"
           echo "published $(wc -c < "$D.tgz") bytes"
 
   plugin-contract:
@@ -258,8 +266,13 @@ jobs:
         run: |
           set -eu
           BASE="$GITHUB_SERVER_URL/api/packages/$LEDGER_OWNER/generic/$LEDGERS/$GITHUB_RUN_ID"
+          # The header rides curl's config on stdin, never argv (est-mwm7b.20 item 1).
+          fj() { curl -K - "$@" <<EOF
+          header = "Authorization: token $FJ"
+          EOF
+          }
           for i in $(seq 0 $((SHARDS - 1))); do
-            if curl -fsS -H "Authorization: token $FJ" -o "shard-$i.tgz" "$BASE/shard-$i.tgz"; then
+            if fj -fsS -o "shard-$i.tgz" "$BASE/shard-$i.tgz"; then
               tar xzf "shard-$i.tgz"
             else
               echo "shard $i: no ledger published"
@@ -298,7 +311,12 @@ jobs:
         env:
           FJ: ${{ secrets.FJ_LEDGER_TOKEN }}
         run: |
-          curl -s -o /dev/null -w "drop $GITHUB_RUN_ID: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" \
+          # The header rides curl's config on stdin, never argv (est-mwm7b.20 item 1).
+          fj() { curl -K - "$@" <<EOF
+          header = "Authorization: token $FJ"
+          EOF
+          }
+          fj -s -o /dev/null -w "drop $GITHUB_RUN_ID: %{http_code}\n" -X DELETE \
             "$GITHUB_SERVER_URL/api/v1/packages/$LEDGER_OWNER/generic/$LEDGERS/$GITHUB_RUN_ID"
 
       - name: Sweep ledgers older than a day
@@ -316,8 +334,14 @@ jobs:
           # one (est-mwm7b.14 option (a)): it writes hw-ci-ledgers and nothing
           # else, so suites running in the other steps cannot reach a haus
           # package.
+          # The DELETE's header rides curl's config on stdin too, for the same
+          # reason (est-mwm7b.20 item 1).
+          fj() { curl -K - "$@" <<EOF
+          header = "Authorization: token $FJ"
+          EOF
+          }
           python3 .forgejo/scripts/ledger_sweep.py --api "$API" --name "$LEDGERS" \
             | while read -r v; do
-                curl -s -o /dev/null -w "drop $v: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" "$API/generic/$LEDGERS/$v"
+                fj -s -o /dev/null -w "drop $v: %{http_code}\n" -X DELETE "$API/generic/$LEDGERS/$v"
               done
           exit 0
