@@ -2,7 +2,7 @@
 
 The operating rules live in [../references/grammar.md](../references/grammar.md); this file is
 the fold of AGENTS.md §3c (bead hw-73c): the snippet, the gate/fan-out laws, and what
-each shipped template guarantees. Author-run receipts are in the source checkout.
+each shipped template guarantees. Author-run receipts are not shipped in the public tree.
 AGENTS.md stays under core's 32,000-char subdirectory-hint cap so a mid-run load drops no middle.
 
 ```json
