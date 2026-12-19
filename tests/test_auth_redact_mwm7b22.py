@@ -25,13 +25,21 @@ the identity — the legs marked RED-under are the ones that must die):
         everything: returns None, echoes the reason ONCE, marker absent,
         placeholder present. RED-under ci_plan._redact.
   7     ci_plan.ls_remote_sha: the git subprocess failure must not echo the
-        base64 Authorization: Basic extraHeader — the function prints nothing
-        on any channel and answers None.
+        base64 Authorization value — the function prints nothing
+        on any channel and answers None. A guard, not a proof of the fix:
+        it held at 13abaa6f too, since ls_remote_sha never calls _redact
+        (est-mwm7b.24 FU-3).
   8-9   ledger_sweep._fetch_page with the same token against a live listener:
         raises, prints one stderr line naming the page and the URL, marker
         absent, placeholder present. RED-under ledger_sweep._redact.
   10    the fix must not swallow the OLD face: a good token plus a junk body
         still fails closed naming JSON.
+  11    a token carrying U+2028 dies in the header codec with UnicodeEncodeError,
+        whose text names no "header": it still gets the Authorization-header
+        label (decided on the exception type, not a word in the message) and the
+        output carries neither the token, that character, nor its offset
+        (est-mwm7b.24 FU-1).
+
 
 House style (test_pr_compliance_forge_mwm7b16.py): a loopback fake, numbered
 check() lines, PASS/FAIL, and a trailer whose counts match the exit code.
@@ -169,7 +177,8 @@ fake.stop()
 # ---- 4: the same token falls through to Basic and DECIDES, still silent ------
 fake = Fake("basic_ok")
 env["BODY"] = PROBLEM
-pc._STATE["scheme"] = "token"
+# The gate runs as a SUBPROCESS here, so its auth-shape state starts at "token"
+# on its own: an in-process `pc._STATE["scheme"]` write did nothing (est-mwm7b.24 FU-3).
 p = subprocess.run([sys.executable, str(SCRIPTS / "pr_compliance.py"),
                     "--api", fake.api, "--repo", REPO, "--pr", "7", "--token", TOKEN],
                    capture_output=True, text=True, env=env, timeout=60, cwd=str(ROOT))
@@ -193,6 +202,10 @@ check("6 the echo carries the placeholder, not the escaped token bytes",
 fake.stop()
 
 # ---- 7: ls_remote_sha's git extraHeader stays off every channel --------------
+# This leg is a GUARD, not a proof of the est-mwm7b.22 fix: ls_remote_sha
+# swallowed its subprocess error and stayed silent at 13abaa6f too (it never calls
+# _redact). It pins that the silence holds if anyone makes it echo later
+# (est-mwm7b.24 FU-3).
 fake = Fake("all403")
 server = f"http://127.0.0.1:{fake.srv.server_port}"
 buf_o, buf_e = io.StringIO(), io.StringIO()
@@ -232,6 +245,28 @@ check("10 a well-formed token with a junk body still fails closed naming JSON "
       "(the header-rejection arm did not swallow the reply-shape arm)",
       p.returncode == 1 and "FAIL-CLOSED" in p.stdout and "not JSON" in p.stdout,
       f"rc {p.returncode}\n{p.stdout}{p.stderr}")
+
+# ---- 11: a non-latin-1 token gets the HEADER label, not "not JSON" -----------
+# http.client raises UnicodeEncodeError on the outgoing header for a character
+# latin-1 cannot encode (U+2028 here). Its message names no "header", so the old
+# `"header" in msg` split called it a JSON problem and echoed the character and
+# its offset (est-mwm7b.24 FU-1). The face is now decided on the exception type.
+U2028 = "\u2028"
+TOK_U = "pfx" + U2028 + MARKER
+fake = Fake("token_only")
+env["BODY"] = PROBLEM
+p = subprocess.run([sys.executable, str(SCRIPTS / "pr_compliance.py"),
+                    "--api", fake.api, "--repo", REPO, "--pr", "7", "--token", TOK_U],
+                   capture_output=True, text=True, env=env, timeout=60, cwd=str(ROOT))
+out = p.stdout + p.stderr
+fake.stop()
+check("11 a non-latin-1 token is labelled an Authorization-header rejection, not a JSON problem",
+      p.returncode == 1 and "FAIL-CLOSED" in p.stdout
+      and "Authorization header rejected before the request went out" in p.stdout
+      and "UnicodeEncodeError" in p.stdout and "not JSON" not in p.stdout, out)
+check("11b that header label echoes neither the token nor the offending character or its offset",
+      MARKER not in out and B64 not in out and U2028 not in out
+      and "position" not in out, out)
 
 print(f"auth_redact_mwm7b22: {count_pass} passed, {count_fail} failed")
 sys.exit(0 if ok else 1)
