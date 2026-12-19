@@ -40,6 +40,14 @@ NAMING  `<PR-number>.md` once the number exists, otherwise `<lane-token>.md`
         Ordering: numeric
         keys first, ascending, then the rest by key — so the assembled order is a
         function of the directory alone, never of filesystem walk order.
+        Known limit (est-mwm7b.25 item 3): PR numbers are unique per repository
+        only. When trunk moved to the forge on 2026-12-08 its counter restarted at
+        #1, so a release block that mixes fragments from both eras puts the
+        forge-era small numbers ahead of older GitHub-era ones (e.g. 3, 11, 25,
+        939) — numeric order is no longer landing order across the cutover. The
+        law is kept as written because a directory-deterministic order is what
+        keeps concurrent lanes conflict-free, and the entries of one release
+        block are a set of notes, not a timeline.
         A regular file in the directory with any other extension (dotfiles
         excepted) is a REFUSAL in `check`/`plan`/`fold`: the assembler only
         consumes `*.md`, so a wrong-extension fragment would otherwise vanish
