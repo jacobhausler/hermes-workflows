@@ -21,8 +21,7 @@ Scope — everything a releaser can actually read as an example or doc:
     INSTALL.md, SECURITY.md, docs/**/*.md, references/**/*.md
     (each top-level JSON object in each block is linted if it is a gate node).
 Machine/when gates (no ``options``) are pure routing — nothing for the operator to
-answer — and are skipped. receipts/ is a historical evidence ledger, not shipped
-doc truth, and is deliberately out of scope.
+answer — and are skipped.
 
 Exit 1 lists every offender as file:line:<node-id>: option '<s>' not verbatim.
 Import API: collect(root) -> Scan(gates, options_checked, violations);

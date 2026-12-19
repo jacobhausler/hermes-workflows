@@ -74,10 +74,6 @@ regex:die 404 \(`opus` → `anthropic/opus` while the alias meant `claude-opus-5
 # graphify semantic community labels naming the dialect's source scripts (carried
 # verbatim by --fix; AST regeneration re-derives the rest of graphify-out).
 regex:Claude-generated cookbook
-# Core-10 #4 fold (ruling wf-101-disposition): the austin-estate clean-run receipt
-# names the reviewing estate (austin-exec) as its evidence provenance — the peer's
-# identity IS the receipt; guarded, not hidden.
-receipts/gated-publish/peer-clean-run-austin.json
 # est-2ek.1.641 route-substitution fixture: SUB_M IS the asserted data — B2 pins that
 # the typed error quotes the substituted route verbatim and the seat-stub ledger holds
 # ZERO attempts against it. Neutralizing the token would test nothing (the PUBLISH-SCRUB

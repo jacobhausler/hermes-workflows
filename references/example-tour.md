@@ -2,7 +2,7 @@
 
 The operating rules live in [../references/grammar.md](../references/grammar.md); this file is
 the fold of AGENTS.md §3c (bead hw-73c): the snippet, the gate/fan-out laws, and what
-each shipped template guarantees. Author-run receipts are in the source checkout.
+each shipped template guarantees. Author-run receipts are not shipped in the public tree.
 AGENTS.md stays under core's 32,000-char subdirectory-hint cap so a mid-run load drops no middle.
 
 ```json
@@ -33,8 +33,7 @@ and a running lane always lands its answer (the bounded kill is authored:
 operator-gated publish TEMPLATE built from the approve-publish seed (draft -> owner
 gate -> complementary `when`+`on_skip:"prune"` pair on the answer -> exactly one
 arm; no node names a vendor model — role vocabulary lives in prose, routing is the
-seat default). Launch seeds `run_context:{"artifact":"<name>"}`. Validate + author
-run tested (receipts/gated-publish/).
+seat default). Launch seeds `run_context:{"artifact":"<name>"}`. Validate-tested.
 [examples/release/machine-watch.workflow.json](../examples/release/machine-watch.workflow.json) is a
 scheduled-watcher TEMPLATE (zero-token machine-gate poll, releases on exit 0;
 launch with `lane_key` so cron double-fire dedupes; timeout fails loudly for

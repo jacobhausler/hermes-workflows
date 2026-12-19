@@ -23,8 +23,8 @@ import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const plugin = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
-const boot = readFileSync(join(here, '..', 'proof', 'capture', 'boot.mjs'), 'utf8')
-const shell = readFileSync(join(here, '..', 'proof', 'capture', 'shell.css'), 'utf8')
+const boot = readFileSync(join(here, 'fixtures', 'proof-capture', 'boot.txt'), 'utf8')
+const shell = readFileSync(join(here, 'fixtures', 'proof-capture', 'shell.css'), 'utf8')
 
 let fails = 0
 const check = (label, cond, detail = '') => {

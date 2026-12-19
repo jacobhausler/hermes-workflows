@@ -13,7 +13,7 @@ L1 ENGINE MECHANICS (runs today, always): a mechanic-shaped probe graph is run
      - audit-mode booleans (all false) SKIP every gate (gate.skipped) and
        no arm child is ever spawned — audit-only cannot enter a side-effect
        arm (clause b/c).
-L2 LEDGER HONESTY (runs today): receipts/workflow-mechanic/admission-104.json
+L2 LEDGER HONESTY (runs today): tests/fixtures/workflow-mechanic-admission-104.json
    must carry the blind-holdout section with run.json.status blinded
    (clause a: state derived from events + node records + runner_exit only),
    every sealed-case digests present, and battery counts as measured ints.
@@ -172,7 +172,7 @@ except AssertionError as e:
     check("L1 probe lap executable", False, str(e)[:300])
 
 # ---------------------------------------------------------------- L2
-LED = ROOT / "receipts" / "workflow-mechanic" / "admission-104.json"
+LED = ROOT / "tests" / "fixtures" / "workflow-mechanic-admission-104.json"
 try:
     led = json.loads(LED.read_text())
     bl = led.get("blind_holdout", {})

@@ -274,6 +274,10 @@ DENIED_PATHS = frozenset({
     "tests/fake_bd_close_13z1.py",
     "tests/fixtures/convoy-wave1.json",
     "tests/fixtures/refusal_capture.py",
+    # Public-tree cleanup: the admission-ledger fixture moved out of the denied
+    # receipts/ tree; keep it checkout-only with the two source-only tests that
+    # consume it (references/mechanic-battle-cards.md promises it is not in the ZIP).
+    "tests/fixtures/workflow-mechanic-admission-104.json",
     "tests/md_inputs.txt",
     "tests/observe_outcome_cj2.mjs",
     "tests/registry.json",
@@ -400,7 +404,12 @@ DENIED_PATHS = frozenset({
 # Sweep-c graph.json serializer pin (est-wgur9): one added source member
 # tests/test_wfcommon_contract_pins_batch11.py; no removals or mode changes; 743 members.
 # Delta is that single test.
-APPROVED_MEMBERS_SHA256 = "08132af7a0813efc1c9e2c9d778d5e9c4813d05bfc4a67dfb93eee29ce6b0e69"
+# Public-tree cleanup (PR #67): receipts/ and proof/ were already ZIP-denied;
+# docs/repo-layout.md is the one new doc member; the surviving admission ledger
+# fixture moved to tests/fixtures/ and stays denied; the two capture assets two
+# shipped tests still read (shell.css, boot.txt) moved to tests/fixtures/proof-capture;
+# 746 members.
+APPROVED_MEMBERS_SHA256 = "ecbcdbdd30a05101ad5cdaf9fe5911b27192f30003c2c347b8b5303fb8d4f4d6"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

@@ -27,24 +27,9 @@ PHRASES = [
 
 # (path, phrase, reason) — tokens kept because every reader does not move in
 # this commit; retire a row the moment its token renames.
-ALLOW = [
-    ("receipts/gated-publish/peer-clean-run-austin.json", "human gate",
-     "published run-evidence receipt: narrates a lap that ran under the old "
-     "text; rewriting evidence misstates history (same law as CHANGELOG.md)"),
-    ("receipts/gated-publish/peer-clean-run-austin.json", "human release",
-     "published run-evidence receipt (see previous row)"),
-    ("receipts/issue-to-pr/author-run.json", "human answer",
-     "published run-evidence receipt: narrates a lap that ran under the old "
-     "text; rewriting evidence misstates history"),
-    ("receipts/issue-to-pr/author-run.json", "human gate",
-     "published run-evidence receipt (see previous row)"),
-    ("receipts/submit-pr/author-run.json", "human gate",
-     "published run-evidence receipt: narrates a lap that ran under the old "
-     "text; rewriting evidence misstates history"),
-    ("receipts/triage-route/author-run.json", "human-gate",
-     "published run-evidence receipt: narrates a lap that ran under the old "
-     "text; rewriting evidence misstates history"),
-]
+# Receipts were removed from the public tree (2026-12-17 cleanup); no shipped
+# file carries these historical phrases anymore.
+ALLOW = []
 ALLOWED = {(p, s) for p, s, _ in ALLOW}
 
 files = subprocess.run(["git", "-C", str(ROOT), "ls-files"],
