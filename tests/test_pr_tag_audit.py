@@ -230,9 +230,25 @@ SNAPSHOT_LAW = (
 )
 
 
-def snapshot_law_misses(text: str) -> list:
-    """The conjuncts `text` fails to state (empty list = the law is complete)."""
-    return [name for name, holds in SNAPSHOT_LAW if not holds(text)]
+def snapshot_law_misses(text: str, per_paragraph: bool = False) -> list:
+    """The conjuncts `text` fails to state (empty list = the law is complete).
+
+    per_paragraph: every conjunct must be stated inside ONE paragraph of `text`.
+    The whole-text form let conjuncts 0-2 ride words that occur anywhere in a
+    long module docstring (`--forge`, `404`, `refused`) and let conjunct 3's
+    `re.S` match span paragraphs (est-mwm7b.25 item 1)."""
+    if not per_paragraph:
+        return [name for name, holds in SNAPSHOT_LAW if not holds(text)]
+    paras = [p for p in re.split(r"\n\s*\n", text) if p.strip()]
+    return [name for name, holds in SNAPSHOT_LAW if not any(holds(p) for p in paras)]
+
+
+def snapshot_law_paragraphs(doc: str) -> str:
+    """The module-docstring paragraph that STATES the snapshot law — the one naming
+    the committed snapshot file — so a conjunct cannot pass on a word that only
+    occurs in another section of the docstring (est-mwm7b.25 item 1)."""
+    return "\n\n".join(p for p in re.split(r"\n\s*\n", doc)
+                        if "pr_tag_inventory.json" in p)
 
 
 with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td:
@@ -590,7 +606,7 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
             # surfaces cannot drift apart again; reverse the wording (restore
             # main's sentence) and this leg reddens on the two new conjuncts.
             _note = str(raw.get("note", ""))
-            _note_miss = snapshot_law_misses(_note)
+            _note_miss = snapshot_law_misses(_note, per_paragraph=True)
             check("G9b committed snapshot note states the snapshot law: --forge answers, affirmative 404, collision refused, GitHub path never answers, malformed/unusable fails closed on both paths",
                   not _note_miss,
                   f"missing {len(_note_miss)}/{len(SNAPSHOT_LAW)}: {_note_miss} — note={_note}")
@@ -627,10 +643,21 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
         # restore main's docstring wording and this leg reddens on the two new
         # conjuncts while every behavioural leg stays green (docs-only change).
         _doc = ast.get_docstring(ast.parse(SCRIPT.read_text(encoding="utf-8"))) or ""
-        _doc_miss = snapshot_law_misses(_doc)
-        check("G9c module docstring states the same snapshot law as the committed note",
-              not _doc_miss,
+        _doc_para = snapshot_law_paragraphs(_doc)
+        _doc_miss = snapshot_law_misses(_doc_para, per_paragraph=True)
+        check("G9c the docstring paragraph that names scripts/pr_tag_inventory.json states "
+              "the whole snapshot law on its own (every conjunct inside that paragraph)",
+              not _doc_miss and _doc_para != "",
               f"missing {len(_doc_miss)}/{len(SNAPSHOT_LAW)}: {_doc_miss}")
+        _doc_stripped = re.sub(r"TWO-FORGE PROVENANCE.*", "TWO-FORGE PROVENANCE (mutated): "
+                               "see scripts/pr_tag_inventory.json.", _doc, flags=re.S)
+        _doc_stripped = _doc_stripped.replace("--forge", "--via").replace("--via", "via")
+        check("…and G9c has teeth: the same docstring with the law stripped out of that "
+              "paragraph reddens it, though `--forge`/`404`/`refused` still sit in other "
+              "paragraphs (est-mwm7b.25 item 1)",
+              bool(_doc_stripped != _doc)
+              and snapshot_law_misses(snapshot_law_paragraphs(_doc_stripped),
+                                      per_paragraph=True) != [])
 
         # ---- H: the #956 follow-ups (est-mwm7b.11). Same fixtures, still fully
         # offline: fake gh on PATH, or the loopback fake forge, never a network.
