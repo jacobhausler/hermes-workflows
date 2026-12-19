@@ -64,7 +64,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  HERMES_PIN: a6d60eda2aa6d0bf59189a79647ca8e35600a141   # v0.23.6 (peeled commit of tag v0.23.6)
+  HERMES_PIN: 3158e0779add50282a6fa69e16e4eb2a26a9a623   # v1.0.4 (peeled commit of tag v1.0.4)
   PYTHON_VERSION: "3.14"
   SHARDS: "16"
   LEDGERS: hw-ci-ledgers
