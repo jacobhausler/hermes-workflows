@@ -52,6 +52,26 @@ DEFAULT_TICK_SCHEDULE = "every 2m"
 PLUGIN_ROOT = Path(__file__).resolve().parent
 WF_PY = PLUGIN_ROOT / "wf.py"
 
+_WFCOMMON = None
+
+
+def bind(common):
+    """Bind the door's wfcommon (the plugin runs under the host's plugin
+    namespace, whose sys.path never holds this dir; a bare ``import wfcommon``
+    raises inside a gateway and the launch's arm swallowed it)."""
+    global _WFCOMMON
+    _WFCOMMON = common
+
+
+def _shared():
+    """The shared wfcommon: the bound door common when one was handed in;
+    else the bare import that still works when this file runs as a script
+    from its own directory."""
+    if _WFCOMMON is not None:
+        return _WFCOMMON
+    import wfcommon
+    return wfcommon
+
 
 def _jobs():
     """The core ``cron.jobs`` module, or None where no core is importable.
@@ -74,8 +94,7 @@ def _home():
     """The hermes home the scripts dir lives under — delegates to
     ``wfcommon.hermes_home``, the one resolution law (core-resolved when
     importable, else ``$HERMES_HOME``, else ``$HOME/.hermes``)."""
-    from wfcommon import hermes_home
-    return Path(hermes_home())
+    return Path(_shared().hermes_home())
 
 
 def _config_tick_schedule(core_config=None):
@@ -97,8 +116,7 @@ def _config_tick_schedule(core_config=None):
         except Exception:
             raw = None
         if raw is None:
-            from wfcommon import config_lite_lookup
-            raw = config_lite_lookup("workflows", "tick_schedule")
+            raw = _shared().config_lite_lookup("workflows", "tick_schedule")
     elif isinstance(core_config, dict):
         w = core_config.get("workflows")
         if isinstance(w, dict):
@@ -129,8 +147,7 @@ def _launcher_line(*args):
 def write_shim(name, *args):
     """Write the P41 shim per the module's launcher law. Refuse a nonresident
     entrypoint before creating or changing any file."""
-    from wfcommon import entrypoint_residency
-    status, detail = entrypoint_residency(str(WF_PY))
+    status, detail = _shared().entrypoint_residency(str(WF_PY))
     if status != "resident":
         raise ValueError(f"refusing to bake {WF_PY} into a persisted cron shim: {status} "
                          f"({detail}); a cron entrypoint must live at a stable install root "
