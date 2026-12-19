@@ -26,6 +26,8 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from types import ModuleType
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
@@ -107,6 +109,52 @@ try:
     check("the routes echo still names EVERY node (membership stays recoverable)",
           {nid for row in out.get("routes") or [] for nid in row.get("nodes") or []}
           == {"a", "b"}, str(out.get("routes"))[:200])
+
+    # The live door read used to preview an unpinned shelf as (null, null).
+    # Exercise the door's existing config reader, not a second test resolver.
+    cfg_module = ModuleType("hermes_cli.config")
+    cfg = {"model": {"default": "seat-test-model", "provider": "seat-test-provider",
+                     "base_url": "https://fixture.invalid/v1"}}
+    cfg_module.__dict__["load_config_readonly"] = lambda: cfg
+    graph = seat_default_graph()
+    graph["nodes"].append({"id": "profiled", "type": "agent", "goal": "p", "profile": "peer"})
+    profiles = Path(tmp_dir.name) / "profiles"
+    (profiles / "peer").mkdir(parents=True)
+    (profiles / "peer" / "workflow_team.json").write_text('{"accept_from":["default"]}')
+    (profiles / "peer" / "config.yaml").write_text("model:\n  default: peer-model\n  provider: peer-provider\n")
+    with patch.dict(sys.modules, {"hermes_cli.config": cfg_module}), \
+         patch.object(door, "_ping_route_once", side_effect=AssertionError("an unpinned route must not ping")) as ping:
+        preview = call(action="run", graph=graph, dry_run=True)
+        row = next((r for r in preview.get("routes", []) if "a" in r.get("nodes", [])), {})
+        variants = row.get("configured_default_variants", [])
+        check("one configured triple, attributed only to implicitly routed launcher nodes",
+              variants == [{"nodes": ["a", "b"], "value": {"model": "seat-test-model",
+                            "provider": "seat-test-provider", "base_url": "https://fixture.invalid/v1"}}],
+              str(preview)[:800])
+        check("preview configuration is not a resolved pin or a liveness claim",
+              row.get("resolved") == {"provider": None, "model": None}
+              and row.get("liveness") == "unknown" and ping.call_count == 0 and "run_id" not in preview,
+              str(preview)[:800])
+        launched = call(action="run", graph=seat_default_graph())
+        stored = door.jload(door.runs_root() / launched.get("run_id", "_missing") / "graph.json") or {}
+        check("the normal run stays unpinned and does not echo the preview-only tuple",
+              len(stored.get("nodes", [])) == 2
+              and all(not ({"model", "provider", "route_verified"} & n.keys()) for n in stored["nodes"])
+              and "configured_default" not in json.dumps(launched), str(launched)[:800])
+        for url in ("https://name:fixture-secret@fixture.invalid/v1",
+                    "https://fixture.invalid/v1?key=fixture-secret",
+                    "https://fixture.invalid/api/fixture-secret", "https://[broken"):
+            cfg["model"]["base_url"] = url
+            redacted = call(action="run", graph=seat_default_graph(), dry_run=True)
+            reported = next((r.get("configured_default") for r in redacted.get("routes", [])
+                             if "a" in r.get("nodes", [])), None)
+            check("unsafe or malformed endpoint remains undisclosed",
+                  reported == {"model": "seat-test-model", "provider": "seat-test-provider", "base_url": None}
+                  and "fixture-secret" not in json.dumps(redacted), str(redacted)[:800])
+        cfg["model"]["provider"] = "auto"
+        auto = call(action="run", graph=seat_default_graph(), dry_run=True)
+        check("auto is not asserted as a concrete configured provider",
+              auto.get("ok") is True and "configured_default" not in json.dumps(auto), str(auto)[:800])
 
     # ---- 3. a differing node keeps the full table on the same surface ----
     out2 = call(action="run", graph=mixed_graph(), dry_run=True)

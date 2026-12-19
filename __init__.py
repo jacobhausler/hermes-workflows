@@ -12,6 +12,7 @@ import importlib.util, json, math, os, re, select, shutil, stat, subprocess, sys
 import fcntl, hashlib, uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Bind our sibling by path, never another plugin's already-imported wfcommon.
 _COMMON_PATH = Path(__file__).resolve().parent / "wfcommon.py"
@@ -1338,7 +1339,8 @@ def _provider_claim_ok(provider):
     return not surface or provider in surface
 
 
-def _resolve_models(nodes, committed=None, keep=(), default_provider=None, rows=None) -> tuple[str | None, dict | None, dict | None]:
+def _resolve_models(nodes, committed=None, keep=(), default_provider=None, rows=None, *,
+                    report_default=False) -> tuple[str | None, dict | None, dict | None]:
     """Resolve tier keys in place and return (error, model_table, routes).
 
     `rows` (hwsep-tnz w2-08) is an optional collector: a refusal appends its own
@@ -1376,6 +1378,7 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None, rows=
     # w2-012: ONE seat-config read per resolution pass (the _model_policy_error shape).
     # The _seat_aliases/_seat_default wrappers re-invoked a FULL config read per call.
     seat = _seat_model_cfg()
+    configured_default = seat.get("configured_default") if report_default else None
     table, routes = {}, {}
     # tier TARGETS are seat-owned names: resolution bakes them, so re-resolving a baked
     # def must accept them (idempotence; fb 034849a23af94418).
@@ -1544,6 +1547,10 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None, rows=
             # the door's routes entry, the run payload, the dashboard.
             ent["provider_override"] = {"from": override_from, "to": provider,
                                         "named_by": tier or requested_model}
+        # The preview reports launcher configuration, not a pin or a live
+        # provider verdict. A named profile has its own route, not this one.
+        if configured_default and not requested_model and not provider and not n.get("profile"):
+            ent["configured_default"] = configured_default
         # route for the PER-ROUTE reasoning check (same target id as the route table).
         requests.append((n["id"], requested_model, provider, n,
                          eff_provider, route_model))
@@ -2216,9 +2223,24 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
                                           as_of=_quota_stamp_as_of(hit.get("at"))))
     return None
 
+def _preview_endpoint(value):
+    # Custom path segments, URL userinfo and query/fragment text can contain
+    # credentials. Echo only bare HTTP(S) endpoints and standard API paths.
+    if not isinstance(value, str) or re.search(r"[\s\x00-\x20\x7f%?#@\\]", value):
+        return None
+    try:
+        url = urlsplit(value)
+        host, port = url.hostname, url.port
+    except ValueError:
+        return None
+    if (url.scheme in {"http", "https"} and host and (port is None or port > 0)
+            and re.fullmatch(r"(?:/(?:api|openai))?(?:/v[0-9]+)?/?", url.path)):
+        return value
+    return None
+
+
 def _seat_model_cfg():
-    """The seat's `model:` block ({default, aliases}) — hermes_cli when importable, else a
-    stdlib-only read of config.yaml (tests, bare CLI: no hermes_cli, maybe no PyYAML)."""
+    """The seat's model declarations via core, with a stdlib-only fallback."""
     _sfm = _common.seat_forbidden_models()          # never raises; single read serves both paths
     try:
         from hermes_cli.config import load_config_readonly
@@ -2229,8 +2251,15 @@ def _seat_model_cfg():
             # Keep EMPTY targets in what we return: the FEEDBACK #43 preflight must see an
             # alias that declares itself but resolves to nothing. Resolution consumers
             # inline their known-name sets (aliases + default + tiers) at _resolve_models.
-            return {"default": str(mc["default"]) if mc.get("default") else None, "aliases": al,
-                    "workflows_forbidden_models": _sfm}
+            out = {"default": str(mc["default"]) if mc.get("default") else None, "aliases": al,
+                   "workflows_forbidden_models": _sfm}
+            model, provider = mc.get("default"), mc.get("provider")
+            if (isinstance(model, str) and model.strip() and isinstance(provider, str)
+                    and provider.strip() and provider.strip().lower() != "auto"):
+                out["configured_default"] = {
+                    "model": model, "provider": provider, "base_url": _preview_endpoint(mc.get("base_url")),
+                }
+            return out
     except Exception:
         pass
     out = {"default": None, "aliases": {}, "workflows_forbidden_models": _sfm}
@@ -3751,7 +3780,8 @@ def _route_intent_rows(graph, committed=None, skip=()):
     return rows
 
 
-def _admission(graph, args, *, launch=False, run_dir=None, committed=None, keep=(), bind=None):
+def _admission(graph, args, *, launch=False, run_dir=None, committed=None, keep=(), bind=None,
+               report_default=False):
     """ONE admission pipeline — validate, run, amend and save all come through here.
 
     hwsep-tnz w2-09: `validate` used to compose four of run's gates and skip the
@@ -3818,7 +3848,8 @@ def _admission(graph, args, *, launch=False, run_dir=None, committed=None, keep=
     rows = []
     err, models, routes = _resolve_models(
         graph["nodes"], committed=committed, keep=keep,
-        default_provider=(graph.get("defaults") or {}).get("provider"), rows=rows)
+        default_provider=(graph.get("defaults") or {}).get("provider"), rows=rows,
+        report_default=report_default)
     if err:
         return None, None, _refusal(rows, error=err)
     ctx["models"], ctx["routes"] = models, routes
@@ -5041,7 +5072,8 @@ def act_run(args, *, _start_echo=False):
     # validation, author route intent, the launch binder, profile/model policy and
     # route resolution — offline, before any write or spawn. `validate` runs the
     # same list, so its verdict is the launch door's verdict.
-    graph, _ctx, bad = _admission(graph, args, launch=True, bind=_bind)
+    graph, _ctx, bad = _admission(graph, args, launch=True, bind=_bind,
+                                  report_default=bool(args.get("dry_run")))
     if bad:
         return bad
     _include_notes, _includes = _ctx["include_notes"], _ctx["includes"]
