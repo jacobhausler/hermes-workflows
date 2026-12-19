@@ -76,13 +76,17 @@ def dig(obj, *keys):
     return obj if isinstance(obj, str) else None
 
 def _redact(text, token):
-    """Keep the token out of the fail-open echo (est-mwm7b.22). A CR/LF-bearing
-    token dies in http.client's header validation with ValueError('Invalid
-    header value ...'), whose repr carries the bytes repr-escaped; the Basic
-    shape (and ls_remote_sha's git extraHeader) carry it base64'd. Scrub all
-    three forms, raw and escaped. Values under 4 chars are test fixtures, not
-    secrets: substring-scrubbing them would mangle the message the echo exists
-    to give."""
+    """Keep the token out of the fail-open echo (est-mwm7b.22).
+
+    Used by `get_json`'s failure print only — `ls_remote_sha` never calls it: it
+    swallows the subprocess error and stays silent on every channel. A
+    CR/LF-bearing token dies in http.client's header validation with
+    ValueError('Invalid header value ...'), whose repr carries the bytes
+    repr-escaped, so the escaped form is scrubbed as well as the raw one. The
+    Basic shape's base64 value is scrubbed too, but that arm is defensive only:
+    no reachable urllib exception echoes the Basic value (est-mwm7b.24 FU-2).
+    Values under 4 chars are test fixtures, not secrets: substring-scrubbing
+    them would mangle the message the echo exists to give."""
     b64 = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     for val in (token, b64):
         if len(val) < 4:

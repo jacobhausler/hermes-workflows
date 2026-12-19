@@ -183,14 +183,23 @@ def _open(url, token):
             last = _redact(f"{type(reason).__name__}: {reason}", header, token)
         except ValueError as exc:
             msg = _redact(str(exc), header, token)
-            # Two faces reach this arm: a malformed reply (json.loads) and a
-            # malformed OUTGOING header (http.client rejects CR/LF in a value
-            # before the request goes out). The second one carried the token
-            # bytes into the FAIL-CLOSED print (est-mwm7b.22) — name the
-            # header, never the value, and do not call it a JSON problem.
-            last = (f"Authorization header rejected before the request went out: {msg}"
-                    if "header" in msg.lower()
-                    else f"reply is not JSON ({type(exc).__name__}: {msg})")
+            # Faces reaching this arm: a malformed reply (json.loads) and a
+            # malformed OUTGOING header (http.client rejects the value before the
+            # request goes out). The header face is decided on the EXCEPTION TYPE,
+            # not on a word in the message: a token carrying a non-latin-1
+            # character raises UnicodeEncodeError whose text names no "header"
+            # (est-mwm7b.24 FU-1), and that text echoes the offending character and
+            # its offset — so that face names the exception class only. The CR/LF
+            # face carried the token bytes into the FAIL-CLOSED print
+            # (est-mwm7b.22) — name the header, never the value, and do not call
+            # either a JSON problem.
+            if isinstance(exc, UnicodeEncodeError):
+                last = ("Authorization header rejected before the request went out: "
+                        f"{type(exc).__name__} (a character the header codec cannot encode)")
+            elif "header" in msg.lower():
+                last = f"Authorization header rejected before the request went out: {msg}"
+            else:
+                last = f"reply is not JSON ({type(exc).__name__}: {msg})"
         else:
             _STATE["scheme"] = scheme      # remember the shape this server accepts
             return body
