@@ -101,6 +101,10 @@ _WAKE = _eager("wake_native.py", "_hw_watchdog_wake_native")
 def bind(common):
     global _COMMON
     _COMMON = common
+    # The bridge loads before any wfcommon exists (this module's spec dance) and
+    # the host's plugin namespace never puts the plugin dir on sys.path: hand it
+    # the door's common so its sibling lookups never fall back to a bare import.
+    _BRIDGE.bind(common)
 
 
 def ensure_tick(core_config=None):
