@@ -3525,6 +3525,13 @@
     "after": []
   },
   {
+    "case": "test_tick_arm_host_namespace_orcj9_43.py",
+    "tier": 1,
+    "burn": "est-orcj9.43",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_tick_bridge.py",
     "tier": 1,
     "burn": "est-ip975",
