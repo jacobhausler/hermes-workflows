@@ -45,7 +45,10 @@ jobs:
 
       - name: Build and push
         # The token, in the step that spends it: at job level the checkout step
-        # held it too, for no reason (est-mwm7b.3 F5).
+        # held it too, for no reason (est-mwm7b.3 F5). This is the one workflow
+        # that holds the org-wide packages token (est-mwm7b.14 option (a)):
+        # this job runs no suite code, and ci.yml's shard and ledger steps use
+        # FJ_LEDGER_TOKEN, which reaches hw-ci-ledgers only.
         env:
           REGISTRY_TOKEN: ${{ secrets.FJ_PACKAGES_TOKEN }}
         run: |
