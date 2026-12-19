@@ -405,9 +405,11 @@ DENIED_PATHS = frozenset({
 # tests/test_wfcommon_contract_pins_batch11.py; no removals or mode changes; 743 members.
 # Delta is that single test.
 # Public-tree cleanup (PR #67): receipts/ and proof/ were already ZIP-denied;
-# docs/repo-layout.md is the one new source member and the surviving admission
-# ledger fixture moved to tests/fixtures/ and stays denied; 744 members.
-APPROVED_MEMBERS_SHA256 = "fd0a01c2609da6aa171820e9fa9fc844e227d5b20deadc4a8ef5de367bd8a5df"
+# docs/repo-layout.md is the one new doc member; the surviving admission ledger
+# fixture moved to tests/fixtures/ and stays denied; the two capture assets two
+# shipped tests still read (shell.css, boot.mjs) moved to tests/fixtures/proof-capture;
+# 746 members.
+APPROVED_MEMBERS_SHA256 = "f6c9ef35ea2006d5b0fd778382f2be6a4f79ca4af3bf6fa0a7d2881c4a18818c"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

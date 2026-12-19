@@ -28,7 +28,9 @@ load boundary. Some flat root files are deliberate, not leftovers.
 and frame proofs) were source-only historical artifacts, denied from the release
 ZIP and not used by the shipped runtime. The one still-referenced ledger fixture
 now lives at `tests/fixtures/workflow-mechanic-admission-104.json` (source-only) and stays
-release-ZIP-denied with its two source-only consuming tests.
+release-ZIP-denied with its two source-only consuming tests. Two capture assets
+still read by shipped tests (`shell.css`, `boot.mjs`) moved to
+`tests/fixtures/proof-capture/`.
 
 `changelog.d/` keeps only `README.md` plus one fragment per unreleased PR, named
 by PR number (`61.md`, `62.md`, `64.md`, `66.md`); lane-token filenames were
