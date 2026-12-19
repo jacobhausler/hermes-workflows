@@ -182,6 +182,14 @@ def mutate(text, kind):
         return text.replace(PIN_CMP, 'test -n "$PIN" && { ' + PIN_CMP.split("&& ")[1] + " || : }", 1)
     if kind == "var-root-host-path":
         return text.replace(TAR_LINE, TAR_LINE + '\n          cp "$D.tgz" "$HOME/ci-ledgers/"', 1)
+    if kind == "var-indirect-host-path":
+        return text.replace(TAR_LINE, TAR_LINE + '\n          H="$HOME"\n          cp "$D.tgz" "$H/ci-ledgers/"', 1)
+    if kind == "pin-or-echo":
+        return text.replace(PIN_CMP, PIN_CMP + " || echo pin-mismatch", 1)
+    if kind == "merge-midline-filter":
+        return text.replace(DIRS_LINE, '            true && [ "$i" != 15 ] && ' + DIRS_LINE.strip(), 1)
+    if kind == "merge-dirs-commented":
+        return text.replace(DIRS_LINE, "            # " + DIRS_LINE.strip(), 1)
     if kind == "literal-host-path":
         return text.replace(TAR_LINE, TAR_LINE + '\n          cp "$D.tgz" /srv/ci-ledgers/', 1)
     if kind == "demand-no-preflight-result":
@@ -207,16 +215,45 @@ ALLOWED_ABS = {"/dev/null"}
 VAR_ROOT_PATH = re.compile(
     r"(?<=[\"'=( ])\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?:[^}]*)\}|([A-Za-z_][A-Za-z0-9_]*))/[^\s\"']*")
 URL_ROOTS = {"GITHUB_SERVER_URL", "GITHUB_REPOSITORY"}
+# Forge-provided scalars that cannot be a host directory (a run id, a sha). They may
+# sit inside an otherwise URL-rooted value (`$GITHUB_SERVER_URL/.../$GITHUB_RUN_ID`).
+# GITHUB_WORKSPACE is deliberately absent: it IS a host path.
+FORGE_SCALARS = {"GITHUB_RUN_ID", "GITHUB_RUN_NUMBER", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA",
+                 "GITHUB_EVENT_NAME", "GITHUB_ACTOR", "GITHUB_JOB", "GITHUB_REF_NAME"}
 EXPR_FOLD = re.compile(r"\$\{\{.*?\}\}")
 ASSIGN = re.compile(r"(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)=(\"[^\"]*\"|'[^']*'|`\$\([^`]*\)`|[^\s]*)")
 
 
-def _path_roots(shell):
+WF_ENV_LINE = re.compile(r"(?m)^  ([A-Za-z_][A-Za-z0-9_]*):[ ]+(\S+)")
+
+
+def _bare_env_names(text):
+    """the workflow-level `env:` names whose literal value holds no `/` and no `$`:
+    the workflow's own constants (LEDGERS, LEDGER_OWNER). They are bare names, so a
+    path rooted at one is relative, not an absolute host directory."""
+    m = re.search(r"(?m)^env:\n((?:  [^\n]*\n)*)", text)
+    names = set()
+    if not m:
+        return names
+    for mm in WF_ENV_LINE.finditer(m.group(1)):
+        val = mm.group(2).strip("\"'")
+        if "/" not in val and "$" not in val:
+            names.add(mm.group(1))
+    return names
+
+
+def _path_roots(shell, base=()):
     """the variable names a step may root a path on: the URL roots above, plus any
     name the step assigns itself from one of them, from `mktemp` (a per-run temp
-    dir, not shared state), or from a value with no `/` in it (a hostname or a bare
-    name, so the expansion is relative, not an absolute host directory)."""
-    allowed = set(URL_ROOTS)
+    dir, not shared state), or from a literal value with no `/` in it (a hostname
+    or a bare name, so the expansion is relative, not an absolute host directory).
+
+    A value carrying a `$` expansion is admitted only when EVERY variable it
+    expands is already admitted (resolved by the fixpoint loop below): est-mwm7b.20
+    item 2 — `H="$HOME"` has no `/` in it, so the old bare-value branch admitted it
+    and `cp x "$H/ci-ledgers/"` stayed green; `$HOME` is not a URL root and never
+    becomes one."""
+    allowed = set(URL_ROOTS) | set(base)
     grew = True
     while grew:
         grew = False
@@ -224,8 +261,16 @@ def _path_roots(shell):
             name, value = m.group(1), m.group(2)
             if name in allowed:
                 continue
-            if ("mktemp" in value or "/" not in value.strip("\"'")
-                    or any(("$" + a) in value or ("${" + a) in value for a in allowed)):
+            bare = value.strip("\"'")
+            if "mktemp" in value:
+                allowed.add(name)
+                grew = True
+            elif "$" in bare:
+                refs = re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", bare)
+                if refs and all(r in allowed or r in FORGE_SCALARS for r in refs):
+                    allowed.add(name)
+                    grew = True
+            elif "/" not in bare:
                 allowed.add(name)
                 grew = True
     return allowed
@@ -247,7 +292,7 @@ def written_paths(text):
         folded = re.sub(r"\$\([^)]*\)", "CMD", re.sub(r"\$\{[^}]*\}", "", shell))
         found |= {m.group(0) for m in ABS_PATH.finditer(folded)}
         expressions = EXPR_FOLD.sub("EXPR", shell)
-        roots = _path_roots(expressions)
+        roots = _path_roots(expressions, _bare_env_names(text))
         for m in VAR_ROOT_PATH.finditer(expressions):
             if (m.group(1) or m.group(2)) not in roots:
                 found.add(m.group(0))
@@ -267,6 +312,9 @@ check("…and the host-path scan is not literal-only: a variable-rooted host dir
       "literal one each redden it (FU-3)",
       any(o.startswith("$HOME/ci-ledgers/") for o in host_path_offences(mutate(ci, "var-root-host-path")))
       and bool(host_path_offences(mutate(ci, "literal-host-path"))))
+check("…and a variable holding an expansion is not a root: H=\"$HOME\" then a path off $H reddens "
+      "the scan (est-mwm7b.20 item 2)",
+      any(o.startswith("$H/ci-ledgers/") for o in host_path_offences(mutate(ci, "var-indirect-host-path"))))
 
 shards = int(re.search(r'^\s+SHARDS: "(\d+)"$', ci, re.M).group(1))
 matrix = re.search(r"shard: \[([0-9, ]+)\]", ci).group(1)
@@ -309,7 +357,10 @@ def loop_body(shell):
 # `[ "$i" = 15 ] && continue` sit there green — the fan-in then refused the missing
 # lane instead of merging every lane, and the contract saw nothing (est-mwm7b.13 FU-1).
 LOOP_SKIP = re.compile(r"\b(?:continue|break|if|elif|else|case|fi|test)\b")
-LOOP_FILTER = re.compile(r"(?m)^\s*\[")
+# A filter need not start the line: `true && [ "$i" != 15 ] && dirs=…` passed the
+# line-anchored form (est-mwm7b.20 item 4), so match `[` / `[[` anywhere a command
+# could start.
+LOOP_FILTER = re.compile(r"(?:^|[;&|(]|&&)\s*\[\[?(?=\s)")
 
 
 def merge_loop_offences(text):
@@ -325,8 +376,9 @@ def merge_loop_offences(text):
     m = LOOP_FILTER.search(body)
     if m:
         bad.append("a `[ … ]` filter in the loop body")
-    if DIRS_LINE.strip() not in body:
-        bad.append(f"dirs is not built from every $i (want the verbatim `{DIRS_LINE.strip()}`)")
+    if DIRS_LINE.strip() not in [ln.strip() for ln in body.split("\n")]:
+        bad.append(f"dirs is not built from every $i (want the verbatim `{DIRS_LINE.strip()}` "
+                   "on its own line)")
     return bad
 
 
@@ -336,6 +388,11 @@ check("…and the merge pin has teeth: a `[ \"$i\" = 15 ] && continue` or a `tes
       "line reddens it (FU-1)",
       any("skip keyword" in o for o in merge_loop_offences(mutate(ci, "merge-continue")))
       and bool(merge_loop_offences(mutate(ci, "merge-test-filter"))))
+check("…and a mid-line `[ … ]` filter or a commented-out dirs line each redden it "
+      "(est-mwm7b.20 item 4)",
+      any("filter in the loop body" in o for o in merge_loop_offences(mutate(ci, "merge-midline-filter")))
+      and any("dirs is not built from every $i" in o
+              for o in merge_loop_offences(mutate(ci, "merge-dirs-commented"))))
 check("gates needs every leg and demands preflight and plugin-contract",
       "needs: [preflight, gates-shard, plugin-contract]" in ci
       and 'needs.plugin-contract.result }}" = "success"' in ci
@@ -378,7 +435,9 @@ PIN_STEP = "Image pin equals the CI pin"
 # A comparison whose failure is swallowed is not a check: the review's other
 # spelling of the same hole was `test "$IMG" = "$PIN" || true` sitting green at
 # head, because the pin rule looked only for the comparison (est-mwm7b.13 FU-2).
-LAUNDER = re.compile(r"\|\|\s*(?:true|:)(?![\w-])")
+# Naming only `true` and `:` let `|| echo pin-mismatch` through, so ANY `||` on
+# the comparison line launders it (est-mwm7b.20 item 3).
+LAUNDER = re.compile(r"\|\|")
 
 
 def pin_step_offences(text):
@@ -408,6 +467,9 @@ check("every job that runs tests asserts the image's baked pin, compares it, and
 check("…and the pin has teeth: `|| true` and `|| :` on the comparison each redden it (FU-2)",
       all(any("launders" in o for o in pin_step_offences(mutate(ci, kind)))
           for kind in ("pin-true", "pin-colon")))
+check("…and any other `||` after the comparison reddens it too: `|| echo pin-mismatch` "
+      "(est-mwm7b.20 item 3)",
+      any("launders" in o for o in pin_step_offences(mutate(ci, "pin-or-echo"))))
 # The separately deployed image workflow still consumes the generated pin at
 # this compatibility path. The byte-equality gate above ties it to Forgejo.
 check("image build reads the generated mirror pin",
@@ -478,14 +540,15 @@ jobs:
       - uses: actions/checkout@v4
       - run: echo ${{ secrets.FJ_ESTATE_TOKEN }}
 """
-_with_tempdir = tempfile.TemporaryDirectory()
-_fx_dir = Path(_with_tempdir.name)
-(_fx_dir / "extra.yaml").write_text(EXTRA_YAML, encoding="utf-8")
+with tempfile.TemporaryDirectory() as _fx_td:
+    _fx_dir = Path(_fx_td)
+    (_fx_dir / "extra.yaml").write_text(EXTRA_YAML, encoding="utf-8")
+    _fx_found = [p.name for p in workflow_files(_fx_dir)]
 _fx_offences = wf_file_offences(EXTRA_YAML, {"hwci"})
 check("…and the rules glob both extensions Forgejo reads: a third workflow named "
       "extra.yaml is found, and its hosted action / ubuntu-latest / FJ_ESTATE_TOKEN "
       "each break one rule (FU-4)",
-      [p.name for p in workflow_files(_fx_dir)] == ["extra.yaml"]
+      _fx_found == ["extra.yaml"]
       and len(_fx_offences) == 3 and all(v is not None for v in _fx_offences.values()))
 
 # est-mwm7b.8: cancel is not a lever on this build (404 on the run-cancel
@@ -727,6 +790,34 @@ def name_is_encoded():
             and " " not in seen[0].full_url)
 
 
+def empty_sweep_silent():
+    """a sweep with nothing stale writes zero bytes, so the workflow's
+    `while read -r v` loop runs zero times instead of firing `drop : 404`."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Forge(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"[]")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Forge)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    buf = io.StringIO()
+    try:
+        rc = ledger_sweep.main(["--api", f"http://127.0.0.1:{srv.server_port}/api/v1/packages/org",
+                                "--name", "hw-ci-ledgers"], now=_now, out=buf)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    return rc == 0 and buf.getvalue() == ""
+
+
 SWEEP_LEGS = [
     ("the sweep pages until an empty page, and reports a version once",
      lambda: (lambda sink: ledger_sweep.stale_versions(fake_store({1: _rows, 2: _page2}, sink),
@@ -745,6 +836,8 @@ SWEEP_LEGS = [
     ("the sweep's CLI reads its forge token from the step env and refuses it on argv", cli_token_from_env),
     ("a non-list page stops the sweep on that page, visibly, without paging to the bound", non_list_page),
     ("the sweep percent-encodes the package name it filters on", name_is_encoded),
+    ("the sweep's CLI prints nothing when no version is stale — an empty line would fire "
+     "one DELETE with an empty version (est-mwm7b.20 L-1)", empty_sweep_silent),
 ]
 if hasattr(ledger_sweep, "stale_versions") and hasattr(ledger_sweep, "main"):
     for _name, _leg in SWEEP_LEGS:
@@ -922,6 +1015,35 @@ check("the token split: ci.yml names only the ledger-only token in the four step
       not ledger_token_offences(ci, img), "; ".join(ledger_token_offences(ci, img)))
 _org_back = ci.replace(f"secrets.{LEDGER_TOKEN}", "secrets.FJ_PACKAGES_TOKEN", 1)
 _ledger_in_img = img.replace("secrets.FJ_PACKAGES_TOKEN", f"secrets.{LEDGER_TOKEN}", 1)
+# est-mwm7b.20 item 1: the ledger token is never a command-line argument. `$FJ` may
+# appear only in the curl config header that rides stdin (`header = "Authorization:
+# token $FJ"`), because argv sits in the process's cmdline listing readable by every
+# same-uid process for the command's whole life.
+FJ_CONFIG_LINE = re.compile(r'^header = "Authorization: token \$\{?FJ\}?"$')
+
+
+def argv_token_offences(text):
+    """`$FJ` on a command line in a ledger-token step, as a list (empty = stdin only)."""
+    bad = []
+    for step in LEDGER_STEPS:
+        for line in run_text(one_step(text, step)).split("\n"):
+            if line.strip().startswith("#"):
+                continue                      # a comment is not a command line
+            if "$FJ" in line or "${FJ}" in line:
+                if FJ_CONFIG_LINE.match(line.strip()) is None:
+                    bad.append(f"{step}: $FJ on a line that is not a curl stdin config header "
+                               f"({line.strip()[:80]})")
+    return bad
+
+
+check("no ledger-token step puts $FJ on any argv: the header rides curl's stdin config only "
+      "(est-mwm7b.20 item 1)",
+      not argv_token_offences(ci), "; ".join(argv_token_offences(ci)))
+_ARGV_MUTANT = ci.replace('fj -s -o /dev/null -X DELETE "$URL" || true',
+                          'curl -s -o /dev/null -X DELETE -H "Authorization: token $FJ" "$URL" || true', 1)
+check("…and the argv pin has teeth: a `-H \"Authorization: token $FJ\"` curl call reddens it",
+      _ARGV_MUTANT != ci and any("not a curl stdin config header" in o
+                                 for o in argv_token_offences(_ARGV_MUTANT)))
 check("…and the split pin has teeth: the shard publish step back on the org-wide token, "
       "or the ledger token in ci-image.yml, each reddens it",
       _org_back != ci and any("org-wide" in o for o in ledger_token_offences(_org_back, img))
