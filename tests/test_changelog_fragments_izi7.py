@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "changelog_assemble.py"
@@ -277,6 +278,56 @@ r = subprocess.run([sys.executable, str(SCRIPT), *fold_args(d)], capture_output=
 check("a partial match refuses and preserves both fragments and the changelog",
       r.returncode == 1 and "already folded" in r.stderr and log.read_bytes() == folded
       and (d / "changelog.d" / "531.md").exists() and (d / "changelog.d" / "532.md").exists(), r)
+shutil.rmtree(d)
+
+# --- 5a.1 release folds publish and verify a version heading --------------------
+for source, expected_prefix in (
+    ("# Changelog\n\n## 1.4.0 — 2026-12-01\n\n- shipped entry\n",
+     "## 1.4.1\n\n- fix: release witness A\n\n- fix: release witness B\n\n"),
+    (CHANGELOG,
+     "## 1.4.1\n\n- fix: release witness A\n\n- fix: release witness B\n\n"
+     "- old entry, hand-written, must survive verbatim\n"
+     "  with its continuation line\n\n"),
+):
+    d = tree({"530.md": "fix: release witness A\n", "531.md": "fix: release witness B\n"}, source)
+    log = d / "CHANGELOG.md"
+    args = (*fold_args(d), "--release-version", "1.4.1")
+    expected = "# Changelog\n\n" + expected_prefix + source[source.index("## 1.4.0"):]
+    killed = kill_at("os.remove", 0, "531.md", *args)
+    check("versioned fold publishes correct bytes before consuming fragments",
+          killed.returncode == -signal.SIGKILL and log.read_text() == expected
+          and not (d / "changelog.d" / "530.md").exists()
+          and (d / "changelog.d" / "531.md").is_file(), killed)
+    r = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, timeout=20)
+    check("versioned fold resumes under the same heading without changing the changelog",
+          r.returncode == 0 and "already folded: consumed 1" in r.stdout
+          and log.read_text() == expected and not list((d / "changelog.d").glob("*.md")), r)
+    (d / "changelog.d" / "532.md").write_text("fix: not in the published section\n")
+    r = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, timeout=20)
+    check("versioned fold never appends a new fragment to an existing release",
+          r.returncode == 1 and log.read_text() == expected
+          and (d / "changelog.d" / "532.md").exists(), r)
+    shutil.rmtree(d)
+
+d = tree({"531.md": "fix: do not consume without a verified heading\n"}, CHANGELOG)
+log = d / "CHANGELOG.md"
+replace = clg._replace
+# Simulate a write that returned successfully but left the old heading on disk.
+def wrong_heading(path: Path, text: str) -> None:
+    replace(path, text.replace("## 1.4.1\n", "## Unreleased\n", 1))
+
+with patch.object(clg, "_replace", wrong_heading):
+    rc = clg.main([*fold_args(d), "--release-version", "1.4.1"])
+check("a wrong on-disk heading fails the cut and retains its fragment",
+      rc == 1 and "## Unreleased\n" in log.read_text() and (d / "changelog.d" / "531.md").exists(), rc)
+shutil.rmtree(d)
+
+d = tree({"531.md": "bump: minor\n\nVersion floor witness.\n"}, CHANGELOG)
+r = subprocess.run([sys.executable, str(SCRIPT), *fold_args(d), "--release-version", "1.4.1"],
+                   capture_output=True, text=True, timeout=20)
+check("versioned fold refuses below the fragment floor without writes",
+      r.returncode == 1 and "fragment floor v1.5.0" in r.stderr
+      and (d / "CHANGELOG.md").read_text() == CHANGELOG and (d / "changelog.d" / "531.md").exists(), r)
 shutil.rmtree(d)
 
 # --- 5b. archive is opt-in once, then rolls whole release blocks ----------------
