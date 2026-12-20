@@ -1,0 +1,223 @@
+# pin_delta_check allow-list evidence: HERMES_PIN v0.23.6 (a6d60eda2a) -> v1.0.4 (3158e0779a)
+# Generated from scripts/pin_delta_check.py over the exact tag-pair delta and adjudicated
+# per class, 2026-12-19 (re-pin lane, est-jponq.68 pinmigrate; same 199 findings adjudicated
+# 2026-12-15 on the 2.7.3 candidate and re-verified on current main).
+# Class notes (why each finding is excusable for OUR hosts):
+#   out_of_band_write — 71 findings: path CONSTANTS, f-string/message text, docstring
+#     prose, detector pattern tables, core's own tests' fixture paths, and 22 rows that
+#     are the `\.profile` regex misfire on attribute/key spellings. None performs a
+#     write at plugin import on a plugin host.
+#   syspath_import_time — 76 findings: core CLI/web/gateway bootstrap, the cron
+#     scheduler's checkout-root APPEND (core-process-local), tooling (scripts/*,
+#     evals/*, apps/docs/scripts/*, apps/desktop/scripts/*) and test bootstrap
+#     (tests/**). Plugin imports never pull these modules.
+#   detach_or_daemonize — 27 findings: core terminal/MCP/browser process management
+#     with a teardown/watchdog in the same module; detector pattern literals and tests
+#     carry no host effect. The 133387 class (hand-off with no teardown leg) does not
+#     recur.
+#   launchd_plist_persistence — 12 findings: lowercase `keepalive` prose/identifiers
+#     matching the plist keyword, HTTP keepalive names and tests; no launchd plist is
+#     installed.
+#   launchctl_submit / systemd_unit — 11 findings: operator-invoked gateway migration
+#     plan strings with paired teardown, and tests; no install at import or on plugin
+#     hosts.
+#   cron_install — 2 findings: approval-floor and keep-host tests only.
+apps/desktop/scripts/perf/gateway_attach_bench.py:syspath_import_time
+apps/desktop/src/contrib/__fixtures__/contract-probe/plugin.js:out_of_band_write
+apps/docs/scripts/extract-plugins.py:syspath_import_time
+apps/docs/scripts/extract-skills.py:syspath_import_time
+apps/docs/scripts/fetch-plugin-stars.py:syspath_import_time
+apps/docs/scripts/generate-skill-docs.py:syspath_import_time
+browser/session_sandbox.py:detach_or_daemonize
+cron/scheduler.py:syspath_import_time
+cron/scheduler_preflight.py:out_of_band_write
+docker/stage2-hook.sh:out_of_band_write
+evals/compaction/runner.py:syspath_import_time
+evals/core_tool_deferral/worker.py:syspath_import_time
+evals/desktop_mcp_oauth/backend_http_fixture.py:syspath_import_time
+evals/gateway_failure_ownership/probe.py:syspath_import_time
+evals/mcp_device_flow.py:syspath_import_time
+evals/native_compaction/ab_checkpoint_preflight.py:syspath_import_time
+evals/openrouter_pkce_ab/harness.py:syspath_import_time
+evals/postmortem/live_ab/cache_prefix_live.py:syspath_import_time
+evals/postmortem/live_ab/cache_prefix_wire.py:syspath_import_time
+evals/postmortem/live_ab/goal_judge_wait.py:syspath_import_time
+evals/postmortem/review_probes/goal_repaste_probe.py:syspath_import_time
+evals/postmortem/review_probes/goal_scope_probe.py:syspath_import_time
+evals/postmortem/review_probes/rewrite_hint_probe.py:syspath_import_time
+evals/schema_dedupe/worker.py:syspath_import_time
+evals/tts_connections_deferral/worker.py:syspath_import_time
+gateway/platforms/base.py:syspath_import_time
+gateway/run_goals.py:out_of_band_write
+gateway/run_inbound.py:out_of_band_write
+gateway/run_turn.py:out_of_band_write
+gateway/slash_commands.py:detach_or_daemonize
+hermes_cli/_startup_fast.py:out_of_band_write
+hermes_cli/bundle_migration/inspect.py:out_of_band_write
+hermes_cli/bundle_migration/launchers.py:out_of_band_write
+hermes_cli/bundle_migration/pending_state.py:out_of_band_write
+hermes_cli/bundle_migration/service_handoff.py:out_of_band_write
+hermes_cli/bundle_migration/services.py:out_of_band_write
+hermes_cli/cron.py:syspath_import_time
+hermes_cli/gateway.py:detach_or_daemonize
+hermes_cli/gateway_client.py:launchd_plist_persistence
+hermes_cli/gateway_migrate_backends_plan.py:launchctl_submit
+hermes_cli/gateway_setup_service.py:systemd_unit
+hermes_cli/image_provenance.py:out_of_band_write
+hermes_cli/main.py:syspath_import_time
+hermes_cli/main_container.py:detach_or_daemonize
+hermes_cli/managed_scope.py:out_of_band_write
+hermes_cli/serve_cutover.py:out_of_band_write
+hermes_cli/ssh_workspace_fs.py:out_of_band_write
+hermes_cli/web_routers/desktop_plugins.py:out_of_band_write
+hermes_cli/web_routers/mcp.py:out_of_band_write
+hermes_cli/web_routers/sessions.py:out_of_band_write
+hermes_cli/web_server.py:syspath_import_time
+hermes_cli/web_server_keepalive.py:launchd_plist_persistence
+hermes_cli/windows_package_update_gateways.py:out_of_band_write
+hermes_constants_scratch_detach.py:detach_or_daemonize
+optional-skills/creative/comfyui/scripts/run_workflow.py:syspath_import_time
+optional-skills/devops/watchers/scripts/watch_rss.py:syspath_import_time
+optional-skills/productivity/google-workspace/scripts/google_api.py:syspath_import_time
+optional-skills/productivity/google-workspace/scripts/gws_bridge.py:syspath_import_time
+plugins/platforms/slack/adapter.py:syspath_import_time
+scripts/build_model_catalog.py:syspath_import_time
+scripts/build_skills_index.py:syspath_import_time
+scripts/bundles/desktop.py:syspath_import_time
+scripts/check-windows-footguns.py:detach_or_daemonize
+scripts/check-windows-footguns.py:syspath_import_time
+scripts/check_config_yaml_readers.py:syspath_import_time
+scripts/check_config_yaml_writers.py:syspath_import_time
+scripts/check_detached_spawns.py:syspath_import_time
+scripts/check_dotenv_readers.py:syspath_import_time
+scripts/check_profile_create_entry.py:syspath_import_time
+scripts/check_profile_scope_patterns.py:syspath_import_time
+scripts/check_tool_discovery.py:syspath_import_time
+scripts/ci/check_agents_md_size.py:syspath_import_time
+scripts/ci/classify_changes.py:syspath_import_time
+scripts/ci/desktop_build_cache.py:syspath_import_time
+scripts/ci/lint_baseline.py:syspath_import_time
+scripts/ci/refresh_slice_weights.py:syspath_import_time
+scripts/ci/setup_toolchain.py:syspath_import_time
+scripts/ci/timings_report.py:syspath_import_time
+scripts/ci/windows_journeys.py:syspath_import_time
+scripts/desktop_rig/procs.py:detach_or_daemonize
+scripts/desktop_rig/scenarios/group_chat_mirror_scope.py:out_of_band_write
+scripts/gen_plugin_api_docs.py:syspath_import_time
+scripts/install_root_lint.py:syspath_import_time
+scripts/move/generate_shims.py:syspath_import_time
+scripts/move/rewrite_docs.py:syspath_import_time
+scripts/pre_push.py:syspath_import_time
+scripts/release.py:syspath_import_time
+scripts/render-builds-table.py:syspath_import_time
+scripts/run_tests_parallel.py:syspath_import_time
+scripts/termux/stage_apt_repo.py:syspath_import_time
+speech/wake_word/phrases.py:out_of_band_write
+terminal_backends/process_registry.py:detach_or_daemonize
+terminal_backends/remote_common.py:detach_or_daemonize
+tests/agent/test_command_secret_source.py:syspath_import_time
+tests/agent/test_context_compressor_cross_session_guard.py:syspath_import_time
+tests/agent/test_context_compressor_session_end_clears_state.py:syspath_import_time
+tests/agent/test_env_credential_turn_refresh.py:syspath_import_time
+tests/agent/test_session_reset_fix.py:syspath_import_time
+tests/approval/test_approval.py:out_of_band_write
+tests/approval/test_approval_quoted_words.py:cron_install
+tests/approval/test_approval_quoted_words.py:detach_or_daemonize
+tests/approval/test_hardline_wrappers_attached.py:detach_or_daemonize
+tests/approval/test_hardline_wrappers_attached.py:out_of_band_write
+tests/approval/test_unattended_context_stack.py:out_of_band_write
+tests/approval/test_unattended_remote_vcs.py:out_of_band_write
+tests/browser/test_browser_sandbox_stop_identity.py:out_of_band_write
+tests/ci/docker_preview/test_oci.py:out_of_band_write
+tests/ci/docker_preview/test_publish.py:out_of_band_write
+tests/ci/docker_preview/test_registry.py:out_of_band_write
+tests/ci/test_catalog_trusted_tier_approval.py:syspath_import_time
+tests/ci/test_check_line_endings.py:syspath_import_time
+tests/ci/test_codeql_maintenance.py:syspath_import_time
+tests/conftest.py:syspath_import_time
+tests/cron/test_cron_incidents.py:syspath_import_time
+tests/cron/test_cron_script.py:syspath_import_time
+tests/cron/test_lifecycle_guard_interpreter_mentions.py:systemd_unit
+tests/cron/test_preflight_config.py:syspath_import_time
+tests/e2e/core/upgrade/test_fresh_process_entrypoints.py:systemd_unit
+tests/gateway/relay/test_relay_media.py:out_of_band_write
+tests/gateway/test_audio_file_vs_voice_note.py:out_of_band_write
+tests/gateway/test_chat_completions_approval.py:launchd_plist_persistence
+tests/gateway/test_discord_voice_mixer.py:syspath_import_time
+tests/gateway/test_messaging_file_attach.py:out_of_band_write
+tests/gateway/test_native_media_buffer.py:out_of_band_write
+tests/gateway/test_session_a2a.py:launchd_plist_persistence
+tests/gateway/test_slack_plugin_action_handlers.py:syspath_import_time
+tests/gateway/test_user_device_bridge.py:detach_or_daemonize
+tests/gateway/test_user_device_bridge.py:out_of_band_write
+tests/gateway/test_user_device_computer_use.py:out_of_band_write
+tests/gateway/test_yolo_command.py:out_of_band_write
+tests/hermes_cli/gateway_migrate_backends_apply/test_idle_gateway.py:systemd_unit
+tests/hermes_cli/test_approvals_suggest.py:out_of_band_write
+tests/hermes_cli/test_approvals_suggest.py:systemd_unit
+tests/hermes_cli/test_bundle_migration.py:out_of_band_write
+tests/hermes_cli/test_bundle_migration_handoff.py:out_of_band_write
+tests/hermes_cli/test_bundle_migration_services.py:out_of_band_write
+tests/hermes_cli/test_config_store.py:out_of_band_write
+tests/hermes_cli/test_container_aware_cli.py:detach_or_daemonize
+tests/hermes_cli/test_container_aware_cli.py:out_of_band_write
+tests/hermes_cli/test_gateway_agent_clip_staging.py:out_of_band_write
+tests/hermes_cli/test_gateway_appimage_ld_library_path.py:out_of_band_write
+tests/hermes_cli/test_gateway_client_keepalive.py:launchd_plist_persistence
+tests/hermes_cli/test_gateway_migrate_backends_multiplex_undo.py:systemd_unit
+tests/hermes_cli/test_gateway_previous_release_owner.py:systemd_unit
+tests/hermes_cli/test_gateway_service_choice.py:launchctl_submit
+tests/hermes_cli/test_gateway_service_choice.py:systemd_unit
+tests/hermes_cli/test_import_keep_host.py:cron_install
+tests/hermes_cli/test_kanban_goal_judge_affinity.py:syspath_import_time
+tests/hermes_cli/test_local_qwen4exp_pricing.py:out_of_band_write
+tests/hermes_cli/test_managed_scope.py:out_of_band_write
+tests/hermes_cli/test_plugins_tool_start_and_attribution.py:out_of_band_write
+tests/hermes_cli/test_reload_env_terminal_bridge.py:out_of_band_write
+tests/hermes_cli/test_session_tool_output_previews.py:out_of_band_write
+tests/hermes_cli/test_stt_picker.py:syspath_import_time
+tests/hermes_cli/test_terminal_env_bridge.py:out_of_band_write
+tests/hermes_cli/test_update_contract.py:out_of_band_write
+tests/hermes_cli/test_web_fs_rename.py:out_of_band_write
+tests/hermes_cli/test_web_server_ws_ping.py:launchd_plist_persistence
+tests/hermes_cli/test_webapp_relay_proxy.py:launchd_plist_persistence
+tests/install/e2e-assets/leg_retry.py:detach_or_daemonize
+tests/install/e2e-assets/leg_retry.py:syspath_import_time
+tests/scripts/install/test_install_e2e_leg_retry.py:detach_or_daemonize
+tests/scripts/test_bundle_native.py:out_of_band_write
+tests/scripts/test_check_no_tmp_literals.py:out_of_band_write
+tests/scripts/test_desktop_rig.py:detach_or_daemonize
+tests/scripts/test_pre_push.py:detach_or_daemonize
+tests/scripts/test_pre_push.py:out_of_band_write
+tests/scripts/test_termux_validate_installed.py:detach_or_daemonize
+tests/security/test_gitspawn_config_injection.py:out_of_band_write
+tests/skills/test_skill_dev_servers.py:detach_or_daemonize
+tests/speech/test_voice_mode.py:out_of_band_write
+tests/speech/test_wake_word_phrase_routes.py:out_of_band_write
+tests/terminal_backends/test_ssh_remote_kill.py:detach_or_daemonize
+tests/test_hermes_constants.py:out_of_band_write
+tests/test_live_system_guard.py:detach_or_daemonize
+tests/test_live_system_guard_self_test.py:systemd_unit
+tests/test_scratch_dir.py:detach_or_daemonize
+tests/tools/builtin/files/test_guards.py:out_of_band_write
+tests/tools/builtin/files/test_patch.py:out_of_band_write
+tests/tools/mcp/test_mcp_keepalive_probe.py:launchd_plist_persistence
+tests/tools/mcp/test_mcp_pure_contracts.py:out_of_band_write
+tests/tools/test_docker_root_path_order.py:out_of_band_write
+tests/tools/test_local_env_plugin_strip.py:out_of_band_write
+tests/tools/test_skills_guard.py:detach_or_daemonize
+tests/tools/test_tool_search.py:syspath_import_time
+tests/tui_gateway/test_approval_pending_no_wait.py:out_of_band_write
+tests/tui_gateway/test_event_publisher.py:launchd_plist_persistence
+tests/tui_gateway/test_git_probe_warm.py:detach_or_daemonize
+tests/tui_gateway/test_tui_gateway_server_dispatch_and_redirect.py:out_of_band_write
+tests/tui_gateway/test_tui_gateway_server_history_guards.py:out_of_band_write
+tests/tui_gateway/test_tui_gateway_server_prompt_submit.py:out_of_band_write
+tests/tui_gateway/test_ws_keepalive_strikes.py:launchd_plist_persistence
+tools/builtin/files/guards.py:out_of_band_write
+tools/builtin/files/search.py:detach_or_daemonize
+tools/computer_use/cua_backend_device.py:detach_or_daemonize
+tools/mcp/connection.py:launchd_plist_persistence
+tools/mcp/errors.py:launchd_plist_persistence
+tools/skills_guard.py:detach_or_daemonize
+tui_gateway/hosted_room_service.py:out_of_band_write

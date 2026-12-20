@@ -48,10 +48,13 @@
 # after the fan-in for coverage the shards had already banked.
 # Concurrency cancels superseded pushes instead of queueing a second full pass.
 #
-# HERMES_PIN = the CI core pin, tag v0.23.6 (current stable; still carries the
-# private-import lint first shipped in v0.22.0, so tests/test_private_core_imports.py
-# RUNS — 10/10 allow-list rows exact at the ship20 tip — instead of skipping.
+# HERMES_PIN = the CI core pin, tag v1.0.4 (3158e0779add50282a6fa69e16e4eb2a26a9a623).
 # Re-pin probe
+# 2026-12-19 (v0.23.6 -> v1.0.4, est-jponq.68 pinmigrate): pin_delta_check over the
+# exact delta reports 199 findings, all adjudicated per class in
+# docs/pin-delta-v1.0.4-allowlist.txt; pin_delta_check with that allowlist exits 0.
+# The private-import lint first shipped in v0.22.0 still runs at the tag.
+# Prior probe
 # 2026-12-02 (v0.23.5 -> v0.23.6): every consumed symbol exists at the tag and
 # the contract suites pass at it (test_upstream_hook_contract PASS,
 # test_private_core_imports 10/10 exact on a full tag checkout, softguard
@@ -130,7 +133,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  HERMES_PIN: @{pin}   # v0.23.6 (peeled commit of tag v0.23.6)
+  HERMES_PIN: @{pin}   # v1.0.4 (peeled commit of tag v1.0.4)
   SHARDS: 8
 
 jobs:
