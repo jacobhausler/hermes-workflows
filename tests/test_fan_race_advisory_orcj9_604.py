@@ -364,5 +364,39 @@ check("173-1: a shelved 9-item no-policy fan carries BOTH rows and no contradict
       "saved" in res and len(_cell) == 1 and len(race_rows(_sw)) == 1
       and "waits for every item" not in _cell[0], _sw)
 
+# ---- review residuals: four runner faces the direct helper probes contradicted
+# 1) explicit 3-of-3: a full bar IS every item.
+_r = _cell_rows([fan(items=["a", "b", "c"], extra={"quorum": 3})])
+check("173-1 review: an explicit 3-of-3 bar says it waits for every item, never 'not at every item'",
+      len(_r) == 1 and "waits for every item" in _r[0]
+      and "3 of 3" in _r[0] and "not at every item" not in _r[0], _r)
+# 2) implicit 2-of-3 with quorum_drain_s=0: runner runs the FULL cancel at the
+#    quorum moment, so the cell row must not claim running lanes still land.
+_r = _cell_rows([fan(items=["a", "b", "c"], extra={"quorum_drain_s": 0})])
+_race = F([fan(items=["a", "b", "c"], extra={"quorum_drain_s": 0})])
+check("173-1 review: implicit 2-of-3 with drain=0 — cell names the bar only, race says running lanes stop at the quorum moment",
+      len(_r) == 1 and "2 of 3" in _r[0] and "running lanes still land" not in _r[0]
+      and len(_race) == 1 and "stopped at the quorum moment" in _race[0]["msg"]
+      and "still land" not in _race[0]["msg"], (_r, _race))
+# 3) explicit 2-of-3 with drain=5: the cell row has no straggler claim at all,
+#    and the implicit-race advisory is silent for an authored quorum.
+_r = _cell_rows([fan(items=["a", "b", "c"], extra={"quorum": 2, "quorum_drain_s": 5})])
+check("173-1 review: explicit 2-of-3 with drain=5 names the authored bar and makes no straggler claim",
+      len(_r) == 1 and "commits at its authored quorum (2 of 3)" in _r[0]
+      and "cancel at the quorum moment" not in _r[0]
+      and "still land" not in _r[0] and F([fan(items=["a", "b", "c"],
+          extra={"quorum": 2, "quorum_drain_s": 5})]) == [], _r)
+# 4) implicit 2-of-3 with no authored window: the zero-loss default leaves
+#    running lanes in flight, and the race row says so.
+_race = F([fan(items=["a", "b", "c"])])
+check("173-1 review: implicit 2-of-3 with no drain says running lanes are never auto-cancelled",
+      len(_race) == 1 and "never auto-cancelled" in _race[0]["msg"]
+      and "land their answers" in _race[0]["msg"], _race)
+# seconds: a positive sub-microsecond fraction must not format as '0'.
+_rows = F([fan(items=[str(i) for i in range(9)], extra={"quorum_drain_s": 0.0000004})])
+check("173-3 review: a positive sub-second window never renders zero (0.0000004s)",
+      len(_rows) == 1 and "0.0000004s" in _rows[0]["msg"]
+      and "0s drain" not in _rows[0]["msg"], _rows)
+
 print("FAILURES" if fails else "ALL PASS")
 sys.exit(1 if fails else 0)

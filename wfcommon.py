@@ -7785,10 +7785,12 @@ def fan_quorum_face(fo, n_wave):
 
 def fanout_cell_wait_clause(fo):
     """How a fan-out's wave WAITS, for the uncelled-fan advisory (est-sy342.173
-    item 1): "waits for every item" is true ONLY on a wait-all wave — the
-    authored quorum_mode:"all" opt-out, or n<=2 with no authored bar. An
-    explicit `quorum` and the 2.0 default race at n>=3 commit at their bar and
-    cancel the stragglers there, so the clause says that instead."""
+    item 1): names the commit bar without duplicating straggler claims, which
+    belong to the race advisory where the runner's drain distinctions live.
+    "waits for every item" is true ONLY on a wait-all wave — the authored
+    quorum_mode:"all" opt-out, n<=2 with no authored bar, or an explicit bar
+    equal to the full item count. A lower explicit quorum and the 2.0 default
+    race at n>=3 commit at their bar instead."""
     if fo.get("quorum_mode") == "all":
         return ("waits for every item \u2014 the straggler tail blocks "
                 "everything downstream")
@@ -7797,30 +7799,36 @@ def fanout_cell_wait_clause(fo):
     n_wave = len(items) if isinstance(items, list) else None
     if bar is not None:
         if n_wave is not None:
+            if bar >= n_wave:
+                return (f"waits for every item \u2014 its authored quorum "
+                        f"({bar} of {n_wave}) is the full wave")
             return (f"commits at its authored quorum ({bar} of {n_wave}), not "
-                    "at every item \u2014 still-running stragglers cancel at "
-                    "the quorum moment")
-        return ("commits at its authored quorum, not at every item \u2014 "
-                "still-running stragglers cancel at the quorum moment")
+                    "at every item")
+        return ("commits at its authored quorum (a bar equal to the wave size "
+                "requires every item), not at every item until the wave size is known")
     if n_wave is not None:
         if n_wave < FANOUT_DEFAULT_RACE_MIN_ITEMS:
             return ("waits for every item \u2014 the straggler tail blocks "
                     "everything downstream")
         return (f"races at the implicit majority ({implicit_quorum(n_wave)} of "
-                f"{n_wave} = n//2+1), not at every item \u2014 un-started items "
-                "cancel at the quorum moment (running lanes still land)")
+                f"{n_wave} = n//2+1), not at every item")
     return ("races at the implicit majority once it launches with "
             f"{FANOUT_DEFAULT_RACE_MIN_ITEMS}+ items (n<=2 waits for every "
-            "item) \u2014 un-started items cancel at the quorum moment")
+            "item), not at every item")
 
 
 def advisory_seconds(secs):
     """Seconds for advisory text without %g's 1e+06 exponent (est-sy342.173
-    item 3): whole values print as integers, others at their own decimal form."""
-    if float(secs).is_integer():
-        return str(int(secs))
-    s = f"{float(secs):.6f}".rstrip("0").rstrip(".")
-    return s or f"{secs:g}"
+    item 3): whole values print as integers, positive fractions keep their
+    decimal form (never rounded to '0' at six places)."""
+    v = float(secs)
+    if v.is_integer():
+        return str(int(v))
+    for prec in (6, 9, 12, 15, 17):
+        s = f"{v:.{prec}f}".rstrip("0").rstrip(".")
+        if s and s not in ("0", "-0"):
+            return s
+    return repr(v)
 
 
 def fan_default_race_warnings(nodes):
@@ -7871,7 +7879,12 @@ def fan_default_race_warnings(nodes):
         # still RUNNING when the window ends are stopped there too.
         ds = fo.get("quorum_drain_s")
         drain = ""
-        if isinstance(ds, (int, float)) and not isinstance(ds, bool) and ds >= 0:
+        if ds is None:
+            # est-sy342.173 review: the runner's zero-loss default (no authored
+            # window on the implicit race) leaves running lanes in flight.
+            drain = ("lanes still RUNNING are never auto-cancelled and land "
+                     "their answers; ")
+        elif isinstance(ds, (int, float)) and not isinstance(ds, bool) and ds >= 0:
             if ds == 0:
                 # est-sy342.173 item 2: a 0 s window IS the quorum moment —
                 # the runner runs the full cancel there, so no window "ends".
