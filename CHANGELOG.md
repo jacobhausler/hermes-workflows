@@ -767,9 +767,12 @@ tests/test_docs_surface_drift.py. -->
   attempt's own spawn record, bounded by `owner_turn_cancel_s`, verdict logged as
   `node.turn_cancel why=lane_kill` and carried on the killed record). A dial that did
   not prove settlement is typed `turn_draining` — the sessions it named, the verb's
-  reason, and the viewer pid the runner did own — and the error text says the turn is
-  still draining rather than implying it ended; with no `state.db` there is no
-  canonical authority, so the record keeps its exact pre-fix bytes. Whether the
+  reason, and the viewer pid the runner did own — and only a face whose report named
+  an unsettled session says the turn is still draining; a face with no session report
+  claims the turn NOT PROVEN ENDED instead (naming the missing receipt, or a proven
+  absent gateway endpoint with no staleness proof), so no face implies a live drain
+  it did not prove; with no `state.db` there is no canonical authority, so the
+  record keeps its exact pre-fix bytes. Whether the
   gateway ends the worker and its in-flight tool inside the kill contract is core's
   decision (an interrupt lands at a message seam, and the cancel receipt reports a
   generation rather than a pid), so that half ships as an XFAIL leg, not as silence:

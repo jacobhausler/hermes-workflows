@@ -12170,7 +12170,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     # stamps the fact the dial actually PROVED (`endpoint:
                     # False`), so it is named `endpoint_absent`; the re-drive
                     # gate's `gateway_absent` stays the ONE name of the
-                    # stronger absence-PLUS-staleness PASS proof below.
+                    # stronger absence-PLUS-staleness PASS proof above, at
+                    # `_owner_turn_gate`.
                     _dr["endpoint_absent"] = True  # honest absence: only the
                                                    # proven-absent face stamps
         return {"status": "failed",
