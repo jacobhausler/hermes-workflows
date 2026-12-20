@@ -2617,8 +2617,7 @@ shutil.rmtree(root, ignore_errors=True)
 # graph carries the sibling wait gate that shields it.
 
 def drive_gap(rid, graph, gap_id, park_id, hold_id, gap="after-commit",
-              cap=20, on_log=None, bail_answer=False, bail_on_pump=False,
-              bail_on_timeout=True):
+              cap=20, on_log=None, bail_on_pump=False, bail_on_timeout=True):
     """Latch the lane `gap_id` at one of two scheduler-visible seams and release
     it at the FIRST of (the scheduler committing `gate.parked(park_id)`, the
     scheduler entering `park_gate` for `hold_id`):
@@ -2633,16 +2632,20 @@ def drive_gap(rid, graph, gap_id, park_id, hold_id, gap="after-commit",
     records its pump argument as `park_pump`: `"none"`, `"pump"`, or `""` (the
     hold never entered a park) — leg X pins that a plain hold's re-entry park
     carries NO pump. `on_log(event, run_dir)` sees every event (leg Z uses it to
-    amend mid-park). `bail_answer` posts an operator answer for `hold_id` when
-    the latch times out, and `bail_on_pump` posts it at the FIRST pump-carrying
-    entry: on a red face a PLAIN hold parked WITH a pump never takes park_gate's
-    `ht is None and pump is None` → `held` exit and has no expiry and takes no
-    verdict until someone answers, and the leg must report a red instead of
-    idling the file to the shard wall. `bail_on_timeout=False` lets the latch
-    expire WITHOUT posting an answer — the bare-shape leg (AA) must close the
-    window on the timeout alone, because a posted answer would release the
-    hold at the pick and the hold would never enter a park at all. Returns
-    (root, runs, forcing)."""
+    amend mid-park). `bail_on_timeout` posts an operator answer for `hold_id`
+    when the latch times out, and `bail_on_pump` posts it at the FIRST
+    pump-carrying entry: on a red face a PLAIN hold parked WITH a pump never
+    takes park_gate's `ht is None and pump is None` → `held` exit and has no
+    expiry and takes no verdict until someone answers, and the leg must report a
+    red instead of idling the file to the shard wall. `bail_on_timeout=False`
+    lets the latch expire WITHOUT posting an answer — the bare-shape leg (AA)
+    must close the window on the timeout alone, because a posted answer would
+    release the hold at the pick and the hold would never enter a park at all.
+    The forcing also counts `window_passes`: the distinct scheduler passes that
+    ran while the latch was held and not yet released, so a leg can pin that
+    its window really contained a pass (a starved runner that ran none must
+    read red, never green with the arm unevaluated). Returns (root, runs,
+    forcing)."""
     root, runs = fresh(rid)
     r = runs / rid
     (r / "graph.json").write_text(json.dumps({"nodes": graph}))
@@ -2653,7 +2656,7 @@ def drive_gap(rid, graph, gap_id, park_id, hold_id, gap="after-commit",
     env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
     forcing = {"held": 0, "released_at": "", "timed_out": False, "bailed": False,
                "parked_rows": 0, "first_park_ts": 0.0, "on_log": None,
-               "park_pump": ""}
+               "park_pump": "", "window_passes": 0}
     ev_rel = threading.Event()
     _gate = next(n for n in graph if n["id"] == hold_id)
     _byid = {n["id"]: n for n in graph}
@@ -2672,6 +2675,24 @@ def drive_gap(rid, graph, gap_id, park_id, hold_id, gap="after-commit",
              "fp_rule_version": WFC.FP_RULE_VERSION}))
 
     orig_ran, orig_park, orig_log = wf.run_agent_node, wf.park_gate, wf.log
+    orig_rec = wf.node_rec
+    _win_seen = set()
+
+    def rec_wrapper(r_, n_, byid_, *a, **kw):
+        # Count the distinct scheduler passes that run while the latch holds
+        # (FU-H, HOLD 29): the pass-head record read is the one call every pass
+        # makes, and `_pass_no` is the pass's own counter (read from the
+        # `_sched_tick` frame, the seam the Force class already keys on).
+        rec = orig_rec(r_, n_, byid_, *a, **kw)
+        if forcing["held"] and not forcing["released_at"]:
+            fr = sys._getframe(1)
+            while fr is not None and fr.f_code.co_name != SCHED_FRAME:
+                fr = fr.f_back
+            pn = fr.f_locals.get("_pass_no") if fr is not None else None
+            if isinstance(pn, list) and pn and pn[0] not in _win_seen:
+                _win_seen.add(pn[0])
+                forcing["window_passes"] += 1
+        return rec
 
     def ran_wrapper(*a, **k):
         node = a[3] if len(a) > 3 else k.get("node")
@@ -2715,10 +2736,12 @@ def drive_gap(rid, graph, gap_id, park_id, hold_id, gap="after-commit",
         wf.run_agent_node = ran_wrapper
         wf.park_gate = park_wrapper
         wf.log = log_wrapper
+        wf.node_rec = rec_wrapper
         with patch.dict(os.environ, env, clear=True):
             wf.main(rid)
     finally:
         wf.run_agent_node, wf.park_gate, wf.log = orig_ran, orig_park, orig_log
+        wf.node_rec = orig_rec
         ev_rel.set()
     return root, runs, forcing
 
@@ -2843,7 +2866,7 @@ DEF_X = [{"id": "H", "type": "gate", "question": "hold? answer go",
          {"id": "publish", "type": "agent", "after": ["H"], "goal": "PUBLISH-work"}]
 root, runs, x_force = drive_gap("plain_hold_popgap_156", [dict(n) for n in DEF_X],
                                 gap_id="mid", park_id="W", hold_id="H",
-                                bail_answer=True, bail_on_pump=True)
+                                bail_on_pump=True)
 o = observe(root, runs, "plain_hold_popgap_156")
 x_exit = json.loads((runs / "plain_hold_popgap_156" / "runner_exit.json")
                     .read_text()) \
@@ -2940,11 +2963,23 @@ shutil.rmtree(root, ignore_errors=True)
 # re-entry on every pump pass inside its own park, so the id outlives the
 # release; the pick then SKIPS deferred ids, which is exactly what would swallow
 # the `gate.held` announce (and the dwell re-seed and the operator wake) for a
-# re-pended gate. Today the only route that re-pends a released gate is the
-# reload, and the reload clears the set with the announce memory — so the fix
-# (discard on every park exit) is behaviour-neutral and THIS leg is the pin for
-# the law the stale member would otherwise break: a re-pended deferred hold
-# re-announces for its new efp.
+# re-pended gate. TWO routes re-pend a released gate: the reload (which clears
+# the announce memory with the set) and REWORK — `_rework_pass` →
+# `_rework_invalidate(inter | {nid})` unlinks the round-chain records and reads
+# them PENDING with no reload, and the validator forbids a gate only as carrier
+# or target, so a hold between the fixer and the carrier re-pends this way
+# (FU-A of HOLD 25). On the rework route the efp does not move, and the
+# (id, efp) announce memory `_gate_phase` is popped at the pass head for every
+# gate that leaves `pending` — a released gate's announce memory is already
+# gone when the re-pend lands, so the stale-deferred-member cure is
+# behaviour-neutral there too: a re-pended hold re-announces, and a hold whose
+# answer face still validates re-releases at the pick before any announce or
+# park (by code read; the rework route is not probed by this leg). DECISION: a
+# reworked round's hold is a fresh pending gate — it re-announces and re-reads
+# its dwell face (`read_held_face` carries a valid `since`; park_gate re-clocks
+# only a missing or efp-invalid face), never a silent swallow — and THIS leg is
+# the pin for the law the stale member would otherwise break: a re-pended
+# deferred hold re-announces for its new efp.
 _z_state = {"amended": False, "err": ""}
 
 
@@ -3019,29 +3054,23 @@ shutil.rmtree(root, ignore_errors=True)
 # and the mutant's `_relax` reaches it inside the commit→pop window. The
 # latch is the after-commit seam with `bail_on_timeout=False`: the GREEN face
 # is the latch surviving the whole window (cap 4 s against the one-tick
-# ≤ 2 s cadence bound leg T states), no answer posted, and H's first park
-# arriving only after the pop, pump-less, exiting `held at H` — main's face.
+# ≤ 2 s cadence bound leg T states) AND the window having spanned at least one
+# scheduler pass (`window_passes >= 1`, FU-H of HOLD 29: a starved runner that
+# ran no pass inside the window reads RED here instead of green with the arm
+# unexercised), no answer posted, and H's first park arriving only after the
+# pop, pump-less, exiting `held at H` — main's face.
 # Under D3a the park lands INSIDE the window WITH the pump and `park_gate`'s
 # hold dwell arithmetic dies at `if _hs >= ht` (`TypeError: '>=' not supported
-# between instances of 'int' and 'NoneType'`, ht None): the traceback aborts
-# the file before the totals line — that is this leg's red face.
+# between instances of 'int' and 'NoneType'`, ht None): that crash is this
+# leg's red face, and the leg CATCHES it (FU-G of HOLD 29) so the leg reports
+# a FAIL row and the file still prints its totals line — an uncaught traceback
+# aborted the file before the totals and left any leg appended after AA unrun
+# under the mutant.
 DEF_AA = [{"id": "H", "type": "gate", "question": "hold? answer go",
            "options": ["go"]},
           {"id": "mid", "type": "agent", "goal": "MID-work"},
           {"id": "publish", "type": "agent", "after": ["H"],
            "goal": "PUBLISH-work"}]
-root, runs, aa_force = drive_gap("bare_hold_popgap_156", [dict(n) for n in DEF_AA],
-                                 gap_id="mid", park_id="W", hold_id="H",
-                                 cap=4, bail_on_timeout=False)
-o = observe(root, runs, "bare_hold_popgap_156")
-aa_ro = runs / "bare_hold_popgap_156"
-aa_exit = json.loads((aa_ro / "runner_exit.json").read_text()) \
-    if (aa_ro / "runner_exit.json").exists() else {}
-aa_held = ev_ix(o["ev"], "gate.held", node="H")
-aa_parkH = ev_ix(o["ev"], "gate.parked", node="H")
-aa_auto = ev_ix(o["ev"], "gate.auto_released", node="H")
-aa_tout = ev_ix(o["ev"], "gate.wait_timeout", node="H")
-aa_start = ev_ix(o["ev"], "node.started", node="publish")
 check("legAA the shape is bare: ONE gate node in the graph — the deferred "
       "hold itself, with no hold_timeout — so the arm's `(_selfserve or "
       "_pick_gate is None)` conjunct passes by ABSENCE of any pickable "
@@ -3051,28 +3080,56 @@ check("legAA the shape is bare: ONE gate node in the graph — the deferred "
       sum(1 for n in DEF_AA if n["type"] == "gate") == 1
       and DEF_AA[0]["id"] == "H" and not DEF_AA[0].get("hold_timeout"),
       DEF_AA)
+root = runs = None
+aa_err = ""
+aa_force = {"held": 0, "timed_out": False, "bailed": False, "park_pump": "",
+            "released_at": "", "window_passes": 0}
+try:
+    root, runs, aa_force = drive_gap("bare_hold_popgap_156",
+                                     [dict(n) for n in DEF_AA],
+                                     gap_id="mid", park_id="W", hold_id="H",
+                                     cap=4, bail_on_timeout=False)
+    o = observe(root, runs, "bare_hold_popgap_156")
+except Exception as exc:    # noqa: BLE001 — the leg reports a red row, not an abort
+    aa_err = f"{type(exc).__name__}: {exc}"
+    o = {"ev": [], "status": ""}
+aa_ro = runs / "bare_hold_popgap_156" if runs is not None else None
+aa_exit = json.loads((aa_ro / "runner_exit.json").read_text()) \
+    if aa_ro is not None and (aa_ro / "runner_exit.json").exists() else {}
+aa_held = ev_ix(o["ev"], "gate.held", node="H")
+aa_parkH = ev_ix(o["ev"], "gate.parked", node="H")
+aa_auto = ev_ix(o["ev"], "gate.auto_released", node="H")
+aa_tout = ev_ix(o["ev"], "gate.wait_timeout", node="H")
+aa_start = ev_ix(o["ev"], "node.started", node="publish")
 check("legAA the POP GAP does not park a bare plain hold: the after-commit "
       "latch survived the whole window — it ended on its timeout with NO "
-      "answer posted (bailed False, no answer face on disk) — and H's first "
+      "answer posted (bailed False, no answer face on disk) — the window "
+      "spanned at least one scheduler pass (`window_passes` >= 1, so the arm "
+      "was really evaluated; a starved runner with zero passes reads RED here "
+      "rather than green with the teeth unexercised) — and H's first "
       "park_gate entry landed AFTER the pop carrying NO pump; no "
       "`gate.parked(H)` row exists (holds log none). The review's literal "
       "D3a (`_selfserve` out of `_relax` at the one site) parks it INSIDE "
       "the window WITH the pump — park_gate's hold dwell test then reads "
-      "`if _hs >= ht` with ht None and the runner dies on the TypeError",
-      aa_force["held"] == 1 and aa_force["timed_out"]
+      "`if _hs >= ht` with ht None and the runner dies on the TypeError, "
+      "which this leg catches and reports as this FAIL row",
+      not aa_err and aa_force["held"] == 1 and aa_force["timed_out"]
+      and aa_force["window_passes"] >= 1
       and not aa_force["bailed"] and aa_force["park_pump"] == "none"
-      and aa_force["released_at"] == "hold-park" and not aa_parkH, aa_force)
+      and aa_force["released_at"] == "hold-park" and not aa_parkH,
+      (aa_force, aa_err))
 check("legAA the pump-less park takes main's face unchanged: the hold "
       "announced exactly once, the runner exits `held at H`, publish never "
       "started, and no auto-release, no wait_timeout and no answer face "
       "were needed — the same exit head and forge/main give on this shape "
       "(the probe's table: only the mutant crashes)",
-      len(aa_held) == 1 and o["status"] == "held"
+      not aa_err and len(aa_held) == 1 and o["status"] == "held"
       and aa_exit.get("reason") == "held at H"
       and not aa_start and not aa_auto and not aa_tout
       and not (aa_ro / "gates" / "H.json").exists(),
-      (aa_held, o["status"], aa_exit.get("reason"), aa_start, aa_auto))
-shutil.rmtree(root, ignore_errors=True)
+      (aa_held, o["status"], aa_exit.get("reason"), aa_start, aa_auto, aa_err))
+if root is not None:
+    shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")
 sys.exit(1 if fails else 0)

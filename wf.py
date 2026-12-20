@@ -17294,15 +17294,16 @@ def main(run_id):
                     # very gate whose park is pumping, so the last conjunct
                     # reads False unless the deferred hold resolves without the
                     # operator.
-                    # DEFENSIVE, NOT A LIVE CASE (FU-9 of HOLD 7583887816): the
-                    # `_hht is None` disjunct below is the type guard for the
-                    # one face that still reaches it — the pumping gate's OWN
-                    # deps going unsettled mid-park (a rework re-pends its
-                    # parent) makes `_pick_gate` read None for that pass, and a
-                    # timeout-less hold then enters with `_hht` None. Without
-                    # the disjunct the dwell test is `int(...) >= None`, a
-                    # TypeError inside a pump pass. So the disjunct is kept as
-                    # a defensive arm, not as a described live case.
+                    # DEFENSIVE TYPE-GUARD, NOT A LIVE CASE (FU-9 of HOLD
+                    # 7583887816; one rationale, the one the changelog states):
+                    # on a pump pass `_pick_gate` counts the parked wait gate
+                    # whose park is pumping, so the arm above only opens for a
+                    # `_selfserve` hold, whose `hold_timeout` is truthy by
+                    # construction — `_hht` is never None on a reachable pass.
+                    # The `_hht is None` disjunct below is kept as a TypeError
+                    # guard against a future relaxation of that conjunct
+                    # (without it the dwell test would read `int(...) >= None`);
+                    # it claims no live face today.
                     _hsn = wfcommon.held_since(run, _dh, rs.byid, memo=fp_memo)
                     _hht = _dh.get("hold_timeout")
                     if (wfcommon.gate_answer_valid(run, _dh, rs.byid) is not None
