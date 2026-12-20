@@ -205,7 +205,7 @@ class _env:
     def __enter__(self):
         self.saved = {}
         for k in ("HERMES_HOME", "HERMES_WF_GATEWAY_SOCK", "STUB_GW_SOCK",
-                  "HERMES_TUI_GATEWAY_URL"):
+                  "HERMES_TUI_GATEWAY_URL", "WORKFLOW_CHILD_MANAGED"):
             self.saved[k] = os.environ.get(k)
             os.environ.pop(k, None)
         os.environ.update(self.assign)
@@ -1546,7 +1546,15 @@ def _drive_run_child_shape(tag, capture, schema, tclass=None, answer_json=None):
         _tcz = (contextlib.nullcontext() if tclass is None else
                 patch.object(wf, "_typed_error_class",
                              lambda *a, **k: (tclass, f"forced {tclass}")))
-        with _env({"HERMES_HOME": str(hz), "HERMES_WF_GATEWAY_SOCK": str(hz / "gw.sock")}), \
+        # est-sy342.174 item 2: this helper COUNTS stub invocations to prove the
+        # ONE spawn; the `chat --help` capability probe is a measurement, not a
+        # spawn, and the stub would count it (spawns=2 solo). suite.py pins the
+        # knob for every case (est-sy342.127, H1); a solo run must be
+        # deterministic too, so pin the operator off-switch here exactly like
+        # every other stub-counting file. The probe's own law is pinned by
+        # tests/test_child_managed_sy342_127.py.
+        with _env({"HERMES_HOME": str(hz), "HERMES_WF_GATEWAY_SOCK": str(hz / "gw.sock"),
+                   "WORKFLOW_CHILD_MANAGED": "0"}), \
                 patch.object(wf, "_native_wake", return_value=None), \
                 patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0), _tcz:
             recz = wf.run_child(metaz, nodez, {"work": nodez}, "answer then die", "",
@@ -1909,6 +1917,42 @@ for _tag, _cap in (("x1declcap", U2_CAPTURE), ("x6declcap", X6_CAPTURE),
           and _termz is False,
           str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
           + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
+# est-sy342.174 item 1 (the #23 follow-up's probe p1): the LAST turn-budget face
+# divergence. A valid fence plus a TYPED cap_exhausted turn report with NO death
+# print. At origin/main the adopt done gate never read tclass and committed
+# `done`, while run_child's cap_exhausted rung harvests the same bytes as
+# `partial cap_exhausted`. The done gate now reads tclass too, so both faces
+# commit the same partial with the fenced verdict riding, unstamped, no dial.
+# REVERSAL: deleting the `tclass != "cap_exhausted"` conjunct from the done gate
+# reddens the adopt leg (the rc twin stays green at origin/main).
+P1_CAPTURE = FENCE_OK + "\nsession_id: @SID@\n"
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "p1fencecap", P1_CAPTURE, REQ, tclass="cap_exhausted")
+check("est-sy342.174 item 1 (p1, adopt face): a valid fence under a forced "
+      "cap_exhausted turn report and no death print commits partial "
+      "cap_exhausted with the fenced verdict riding, unstamped, no dial "
+      "(RED at origin/main: done with no class at all)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and _rec.get("error_class") == "cap_exhausted"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape(
+    "p1fencecap", P1_CAPTURE, REQ, tclass="cap_exhausted")
+check("est-sy342.174 item 1 twin (p1, rc observable): the SAME bytes exit 1 as "
+      "partial cap_exhausted, ONE spawn, verdict riding, no dial — the reference "
+      "the adopt face now meets (green at origin/main)",
+      _spawnsz == 1 and _recz.get("status") == "partial"
+      and (_recz.get("output") or {}).get("verdict") == "ok"
+      and _recz.get("error_class") == "cap_exhausted"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
 
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
