@@ -320,7 +320,21 @@ DENIED_PATHS = frozenset({
     "tests/test_example_release_lifecycle.py",
     "tests/test_examples.py",
     "tests/test_examples_hw_gft.py",
+    # est-sy342.171 FU-A: its examples/diagrams join is compared-only; the
+    # read that keeps this row is the checkout-only scripts/pack.py lookup.
     "tests/test_examples_params_hw-nul.py",
+    # est-sy342.171 FU-B / FU-C harvest: each references a tracked path the
+    # ZIP omits through a base the old sweep never followed (HERE / PLUGIN) or
+    # behind an existence exemption that was file-wide instead of dominating
+    # the read; shipped, each goes red or child-less at an unpacked root.
+    "tests/test_examples_bundle_ypx.py",
+    "tests/test_gateway_sigterm_detach_6226.py",
+    "tests/test_params_contract_bwv0h.py",
+    "tests/test_provenance_contract_126.py",
+    "tests/test_runner_orphan_666.py",
+    "tests/test_shelf_drift_husks_dv8q4.py",
+    "tests/test_shelf_isolation_71.py",
+    "tests/test_skip_ledger_orcj9_18_1.py",
     "tests/test_forgejo_ci_mwm7b.py",
     "tests/test_gate_lint_477.py",
     "tests/test_golden_seat_no_inherited_identity_862.py",
@@ -407,7 +421,21 @@ DENIED_PATHS = frozenset({
 # Sweep-c event-class pin (est-y27zd): one added source member tests/test_wfcommon_contract_pins_batch12.py; no removals or mode changes; 747 members. Delta is that single test.
 # Tick host-namespace pin (est-orcj9.43): one added source member tests/test_tick_arm_host_namespace_orcj9_43.py; no removals or mode changes; 749 members. Delta is that single test.
 # Add the streaming-consolidation node-status regression; 750 members.
-APPROVED_MEMBERS_SHA256 = "656c2251e35b2884a98436e80aafbb4098444c2806822c552865217f4be7ffaf"
+# est-sy342.171 (FU-B/FU-C harvest): EIGHT removals, zero adds, zero mode
+# changes — the widened unpacked-root sweep (HERE/PLUGIN bases; existence
+# exemptions only where they dominate the read) named these shipped tests as
+# reading paths the ZIP omits; each was verified at an unpacked ZIP root
+# (test_examples_bundle_ypx 6 FAILs, test_gateway_sigterm_detach_6226 1 FAIL,
+# test_runner_orphan_666 / test_shelf_drift_husks_dv8q4 /
+# test_shelf_isolation_71 / test_skip_ledger_orcj9_18_1 red, and the two
+# golden-fake launch tests reference tests/fixtures/11-golden-fake.py):
+# tests/test_examples_bundle_ypx.py, tests/test_gateway_sigterm_detach_6226.py,
+# tests/test_params_contract_bwv0h.py, tests/test_provenance_contract_126.py,
+# tests/test_runner_orphan_666.py, tests/test_shelf_drift_husks_dv8q4.py,
+# tests/test_shelf_isolation_71.py, tests/test_skip_ledger_orcj9_18_1.py.
+# Diffed `pack.py --list-members` against the previous (750-member) ZIP:
+# removed = exactly those eight; added = none. 742 members.
+APPROVED_MEMBERS_SHA256 = "434f157c5b4a9e11a7f0a21d4019abc2a43be035d46c4405d256f75681690e7c"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
@@ -437,6 +465,18 @@ SOURCE_ONLY_TESTS = {
     "tests/test_timing_manifest_orphans_kccmn.py": "gates the source-only committed tests/timing.json against the tree and proves timing_observe.py prunes deleted cases; neither the manifest nor the generator ships",
     "tests/test_optional_patches_v104.py": "reads the repo-only docs/patched-core.md guide plus patches/README.md; docs/patched-core.md is not shipped in the package",
     "tests/test_observe_outcome_argv_guard_cj2.py": "drives the source-only tests/observe_outcome_cj2.mjs harness (denied from the ZIP); the harness does not ship",
+    # est-sy342.171 FU-A: the diagrams join is compared-only; the membership
+    # lookup loads the checkout-only builder, which never travels.
+    "tests/test_examples_params_hw-nul.py": "loads the checkout-only scripts/pack.py builder to ask what the ZIP ships (the examples/diagrams join is compared-only)",
+    # est-sy342.171 FU-B / FU-C harvest, one true reason per row.
+    "tests/test_examples_bundle_ypx.py": "reads examples/basics/operator-atom.json and examples/ops/bead-to-prod.json, both denied from the ZIP; at an unpacked root B1/B2 FAIL (verified rc=1, 6 FAILs)",
+    "tests/test_gateway_sigterm_detach_6226.py": "spawns source-only tests/stub_gwsigterm6226_parent.py through a HERE join; at an unpacked root 25 checks, 1 failure (B setup)",
+    "tests/test_params_contract_bwv0h.py": "points HERMES_WF_HERMES_BIN at source-only tests/fixtures/11-golden-fake.py through a HERE join; the launch legs' children cannot spawn at an unpacked root",
+    "tests/test_provenance_contract_126.py": "points HERMES_WF_HERMES_BIN at source-only tests/fixtures/11-golden-fake.py through a HERE join; the launch legs' children cannot spawn at an unpacked root",
+    "tests/test_runner_orphan_666.py": "reads source-only tests/stub_orphan_666_child.py through a HERE join at import; FileNotFoundError at an unpacked root",
+    "tests/test_shelf_drift_husks_dv8q4.py": "loads source-only scripts/shelf-census.py through a HERE join (HERE is the repo root); FileNotFoundError at an unpacked root",
+    "tests/test_shelf_isolation_71.py": "loads source-only tests/11-golden-solo.py through a HERE join; FileNotFoundError at an unpacked root",
+    "tests/test_skip_ledger_orcj9_18_1.py": "executes source-only scripts/skip_ledger_census.py through a PLUGIN join; 8 FAILs at an unpacked root",
 }
 
 

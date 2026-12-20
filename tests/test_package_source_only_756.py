@@ -111,6 +111,8 @@ SOURCE_ONLY_TESTS = {
     "tests/test_skip_pass_bead_close_ikeon.py",
     "tests/test_convoy_splice_ij0.py",
     "tests/test_quorum_flip_replay_eh1.py",
+    # examples/diagrams is a compared-only join (FU-A, est-sy342.171): the
+    # real read is the checkout-only scripts/pack.py membership lookup.
     "tests/test_examples_params_hw-nul.py",
     "tests/test_orphan_adopt_790c6ad.py",
     "tests/test_11_integration_claim.py",
@@ -119,6 +121,19 @@ SOURCE_ONLY_TESTS = {
     "tests/test_11_integration_lane_supervisor.py",
     "tests/test_11_integration_team.py",
     "tests/test_harness_probe_and_park_races.py",
+    # ── FU-B / FU-C harvest (est-sy342.171) ─────────────────────────────────
+    # The widened sweep (names bound to Path(__file__) parent chains resolve
+    # to repo bases; a read must be DOMINATED by its own existence test)
+    # turned up eight more: each references a tracked path the ZIP omits and
+    # goes red (or silently child-less) at an unpacked root without it.
+    "tests/test_examples_bundle_ypx.py",          # examples/basics/operator-atom.json + examples/ops/bead-to-prod.json
+    "tests/test_gateway_sigterm_detach_6226.py",  # tests/stub_gwsigterm6226_parent.py (HERE base)
+    "tests/test_params_contract_bwv0h.py",        # tests/fixtures/11-golden-fake.py (HERE base)
+    "tests/test_provenance_contract_126.py",      # tests/fixtures/11-golden-fake.py (HERE base)
+    "tests/test_runner_orphan_666.py",            # tests/stub_orphan_666_child.py (HERE base, read at import)
+    "tests/test_shelf_drift_husks_dv8q4.py",      # scripts/shelf-census.py (HERE = repo root)
+    "tests/test_shelf_isolation_71.py",           # tests/11-golden-solo.py (HERE base)
+    "tests/test_skip_ledger_orcj9_18_1.py",       # scripts/skip_ledger_census.py (PLUGIN base)
     # hwsep-qo3 (integration): the builder is checkout-only — these seven drive
     # scripts/pack.py (build/verify/provenance/seam pins) and cannot run from an
     # unpacked root. Excluded like the source-only families above; the reasons
@@ -144,27 +159,35 @@ SOURCE_ONLY_TESTS = {
 SCRIPT_REF = re.compile(r'(?:ROOT|BUILD)\s*/\s*"scripts"\s*/\s*"([^"]+)"|ROOT\s*/\s*"scripts/([^"]+)"')
 
 # FU-6 (est-sy342.157): the resolution below is no longer scripts/-scoped.
-# The names a test may root a repo-relative join at (the suite's own idiom:
-# `ROOT = Path(__file__).resolve().parents[1]`, `BUILD` in the pack tests).
+# The names a test may root a repo-relative join at. ROOT/BUILD are the
+# suite's historical root aliases; FU-B (est-sy342.171) resolves EVERY name
+# bound to `Path(__file__)…parent(s)` (and `.parent`/`.parents[n]` chains) to
+# its repo-relative base too, so a `HERE`-rooted ("tests") or `PLUGIN`-rooted
+# (tests' parent → repo root) join is followed like a ROOT join.
 REPO_BASES = ("ROOT", "BUILD")
-# A path the test itself CREATES, WIPES or ASKS ABOUT is not a packaging
-# dependency: shipped or not, the test never needs the checkout's copy.
-# Creation = write/mkdir/touch/unlink/rmtree/makedirs (and the DESTINATION of
-# a copy/copytree/symlink/rename — their SOURCE is a real read and stays a
-# dependency). Tolerance = an exists()/is_file()/is_dir() test on the path,
-# the fold-safe changelog shape (`if frag.exists(): frag.read_text() else
-# CHANGELOG.md`). Known limit, stated so the next reader does not "fix" it by
-# accident: where the existence test IS the assertion (`check(ATOM.is_file())`),
-# the leg exempts the path and the test reports FAIL at an unpacked root
-# instead of crashing — a portability defect of a different class than B1.
-SO756_SELF_METHODS = {"mkdir", "touch", "write_text", "write_bytes", "unlink",
-                      "rmdir", "exists", "is_file", "is_dir"}
+# A path the test itself CREATES or WIPES is not a packaging dependency:
+# shipped or not, the test never needs the checkout's copy. Creation =
+# write/mkdir/touch/unlink/rmtree/makedirs (and the DESTINATION of a
+# copy/copytree/symlink/rename — their SOURCE is a real read and stays a
+# dependency).
+# Tolerance (FU-C, est-sy342.171): an existence test (`exists()`/`is_file()`/
+# `is_dir()`) is NOT a file-wide exemption. A read of the path is exempt only
+# when it is DOMINATED by the existence test — inside that test's `if` body
+# (or an `and` chain carrying it) or after a same-block `if not <test>:
+# return/raise/exit` early exit. The fold-safe changelog shape (`if
+# frag.exists(): frag.read_text()`) is the dominator pinned below. Known
+# limit, stated so the next reader does not "fix" it by accident: where the
+# existence test IS the assertion (`check(ATOM.is_file())`) with no read, the
+# leg claims nothing and the test reports FAIL at an unpacked root instead of
+# crashing — a portability defect of a different class than B1.
+SO756_SELF_METHODS = {"mkdir", "touch", "write_text", "write_bytes", "unlink", "rmdir"}
 SO756_SELF_ARG0 = {"os.makedirs", "os.mkdir", "os.remove", "os.rmdir",
-                   "shutil.rmtree", "os.path.exists", "os.path.isfile",
-                   "os.path.isdir"}
+                   "shutil.rmtree"}
 SO756_SELF_ARG1 = {"shutil.copy", "shutil.copy2", "shutil.copyfile",
                    "shutil.copytree", "os.symlink", "os.link", "os.replace",
                    "os.rename"}
+SO756_EXIST_METHODS = {"exists", "is_file", "is_dir"}
+SO756_EXIST_ARG0 = {"os.path.exists", "os.path.isfile", "os.path.isdir"}
 
 
 def _so756_lit(node):
@@ -193,11 +216,89 @@ def _so756_unwrap_str(node):
     return node
 
 
-def _so756_join_parts(node):
+def _so756_unwrap_path(node):
+    """Peel value-preserving wrappers (`str(x)`, `x.resolve()`) off a path
+    expression, so base detection and use classification follow the value."""
+    while True:
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "str" and len(node.args) == 1):
+            node = node.args[0]
+            continue
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "resolve" and not node.args):
+            node = node.func.value
+            continue
+        return node
+
+
+def _so756_base_prefix(node, bases):
+    """The repo-relative directory a base expression denotes, or None.
+
+    FU-B (est-sy342.171): `Path(__file__)…parent(s)` (and `.parent` chains and
+    `.parents[n]` ladders) is a repo base like ROOT — a test module lives at
+    `tests/<name>`, so `.parent` is `tests` and `.parents[1]`/`.parent.parent`
+    is the repo root. `HERE = Path(__file__).resolve().parent` → "tests";
+    `PLUGIN = HERE.parent` → "" (a chain off a previously named base)."""
+    ups = 0
+    node = _so756_unwrap_path(node)
+    while True:
+        if isinstance(node, ast.Attribute) and node.attr == "parent":
+            ups += 1
+            node = _so756_unwrap_path(node.value)
+            continue
+        if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute)
+                and node.value.attr == "parents" and isinstance(node.slice, ast.Constant)
+                and isinstance(node.slice.value, int) and node.slice.value >= 0):
+            ups += node.slice.value
+            node = _so756_unwrap_path(node.value.value)
+            continue
+        break
+    anchored = (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "Path" and len(node.args) == 1
+                and isinstance(node.args[0], ast.Name) and node.args[0].id == "__file__")
+    if anchored:
+        if ups == 1:
+            return "tests"
+        if ups == 2:
+            return ""
+        return None
+    if isinstance(node, ast.Name) and node.id in bases:
+        prefix = bases[node.id]
+        if prefix == "tests":
+            return "tests" if ups == 0 else ("" if ups == 1 else None)
+        return "" if ups == 0 else None
+    return None
+
+
+def _so756_bases(tree):
+    """{name: repo-relative dir prefix} for every module- or function-level
+    name bound to a `Path(__file__)` parent chain (resolved to a fixpoint so
+    `PLUGIN = HERE.parent` sees `HERE`). ROOT/BUILD stay the historical root
+    aliases the pins pin."""
+    bases = {name: "" for name in REPO_BASES}
+    assigns = [n for n in ast.walk(tree)
+               if isinstance(n, ast.Assign) and len(n.targets) == 1
+               and isinstance(n.targets[0], ast.Name)]
+    changed = True
+    while changed:
+        changed = False
+        for node in assigns:
+            nm = node.targets[0].id
+            if nm in bases:
+                continue
+            prefix = _so756_base_prefix(node.value, bases)
+            if prefix is not None:
+                bases[nm] = prefix
+                changed = True
+    return bases
+
+
+def _so756_join_parts(node, bases):
     """Flatten a `ROOT / "scripts" / "<file>"` chain (parens are invisible to
     the AST — the #884 lesson is that they never were an exemption) into
-    (root_name, [segments]); None when any segment is computed, which no
-    static scan can resolve to one ZIP member."""
+    (base_name, [repo-relative segments]); None when any segment is computed,
+    which no static scan can resolve to one ZIP member. A base carrying a dir
+    prefix (HERE → "tests") contributes that prefix to the segments."""
     segs = []
     node = _so756_unwrap_str(node)
     while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
@@ -206,18 +307,20 @@ def _so756_join_parts(node):
             return None
         segs.append(lit)
         node = node.left
-    if isinstance(node, ast.Name) and node.id in REPO_BASES and segs:
-        return node.id, list(reversed(segs))
+    node = _so756_unwrap_str(node)
+    if isinstance(node, ast.Name) and node.id in bases and segs:
+        prefix = bases[node.id]
+        return node.id, ([prefix] if prefix else []) + list(reversed(segs))
     return None
 
 
-def _so756_dep_of(node, name_deps):
+def _so756_dep_of(node, name_deps, bases):
     """The repo-relative path an expression denotes: a literal join, or a name
     bound to one. The path must carry a directory (`scripts/pack.py`,
     `.github/workflows/ci.yml`) — a bare base-relative name (`ROOT / "wf.py"`)
     is a file the ZIP either holds or does not, and the flat top level is not a
-    class the guard was asked to police."""
-    parts = _so756_join_parts(node)
+    class the guard was asked to police (FU-D, est-sy342.171: stated limit)."""
+    parts = _so756_join_parts(node, bases)
     if parts is not None and "/" in "/".join(parts[1]):
         return "/".join(parts[1])
     if isinstance(node, ast.Name) and node.id in name_deps:
@@ -225,8 +328,8 @@ def _so756_dep_of(node, name_deps):
     return None
 
 
-def _so756_bindings(tree):
-    """{name: repo-relative dep} for `NAME = ROOT / …` assignments (>=2
+def _so756_bindings(tree, bases):
+    """{name: repo-relative dep} for `NAME = <base> / …` assignments (>=2
     segments). A name rebound to a second, different join is ambiguous and is
     dropped: the managed-path rule may only exempt a path it can name."""
     deps, ambiguous = {}, set()
@@ -234,7 +337,7 @@ def _so756_bindings(tree):
         if not (isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name)):
             continue
-        parts = _so756_join_parts(node.value)
+        parts = _so756_join_parts(node.value, bases)
         if parts is None or "/" not in "/".join(parts[1]):
             continue
         nm = node.targets[0].id
@@ -247,30 +350,31 @@ def _so756_bindings(tree):
     return deps
 
 
-def _so756_self_managed(tree, name_deps):
-    """Paths the test creates, wipes, or tests for existence — its own scratch
-    or a read it tolerates missing — so never a packaging dependency."""
+def _so756_self_managed(tree, name_deps, bases):
+    """Paths the test CREATES or WIPES — its own scratch, so never a packaging
+    dependency. Existence tests are NOT here (FU-C): they tolerate a read only
+    under dominance, judged at each read site."""
     managed = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         f = node.func
         if isinstance(f, ast.Attribute) and f.attr in SO756_SELF_METHODS:
-            dep = _so756_dep_of(f.value, name_deps)
+            dep = _so756_dep_of(f.value, name_deps, bases)
             if dep:
                 managed.add(dep)
             continue
         name = _so756_dotted(f)
         if name == "open" and node.args:
-            dep = _so756_dep_of(node.args[0], name_deps)
+            dep = _so756_dep_of(node.args[0], name_deps, bases)
             mode = _so756_lit(node.args[1]) if len(node.args) > 1 else None
             if dep and (mode is None or any(c in mode for c in "wax+")):
                 managed.add(dep)
             continue
         if name in SO756_SELF_ARG0 and node.args:
-            dep = _so756_dep_of(node.args[0], name_deps)
+            dep = _so756_dep_of(node.args[0], name_deps, bases)
         elif name in SO756_SELF_ARG1 and len(node.args) > 1:
-            dep = _so756_dep_of(node.args[1], name_deps)
+            dep = _so756_dep_of(node.args[1], name_deps, bases)
         else:
             continue
         if dep:
@@ -339,27 +443,179 @@ def _so756_only_reachable_checked_out(join_node, parents):
     return False
 
 
+def _so756_exist_dep(expr, name_deps, bases):
+    """The repo dep an existence-test EXPRESSION (`P.exists()`, os.path.isfile(P))
+    tests, or None."""
+    if not isinstance(expr, ast.Call):
+        return None
+    f = expr.func
+    if isinstance(f, ast.Attribute) and f.attr in SO756_EXIST_METHODS:
+        return _so756_dep_of(f.value, name_deps, bases)
+    if _so756_dotted(f) in SO756_EXIST_ARG0 and expr.args:
+        return _so756_dep_of(expr.args[0], name_deps, bases)
+    return None
+
+
+def _so756_covers(guard_dep, dep):
+    """True when an existence test on `guard_dep` speaks for `dep`: the same
+    path, or the directory a read inside it lives under (`if not
+    (ROOT/".forgejo").is_dir(): exit` covers every file the test reads there)."""
+    return bool(guard_dep) and (guard_dep == dep or dep.startswith(guard_dep + "/"))
+
+
+def _so756_tolerated(test, dep, name_deps, bases):
+    """True when `test` being true guarantees `dep` exists: the existence test
+    itself (or one covering its directory) or an `and` chain carrying it (an
+    `or` arm guarantees nothing — the other operand can run without the path)."""
+    if _so756_covers(_so756_exist_dep(test, name_deps, bases), dep):
+        return True
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        return any(_so756_tolerated(v, dep, name_deps, bases) for v in test.values)
+    return False
+
+
+def _so756_use_kind(node, parents):
+    """Classify the use a path expression sits in: 'test' (the path of an
+    exists()/is_file()/is_dir() call, or an os.path.* twin), 'compare' (a
+    ==/!=/in/not-in operand or a `.parents` membership test, through
+    str()/resolve()), else 'read'. FU-A: a compared or resolve()d join is
+    never read by the test and is not a packaging dependency."""
+    cur = node
+    while True:
+        par = parents.get(cur)
+        if par is None:
+            return "read"
+        if isinstance(par, ast.Compare) and (cur is par.left or cur in par.comparators):
+            return "compare"
+        if (isinstance(par, ast.Attribute) and par.value is cur
+                and (par.attr in SO756_EXIST_METHODS or par.attr in ("parent", "parents"))):
+            cur = par
+            continue
+        if (isinstance(par, ast.Attribute) and par.value is cur and par.attr == "resolve"):
+            cur = par
+            continue
+        if isinstance(par, ast.Call) and par.func is cur and not par.args:
+            if isinstance(cur, ast.Attribute) and cur.attr in SO756_EXIST_METHODS:
+                return "test"                   # P.exists() / P.is_file() / P.is_dir()
+            if isinstance(cur, ast.Attribute) and cur.attr == "resolve":
+                cur = par
+                continue
+            return "read"
+        if isinstance(par, ast.Call) and par.args and (cur is par.args[0] or cur in par.args):
+            if _so756_dotted(par.func) in SO756_EXIST_ARG0:
+                return "test"                   # os.path.exists(P)
+            if isinstance(par.func, ast.Name) and par.func.id == "str":
+                cur = par
+                continue
+        return "read"
+
+
+def _so756_binding_target(node, parents):
+    """The name a join flows into through value-preserving wrappers
+    (`P = (join).resolve()`, `P = str(join)`), or None."""
+    cur = node
+    while (par := parents.get(cur)) is not None:
+        if (isinstance(par, ast.Assign) and len(par.targets) == 1
+                and isinstance(par.targets[0], ast.Name) and par.value is cur):
+            return par.targets[0].id
+        if (isinstance(par, ast.Attribute) and par.value is cur and par.attr == "resolve"):
+            cur = par
+            continue
+        if (isinstance(par, ast.Call) and par.func is cur and not par.args
+                and isinstance(cur, ast.Attribute) and cur.attr == "resolve"):
+            cur = par
+            continue
+        if (isinstance(par, ast.Call) and isinstance(par.func, ast.Name)
+                and par.func.id == "str" and len(par.args) == 1 and par.args[0] is cur):
+            cur = par
+            continue
+        return None
+    return None
+
+
+def _so756_terminates(stmts):
+    for st in stmts:
+        if isinstance(st, (ast.Return, ast.Raise)):
+            return True
+        if isinstance(st, ast.Expr) and isinstance(st.value, ast.Call):
+            if _so756_dotted(st.value.func) in ("sys.exit", "exit", "os._exit"):
+                return True
+    return False
+
+
+def _so756_absent_exits(test, dep, name_deps, bases):
+    return (isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
+            and _so756_covers(_so756_exist_dep(test.operand, name_deps, bases), dep))
+
+
+def _so756_dominated(node, dep, parents, name_deps, bases):
+    """FU-C: True when the read at `node` runs only where `dep` is known to
+    exist — inside the body of an `if` whose test is the existence test on
+    `dep` (or an `and` chain carrying it), the truthy arm of a conditional
+    expression (`X.read_text() if X.is_file() else …`), or after a same-block
+    `if not <existence test>: return/raise/exit` early exit. An else-branch
+    carries no guarantee. A bare existence test elsewhere exempts nothing."""
+    cur = node
+    while (par := parents.get(cur)) is not None:
+        if isinstance(par, ast.If) and _so756_tolerated(par.test, dep, name_deps, bases):
+            if _so756_in_subtree(par.body, node):
+                return True
+        if (isinstance(par, ast.IfExp) and node in ast.walk(par.body)
+                and _so756_tolerated(par.test, dep, name_deps, bases)):
+            return True
+        for attr in ("body", "orelse", "finalbody"):
+            body = getattr(par, attr, None)
+            if not isinstance(body, list) or not body or not _so756_in_subtree(body, node):
+                continue
+            for idx, st in enumerate(body):
+                if node in ast.walk(st):
+                    for prev in body[:idx]:
+                        if (isinstance(prev, ast.If)
+                                and _so756_absent_exits(prev.test, dep, name_deps, bases)
+                                and _so756_terminates(prev.body)):
+                            return True
+                    break
+        cur = par
+    return False
+
+
 def repo_deps(text):
     """Every repo-relative path a test text hard-depends on at runtime,
     guard-aware (est-sy342.87 for the scripts/ half, est-sy342.157 FU-6 for
-    the rest): a literal ROOT/BUILD join of >=2 segments is a dependency
-    UNLESS the reference sits behind a checkout guard (the #884 class) or the
-    file manages that path itself (creates, wipes, or asks whether it exists —
-    the tests/home-*/ sandbox and the fold-safe changelog classes). A computed
-    segment is not statically resolvable and is not claimed (same reach as the
-    old scan, which required a literal right there); an unparseable file falls
-    back to the scripts/ spelling scan — fail-closed on shape, never a silent
-    pass. Paths are repo-relative POSIX (`scripts/pack.py`,
-    `.github/workflows/ci.yml`)."""
+    the rest, est-sy342.171 FU-A/B/C for reach and exemptions): a literal
+    join of >=2 segments rooted at ROOT/BUILD or at ANY name bound to a
+    `Path(__file__)` parent chain (HERE, PLUGIN, …) is a dependency UNLESS
+      * the reference sits behind a checkout guard (the #884 class);
+      * the test owns the path itself (creates or wipes it — the tests/home-*/
+        sandbox class);
+      * the path is only compared, resolve()d or used as a `parents`
+        membership test, never read (FU-A — the hw-nul diagrams join);
+      * the read is dominated by its own existence test — inside that `if`
+        body, or after a `if not <test>: return` early exit (FU-C); a bare
+        existence test exempts nothing.
+    A computed segment is not statically resolvable and is not claimed (same
+    reach as the old scan, which required a literal right there); an
+    unparseable file falls back to the scripts/ spelling scan — fail-closed on
+    shape, never a silent pass. Paths are repo-relative POSIX
+    (`scripts/pack.py`, `.github/workflows/ci.yml`). Single-segment top-level
+    paths (`ROOT / "CONTRIBUTING.md"`) stay out of scope by design (FU-D: the
+    ZIP omits `.ci-verdict`, `.gitattributes`, `CONTRIBUTING.md` and
+    `SECURITY.md`; no shipped test's read of one is claimed)."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return sorted({"scripts/" + (m.group(1) or m.group(2)) for m in SCRIPT_REF.finditer(text)})
+    bases = _so756_bases(tree)
     parents = {}
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
             parents[child] = node
-    managed = _so756_self_managed(tree, _so756_bindings(tree))
+    name_deps = _so756_bindings(tree, bases)
+    managed = _so756_self_managed(tree, name_deps, bases)
+    loads = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            loads.setdefault(node.id, []).append(node)
     deps = set()
     for node in ast.walk(tree):
         if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
@@ -367,14 +623,45 @@ def repo_deps(text):
         par = parents.get(node)
         if isinstance(par, ast.BinOp) and isinstance(par.op, ast.Div) and par.left is node:
             continue                       # fragment of a longer chain: the head sees every segment
-        parts = _so756_join_parts(node)
+        parts = _so756_join_parts(node, bases)
         if parts is None or "/" not in "/".join(parts[1]):
             continue
         dep = "/".join(parts[1])
         if dep in managed:
             continue
-        if not _so756_only_reachable_checked_out(node, parents):
-            deps.add(dep)
+        if _so756_only_reachable_checked_out(node, parents):
+            continue
+        target = _so756_binding_target(node, parents)
+        if target is not None:
+            # FU-A/FU-C: a name-bound join is judged at the USES of the name.
+            # Only-compared or only-existence-tested uses claim nothing; a
+            # read use claims the path unless checkout-guarded or dominated.
+            # A name never used at all keeps the fail-closed old answer (the
+            # unguarded-reference pin is a bare assignment).
+            uses = loads.get(target, [])
+            if not uses:
+                deps.add(dep)
+                continue
+            claimed = False
+            for use in uses:
+                if _so756_use_kind(use, parents) != "read":
+                    continue
+                if _so756_only_reachable_checked_out(use, parents):
+                    continue
+                if _so756_dominated(use, dep, parents, name_deps, bases):
+                    continue
+                claimed = True
+                break
+            if claimed:
+                deps.add(dep)
+            continue
+        if _so756_use_kind(node, parents) != "read":
+            continue
+        if _so756_only_reachable_checked_out(node, parents):
+            continue
+        if _so756_dominated(node, dep, parents, name_deps, bases):
+            continue
+        deps.add(dep)
     return sorted(deps)
 
 
@@ -564,6 +851,11 @@ def main():
                                         tracked)
             assert not flags, ("shipped tests read unshipped repo paths:\n  "
                                + "\n  ".join(f"{t} -> {d}" for t, d in flags))
+            # FU-D (est-sy342.171) limit, stated next to this PASS: single-
+            # segment top-level paths (`ROOT / "CONTRIBUTING.md"`) are out of
+            # scope by design — the ZIP omits .ci-verdict, .gitattributes,
+            # CONTRIBUTING.md and SECURITY.md, and no shipped test's read of
+            # one is claimed by this leg.
             print("PASS no shipped test reads a tracked repo path the ZIP omits "
                   f"(FU-6 sweep over {len([m for m in members if m.startswith('tests/test_')])} shipped tests)")
         _synth = {"tests/test_synth_fu6.py", "scripts/pack.py", "wf.py"}
@@ -571,7 +863,8 @@ def main():
             ".github", ".github/workflows", ".github/workflows/ci.yml",
             ".forgejo", ".forgejo/workflows", ".forgejo/workflows/ci.yml",
             "docs", "docs/runtime", "docs/runtime/01.md",
-            "tests/home-synth", "changelog.d", "changelog.d/9.md"}
+            "tests/home-synth", "changelog.d", "changelog.d/9.md",
+            "tests/stub_synth.py", "scripts/census_synth.py"}
         # The B1 shape, one directory over: a shipped test that reads a
         # .github/ file the ZIP does not ship.
         _pin_gh = 'CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text()\n'
@@ -626,6 +919,53 @@ def main():
         assert unshipped_repo_deps(_synth, lambda p: _pin_copy_src, _synth_tracked) \
             == [("tests/test_synth_fu6.py", "docs/runtime")]
         print("PASS pin: a copy DESTINATION is the test's own; its SOURCE is still a dependency")
+        # ── FU-A (est-sy342.171): a join that is only COMPARED, resolve()d or
+        # a `.parents` membership test is never read — not a dependency ──────
+        _pin_compare = ('DIA = (ROOT / "examples" / "diagrams").resolve()\n'
+                        "if DIA in p.parents or q == DIA:\n"
+                        "    continue\n")
+        assert repo_deps(_pin_compare) == [], _pin_compare
+        print("PASS pin: a compared/resolve()d join is not a dependency (FU-A)")
+        assert repo_deps('if (ROOT / "examples" / "diagrams").resolve() == p:\n    pass\n') == []
+        print("PASS pin: a join compared in place is not a dependency (FU-A)")
+        _pin_compare_read = ('DIA = (ROOT / "examples" / "diagrams").resolve()\n'
+                             "DIA.read_text()\n")
+        assert repo_deps(_pin_compare_read) == ["examples/diagrams"], _pin_compare_read
+        print("PASS pin: the same path READ is still a dependency (FU-A reversal)")
+        # ── FU-B (est-sy342.171): HERE / PLUGIN — names bound to the test
+        # module's own Path(__file__) parent chain — resolve to repo bases ────
+        _pin_here = ('HERE = Path(__file__).resolve().parent\n'
+                     'STUB = HERE / "stub_synth.py"\n'
+                     "STUB.chmod(0o755)\n")
+        assert unshipped_repo_deps(_synth, lambda p: _pin_here, _synth_tracked) \
+            == [("tests/test_synth_fu6.py", "tests/stub_synth.py")]
+        print("PASS pin: a HERE-rooted join resolves to its repo path (FU-B)")
+        _pin_plugin = ('HERE = Path(__file__).resolve().parent\n'
+                       "PLUGIN = HERE.parent\n"
+                       'CEN = PLUGIN / "scripts" / "census_synth.py"\n'
+                       "subprocess.run([sys.executable, str(CEN)])\n")
+        assert unshipped_repo_deps(_synth, lambda p: _pin_plugin, _synth_tracked) \
+            == [("tests/test_synth_fu6.py", "scripts/census_synth.py")]
+        print("PASS pin: a PLUGIN (HERE.parent) chain resolves to the repo root (FU-B)")
+        # ── FU-C (est-sy342.171): an existence test exempts a read only when
+        # it DOMINATES the read (if body / early exit / conditional arm) ─────
+        _pin_bare_exists = ('frag = ROOT / "changelog.d" / "9.md"\n'
+                            "frag.exists()\n"
+                            "frag.read_text()\n")
+        assert unshipped_repo_deps(_synth, lambda p: _pin_bare_exists, _synth_tracked) \
+            == [("tests/test_synth_fu6.py", "changelog.d/9.md")]
+        print("PASS pin: a bare exists() does not exempt the later read (FU-C)")
+        _pin_early_exit = ('def once():\n'
+                           '    frag = ROOT / "changelog.d" / "9.md"\n'
+                           "    if not frag.exists():\n"
+                           "        return 0\n"
+                           "    return frag.read_text()\n")
+        assert unshipped_repo_deps(_synth, lambda p: _pin_early_exit, _synth_tracked) == []
+        print("PASS pin: a read after `if not exists(): return` is exempt (FU-C)")
+        _pin_cond_read = ('x = ((ROOT / "changelog.d" / "9.md").read_text()\n'
+                          '     if (ROOT / "changelog.d" / "9.md").exists() else "")\n')
+        assert unshipped_repo_deps(_synth, lambda p: _pin_cond_read, _synth_tracked) == []
+        print("PASS pin: a conditional read guarded by its own exists() is exempt (FU-C)")
         # Derived sweep (#729 follow-up): the same closure law for the .mjs half.
         # A symmetric removal of an exclusion mapping (from pack.py AND this
         # file's set) re-ships the test vacuously green against the sets alone;
