@@ -205,7 +205,7 @@ class _env:
     def __enter__(self):
         self.saved = {}
         for k in ("HERMES_HOME", "HERMES_WF_GATEWAY_SOCK", "STUB_GW_SOCK",
-                  "HERMES_TUI_GATEWAY_URL"):
+                  "HERMES_TUI_GATEWAY_URL", "WORKFLOW_CHILD_MANAGED"):
             self.saved[k] = os.environ.get(k)
             os.environ.pop(k, None)
         os.environ.update(self.assign)
@@ -1546,7 +1546,15 @@ def _drive_run_child_shape(tag, capture, schema, tclass=None, answer_json=None):
         _tcz = (contextlib.nullcontext() if tclass is None else
                 patch.object(wf, "_typed_error_class",
                              lambda *a, **k: (tclass, f"forced {tclass}")))
-        with _env({"HERMES_HOME": str(hz), "HERMES_WF_GATEWAY_SOCK": str(hz / "gw.sock")}), \
+        # est-sy342.174 item 2: this helper COUNTS stub invocations to prove the
+        # ONE spawn; the `chat --help` capability probe is a measurement, not a
+        # spawn, and the stub would count it (spawns=2 solo). suite.py pins the
+        # knob for every case (est-sy342.127, H1); a solo run must be
+        # deterministic too, so pin the operator off-switch here exactly like
+        # every other stub-counting file. The probe's own law is pinned by
+        # tests/test_child_managed_sy342_127.py.
+        with _env({"HERMES_HOME": str(hz), "HERMES_WF_GATEWAY_SOCK": str(hz / "gw.sock"),
+                   "WORKFLOW_CHILD_MANAGED": "0"}), \
                 patch.object(wf, "_native_wake", return_value=None), \
                 patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0), _tcz:
             recz = wf.run_child(metaz, nodez, {"work": nodez}, "answer then die", "",
