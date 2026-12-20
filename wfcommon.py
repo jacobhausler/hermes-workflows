@@ -8326,7 +8326,9 @@ def _active_spawns(r, n, byid):
     law (fan_item_record_paths, est-sy342.40) — the same confirmation the index
     extraction below already applied, now deciding the enumeration too."""
     records = [r / "nodes" / f"{n['id']}.json"]
-    if n.get("fanout"):
+    # Streaming consolidate batches use the same indexed record filenames
+    # as fan-out items, but the partner has no fanout definition.
+    if n.get("fanout") or n.get("consolidate"):
         records.extend(p for _i, p in fan_item_record_paths(r, n["id"]))
     active = []
     for path in records:
@@ -9018,15 +9020,33 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         if st in ("done", "partial"):   # #4: partial output IS output for when/refs
             outputs[n["id"]] = (rec or {}).get("output")
     prune_states(graph["nodes"], states)   # derived view: pruned-but-uncommitted read as skipped
+    active_by_node = {}
+    draining = set()
+    if live:
+        for n in graph["nodes"]:
+            nid = n["id"]
+            if states[nid] != "pending" or kind(n).spawns is not True:
+                continue
+            active = _active_spawns(r, n, byid)
+            if active:
+                active_by_node[nid] = active
+                cell = n.get("consolidate")
+                source = cell.get("from") if isinstance(cell, dict) else None
+                if (isinstance(source, str) and byid.get(source, {}).get("fanout")
+                        and any(sp["index"] is not None for sp in active)):
+                    # The producing fan cannot commit until the batch pool
+                    # drains. Show it as running without borrowing child IDs.
+                    draining.add(source)
     _ext_map = [None]   # #133: the node.extended ledger, lazily parsed once per call
     for n in graph["nodes"]:
-        st, rec = states[n["id"]], recs[n["id"]]
-        active = _active_spawns(r, n, byid) if live and st == "pending" and kind(n).spawns is True else []
-        nodes[n["id"]] = {"type": n["type"], "status": "running" if active else st, "after": n.get("after", []),
-                          "fanout": bool(n.get("fanout")),
-                          "disposition": disposition_of("running" if active else st,
-                                                        (rec or {}).get("error_class")),
-                          "stale_of_amend": bool(rec) and st == "pending" and _is_committed_status(rec.get("status")) or None}
+        nid = n["id"]
+        st, rec = states[nid], recs[nid]
+        active = active_by_node.get(nid)
+        shown = "running" if st == "pending" and (active or nid in draining) else st
+        nodes[nid] = {"type": n["type"], "status": shown, "after": n.get("after", []),
+                      "fanout": bool(n.get("fanout")),
+                      "disposition": disposition_of(shown, (rec or {}).get("error_class")),
+                      "stale_of_amend": bool(rec) and st == "pending" and _is_committed_status(rec.get("status")) or None}
         _rc = (rec or {}).get("route_challenge")
         if st in ("done", "partial", "failed") and isinstance(_rc, str) and _rc:
             # est-sy342.104 F1: the commit-with-note challenge rides the operator's
@@ -9179,11 +9199,12 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
             meta[nid] = {"held": True}
         elif nodes[nid].get("parked"):
             meta[nid] = {"parked": nodes[nid]["parked"]}
-        elif states[nid] == "pending" and kind(n).spawns is True and deps_ok(n) and nodes[nid].get("active_spawn"):
+        elif nodes[nid]["status"] == "running":
             meta[nid] = {"running": True}
     for n in graph["nodes"]:
-        if states[n["id"]] == "pending" and not deps_ok(n):
-            nodes[n["id"]]["blocked_by"] = blocked_by(n, states, meta)
+        nid = n["id"]
+        if nodes[nid]["status"] == "pending" and not deps_ok(n):
+            nodes[nid]["blocked_by"] = blocked_by(n, states, meta)
     unreceipted = any(not row["verdict"] for n in graph["nodes"]
                       if states[n["id"]] in ("done", "partial")
                       for row in external_effect_receipts(n, recs[n["id"]]))
