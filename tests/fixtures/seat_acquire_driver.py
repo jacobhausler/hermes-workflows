@@ -64,6 +64,29 @@ if _nps:
                 raise FileNotFoundError(2, "no procfs (simulated)")
             return super().read_bytes()
     wf.Path = _NoProcPath
+    # est-40zxg.17: the product's /proc reads now go through a raw
+    # os.open/os.read helper (_proc_read_text, the width-20 watch CPU cut) and
+    # its capability/table probes list /proc with os.listdir. A platform
+    # without procfs fails at that same OS boundary, so the simulation closes
+    # it at os.open/os.listdir as well — /proc paths only, so the seats lock
+    # and every other file still open normally.
+    _real_os_open, _real_os_listdir = os.open, os.listdir
+    def _is_proc_path(path):
+        try:
+            p = os.fsdecode(path)
+        except TypeError:
+            return False
+        return p == "/proc" or p.startswith("/proc/")
+    def _open_no_proc(path, *a, **k):
+        if _is_proc_path(path):
+            raise FileNotFoundError(2, "no procfs (simulated)", str(path))
+        return _real_os_open(path, *a, **k)
+    def _listdir_no_proc(path="."):
+        if _is_proc_path(path):
+            raise FileNotFoundError(2, "no procfs (simulated)", str(path))
+        return _real_os_listdir(path)
+    os.open = _open_no_proc
+    os.listdir = _listdir_no_proc
     if _nps == "full":
         # Patch the shared subprocess MODULE (not wf's name binding): the ps
         # fallback has ONE home in wfcommon (_ps_out) and wf.wfcommon.subprocess
