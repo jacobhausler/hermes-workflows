@@ -1918,5 +1918,41 @@ for _tag, _cap in (("x1declcap", U2_CAPTURE), ("x6declcap", X6_CAPTURE),
           str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
           + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
 
+# est-sy342.174 item 1 (the #23 follow-up's probe p1): the LAST turn-budget face
+# divergence. A valid fence plus a TYPED cap_exhausted turn report with NO death
+# print. At origin/main the adopt done gate never read tclass and committed
+# `done`, while run_child's cap_exhausted rung harvests the same bytes as
+# `partial cap_exhausted`. The done gate now reads tclass too, so both faces
+# commit the same partial with the fenced verdict riding, unstamped, no dial.
+# REVERSAL: deleting the `tclass != "cap_exhausted"` conjunct from the done gate
+# reddens the adopt leg (the rc twin stays green at origin/main).
+P1_CAPTURE = FENCE_OK + "\nsession_id: @SID@\n"
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "p1fencecap", P1_CAPTURE, REQ, tclass="cap_exhausted")
+check("est-sy342.174 item 1 (p1, adopt face): a valid fence under a forced "
+      "cap_exhausted turn report and no death print commits partial "
+      "cap_exhausted with the fenced verdict riding, unstamped, no dial "
+      "(RED at origin/main: done with no class at all)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and _rec.get("error_class") == "cap_exhausted"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape(
+    "p1fencecap", P1_CAPTURE, REQ, tclass="cap_exhausted")
+check("est-sy342.174 item 1 twin (p1, rc observable): the SAME bytes exit 1 as "
+      "partial cap_exhausted, ONE spawn, verdict riding, no dial — the reference "
+      "the adopt face now meets (green at origin/main)",
+      _spawnsz == 1 and _recz.get("status") == "partial"
+      and (_recz.get("output") or {}).get("verdict") == "ok"
+      and _recz.get("error_class") == "cap_exhausted"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
