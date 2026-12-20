@@ -7945,7 +7945,9 @@ def act_kill(args):
     # (node_rec demotes failed+cancelled), and a marker written there would
     # last the whole run — a killed lane stays killed — against a verdict the
     # rollup has already closed, so the pending-stop shape keeps act_stop's
-    # answer. The abort flag is the opposite case: it dooms the run to
+    # deferral (no marker) and, est-sy342.175 FU1, answers the pending stop
+    # (`already: stopping`) instead of predicting `failed`. The abort flag is
+    # the opposite case: it dooms the run to
     # `failed` but never ends a live lane (wf.py never kills a lane for the
     # flag), and a fan-out whose items_from resolves to [] with no else-arm
     # dies fanout_empty and writes abort.json while siblings are still
@@ -7956,6 +7958,16 @@ def act_kill(args):
     _node_st = ((st or {}).get("nodes", {}).get(nid) or {}).get("status")
     if _node_st in ("done", "partial", "failed", "skipped"):   # committed lanes never re-spawn, and a kill there is a no-op (#4 vocabulary)
         return {"ok": True, "already": _node_st}
+    if (st and st["status"] == "failed" and st.get("runner_live")
+            and (r / "stop.request").exists()):
+        # est-sy342.175 FU1: the pending-stop shape (failed rollup, live runner,
+        # a stop.request already present). Not writing a marker is correct — the
+        # live runner consumes the stop and closes the run `stopped` — but
+        # answering `already: failed` predicted a verdict the pending stop will
+        # overwrite; name the pending stop instead.
+        return {"ok": True, "already": "stopping", "stop_pending": True,
+                "note": "a stop.request is already pending on this failed-rollup run; "
+                        "the live runner will close it stopped — no kill marker written"}
     _live_failure = (st and st["status"] == "failed" and st.get("runner_live")
                      and not (r / "stop.request").exists())
     if st and _common.run_is_terminal(st["status"]) and not _live_failure:
