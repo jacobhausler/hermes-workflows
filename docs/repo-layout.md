@@ -35,3 +35,7 @@ still read by shipped tests (`shell.css`, `boot.txt`) moved to
 `changelog.d/` keeps only `README.md` plus one fragment per unreleased PR, named
 by PR number (`61.md`, `62.md`, `64.md`, `66.md`); lane-token filenames were
 renamed, not repurposed.
+
+Ruling records are one-topic docs, not receipts: the desktop overhaul
+keep/delete ruling is recorded beside this file (docs/desktop-overhaul-r0-9-ruling.md)
+and, like the other decision records, is source-only — not in the release ZIP.
