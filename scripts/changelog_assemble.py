@@ -29,8 +29,12 @@ VERBS
        ADJUDICATION LEDGER). Exit 1 unless the cut may proceed — this is the
        line the release inventory reports, separate from the byte-hygiene lines.
   fold  [--dir D] [--changelog C] [--keep] [--archive] [--repo R] [--current V]
-       validate, insert above existing Unreleased entries, then unlink consumed
-       fragments (`--keep` leaves them). `--archive` starts moving whole older
+       [--release-version V]
+       validate, then either stage entries under Unreleased (no release version)
+       or fold them directly under the chosen version. A release fold replaces
+       Unreleased if present; otherwise it inserts above the latest release.
+       The release heading is read back before any fragment is unlinked.
+       `--keep` leaves fragments in place. `--archive` starts moving whole older
        release blocks to the sibling archive; later folds continue rotation.
        A tag on origin or a local tag away from HEAD refuses a new fold. A
        local-only tag at HEAD reports how to resume publication without a fold.
@@ -54,8 +58,8 @@ NAMING  `<PR-number>.md` once the number exists, otherwise `<lane-token>.md`
         with no failure — the note lost and the release cut clean (wp-route-strip).
 
 IDEMPOTENCE  publish the changelog before unlinking fragments. A retry consumes
-        exact whole entries already in Unreleased, unless `--keep` was set;
-        partial matches and historical duplicates still refuse. An empty fold
+        exact whole entries already in the target section, unless `--keep` was
+        set; partial matches and historical duplicates still refuse. An empty fold
         writes nothing. The archive is written first so no crash can drop history.
 
 ONE ENTRY PER FRAGMENT, prose only: no `##` heading, no nested list (a list marker
@@ -327,14 +331,23 @@ def violations(dirn: Path) -> list[str]:
     return bad
 
 
-def _section_span(text: str) -> tuple[int, int]:
-    """(start, end) offsets of the content of the first `## Unreleased` section."""
-    m = UNRELEASED_HEADER.search(text)
-    if not m:
-        raise Violation(f"{SECTION} heading not found — refusing to invent one")
-    start = m.end() - int(m.group().endswith("\r"))
-    nxt = re.search(r"^##\s", text[start:], re.M)
+def _section_span(text: str, heading: re.Match[str]) -> tuple[int, int]:
+    """Content offsets after a complete level-two heading line."""
+    end_of_line = text.find("\n", heading.start())
+    start = len(text) if end_of_line < 0 else end_of_line
+    nxt = re.search(r"^##[ \t]+", text[start:], re.M)
     return start, start + (nxt.start() if nxt else len(text[start:]))
+
+
+def _verified_release_span(text: str, version: str) -> tuple[int, int]:
+    releases = list(RELEASE_HEADER.finditer(text))
+    if (not releases or releases[0][1] != version
+            or sum(m[1] == version for m in releases) != 1 or UNRELEASED_HEADER.search(text)):
+        raise Violation(f"expected one newest ## {version} heading and no {SECTION} section")
+    start, end = _section_span(text, releases[0])
+    if text[releases[0].start():start].rstrip("\r") != f"## {version}" or not text[start:end].strip():
+        raise Violation(f"expected a non-empty section with exact heading ## {version}")
+    return start, end
 
 
 def next_version(current: str | None, bump: str) -> str | None:
@@ -573,11 +586,11 @@ def _release_tags_at_head(repo: Path, head: str) -> list[str] | None:
                   if re.fullmatch(r"v\d+\.\d+\.\d+", name))
 
 
-def fold_gate(dirn: Path, repo: Path, current: str) -> str | None:
-    """Return the local publication resume message, or gate a new fold."""
-    floor = _floor_of(dirn, current)
+def fold_gate(dirn: Path, repo: Path, current: str, release_version: str | None) -> None:
+    """Refuse tag collisions for the named release (or the staging fold's floor)."""
+    floor = release_version or _floor_of(dirn, current)
     if not floor:
-        return None
+        return
     st = tag_state(f"v{floor}", repo)
     if st["state"] in ("refs", "origin"):
         reason = ("a published identity cannot be re-issued" if st["state"] == "origin"
@@ -590,8 +603,8 @@ def fold_gate(dirn: Path, repo: Path, current: str) -> str | None:
     if st["state"] == "unknown":
         print(f"WARN changelog_assemble fold: uniqueness of v{floor} unverified ({st['detail']})"
               " — `plan` is the strict gate", file=sys.stderr)
-    print(f"changelog_assemble: next-version floor v{floor}", file=sys.stderr)
-    return None
+    label = "release version" if release_version is not None else "next-version floor"
+    print(f"changelog_assemble: {label} v{floor}", file=sys.stderr)
 
 
 def _replace(path: Path, text: str) -> None:
@@ -601,7 +614,7 @@ def _replace(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
-def _rotate_archive(text: str, archive: Path, previous: str) -> str:
+def _rotate_archive(text: str, archive: Path, previous: str, section_pos: int) -> str:
     """Publish old blocks before removing them from the main file, never the reverse."""
     releases = list(RELEASE_HEADER.finditer(text))
     if len(releases) > RECENT_RELEASES:
@@ -615,26 +628,30 @@ def _rotate_archive(text: str, archive: Path, previous: str) -> str:
             _replace(archive, ARCHIVE_HEADER + moved + history)
         previous = ARCHIVE_HEADER + moved  # an archive now exists, even on retry
     if previous and ARCHIVE_POINTER not in text.splitlines():
-        heading = UNRELEASED_HEADER.search(text)
-        assert heading is not None  # _fold validated the heading before rotation
-        pos = heading.start()
-        text = text[:pos] + ARCHIVE_POINTER + "\n\n" + text[pos:]
+        text = text[:section_pos] + ARCHIVE_POINTER + "\n\n" + text[section_pos:]
     return text
 
 
 def fold(dirn: Path, changelog: Path, keep: bool = False,
-         current: str | None = None, repo: Path | None = None, *, archive: bool = False) -> list[str]:
-    """Insert above existing Unreleased entries. Return the consumed keys."""
-    return _fold(dirn, changelog, keep, current, repo, archive)[0]
+         current: str | None = None, repo: Path | None = None, *, archive: bool = False,
+         release_version: str | None = None) -> list[str]:
+    """Stage at Unreleased, or cut the named release. Return the consumed keys."""
+    return _fold(dirn, changelog, keep, current, repo, archive, release_version)[0]
 
 
 def _fold(dirn: Path, changelog: Path, keep: bool, current: str | None,
-          repo: Path | None, rotate: bool) -> tuple[list[str], str]:
+          repo: Path | None, rotate: bool, release_version: str | None) -> tuple[list[str], str]:
+    if release_version is not None and not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", release_version):
+        raise Violation("release version must be a numeric MAJOR.MINOR.PATCH (without a v prefix)")
     bad = violations(dirn)
     if bad:
         raise Violation("refusing to fold — " + "; ".join(bad))
     paths = dict(fragments(dirn))
     if not paths:
+        if release_version is not None:
+            if not changelog.is_file():
+                raise Violation(f"changelog not found: {changelog}")
+            _verified_release_span(changelog.read_text(encoding="utf-8"), release_version)
         # A no-fragment retry may advise publication only after confirming that
         # the sole release tag at HEAD matches the committed release identity.
         if repo is not None:
@@ -668,9 +685,7 @@ def _fold(dirn: Path, changelog: Path, keep: bool, current: str | None,
     if not changelog.is_file():
         raise Violation(f"changelog not found: {changelog}")
     if repo is not None:
-        resume = fold_gate(dirn, repo, resolve_current(current))
-        if resume:
-            return [], resume
+        fold_gate(dirn, repo, resolve_current(current), release_version)
     text = changelog.read_bytes().decode("utf-8")
     archive = changelog.with_name(ARCHIVE_NAME)
     previous = archive.read_bytes().decode("utf-8") if archive.is_file() else ""
@@ -678,31 +693,72 @@ def _fold(dirn: Path, changelog: Path, keep: bool, current: str | None,
         raise Violation(f"unexpected archive header: {archive}")
     if not previous and ARCHIVE_POINTER in text.splitlines():
         raise Violation(f"changelog archive is missing or empty: {archive}")
+    unreleased = UNRELEASED_HEADER.search(text)
+    newest = RELEASE_HEADER.search(text)
+    published = None
+    if release_version is not None and newest and newest[1] == release_version:
+        published = _verified_release_span(text, release_version)
+    elif release_version is None and unreleased:
+        published = _section_span(text, unreleased)
+
     normalized_history = _norm(text + "\n" + previous)
     dupes = [stem for stem, ent in pairs if _norm(ent) in normalized_history]
     if dupes:
-        heading = UNRELEASED_HEADER.search(text)
-        if not keep and len(dupes) == len(pairs) and heading:
-            start, end = _section_span(text)
-            # Only exact, whole entries in the live section prove publication. A
-            # substring, differently cased text or historical match cannot authorize unlink.
+        if not keep and len(dupes) == len(pairs) and published:
+            start, end = published
+            # Only exact, whole entries in the target section prove publication.
             entries = text[start:end].replace("\r\n", "\n").strip("\n").split("\n\n")
             if all(entries.count(ent) == 1 for _stem, ent in pairs):
                 for stem in dupes:
                     paths[stem].unlink()
                 return dupes, f"already folded: consumed {len(dupes)}"
         raise Violation("already folded (entry text present in the changelog): " + ", ".join(dupes))
-    start, end = _section_span(text)
-    existing = text[start:end]
-    new = "\n\n" + block(pairs) + "\n"
-    if existing.strip():
-        new += existing.rstrip("\n") + "\n"
-    elif end < len(text):
-        new += "\n"  # next release heading
-    merged = text[:start] + new + text[end:]
+
+    if release_version is not None:
+        if published:
+            raise Violation(f"refusing to add entries to existing release ## {release_version}")
+        # The latest changelog release is the base even when plugin.yaml has
+        # already been bumped. A retry above never recomputes the fragment floor.
+        floor = _floor_of(dirn, newest[1] if newest else resolve_current(current))
+        if floor and tuple(map(int, release_version.split("."))) < tuple(map(int, floor.split("."))):
+            raise Violation(f"release version v{release_version} is below the fragment floor v{floor}")
+        if unreleased and (UNRELEASED_HEADER.search(text, unreleased.end())
+                           or (newest and newest.start() < unreleased.start())):
+            raise Violation(f"{SECTION} must occur once above released history")
+        anchor = unreleased or newest
+        if not anchor:
+            raise Violation("no Unreleased or released heading to anchor the fold")
+        section_pos = anchor.start()
+        start, end = _section_span(text, unreleased) if unreleased else (section_pos, section_pos)
+        existing = text[start:end].strip("\r\n")
+        merged = text[:section_pos] + f"## {release_version}\n\n" + block(pairs) + "\n\n"
+        if existing.strip():
+            merged += existing + "\n\n"
+        merged += text[end:]
+    else:
+        if not unreleased:
+            raise Violation(f"{SECTION} heading not found — refusing to invent one")
+        section_pos = unreleased.start()
+        start, end = _section_span(text, unreleased)
+        existing = text[start:end]
+        new = "\n\n" + block(pairs) + "\n"
+        if existing.strip():
+            new += existing.rstrip("\n") + "\n"
+        elif end < len(text):
+            new += "\n"  # next release heading
+        merged = text[:start] + new + text[end:]
+
     if rotate or previous:
-        merged = _rotate_archive(merged, archive, previous)
+        merged = _rotate_archive(merged, archive, previous, section_pos)
     _replace(changelog, merged)
+    if release_version is not None:
+        try:
+            written = changelog.read_bytes().decode("utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise Violation(f"cannot verify written release heading: {exc}") from exc
+        _verified_release_span(written, release_version)
+        if written != merged:
+            raise Violation("written changelog differs from the assembled release")
     stems = [stem for stem, _e in pairs]
     if not keep:
         for stem in stems:
@@ -726,8 +782,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--current", default="", help="plan/fold: override the current version (default: plugin.yaml)")
     ap.add_argument("--adjudication-ledger", default="", dest="adjudication_ledger",
                     help="plan: ledger file that must carry no open row before the cut may proceed")
+    ap.add_argument("--release-version", help="fold: write and verify the heading for this release (MAJOR.MINOR.PATCH)")
     ap.add_argument("--json", action="store_true", help="machine-readable summary")
     a = ap.parse_args(argv)
+    if a.release_version is not None and a.verb != "fold":
+        ap.error("--release-version is only valid with fold")
 
     dirn, changelog = Path(a.dir), Path(a.changelog)
     if not dirn.is_dir():
@@ -775,7 +834,8 @@ def main(argv: list[str] | None = None) -> int:
         print(("OK" if rep["ok"] else "FAIL") + f": changelog_assemble plan ({len(rep['bumps'])} fragment(s))")
         return 0 if rep["ok"] else 1
     try:
-        consumed, message = _fold(dirn, changelog, a.keep, a.current or None, Path(a.repo), a.archive)
+        consumed, message = _fold(dirn, changelog, a.keep, a.current or None, Path(a.repo),
+                                  a.archive, a.release_version)
     except Violation as exc:
         print(f"FAIL changelog_assemble fold: {exc}", file=sys.stderr)
         return 1

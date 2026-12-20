@@ -18,9 +18,11 @@ Cross-estate joint eng protocol v1 is the SSOT mirrored publicly at [issue #174]
   joinery and death-table drift only appear at the merge, never on the lane.
   Rule and measured precedent:
   [development.md](development.md#merge-only-the-tree-that-was-verified).
-- **Freeze leg (owed, tracked upstream of this file):** the cut refuses to tag
-  while an adjudication ledger is open; `changelog_assemble` checks it wrote the
-  versioned heading (v2.0.2 shipped folded content under `## Unreleased`).
+- **Freeze and heading checks.** When the cut has an adjudication ledger, run
+  `plan --adjudication-ledger <file>` and refuse to tag on an open row. Run
+  `fold --release-version <version>` for the cut: it writes the chosen release
+  heading and reads it back before deleting fragments. Plain `fold` only stages
+  Unreleased content; it is not a release fold.
 - **Fold merges ride the shipped gate.** Every merge the cut issues — the
   release PR and every train PR folded into the cut — goes through
   `python3 scripts/release_merge_gate.py --repo <owner>/<repo> --pr <n>
