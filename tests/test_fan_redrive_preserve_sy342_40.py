@@ -137,6 +137,17 @@ mirrored rules):
     A slot that exists and disagrees still unbinds (the digest never overrules
     the capture), a moved roster value still unbinds the digest path, and a
     foreign-key row cannot claim a sibling's slot lineage.
+  G-A spawn-marker stamp (run 16c, est-sy342.179 FU-A): an over-cap dynamic
+    `running` marker carried neither slot nor digest, so the scan read it
+    unbound and a replay-only cutoff cancelled it instead of re-driving it.
+    The spawn-time marker now carries the same dispatch digest the commit
+    stamps (run 16 G0b, run 16c H0-H2), so the exemption holds under the caps.
+  G-B doc-cap isolation and negative pins (runs 16b/16d, est-sy342.179 FU-D/E):
+    run 16b makes every slot FIT and crosses 64 KB on the image alone (the doc
+    cap is the gate; the fourth slot is refused and its leg is bound by
+    digest); 16d adopts live children with no capture and pins that an adopted
+    row carries no `idig` (and a static fan's records carry none either, G6).
+    The digest shape pins are [0-9a-f]{64}, not length alone.
   K dynamic replay-only cutoff law (run 17, est-sy342.159 FU-3): the grammar
     says the bind carries a dynamic roster's `running` markers into the
     recovery exemption — the V/Y faces run `quorum_mode:"all"`, so no dynamic
@@ -1478,6 +1489,16 @@ check("G0 (the premise, not an accident) every item serializes over the slot cap
       and "item" not in rec(r16, "f.0"),
       json.dumps({"slot_bytes": _slot_bytes, "rc": _p16a.returncode, "run": _st16a.get("status"),
                   "carrier": (r16 / "fanout-inputs" / "f.json").is_file()}))
+_byid16a = {n["id"]: n for n in json.loads((r16 / "graph.json").read_text())["nodes"]}
+_p16a_scan, _f16a_scan, _s16a_scan = wfcommon.fan_item_replay_scan(r16, _byid16a, _byid16a["f"])
+check("G0b (est-sy342.179 FU-A: the spawn-time marker is stamped too) the interrupted marker at "
+      "item 2 carries the dispatch digest and the disk-rebuilt scan BINDS it — the over-cap "
+      "marker is no longer unbound: preserved 0,1, started [2], no failed rows",
+      rec_opt(r16, "f.2").get("idig") == wfcommon.item_dispatch_digest(_CAPS_ITEMS[2])
+      and sorted(_p16a_scan) == ["0", "1"] and _s16a_scan == ["2"] and _f16a_scan == [],
+      json.dumps({"marker_idig": rec_opt(r16, "f.2").get("idig"),
+                  "want": wfcommon.item_dispatch_digest(_CAPS_ITEMS[2]),
+                  "preserved": sorted(_p16a_scan), "started": _s16a_scan}))
 _sha16 = {i: rec_sha(r16, f"f.{i}") for i in (0, 1)}
 _bytes16 = {i: leg_bytes(r16, f"f.{i}") for i in (0, 1)}
 _mark16a = n_events(r16)
@@ -1506,7 +1527,8 @@ check("G1b the done legs 0,1 are byte-frozen across cycle #1 at every owned surf
           and f"logs/f.{i}.a1.log" not in leg_bytes(r16, f"f.{i}")
           for i in (0, 1))
       and rec(r16, "f.2")["status"] == "done"
-      and len(rec(r16, "f.2").get("idig") or "") == 64
+      and isinstance(rec(r16, "f.2").get("idig"), str)
+      and re.fullmatch(r"[0-9a-f]{64}", rec(r16, "f.2")["idig"]) is not None
       and not (r16 / "fanout-inputs" / "f.json").exists(),
       json.dumps({"moved01": {i: rec_sha(r16, f"f.{i}") != _sha16[i] for i in (0, 1)},
                   "item2": rec_opt(r16, "f.2").get("status"),
@@ -1575,10 +1597,246 @@ check("G5 (the precedence and scope of the new branch) a slot that EXISTS and ag
       "matches the roster (a digest never overrules a capture that disagrees); and a record "
       "read under a foreign node's scope never claims by digest",
       _bind_slot_match is True and _bind_slot_conflict is False
-      and isinstance(_check_digest16, str) and len(_check_digest16) == 64
+      and isinstance(_check_digest16, str)
+      and re.fullmatch(r"[0-9a-f]{64}", _check_digest16) is not None
       and _bind_foreign is False,
       json.dumps({"slot_match": _bind_slot_match, "slot_conflict": _bind_slot_conflict,
                   "foreign": _bind_foreign}))
+
+# --- est-sy342.179 FU-E negative pin 1: a STATIC fan's item records carry NO `idig` ---
+check("G6 (est-sy342.179 FU-E negative pin) a STATIC fan's committed item records carry NO "
+      "`idig`: the digest is a dynamic-roster dispatch fact and never spreads to a static one",
+      all(rec_opt(r1, f"f.{i}").get("status") in ("done", "failed", "partial")
+          and "idig" not in rec_opt(r1, f"f.{i}") for i in range(6)),
+      json.dumps({i: rec_opt(r1, f"f.{i}").get("status") for i in range(6)}))
+
+
+# ============ run 16b: I — the 64 KB DOC cap isolated (est-sy342.179 FU-D) ====
+# Run 16's every item was over the 16 KB SLOT cap, so the slot cap dropped every
+# leg before the doc cap could speak. Here every slot FITS (asserted below) and
+# the IMAGE is what crosses 64 KB: the writer refuses the image by the DOC cap
+# alone. At width 1 the single-key writes publish slots 0,1,2 and the fourth
+# slot's image is refused, so legs 3 and 4 never hold a slot; leg 3's committed
+# digest is the only bind left for its standing receipt, and leg 4's interrupted
+# marker (the stamped spawn marker, FU-A) is what keeps it in the recovery set.
+_DOC_ITEMS = [{"q": f"dyn{i} DYNMARK{i}", "blob": f"DOC{i}-" + ("Z" * 16270)}
+              for i in range(5)]
+_DOC_SKEY = wfcommon.skey_base_for("fx40-doc-cap", "f", 0) + ":0:abcdefgh.123456"
+_DOC_SLOT = len(json.dumps({"skey": _DOC_SKEY, "item": _DOC_ITEMS[0]},
+                           separators=(",", ":"), allow_nan=False).encode("utf-8"))
+_DOC_IMG = len(json.dumps({"version": wfcommon.FANOUT_INPUTS_VERSION,
+                           "items": {str(i): {"current": {"skey": _DOC_SKEY,
+                                                          "item": _DOC_ITEMS[0]}}
+                                     for i in range(4)}}).encode("utf-8"))
+
+
+def dyn_doc_nodes():
+    return [{"id": "src", "type": "echo", "output": {"items": _DOC_ITEMS}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 doc base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}",
+                        "quorum_mode": "all"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK I-REPORT"}]
+
+
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+r16b = mk("fx40-doc-cap", dyn_doc_nodes(), item_concurrency=1)
+_p16b = boot("fx40-doc-cap", want_proc=True, timeout=120,
+             extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "4"})
+_carrier16b = wfcommon.fanout_inputs_read(r16b, "f")
+check("I0 (the isolation itself) every slot FITS under the 16 KB slot cap while a 4-slot image "
+      "is over the 64 KB doc cap — the doc cap, never the slot cap, is the gate — and crash #1 "
+      "leaves 0-3 committed done, item 4 at the running marker, with the carrier holding EXACTLY "
+      "slots 0,1,2 (the fourth slot's write was refused)",
+      _DOC_SLOT <= wfmod._FANOUT_INPUTS_MAX_SLOT
+      and _DOC_IMG > wfmod._FANOUT_INPUTS_MAX_DOC
+      and _p16b.returncode is not None and _p16b.returncode < 0
+      and [rec_opt(r16b, f"f.{i}").get("status") for i in range(5)]
+      == ["done", "done", "done", "done", "running"]
+      and sorted(_carrier16b) == ["0", "1", "2"]
+      and call(action="status", run_id="fx40-doc-cap").get("status") == "interrupted",
+      json.dumps({"slot": _DOC_SLOT, "slot_cap": wfmod._FANOUT_INPUTS_MAX_SLOT,
+                  "doc_img": _DOC_IMG, "doc_cap": wfmod._FANOUT_INPUTS_MAX_DOC,
+                  "carrier": sorted(_carrier16b),
+                  "legs": [rec_opt(r16b, f"f.{i}").get("status") for i in range(5)]}))
+_sha16b = {i: rec_sha(r16b, f"f.{i}") for i in range(4)}
+_bytes16b = {i: leg_bytes(r16b, f"f.{i}") for i in range(4)}
+_mark16b = n_events(r16b)
+_led16b = len(ledger_rows(r16b))
+_lines16b = len(FAKELOG.read_text().splitlines())
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+call(action="wait", run_id="fx40-doc-cap", timeout=30)
+_st16b = settle("fx40-doc-cap", {"done", "failed"}, timeout=120)
+_started16b = started_indices_since(r16b, _mark16b, node="f")
+_led16c = ledger_child_indices(r16b, "f", since=_led16b)
+_calls16c = fake_index_calls(r"GOAL-FX40 dyn([0-4]) ", 5, since=_lines16b)
+check("I1 (red at main: no digest path, the DOC-refused slots 3 and 4 are unbound and relaunch) "
+      "the resume starts ONLY the interrupted leg 4 — legs 0,1,2 bind by their capture slots and "
+      "leg 3, whose slot the doc cap refused at commit time too, binds by its committed digest",
+      _started16b == {4} and _led16c == [4]
+      and all(_calls16c[i] == (1 if i == 4 else 0) for i in range(5)),
+      json.dumps({"starts": sorted(_started16b), "ledger": _led16c, "invocations": _calls16c}))
+check("I2 the four standing receipts keep every owned byte and the run converges done over five "
+      "outputs with one downstream spawn",
+      all(rec_sha(r16b, f"f.{i}") == _sha16b[i] and leg_bytes(r16b, f"f.{i}") == _bytes16b[i]
+          for i in range(4))
+      and _st16b.get("status") == "done" and rec(r16b, "f")["status"] == "done"
+      and len(_items(rec(r16b, "f"))) == 5
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " I-REPORT" in ln) == 1,
+      json.dumps({"run": _st16b.get("status"),
+                  "moved": {i: rec_sha(r16b, f"f.{i}") != _sha16b[i] for i in range(4)},
+                  "agg": rec_opt(r16b, "f").get("status"),
+                  "report": sum(1 for ln in FAKELOG.read_text().splitlines() if " I-REPORT" in ln)}))
+
+
+# ============ run 16c: H — an OVER-CAP dynamic marker is exempt from a replay-only cutoff
+# (est-sy342.179 FU-A) =======================================================
+# Run 17 (K) pins the dynamic marker exemption over a roster whose slots FIT.
+# Here every item is over the 16 KB slot cap (the carrier never exists), so the
+# spawn-time marker is the ONLY place the dispatch identity can live: without
+# the marker's stamped digest the scan reads the interrupted leg unbound, it is
+# not in `started`, and the replay-only cutoff cancels it instead of re-driving
+# it. The racing shape is K's: four legs at width 4 (implicit majority 3), the
+# runner SIGKILLed at item 3's finalize after 0,1,2 committed done; the
+# recovery boot is serialized to width 1 so the three standing receipts latch
+# the cutoff BEFORE leg 3 is dispatched.
+_RACE_CAPS = [{"q": f"dyn{i} DYNMARK{i} " + ("QSLEEP 1.5" if i == 3 else "QSLEEP 0.4"),
+               "blob": f"CAP{i}-" + ("Z" * 24576)} for i in range(4)]
+
+
+def dyn_caps_race_nodes():
+    return [{"id": "src", "type": "echo", "output": {"items": _RACE_CAPS}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 capsrace base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK H-REPORT"}]
+
+
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+r16c = mk("fx40-caps-race", dyn_caps_race_nodes(), item_concurrency=4)
+_p16c = boot("fx40-caps-race", want_proc=True, timeout=120,
+             extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "3"})
+_byid16c = {n["id"]: n for n in json.loads((r16c / "graph.json").read_text())["nodes"]}
+_p_scan16c, _f_scan16c, _s_scan16c = wfcommon.fan_item_replay_scan(r16c, _byid16c, _byid16c["f"])
+check("H0 (the premise and the stamp) the crash leaves 0,1,2 committed done and item 3 at the "
+      "running marker with NO capture artifact; the marker carries the stamped dispatch digest "
+      "and the disk-rebuilt scan binds it: preserved 0,1,2, started [3]",
+      _p16c.returncode is not None and _p16c.returncode < 0
+      and [rec_opt(r16c, f"f.{i}").get("status") for i in range(4)]
+      == ["done", "done", "done", "running"]
+      and call(action="status", run_id="fx40-caps-race").get("status") == "interrupted"
+      and not (r16c / "fanout-inputs" / "f.json").exists()
+      and rec_opt(r16c, "f.3").get("idig") == wfcommon.item_dispatch_digest(_RACE_CAPS[3])
+      and sorted(_p_scan16c) == ["0", "1", "2"] and _s_scan16c == ["3"] and _f_scan16c == [],
+      json.dumps({"rc": _p16c.returncode,
+                  "legs": [rec_opt(r16c, f"f.{i}").get("status") for i in range(4)],
+                  "carrier": (r16c / "fanout-inputs" / "f.json").is_file(),
+                  "preserved": sorted(_p_scan16c), "started": _s_scan16c}))
+_sha16c = {i: rec_sha(r16c, f"f.{i}") for i in (0, 1, 2)}
+_bytes16c = {i: leg_bytes(r16c, f"f.{i}") for i in (0, 1, 2)}
+_mark16c = n_events(r16c)
+_led16d = len(ledger_rows(r16c))
+_lines16c = len(FAKELOG.read_text().splitlines())
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+_meta16c = json.loads((r16c / "run.json").read_text())
+_meta16c["item_concurrency"] = 1                # the recovery boot SERIALIZES the wave
+(r16c / "run.json").write_text(json.dumps(_meta16c))
+call(action="wait", run_id="fx40-caps-race", timeout=30)
+_st16c = settle("fx40-caps-race", {"done", "failed"}, timeout=120)
+_started16c = started_indices_since(r16c, _mark16c, node="f")
+_led16e = ledger_child_indices(r16c, "f", since=_led16d)
+_calls16d = fake_index_calls(r"GOAL-FX40 dyn([0-3]) ", 4, since=_lines16c)
+check("H1 (red without the marker stamp: the replay-only cutoff cancels the interrupted leg) the "
+      "serialised resume starts EXACTLY leg 3 and the marker RE-DRIVES to done — nothing of this "
+      "wave lands failed+cancelled",
+      _started16c == {3} and _led16e == [3]
+      and all(_calls16d[i] == (1 if i == 3 else 0) for i in range(4))
+      and _st16c.get("status") == "done" and rec_opt(r16c, "f.3").get("status") == "done"
+      and all(rec_opt(r16c, f"f.{i}").get("error_class") != "cancelled" for i in range(4)),
+      json.dumps({"starts": sorted(_started16c), "ledger": _led16e, "invocations": _calls16d,
+                  "run": _st16c.get("status"),
+                  "legs": [rec_opt(r16c, f"f.{i}").get("status") for i in range(4)]}))
+check("H2 the three standing receipts are byte-frozen and the run converges done over four outputs",
+      all(rec_sha(r16c, f"f.{i}") == _sha16c[i] and leg_bytes(r16c, f"f.{i}") == _bytes16c[i]
+          for i in (0, 1, 2))
+      and rec(r16c, "f")["status"] == "done" and len(_items(rec(r16c, "f"))) == 4
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " H-REPORT" in ln) == 1,
+      json.dumps({"run": _st16c.get("status"),
+                  "moved": {i: rec_sha(r16c, f"f.{i}") != _sha16c[i] for i in (0, 1, 2)}}))
+
+
+# ============ run 16d: J — an ADOPTED row with no proven capture carries no `idig`
+# (est-sy342.179 FU-E negative pin 2) =======================================
+# The adopted-merge law forbids stamping a newly enumerated value onto an
+# adopted row: with no capture slot for its key the row drops `item` and is
+# committed without the digest — the stamp may never spread to a row whose
+# dispatch bytes were never proven. Every item is over the slot cap, so the
+# carrier never exists; the runner is SIGKILLed while its children live and
+# the resume adopts them.
+_ADOPT_CAPS = [{"q": f"dyn{i} DYNMARK{i} QSLEEP 4.0", "blob": f"CAP{i}-" + ("Z" * 24576)}
+               for i in range(4)]
+
+
+def dyn_caps_adopt_nodes():
+    return [{"id": "src", "type": "echo", "output": {"items": _ADOPT_CAPS}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 capsadopt base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}",
+                        "quorum_mode": "all"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK J-REPORT"}]
+
+
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"
+os.environ.pop("WF_TEST_KILL_ITEM_AT_FINALIZE", None)
+r16d = mk("fx40-caps-adopt", dyn_caps_adopt_nodes(), item_concurrency=4)
+_proc16d = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "fx40-caps-adopt"],
+                            env=dict(os.environ, HERMES_HOME=str(HOME),
+                                     WF_ARGV_STABLE_ROOTS=str(HOME)),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+
+
+def _adopt_live16d():
+    out = []
+    for i in range(4):
+        r_ = rec_opt(r16d, f"f.{i}")
+        if (r_.get("status") == "running" and isinstance(r_.get("pid"), int)
+                and Path(f"/proc/{r_['pid']}/cmdline").exists()):
+            out.append(i)
+    return out
+
+
+_deadline16d = time.monotonic() + 25
+while time.monotonic() < _deadline16d and len(_adopt_live16d()) < 4:
+    time.sleep(0.05)
+_live16d = _adopt_live16d()
+_proc16d.kill()
+_proc16d.wait(timeout=10)
+_boot16d = boot("fx40-caps-adopt", timeout=180)
+_st16d = settle("fx40-caps-adopt", {"done", "failed"}, timeout=120)
+_recs16d = {i: rec_opt(r16d, f"f.{i}") for i in range(4)}
+check("J0 (FU-E negative pin) the runner kill leaves four live children and the resume ADOPTS "
+      "them (4 adopted rows, aggregate done over four outputs); because the carrier never "
+      "existed each adopted row has NO `item` and NO `idig` — the stamp never lands on a row "
+      "whose dispatch bytes were not proven",
+      _live16d == [0, 1, 2, 3]
+      and _st16d.get("status") == "done" and rec_opt(r16d, "f").get("status") == "done"
+      and len(_items(rec_opt(r16d, "f"))) == 4
+      and all(_recs16d[i].get("status") == "adopted"
+              and "item" not in _recs16d[i] and "idig" not in _recs16d[i] for i in range(4))
+      and wfcommon.fanout_inputs_read(r16d, "f") == {}
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " J-REPORT" in ln) == 1,
+      json.dumps({"live": _live16d, "run": _st16d.get("status"), "boot": str(_boot16d)[-120:],
+                  "rows": {i: {k: _recs16d[i].get(k) for k in ("status", "item", "idig")}
+                           for i in range(4)},
+                  "agg": rec_opt(r16d, "f").get("status")}))
 
 
 # ============ run 17: K — a DYNAMIC wave whose standing receipts alone reach ==
@@ -1743,7 +2001,8 @@ for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj",
              "fx40-src-marker", "fx40-src-commit", "fx40-src-replay",
              "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn", "fx40-dotted",
              "fx40-o9-fan", "fx40-crash-wait", "fx40-dyn-crash", "fx40-dyn-drift",
-             "fx40-dyn-caps", "fx40-dyn-race", "fx40-dyn-w3"):
+             "fx40-dyn-caps", "fx40-dyn-race", "fx40-dyn-w3", "fx40-doc-cap",
+             "fx40-caps-race", "fx40-caps-adopt"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)

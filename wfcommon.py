@@ -6302,11 +6302,16 @@ def _dynamic_leg_is_bound(irec, slots, roster, _idx, scope=None):
     the record's stamped digest equal to the rebuilt roster value is the same
     claim at fixed cost, and it is scoped to the record's own key family
     (`scope`), so a copied row cannot claim a sibling's slot lineage. A slot
-    that EXISTS under this record's key but DISAGREES with the roster is the
+    that EXISTS under this record's key and DISAGREES with the roster is the
     drift law talking — the value moved, and no stale digest overrules it:
-    UNBOUND. A foreign key, a moved roster value, or a record with neither a
-    matching slot nor a matching digest all read UNBOUND, and an unbound leg
-    claims nothing."""
+    UNBOUND. A capture that fails closed on its OWN is a different case and
+    never a disagreement with the roster: two slots under one key with
+    unequal values (the decoder keeps the key but drops the value, and
+    `fanout_input_value` answers not-found) and an image the size caps
+    refused both leave NO slot evidence, so the digest arm is the only claim
+    left and binds when it matches. A foreign key, a moved roster value, or a
+    record with neither a matching slot nor a matching digest all read
+    UNBOUND, and an unbound leg claims nothing."""
     if roster is None:
         return False
     try:
