@@ -134,6 +134,11 @@ SOURCE_ONLY_TESTS = {
     "tests/test_shelf_drift_husks_dv8q4.py",      # scripts/shelf-census.py (HERE = repo root)
     "tests/test_shelf_isolation_71.py",           # tests/11-golden-solo.py (HERE base)
     "tests/test_skip_ledger_orcj9_18_1.py",       # scripts/skip_ledger_census.py (PLUGIN base)
+    # review FU-B: parents[1] is the repo root, so these read the denied
+    # observer tests/observe_outcome_cj2.mjs.
+    "tests/test_amended_roster_race_cj2.py",
+    "tests/test_fanout_input_generation_cj2.py",
+    "tests/test_selected_item_ownership_cj2.py",
     # hwsep-qo3 (integration): the builder is checkout-only — these seven drive
     # scripts/pack.py (build/verify/provenance/seam pins) and cannot run from an
     # unpacked root. Excluded like the source-only families above; the reasons

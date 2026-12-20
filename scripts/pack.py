@@ -335,6 +335,12 @@ DENIED_PATHS = frozenset({
     "tests/test_shelf_drift_husks_dv8q4.py",
     "tests/test_shelf_isolation_71.py",
     "tests/test_skip_ledger_orcj9_18_1.py",
+    # est-sy342.171 review FU-B: with parents[1] reading the repo root (n+1)
+    # these three surface as readers of the denied observe_outcome_cj2.mjs;
+    # at an unpacked root the observer is absent.
+    "tests/test_amended_roster_race_cj2.py",
+    "tests/test_fanout_input_generation_cj2.py",
+    "tests/test_selected_item_ownership_cj2.py",
     "tests/test_forgejo_ci_mwm7b.py",
     "tests/test_gate_lint_477.py",
     "tests/test_golden_seat_no_inherited_identity_862.py",
@@ -421,22 +427,27 @@ DENIED_PATHS = frozenset({
 # Sweep-c event-class pin (est-y27zd): one added source member tests/test_wfcommon_contract_pins_batch12.py; no removals or mode changes; 747 members. Delta is that single test.
 # Tick host-namespace pin (est-orcj9.43): one added source member tests/test_tick_arm_host_namespace_orcj9_43.py; no removals or mode changes; 749 members. Delta is that single test.
 # Add the streaming-consolidation node-status regression; 750 members.
-# est-sy342.171 (FU-B/FU-C harvest): SIX removals, zero adds, zero mode
+# est-sy342.171 (FU-B/FU-C harvest): NINE removals, zero adds, zero mode
 # changes — the widened unpacked-root sweep (HERE/PLUGIN bases; existence
 # exemptions only where they dominate the read) named these shipped tests as
 # reading paths the ZIP omits; each was verified at an unpacked ZIP root
 # (test_examples_bundle_ypx 6 FAILs, test_gateway_sigterm_detach_6226 1 FAIL,
 # test_runner_orphan_666 / test_shelf_drift_husks_dv8q4 /
-# test_shelf_isolation_71 / test_skip_ledger_orcj9_18_1 red). The two
-# golden-fake launch suites (params_contract_bwv0h, provenance_contract_126)
-# were harvested too, then switched to the SHIPPED tests/fake launcher with
-# identical coverage and re-shipped, keeping the ZIP at 744 members.
+# test_shelf_isolation_71 / test_skip_ledger_orcj9_18_1 red; the three cj2
+# observer tests read the denied tests/observe_outcome_cj2.mjs through the
+# corrected parents[1] root). The two golden-fake launch suites
+# (params_contract_bwv0h, provenance_contract_126) were harvested too, then
+# switched to the SHIPPED tests/fake launcher with identical coverage and
+# re-shipped, leaving the ZIP at 741 members.
 # tests/test_examples_bundle_ypx.py, tests/test_gateway_sigterm_detach_6226.py,
 # tests/test_runner_orphan_666.py, tests/test_shelf_drift_husks_dv8q4.py,
-# tests/test_shelf_isolation_71.py, tests/test_skip_ledger_orcj9_18_1.py.
+# tests/test_shelf_isolation_71.py, tests/test_skip_ledger_orcj9_18_1.py,
+# tests/test_amended_roster_race_cj2.py,
+# tests/test_fanout_input_generation_cj2.py,
+# tests/test_selected_item_ownership_cj2.py.
 # Diffed `pack.py --list-members` against the previous (750-member) ZIP:
-# removed = exactly those six; added = none. 744 members.
-APPROVED_MEMBERS_SHA256 = "0b6201b1d05853b83d612f69751ce6f30a506be415630dabfe6a8e82b021abe8"
+# removed = exactly those nine; added = none. 741 members.
+APPROVED_MEMBERS_SHA256 = "621338a42e366e2e71b42fb2bbd145ba37b1be8f46b395af5633b84a40bd6865"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
@@ -476,6 +487,9 @@ SOURCE_ONLY_TESTS = {
     "tests/test_shelf_drift_husks_dv8q4.py": "loads source-only scripts/shelf-census.py through a HERE join (HERE is the repo root); FileNotFoundError at an unpacked root",
     "tests/test_shelf_isolation_71.py": "loads source-only tests/11-golden-solo.py through a HERE join; FileNotFoundError at an unpacked root",
     "tests/test_skip_ledger_orcj9_18_1.py": "executes source-only scripts/skip_ledger_census.py through a PLUGIN join; 8 FAILs at an unpacked root",
+    "tests/test_amended_roster_race_cj2.py": "drives the checkout-local denied tests/observe_outcome_cj2.mjs observer through a repo-root join (parents[1]); absent at an unpacked root",
+    "tests/test_fanout_input_generation_cj2.py": "drives the checkout-local denied tests/observe_outcome_cj2.mjs observer through a repo-root join (parents[1]); absent at an unpacked root",
+    "tests/test_selected_item_ownership_cj2.py": "drives the checkout-local denied tests/observe_outcome_cj2.mjs observer through a repo-root join (parents[1]); absent at an unpacked root",
 }
 
 
