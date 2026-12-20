@@ -60,18 +60,18 @@ ancestor of v2.8.1.
 | Reviewed screen class | Shipped symbol at trunk (first line in `desktop/plugin.js`) |
 |---|---|
 | fleet dark / light | `WF_STATE_TOKENS` L553, `WF_STATE_TOKENS_LIGHT` L661 |
-| gate held → answering → receipt | `GateDoor` L3567, `GateActions` L2376, `GateModal` L3563 |
+| gate held → answering → receipt | `GateDoor` L3599, `GateActions` L3139, `GateModal` L3563 |
 | toast | `HeldToast` L3498 |
-| retry | `RETRY` L1436 |
-| fan-strip · 24 items | `FanStrip` L1008, `FanGrid` L1769 |
-| steer-queued | `STEER` L7453 |
+| retry | `RETRY_EVENTS` L1436, `retryAvailability` L1437 |
+| fan-strip · 24 items | `FanStrip` L1694, `FanGrid` L1786 |
+| steer-queued | `STEER_WORD` L7453 |
 | budget-death | `budget_exhausted` readout L6841, L6963 |
 | stale-runner | `staleLabel` L479 |
-| skeleton | `SkeletonRows` L7803 |
-| sparse canvas @2560 | `GraphView` L3896 |
-| tray and in-chat expanded | `RunTray` L2515, `TrayChain` L2734, `ConversationPane` L7056 |
+| skeleton | `SkeletonRows` L7859 |
+| sparse canvas @2560 | `GraphView` L5868 |
+| tray and in-chat expanded | `RunTray` L2771, `TrayChain` L2738, `ConversationPane` L7056 |
 | lifecycle gallery | shared lifecycle + numeric view model L446; `RUN_STATUS` L45; `statusLabel` L174 |
-| ladder | ladder geometry L1691, L1726, L1844, L3193 |
+| ladder | `fanThreshold` L378, L384; `FanStrip` threshold tick L1696, L1721-1734 |
 | motion budget | `MotionLedger` L880, `motionBridge` L725 |
 | reduced motion | `prefers-reduced-motion` L739, L4193, L4934; `useMotionRelease` L831 |
 | fleet @640 / 720 / 792 | `RC11_FIXED_GEOMETRY` L546 |
@@ -81,7 +81,7 @@ ancestor of v2.8.1.
 | Surface | Ruling | Verification at trunk |
 |---|---|---|
 | `desktop/src/` tree (separate component modules, incl. `desktop/src/components/runtray.mjs`, 444 lines) | delete, no shim | deleted at `1ff89c3d` ("desktop 2.1 wave 3: the collection reshape, ONE atomic change") and `95fee7d8`; `git ls-files desktop/` returns `desktop/plugin.js` only |
-| Pre-overhaul component symbols absent from trunk | delete | `BREATHE`, `Labeled`, `WINDOW` exist in v2.0.2's component symbol set and nowhere at trunk |
+| Pre-overhaul component symbols absent from trunk | delete | `Labeled` (v2.0.2 L64) and the `WINDOW_*` census stubs (v2.0.2 L3363-L3378) have no code at trunk; `BREATHE` (v2.0.2 L2088) is gone as code and survives only in the trunk deletion note at L4096 |
 | Coexistence shims / old-surface switch | none permitted | one file; no legacy surface toggle — the only `legacy*` identifiers left (L236, L1927) are payload-shape fallbacks for old run records, not surfaces |
 
 Symbols that survived by name (`Timeline`, `NodePanel`, `RailPanel`,
