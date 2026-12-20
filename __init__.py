@@ -3020,22 +3020,27 @@ def _operative_texts(obj, path=""):
 
 def _fanout_cell_warnings(graph):
     """est-fanout-cell (sys-96dcod): the encouragement channel. A fan-out node
-    whose wave has NO declared consolidate partner is legal — but it waits for
-    the whole cohort (the straggler tail blocks everything downstream). One
-    warning per uncalled fan-out, naming the fix; a celled graph stays
-    byte-identical response-wise (no empty key). NON-FATAL by law, same shape
-    as the stale-literal warning: authors hear it at the exact moment they
-    shelve or validate the graph."""
+    whose wave has NO declared consolidate partner is legal — but nothing
+    streams to a consumer until the wave commits, and on a wait-all wave
+    (quorum_mode:"all", or n<=2 with no policy) that means the straggler tail
+    blocks everything downstream. est-sy342.173 item 1: the wait clause is
+    CONDITIONAL — a racing wave (explicit `quorum`, or the 2.0 default race at
+    n>=3) commits at its bar and never "waits for every item". One warning per
+    uncalled fan-out, naming the fix; a celled graph stays byte-identical
+    response-wise (no empty key). NON-FATAL by law, same shape as the
+    stale-literal warning: authors hear it at the exact moment they shelve or
+    validate the graph."""
     notes = []
     nodes = graph.get("nodes") or []
     partners = {n.get("consolidate", {}).get("from") for n in nodes
                 if isinstance(n.get("consolidate"), dict)}
     for n in nodes:
-        if isinstance(n.get("fanout"), dict) and n.get("id") not in partners:
+        fo = n.get("fanout")
+        if isinstance(fo, dict) and n.get("id") not in partners:
             nid = str(n.get("id"))
             notes.append(
                 "fanout without a consolidate cell (" + nid + "): the wave "
-                "waits for every item \u2014 pair it: an agent with "
+                + _common.fanout_cell_wait_clause(fo) + "; pair it: an agent with "
                 '"consolidate":{"from":"' + nid + '","batch":1} '
                 "streams finished members while the straggler tail is still out")
     return notes
