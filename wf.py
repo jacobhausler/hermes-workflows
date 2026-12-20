@@ -10570,7 +10570,16 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         _death_print = eclass if eclass != "unknown" else None
     if _dead and errs is not None and not errs:
         errs = None
-    if errs is not None and not errs:
+    # est-sy342.174 item 1 (the #23 follow-up's probe p1): the done gate may not
+    # outrank a TYPED turn-budget verdict. A valid fence plus a cap_exhausted -Q
+    # turn report (no death print) committed `done` here while run_child's
+    # cap_exhausted rung harvests the same bytes as `partial cap_exhausted` — the
+    # last surviving turn-budget face divergence. Falling through lets the
+    # harvest-death block below return that same `partial cap_exhausted` with the
+    # fenced answer riding (error_class = _death_print or tclass), and lets a
+    # no-harvest capture reach the cap_exhausted rung. Untyped reports and every
+    # other tclass keep the done gate exactly as before.
+    if errs is not None and not errs and tclass != "cap_exhausted":
         try: os.unlink(report_path)
         except OSError: pass
         rec = _complete({"status": "done", "output": parsed, "ms": ms, **evd})
@@ -12205,7 +12214,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     # stamps the fact the dial actually PROVED (`endpoint:
                     # False`), so it is named `endpoint_absent`; the re-drive
                     # gate's `gateway_absent` stays the ONE name of the
-                    # stronger absence-PLUS-staleness PASS proof below.
+                    # stronger absence-PLUS-staleness PASS proof above, at
+                    # `_owner_turn_gate`.
                     _dr["endpoint_absent"] = True  # honest absence: only the
                                                    # proven-absent face stamps
         return {"status": "failed",

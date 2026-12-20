@@ -1,6 +1,6 @@
 # Hermes Workflows — press and media kit
 
-Current release: **2.8.1** · MIT · [github.com/jacobhausler/hermes-workflows](https://github.com/jacobhausler/hermes-workflows)
+Current release: **2.8.2** · MIT · [github.com/jacobhausler/hermes-workflows](https://github.com/jacobhausler/hermes-workflows)
 
 ## Boilerplate
 
@@ -45,7 +45,7 @@ core itself.
 |---|---|
 | Name | Hermes Workflows |
 | Repository | https://github.com/jacobhausler/hermes-workflows |
-| Release | https://github.com/jacobhausler/hermes-workflows/releases/tag/v2.8.1 |
+| Release | https://github.com/jacobhausler/hermes-workflows/releases/tag/v2.8.2 |
 | License | MIT |
 | Tool surface | `workflow` (one tool; desktop plugin half; bundled authoring skill) |
 | Qualified host | Stock Hermes Agent 1.0.4, Desktop 1.0.4, Linux gateway and macOS Desktop |
@@ -57,18 +57,18 @@ core itself.
 ## Screenshots
 
 All images are in
-[`assets/`](https://github.com/jacobhausler/hermes-workflows/tree/v2.8.1/assets)
+[`assets/`](https://github.com/jacobhausler/hermes-workflows/tree/v2.8.2/assets)
 and are captured from the real Hermes Desktop app on stock Hermes Agent 1.0.4,
 Workflows 2.7.3 code when captured (2.7.4 was a documentation and media refresh; 2.8.0 added
-starter graphs and documentation; 2.8.1 adds bug fixes and optional core patch packaging). The image files are
+starter graphs and documentation; 2.8.2 adds bug fixes and optional core patch packaging). The image files are
 cropped to the Workflows pane at 2× capture resolution; no mock computer UI is used.
 
 | File | Size | Scene |
 |---|---|---|
-| [`assets/workflows-list.png`](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.1/assets/workflows-list.png) | 1600×768 | Workflows run list: one held gate, five completed runs, status filters and search. |
-| [`assets/fanout.png`](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.1/assets/fanout.png) | 1600×693 | A completed `design-review` run with the `review ×3` fan-out expanded: three lanes with wall time, tokens, calls, tools, and served model. |
-| [`assets/branch-gate.png`](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.1/assets/branch-gate.png) | 1600×693 | A held `release-gate` run: `brief → approve → publish`, with the gate question and options on the graph. |
-| [`assets/dag-review.png`](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.1/assets/dag-review.png) | 1200×600 | 2:1 catalog cover from the expanded `design-review` graph. |
+| [`assets/workflows-list.png`](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.2/assets/workflows-list.png) | 1600×768 | Workflows run list: one held gate, five completed runs, status filters and search. |
+| [`assets/fanout.png`](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.2/assets/fanout.png) | 1600×693 | A completed `design-review` run with the `review ×3` fan-out expanded: three lanes with wall time, tokens, calls, tools, and served model. |
+| [`assets/branch-gate.png`](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.2/assets/branch-gate.png) | 1600×693 | A held `release-gate` run: `brief → approve → publish`, with the gate question and options on the graph. |
+| [`assets/dag-review.png`](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.2/assets/dag-review.png) | 1200×600 | 2:1 catalog cover from the expanded `design-review` graph. |
 
 Suggested captions are the italic lines beside the images in the
 [README](../README.md).
