@@ -109,6 +109,15 @@ This test pins, deterministically:
      Pin: the root enumeration count, zero targeted-file reads on this path,
      unchanged fallback verdicts, and the fail-closed None when the root
      itself is unreadable.
+  F4/I  Width-20 runner CPU follow-through (the acceptance target, still the
+     bead's open clause after #882): the targeted tick no longer enumerates
+     the /proc root at all (the eager branch guard was one listdir('/proc')
+     per live spawn per tick), and the per-tick walks serialize behind one
+     runner-wide lock while each walk stays its own fresh read — a hermes
+     chat child carries ~60-70 tids, so parallel walks across width 20
+     multiplied procfs/GIL contention (~2x runner CPU) for no fresh-read
+     gain. F4 pins zero root enumerations on the targeted batch; I1 pins
+     max walk overlap 1 with every thread's own seen set attributed.
 """
 import json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time
 from datetime import datetime, timezone
@@ -731,6 +740,7 @@ try:
     # PROCREE_POLL_S = 0.25.
     _REAL_LISTDIR = os.listdir
     _REAL_PATH = Path
+    _REAL_PROC_READ = getattr(wf, "_proc_read_text", None)
 
     class _FakeFile:
         def __init__(self, world, s):
@@ -826,11 +836,23 @@ try:
                         return _FakeFile(w, s)
                     return _REAL_PATH(*a)
             return _WPath
+        def text_reader(self):
+            w = self
+            def _read(path):
+                s = str(path)
+                if s.startswith("/proc"):
+                    return w.read(s)
+                if _REAL_PROC_READ is not None:
+                    return _REAL_PROC_READ(s)
+                return _REAL_PATH(s).read_text()
+            return _read
         def patched(self):
             import contextlib
             st = contextlib.ExitStack()
             st.enter_context(patch.object(wf.os, "listdir", self.listdir))
             st.enter_context(patch.object(wf, "Path", self.path_cls()))
+            if _REAL_PROC_READ is not None:
+                st.enter_context(patch.object(wf, "_proc_read_text", self.text_reader()))
             return st
 
     def _g3(case_world, expect, label):
@@ -872,6 +894,27 @@ try:
     check("F3 host-size independence: the width-8 batch at P=8000 stays within 4x+100 of the "
           "P=200 one (snapshot reads are proportional to P — RED at the snapshot head)",
           r8_huge <= 4 * r8_small + 100, f"P8000={r8_huge} P200={r8_small}")
+    # F4 (est-40zxg.17 width-20 CPU): the targeted watch no longer does the eager
+    # whole-/proc root enumeration the #61b B2 guard added inside the branch —
+    # every bright tick was one listdir('/proc') per live spawn (width x 4/s).
+    # The targeted walk's own reads carry the fail-closed law; the snapshot
+    # fallback keeps the two-listing guard (leg H).
+    w4 = FakeProc(4000)
+    for i in range(20):
+        l = 90000 + 30 * i
+        w4.add(l, "S", 1, l)
+        w4.add(l + 1, "S", l, l)
+        w4.add(l + 2, "S", l + 1, l)
+        w4.link(l, "1", [l + 1])
+        w4.link(l + 1, "1", [l + 2])
+    with w4.patched():
+        f4_answers = [wf._proc_children_of(90000 + 30 * i) for i in range(20)]
+    check("F4 targeted tick batch enumerates the /proc root ZERO times (no per-watch "
+          "whole-root scan; RED at the guard-in-branch head: 20 root listdirs) while "
+          "every subtree answer stays exact",
+          w4.n["root"] == 0 and all(f4_answers[i] == [90001 + 30 * i, 90002 + 30 * i]
+                                    for i in range(20)),
+          f"root={w4.n['root']} answers={f4_answers[:2]}")
 
     # G: the leg-D late-attach scenario, served BY THE TARGETED SOURCE.
     g_leader, g_helper, g_surv = 70001, 70002, 70003
@@ -1032,6 +1075,41 @@ try:
           "(#61b B2 fail-closed) — carried by the snapshot's own probe, not by "
           "a guard in front of the capability probe",
           h3 is None, f"got={h3!r}")
+
+    # ---------- I: one runner-wide walk lock (est-40zxg.17 width-20 CPU) ----------
+    # A hermes chat child carries ~60-70 tids, so the targeted walk opens one
+    # children file per tid each tick; W live spawns walking in parallel
+    # multiplied the procfs/GIL contention cost (~2x measured runner CPU at
+    # width 20 for no fresh-read gain). The lock serializes walks while every
+    # walk stays its own fresh read — never a shared snapshot.
+    i_lock = threading.Lock()
+    i_live = [0]
+    i_max = [0]
+    def i_walk(pid):
+        with i_lock:
+            i_live[0] += 1
+            i_max[0] = max(i_max[0], i_live[0])
+        time.sleep(0.03)
+        with i_lock:
+            i_live[0] -= 1
+        return [pid + 1]
+    class _IP:
+        def __init__(self, pid):
+            self.pid = pid
+    i_seen = {}
+    with patch.object(wf, "_proc_children_of", i_walk):
+        i_ths = []
+        for k in range(6):
+            i_seen[k] = set()
+            t = threading.Thread(target=wf._tree_watch, args=(_IP(1000 + 100 * k), i_seen[k]))
+            i_ths.append(t)
+            t.start()
+        [t.join(5) for t in i_ths]
+    check("I1 _tree_watch serializes concurrent walks behind the runner-wide lock "
+          "while every call still reads fresh and updates its own seen set: max "
+          "overlap 1, all 6 kids attributed",
+          i_max[0] == 1 and all(i_seen[k] == {1001 + 100 * k} for k in range(6)),
+          f"max_overlap={i_max[0]} seen={i_seen}")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

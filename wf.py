@@ -6326,6 +6326,33 @@ def _admission_broker_gate_wait(run, node, index, spawn_no, wall, abort, reserve
 
 _PROC_ROW_GONE = object()   # _proc_stat_rest sentinel: the /proc row VANISHED
 
+_PROC_READ_CAP = 1 << 20    # bounded read for a /proc row/children list
+
+def _proc_read_text(path):
+    """One small /proc text file, read with a single open/read/close without
+    Path/TextIOWrapper overhead (est-40zxg.17: the targeted subtree walk reads
+    one children file per live THREAD of every frontier pid each watch tick —
+    a hermes chat child carries ~60-70 tids, so per-file Python object cost
+    dominated the runner's watch CPU). Semantics match
+    Path.read_text(errors="replace"): undecodable bytes are replaced and
+    FileNotFoundError/OSError propagate to the caller's own #61b B2 law."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        data = os.read(fd, 4096)
+        if len(data) >= 4096:                 # rare: a very long children list
+            chunks = [data]
+            total = len(data)
+            while total < _PROC_READ_CAP:
+                b = os.read(fd, 4096)
+                if not b:
+                    break
+                chunks.append(b)
+                total += len(b)
+            data = b"".join(chunks)
+    finally:
+        os.close(fd)
+    return data.decode("utf-8", "replace") if data else ""
+
 def _proc_stat_rest(pid):
     """The fields of /proc/<pid>/stat AFTER the closing comm parenthesis — comm
     may hold spaces/parens, so a naive index into the raw row is never safe.
@@ -6335,7 +6362,7 @@ def _proc_stat_rest(pid):
     caller's #448 re-ask law decides), or None for any other unreadable or
     malformed row (#61b B2: unknown is never a number and never a proof)."""
     try:
-        return Path(f"/proc/{pid}/stat").read_text(errors="replace").rsplit(")", 1)[1].split()
+        return _proc_read_text(f"/proc/{pid}/stat").rsplit(")", 1)[1].split()
     except FileNotFoundError:
         return _PROC_ROW_GONE
     except (OSError, IndexError, ValueError):
@@ -8295,6 +8322,8 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
         return ("partial", extras)
     return ("failed", extras)
 
+_PROC_WALK_LOCK = threading.Lock()   # est-40zxg.17: serialize per-tick subtree walks
+
 def _tree_watch(proc, seen):
     """Snapshot the spawn's live SUBTREE while it still LIVES: after it dies and
     is reaped its descendants reparent and vanish from the ppid view — this is
@@ -8307,8 +8336,17 @@ def _tree_watch(proc, seen):
     any moment of a spawn's life, and a watch consuming an older snapshot
     loses that ancestry forever once the intermediary dies — the est-40zxg.17
     shared-snapshot ride was removed rather than trade false-clean verdicts
-    for read counts."""
-    kids = _proc_children_of(proc.pid)
+    for read counts.
+
+    One runner-wide lock serializes the walks (est-40zxg.17 width-20 CPU):
+    a hermes chat child carries ~60-70 tids and the targeted walk reads one
+    children file per tid per tick, so W live spawns walking simultaneously
+    multiplied the procfs/GIL contention cost (~2x runner CPU at width 20)
+    for no fresh-read gain — each walk is still its own FRESH read inside the
+    lock, never a shared snapshot, and one walk is sub-millisecond..low-ms so
+    the wait behind a sibling is far inside PROCREE_POLL_S."""
+    with _PROC_WALK_LOCK:
+        kids = _proc_children_of(proc.pid)
     if kids:
         seen.update(kids)
 
@@ -8386,7 +8424,7 @@ def _proc_snapshot():
         stat = None
         for _attempt in (0, 1):                     # #61b B2: an unreadable
             try:                                    # table is UNKNOWN — but a
-                stat = Path(f"/proc/{d}/stat").read_text()   # row that vanishes
+                stat = _proc_read_text(f"/proc/{d}/stat")    # row that vanishes
                 break                               # mid-pass is honest absence,
             except (FileNotFoundError, ProcessLookupError):  # never a fake verdict,
                 stat = None                         # and EAGAIN/EIO/EACCES get
@@ -8423,7 +8461,7 @@ def _proc_targeted_supported():
             tids = []
         for tid in tids:
             try:
-                Path(f"/proc/self/task/{tid}/children").read_text(errors="replace")
+                _proc_read_text(f"/proc/self/task/{tid}/children")
                 ok = True
                 break
             except OSError:
@@ -8459,7 +8497,7 @@ def _proc_children_of_targeted(pid):
             return None        # unknown: fail through to the snapshot's law
         for tid in tids:
             try:
-                kids_txt = Path(f"/proc/{cur}/task/{tid}/children").read_text(errors="replace")
+                kids_txt = _proc_read_text(f"/proc/{cur}/task/{tid}/children")
             except (FileNotFoundError, ProcessLookupError):
                 continue       # thread gone mid-walk: same reparent moment
             except OSError:
@@ -8494,19 +8532,16 @@ def _proc_children_of(pid):
     spawn's own subtree files (_proc_children_of_targeted, est-40zxg.17);
     every other platform, kernel config, or unanswerable read lands on the
     whole-table snapshot walk below — identical verdicts, one less storm.
-    The #61b B2 root guard lives INSIDE the capability branch: a host
-    without CONFIG_PROC_CHILDREN must see exactly the pre-fix snapshot —
-    two root listdirs per watch, the snapshot's own probe plus its listing
-    — and a guard ahead of the probe there would add a third (review #882
-    HOLD). With the probe settled False this path adds ZERO /proc reads per
-    watch; the snapshot decides none/unknown/walk exactly as before, so the
-    fallback keeps main's shape AND its verdicts."""
+    The #61b B2 fail-closed law is carried by the reads themselves: a
+    targeted walk that cannot read a live row/children file answers None and
+    falls through to the snapshot walk, whose own _proc_state() probe + listing
+    keep the guard (a host without CONFIG_PROC_CHILDREN sees exactly that
+    pre-fix shape — two root listdirs per watch; review #882 HOLD). The
+    earlier eager root probe inside the targeted branch was a per-watch
+    whole-/proc enumeration per live spawn (est-40zxg.17: one more
+    width-scaling read per tick) and is gone; with the probe settled False
+    this path adds ZERO /proc reads per watch."""
     if _proc_targeted_supported():
-        state = _proc_state()
-        if state == "none":
-            return []              # no procfs: the snapshot's honest empty
-        if state == "unknown":
-            return None            # unreadable table: fail closed, unchanged
         kids = _proc_children_of_targeted(pid)
         if kids is not None:
             return kids
