@@ -4092,6 +4092,75 @@ def _owner_stamp():
             "ui_session_id": _session_env("HERMES_UI_SESSION_ID") or None,
             "platform": _session_env("HERMES_SESSION_PLATFORM") or None}
 
+
+# ---------- est-5k3dv.1.3 S3 item 4: launch-level admission floor (enforced only) ----------
+# The runner's spawn gate has the per-node admission meter; a launch that never reaches a
+# spawn gate (no run directory exists yet) is met HERE. The floor and the mode are
+# wfcommon's two code constants (re-exported by wf.py), never a flag, env var or config
+# key. ENFORCED only: in report_only nothing is read, refused or spooled.
+def _meter_launch_read():
+    """ONE os.statvfs of the Hermes home the door already resolves: (free, total) bytes
+    (f_bavail x f_frsize, f_blocks x f_frsize) or None on any failure."""
+    try:
+        st = os.statvfs(str(_common.hermes_root()))
+        return int(st.f_bavail * st.f_frsize), int(st.f_blocks * st.f_frsize)
+    except Exception:
+        return None
+
+
+def _launch_disk_floor_notice(name, free, floor, at):
+    """ONE notice to the existing mid-turn notice spool (notice_spool.py) for an enforced
+    launch-level refusal: one offer, the spool's own ENTRY_CAP (200) decides whether a
+    slot exists. Never raises; nothing is written in report_only (the caller never
+    reaches here)."""
+    try:
+        sp = _notice_spool
+        if sp is None:
+            return
+        owner = _owner_stamp()
+        sid = owner.get("session_id") if isinstance(owner, dict) else None
+        if not sid:
+            return
+        tid = hashlib.sha256(
+            f"disk_floor\0{sid}\0{name}\0{free}\0{floor}\0{at}".encode("utf-8")).hexdigest()[:32]
+        text = (f"workflow launch refused at the door: free disk {free} B is below the pinned "
+                f"floor {floor} B at {at} (METER_MODE=enforced); no run directory was created")
+        sp.offer(sid, {"event": "launch.disk_floor", "run_id": None}, text, tid, None,
+                 platform=owner.get("platform"))
+    except Exception:
+        pass
+
+
+def _launch_disk_floor_refusal(name):
+    """est-5k3dv.1.3 S3 item 4: the launch-level admission floor, ENFORCED ONLY.
+    Runs in act_run BEFORE _create_run would mkdir a run dir: when METER_MODE is
+    'enforced' and the seat volume's free bytes are below METER_FLOOR_BYTES, answers the
+    typed refusal (no run dir is created, no runner spawns) and offers ONE notice to the
+    notice spool. report_only answers None and writes nothing to the spool. A failed
+    volume read admits (the same law as the runner's admit()); any fault answers None, so
+    the floor can never break a launch."""
+    try:
+        if _common.METER_MODE != "enforced":
+            return None
+        read = _meter_launch_read()
+        if read is None:
+            return None
+        free, total = read
+        floor = int(_common.METER_FLOOR_BYTES)
+        if free >= floor:
+            return None
+        at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        msg = (f"disk_floor: launch refused before any run dir — free {free} B below the "
+               f"pinned floor {floor} B at {at} (METER_MODE=enforced)")
+        _launch_disk_floor_notice(name, free, floor, at)
+        return _refusal([{"node": None, "field": "disk_floor", "msg": msg}],
+                        error=msg, error_type="disk_floor", ok=False,
+                        disk_floor={"free_bytes": free, "floor_bytes": floor,
+                                    "total_bytes": total, "read_at": at})
+    except Exception:
+        return None
+
+
 def _card(rid):
     return f'::workflow{{id="{rid}"}}'
 
@@ -5157,6 +5226,11 @@ def act_run(args, *, _start_echo=False):
             out["depth"] = _new_depth      # (a depth-1 preview keeps the historic
             out["parent_run_id"] = _parent_run   # key set byte-identical)
         return out
+    # est-5k3dv.1.3 S3 item 4: launch-level admission floor (enforced only) — before any
+    # lane entry or _create_run write. In report_only this answers None and writes nothing.
+    _df_ref = _launch_disk_floor_refusal(name)
+    if _df_ref is not None:
+        return _df_ref
     key = args.get("lane_key")
     if key is not None:
         path, lock_path = _lane_paths(key)
@@ -9925,7 +9999,7 @@ def _fence_session_root(session_id):
     return None if v is False else v
 
 
-def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
+def _lane_delete_fence_verdict(tool_name=None, args=None, session_id=None, **_):
     """Core `pre_tool_call` veto ({"action":"block","message":…} refuses; anything
     else, incl. None, lets the call ride — core's contract). See the section
     comment: workflow children only, guard not sandbox, fail-open on any doubt.
@@ -9971,6 +10045,144 @@ def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
                               "This is a text-matching guard, not a sandbox.")}
     except Exception:
         return None
+
+
+# ---------- est-5k3dv.1.3 S3: the canary write fence (METER-ROW.FENCE.md) ----------
+# A report-only leg BESIDE the delete fence, always on for workflow children: when a
+# file-writing tool call names an ABSOLUTE target outside the child's own node
+# directory <run>/work/<node>[.<i>], one `fence` row is appended to that node's meter
+# file and the call proceeds. It never refuses, needs no flag, config key or graph
+# key, and records the target CLASS only — never a path, file name or argument value.
+# The file-writing tools are the core's own FILE_MUTATING_TOOL_NAMES (write_file,
+# patch), whose target is one `path` argument. Writes made through terminal commands
+# or execute_code payloads are NOT covered by this leg (their target is prose, not an
+# argument); that gap is named, not papered over. Bounds: a meter file already larger
+# than METER_FENCE_MAX_BYTES takes no row (one stat decides); any failure anywhere in
+# this leg is swallowed and the tool call proceeds exactly as it would without it.
+_FENCE_METER_TOOLS = frozenset(("write_file", "patch"))
+
+
+def _fence_meter_context(session_id):
+    """(run, stem, node_id, index, attempt) for the calling workflow child, or None.
+    Session-only (the state.db title join the delete fence already uses): the title
+    is `wf:<run>:<node>[:<i>]:<efp>.<nonce>#a<attempt>`, the record whose `skey`
+    equals it names the node's stem, and the skey's own parts answer node/index/attempt
+    when no record matches (torn run dir). Never raises."""
+    try:
+        if not isinstance(session_id, str) or not session_id:
+            return None
+        title = _common.session_title(session_id)
+        if not isinstance(title, str) or not title.startswith("wf:"):
+            return None
+        skey, _, tail = title.partition("#a")
+        attempt = int(tail) if tail.isdigit() else 0
+        parts = skey.split(":")
+        if len(parts) < 4:
+            return None
+        try:
+            run = _common.find_run(_valid_run_id(parts[1]))
+        except ValueError:
+            return None
+        if not (run / "run.json").is_file():
+            return None
+        stem = None
+        try:
+            for p in sorted((run / "nodes").glob("*.json")):
+                try:
+                    rec = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(rec, dict) and rec.get("skey") == skey:
+                    stem = p.name[:-len(".json")]
+                    break
+        except OSError:
+            pass
+        if stem is not None:
+            node_id, index = stem, None
+            base, dot, idx = stem.rpartition(".")
+            if dot and idx.isdigit():
+                node_id, index = base, int(idx)
+            return run, stem, node_id, index, attempt
+        node_seg = parts[2]
+        if not _FENCE_SAFE_SEG_RE.fullmatch(node_seg or ""):
+            return None
+        index = int(parts[3]) if len(parts) >= 5 and parts[3].isdigit() else None
+        stem = f"{node_seg}.{index}" if index is not None else node_seg
+        return run, stem, node_seg, index, attempt
+    except Exception:
+        return None
+
+
+def _fence_meter_class(target, node_root, run):
+    """Where an ABSOLUTE target lies, as METER-ROW.FENCE.md names the classes:
+    numbered_root | work_other | run_other | runs_other | scratch | home_other |
+    outside. None = inside the node's own directory (no row)."""
+    t = os.path.normpath(target)
+    nr = os.path.normpath(node_root) if node_root else ""
+    if nr and (t == nr or t.startswith(nr + os.sep)):
+        return None
+    home = os.path.normpath(str(_common.hermes_root()))
+    work = os.path.join(home, "work")
+    runs = os.path.normpath(str(_common.runs_root()))
+    if t == work or t.startswith(work + os.sep):
+        rel = t[len(work) + 1:] if t != work else ""
+        first = rel.split(os.sep, 1)[0] if rel else ""
+        if first.startswith("living") or first.startswith("drain-"):
+            return "numbered_root"
+        return "work_other"
+    rr = os.path.normpath(str(run))
+    if t == rr or t.startswith(rr + os.sep):
+        return "run_other"
+    if t == runs or t.startswith(runs + os.sep):
+        return "runs_other"
+    scratch = os.path.join(home, "cache", "scratch")
+    if t == scratch or t.startswith(scratch + os.sep):
+        return "scratch"
+    if t == home or t.startswith(home + os.sep):
+        return "home_other"
+    return "outside"
+
+
+def _lane_meter_write_fence(tool_name, args, session_id):
+    """The report-only fence leg's whole body. Appends ONE `fence` row when a
+    file-writing call names an absolute target outside the node directory; never
+    refuses, never raises, and writes nothing for a relative or in-root target."""
+    if tool_name not in _FENCE_METER_TOOLS or not isinstance(args, dict):
+        return
+    target = args.get("path")
+    if not isinstance(target, str) or not target.startswith("/"):
+        return
+    ctx = _fence_meter_context(session_id)
+    if ctx is None:
+        return
+    run, stem, node_id, index, attempt = ctx
+    node_root = os.path.join(str(run), "work", stem)
+    cls = _fence_meter_class(target, node_root, run)
+    if cls is None:
+        return
+    try:
+        if os.stat(str(_common.meter_path(run, stem))).st_size > _common.METER_FENCE_MAX_BYTES:
+            return                          # one stat decides; over the cap: no row
+    except OSError:
+        pass
+    row = {"v": _common.METER_ROW_VERSION, "kind": "fence", "run_id": run.name,
+           "node_id": str(node_id), "index": index, "attempt": int(attempt),
+           "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "owner": _common.meter_owner(run), "free_bytes": None,
+           "tool": tool_name, "would_refuse": True, "target_class": cls}
+    _common.meter_append(run, stem, row)
+
+
+def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
+    """Core `pre_tool_call` hook: the delete-fence verdict FIRST and unchanged, then
+    the report-only write fence leg BESIDE it (est-5k3dv.1.3). The fence leg is
+    wrapped: an exception inside it changes nothing about the call or the verdict."""
+    verdict = _lane_delete_fence_verdict(tool_name=tool_name, args=args, session_id=session_id)
+    try:
+        _lane_meter_write_fence(tool_name, args, session_id)
+    except Exception:
+        pass
+    return verdict
 
 
 def _hook_surface():

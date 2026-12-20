@@ -12706,3 +12706,71 @@ def admission_broker_stamp(path, runner, outcome, ms=None, now=None):
             os.close(fd)
     except Exception:
         pass                                  # fail-open: never costs a spawn
+
+
+# ---------- est-5k3dv.1.3 S3 meter rows: ONE append law for runner and hook ----------
+# METER-ROW.md fixes the file name and the row shape; the runner writes `admit` and
+# `record` rows, the door's pre_tool_call fence leg writes `fence` rows. Both go
+# through meter_append so the ONE line-atomic append (O_APPEND, one os.write) and
+# the fail-open contract live in one place. Nothing on the spawn path READS these
+# files.
+# The admission floor and its mode (est-5k3dv.1.3, plan S3). BOTH are code constants:
+# no environment variable, config key, command-line flag or graph key reads or
+# overrides either one (a later release moves the mode to enforced). The floor literal
+# was pinned by the S0b study run 2026-12-20T19:16Z (census/s0b-20261220T1916Z,
+# rule_b grade 60_minute, 74.88 GiB); it is bytes, f_bavail x f_frsize. wf.py
+# re-exports both so the runner and the door (which loads only this module) agree.
+METER_FLOOR_BYTES = 80405428839
+METER_MODE = "report_only"               # "report_only" | "enforced"
+METER_ROW_VERSION = 1
+METER_FILE_SUFFIX = ".meter.jsonl"    # JSON Lines beside node records; no *.json glob matches it
+METER_FENCE_MAX_BYTES = 65536        # fence leg: a meter file bigger than this takes no row
+
+
+def meter_owner(run):
+    """The launching profile or seat, as the run records it; '' when unknown.
+    A door-made run.json records its owner as a session stamp (owner dict =>
+    session_id), not a seat name, so the honest answer there is the empty
+    string; a run that records a seat or profile name answers it."""
+    try:
+        meta = json.loads((Path(run) / "run.json").read_text(encoding="utf-8")) or {}
+    except Exception:
+        return ""
+    cands = []
+    o = meta.get("owner")
+    if isinstance(o, dict):
+        cands += [o.get("profile"), o.get("seat")]
+    cands += [meta.get("profile"), meta.get("seat")]
+    for v in cands:
+        if isinstance(v, str) and v.strip():
+            return v.strip()[:64]
+    return ""
+
+
+def meter_stem(node_id, index=None):
+    """The node's file stem: <id> for a plain node, <id>.<i> for fan item i."""
+    return f"{node_id}" if index is None else f"{node_id}.{index}"
+
+
+def meter_path(run, stem):
+    """<run>/nodes/<id>[.<i>].meter.jsonl — sibling of the node record, never it."""
+    return Path(run) / "nodes" / f"{stem}{METER_FILE_SUFFIX}"
+
+
+def meter_append(run, stem, row):
+    """Append ONE JSON-line row to the node's meter file. One os.write under
+    O_APPEND: a line this small lands or does not, and two writers (the runner's
+    lane thread and the gateway's hook) never interleave a half line. NEVER
+    raises: a failed write is a skipped row (the spawn and the node's own write
+    continue), answered False."""
+    try:
+        path = meter_path(run, stem)
+        blob = (json.dumps(row, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, blob)
+        finally:
+            os.close(fd)
+        return True
+    except Exception:
+        return False
