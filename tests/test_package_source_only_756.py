@@ -124,12 +124,12 @@ SOURCE_ONLY_TESTS = {
     # ── FU-B / FU-C harvest (est-sy342.171) ─────────────────────────────────
     # The widened sweep (names bound to Path(__file__) parent chains resolve
     # to repo bases; a read must be DOMINATED by its own existence test)
-    # turned up eight more: each references a tracked path the ZIP omits and
-    # goes red (or silently child-less) at an unpacked root without it.
+    # turned up eight; two (params_contract_bwv0h, provenance_contract_126)
+    # were then switched to the SHIPPED tests/fake launcher and stay shipped.
+    # The remaining six reference a tracked path the ZIP omits and go red (or
+    # silently child-less) at an unpacked root without it.
     "tests/test_examples_bundle_ypx.py",          # examples/basics/operator-atom.json + examples/ops/bead-to-prod.json
     "tests/test_gateway_sigterm_detach_6226.py",  # tests/stub_gwsigterm6226_parent.py (HERE base)
-    "tests/test_params_contract_bwv0h.py",        # tests/fixtures/11-golden-fake.py (HERE base)
-    "tests/test_provenance_contract_126.py",      # tests/fixtures/11-golden-fake.py (HERE base)
     "tests/test_runner_orphan_666.py",            # tests/stub_orphan_666_child.py (HERE base, read at import)
     "tests/test_shelf_drift_husks_dv8q4.py",      # scripts/shelf-census.py (HERE = repo root)
     "tests/test_shelf_isolation_71.py",           # tests/11-golden-solo.py (HERE base)
@@ -249,7 +249,10 @@ def _so756_base_prefix(node, bases):
         if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute)
                 and node.value.attr == "parents" and isinstance(node.slice, ast.Constant)
                 and isinstance(node.slice.value, int) and node.slice.value >= 0):
-            ups += node.slice.value
+            # parents[n] climbs n+1 levels from the module file (parents[0] is
+            # its directory, tests/; parents[1] the repo root; parents[2] is
+            # outside the repo and resolves to no base) — review FU-B fix.
+            ups += node.slice.value + 1
             node = _so756_unwrap_path(node.value.value)
             continue
         break
@@ -457,10 +460,11 @@ def _so756_exist_dep(expr, name_deps, bases):
 
 
 def _so756_covers(guard_dep, dep):
-    """True when an existence test on `guard_dep` speaks for `dep`: the same
-    path, or the directory a read inside it lives under (`if not
-    (ROOT/".forgejo").is_dir(): exit` covers every file the test reads there)."""
-    return bool(guard_dep) and (guard_dep == dep or dep.startswith(guard_dep + "/"))
+    """True when an existence test on `guard_dep` establishes the FILE about to
+    be read: only the exact same path. A directory-ancestor test (`.forgejo`
+    is_dir) says nothing about a missing child file — the review's guarded
+    existing-ancestor probe — so it does not exempt the child read."""
+    return bool(guard_dep) and guard_dep == dep
 
 
 def _so756_tolerated(test, dep, name_deps, bases):
@@ -478,9 +482,11 @@ def _so756_use_kind(node, parents):
     """Classify the use a path expression sits in: 'test' (the path of an
     exists()/is_file()/is_dir() call, or an os.path.* twin), 'compare' (a
     ==/!=/in/not-in operand or a `.parents` membership test, through
-    str()/resolve()), else 'read'. FU-A: a compared or resolve()d join is
-    never read by the test and is not a packaging dependency."""
+    str()/resolve(); also a pure resolve() whose result is discarded, e.g. a
+    bare `(ROOT/.../p).resolve()` expression statement — non-reading without
+    exempting any later read of the path), else 'read'."""
     cur = node
+    saw_resolve = False
     while True:
         par = parents.get(cur)
         if par is None:
@@ -492,12 +498,14 @@ def _so756_use_kind(node, parents):
             cur = par
             continue
         if (isinstance(par, ast.Attribute) and par.value is cur and par.attr == "resolve"):
+            saw_resolve = True
             cur = par
             continue
         if isinstance(par, ast.Call) and par.func is cur and not par.args:
             if isinstance(cur, ast.Attribute) and cur.attr in SO756_EXIST_METHODS:
                 return "test"                   # P.exists() / P.is_file() / P.is_dir()
             if isinstance(cur, ast.Attribute) and cur.attr == "resolve":
+                saw_resolve = True
                 cur = par
                 continue
             return "read"
@@ -507,6 +515,8 @@ def _so756_use_kind(node, parents):
             if isinstance(par.func, ast.Name) and par.func.id == "str":
                 cur = par
                 continue
+        if isinstance(par, ast.Expr) and cur is par.value and saw_resolve:
+            return "compare"                    # discarded pure resolve(): non-reading
         return "read"
 
 
@@ -947,6 +957,44 @@ def main():
         assert unshipped_repo_deps(_synth, lambda p: _pin_plugin, _synth_tracked) \
             == [("tests/test_synth_fu6.py", "scripts/census_synth.py")]
         print("PASS pin: a PLUGIN (HERE.parent) chain resolves to the repo root (FU-B)")
+        # review FU-B: parents[n] climbs n+1 levels from the module file —
+        # parents[0] is tests/, parents[1] the repo root, parents[2] is
+        # OUTSIDE the repo (no base, not the root).
+        _pin_p0 = ('P = Path(__file__).resolve().parents[0]\n'
+                   'X = P / "stub_synth.py"\n'
+                   "X.read_text()\n")
+        assert unshipped_repo_deps(_synth, lambda p: _pin_p0, _synth_tracked) \
+            == [("tests/test_synth_fu6.py", "tests/stub_synth.py")]
+        print("PASS pin: Path(__file__).parents[0] is tests/ (n+1 climb)")
+        _pin_p1 = ('P = Path(__file__).resolve().parents[1]\n'
+                   'X = P / "tests" / "stub_synth.py"\n'
+                   "X.read_text()\n")
+        assert unshipped_repo_deps(_synth, lambda p: _pin_p1, _synth_tracked) \
+            == [("tests/test_synth_fu6.py", "tests/stub_synth.py")]
+        print("PASS pin: Path(__file__).parents[1] is the repo root (not tests/)")
+        assert repo_deps('P = Path(__file__).resolve().parents[2]\n'
+                         'X = P / "docs" / "runtime" / "01.md"\n'
+                         "X.read_text()\n") == []
+        print("PASS pin: Path(__file__).parents[2] is outside the repo and names no base")
+        # review FU-A: a discarded pure resolve() reads nothing; a later read
+        # of the path is still a dependency.
+        assert repo_deps('(ROOT / "examples" / "diagrams").resolve()\n') == []
+        print("PASS pin: a discarded pure resolve() is non-reading (review)")
+        assert repo_deps('(ROOT / "examples" / "diagrams").resolve()\n'
+                         '(ROOT / "examples" / "diagrams").read_text()\n') \
+            == ["examples/diagrams"]
+        print("PASS pin: non-reading resolve() does not exempt a later read")
+        # review FU-C: a guard on an existing ancestor directory does not
+        # establish the missing child file actually read.
+        assert repo_deps('frag = ROOT / "docs" / "runtime" / "01.md"\n'
+                         'if (ROOT / "docs").exists():\n'
+                         "    frag.read_text()\n") == ["docs/runtime/01.md"]
+        print("PASS pin: a guarded existing-ancestor directory does not exempt its missing child")
+        assert repo_deps('frag = ROOT / "docs" / "runtime" / "01.md"\n'
+                         'if not (ROOT / "docs").exists():\n'
+                         "    raise SystemExit(1)\n"
+                         "frag.read_text()\n") == ["docs/runtime/01.md"]
+        print("PASS pin: an early exit on a missing ancestor directory does not exempt its missing child")
         # ── FU-C (est-sy342.171): an existence test exempts a read only when
         # it DOMINATES the read (if body / early exit / conditional arm) ─────
         _pin_bare_exists = ('frag = ROOT / "changelog.d" / "9.md"\n'
