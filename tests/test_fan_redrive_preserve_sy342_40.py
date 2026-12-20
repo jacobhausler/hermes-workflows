@@ -1673,7 +1673,7 @@ _st16b = settle("fx40-doc-cap", {"done", "failed"}, timeout=120)
 _started16b = started_indices_since(r16b, _mark16b, node="f")
 _led16c = ledger_child_indices(r16b, "f", since=_led16b)
 _calls16c = fake_index_calls(r"GOAL-FX40 dyn([0-4]) ", 5, since=_lines16b)
-check("I1 (red at main: no digest path, the DOC-refused slots 3 and 4 are unbound and relaunch) "
+check("I1 (red without committed digest fallback: the DOC-refused slots 3 and 4 are unbound and relaunch) "
       "the resume starts ONLY the interrupted leg 4 — legs 0,1,2 bind by their capture slots and "
       "leg 3, whose slot the doc cap refused at commit time too, binds by its committed digest",
       _started16b == {4} and _led16c == [4]
