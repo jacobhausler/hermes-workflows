@@ -42,16 +42,27 @@ asymmetry (F4: a kill on the stop-cancelled lane of a run that already logged
 `run.stopped` while its runner exits answers `already: stopped` and writes NO
 marker — a marker there would last the whole run; red at forge/main), plus
 kill's symmetry with act_stop on the pending-stop shape (also red at
-forge/main). On the doomed-by-abort shape kill deliberately OMITS act_stop's
-abort clause: the clause there cost the operator the only verb that ends a
-live lane of a run abort.json cannot end (the fan-out-with-empty-items shape
+forge/main): the deferral is act_stop's clause, and est-sy342.175 FU1 answers
+the pending stop (`already: stopping`) instead of predicting `failed`. On the
+doomed-by-abort shape kill deliberately OMITS act_stop's abort clause: the
+clause there cost the operator the only verb that ends
+a live lane of a run abort.json cannot end (the fan-out-with-empty-items shape
 dies fanout_empty, flags the run, and strands the sibling to its wall), so the
 leg pins main's accepted+marker answer as the #977 guarantee for
 abort-flagged runs.
+
+RUN 5 (est-sy342.175 FU3): the abort-flagged guarantee on a REAL runner. RUN 4
+leg (b) pins the door's answer over crafted bytes only — the flipped shape's
+"lane commits failed/killed within the F2 bound" was proven by a live probe,
+not by this file. This leg closes the gap: an echo seed resolving to `[]`, a
+fan-out over `items_from` with no else-arm (dies fanout_empty, writes
+abort.json, flags the run), and a SLEEP sibling; a kill inside the abort
+window, then the record must commit failed/killed less than 8 s after the call.
 """
 import fcntl
 import importlib.util
 import json, os, shutil, subprocess, sys, time
+from datetime import datetime, timezone
 from pathlib import Path
 
 BUILD = Path(os.environ.get("WF_TEST_BUILD") or Path(__file__).parent)
@@ -162,15 +173,45 @@ check("steer-killed sibling commits failed / error_class=killed",
 # call to the record commit (measured 0.43 s direct / 2.27 s steer), not from
 # node start. 8 s is ~3.5x the measured worst and stays under the 12 s hold:
 # a no-op kill lands its commit ~10 s after the call and reddens the leg.
+# est-sy342.175 FU2: the commit instant is read from the RECORD'S OWN bytes,
+# never the file mtime — a later rewrite of nodes/<id>.json by the runner
+# would inflate an mtime-derived latency. Fan-out item records carry
+# `committed_at` (wf.commit_item_record); a solo record carries `started_ns`
+# plus the run's own `ms` (spawn -> return), which lands the commit edge. Both
+# are facts the commit wrote; the fs clock is not.
+def _iso_epoch(s):
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00")).astimezone(timezone.utc).timestamp()
+    except Exception:
+        return None
+
 def _commit_latency(r, nid, t_call):
     f = r / "nodes" / f"{nid}.json"
-    return (f.stat().st_mtime - t_call) if f.exists() else None
+    if not f.exists():
+        return None
+    try:
+        rec = json.loads(f.read_text())
+    except Exception:
+        return None
+    if not isinstance(rec, dict):
+        return None
+    ca = _iso_epoch(rec.get("committed_at")) if rec.get("committed_at") else None
+    if ca is not None:
+        return ca - t_call
+    if rec.get("started_ns") is not None and isinstance(rec.get("ms"), (int, float)):
+        return rec["started_ns"] / 1e9 + rec["ms"] / 1000.0 - t_call
+    return None
 lat_sib = _commit_latency(r1, "sib", t_k1)
 lat_sib2 = _commit_latency(r1, "sib2", t_k2)
+def _lat_in_bound(lat):
+    # committed_at is second-precision (wfcommon.now_iso) so a commit can name
+    # the second the call fell in — -1 s is the truncation floor, never slack
+    # on the upper bound that carries the teeth.
+    return lat is not None and -1.0 < lat < 8.0
 check("SIGKILL bound: act_kill call -> killed-record commit < 8 s (kill contract ~2 s; a no-op kill commits at the lane's 12 s hold)",
-      lat_sib is not None and 0 < lat_sib < 8.0, f"lat={lat_sib}")
+      _lat_in_bound(lat_sib), f"lat={lat_sib}")
 check("SIGKILL bound: steer cmd=kill call -> killed-record commit < 8 s (the steer door keeps the same bound as the direct door)",
-      lat_sib2 is not None and 0 < lat_sib2 < 8.0, f"lat={lat_sib2}")
+      _lat_in_bound(lat_sib2), f"lat={lat_sib2}")
 check("lane kill did not globally stop the run (no stop.request)",
       not (r1 / "stop.request").exists())
 
@@ -277,8 +318,9 @@ check("F1a: a present stop.request keeps already: failed on a failed run with a 
 check("F1a: and no second write happens (the marker keeps its first bytes)",
       (rA / "stop.request").read_text() == "SENTINEL-EXISTING")
 kA = door.act_kill({"run_id": "sy342160-stopclauses", "node": "slow"})
-check("F4 symmetry: kill matches act_stop clause-for-clause — a pending stop.request answers already: failed, no marker",
-      kA.get("ok") is True and kA.get("already") == "failed" and not (rA / "kill" / "slow.json").exists(),
+check("kill matches act_stop's pending-stop clause — a pending stop.request writes no marker and answers already: stopping (FU1), not the rollup's failed",
+      kA.get("ok") is True and kA.get("already") == "stopping" and kA.get("stop_pending") is True
+      and not (rA / "kill" / "slow.json").exists(),
       json.dumps(kA))
 
 # (b) the abort flag: the doomed-by-abort run keeps its existing answer at
@@ -337,6 +379,56 @@ check("F4: kill on the stop-cancelled lane while the runner exits answers alread
 
 for _fd in _fx_fds:
     fcntl.flock(_fd, fcntl.LOCK_UN); os.close(_fd)
+
+# ---------------- RUN 5 (est-sy342.175 FU3): the abort-flagged shape on a REAL
+# runner. RUN 4 leg (b) pins the door's answer over crafted bytes only; the
+# flipped shape's actual lane commit ("failed/killed within the F2 bound") was
+# proven by a live probe, not by this file. This leg runs it: an echo seed
+# resolving to [], a fan-out over items_from with NO else-arm (dies
+# fanout_empty, writes abort.json, flags the run), and a SLEEP sibling. A kill
+# inside the abort window must be accepted and the record must commit
+# failed/killed < 8 s after the call.
+r5, p5 = mk_run("sy342175-abort-live", [
+    {"id": "seed", "type": "echo", "output": {"items": []}},
+    {"id": "fan", "type": "agent", "after": ["seed"], "goal": "empty roster",
+     "fanout": {"items_from": "seed.items", "goal": "do {item}"}},
+    {"id": "sib", "type": "agent", "goal": "SLEEP 12 live sibling behind the abort window"},
+])
+t0 = time.time()
+st5 = {}
+while time.time() - t0 < 45:
+    st5 = door.act_status({"run_id": "sy342175-abort-live"}) or {}
+    ns5 = st5.get("nodes", {})
+    if ((r5 / "abort.json").exists() and st5.get("status") == "failed"
+            and st5.get("runner_live")
+            and (ns5.get("fan") or {}).get("status") == "failed"
+            and ((ns5.get("fan") or {}).get("node_facts") or {}).get("error_class") == "fanout_empty"
+            and (ns5.get("sib") or {}).get("status") == "running"):
+        break
+    time.sleep(0.1)
+check("FU3 abort-window shape reached: fanout_empty failed + abort.json flag, run failed, runner live, SLEEP sibling still running",
+      (r5 / "abort.json").exists() and st5.get("status") == "failed"
+      and st5.get("runner_live")
+      and ((st5.get("nodes", {}).get("fan") or {}).get("node_facts") or {}).get("error_class") == "fanout_empty"
+      and (st5.get("nodes", {}).get("sib") or {}).get("status") == "running",
+      json.dumps({k: st5.get(k) for k in ("status", "runner_live")}))
+t_k5 = time.time()
+k5r = door.act_kill({"run_id": "sy342175-abort-live", "node": "sib"})
+check("FU3: kill inside the abort window is ACCEPTED for the SLEEP sibling (no `already`) and writes its marker",
+      k5r.get("ok") is True and "already" not in k5r and (r5 / "kill" / "sib.json").exists(),
+      json.dumps(k5r))
+try:
+    p5.wait(timeout=240)
+except subprocess.TimeoutExpired:
+    p5.kill()
+    check("FU3 run 5 finished within 240s", False, "timeout")
+rec_sib5 = json.loads((r5 / "nodes" / "sib.json").read_text()) if (r5 / "nodes" / "sib.json").exists() else {}
+check("FU3: the real-runner lane commits failed / error_class=killed",
+      rec_sib5.get("status") == "failed" and rec_sib5.get("error_class") == "killed",
+      json.dumps(rec_sib5)[:300])
+lat5 = _commit_latency(r5, "sib", t_k5)
+check("FU3: abort-window kill call -> killed-record commit < 8 s (the F2 bound on a real lane, not a fixture)",
+      _lat_in_bound(lat5), f"lat={lat5}")
 
 print(f"\n{'ALL PASS' if fails == 0 else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)

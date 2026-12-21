@@ -22,6 +22,7 @@ downstream result stale — downstream nodes re-run or re-hold; unchanged chains
 """
 import json, os, random, re, select, shutil, signal, socket, subprocess, sys, threading, time
 import errno
+import stat as _stat
 import fcntl
 import hashlib
 import math
@@ -6111,6 +6112,193 @@ def _spawn_space_gate(abort, rem):
     return int((time.monotonic() - t0) * 1000), False
 
 
+# ---------- est-5k3dv.1.3 S3: per-node meter and the report-only admission floor ----------
+# admit(subject) runs once per spawn at the ONE gate point (_admission_broker_gate_wait),
+# before the child process is started; record(workroot) runs once at the node's terminal
+# write. Rows go to <run>/nodes/<id>[.<i>].meter.jsonl (METER-ROW.md as corrected
+# by METER-ROW.CORRECTION-1.md, est-5k3dv.1.3).
+# The floor and the mode are the two wfcommon code constants (no environment
+# variable, config key, command-line flag or graph key reads or overrides either
+# one); re-exported here for the runner's own readers and tests.
+METER_FLOOR_BYTES = wfcommon.METER_FLOOR_BYTES
+METER_MODE = wfcommon.METER_MODE
+_METER_WALK_MAX_ENTRIES = 2000           # record(): the walk's entry bound
+_METER_WALK_MAX_S = 2.0                  # record(): the walk's wall bound
+_METER_HOLD_PARK_S = 30.0                # enforced hold: the gate's own park before
+#                                          the refusal returns (paces the scheduler's
+#                                          re-drive; bounded by half the node's wall)
+
+
+class _MeterAdmit:
+    """Admit{reason = FloorOk | ReadFailed | ReportOnlyWouldRefuse}."""
+    __slots__ = ("reason", "free_bytes", "total_bytes", "read_at", "would_refuse")
+
+    def __init__(self, reason, free_bytes, total_bytes, read_at, would_refuse):
+        self.reason = reason
+        self.free_bytes = free_bytes
+        self.total_bytes = total_bytes
+        self.read_at = read_at
+        self.would_refuse = would_refuse
+
+
+class _MeterHold:
+    """Hold{free_bytes, floor_bytes, read_at} — the enforced refusal."""
+    __slots__ = ("free_bytes", "floor_bytes", "read_at", "total_bytes")
+
+    def __init__(self, free_bytes, floor_bytes, read_at, total_bytes):
+        self.free_bytes = free_bytes
+        self.floor_bytes = floor_bytes
+        self.read_at = read_at
+        self.total_bytes = total_bytes
+
+
+def _meter_now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _meter_owner(run):
+    """The launching profile or seat, as the run records it; '' when unknown.
+    A door-made run.json records its owner as a session stamp, not a seat name,
+    so the honest answer there is the empty string; a run that records a seat or
+    profile name answers it."""
+    return wfcommon.meter_owner(run)
+
+
+def _meter_volume_read():
+    """ONE os.statvfs of the Hermes home the runner already resolves.
+    Returns (free_bytes, total_bytes, read_at) or None on any failure:
+    free is f_bavail x f_frsize, total is f_blocks x f_frsize."""
+    try:
+        st = os.statvfs(str(wfcommon.hermes_root()))
+        return (int(st.f_bavail * st.f_frsize), int(st.f_blocks * st.f_frsize),
+                _meter_now())
+    except Exception:
+        return None
+
+
+def _meter_admit(subject):
+    """admit(subject): ONE statvfs read and a PURE comparison against the floor.
+    subject: {run, node, index, attempt}. Answers _MeterAdmit (reason in
+    FloorOk | ReadFailed | ReportOnlyWouldRefuse) or _MeterHold. A failed read is
+    Admit{reason=ReadFailed}: it admits."""
+    read = _meter_volume_read()
+    if read is None:
+        return _MeterAdmit("ReadFailed", None, None, _meter_now(), False)
+    free, total, read_at = read
+    if free >= METER_FLOOR_BYTES:
+        return _MeterAdmit("FloorOk", free, total, read_at, False)
+    if METER_MODE == "enforced":
+        return _MeterHold(free, int(METER_FLOOR_BYTES), read_at, total)
+    return _MeterAdmit("ReportOnlyWouldRefuse", free, total, read_at, True)
+
+
+def _meter_common_row(subject, kind, at, free_bytes):
+    """The keys every meter row carries (METER-ROW.md / METER-ROW.FENCE.md)."""
+    run = subject["run"]
+    idx = subject.get("index")
+    att = subject.get("attempt")
+    return {"v": wfcommon.METER_ROW_VERSION, "kind": kind, "run_id": Path(run).name,
+            "node_id": str(subject["node"]),
+            "index": idx if isinstance(idx, int) and not isinstance(idx, bool) else None,
+            "attempt": att if isinstance(att, int) and not isinstance(att, bool) else 0,
+            "at": at, "owner": _meter_owner(run), "free_bytes": free_bytes}
+
+
+def _meter_gate_point(run, node, index, spawn_no, abort=None, wall=None):
+    """The spawn-time meter leg at the ONE gate point: one admit row per spawn
+    in every case. Returns None to admit, or the typed refusal dict in
+    `enforced` below the floor (no child is started; the node record reads
+    pending through wfcommon.node_rec's cancelled resume law and the scheduler
+    re-drives it). A failed read admits; a failed row write never blocks."""
+    subject = {"run": run, "node": node.get("id"), "index": index, "attempt": spawn_no}
+    try:
+        res = _meter_admit(subject)
+    except Exception:
+        res = _MeterAdmit("ReadFailed", None, None, _meter_now(), False)
+    try:
+        if isinstance(res, _MeterHold):
+            row = _meter_common_row(subject, "admit", res.read_at, res.free_bytes)
+            row.update({"mode": "enforced", "decision": "hold", "reason": "BelowFloor",
+                        "would_refuse": True, "floor_bytes": res.floor_bytes,
+                        "total_bytes": res.total_bytes})
+            wfcommon.meter_append(run, wfcommon.meter_stem(subject["node"], subject["index"]), row)
+            # The gate's own park idiom (the red/amber arms park, then refuse):
+            # paces the scheduler's re-drive of the pending node, bounded by
+            # half the node's wall and abandoned on stop/cancel. Never a wait
+            # a wall cannot afford; the refusal is typed either way.
+            try:
+                _mw = (float(wall) if isinstance(wall, (int, float))
+                       and not isinstance(wall, bool) and wall > 0 else 900.0)
+                _park = min(_METER_HOLD_PARK_S, max(0.0, _mw * 0.5))
+                if _park > 0:
+                    _admission_broker_abort_sleep(_park, abort or (lambda: False))
+            except Exception:
+                pass
+            return {"status": "failed",
+                    "error": (f"disk_floor: spawn held before Popen — free {res.free_bytes} B "
+                              f"below the pinned floor {res.floor_bytes} B at {res.read_at}; "
+                              "the node stays pending and the scheduler re-drives it"),
+                    "error_class": "cancelled", "ms": 0,
+                    "disk_floor": {"free_bytes": res.free_bytes,
+                                   "floor_bytes": res.floor_bytes,
+                                   "read_at": res.read_at}}
+        row = _meter_common_row(subject, "admit", res.read_at, res.free_bytes)
+        row.update({"mode": METER_MODE, "decision": "admit", "reason": res.reason,
+                    "would_refuse": bool(res.would_refuse),
+                    "floor_bytes": int(METER_FLOOR_BYTES), "total_bytes": res.total_bytes})
+        wfcommon.meter_append(run, wfcommon.meter_stem(subject["node"], subject["index"]), row)
+    except Exception:
+        pass
+    return None
+
+
+def _meter_walk(workdir):
+    """One bounded walk of a node's work directory: (allocated_bytes, oldest_age_s).
+    allocated_bytes = sum(st_blocks x 512) over regular files; oldest_age_s is the
+    age of the oldest file mtime (0 when the tree holds no file). Bound: at most
+    _METER_WALK_MAX_ENTRIES entries and _METER_WALK_MAX_S seconds."""
+    allocated = 0
+    oldest_mtime = None
+    seen = 0
+    t0 = time.monotonic()
+    root = Path(workdir)
+    if not root.is_dir():
+        return 0, 0
+    for dirpath, dirnames, filenames in os.walk(str(root)):
+        for fn in filenames:
+            seen += 1
+            try:
+                st = os.lstat(os.path.join(dirpath, fn))
+            except OSError:
+                st = None
+            if st is not None and _stat.S_ISREG(st.st_mode):
+                allocated += int(getattr(st, "st_blocks", 0)) * 512
+                if oldest_mtime is None or st.st_mtime < oldest_mtime:
+                    oldest_mtime = st.st_mtime
+            if seen >= _METER_WALK_MAX_ENTRIES or time.monotonic() - t0 >= _METER_WALK_MAX_S:
+                break
+        if seen >= _METER_WALK_MAX_ENTRIES or time.monotonic() - t0 >= _METER_WALK_MAX_S:
+            break
+    oldest = 0 if oldest_mtime is None else max(0, int(time.time() - oldest_mtime))
+    return allocated, oldest
+
+
+def _meter_record(run, node, index, attempt):
+    """record(workroot): one bounded walk of the node's work directory at the
+    node's terminal write; one `record` row. A failure skips the row and the
+    node's own write continues."""
+    try:
+        node_id = node.get("id")
+        workdir = Path(run) / "work" / _node_stem(node, index)
+        allocated, oldest = _meter_walk(workdir)
+        row = _meter_common_row({"run": run, "node": node_id, "index": index,
+                                 "attempt": attempt}, "record", _meter_now(), None)
+        row.update({"allocated_bytes": allocated, "oldest_age_s": oldest})
+        wfcommon.meter_append(run, wfcommon.meter_stem(node_id, index), row)
+    except Exception:
+        pass
+
+
 def _admission_broker_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
     """The ONE gate point, before Popen and before the seat acquire (a door
     wait must never hold a global agent seat hostage). Returns a typed refusal
@@ -6139,6 +6327,14 @@ def _admission_broker_gate_wait(run, node, index, spawn_no, wall, abort, reserve
     outcomes aging passes the spawn as a spaced PROBE (door.probe) — the park
     could never go green on its own, and terminal-on-ageing-red dead-lettered
     every retried create whatever the retry budget."""
+    if reserve:
+        # est-5k3dv.1.3 S3: the meter + admission floor leg, one admit row per
+        # spawn in every case (reserve=False is the dispatch-gate arm: it spawns
+        # nothing). Runs beside the door knob on purpose: the floor is not the
+        # door (WORKFLOW_DOOR=off must not silence the meter).
+        _meter_r = _meter_gate_point(run, node, index, spawn_no, abort=abort, wall=wall)
+        if _meter_r is not None:
+            return _meter_r
     if not _admission_broker_enabled():
         return None
     _w0 = time.time()
@@ -6342,6 +6538,33 @@ def _admission_broker_gate_wait(run, node, index, spawn_no, wall, abort, reserve
 
 _PROC_ROW_GONE = object()   # _proc_stat_rest sentinel: the /proc row VANISHED
 
+_PROC_READ_CAP = 1 << 20    # bounded read for a /proc row/children list
+
+def _proc_read_text(path):
+    """One small /proc text file, read with a single open/read/close without
+    Path/TextIOWrapper overhead (est-40zxg.17: the targeted subtree walk reads
+    one children file per live THREAD of every frontier pid each watch tick —
+    a hermes chat child carries ~60-70 tids, so per-file Python object cost
+    dominated the runner's watch CPU). Semantics match
+    Path.read_text(errors="replace"): undecodable bytes are replaced and
+    FileNotFoundError/OSError propagate to the caller's own #61b B2 law."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        data = os.read(fd, 4096)
+        if len(data) >= 4096:                 # rare: a very long children list
+            chunks = [data]
+            total = len(data)
+            while total < _PROC_READ_CAP:
+                b = os.read(fd, 4096)
+                if not b:
+                    break
+                chunks.append(b)
+                total += len(b)
+            data = b"".join(chunks)
+    finally:
+        os.close(fd)
+    return data.decode("utf-8", "replace") if data else ""
+
 def _proc_stat_rest(pid):
     """The fields of /proc/<pid>/stat AFTER the closing comm parenthesis — comm
     may hold spaces/parens, so a naive index into the raw row is never safe.
@@ -6351,7 +6574,7 @@ def _proc_stat_rest(pid):
     caller's #448 re-ask law decides), or None for any other unreadable or
     malformed row (#61b B2: unknown is never a number and never a proof)."""
     try:
-        return Path(f"/proc/{pid}/stat").read_text(errors="replace").rsplit(")", 1)[1].split()
+        return _proc_read_text(f"/proc/{pid}/stat").rsplit(")", 1)[1].split()
     except FileNotFoundError:
         return _PROC_ROW_GONE
     except (OSError, IndexError, ValueError):
@@ -8311,6 +8534,8 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
         return ("partial", extras)
     return ("failed", extras)
 
+_PROC_WALK_LOCK = threading.Lock()   # est-40zxg.17: serialize per-tick subtree walks
+
 def _tree_watch(proc, seen):
     """Snapshot the spawn's live SUBTREE while it still LIVES: after it dies and
     is reaped its descendants reparent and vanish from the ppid view — this is
@@ -8323,8 +8548,17 @@ def _tree_watch(proc, seen):
     any moment of a spawn's life, and a watch consuming an older snapshot
     loses that ancestry forever once the intermediary dies — the est-40zxg.17
     shared-snapshot ride was removed rather than trade false-clean verdicts
-    for read counts."""
-    kids = _proc_children_of(proc.pid)
+    for read counts.
+
+    One runner-wide lock serializes the walks (est-40zxg.17 width-20 CPU):
+    a hermes chat child carries ~60-70 tids and the targeted walk reads one
+    children file per tid per tick, so W live spawns walking simultaneously
+    multiplied the procfs/GIL contention cost (~2x runner CPU at width 20)
+    for no fresh-read gain — each walk is still its own FRESH read inside the
+    lock, never a shared snapshot, and one walk is sub-millisecond..low-ms so
+    the wait behind a sibling is far inside PROCREE_POLL_S."""
+    with _PROC_WALK_LOCK:
+        kids = _proc_children_of(proc.pid)
     if kids:
         seen.update(kids)
 
@@ -8402,7 +8636,7 @@ def _proc_snapshot():
         stat = None
         for _attempt in (0, 1):                     # #61b B2: an unreadable
             try:                                    # table is UNKNOWN — but a
-                stat = Path(f"/proc/{d}/stat").read_text()   # row that vanishes
+                stat = _proc_read_text(f"/proc/{d}/stat")    # row that vanishes
                 break                               # mid-pass is honest absence,
             except (FileNotFoundError, ProcessLookupError):  # never a fake verdict,
                 stat = None                         # and EAGAIN/EIO/EACCES get
@@ -8439,7 +8673,7 @@ def _proc_targeted_supported():
             tids = []
         for tid in tids:
             try:
-                Path(f"/proc/self/task/{tid}/children").read_text(errors="replace")
+                _proc_read_text(f"/proc/self/task/{tid}/children")
                 ok = True
                 break
             except OSError:
@@ -8475,7 +8709,7 @@ def _proc_children_of_targeted(pid):
             return None        # unknown: fail through to the snapshot's law
         for tid in tids:
             try:
-                kids_txt = Path(f"/proc/{cur}/task/{tid}/children").read_text(errors="replace")
+                kids_txt = _proc_read_text(f"/proc/{cur}/task/{tid}/children")
             except (FileNotFoundError, ProcessLookupError):
                 continue       # thread gone mid-walk: same reparent moment
             except OSError:
@@ -8510,19 +8744,16 @@ def _proc_children_of(pid):
     spawn's own subtree files (_proc_children_of_targeted, est-40zxg.17);
     every other platform, kernel config, or unanswerable read lands on the
     whole-table snapshot walk below — identical verdicts, one less storm.
-    The #61b B2 root guard lives INSIDE the capability branch: a host
-    without CONFIG_PROC_CHILDREN must see exactly the pre-fix snapshot —
-    two root listdirs per watch, the snapshot's own probe plus its listing
-    — and a guard ahead of the probe there would add a third (review #882
-    HOLD). With the probe settled False this path adds ZERO /proc reads per
-    watch; the snapshot decides none/unknown/walk exactly as before, so the
-    fallback keeps main's shape AND its verdicts."""
+    The #61b B2 fail-closed law is carried by the reads themselves: a
+    targeted walk that cannot read a live row/children file answers None and
+    falls through to the snapshot walk, whose own _proc_state() probe + listing
+    keep the guard (a host without CONFIG_PROC_CHILDREN sees exactly that
+    pre-fix shape — two root listdirs per watch; review #882 HOLD). The
+    earlier eager root probe inside the targeted branch was a per-watch
+    whole-/proc enumeration per live spawn (est-40zxg.17: one more
+    width-scaling read per tick) and is gone; with the probe settled False
+    this path adds ZERO /proc reads per watch."""
     if _proc_targeted_supported():
-        state = _proc_state()
-        if state == "none":
-            return []              # no procfs: the snapshot's honest empty
-        if state == "unknown":
-            return None            # unreadable table: fail closed, unchanged
         kids = _proc_children_of_targeted(pid)
         if kids is not None:
             return kids
@@ -10551,7 +10782,16 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         _death_print = eclass if eclass != "unknown" else None
     if _dead and errs is not None and not errs:
         errs = None
-    if errs is not None and not errs:
+    # est-sy342.174 item 1 (the #23 follow-up's probe p1): the done gate may not
+    # outrank a TYPED turn-budget verdict. A valid fence plus a cap_exhausted -Q
+    # turn report (no death print) committed `done` here while run_child's
+    # cap_exhausted rung harvests the same bytes as `partial cap_exhausted` — the
+    # last surviving turn-budget face divergence. Falling through lets the
+    # harvest-death block below return that same `partial cap_exhausted` with the
+    # fenced answer riding (error_class = _death_print or tclass), and lets a
+    # no-harvest capture reach the cap_exhausted rung. Untyped reports and every
+    # other tclass keep the done gate exactly as before.
+    if errs is not None and not errs and tclass != "cap_exhausted":
         try: os.unlink(report_path)
         except OSError: pass
         rec = _complete({"status": "done", "output": parsed, "ms": ms, **evd})
@@ -12186,7 +12426,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     # stamps the fact the dial actually PROVED (`endpoint:
                     # False`), so it is named `endpoint_absent`; the re-drive
                     # gate's `gateway_absent` stays the ONE name of the
-                    # stronger absence-PLUS-staleness PASS proof below.
+                    # stronger absence-PLUS-staleness PASS proof above, at
+                    # `_owner_turn_gate`.
                     _dr["endpoint_absent"] = True  # honest absence: only the
                                                    # proven-absent face stamps
         return {"status": "failed",
@@ -14783,6 +15024,13 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 except Exception as e:
                     log(run, "item.commit.error", node=nid, index=i,
                         error=f"{type(e).__name__}: {e}")
+                # est-5k3dv.1.3 S3: the item's terminal write — one bounded walk of
+                # its own work dir, one `record` row into <id>.<i>.meter.jsonl (a
+                # resumable failed+cancelled settle is not a terminal write).
+                if not (r.get("status") == "failed" and r.get("error_class") == "cancelled"):
+                    _meter_record(run, node, i, r.get("spawn")
+                                  if isinstance(r.get("spawn"), int)
+                                  and not isinstance(r.get("spawn"), bool) else r.get("attempts"))
                 # Final item facts carry typed failure + retry evidence so consumers
                 # need not reconstruct attempts from child logs.
                 log(run, "item.finished", node=nid, index=i, status=r["status"],
@@ -15008,7 +15256,15 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             r = _lane_gate(run, node, r)   # 64c6772b: a declared lane must be clean at commit
             r = _harvest_clamp(node, r)    # est-ggqs: per-node clamp policy (default strict)
             r = _effect_gate(run, node, r)  # #56: declared effect receipts must be PROVEN at commit
-            r = _bead_close_gate(node, r)  # est-13z1: a claimed bead close must be READ BACK from the store at commit
+            r = _bead_close_gate(node, r)  # est-13z1: a claimed bead close is READ BACK from the store at commit
+            # est-5k3dv.1.3 S3: record(workroot) at the node's TERMINAL write — one
+            # bounded walk, one `record` row; a failure skips the row, never the
+            # write. A failed+cancelled record reads pending (wfcommon.node_rec), so
+            # it is a resumable settle, not the terminal write: no record row.
+            if not (r.get("status") == "failed" and r.get("error_class") == "cancelled"):
+                _meter_record(run, node, None, r.get("spawn")
+                              if isinstance(r.get("spawn"), int)
+                              and not isinstance(r.get("spawn"), bool) else r.get("attempts"))
             save_node(run, node, byid, r)
             if r["status"] in ("done", "partial"):   # #4: a harvested partial IS committed output
                 # #61b B3: when the tracked tree set was non-empty, the solo

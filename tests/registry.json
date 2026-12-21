@@ -2781,6 +2781,20 @@
     "after": []
   },
   {
+    "case": "test_s3_meter_admission.py",
+    "tier": 1,
+    "burn": "est-5k3dv.1.3",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_s3_write_fence.py",
+    "tier": 1,
+    "burn": "est-5k3dv.1.3",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_safe_root_workdir.py",
     "tier": 1,
     "burn": "est-2ek.1.772",
