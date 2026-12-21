@@ -161,8 +161,19 @@ wfcommon.set_owner_setting_reader(lambda key: None)
 # ------------------------------- C9: wait hands its ONE derivation to the final status
 w = door.act_wait({"run_id": R.name, "timeout": 0})
 s = door.act_status({"run_id": R.name})
+def _quiet(x):
+    """The door's payload minus `observed_at` (w2-23): it is int(time.time()) of
+    the read itself, advances by DESIGN on every call, and is the freshness of
+    the runner_live field — two reads that straddle a second boundary differ in
+    that one stamp alone (the sanction other payload-equality legs take:
+    tests/11-golden-solo.py:175, tests/test_wait_payload_76.py quiet_bytes).
+    Every other byte is still compared."""
+    return {k: v for k, v in x.items() if k != "observed_at"}
+
+
 check("C9 wait's terminal status rides the tick's derivation, byte-identical to a direct read",
-      json.dumps(w, sort_keys=True, default=str) == json.dumps(s, sort_keys=True, default=str),
+      json.dumps(_quiet(w), sort_keys=True, default=str)
+      == json.dumps(_quiet(s), sort_keys=True, default=str),
       json.dumps(w)[:200])
 
 # ------------- C10: an absent inbox is probed ONCE per call (the sentinel)
