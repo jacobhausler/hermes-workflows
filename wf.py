@@ -17085,6 +17085,13 @@ def main(run_id):
                 # node-fire (the reload lands here, one pass, before any spawn
                 # on the next), so the trigger names the instant it is applied.
                 _evidence_amendments(run, "node-fire")
+                # est-6wulk: a reload that re-runs a node also revives its
+                # stale prune-skip descendants — reset to pending (receipt
+                # removed) so the next pass re-evaluates them, never a stale
+                # `skipped: all deps pruned` receipt outliving its cause.
+                for _rv in wfcommon.revive_prune_skips(run, rs.nodes, rs.byid):
+                    log(run, "node.revived", node=_rv, reason="prune-skip",
+                        trigger="reload")
                 return "reloaded"
         if (run / "stop.request").exists():
             with meta["_procs_lock"]:

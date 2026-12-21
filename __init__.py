@@ -1102,7 +1102,7 @@ WORKFLOW_PARAMS = {
         "node": {"type": "string", "description": "steer/kill: target node id (steer: a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary; otherwise it is queued and baked into the node's next spawn — the prompt is never rewritten. kill: see action=kill)."},
         "text": {"type": "string", "description": "steer: the steering message."},
         "cmd": {"type": "string", "enum": ["kill"], "description": "steer: cmd=kill = node-targeted lane kill (node required): that lane's in-flight children are SIGKILLed and the node finishes failed with error_class=killed; sibling nodes and the run keep going. Never queues steering text."},
-        "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, changed_fields (per-node changed FIELD names with value sizes), will_rerun, unchanged, invalidate_committed} ONLY — nothing is written, the runner is not touched; the models/routes echoes and the unified graph_diff are the detail:'full' surface (est-sy342.51: the default rows cover changed/added nodes only, so a preview scales with the amendment, not the graph). Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
+        "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, changed_fields (per-node changed FIELD names with value sizes), will_rerun, revive_skipped (stale prune-skip receipts this amend resets to pending), unchanged, invalidate_committed} ONLY — nothing is written, the runner is not touched; the models/routes echoes and the unified graph_diff are the detail:'full' surface (est-sy342.51: the default rows cover changed/added nodes only, so a preview scales with the amendment, not the graph). Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
         "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
         "accept_invalidate": {"type": ["boolean", "array"], "items": {"type": "string"}, "description": "amend: acknowledge the COLLATERAL receipts the write would newly invalidate — committed done/partial records whose own def the amendment does NOT edit but which get re-driven anyway (ancestor drift, re-pointing). Receipts on nodes the amendment's own def edits cover are AUTO-ACKED (the edit is the expressed intent; rows come classified `ack:\"def-edit\"`), and defaults-only amends gate on NOTHING (the blast radius compares author bytes, not post-bake churn — see references/operations.md §Amend for the efp consequence of churned defaults). Uncowered collateral refuses before graph.json/amends.jsonl/restart.request (error_type amend_invalidate_needs_ack) naming every receipt, unless this names them: true acks the whole set; a list of node ids must name every un-acked id. Records already stale under the current graph head (aftermath of an earlier acked amend) never re-gate. dry_run/diff previews the classified set as invalidate_committed; append-only amends need none."},
         "timeout": {"type": "number", "description": f"wait: max seconds to block while a runner is live (default {_common.WAIT_BLOCK_DEFAULT_S}, capped {_common.WAIT_BLOCK_CAP_S}). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
@@ -7829,6 +7829,17 @@ def act_amend(args):
         # identical bytes under a newer sequence).
         _new_sha = _new_rev.split(":", 1)[1] if _new_rev else None
         _common.append_event(r, "graph.amended")
+        # est-6wulk: reset to pending every node whose committed receipt is a
+        # prune-skip and whose efp the new graph makes stale (the amend re-runs
+        # it or an ancestor) — the receipt is removed BEFORE restart.request
+        # exists, so the next runner tick re-evaluates it instead of trusting a
+        # stale `skipped: all deps pruned` fact. The preview named the set.
+        _revived = _common.revive_prune_skips(
+            r, new["nodes"], {n["id"]: n for n in new["nodes"]})
+        for _nid in _revived:
+            _common.append_event(r, "node.revived", node=_nid,
+                                 reason="prune-skip", rev=_new_rev)
+        preview["revive_skipped"] = _revived
         # Keep door-owned metadata in the same critical section as the graph swap.
         meta = jload(r / "run.json", {}) or {}
         # knobs_frozen (law narrated once in the _knob_bake docstring): an amend
