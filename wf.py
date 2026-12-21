@@ -17836,8 +17836,18 @@ def main(run_id):
                           and not _live_ids.get(n["id"])
                           and not n.get("consolidate")
                           and deps_ok(n) and deps_res(n)]
-            _dh = next((n for n in rs.nodes if _phase(n) == "deferred"
-                        and states.get(n["id"]) == "pending"), None)
+            # est-aszfy: an answered deferred hold is consumed BEFORE an
+            # earlier-declared unanswered one is parked; declaration order
+            # holds within each class (est-1n7gx). Taking the first deferred
+            # pending hold in declaration order alone let an earlier
+            # unanswered hold win every pass while a later answered hold sat
+            # pending — the terminal-handoff fence then re-admitted the runner
+            # on every pass (run.resumed reason=terminal_handoff spin).
+            _dh_all = [n for n in rs.nodes if _phase(n) == "deferred"
+                       and states.get(n["id"]) == "pending"]
+            _dh_answered = next((n for n in _dh_all
+                                 if wfcommon.gate_answer_valid(run, n, rs.byid) is not None), None)
+            _dh = _dh_answered if _dh_answered is not None else next(iter(_dh_all), None)
             # est-sy342.106 item 2 (B2, HOLD 7561446440): the re-entry leads
             # the pick ONLY where leading is owed. A ready non-deferred gate is
             # pick-actionable without the operator — it releases on an answer,
@@ -17911,7 +17921,7 @@ def main(run_id):
                               for nid in list(_live_ids)))
             if _dh is not None and (not _live() or _relax) \
                     and not _pre_maybe \
-                    and (_selfserve or _pick_gate is None):
+                    and (_dh_answered is not None or _selfserve or _pick_gate is None):
                 if pump_mode:
                     # Same service predicate, pump scope, but the unwind is
                     # gated on serving WITHOUT parking (HOLD 7582749989 R1).
@@ -17980,20 +17990,31 @@ def main(run_id):
         # when several gates are simultaneously ready (branch twins), the pick is the
         # GRAPH's own node enumeration (deterministic in graph.json bytes), never fs
         # or dict luck. This is scheduling over the declared DAG, not a data collapse.
-        gate = next((n for n in rs.nodes if wfcommon.kind(n).spawns is False and states[n["id"]] == "pending"
-                     and deps_ok(n) and (not n.get("requires") or deps_res(n))
-                     and _phase(n) not in ("deferred", "armed")
-                     # est-sy342.31: the pump looks PAST the gate its own park
-                     # parked — it is pending by construction and would win the
-                     # pick every pass. The outer pass still picks it (its park
-                     # is already running; the skip is pump-scope only).
-                     and not (pump_mode and _phase(n) == "parked")
-                     # est-m4ep3: a pending CHECK wait gate cannot nest a park
-                     # inside a pump pass — the pick looks PAST it (the outer
-                     # pass parks it once the enclosing park unwinds) instead of
-                     # returning "pass" ahead of the spawn stage and starving
-                     # every ready agent for the life of the outer park.
-                     and not (pump_mode and n.get("wait") and not _is_timer_wait(n))), None)
+        _gate_cands = [n for n in rs.nodes
+                       if wfcommon.kind(n).spawns is False and states[n["id"]] == "pending"
+                       and deps_ok(n) and (not n.get("requires") or deps_res(n))
+                       and _phase(n) not in ("deferred", "armed")
+                       # est-sy342.31: the pump looks PAST the gate its own park
+                       # parked — it is pending by construction and would win the
+                       # pick every pass. The outer pass still picks it (its park
+                       # is already running; the skip is pump-scope only).
+                       and not (pump_mode and _phase(n) == "parked")
+                       # est-m4ep3: a pending CHECK wait gate cannot nest a park
+                       # inside a pump pass — the pick looks PAST it (the outer
+                       # pass parks it once the enclosing park unwinds) instead of
+                       # returning "pass" ahead of the spawn stage and starving
+                       # every ready agent for the life of the outer park.
+                       and not (pump_mode and n.get("wait") and not _is_timer_wait(n))]
+        # est-aszfy: an ANSWERED ready gate is committed before any unanswered
+        # gate is announced or parked; declaration order holds within each
+        # class (est-1n7gx collapse-to-one law). Without this, an earlier-
+        # declared unanswered hold wins the pick every pass and a later-
+        # declared answered hold can only wait behind the terminal-handoff
+        # spin.
+        gate = next((n for n in _gate_cands
+                     if wfcommon.gate_answer_valid(run, n, rs.byid) is not None), None)
+        if gate is None and _gate_cands:
+            gate = _gate_cands[0]
         if gate:
             missing = (_unmet_requires(gate, outputs, prov, byid=rs.byid)
                        if gate.get("requires") else [])
@@ -18470,19 +18491,59 @@ def main(run_id):
             continue
         return v
 
-    def terminal_action_pending():
-        if (run / "restart.request").exists() or (run / "stop.request").exists():
-            return True
+    def _terminal_pending_answered_gates():
         g = jload(run / "graph.json", {}) or {}
         nodes = g.get("nodes") or []
         byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
+        out = []
         for n in nodes:
             if n.get("type") != "gate":
                 continue
             st, _rec = node_rec(run, n, byid)
             if st == "pending" and wfcommon.gate_answer_valid(run, n, byid) is not None:
-                return True
-        return False
+                out.append(n["id"])
+        return out
+
+    def terminal_action_pending():
+        if (run / "restart.request").exists() or (run / "stop.request").exists():
+            return True
+        return bool(_terminal_pending_answered_gates())
+
+    # est-aszfy: the terminal handoff must not resume more than a bounded
+    # number of times in a row without a commit (durable state change). A
+    # pending answered gate the loop cannot consume (e.g. its `requires`
+    # precondition is unmet) used to re-admit the runner forever — a tight
+    # run.resumed reason=terminal_handoff loop. The signature covers the
+    # commit surface only: graph bytes, committed node records and gate
+    # answer files. Read-faces (gates/*.held.json, *.parked.json) are
+    # excluded — a spin rewrites them every pass and they are not commits.
+    _HANDOFF_SPIN_BOUND = 8
+
+    def _handoff_state_sig():
+        h = hashlib.sha256()
+        try:
+            h.update((run / "graph.json").read_bytes())
+        except OSError:
+            pass
+        for sub in ("nodes", "gates"):
+            d = run / sub
+            try:
+                names = sorted(p.name for p in d.iterdir() if p.is_file())
+            except OSError:
+                names = []
+            for name in names:
+                if sub == "gates" and (name.endswith(".held.json")
+                                       or name.endswith(".parked.json")):
+                    continue
+                try:
+                    h.update(f"{sub}/{name}".encode())
+                    h.update((d / name).read_bytes())
+                except OSError:
+                    pass
+        return h.hexdigest()
+
+    _handoff_streak = 0
+    _handoff_sig = None
 
     # Q1 runner_exit: EVERY exit path records {reason, at} — the loop's verdict
     # or the exception one-liner on a crash. excepthook covers death paths the
@@ -18511,12 +18572,28 @@ def main(run_id):
             _release_terminal_lock(run)
             resume_self = False
             yield_to_successor = False
+            bounded_spin = False
             deadline = time.monotonic() + 0.25
             while time.monotonic() < deadline:
                 if terminal_action_pending():
                     if _reacquire_terminal_lock(run):
-                        log(run, "run.resumed", reason="terminal_handoff")
-                        resume_self = True
+                        _sig = _handoff_state_sig()
+                        if _sig == _handoff_sig:
+                            _handoff_streak += 1
+                        else:
+                            _handoff_sig = _sig
+                            _handoff_streak = 1
+                        if _handoff_streak > _HANDOFF_SPIN_BOUND:
+                            # est-aszfy: stop the terminal-handoff spin. One
+                            # typed event names the answered-but-unconsumed
+                            # gate(s); the run exits with its verdict.
+                            bounded_spin = True
+                            log(run, "terminal_handoff.bounded",
+                                gates=_terminal_pending_answered_gates(),
+                                resumes=_HANDOFF_SPIN_BOUND, reason=reason)
+                        else:
+                            log(run, "run.resumed", reason="terminal_handoff")
+                            resume_self = True
                     else:
                         yield_to_successor = True
                     break
@@ -18526,6 +18603,8 @@ def main(run_id):
                 time.sleep(0.02)
             if resume_self:
                 continue
+            if bounded_spin:
+                break   # keep `reason`: exit with the verdict, spin stopped
             if yield_to_successor:
                 reason = None
             elif rs.graph.get("on_exit") and _terminal_status(reason) and not _reacquire_terminal_lock(run):

@@ -453,7 +453,9 @@ DENIED_PATHS = frozenset({
 # tests/test_single_call_mode_ei6zk.py, tests/test_child_in_dir_est_nay3w.py;
 # est-c91ss: one added member tests/test_exec_node_c91ss.py; no removals
 # or mode changes.
-APPROVED_MEMBERS_SHA256 = "360010c2da6f36e9e23c60ab430bc23ba68c593a297d3ddd2aa0ba9231dca3ce"
+# est-aszfy: one added member tests/test_deferred_hold_pick_aszfy.py; no
+# removals or mode changes.
+APPROVED_MEMBERS_SHA256 = "0f8645c6b1e2885ee874fa0c2b1ce9981c15149f75f9c1ebfbc14bf1bb8d72e8"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

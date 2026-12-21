@@ -1,0 +1,4 @@
+bump: patch
+
+* An answered deferred hold is now consumed before an earlier-declared unanswered hold is parked (est-aszfy). The scheduler pick prefers a ready gate with a valid answer within declaration order, and the re-entry deferred pick prefers an answered deferred gate, so a later-declared released hold commits, its descendants run, and only then does the run settle `held at` the unanswered hold — declaration order holds within each class.
+* The terminal handoff is bounded (est-aszfy): at most 8 `run.resumed reason=terminal_handoff` resumes in a row without a durable commit (graph/answer/node-record state change, read-faces excluded) are allowed; on the bound the runner logs one typed `terminal_handoff.bounded` event naming the answered-but-unconsumed gate(s) and exits with its verdict instead of spinning.
