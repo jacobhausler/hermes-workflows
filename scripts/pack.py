@@ -411,7 +411,9 @@ DENIED_PATHS = frozenset({
 # S3 runner meter + report-only admission floor (est-5k3dv.1.3): two added source
 # members tests/test_s3_meter_admission.py and tests/test_s3_write_fence.py; no
 # removals or mode changes; 752 members.
-APPROVED_MEMBERS_SHA256 = "0d0be69ccbda57fdbb7650a019c92745d205ce089d1cfb9a4a9916c5919946ab"
+# est-h2pna: one added test member tests/test_include_after_h2pna.py; no removals
+# or mode changes; 753 members.
+APPROVED_MEMBERS_SHA256 = "e4646149c180057eec5a91fa1a315c5843c5d1217cc811ca52ca37f14e2a40b7"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
