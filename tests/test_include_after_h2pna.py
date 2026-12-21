@@ -140,7 +140,8 @@ if rid:
     check("(a) include-after run reaches done", st.get("status") == "done",
           json.dumps(st)[:300])
     ev = [json.loads(l) for l in (rd / "events.jsonl").read_text().splitlines() if l.strip()]
-    done_order = [e.get("node") for e in ev if e.get("event") == "node.done"]
+    done_order = [e.get("node") for e in ev
+                  if e.get("event") in ("node.done", "node.finished")]
     check("(a) runtime: A commits before X's first node",
           "A" in done_order and "x__root" in done_order
           and done_order.index("A") < done_order.index("x__root"),
