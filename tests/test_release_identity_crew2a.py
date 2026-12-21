@@ -453,7 +453,12 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # gate|agent closed sets + GRAPH_KEY_MIN_VERSION rows at
                        # 2.7.0 — new graph keys => feature floor per AGENTS 4d.
                        # Retires itself when the next cut folds the fragment.
-                       "927": "minor"}
+                       "927": "minor",
+                       # est-o6h56 (#102): `read_only` is a new agent node key
+                       # (enforced read/search tool surface) => feature floor per
+                       # AGENTS 4d; GRAPH_KEY_MIN_VERSION row floors it at 2.9.0.
+                       # Retires itself when the next cut folds the fragment.
+                       "102": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()
