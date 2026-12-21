@@ -19,7 +19,9 @@ new agent mode end to end:
      node commits done with that output (child-boundary zero-tool argv, not
      prompt prose);
   F. dispatch.plan records mode=single_call toolsets=none and the node still
-     carries the small baked budget.
+     carries the small baked budget;
+  G. a schema miss on the single_call node takes exactly ONE correction
+     re-drive and then fails typed error_class=schema (bounded, no tool loop).
 
 Live child-boundary proof (estate core, 2026-12-21, recorded in the PR body):
 `hermes chat --query-file F --oneshot -Q --source workflow -t , --continue K
@@ -59,7 +61,10 @@ if sys.argv[1:3] == ["chat", "--help"]:
     sys.exit(0)
 with open(os.environ['LC_ARGV_LOG'], 'a') as f:
     f.write(json.dumps(sys.argv[1:]) + chr(10))
-print('```json' + chr(10) + '{"ok": true, "tracks": ["a", "b"]}' + chr(10) + '```')
+if os.environ.get('LC_BAD'):
+    print('```json' + chr(10) + '{"ok": "nope", "tracks": "not-a-list"}' + chr(10) + '```')
+else:
+    print('```json' + chr(10) + '{"ok": true, "tracks": ["a", "b"]}' + chr(10) + '```')
 """
 
 
@@ -88,8 +93,8 @@ def drive(node, cap, meta):
     old_home = os.environ.get("HERMES_HOME")
     os.environ["HERMES_HOME"] = str(meta["_run"].parents[1])
     try:
-        return wf.run_child(meta, node, {node["id"]: node}, node.get("goal", "g"), "", None,
-                            attempt=0, skey="wf:r1:" + node["id"])
+        return wf.run_child(meta, node, {node["id"]: node}, node.get("goal", "g"), "",
+                            node.get("schema"), attempt=0, skey="wf:r1:" + node["id"])
     finally:
         os.environ.pop("LC_ARGV_LOG", None)
         if old_home is not None:
@@ -214,5 +219,18 @@ got = norm(lines[0]) if lines else []
 check(got == BASE, "D3: plain agent argv is the byte-identical baseline (no -t token)", got)
 check("-t" not in got, "D4: plain agent carries no tools flag", got)
 
+# ---------- G: typed bounded failure — schema miss takes ONE correction, then fails typed ----------
+run, cap, meta = setup()
+os.environ["LC_BAD"] = "1"
+try:
+    r = drive(dict(SC, max_turns=2, timeout=300), cap, meta)
+finally:
+    os.environ.pop("LC_BAD", None)
+check(r.get("status") == "failed" and r.get("error_class") == "schema",
+      "G1: a single_call schema miss fails typed error_class=schema (never a tool loop)", r)
+lines = argv_lines(cap)
+check(len(lines) == 2, "G2: bounded — exactly one correction re-drive (2 spawns, no more)", len(lines))
+check(all(norm(l)[7:9] == ["-t", ","] for l in lines),
+      "G3: both attempts carry the zero-tool selection", [norm(l) for l in lines])
 print("ALL PASS" if not FAILED else f"FAILURES: {FAILED}")
 sys.exit(1 if FAILED else 0)
