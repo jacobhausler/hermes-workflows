@@ -17205,14 +17205,25 @@ def main(run_id):
 
     def _park(key, gate, *, kind=None, pump=None):
         # The synchronous pump must look past its own park. No phase
-        # survives an unwind, even when the pump consumed a graph reload.
+        # survives an unwind, even when the pump consumed a graph reload —
+        # EXCEPT a `held` exit (est-aszfy B4): the hold's announcement
+        # identity (announced/deferred) survives that one unwind, so a
+        # same-runner terminal-handoff resume does not announce the unchanged
+        # earlier hold a second time.
+        _prev = _gate_phase.get(key)
         _gate_transition(key, "parked")
         try:
             if kind is None:
-                return park_gate(run, gate, rs.byid, consume_markers, pump=pump)
-            return park_gate(run, gate, rs.byid, consume_markers, kind=kind, pump=pump)
-        finally:
+                res = park_gate(run, gate, rs.byid, consume_markers, pump=pump)
+            else:
+                res = park_gate(run, gate, rs.byid, consume_markers,
+                                kind=kind, pump=pump)
+        except BaseException:
             _gate_transition(key, None)
+            raise
+        _gate_transition(key, _prev if res == "held"
+                         and _prev in ("announced", "deferred") else None)
+        return res
 
     def _armed_wait_mirror(st, **extra):
         """The parked mirror park_gate writes for a timer gate, byte-for-byte
@@ -17838,13 +17849,11 @@ def main(run_id):
                           and deps_ok(n) and deps_res(n)]
             # est-aszfy: an answered deferred hold is consumed BEFORE an
             # earlier-declared unanswered one is parked; declaration order
-            # holds within each class (est-1n7gx). Taking the first deferred
-            # pending hold in declaration order alone let an earlier
-            # unanswered hold win every pass while a later answered hold sat
-            # pending — the terminal-handoff fence then re-admitted the runner
-            # on every pass (run.resumed reason=terminal_handoff spin).
-            _dh_all = [n for n in rs.nodes if _phase(n) == "deferred"
-                       and states.get(n["id"]) == "pending"]
+            # holds within each class (est-1n7gx). The pass-head phase cleanup
+            # already clears every non-pending gate's phase, so the phase is
+            # the pending filter here (follow-up 2 D2: redundant pending
+            # recheck deleted).
+            _dh_all = [n for n in rs.nodes if _phase(n) == "deferred"]
             _dh_answered = next((n for n in _dh_all
                                  if wfcommon.gate_answer_valid(run, n, rs.byid) is not None), None)
             _dh = _dh_answered if _dh_answered is not None else next(iter(_dh_all), None)
@@ -18005,14 +18014,28 @@ def main(run_id):
                        # returning "pass" ahead of the spawn stage and starving
                        # every ready agent for the life of the outer park.
                        and not (pump_mode and n.get("wait") and not _is_timer_wait(n))]
-        # est-aszfy: an ANSWERED ready gate is committed before any unanswered
-        # gate is announced or parked; declaration order holds within each
-        # class (est-1n7gx collapse-to-one law). Without this, an earlier-
-        # declared unanswered hold wins the pick every pass and a later-
-        # declared answered hold can only wait behind the terminal-handoff
-        # spin.
-        gate = next((n for n in _gate_cands
-                     if wfcommon.gate_answer_valid(run, n, rs.byid) is not None), None)
+        # est-aszfy B1: keep declaration order for EVERY gate the runner can
+        # act on without the operator (valid answer, false `when` that skips,
+        # machine wait gate that parks or checks). Look past a candidate ONLY
+        # when it is an UNANSWERED hold whose service would park the runner;
+        # when every candidate is such a hold, the first one still parks.
+        gate = None
+        for _cand in _gate_cands:
+            if (_cand.get("wait")
+                    or (_cand.get("hold_timeout") and _cand.get("default_option"))
+                    or wfcommon.gate_answer_valid(run, _cand, rs.byid) is not None):
+                gate = _cand
+                break
+            try:
+                _cand_cond = when_true(
+                    _cand, outputs,
+                    records=wfcommon.meta_reader_for(run, rs.byid),
+                    byid=rs.byid)
+            except Exception:
+                _cand_cond = True
+            if not _cand_cond:
+                gate = _cand
+                break
         if gate is None and _gate_cands:
             gate = _gate_cands[0]
         if gate:
@@ -18496,9 +18519,9 @@ def main(run_id):
         nodes = g.get("nodes") or []
         byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
         out = []
+        # follow-up 2 H1: the `type == gate` filter was deleted as redundant
+        # (canonical answer writers already refuse non-gate nodes).
         for n in nodes:
-            if n.get("type") != "gate":
-                continue
             st, _rec = node_rec(run, n, byid)
             if st == "pending" and wfcommon.gate_answer_valid(run, n, byid) is not None:
                 out.append(n["id"])
@@ -18514,32 +18537,53 @@ def main(run_id):
     # pending answered gate the loop cannot consume (e.g. its `requires`
     # precondition is unmet) used to re-admit the runner forever — a tight
     # run.resumed reason=terminal_handoff loop. The signature covers the
-    # commit surface only: graph bytes, committed node records and gate
-    # answer files. Read-faces (gates/*.held.json, *.parked.json) are
-    # excluded — a spin rewrites them every pass and they are not commits.
+    # commit surface only: graph bytes, committed node records and the ANSWER
+    # slots of gates the graph declares (gates/<id>.json, the primary machine
+    # slot gates/<id>.machine.json, and the nested machine slot
+    # gates/machine/<id>.json). Read-faces written by the runner's own parks
+    # (gates/<id>.held.json / gates/<id>.parked.json for a DECLARED gate) and
+    # every other file in gates/ are not identity: classifying by bare suffix
+    # would swallow the answer of a legal dotted gate id like `A.held`
+    # (est-aszfy B3).
     _HANDOFF_SPIN_BOUND = 8
 
     def _handoff_state_sig():
         h = hashlib.sha256()
+        _gb = None
         try:
-            h.update((run / "graph.json").read_bytes())
+            _gb = (run / "graph.json").read_bytes()
+            h.update(_gb)
         except OSError:
             pass
-        for sub in ("nodes", "gates"):
-            d = run / sub
+        _gate_ids = []
+        if _gb is not None:
             try:
-                names = sorted(p.name for p in d.iterdir() if p.is_file())
-            except OSError:
-                names = []
-            for name in names:
-                if sub == "gates" and (name.endswith(".held.json")
-                                       or name.endswith(".parked.json")):
-                    continue
+                _g = json.loads(_gb.decode("utf-8", "replace"))
+                _gate_ids = [n["id"] for n in (_g.get("nodes") or [])
+                             if isinstance(n, dict) and n.get("type") == "gate"
+                             and isinstance(n.get("id"), str)]
+            except Exception:
+                _gate_ids = []
+        for sub in ("nodes", "gates", "gates/machine"):
+            d = run / sub
+            if sub == "nodes":
                 try:
-                    h.update(f"{sub}/{name}".encode())
-                    h.update((d / name).read_bytes())
+                    names = sorted(p.name for p in d.iterdir())
                 except OSError:
-                    pass
+                    names = []
+            elif sub == "gates":
+                names = sorted({nm for gid in _gate_ids
+                                for nm in (f"{gid}.json",
+                                           f"{gid}.machine.json")})
+            else:
+                names = sorted({f"{gid}.json" for gid in _gate_ids})
+            for name in names:
+                try:
+                    _b = (d / name).read_bytes()
+                except OSError:
+                    continue
+                h.update(f"{sub}/{name}".encode())
+                h.update(_b)
         return h.hexdigest()
 
     _handoff_streak = 0
@@ -18577,13 +18621,20 @@ def main(run_id):
             while time.monotonic() < deadline:
                 if terminal_action_pending():
                     if _reacquire_terminal_lock(run):
+                        # est-aszfy B2: a lifecycle action (stop, amend /
+                        # restart request) that arrived at the bound is
+                        # consumed, never stamped over by the previous verdict
+                        # or suppressed by the unchanged-state cap.
+                        _lifecycle = ((run / "stop.request").exists()
+                                      or (run / "restart.request").exists())
                         _sig = _handoff_state_sig()
-                        if _sig == _handoff_sig:
+                        if _sig == _handoff_sig and not _lifecycle:
                             _handoff_streak += 1
                         else:
                             _handoff_sig = _sig
                             _handoff_streak = 1
-                        if _handoff_streak > _HANDOFF_SPIN_BOUND:
+                        if (_handoff_streak > _HANDOFF_SPIN_BOUND
+                                and not _lifecycle):
                             # est-aszfy: stop the terminal-handoff spin. One
                             # typed event names the answered-but-unconsumed
                             # gate(s); the run exits with its verdict.

@@ -41,6 +41,7 @@ home = Path(tempfile.mkdtemp(prefix="wf-home-aszfy-")).resolve()
 os.environ["HERMES_HOME"] = str(home)
 os.environ["WF_RUNS_ROOT"] = str(Path(os.environ["HERMES_HOME"]) / "workflows")
 os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"
+os.environ["WF_PARK_WATCHDOG"] = "0"   # fixture owns the hold, not the suppressed-transport watchdog
 (home / "config.yaml").write_text("model:\n  default: seat-default\n")
 sys.path.insert(0, str(BUILD))
 sys.path.insert(0, str(HERE))
@@ -63,6 +64,7 @@ ENV = {k: v for k, v in os.environ.items()
 ENV.update({"HERMES_HOME": str(home), "WF_RUNS_ROOT": str(runs),
             "WF_ARGV_STABLE_ROOTS": str(home),
             "WORKFLOW_CHILD_MANAGED": "0", "WORKFLOW_SPAWN_SPACING_S": "0",
+            "WF_PARK_WATCHDOG": "0",
             "FAKE_LOG": str(home / "fake.log"),
             "FAKE_PROMPT_LOG": str(home / "prompts.log")})
 
@@ -132,6 +134,107 @@ def exit_reason(run):
     if not p.exists():
         return None
     return json.loads(p.read_text()).get("reason")
+
+
+DRIVER_SRC = r'''
+import importlib.util, json, sys, threading
+from pathlib import Path
+BUILD = Path(sys.argv[1]).resolve()
+RUN = Path(sys.argv[2]).resolve()
+MODE = sys.argv[3]
+sys.path[:0] = [str(BUILD), str(BUILD / "tests")]
+import wf
+import wfcommon as wc
+import wf_test_isolation
+spec = importlib.util.spec_from_file_location("aszfy_hook_door", BUILD / "__init__.py")
+door = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(door)
+wf_test_isolation.install(door)
+
+
+def load(p):
+    return wc.jload(p, {}) or {}
+
+
+def put(p, obj):
+    wc.record_io.write(p, json.dumps(obj))
+
+
+def reply(nid):
+    with door._graph_lock(RUN):
+        res = door._release_core(RUN, nid, "go", ui=True)
+    assert res.get("ok"), (nid, res)
+
+
+live_log = wf.log
+live_worker = wf.run_agent_node
+live_unlock = wf._release_terminal_lock
+latch = threading.Event()
+n_fence = 0
+node_map = {n["id"]: n for n in load(RUN / "graph.json")["nodes"]}
+
+
+def log(run, ev, **kv):
+    live_log(run, ev, **kv)
+    if MODE == "deferred-one" and ev == "gate.held" and kv.get("node") == "B":
+        latch.set()
+
+
+def worker(run, meta, byid, node, *a, **kw):
+    if MODE == "deferred-one" and node["id"] == "pre":
+        assert latch.wait(6), "pre never saw gate.held B"
+    return live_worker(run, meta, byid, node, *a, **kw)
+
+
+def unlock(run):
+    global n_fence
+    i = n_fence
+    n_fence += 1
+    if MODE == "stop-bound" and i == 8:
+        res = door.act_stop({"run_id": run.name})
+        put(RUN.parent.parent / "stop-reply.json", res)
+        assert res.get("ok") and (run / "stop.request").exists(), res
+    if MODE in ("dotted-held", "dotted-parked") and i == 8:
+        reply("A.held" if MODE == "dotted-held" else "A.parked")
+    if MODE == "machine-fallback":
+        if i == 8:
+            got = wf._write_gate_machine_answer(
+                run, node_map["W"], node_map,
+                {"answer": "timer", "kind": "timer"}, kind="timer", routing_face={})
+            assert wc.gate_answer_valid(run, node_map["W"], node_map) == got
+        if i == 9:
+            reply("A")
+            reply("W.machine")
+    if MODE == "deferred-one" and i == 0:
+        reply("B")
+    if MODE == "mirror-only" and i < 12:
+        put(run / "gates" / "ghost.held.json", {"since": i})
+        put(run / "gates" / "W.parked.json", {"kind": "timer", "started": i})
+    return live_unlock(run)
+
+
+wf.log = log
+wf.run_agent_node = worker
+wf._release_terminal_lock = unlock
+wf.main(RUN.name)
+'''
+
+
+def hooked_drive(run, mode, timeout=40):
+    script = home / "hooked_driver_aszfy.py"
+    if not script.exists():
+        script.write_text(DRIVER_SRC)
+    try:
+        p = subprocess.run(
+            [sys.executable, str(script), str(BUILD), str(run), mode],
+            capture_output=True, text=True, timeout=timeout, env=ENV)
+        return p, None
+    except subprocess.TimeoutExpired:
+        return None, f"hooked runner did not terminate within {timeout}s"
+
+
+def wait_recovery(run):
+    return door.act_wait({"run_id": run.name, "timeout": 8})
 
 
 def answer_on_held(run, graph, gid, timeout=40):
@@ -282,6 +385,182 @@ if err_d is None:
         "the unconsumable gate stayed pending (never committed)", rec_status(rd, "G"))
     leg("d", not evs(rd, "gate.released", "G"),
         "no gate.released for the unconsumable gate")
+
+# ---- B1: declaration order for actionable gates (order-check twin) --------
+rname_o = "leg_b1_order_check"
+run_o = runs / f"20990101-140000-{rname_o}"
+G_B1O = [
+    {"id": "W", "type": "gate",
+     "wait": {"until_argv": ["/usr/bin/test", "!", "-e",
+                             str(run_o / "nodes" / "B.json")],
+              "timeout_s": 5, "every_s": 1}},
+    {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+    {"id": "C", "type": "agent", "after": ["B"], "goal": "AGENTC-work"},
+    {"id": "D", "type": "agent", "after": ["W"], "goal": "AGENTD-work"},
+]
+ro = mkrun(rname_o, G_B1O)
+answer(ro, G_B1O, "B")
+po, err_o = drive(ro)
+leg("b1-order-check", err_o is None, "runner terminated", err_o)
+if err_o is None:
+    names_o = [f"{e.get('event')}:{e.get('node', '')}" for e in events(ro)]
+    def _pos(nm):
+        return names_o.index(nm) if nm in names_o else -1
+    ipw, irw, irb = _pos("gate.parked:W"), _pos("gate.released:W"), _pos("gate.released:B")
+    leg("b1-order-check", exit_reason(ro) == "done"
+        and rec_status(ro, "W") == "done" and rec_status(ro, "D") == "done",
+        "the machine check W and its child finish done",
+        (exit_reason(ro), rec_status(ro, "W"), rec_status(ro, "D")))
+    leg("b1-order-check", 0 <= ipw < irw < irb,
+        "W parks/releases before the later answered gate B (main's order)",
+        (ipw, irw, irb, names_o[:12]))
+
+# ---- B1: false `when` skip is actionable before later answered gate -------
+G_B1S = [
+    {"id": "A", "type": "gate", "when": "False", "on_skip": "pass",
+     "question": "A?", "options": ["go"]},
+    {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+]
+rs = mkrun("leg_b1_order_skip", G_B1S)
+answer(rs, G_B1S, "B")
+ps, err_s = drive(rs)
+leg("b1-order-skip", err_s is None, "runner terminated", err_s)
+if err_s is None:
+    names_s = [f"{e.get('event')}:{e.get('node', '')}" for e in events(rs)]
+    isk = names_s.index("gate.skipped:A") if "gate.skipped:A" in names_s else -1
+    irb = names_s.index("gate.released:B") if "gate.released:B" in names_s else -1
+    leg("b1-order-skip", 0 <= isk < irb,
+        "false-when A skips before answered B releases (main's order)",
+        (isk, irb, names_s))
+    leg("b1-order-skip", exit_reason(rs) == "done",
+        "the run closes done", exit_reason(rs))
+
+# ---- B2: lifecycle stop arriving at the bound is consumed ------------------
+G_B2 = [
+    {"id": "X", "type": "agent", "goal": "CRASHME boom"},
+    {"id": "G", "type": "gate", "after": ["X"], "requires": {"X": ["result"]},
+     "question": "G?", "options": ["go"]},
+    {"id": "C", "type": "agent", "after": ["G"], "goal": "AGENTC-work"},
+]
+rstop = mkrun("leg_b2_stop_bound", G_B2)
+answer(rstop, G_B2, "G")
+pstop, err_stop = hooked_drive(rstop, "stop-bound")
+leg("b2-stop-at-bound", err_stop is None, "runner terminated at the bound", err_stop)
+if err_stop is None:
+    leg("b2-stop-at-bound", exit_reason(rstop) == "stopped",
+        "stop delivered at the bound ends the run stopped (no stale failed stamp)",
+        (exit_reason(rstop), pstop.stderr[-400:] if pstop else None))
+    leg("b2-stop-at-bound", len(evs(rstop, "run.stopped")) == 1
+        and not (rstop / "stop.request").exists(),
+        "exactly one run.stopped and no stop marker left",
+        (len(evs(rstop, "run.stopped")), (rstop / "stop.request").exists()))
+    leg("b2-stop-at-bound", not evs(rstop, "terminal_handoff.bounded"),
+        "the spin cap did not stamp over the arriving stop",
+        len(evs(rstop, "terminal_handoff.bounded")))
+    wr = wait_recovery(rstop)
+    leg("b2-stop-at-bound", wr.get("status") == "stopped"
+        and wr.get("runner_exit", {}).get("reason") == "stopped",
+        "wait recovery reads the stopped run normally",
+        {k: wr.get(k) for k in ("status", "terminal", "runner_exit")})
+
+# ---- B3: legal dotted gate ids answered at arrival 9 ----------------------
+for _aid, _mode in (("A.held", "dotted-held"), ("A.parked", "dotted-parked")):
+    G_DOT = [
+        {"id": _aid, "type": "gate", "question": "A?", "options": ["go"]},
+        {"id": "G", "type": "gate", "after": [_aid], "question": "G?",
+         "options": ["go"]},
+        {"id": "C", "type": "agent", "after": [_aid], "goal": "AGENTC-work"},
+    ]
+    rd_ = mkrun(f"leg_b3_{_mode}", G_DOT)
+    answer(rd_, G_DOT, "G")
+    pd_, err_d_ = hooked_drive(rd_, _mode)
+    leg(f"b3-{_mode}", err_d_ is None, "runner terminated", err_d_)
+    if err_d_ is None:
+        hand = sum(1 for e in events(rd_) if e.get("event") == "run.resumed"
+                   and e.get("reason") == "terminal_handoff")
+        leg(f"b3-{_mode}", exit_reason(rd_) == "done"
+            and rec_status(rd_, _aid) == "done" and rec_status(rd_, "C") == "done",
+            f"answer to legal gate {_aid} at arrival 9 commits without a second wait",
+            (exit_reason(rd_), rec_status(rd_, _aid), rec_status(rd_, "C")))
+        leg(f"b3-{_mode}", hand >= 9
+            and not evs(rd_, "terminal_handoff.bounded"),
+            "progressed past the 8-resume cap without a bounded event",
+            (hand, len(evs(rd_, "terminal_handoff.bounded"))))
+
+# ---- B3 follow-up 1: nested machine answer slot gates/machine/<id>.json ----
+G_MF = [
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+    {"id": "G", "type": "gate", "after": ["A"], "question": "G?", "options": ["go"]},
+    {"id": "C", "type": "agent", "after": ["A"], "goal": "AGENTC-work"},
+    {"id": "W", "type": "gate", "after": ["A"],
+     "wait": {"wait_s": 1, "timeout_s": 10}},
+    {"id": "W.machine", "type": "gate", "after": ["A"], "question": "Wm?",
+     "options": ["go"]},
+]
+rmf = mkrun("leg_b3_machine_fallback", G_MF)
+answer(rmf, G_MF, "G")
+pmf, err_mf = hooked_drive(rmf, "machine-fallback")
+leg("b3-machine-fallback", err_mf is None, "runner terminated", err_mf)
+if err_mf is None:
+    nested = rmf / "gates" / "machine" / "W.json"
+    hand_mf = sum(1 for e in events(rmf) if e.get("event") == "run.resumed"
+                  and e.get("reason") == "terminal_handoff")
+    leg("b3-machine-fallback", nested.exists()
+        and exit_reason(rmf) == "done"
+        and rec_status(rmf, "A") == "done" and rec_status(rmf, "W") == "done"
+        and rec_status(rmf, "W.machine") == "done",
+        "nested gates/machine/W.json answer is in the signature; run completes",
+        (nested.exists(), exit_reason(rmf),
+         (rec_status(rmf, "A"), rec_status(rmf, "W"),
+          rec_status(rmf, "W.machine"))))
+    leg("b3-machine-fallback", hand_mf >= 10
+        and not evs(rmf, "terminal_handoff.bounded"),
+        "the nested machine answer reset the handoff cap",
+        (hand_mf, len(evs(rmf, "terminal_handoff.bounded"))))
+
+# ---- B3 regression: read mirrors never reset the signature ----------------
+G_MIR = [
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+    {"id": "G", "type": "gate", "after": ["A"], "question": "G?", "options": ["go"]},
+    {"id": "C", "type": "agent", "after": ["A"], "goal": "AGENTC-work"},
+    {"id": "W", "type": "gate", "after": ["A"],
+     "wait": {"wait_s": 1, "timeout_s": 10}},
+]
+rmir = mkrun("leg_b3_mirror_only", G_MIR)
+answer(rmir, G_MIR, "G")
+pmir, err_mir = hooked_drive(rmir, "mirror-only", timeout=25)
+leg("b3-mirror-only", err_mir is None, "runner reached the bounded exit", err_mir)
+if err_mir is None:
+    bmir = evs(rmir, "terminal_handoff.bounded")
+    leg("b3-mirror-only", exit_reason(rmir) == "held at A" and len(bmir) == 1
+        and bmir[0].get("gates") == ["G"],
+        "mirror churn does not reset the cap; one bounded event names G",
+        (exit_reason(rmir), bmir))
+
+# ---- B4: unchanged earlier hold A announced once across the handoff --------
+G_B4 = [
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+    {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+    {"id": "C", "type": "agent", "after": ["B"], "goal": "AGENTC-work"},
+    {"id": "pre", "type": "agent", "goal": "PRE-work"},
+]
+rb4 = mkrun("leg_b4_deferred_one", G_B4)
+pb4, err_b4 = hooked_drive(rb4, "deferred-one")
+leg("b4-deferred-one", err_b4 is None, "runner terminated", err_b4)
+if err_b4 is None:
+    held_a = evs(rb4, "gate.held", "A")
+    hand_b4 = sum(1 for e in events(rb4) if e.get("event") == "run.resumed"
+                  and e.get("reason") == "terminal_handoff")
+    leg("b4-deferred-one", exit_reason(rb4) == "held at A"
+        and rec_status(rb4, "B") == "done" and rec_status(rb4, "C") == "done",
+        "B commits and its child runs in the same runner; run ends held at A",
+        (exit_reason(rb4), rec_status(rb4, "B"), rec_status(rb4, "C")))
+    leg("b4-deferred-one", len(held_a) == 1,
+        "the unchanged earlier hold A is announced exactly once (1 gate.held, not 2)",
+        len(held_a))
+    leg("b4-deferred-one", hand_b4 == 1 and not evs(rb4, "terminal_handoff.bounded"),
+        "one quiescent handoff, no bounded event",
+        (hand_b4, len(evs(rb4, "terminal_handoff.bounded"))))
 
 if fails:
     print(f"FAILS {len(fails)}")
