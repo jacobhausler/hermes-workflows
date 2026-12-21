@@ -18009,6 +18009,10 @@ def main(run_id):
                         continue
                     if _dhkey not in _gate_announced:
                         _announce_hold(_dh, _dhkey)
+                    # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13):
+                    # the automatic owner wake is RUNNER-AUTHORED protocol text
+                    # only — _park passes no text (notify() re-reads the
+                    # question AT THE NOTIFY POINT from the committed graph).
                     _r = _park(_dhkey, _dh, kind="hold",
                                pump=(_pump if (_live() or _armed_waits) else None))
                     if _r == "stopped": return "stopped"
@@ -18115,64 +18119,23 @@ def main(run_id):
             # sit inside a pump pass. The run parks/exits `held` only once the
             # rest of the graph can no longer progress; a release that lands
             # meanwhile reads exactly like an answer (pass-head commit).
+            # R-ASZFY-5: that announce is the pass that first PICKS the hold,
+            # quiescent or live — a ready hold is never hidden behind sibling
+            # work, and its hold_timeout clock starts when it is asked. No
+            # readiness prediction is made here (est-aszfy B1): the pick and
+            # the re-entry below are the one park, in every case.
             _akey = _gate_key(gate, fp_memo)
-            _defer_hold = False
-            if pump_mode:
-                # est-sy342.31: a hold announced inside a pump pass DEFERS —
-                # the outer-path rule below, reached one pass earlier. The old
-                # bare return froze every sibling spawn for the life of the
-                # enclosing park: a hold binds DESCENDANTS, never siblings
-                # (oaro ruling 3), and deferral is exactly what the non-pump
-                # path does when work can still move — which it can, because
-                # the park passes a pump only while lanes are live or spawn-
-                # able. The quiescent arm below keeps the inline park outer-
-                # pass-only: a nested park would stall the enclosing gate's
-                # own deadline.
-                _defer_hold = True
-            elif _live() or _maybe or _armed_waits or _maybe_wait:
-                # bd_2026-11-13-oaro ruling 3: DEFER the park — announced, not
-                # parked; the id leaves the pick rotation so a second ready
-                # gate is not starved behind it, and the hold re-enters its
-                # park point below the moment the run goes quiescent. The
-                # predicate is "anything can still move", not "anything is
-                # moving": work this very pass is about to launch counts
-                # (parking before it would strand siblings the hold must not
-                # touch). est-m4ep3 adds armed timer waits and ready sibling
-                # wait gates: a hold binds its DESCENDANTS, never a sibling
-                # clock, so it defers while one can still move; with no lane
-                # live and none spawnable the pass re-derives (the sibling
-                # gate arms on it) instead of falling to a terminal verdict.
-                _defer_hold = True
-            else:
-                # est-aszfy B1: a quiescent unanswered hold defers one pass;
-                # the real pick and re-entry below decide when it parks — no
-                # readiness prediction list here (round 4).
-                _gate_transition(_akey, "deferred")
-                continue
             if _akey not in _gate_announced:
                 _announce_hold(gate, _akey)
-            if _defer_hold:
-                _gate_transition(_akey, "deferred")
-                if not (_live() or _maybe or _armed_waits):
-                    continue
-            else:
-                # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13 amendment):
-                # the automatic owner wake is RUNNER-AUTHORED protocol text only —
-                # this call site passes no text. The gate's question/options/context
-                # no longer force the operator to poll status (E13: 28/28 cold seats
-                # missed the question): notify() re-reads them AT THE NOTIFY POINT
-                # from the run's committed graph.json and rides them as inert
-                # JSON-quoted pointer fields (gate_id, gate_hold_diff first, dwell,
-                # then the rendered question) — attributed, quoted data that can
-                # never speak outside its field. A graph
-                # author therefore cannot speak as the owner's master.
-                # sprint101 #14 (WP-04 fold): the hold is ONE park — park_gate
-                # (kind="hold") serves timer/until_argv/hold_timeout; held.json is
-                # the read face; expiry auto-releases or logs gate.expired once.
-                res = _park(_akey, gate, kind="hold")
-                if res == "stopped": return "stopped"
-                if res == "held": return f"held at {gate['id']}"
-                continue   # top of loop: the answer reads exactly like an operator release
+            _gate_transition(_akey, "deferred")
+            # est-sy342.31/est-m4ep3: the id leaves the pick rotation so a
+            # second ready gate is not starved behind it. DEFER the park while
+            # work can still move — a lane live now, a node this pass can
+            # launch, an armed timer wait (a hold binds its DESCENDANTS, never
+            # a sibling lane or clock) — or inside a pump pass; otherwise the
+            # pass re-derives and the re-entry above is the one park.
+            if not (_live() or _maybe or _armed_waits):
+                continue
 
         # bd_2026-11-13-oaro: the live-lane exclusion is the continuous
         # scheduler's own anti-double-spawn law — a node whose retry ladder is
@@ -18506,6 +18469,8 @@ def main(run_id):
         byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
         out = []
         for n in nodes:
+            if n.get("type") != "gate":
+                continue
             st, _rec = node_rec(run, n, byid)
             if st == "pending":
                 ans = wfcommon.gate_answer_valid(run, n, byid)
