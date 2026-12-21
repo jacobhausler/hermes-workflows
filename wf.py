@@ -18021,12 +18021,36 @@ def main(run_id):
         # when every candidate is such a hold, the first one still parks.
         _gate_records = wfcommon.meta_reader_for(run, rs.byid)
         gate = None
+        _first_hold = None
         for _cand in _gate_cands:
-            if (_cand.get("wait")
-                    or (_cand.get("hold_timeout") and _cand.get("default_option"))
-                    or wfcommon.gate_answer_valid(run, _cand, rs.byid) is not None):
+            # est-aszfy B1a: an earlier gate that can commit an unmet-requires
+            # failure without waiting on the operator is actionable in
+            # declaration order; the pre-scan must not read it as blocked.
+            if (_cand.get("requires")
+                    and _unmet_requires(_cand, outputs, prov, byid=rs.byid)):
                 gate = _cand
                 break
+            # A valid answer commits immediately and may look past any parked
+            # hold (the est-aszfy incident: answered B behind unanswered A).
+            if wfcommon.gate_answer_valid(run, _cand, rs.byid) is not None:
+                gate = _cand
+                break
+            # est-aszfy B1b: a timeout/default hold is self-serving ONLY once
+            # its announce-seeded dwell has matured. A fresh one is an
+            # operator-blocked hold, not an immediately serviceable gate.
+            _ripe_selfserve = False
+            if _cand.get("hold_timeout") and _cand.get("default_option"):
+                _hs = wfcommon.held_since(run, _cand, rs.byid, memo=fp_memo)
+                _ripe_selfserve = (isinstance(_hs, (int, float))
+                                   and int(time.time() - _hs) >= _cand["hold_timeout"])
+            if _cand.get("wait") or _ripe_selfserve:
+                # Parking gates preserve declaration order against an earlier
+                # unanswered hold (est-sy342.106 self-serve lead); once _first_hold
+                # exists only a gate that commits without parking can look past it.
+                if _first_hold is None:
+                    gate = _cand
+                    break
+                continue
             try:
                 _cand_cond = when_true(
                     _cand, outputs,
@@ -18037,8 +18061,11 @@ def main(run_id):
             if not _cand_cond:
                 gate = _cand
                 break
-        if gate is None and _gate_cands:
-            gate = _gate_cands[0]
+            if _first_hold is None:
+                _first_hold = _cand
+        if gate is None:
+            gate = _first_hold if _first_hold is not None else (
+                _gate_cands[0] if _gate_cands else None)
         if gate:
             missing = (_unmet_requires(gate, outputs, prov, byid=rs.byid)
                        if gate.get("requires") else [])
@@ -18556,35 +18583,47 @@ def main(run_id):
             h.update(_gb)
         except OSError:
             pass
-        _gate_ids = []
+        _gate_nodes = []
+        _byid = {}
         if _gb is not None:
             try:
                 _g = json.loads(_gb.decode("utf-8", "replace"))
-                _gate_ids = [n["id"] for n in (_g.get("nodes") or [])
-                             if isinstance(n, dict) and n.get("type") == "gate"
-                             and isinstance(n.get("id"), str)]
+                _gnodes = _g.get("nodes") or []
+                _byid = {n["id"]: n for n in _gnodes
+                         if isinstance(n, dict) and n.get("id")}
+                _gate_nodes = [n for n in _gnodes
+                               if isinstance(n, dict) and n.get("type") == "gate"
+                               and isinstance(n.get("id"), str)]
             except Exception:
-                _gate_ids = []
-        for sub in ("nodes", "gates", "gates/machine"):
-            d = run / sub
-            if sub == "nodes":
-                try:
-                    names = sorted(p.name for p in d.iterdir())
-                except OSError:
-                    names = []
-            elif sub == "gates":
-                names = sorted({nm for gid in _gate_ids
-                                for nm in (f"{gid}.json",
-                                           f"{gid}.machine.json")})
-            else:
-                names = sorted({f"{gid}.json" for gid in _gate_ids})
-            for name in names:
-                try:
-                    _b = (d / name).read_bytes()
-                except OSError:
-                    continue
-                h.update(f"{sub}/{name}".encode())
-                h.update(_b)
+                _gate_nodes = []
+                _byid = {}
+        try:
+            names = sorted(p.name for p in (run / "nodes").iterdir())
+        except OSError:
+            names = []
+        for name in names:
+            try:
+                _b = (run / "nodes" / name).read_bytes()
+            except OSError:
+                continue
+            h.update(f"nodes/{name}".encode())
+            h.update(_b)
+        # est-aszfy B3a: gate progress is ANSWER RECEIPT identity, never a
+        # pathname. A valid receipt for a declared gate (operator slot, primary
+        # machine slot or nested machine slot) is progress; a watch/park mirror
+        # that happens to alias a legal dotted id (A's `gates/A.held.json`
+        # against a declared gate `A.held`) is not an answer and must not reset
+        # the terminal-handoff cap.
+        for n in _gate_nodes:
+            _ans = wfcommon.gate_answer_valid(run, n, _byid)
+            if _ans is None:
+                continue
+            h.update(f"answer/{n['id']}".encode())
+            try:
+                h.update(json.dumps(_ans, sort_keys=True,
+                                    separators=(",", ":")).encode())
+            except (TypeError, ValueError):
+                h.update(repr(_ans).encode())
         return h.hexdigest()
 
     _handoff_streak = 0

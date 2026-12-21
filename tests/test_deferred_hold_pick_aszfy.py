@@ -21,6 +21,13 @@ Legs (real runner + fake child, nothing mocked inside the engine):
       precondition is unmet behind a failed ancestor) is not spun on: the
       runner exits after the bound with one typed `terminal_handoff.bounded`
       event naming the answered-but-unconsumed gate and the verdict.
+  (e) B1a: an earlier gate whose unmet `requires` can fail immediately is
+      actionable in declaration order, before a later answered gate.
+  (f) B1b: a fresh timeout/default hold is not ripe and must not jump ahead
+      of the first-declared unanswered hold or delay a later valid answer.
+  (g) B3a: a park/watch mirror that aliases a legal dotted gate id
+      (`gates/A.held.json` for A declared alongside gate `A.held`) is not an
+      answer receipt and cannot reset the terminal-handoff cap.
 
 Issue #651 law: the fixture home lives OUTSIDE the checkout (linked worktree
 residency rule).
@@ -137,7 +144,7 @@ def exit_reason(run):
 
 
 DRIVER_SRC = r'''
-import importlib.util, json, sys, threading
+import importlib.util, json, os, sys, threading
 from pathlib import Path
 BUILD = Path(sys.argv[1]).resolve()
 RUN = Path(sys.argv[2]).resolve()
@@ -216,6 +223,20 @@ def unlock(run):
 wf.log = log
 wf.run_agent_node = worker
 wf._release_terminal_lock = unlock
+if MODE == "watch-overlap":
+    os.environ["WF_PARK_WATCHDOG"] = "1"
+    old_notify = wf.notify
+    outcomes = []
+
+    def wake_with_jitter(run, event, *a, **kw):
+        if (event == "gate.held" and kw.get("node") == "A"
+                and sys._getframe(1).f_code.co_name == "park_gate"):
+            outcome = "undelivered" if len(outcomes) % 2 == 0 else None
+            outcomes.append(outcome)
+            return outcome
+        return old_notify(run, event, *a, **kw)
+
+    wf.notify = wake_with_jitter
 wf.main(RUN.name)
 '''
 
@@ -563,6 +584,134 @@ if err_b4 is None:
     leg("b4-deferred-one", hand_b4 == 1 and not evs(rb4, "terminal_handoff.bounded"),
         "one quiescent handoff, no bounded event",
         (hand_b4, len(evs(rb4, "terminal_handoff.bounded"))))
+
+# ---- B1a: earlier unmet-requires failure is actionable in declaration order -
+G_B1A = [
+    {"id": "pre", "type": "echo", "output": {"val": 42}},
+    {"id": "Z", "type": "gate", "after": ["pre"],
+     "requires": {"pre": ["missing"]}, "question": "Z?", "options": ["go"]},
+    {"id": "B", "type": "gate", "after": ["pre"], "question": "B?",
+     "options": ["go"]},
+]
+rr = mkrun("leg_b1a_order_requires", G_B1A)
+answer(rr, G_B1A, "B")
+pr, err_r = drive(rr)
+leg("b1a-order-requires", err_r is None, "runner terminated", err_r)
+if err_r is None:
+    names_r = [f"{e.get('event')}:{e.get('node', '')}" for e in events(rr)]
+    ifail = names_r.index("node.failed:Z") if "node.failed:Z" in names_r else -1
+    irb = names_r.index("gate.released:B") if "gate.released:B" in names_r else -1
+    leg("b1a-order-requires", 0 <= ifail < irb,
+        "earlier unmet-requires Z fails before later answered B releases",
+        (ifail, irb, names_r[:12]))
+    leg("b1a-order-requires", rec_status(rr, "Z") == "failed"
+        and rec_status(rr, "B") == "done" and exit_reason(rr) == "blocked by failed Z",
+        "Z commits its typed precondition failure and B still commits",
+        (rec_status(rr, "Z"), rec_status(rr, "B"), exit_reason(rr)))
+
+# ---- B1b: a fresh timeout/default hold does not jump the first park --------
+G_B1B = [
+    {"id": "Z", "type": "gate", "question": "Z?", "options": ["go"]},
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"],
+     "hold_timeout": 1, "default_option": "go"},
+]
+rt = mkrun("leg_b1b_tie_unripe", G_B1B)
+pt, err_t = drive(rt)
+leg("b1b-tie-unripe", err_t is None, "runner terminated", err_t)
+if err_t is None:
+    leg("b1b-tie-unripe", exit_reason(rt) == "held at Z"
+        and len(evs(rt, "gate.held", "Z")) == 1
+        and not evs(rt, "gate.held", "A")
+        and not evs(rt, "gate.auto_released", "A"),
+        "plain Z declared first parks first; fresh timed A stays pending",
+        (exit_reason(rt), ev_names(rt)))
+
+G_B1B2 = [
+    {"id": "Z", "type": "gate", "question": "Z?", "options": ["go"]},
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"],
+     "hold_timeout": 1, "default_option": "go"},
+    {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+]
+ru = mkrun("leg_b1b_order_unripe_answer", G_B1B2)
+answer(ru, G_B1B2, "B")
+pu, err_u = drive(ru)
+leg("b1b-order-unripe-answer", err_u is None, "runner terminated", err_u)
+if err_u is None:
+    names_u = [f"{e.get('event')}:{e.get('node', '')}" for e in events(ru)]
+    irb = names_u.index("gate.released:B") if "gate.released:B" in names_u else -1
+    ihz = names_u.index("gate.held:Z") if "gate.held:Z" in names_u else -1
+    leg("b1b-order-unripe-answer", 0 <= irb < ihz
+        and not evs(ru, "gate.held", "A"),
+        "valid B answer commits before Z parks; unripe A never preempts",
+        (irb, ihz, names_u[:12]))
+    leg("b1b-order-unripe-answer", exit_reason(ru) == "held at Z"
+        and rec_status(ru, "B") == "done",
+        "run ends held at Z after B commits", (exit_reason(ru), rec_status(ru, "B")))
+
+G_B1B3 = [
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"],
+     "hold_timeout": 1, "default_option": "go"},
+    {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+]
+rw2 = mkrun("leg_b1b_order_unripe_first", G_B1B3)
+answer(rw2, G_B1B3, "B")
+pw2, err_w2 = drive(rw2)
+leg("b1b-order-unripe-first", err_w2 is None, "runner terminated", err_w2)
+if err_w2 is None:
+    names_w2 = [f"{e.get('event')}:{e.get('node', '')}" for e in events(rw2)]
+    irb3 = names_w2.index("gate.released:B") if "gate.released:B" in names_w2 else -1
+    iha = names_w2.index("gate.held:A") if "gate.held:A" in names_w2 else -1
+    leg("b1b-order-unripe-first", 0 <= irb3 < iha,
+        "fresh timed/default A declared first does not delay later valid answer B",
+        (irb3, iha, names_w2[:12]))
+    leg("b1b-order-unripe-first", exit_reason(rw2) == "done"
+        and rec_status(rw2, "B") == "done" and rec_status(rw2, "A") == "done",
+        "B commits, then A's own dwell matures and auto-releases to done",
+        (exit_reason(rw2), rec_status(rw2, "B"), rec_status(rw2, "A")))
+
+# An already-aged timed/default hold is ripe and legitimately leads.
+G_B1R = [
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"],
+     "hold_timeout": 1, "default_option": "go"},
+    {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+]
+rv = mkrun("leg_b1b_order_ripe", G_B1R)
+answer(rv, G_B1R, "B")
+_byid_v = {n["id"]: n for n in G_B1R}
+(rv / "gates" / "A.held.json").write_text(json.dumps(
+    wfcommon.held_face(wfcommon.efp(_byid_v, _byid_v["A"]), time.time() - 30)))
+pv, err_v = drive(rv)
+leg("b1b-order-ripe", err_v is None, "runner terminated", err_v)
+if err_v is None:
+    names_v = [f"{e.get('event')}:{e.get('node', '')}" for e in events(rv)]
+    ira = names_v.index("gate.auto_released:A") if "gate.auto_released:A" in names_v else -1
+    irb2 = names_v.index("gate.released:B") if "gate.released:B" in names_v else -1
+    leg("b1b-order-ripe", 0 <= ira < irb2 and exit_reason(rv) == "done",
+        "aged timed/default A auto-releases ahead of later answered B",
+        (ira, irb2, names_v[:12]))
+
+# ---- B3a: mirror aliasing a legal dotted gate id cannot reset the cap ------
+G_B3A = [
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+    {"id": "G", "type": "gate", "after": ["A"], "question": "G?",
+     "options": ["go"]},
+    {"id": "W", "type": "gate", "after": ["A"],
+     "wait": {"wait_s": 1, "timeout_s": 10}},
+    {"id": "A.held", "type": "gate", "after": ["A"], "question": "Ah?",
+     "options": ["go"]},
+]
+rwo = mkrun("leg_b3a_watch_overlap", G_B3A)
+answer(rwo, G_B3A, "G")
+pwo, err_wo = hooked_drive(rwo, "watch-overlap", timeout=25)
+leg("b3a-watch-overlap", err_wo is None, "runner reached the bounded exit", err_wo)
+if err_wo is None:
+    bwo = evs(rwo, "terminal_handoff.bounded")
+    hand_wo = sum(1 for e in events(rwo) if e.get("event") == "run.resumed"
+                  and e.get("reason") == "terminal_handoff")
+    leg("b3a-watch-overlap", exit_reason(rwo) == "held at A" and hand_wo == 8
+        and len(bwo) == 1 and bwo[0].get("gates") == ["G"],
+        "A's held mirror aliasing gate A.held does not reset the cap; bound at 8 names G",
+        (exit_reason(rwo), hand_wo, bwo))
 
 if fails:
     print(f"FAILS {len(fails)}")
