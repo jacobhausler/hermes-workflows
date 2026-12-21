@@ -1,0 +1,2 @@
+bump: patch
+* `tests/test_child_exit_prompt.py` B4 no longer bets that the 0.05 s child is still alive at the loop's first poll: the 0.1 s cadence is asserted over every wait the B and C integration legs actually observed (the live child always takes the wait path), the already-exited first-poll arm is pinned deterministically as B6, and A4 observes the child's exit with waitid WNOWAIT instead of a fixed 0.20 s sleep, so loaded runs stop flaking on interpreter startup time.
