@@ -385,6 +385,13 @@
     "after": []
   },
   {
+    "case": "test_child_in_dir_est_nay3w.py",
+    "tier": 1,
+    "burn": "est-nay3w",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_child_managed_sy342_127.py",
     "tier": 1,
     "burn": "est-sy342.127",

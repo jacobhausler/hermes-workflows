@@ -43,6 +43,13 @@ if args[:2] == ["chat", "--help"]:   # capability probes (wf.py): the s20
         print("  --max-provider-requests N   refuse provider requests past N")
     if os.environ.get("FAKE_MANAGED_CAP") == "1":
         print("  --managed               run this turn in a managed out-of-process worker")
+    if os.environ.get("FAKE_IN_CAP") == "1":
+        print("  --in DIR                change into DIR before starting or resuming")
+    if os.environ.get("FAKE_IN_NEARLINE") == "1":
+        # the near-miss table for the --in probe: a longer option that carries the
+        # token as a prefix, never the bare "--in" token.
+        print("  --in-dir DIR            unrelated option")
+        print("  Notes: the in-dir switch is discussed in the docs.")
     if os.environ.get("FAKE_MANAGED_NEARLINE") == "1":
         # the near-miss table: a real option that LOOKS like the flag, and the word
         # itself in prose. An exact-token check says NO; a substring check ships the
