@@ -17856,13 +17856,7 @@ def main(run_id):
             if _hp is None:
                 _hp = wfcommon.held_face(akey[1], time.time())
             wfcommon.record_io.write(_hpath, json.dumps(_hp))
-            # est-sy342.36: the announce is the one gate.held seam whose
-            # verdict main discards — its send rides the same ONE bounded
-            # drain (the durable fact is the held face committed just above;
-            # park_gate's synchronous hold-entry re-notify re-arms the wake
-            # when the run goes quiescent, and the est-sy342.11 render-time
-            # re-check guarantees a wake that outlives its hold can never
-            # read as a live hold).
+            # est-sy342.36: the send rides the same ONE bounded drain.
             _notice_drain_request(
                 run, graph=rs.graph,
                 announce=(f"{gate['id']}:{akey[1]}", gate["id"]))
@@ -18030,8 +18024,8 @@ def main(run_id):
         # when several gates are simultaneously ready (branch twins), the pick is the
         # GRAPH's own node enumeration (deterministic in graph.json bytes), never fs
         # or dict luck. This is scheduling over the declared DAG, not a data collapse.
-        # est-aszfy: no pre-scan predicts which gate the runner could act on; the
-        # REAL gate service below decides in declaration order.
+        # est-aszfy: main's declaration-order pick; no pre-scan predicts which
+        # gate the runner could act on — the REAL gate service below decides.
         gate = next((n for n in rs.nodes if wfcommon.kind(n).spawns is False and states[n["id"]] == "pending"
                      and deps_ok(n) and (not n.get("requires") or deps_res(n))
                      and _phase(n) not in ("deferred", "armed")
@@ -18155,14 +18149,9 @@ def main(run_id):
                 # gate arms on it) instead of falling to a terminal verdict.
                 _defer_hold = True
             else:
-                # est-aszfy B1: the pick is main's declaration order and the
-                # service decides. Only the synchronous park of an unanswered
-                # hold — a plain hold, or a timed hold whose dwell has not
-                # elapsed — is about to block the runner on the operator with
-                # nothing live. If another ready pending gate has not been
-                # served in this pass, mark the hold deferred (est-sy342.31)
-                # and continue the pass instead of parking. A ripe timed hold
-                # auto-releases, so it parks now.
+                # est-aszfy B1: only the synchronous park of an unanswered hold
+                # (plain, or timed with dwell unelapsed) defers when another
+                # ready pending gate has not been served in this pass.
                 _ht = gate.get("hold_timeout")
                 _ripe = False
                 if _ht is not None:
@@ -18549,15 +18538,11 @@ def main(run_id):
             return True
         return bool(_terminal_pending_answered_gates())
 
-    # est-aszfy: the terminal handoff must not resume more than a bounded
-    # number of times in a row without progress. Progress is what the runner
-    # committed — the signature is scheduler state only: the graph revision,
-    # each declared node's committed record (status, efp, output), the pending
-    # gates carrying a valid answer receipt, and the lifecycle-marker
-    # generation this runner consumed (stop, restart/amend). Mirror bytes
-    # (held/parked/watch read faces) are never read: a pathname is not an
-    # identity (a mirror gates/A.held.json can alias the answer slot of a
-    # legal gate id `A.held`).
+    # est-aszfy: the terminal handoff is bounded — progress is what the runner
+    # committed (scheduler state only: graph revision, declared node records,
+    # pending gates with a valid answer receipt, lifecycle-marker generation).
+    # Mirror bytes (held/parked/watch faces) are never read; a pathname is not
+    # an identity (a mirror gates/A.held.json can alias gate id `A.held`).
     _HANDOFF_SPIN_BOUND = 8
 
     def _handoff_state_sig(lifecycle_gen):
