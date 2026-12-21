@@ -3180,6 +3180,13 @@
     "after": []
   },
   {
+    "case": "test_single_call_mode_ei6zk.py",
+    "tier": 1,
+    "burn": "est-ei6zk",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_skey_title_budget.py",
     "tier": 1,
     "burn": "est-i9bn0",

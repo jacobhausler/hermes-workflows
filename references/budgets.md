@@ -11,6 +11,11 @@ to it by `tests/test_budgets_doc_sync.py`):
 | review | 65 | 2400 |
 | publish | 75 | 1500 |
 
+A tools-free single-call node (`mode: "single_call"`, grammar.md) takes its own
+small preset instead of a shape row: `max_turns: 2`, `timeout: 300`. It makes one
+model call with zero tools, so no tool loop exists; `max_turns` above 2 and a
+named `shape` are refused at the door.
+
 **What the numbers are.** They are the p95 of *successful* agent nodes in the
 2026-09-25 census (80 runs, 219 successful agent nodes; per-shape samples recon 97,
 build 62, review 57, publish 3). The population excludes cap/timeout deaths by
