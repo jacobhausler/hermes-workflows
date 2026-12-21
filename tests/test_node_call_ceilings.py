@@ -362,6 +362,35 @@ check("S4 undecidable probe fails closed typed: spawn refused, no child exec'd",
       and len(pids) == 0,
       str({k: rec.get(k) for k in ("status", "error_class", "error")})[:220])
 
+# Real-CLI contract (est-jponq.72 acceptance: "a contract test with the stock
+# CLI"). S1-S4 drive a faithful stock-argparse stub so CI stays hermetic;
+# S5-S7 run the same three facts against a REAL stock CLI binary when
+# HERMES_STOCK_CLI points at one (e.g. `HERMES_STOCK_CLI=$(command -v hermes)`
+# on a stock 1.0.x seat). Unset = SKIP, the suite verdict is unchanged.
+import subprocess as _sp
+
+_stock_cli = os.environ.get("HERMES_STOCK_CLI", "").strip()
+if not _stock_cli or not Path(_stock_cli).is_file():
+    print("SKIP S5-S7 HERMES_STOCK_CLI unset "
+          "(set it to a stock hermes binary to run the real-CLI contract legs)")
+else:
+    _help = _sp.run([_stock_cli, "chat", "--help"], capture_output=True,
+                    text=True, timeout=60, input="")
+    check("S5 real stock CLI: clean help table, --max-provider-requests absent",
+          _help.returncode == 0 and "--max-provider-requests" not in (_help.stdout or "").split(),
+          f"rc={_help.returncode}")
+    _cap = wf._cli_max_provider_requests_capable({"hermes_bin": _stock_cli})
+    check("S6 runner probe on the real stock binary answers False (not capable)",
+          _cap is False, repr(_cap))
+    _refuse = _sp.run([_stock_cli, "chat", "--max-provider-requests", "1",
+                       "--query-file", os.devnull, "--oneshot", "-Q"],
+                      capture_output=True, text=True, timeout=60, input="")
+    _err = (_refuse.stderr or "") + (_refuse.stdout or "")
+    check("S7 real stock CLI refuses the flag unprobed: rc=2 unrecognized argument",
+          _refuse.returncode == 2
+          and "unrecognized arguments: --max-provider-requests" in _err,
+          f"rc={_refuse.returncode} {_err[-200:]!r}")
+
 shutil.rmtree(_HOME, ignore_errors=True)
 print("RESULT", "PASS" if ok else "FAIL", flush=True)
 sys.exit(0 if ok else 1)
