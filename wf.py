@@ -20,7 +20,7 @@ Staleness law (wfcommon.efp): each stored result is verified under its stamped r
 against the current graph (own def + all ancestors' defs). An amend upstream makes
 downstream result stale — downstream nodes re-run or re-hold; unchanged chains replay.
 """
-import json, os, random, re, select, shutil, signal, socket, subprocess, sys, threading, time
+import json, os, random, re, select, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import errno
 import stat as _stat
 import fcntl
@@ -444,10 +444,12 @@ def _node_route_home(node):
     `_route_home(result)` which reads the same split off a result's route)."""
     return str(_profile_evidence(node).get("profile_home") or hermes_home())
 
-def _quorum_death_label(explicit_quorum, quorum, n_items):
+def _quorum_death_label(explicit_quorum, quorum, n_items, qmode=None):
     """est-4sx: a null-quorum fan-out dies on the runner's IMPLICIT majority
     (len(items)//2+1, sprint101 #12) — bare 'quorum not met' reads as if the
     graph declared a bar it never declared. Name the real death."""
+    if qmode == "settle":
+        return "all-settled fan-out: zero items committed"
     if explicit_quorum:
         return "quorum not met"
     return f"fanout_timeout_majority_unmet (implicit majority {quorum}/{n_items}; quorum not declared)"
@@ -3189,7 +3191,7 @@ def _node_file(node, index):
     return node["id"] + (f".{index}" if index is not None else "")
 
 def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, started=None,
-                       prompt_path=None, started_ns=None, managed=None):
+                       prompt_path=None, started_ns=None, managed=None, idig=None):
     """Q1 spawn-time record, written at TWO instants of every spawn (est-w95h7):
     BEFORE the exec with pid=None (the started marker: a crash anywhere after it
     settles from this file's own name) and again after the exec with the proven
@@ -3210,6 +3212,15 @@ def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, st
     rec.update(_profile_evidence(node))
     if prompt_path:
         rec["prompt_path"] = str(prompt_path)   # A1: the prompt as sent, durable in logs/
+    if isinstance(idig, str) and idig:
+        # est-sy342.179 (FU-A): the spawn-time marker of a DYNAMIC fan leg
+        # carries the SAME dispatch digest the commit stamps. The digest is
+        # known at spawn (the value is the one being dispatched), and without
+        # it an over-cap marker has neither slot nor digest: the replay scan
+        # reads it unbound, so a replay-only cutoff treats the interrupted leg
+        # as un-started and cancels it instead of re-driving it. Scoped to the
+        # record's own key family by the scan's bind, exactly like a commit.
+        rec["idig"] = idig
     p = run / "nodes" / f"{_node_file(node, index)}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=str))
@@ -3302,6 +3313,13 @@ def commit_item_record(run, node, byid, index, result):
     rec = dict(rec)
     rec["status"] = rec_status
     rec["committed_at"] = now()
+    if adopted and not result.get("idig"):
+        # est-sy342.179 (FU-A x FU-E): a dynamic leg's spawn-time marker now
+        # carries the dispatch digest, so an over-cap `running` marker binds;
+        # an ADOPTED retire with no proven capture must not inherit that stamp
+        # — the adopted-merge law says such a row stands unproved (absence,
+        # not a label), so the digest leaves with the item it would name.
+        rec.pop("idig", None)
     # bd_2026-11-25-cj2 (item source, frozen-record repair): the committed
     # per-item record rides the BASE frozen byte shape — no `item` key is
     # added here. The resolved item is authentic execution evidence the run
@@ -4445,6 +4463,8 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
     whose cue EXISTS after this call — injected now or claimed by a prior
     generation — is booked there, so the straggler audit row answers
     'which open items were already cued?' from memory, not events.jsonl."""
+    if node.get("mode") == wfcommon.SINGLE_CALL_MODE:
+        return True    # est-ei6zk: tools-free one-call node cannot persist work; no cue
     if not (isinstance(max_turns, int) and not isinstance(max_turns, bool)
             and max_turns > 0) or not skey:
         return True                                  # uncapped/unobservable: nothing to do
@@ -11157,6 +11177,27 @@ def _cli_child_managed_outcome(meta):
     return "capable" if "--managed" in tokens else "absent"
 
 
+def _cli_in_dir_outcome(meta):
+    # est-nay3w: does THIS `hermes_bin`'s chat subcommand accept `--in DIR`?
+    # Same ONE shared `chat --help` read as the managed and display-title answers
+    # (lock-guarded, once per process), same exact-token check. Named outcome for
+    # the spawn log: capable | absent | timeout | error | off.
+    # The WORKFLOW_CHILD_MANAGED=0 off-switch is the operator's legacy-argv escape
+    # hatch: it answers `off` for BOTH child-execution flags without spawning the
+    # probe, so the pre-managed argv stays byte-identical for the runs that turn
+    # the managed path off (the off-switch means "no probe", not "probe and drop").
+    # Fail direction: a CLI without `--in` refuses it at argparse (exit 2) and a
+    # blind append would kill every spawn, so only a positive measurement carries
+    # the flag; every probe death means NO flag (fail OPEN to today's argv — the
+    # child still spawns, its session cwd just stays whatever the CLI resolves).
+    if os.environ.get("WORKFLOW_CHILD_MANAGED", "") == "0":
+        return "off"
+    rc, tokens, death = _cli_help_probe(meta)
+    if death or rc != 0:
+        return death or "error"
+    return "capable" if "--in" in tokens else "absent"
+
+
 _MANAGED_EVENT_KEY = "_managed_event_stamped"   # est-sy342.127 (FU-4): per-run memo
 
 
@@ -11308,7 +11349,7 @@ def _child_exit_close(w):
 def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering=None, attempt=0, skey=None,
               inputs="", index=None, resume_preamble="",
               seat_cancel=None, seat_hold=None, seat_admit_lock=None, wall_s=None,
-              cue_sink=None):
+              cue_sink=None, idig=None):
     # est-g255 P255-1: seat_cancel is the fan-out's quorum cancel Event — it
     # aborts a seat wait and blocks the atomic spawn exactly like meta['_stop'].
     # seat_hold (fan-out items only) is a list the caller owns: a cleanly ended
@@ -11427,7 +11468,17 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     pp = spawn_prompt_path(run, node, index, spawn_no)
     pp.write_text(prompt, encoding="utf-8")
     route = _profile_evidence(node)
+    # est-nay3w: the child's OWN node dir, also handed to the CLI as `--in` below.
+    wd = str(child_work_dir(run, node, index))
     cmd = [meta["hermes_bin"], "-p", node["profile"], "chat", "--query-file", str(pp), "--oneshot", "-Q", "--source", "workflow"] if route else [meta["hermes_bin"], "chat", "--query-file", str(pp), "--oneshot", "-Q", "--source", "workflow"]
+    # est-ei6zk: tools-free single-call mode. The child gets the CLI's explicit
+    # empty toolset selection (comma-only value -> toolsets: []), so its tool
+    # pin is {"tools": []} and one model call answers the reply contract: no
+    # tools exist to start a loop. Existing agent nodes add no argv bytes.
+    if node.get("mode") == wfcommon.SINGLE_CALL_MODE:
+        cmd += list(wfcommon.SINGLE_CALL_TOOLS_ARGV)
+        log(run, "dispatch.plan", node=node["id"], spawn=spawn_no,
+            mode=wfcommon.SINGLE_CALL_MODE, toolsets="none")
     # Deterministic child→session join (papercut 2026-09-23: no per-node tokens/liveness):
     # `--continue <key> --create-if-missing` makes the child's sessions row carry title=<key>,
     # so the read model can join state.db live counters (tokens, api/tool calls,
@@ -11607,6 +11658,25 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     _managed = _child_managed_requested(meta)
     if _managed:
         cmd += ["--managed"]
+    # est-nay3w: the child's launch dir, stated to the CLI as `--in <wd>` — the
+    # documented "change into DIR before starting" pin. Popen cwd=wd and the
+    # inherited $TERMINAL_CWD do NOT reach the child's session: the CLI's own
+    # dotenv reload re-applies config.yaml's terminal.cwd over the launch dir
+    # (hermes_cli.env_loader._reapply_terminal_config_bridge restores the config
+    # value onto os.environ for the env=None path), so session.create carried the
+    # seat's work dir instead and a managed worker's terminal ran there. Measured
+    # on a local seat 2026-12-21: a managed child's `pwd` read the seat work dir
+    # with no --in, and its own <run>/work/<node> with it. Rides the SAME shared
+    # `chat --help` read as --managed (one read per runner): a CLI without `--in`
+    # exits 2 at argparse, so only a positive exact token carries the flag, and
+    # the WORKFLOW_CHILD_MANAGED=0 off-switch (the legacy-argv escape hatch) keeps
+    # the pre-managed argv byte-identical — no probe, no flag.
+    _in_outcome = _cli_in_dir_outcome(meta)
+    if _in_outcome == "capable":
+        cmd += ["--in", wd]
+    if _in_outcome != "off":
+        log(run, "dispatch.plan", node=node["id"], spawn=spawn_no,
+            in_dir=_in_outcome, work_dir=wd)
     lp = spawn_log_path(run, node, index, spawn_no)   # Q1: per-spawn stdout capture
     report_path = lp.with_name(lp.name.replace(".log", ".turn.json"))  # core -Q turn report
     # B1 cooperative steer (feedback #13/#40): bake this node's addressed inbox
@@ -11670,7 +11740,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # fb 625a3241: WORK_DIR_NOTE advertises wd as durable; under a safe root it must
     # also be writable. Append the child's OWN dir only; unset/'' = unrestricted in
     # core, so leave it exactly as inherited (setting it would newly restrict).
-    wd = str(child_work_dir(run, node, index))
+    # (wd is bound above, at the est-nay3w --in site.)
     sr = os.environ.get("HERMES_WRITE_SAFE_ROOT")
     if sr:
         env["HERMES_WRITE_SAFE_ROOT"] = sr + os.pathsep + wd
@@ -12005,7 +12075,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # stamps the proven pid over the marker.
                 try:
                     write_spawn_record(run, node, byid, index, spawn_no, cmd, lp, None,
-                                       skey, prompt_path=str(pp), managed=_managed)
+                                       skey, prompt_path=str(pp), managed=_managed, idig=idig)
                 except OSError as e:
                     logf.close()
                     return _spawn_denial(spawn_no, f"started marker could not be written: {e}",
@@ -12115,7 +12185,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         try:
             write_spawn_record(run, node, byid, index, spawn_no, spawn_cmd, lp, proc.pid, skey,
                                started_iso, prompt_path=str(pp), started_ns=started_ns,
-                               managed=_managed)
+                               managed=_managed, idig=idig)
         except Exception as e:
             log(run, "spawn.record.error", node=node["id"], error=f"{type(e).__name__}: {e}")
         # #8 spawn-ledger: the child is legible from the moment its spawn record is.
@@ -12884,7 +12954,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                       attempt=attempt + 1, skey=skey, inputs=inputs, index=index,
                       resume_preamble="\n\n".join(p for p in (resume_preamble, hint) if p),
                       seat_cancel=seat_cancel, seat_hold=seat_hold,
-                      seat_admit_lock=seat_admit_lock)  # est-g255 r2 R1: admit atomicity survives the correction re-drive
+                      seat_admit_lock=seat_admit_lock,
+                      idig=idig)  # est-g255 r2 R1: admit atomicity survives the correction re-drive; est-sy342.179: the dispatch digest survives it too
         r["ms"] = r.get("ms", 0) + ms   # wall time of BOTH attempts
         return r
     eclass = "schema"   # sprint101 #3: was 'no_json' when unparseable, 'schema' when invalid
@@ -14290,7 +14361,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # with partial credit.
             explicit_quorum = fo.get("quorum")
             n_wave = len(items)
-            wait_all = fo.get("quorum_mode") == "all"
+            wait_all = fo.get("quorum_mode") in ("all", "settle")
             # ONE arithmetic, shared with the door's echo (_fan_quorum_echo):
             # a second copy here is exactly how the advisory and the runner
             # drift apart (w3-09). mode/race/quorum, in that order.
@@ -14323,7 +14394,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             elif ds_raw is not None:
                 # Authored on a wave that cannot race: honest, never silent.
                 log(run, "fanout.drain_inert", node=nid, reason=(
-                    'quorum_drain_s is inert: quorum_mode "all" waits for every item' if wait_all else
+                    f'quorum_drain_s is inert: quorum_mode "{fo.get("quorum_mode")}" waits for every item'
+                    if wait_all else
                     f'quorum_drain_s is inert: wave of {n_wave} items waits for every item '
                     f"(n<{wfcommon.FANOUT_DEFAULT_RACE_MIN_ITEMS})"))
             drain_window = {"s": drain_s}
@@ -14749,7 +14821,13 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 replayed_idx.add(_i)
                 if _irec.get("status") == "done":
                     done_count[0] += 1
-            started_marker = {int(s) for s in _started_legs if 0 <= int(s) < len(items)}
+            # est-sy342.179 (FU-C): the scan already bounds a DYNAMIC marker
+            # by the roster it was handed (`_dynamic_leg_is_bound` returns
+            # unbound outside 0..len(roster)), and `one()` below only ever
+            # visits i < len(items) — so the set needs no roster filter of its
+            # own; only the string->int key conversion remains (the record
+            # walk hands back decimal stems).
+            started_marker = {int(s) for s in _started_legs}
             # A cutoff whose quorum is satisfied by the standing receipts
             # ALONE fires the same cancel branch the first live completion
             # would fire: the replayed legs do NOT skip the transition, they
@@ -14934,7 +15012,9 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                      skey=sk, inputs=inputs_txt, index=i, resume_preamble=resume_preamble,
                                      seat_cancel=_cancel_ev, seat_hold=held,
                                      seat_admit_lock=lock,
-                                     cue_sink=census["injected"], **kw)
+                                     cue_sink=census["injected"],
+                                     idig=(wfcommon.item_dispatch_digest(item)
+                                           if dynamic_fanout else None), **kw)
                 def spawn(resume_preamble="", **kw):
                     # est-g255 P255-1: only a DONE answer can trip quorum, so only
                     # its seat stays deferred until one()'s quorum block below; any
@@ -15206,7 +15286,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                      + "; ".join(f"[{f['index']}] {f['error']}" for f in fails)[:900],
                                             "failed_detail": fails,
                                             "output": {"all_results": results}})
-                log(run, "node.failed", node=nid, error=_quorum_death_label(bool(explicit_quorum), quorum, len(items)), failed_detail=fails,
+                log(run, "node.failed", node=nid, error=_quorum_death_label(bool(explicit_quorum), quorum, len(items), _qmode), failed_detail=fails,
                      error_class="quorum", attempts=1)
             else:
                 merged_rec = _lane_gate(run, node, {"status": "done",
@@ -15422,6 +15502,132 @@ def _publisher_refusal(run, node, byid):
         else "no suite_proof node in this node's after-ancestry")
     _fail_precondition(run, node, byid, [why])
     return True
+
+
+def _exec_spool_read(fh, cap):
+    """est-c91ss: read a TemporaryFile spool bounded to `cap` bytes. Returns
+    (text, truncated, total_size). An oversized stream keeps head+tail and
+    carries an explicit marker naming the omitted byte count."""
+    size = os.fstat(fh.fileno()).st_size
+    fh.seek(0)
+    if size <= cap:
+        return fh.read().decode("utf-8", "replace"), False, size
+    half = cap // 2
+    head = fh.read(half)
+    fh.seek(size - half)
+    tail = fh.read(half)
+    omitted = size - len(head) - len(tail)
+    text = (head.decode("utf-8", "replace")
+            + f"\n…[truncated {omitted} bytes]…\n"
+            + tail.decode("utf-8", "replace"))
+    return text, True, size
+
+
+def _exec_run(run, node, byid):
+    """est-c91ss: run one exec node's fixed argv and build its commit record.
+
+    Fixed argv execve'd raw (no shell, no env expansion), cwd confined to the
+    run directory, bounded wall and bounded capture, zero model spawn. Returns
+    the record dict (status done|failed); the caller commits it through
+    _boundary_commit. `output` is the parsed JSON (parse: "json") of stdout or
+    of `read_file`, else the text; the record keeps the exec evidence fields
+    (exit_code, duration_ms, stdout/stderr bounded, tails, truncated) on both
+    done and failed records."""
+    run = Path(run)
+    run_res = run.resolve()
+    argv = list(node["argv"])
+    timeout = float(node.get("timeout", wfcommon.EXEC_TIMEOUT_DEFAULT_S))
+    expect = node.get("expect_exit") or [0]
+    parse = node.get("parse") or "text"
+    cwd_rel = node.get("cwd")
+    cwd = (run / cwd_rel) if cwd_rel else run
+    try:
+        cwd_res = cwd.resolve()
+    except OSError as exc:
+        return {"status": "failed", "error_class": "precondition", "ms": 0,
+                "error": f"exec cwd {cwd_rel!r} unreadable: {exc}"}
+    if not cwd_res.is_relative_to(run_res) or not cwd_res.is_dir():
+        return {"status": "failed", "error_class": "precondition", "ms": 0,
+                "error": f"exec cwd {cwd_rel!r} is not a directory inside the run directory"}
+    stdin_bytes = (node.get("stdin") or "").encode("utf-8")
+    t0 = time.monotonic()
+    with tempfile.TemporaryFile() as so, tempfile.TemporaryFile() as se:
+        try:
+            proc = subprocess.Popen(argv, cwd=str(cwd_res), stdin=subprocess.PIPE,
+                                    stdout=so, stderr=se, close_fds=True,
+                                    start_new_session=True)
+        except OSError as exc:
+            return {"status": "failed", "error_class": "spawn", "ms": 0,
+                    "error": f"exec spawn failed for {argv[0]!r}: {exc}"}
+        timed_out = False
+        try:
+            proc.communicate(input=stdin_bytes, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (OSError, ProcessLookupError):
+                proc.kill()
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            proc.wait()
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        rc = proc.returncode
+        out_txt, out_trunc, out_size = _exec_spool_read(so, wfcommon.EXEC_OUTPUT_CAP)
+        err_txt, err_trunc, err_size = _exec_spool_read(se, wfcommon.EXEC_OUTPUT_CAP)
+    ev = {"exit_code": rc, "duration_ms": duration_ms,
+          "stdout_bytes": out_size, "stderr_bytes": err_size,
+          "truncated": bool(out_trunc or err_trunc),
+          "stdout": out_txt, "stderr": err_txt,
+          "stdout_tail": out_txt[-wfcommon.EXEC_TAIL_CHARS:],
+          "stderr_tail": err_txt[-wfcommon.EXEC_TAIL_CHARS:]}
+    if timed_out:
+        return {"status": "failed", "error_class": "timeout",
+                "error": f"exec timed out after {timeout:g}s: {argv[0]!r}",
+                "ms": duration_ms, **ev}
+    if rc not in expect:
+        return {"status": "failed", "error_class": "precondition",
+                "error": f"exec exit_code {rc} not in expect_exit {expect}: {argv[0]!r}",
+                "ms": duration_ms, **ev}
+    rf = node.get("read_file")
+    if rf:
+        try:
+            pres = (cwd_res / rf).resolve()
+        except OSError as exc:
+            return {"status": "failed", "error_class": "inputs",
+                    "error": f"read_file {rf!r} unreadable: {exc}",
+                    "ms": duration_ms, **ev}
+        if not pres.is_relative_to(run_res):
+            return {"status": "failed", "error_class": "precondition",
+                    "error": f"read_file {rf!r} resolves outside the run directory",
+                    "ms": duration_ms, **ev}
+        if not pres.is_file():
+            return {"status": "failed", "error_class": "inputs",
+                    "error": f"read_file {rf!r} is missing (not a file) at commit",
+                    "ms": duration_ms, **ev}
+        fsize = pres.stat().st_size
+        if fsize > wfcommon.EXEC_FILE_CAP:
+            text = pres.read_bytes()[:wfcommon.EXEC_FILE_CAP].decode("utf-8", "replace")
+            text += f"\n…[truncated {fsize - wfcommon.EXEC_FILE_CAP} bytes]…"
+            ev = {**ev, "truncated": True}
+        else:
+            text = pres.read_bytes().decode("utf-8", "replace")
+        source = text
+    else:
+        source = out_txt
+    if parse == "json":
+        try:
+            value = json.loads(source)
+        except (TypeError, ValueError) as exc:
+            return {"status": "failed", "error_class": "schema",
+                    "error": f"parse:json failed: {exc}",
+                    "ms": duration_ms, **ev}
+    else:
+        value = source
+    return {"status": "done", "output": value, "ms": duration_ms, **ev}
 
 
 def _boundary_commit(run, node, byid, rec, attempts=0):
@@ -15803,6 +16009,31 @@ def _mirror_park_ended(_pm):
             and bool(_w.get("settled")))
 
 
+def _write_gate_machine_answer(run, gate, byid, rec, *, kind, routing_face, attempt=0):
+    """Write a machine gate answer into its own slot (w2-33, R2-16 split-not-
+    lock): the door's operator answer at gates/<id>.json stays authoritative and
+    this arm can never overwrite it. Shared by park_gate's poll loop and the
+    concurrent timer-wait service in _sched_tick (est-m4ep3), so both producers
+    stamp the identical bytes and routing provenance."""
+    _via = ("callback" if kind == "check" else
+            "auto_release" if rec.get("_machine") == "auto_release" else "timer")
+    rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+           "owner_routing": dict(routing_face, via=_via), **rec,
+           "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
+    # A legal dotted gate id ("review.machine") owns `gates/<id>.machine.json`
+    # for its OPERATOR answer, so the default routes around it. GRAPH
+    # membership decides, not write order: an occupied-operator check alone
+    # was defeated by an operator answer landing AFTER the park.
+    p = run / "gates" / f"{gate['id']}.machine.json"
+    _occ = jload(p)
+    if (f"{gate['id']}.machine" in byid
+            or (_occ is not None and not (isinstance(_occ, dict) and _occ.get("_machine")))):
+        p = run / "gates" / "machine" / f"{gate['id']}.json"
+    p.parent.mkdir(exist_ok=True)
+    wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False))
+    return rec
+
+
 def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
     until_argv check, and the operator hold (kind="hold" — sprint101 #14):
@@ -15889,25 +16120,11 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         # "timer" for the wait-s ride. A reader never infers a callback from
         # routing bytes alone. The mirror and failure faces need no tag:
         # they carry `kind` on the same face.
-        _via = ("callback" if kind == "check" else
-                "auto_release" if rec.get("_machine") == "auto_release" else "timer")
-        rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-               "owner_routing": dict(_routing_face, via=_via), **rec,
-               "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
         # w2-33 (R2-16, split-not-lock): the machine default writes its OWN
-        # slot — the door's operator answer at gates/<id>.json is authoritative
-        # and this arm can never overwrite it. A legal dotted gate id
-        # ("review.machine") owns `gates/<id>.machine.json` for its OPERATOR
-        # answer, so the default routes around it. GRAPH membership decides,
-        # not write order: an occupied-operator check alone was defeated by an
-        # operator answer landing AFTER the park.
-        p = run / "gates" / f"{gate['id']}.machine.json"
-        _occ = jload(p)
-        if (f"{gate['id']}.machine" in byid
-                or (_occ is not None and not (isinstance(_occ, dict) and _occ.get("_machine")))):
-            p = run / "gates" / "machine" / f"{gate['id']}.json"
-        p.parent.mkdir(exist_ok=True)
-        wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False))
+        # slot through the shared writer; the door's operator answer at
+        # gates/<id>.json is authoritative and this arm can never overwrite it.
+        _write_gate_machine_answer(run, gate, byid, rec, kind=kind,
+                                   routing_face=_routing_face, attempt=attempt)
     # The persisted watchdog clock: a re-park inherits the elapsed window (a
     # restart must not buy a fresh park/hold); an efp-invalid mirror starts
     # clean — for a hold the clock rides INSIDE the held marker. An ENDED park
@@ -16860,6 +17077,7 @@ def main(run_id):
                 # park again on a new (or same) definition and must re-announce
                 # exactly once.
                 _gate_phase.clear()
+                _armed_waits.clear()
                 # E18: the amendment just consumed at this scheduler pass ships
                 # its promised nodes/<id>/amendment-applied.json + boundary.log
                 # evidence (idempotent per amends revision). bd_2026-11-13-oaro:
@@ -16970,12 +17188,17 @@ def main(run_id):
     _ready_rank = {}
     _pass_no = [0]
     _gate_phase = {}           # (gate id, fingerprint) -> announced/deferred/parked
+    _armed_waits = {}          # (gate id, efp) -> concurrent timer-wait park (est-m4ep3)
 
     def _gate_transition(key, phase):
         if phase is None:
             _gate_phase.pop(key, None)
         else:
             _gate_phase[key] = phase
+
+    def _is_timer_wait(n):
+        w = n.get("wait") if isinstance(n, dict) else None
+        return isinstance(w, dict) and bool(w) and not w.get("until_argv")
 
     def _gate_key(gate, memo):
         return gate["id"], efp(rs.byid, gate, memo=memo)
@@ -16990,6 +17213,56 @@ def main(run_id):
             return park_gate(run, gate, rs.byid, consume_markers, kind=kind, pump=pump)
         finally:
             _gate_transition(key, None)
+
+    def _armed_wait_mirror(st, **extra):
+        """The parked mirror park_gate writes for a timer gate, byte-for-byte
+        the same keys: the read model's parked face and the re-park anchor."""
+        rec = {"_def": st["def"], "fp_rule_version": FP_RULE_VERSION,
+               "kind": "timer", "attempt": st["attempt"], "started": st["t0"],
+               "deadline": st["deadline"], "next_at": None,
+               "owner_routing": st["routing_face"], **extra}
+        wfcommon.record_io.write(st["pk_path"], json.dumps(rec))
+
+    def _armed_wait_arm(gate, key):
+        """est-m4ep3: arm a timer wait gate as a CONCURRENT park. The gate
+        keeps its own persisted mirror + deadline (anchored to an unended
+        prior park exactly like park_gate's re-park), is journalled once as
+        gate.parked, and is then serviced at the pass head on every later
+        pass — N ready timer gates run side by side instead of serialising
+        (or starving) behind whichever one the pick met first."""
+        w = gate.get("wait") or {}
+        wait_s = float(w.get("wait_s", 0))
+        timeout_s = float(w.get("timeout_s", wfcommon.GATE_WAIT_DEFAULTS["timeout_s"]))
+        now = time.time()
+        t0 = now
+        deadline = t0 + timeout_s
+        wait_until = t0 + wait_s
+        (run / "gates").mkdir(exist_ok=True)
+        pk_path = run / "gates" / f"{gate['id']}.parked.json"
+        _routing = gate_owner_routing(run)
+        _routing_face = {k: _routing[k] for k in ("owner", "dispatched_by", "conflicts")}
+        _pm = jload(pk_path, {}) or {}
+        _repark = bool(record_efp_valid(_pm, rs.byid, gate, "_def")
+                       and _pm.get("kind") == "timer"
+                       and isinstance(_pm.get("started"), (int, float))
+                       and not _mirror_park_ended(_pm))
+        if _repark:
+            t0 = min(t0, float(_pm["started"]))
+            wait_until = t0 + wait_s
+            next_check = (float(_pm["next_at"])
+                          if isinstance(_pm.get("next_at"), (int, float)) else wait_until)
+            if isinstance(_pm.get("deadline"), (int, float)):
+                deadline = float(_pm["deadline"])
+        else:
+            next_check = wait_until
+            log(run, "gate.parked", node=gate["id"], kind="timer",
+                wait_s=w.get("wait_s"), every_s=None, timeout_s=deadline - t0)
+        st = {"gate": gate, "def": efp(rs.byid, gate), "t0": t0,
+              "deadline": deadline, "next_check": next_check, "attempt": 0,
+              "routing_face": _routing_face, "pk_path": pk_path}
+        _armed_waits[key] = st
+        _gate_transition(key, "armed")
+        _armed_wait_mirror(st)
 
     _face_pumps = [0]          # #804 mf1: bounded terminal-pass pumps over an open face
     _POLL_S = 0.25
@@ -17011,6 +17284,14 @@ def main(run_id):
         if _live_futs:
             _cf_wait(list(_live_futs), timeout=_POLL_S, return_when=FIRST_COMPLETED)
             _retire()
+        elif _armed_waits:
+            # est-m4ep3: no lane is live but armed timer waits poll on their
+            # own deadlines — sleep to the nearest one, bounded by the poll
+            # slice, so the loop neither hot-spins nor overshoots a timer.
+            _now = time.time()
+            _due = min(min(st.get("next_check", st["deadline"]), st["deadline"])
+                       for st in list(_armed_waits.values()))
+            time.sleep(max(0.02, min(_POLL_S, _due - _now)))
 
     def _rank(nid):
         _ready_rank.setdefault(nid, (_pass_no[0], nid))
@@ -17286,8 +17567,11 @@ def main(run_id):
         # #13 echo nodes: an agent whose result is `output` verbatim — commit at the
         # pass head, no spawn, no metrics row. Replay-skip by fingerprint comes
         # free: state() == pending only when the stored efp matches (node_rec law).
+        # est-c91ss: exec nodes share the None-spawns schedule hook but run their
+        # own fixed argv (loop below), so this loop selects the echo type only.
         for n in rs.nodes:
-            if wfcommon.kind(n).spawns is None and states[n["id"]] == "pending" and deps_ok(n) and deps_res(n):
+            if (n.get("type") == "echo" and states[n["id"]] == "pending"
+                    and deps_ok(n) and deps_res(n)):
                 # est-2ek.1.603: an echo commits WITHOUT a spawn, so the publisher
                 # gate rides the echo commit path too — a declared publisher echo
                 # with no valid proof token fails typed and never commits.
@@ -17305,6 +17589,24 @@ def main(run_id):
                     continue
                 log(run, "node.done", node=n["id"], echo=True)
                 states[n["id"]] = "done"; outputs[n["id"]] = n.get("output")
+
+        # est-c91ss exec nodes: the deterministic command/data node commits at
+        # the same pass head with ZERO model spawn — a fixed argv execve'd raw
+        # (no shell), bounded capture, optional json parse of stdout or
+        # read_file into the committed output. Same replay-skip by efp and the
+        # same _boundary_commit gate triple as echo; a non-zero exit, timeout,
+        # parse failure or missing file commits failed typed (never green).
+        for n in rs.nodes:
+            if (n.get("type") != "exec" or states[n["id"]] != "pending"
+                    or not (deps_ok(n) and deps_res(n))):
+                continue
+            _xrec = _exec_run(run, n, rs.byid)
+            _xrec = _boundary_commit(run, n, rs.byid, _xrec)
+            if _xrec["status"] != "done":
+                states[n["id"]] = "failed"
+                continue
+            log(run, "node.done", node=n["id"], exec=True)
+            states[n["id"]] = "done"; outputs[n["id"]] = _xrec.get("output")
 
         # join nodes (jam-h25, est-6ksu): commit a deterministic json object of named
         # parent outputs at the scheduler pass head — zero spawn, zero tokens, same replay-skip
@@ -17468,6 +17770,60 @@ def main(run_id):
         for _key in list(_gate_phase):
             if states.get(_key[0]) != "pending":
                 _gate_transition(_key, None)
+        _armed_did = False
+        for _wk in list(_armed_waits):
+            _wst = _armed_waits.get(_wk)
+            if _wst is None:
+                continue
+            _wg = rs.byid.get(_wk[0])
+            if (_wg is None or states.get(_wk[0]) != "pending"
+                    or not _is_timer_wait(_wg) or _gate_key(_wg, fp_memo) != _wk):
+                _armed_waits.pop(_wk, None)
+                _gate_transition(_wk, None)
+                continue
+            _wst["gate"] = _wg
+            _wans = wfcommon.gate_answer_valid(run, _wg, rs.byid)
+            if _wans is not None:
+                _armed_waits.pop(_wk, None)
+                _gate_transition(_wk, None)
+                _gate_release_commit(run, _wg, rs.byid, _wans)
+                states[_wk[0]] = "done"
+                _armed_did = True
+                break
+            _wnow = time.time()
+            if _wnow >= _wst["deadline"]:
+                _wout = {"answer": None, "wait": "timeout", "kind": "timer",
+                         "attempt": _wst["attempt"],
+                         "owner_routing": _wst["routing_face"]}
+                _werr = (f"wait: timed out after {int(_wnow - _wst['t0'])}s "
+                         f"(timer, attempt {_wst['attempt']})")
+                save_node(run, _wg, rs.byid, {"status": "failed", "error": _werr,
+                                              "output": _wout})
+                log(run, "gate.wait_timeout", node=_wg["id"],
+                    attempt=_wst["attempt"])
+                _armed_waits.pop(_wk, None)
+                _gate_transition(_wk, None)
+                _armed_wait_mirror(_wst, state="timeout")
+                states[_wk[0]] = "failed"
+                _armed_did = True
+                break
+            if _wnow >= _wst["next_check"]:
+                _wrec = _write_gate_machine_answer(
+                    run, _wg, rs.byid,
+                    {"answer": "timer", "waited_s": int(_wnow - _wst["t0"]),
+                     "kind": "timer", "attempt": _wst["attempt"]},
+                    kind="timer", routing_face=_wst["routing_face"],
+                    attempt=_wst["attempt"])
+                log(run, "gate.released", node=_wg["id"], by="timer")
+                _armed_wait_mirror(_wst, state="released")
+                _armed_waits.pop(_wk, None)
+                _gate_transition(_wk, None)
+                _gate_release_commit(run, _wg, rs.byid, _wrec)
+                states[_wk[0]] = "done"
+                _armed_did = True
+                break
+        if _armed_did:
+            continue
 
         def _phase(gate):
             return _gate_phase.get(_gate_key(gate, fp_memo)) if _gate_phase else None
@@ -17588,15 +17944,16 @@ def main(run_id):
                     # very gate whose park is pumping, so the last conjunct
                     # reads False unless the deferred hold resolves without the
                     # operator.
-                    # DEFENSIVE, NOT A LIVE CASE (FU-9 of HOLD 7583887816): the
-                    # `_hht is None` disjunct below is the type guard for the
-                    # one face that still reaches it — the pumping gate's OWN
-                    # deps going unsettled mid-park (a rework re-pends its
-                    # parent) makes `_pick_gate` read None for that pass, and a
-                    # timeout-less hold then enters with `_hht` None. Without
-                    # the disjunct the dwell test is `int(...) >= None`, a
-                    # TypeError inside a pump pass. So the disjunct is kept as
-                    # a defensive arm, not as a described live case.
+                    # DEFENSIVE TYPE-GUARD, NOT A LIVE CASE (FU-9 of HOLD
+                    # 7583887816; one rationale, the one the changelog states):
+                    # on a pump pass `_pick_gate` counts the parked wait gate
+                    # whose park is pumping, so the arm above only opens for a
+                    # `_selfserve` hold, whose `hold_timeout` is truthy by
+                    # construction — `_hht` is never None on a reachable pass.
+                    # The `_hht is None` disjunct below is kept as a TypeError
+                    # guard against a future relaxation of that conjunct
+                    # (without it the dwell test would read `int(...) >= None`);
+                    # it claims no live face today.
                     _hsn = wfcommon.held_since(run, _dh, rs.byid, memo=fp_memo)
                     _hht = _dh.get("hold_timeout")
                     if (wfcommon.gate_answer_valid(run, _dh, rs.byid) is not None
@@ -17613,7 +17970,8 @@ def main(run_id):
                         _gate_transition(_dhkey, None)
                         _gate_release_commit(run, _dh, rs.byid, _ans)
                         continue
-                    _r = _park(_dhkey, _dh, kind="hold", pump=(_pump if _live() else None))
+                    _r = _park(_dhkey, _dh, kind="hold",
+                               pump=(_pump if (_live() or _armed_waits) else None))
                     if _r == "stopped": return "stopped"
                     if _r == "held": return f"held at {_dhid}"
                     continue
@@ -17624,12 +17982,18 @@ def main(run_id):
         # or dict luck. This is scheduling over the declared DAG, not a data collapse.
         gate = next((n for n in rs.nodes if wfcommon.kind(n).spawns is False and states[n["id"]] == "pending"
                      and deps_ok(n) and (not n.get("requires") or deps_res(n))
-                     and _phase(n) != "deferred"
+                     and _phase(n) not in ("deferred", "armed")
                      # est-sy342.31: the pump looks PAST the gate its own park
                      # parked — it is pending by construction and would win the
                      # pick every pass. The outer pass still picks it (its park
                      # is already running; the skip is pump-scope only).
-                     and not (pump_mode and _phase(n) == "parked")), None)
+                     and not (pump_mode and _phase(n) == "parked")
+                     # est-m4ep3: a pending CHECK wait gate cannot nest a park
+                     # inside a pump pass — the pick looks PAST it (the outer
+                     # pass parks it once the enclosing park unwinds) instead of
+                     # returning "pass" ahead of the spawn stage and starving
+                     # every ready agent for the life of the outer park.
+                     and not (pump_mode and n.get("wait") and not _is_timer_wait(n))), None)
         if gate:
             missing = (_unmet_requires(gate, outputs, prov, byid=rs.byid)
                        if gate.get("requires") else [])
@@ -17662,24 +18026,43 @@ def main(run_id):
                       and not _live_ids.get(n["id"])
                       and not n.get("consolidate")
                       and deps_ok(n) and deps_res(n)]
+            # est-m4ep3: "can work still move" also covers a SIBLING wait gate
+            # that is ready and not yet armed/parked — a hold or check park
+            # must keep the pump running so the sibling timer reaches its own
+            # deadline instead of freezing behind this park.
+            _maybe_wait = [n for n in rs.nodes if wfcommon.kind(n).spawns is False
+                           and n.get("wait") and states[n["id"]] == "pending"
+                           and deps_ok(n) and (not n.get("requires") or deps_res(n))
+                           and _phase(n) not in ("deferred", "armed", "parked")]
             if gate.get("wait"):
                 # bd_2026-11-13-oaro: the park is not a freeze. While work can
                 # move the park runs WITH THE PUMP — every poll does one
                 # scheduler pass (adopt settles, commit pass-head decisions,
                 # fire newly-ready spawns under the budget) and the gate
                 # commits AT ITS OWN DEADLINE mid-run, never at a shared drain
-                # boundary. Inside a pump pass the park must not nest: the
-                # outer park owns the poll tick; this gate's decision lands on
-                # that park's next pump pass.
+                # boundary. Inside a pump pass the park must not nest.
+                if _is_timer_wait(gate):
+                    # est-m4ep3: TIMER wait gates park CONCURRENTLY. Arm the
+                    # gate here (the same mirror park_gate writes, one
+                    # gate.parked row, re-park anchored) and move on: the pass
+                    # head services every armed timer at its OWN deadline, so
+                    # N ready timers release side by side and a pump pass arms
+                    # its siblings instead of returning ahead of the spawns.
+                    _armed_wait_arm(gate, _gate_key(gate, fp_memo))
+                    continue
                 if pump_mode:
+                    # Check gates never reach here inside a pump pass (the
+                    # pick skips them); kept fail-safe, never a bare freeze.
                     return "pass"
                 # est-sy342.31: register the park BEFORE the first poll — the
                 # pump runs inside park_gate synchronously and every pass must
                 # already look past this gate. finally-discarded: once the park
                 # unwinds (release, failure, marker), the gate re-enters the
                 # pump pick exactly like any other pending gate.
+                _maybe_wait_other = [n for n in _maybe_wait if n["id"] != gate["id"]]
                 res = _park(_gate_key(gate, fp_memo), gate,
-                            pump=(_pump if (_live() or _maybe) else None))
+                            pump=(_pump if (_live() or _maybe or _armed_waits
+                                            or _maybe_wait_other) else None))
                 if res == "stopped": return "stopped"
                 if res == "budget_exhausted": return res
                 continue   # released/failed/reloaded: top of loop recomputes states
@@ -17726,7 +18109,7 @@ def main(run_id):
                 # pass-only: a nested park would stall the enclosing gate's
                 # own deadline.
                 _gate_transition(_akey, "deferred")
-            elif _live() or _maybe:
+            elif _live() or _maybe or _armed_waits or _maybe_wait:
                 # bd_2026-11-13-oaro ruling 3: DEFER the park — announced, not
                 # parked; the id leaves the pick rotation so a second ready
                 # gate is not starved behind it, and the hold re-enters its
@@ -17734,8 +18117,14 @@ def main(run_id):
                 # predicate is "anything can still move", not "anything is
                 # moving": work this very pass is about to launch counts
                 # (parking before it would strand siblings the hold must not
-                # touch).
+                # touch). est-m4ep3 adds armed timer waits and ready sibling
+                # wait gates: a hold binds its DESCENDANTS, never a sibling
+                # clock, so it defers while one can still move; with no lane
+                # live and none spawnable the pass re-derives (the sibling
+                # gate arms on it) instead of falling to a terminal verdict.
                 _gate_transition(_akey, "deferred")
+                if not (_live() or _maybe or _armed_waits):
+                    continue
             else:
                 # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13 amendment):
                 # the automatic owner wake is RUNNER-AUTHORED protocol text only —
@@ -17873,6 +18262,11 @@ def main(run_id):
             # no abort verdict, no fail-close, no finalize. The settle that
             # frees the slot re-enters this pass and the verdict is taken
             # with the fuller picture.
+            return "pass"
+        if _armed_waits:
+            # est-m4ep3: concurrent armed timer wait gates own the run's clock
+            # exactly like a live park — the pass never takes a terminal
+            # verdict around them; the next pass services their deadlines.
             return "pass"
         if pump_mode:
             # est-sy342.31: the pump never takes a QUIESCENT verdict. Reached

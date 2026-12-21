@@ -79,7 +79,11 @@ with tempfile.TemporaryDirectory(prefix="prov126-") as td:
         os.environ.pop("HERMES_WF_RUN_DIR", None)
         (sandbox / "runs" / "library").mkdir(parents=True)
         # T4 launches run the whole door+runner path against the hermetic fake.
-        os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "fixtures" / "11-golden-fake.py")
+        # est-sy342.171 review: the SHIPPED tests/fake launcher execs
+        # tests/fake_hermes.py; the source-only 11-golden-fake wrapper only
+        # logged env keys (not asserted by this suite) before exec'ing fake,
+        # so tests/fake preserves coverage and keeps this suite shippable.
+        os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "fake")
         os.environ["GOLDEN_FAKE"] = str(HERE / "fake")
         (sandbox / "safe").mkdir()
         os.environ["HERMES_WRITE_SAFE_ROOT"] = str(sandbox / "safe")

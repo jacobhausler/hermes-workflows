@@ -457,7 +457,22 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # est-h2pna: include[].after is a new authoring key on include
                        # directives (plus seeded bead_close render and a new knob) =>
                        # feature floor. Retires when the next cut folds the fragment.
-                       "100": "minor"}
+                       "100": "minor",
+                       # est-d2gfl (#99): quorum_mode "settle" is new fan-out
+                       # authoring surface (new accepted value + commit policy)
+                       # => feature floor. Retires itself when the next cut
+                       # folds the fragment.
+                       "99": "minor",
+                       # est-ei6zk (#103): the agent node gains the `mode` key
+                       # (`mode: "single_call"` tools-free one-model-call node)
+                       # — new authoring grammar => feature floor per AGENTS 4d.
+                       # Retires itself when the next cut folds the fragment.
+                       "103": "minor",
+                       # est-c91ss (#104): new deterministic `exec` node type
+                       # (fixed argv, parsed output, zero model spawn) — new
+                       # authoring grammar => feature floor per AGENTS 4d.
+                       # Retires itself when the next cut folds the fragment.
+                       "104": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()

@@ -1733,6 +1733,11 @@ AGENT_KEYS = _NODE_SHARED_KEYS | {"goal", "context", "schema", "model", "provide
               # the wave boundary instead of a spawn. See CONSOLIDATE_KEYS.
               "consolidate",
               "tier", "shape", "repo", "bead_close",
+              # est-ei6zk: agent-mode switch. `"single_call"` makes the node a
+              # tools-free one-model-call node (the child gets the CLI's empty
+              # toolset selection, so zero tools exist to start a loop);
+              # absent/`"agent"` keeps the ordinary agent spawn byte-identical.
+              "mode",
               # est-bwv0h: door-time parameter seam — presence gate + conditional patch
               "where", "by",
               # #24/#25: fail-closed pinned routes. Default TRUE for nodes
@@ -1972,6 +1977,24 @@ ECHO_KEYS = _NODE_SHARED_KEYS | {"output",
              # a close claim riding that object is read back from the store exactly
              # like an agent's, so the echo path carries the declaration too.
              "bead_close"}
+# est-c91ss: deterministic command/data node (`type: "exec"`). A fixed argv
+# execve'd raw (no shell, no env expansion, same argv-residency/stable-root law
+# as machine gates), zero model spawn: commits the bounded exec evidence plus
+# the stdout (or `read_file`) value parsed per `parse`. Closed key set — an
+# exec node has no goal/tools/schema; it runs a command, never a model.
+EXEC_KEYS = _NODE_SHARED_KEYS | {"argv", "cwd", "timeout", "stdin", "parse",
+             "read_file", "expect_exit"}
+# The exec node's bounds: the wall default/cap (the command runs synchronously
+# at the scheduler pass head, so the cap stays small), the stdin ceiling, the
+# bounded per-stream capture (head+tail with an explicit truncation marker), the
+# tail kept for evidence, and the parsed-file read ceiling.
+EXEC_TIMEOUT_DEFAULT_S = 60
+EXEC_TIMEOUT_MAX_S = 300
+EXEC_STDIN_CAP = 65536
+EXEC_OUTPUT_CAP = 32768
+EXEC_TAIL_CHARS = 2048
+EXEC_FILE_CAP = 1048576
+EXEC_PARSE_MODES = ("text", "json")
 # est-pygyy (issue #56): the closed shape of one effect-receipt row (validated at
 # the door, enforced by wf._effect_gate at the runner's commit edge).
 EFFECT_KEYS = {"file", "sha256", "min_bytes"}
@@ -2029,16 +2052,19 @@ _RE_BC_ITEM_TOKEN = re.compile(r"\{[A-Za-z0-9_]+\}")
 JOIN_KEYS = _NODE_SHARED_KEYS | {"keys", "wait"}
 # ONE table for node kinds: closed key-set + the schedule hook. `spawns` is True
 # (agent: spawn a child when ready), False (gate: hold at the wave boundary), None
-# (echo: commit `output` verbatim at the boundary, zero tokens). Scheduling and
-# validation consult NODE_TYPES, never a hardcoded type-literal tuple. The join
-# kind (jam-h25, est-6ksu) is deliberately NOT a table row — it is the fourth
-# boundary-commit kind with its own dedicated block (JOIN_KEYS closed set at the
-# validator, join loop in wf.py); kind() gives it the non-spawning fallback, so
-# it matches none of the True/False/None schedule branches.
+# (zero-model boundary-commit kinds: echo commits `output` verbatim; exec runs
+# its fixed argv raw — both commit at the boundary with zero tokens, and the
+# runner dispatches them by type). Scheduling and validation consult NODE_TYPES,
+# never a hardcoded type-literal tuple. The join kind (jam-h25, est-6ksu) is
+# deliberately NOT a table row — it is the fourth boundary-commit kind with its
+# own dedicated block (JOIN_KEYS closed set at the validator, join loop in
+# wf.py); kind() gives it the non-spawning fallback, so it matches none of the
+# True/False/None schedule branches.
 NodeKind = namedtuple("NodeKind", "keys spawns")
 NODE_TYPES = {"agent": NodeKind(AGENT_KEYS, True),
               "gate": NodeKind(GATE_KEYS, False),
-              "echo": NodeKind(ECHO_KEYS, None)}
+              "echo": NodeKind(ECHO_KEYS, None),
+              "exec": NodeKind(EXEC_KEYS, None)}
 
 def kind(node):
     """A node's NodeKind, with the implicit-agent default for an untyped node and a
@@ -2315,6 +2341,23 @@ SHAPE_PRESETS = {
     "review":  {"max_turns": 65,  "timeout": 2400},
     "publish": {"max_turns": 75,  "timeout": 1500},
 }
+# est-ei6zk: tools-free single-call agent mode. `mode: "single_call"` spawns a
+# child with the CLI's explicit empty toolset selection (the argv carries the
+# tools flag with a comma-only value, which the CLI resolves to toolsets: [] —
+# the core's documented zero-tools form), so the child holds zero tools, makes
+# exactly one model call, and has no tool loop to run. The preset is the small
+# bound on that one call: turn headroom for one schema-correction retry, and a
+# 5-minute wall. Existing agent nodes (mode absent or "agent") are untouched.
+AGENT_MODES = ("agent", "single_call")
+SINGLE_CALL_MODE = "single_call"
+SINGLE_CALL_PRESET = {"max_turns": 2, "timeout": 300}
+# The argv pair that selects zero tools on the child CLI: `-t` with a
+# comma-only value. The CLI's policy splitter filters the empty names into the
+# explicit empty list (toolsets: []), which core treats as "no tools at all"
+# (tools/toolsets.py _get_platform_tools: an explicitly saved empty list means
+# zero toolsets with no MCP/context-engine merge). Probed live on the estate
+# core: the child session's tool pin is {"tools": []} and api_call_count == 1.
+SINGLE_CALL_TOOLS_ARGV = ("-t", ",")
 # Use the build census bucket for unshaped budgets, not for lane rules. The
 # pooled p95 is not recoverable from per-shape p95s and sample counts; keep
 # the existing numbers until a comparable raw census supports a decision.
@@ -2437,13 +2480,20 @@ def apply_graph_defaults(graph):
                       "msg": f"shape {n['shape']!r} invalid; allowed: "
                              f"{sorted(SHAPE_PRESETS)}"}]))
             preset = _budget_preset(n)
+            single_call = n.get("mode") == SINGLE_CALL_MODE
             for k in ("max_turns", "timeout"):
                 if n.get(k) is None:
                     # precedence: an author-named shape preset is per-node
                     # intent and wins; otherwise graph defaults fill, with the
                     # unshaped budget as the floor ([D] smart default).
-                    v = preset.get(k) if n.get("shape") is not None else \
-                        defaults.get(k, preset.get(k))
+                    # est-ei6zk: a single_call node takes its own small preset
+                    # (one model call, no tool loop) and never inherits a wide
+                    # graph default or a shape row.
+                    if single_call:
+                        v = SINGLE_CALL_PRESET.get(k)
+                    else:
+                        v = preset.get(k) if n.get("shape") is not None else \
+                            defaults.get(k, preset.get(k))
                     if v is not None:
                         n[k] = v
             for k in ("schema", "reasoning", "provider", "model"):
@@ -2551,6 +2601,8 @@ def _lane_wall_seconds(node, defaults):
             return None  # invalid shape name: the validator owns the defect
         v = preset.get("timeout")
         return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+    if node.get("mode") == SINGLE_CALL_MODE:
+        return SINGLE_CALL_PRESET["timeout"]
     if isinstance(defaults, dict):
         d = defaults.get("timeout")
         if isinstance(d, (int, float)) and not isinstance(d, bool) and d > 0:
@@ -2994,7 +3046,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             _type_keys = NODE_TYPES[t].keys  # the ONE table (est-voip); no second dict
         else:
             _type_keys = None
-            E(nid, "type", "type must be agent|gate|echo")
+            E(nid, "type", "type must be agent|gate|echo|join|exec")
             # NO continue: type-INDEPENDENT defects (after refs, numeric bounds,
             # ids) still surface below in one pass; only the per-type key grammar
             # (undefined without a type) is skipped via _type_keys below.
@@ -3008,6 +3060,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 _owned.add("wait")
             elif t == "gate":
                 _owned.add("inputs")
+            elif t == "exec":
+                # exec carries neither key (est-c91ss): let the unknown-key
+                # check name them with EXEC_KEYS' allowed list.
+                _owned = set()
             for field, msg in _reject_unknown(n, _type_keys, "{k}",
                                               "unknown key; allowed: {allowed_json}",
                                               skip=_owned):
@@ -3315,6 +3371,30 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             shp = n.get("shape")
             if shp is not None and shp not in SHAPE_PRESETS:
                 E(nid, "shape", f"shape {shp!r} invalid; allowed: {sorted(SHAPE_PRESETS)}")
+            # est-ei6zk: agent mode switch. `single_call` is the tools-free
+            # one-model-call node: it has no tools, so shapes/lanes/fan-out/
+            # publishing/closing are refused rather than silently inert, and
+            # its turn budget is capped at the one-call preset.
+            if "mode" in n:
+                md = n.get("mode")
+                if not isinstance(md, str) or md not in AGENT_MODES:
+                    E(nid, "mode", f"mode {md!r} invalid; allowed: {list(AGENT_MODES)}")
+                elif md == SINGLE_CALL_MODE:
+                    for _k, _why in (
+                            ("fanout", "single_call nodes make one model call: fanout is not supported"),
+                            ("repo", "single_call nodes have zero tools and cannot own a repo lane"),
+                            ("publishes", "single_call nodes have zero tools and cannot publish"),
+                            ("bead_close", "single_call nodes have zero tools and cannot close a bead"),
+                            ("shape", "shape presets are agent-run budgets; single_call uses its own small preset")):
+                        if n.get(_k) is not None:
+                            E(nid, _k, _why)
+                    if n.get("max_turns") is not None:
+                        _mt = n["max_turns"]
+                        if (not isinstance(_mt, (int, float)) or isinstance(_mt, bool)
+                                or _mt > SINGLE_CALL_PRESET["max_turns"]):
+                            E(nid, "max_turns",
+                              f"single_call max_turns must be <= {SINGLE_CALL_PRESET['max_turns']} "
+                              "(one model call; no tool loop exists)")
             rp = n.get("repo")
             # deep review #29 F3: a mistyped `repo` must never silently disable the
             # lane-clean gate it opts into (123/["x"]/{...}/"" all read as no-declaration
@@ -3387,11 +3467,12 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     if q is not None and (not isinstance(q, int) or isinstance(q, bool) or q < 1):
                         E(nid, "fanout.quorum", "fanout.quorum must be a positive int")
                     if "quorum_mode" in fo:
-                        if fo["quorum_mode"] != "all":
-                            E(nid, "fanout.quorum_mode", 'fanout.quorum_mode must be "all"')
+                        if fo["quorum_mode"] not in ("all", "settle"):
+                            E(nid, "fanout.quorum_mode",
+                              'fanout.quorum_mode must be "all" or "settle"')
                         elif q is not None:
                             E(nid, "fanout.quorum_mode",
-                              'fanout.quorum_mode "all" cannot be combined with fanout.quorum')
+                              f'fanout.quorum_mode "{fo["quorum_mode"]}" cannot be combined with fanout.quorum')
                     # est-06xk (#123), flipped by bd_2026-11-13-eh1: drain-window
                     # seconds >= 0 (0 = immediate SIGKILL at the quorum moment).
                     # Legal on ANY racing wave: with an explicit numeric quorum
@@ -3412,10 +3493,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                             E(nid, "fanout.quorum_drain_s",
                               "fanout.quorum_drain_s must be a number >= 0 (drain-window "
                               "seconds; 0 = cancel stragglers immediately at the quorum moment)")
-                        elif fo.get("quorum_mode") == "all":
+                        elif fo.get("quorum_mode") in ("all", "settle"):
                             E(nid, "fanout.quorum_drain_s",
-                              'fanout.quorum_drain_s cannot be combined with fanout.quorum_mode "all" '
-                              "(wait-all cancels nothing to drain)")
+                              f'fanout.quorum_drain_s cannot be combined with fanout.quorum_mode '
+                              f'"{fo["quorum_mode"]}" (wait-all cancels nothing to drain)')
                         elif q is None and isinstance(fo.get("items"), list) \
                                 and len(fo["items"]) < FANOUT_DEFAULT_RACE_MIN_ITEMS:
                             E(nid, "fanout.quorum_drain_s",
@@ -3516,6 +3597,48 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             except (TypeError, ValueError):
                 E(nid, "output", f"echo output {o!r} must be a JSON-serialisable "
                                  f"value ({type(o).__name__} cannot be committed verbatim)")
+        if t == "exec":
+            # est-c91ss: deterministic command/data node. Fixed argv execve'd
+            # raw (no shell, no env expansion; the same argv-residency/stable-
+            # root law as machine gates), run-dir-confined cwd/read_file, a
+            # bounded wall, optional stdin, and an optional json parse of the
+            # stdout (or a named file) into the committed output. Zero model
+            # spawn; unknown keys were already refused by the closed key set.
+            argv = n.get("argv")
+            if argv is None:
+                E(nid, "argv", "exec node needs a fixed argv list (raw execve, no shell)")
+            elif (not isinstance(argv, list) or not argv
+                  or not all(isinstance(a, str) and a and "\x00" not in a for a in argv)):
+                E(nid, "argv", "argv must be a non-empty list of non-empty strings "
+                               "(fixed argv, no shell)")
+            else:
+                for finding in argv_residency(argv, allow_templates=False):
+                    E(nid, "argv", f"argv[{finding['index']}] {finding['entrypoint']!r} is not "
+                                   f"resident ({finding['status']}: {finding['detail']}); use a "
+                                   "stable install root (WF_ARGV_STABLE_ROOTS declares "
+                                   "additional roots, path-separated)")
+            to = n.get("timeout")
+            if to is not None and (not isinstance(to, (int, float)) or isinstance(to, bool)
+                                   or to <= 0 or to > EXEC_TIMEOUT_MAX_S):
+                E(nid, "timeout", f"exec timeout must be a number in (0, {EXEC_TIMEOUT_MAX_S}]")
+            if n.get("cwd") is not None and not _exec_relpath_ok(n.get("cwd")):
+                E(nid, "cwd", "cwd must be a non-empty run-dir-relative path "
+                              "(no absolute path, ~, $, {} or .. segments)")
+            stin = n.get("stdin")
+            if stin is not None and (not isinstance(stin, str) or len(stin) > EXEC_STDIN_CAP):
+                E(nid, "stdin", f"stdin must be a string of at most {EXEC_STDIN_CAP} characters")
+            prs = n.get("parse")
+            if prs is not None and prs not in EXEC_PARSE_MODES:
+                E(nid, "parse", f"parse {prs!r} invalid; allowed: {list(EXEC_PARSE_MODES)}")
+            if n.get("read_file") is not None and not _exec_relpath_ok(n.get("read_file")):
+                E(nid, "read_file", "read_file must be a non-empty run-dir-relative path "
+                                    "(no absolute path, ~, $, {} or .. segments)")
+            ee = n.get("expect_exit")
+            if ee is not None and (not isinstance(ee, list) or not ee
+                                   or not all(isinstance(x, int) and not isinstance(x, bool)
+                                              and 0 <= x <= 255 for x in ee)):
+                E(nid, "expect_exit", "expect_exit must be a non-empty list of exit codes "
+                                      "(integers 0..255)")
         osk = n.get("on_skip")
         if osk is not None and n.get("type") in ("gate", "agent"):   # est-l2ey: gate|agent (echo/join: closed-key check already rejected it)
             if osk not in ("pass", "prune"):
@@ -6394,11 +6517,16 @@ def _dynamic_leg_is_bound(irec, slots, roster, _idx, scope=None):
     the record's stamped digest equal to the rebuilt roster value is the same
     claim at fixed cost, and it is scoped to the record's own key family
     (`scope`), so a copied row cannot claim a sibling's slot lineage. A slot
-    that EXISTS under this record's key but DISAGREES with the roster is the
+    that EXISTS under this record's key and DISAGREES with the roster is the
     drift law talking — the value moved, and no stale digest overrules it:
-    UNBOUND. A foreign key, a moved roster value, or a record with neither a
-    matching slot nor a matching digest all read UNBOUND, and an unbound leg
-    claims nothing."""
+    UNBOUND. A capture that fails closed on its OWN is a different case and
+    never a disagreement with the roster: two slots under one key with
+    unequal values (the decoder keeps the key but drops the value, and
+    `fanout_input_value` answers not-found) and an image the size caps
+    refused both leave NO slot evidence, so the digest arm is the only claim
+    left and binds when it matches. A foreign key, a moved roster value, or a
+    record with neither a matching slot nor a matching digest all read
+    UNBOUND, and an unbound leg claims nothing."""
     if roster is None:
         return False
     try:
@@ -7580,6 +7708,18 @@ def argv_residency(argv, stable_roots=None, *, allow_templates=False):
             break
     return out
 
+def _exec_relpath_ok(v):
+    """est-c91ss: a run-dir-relative path for exec `cwd` / `read_file` — a
+    literal relative path only (no absolute path, no ~/$/{}/NUL, no `..`
+    segment). The runner resolves it against the run directory and refuses
+    anything that resolves outside the run dir."""
+    if not isinstance(v, str) or not v or "\x00" in v:
+        return False
+    if v.startswith(("/", "~")) or any(ch in v for ch in "~${}"):
+        return False
+    return ".." not in Path(v).parts
+
+
 def wait_spec_ok(w):
     """gate.wait = {wait_s?, until_argv?, every_s?, timeout_s?, check_timeout_s?}:
     a machine-answered gate. wait_s alone = timer. until_argv = a fixed argv list
@@ -7862,16 +8002,24 @@ def fan_quorum_face(fo, n_wave):
 
     The ruled default (bd_2026-11-13-eh1) is UNCHANGED: n>=3 with no authored
     policy RACES at the implicit majority (n//2+1), `quorum_mode:"all"` waits for
-    every item, an explicit `quorum` keeps its exact pre-flip bar, n<=2 waits."""
+    every item, an explicit `quorum` keeps its exact pre-flip bar, n<=2 waits.
+    `quorum_mode:"settle"` (est-d2gfl) also waits for every item but commits at
+    the ANY-ONE bar (quorum 1, bar 1): the aggregate commits done with the
+    failed lanes named in failed_items/all_results, and the node fails typed
+    only when zero items committed (all-settled, the Promise.allSettled shape)."""
     explicit = fo.get("quorum")
-    wait_all = fo.get("quorum_mode") == "all"
+    qmode = fo.get("quorum_mode")
+    wait_all = qmode in ("all", "settle")
+    settle = qmode == "settle"
     auto_race = (explicit is None and not wait_all
                  and n_wave >= FANOUT_DEFAULT_RACE_MIN_ITEMS)
-    quorum = explicit or (n_wave // 2 + 1)
+    quorum = explicit or (1 if settle else (n_wave // 2 + 1))
     if explicit is not None:
         return "explicit", True, quorum, quorum
     if auto_race:
         return "race", True, quorum, quorum
+    if settle:
+        return "settle", False, 1, 1
     return "all", False, quorum, n_wave
 
 
@@ -7880,10 +8028,10 @@ def fanout_cell_wait_clause(fo):
     item 1): names the commit bar without duplicating straggler claims, which
     belong to the race advisory where the runner's drain distinctions live.
     "waits for every item" is true ONLY on a wait-all wave — the authored
-    quorum_mode:"all" opt-out, n<=2 with no authored bar, or an explicit bar
-    equal to the full item count. A lower explicit quorum and the 2.0 default
-    race at n>=3 commit at their bar instead."""
-    if fo.get("quorum_mode") == "all":
+    quorum_mode:"all"/"settle" opt-out, n<=2 with no authored bar, or an explicit
+    bar equal to the full item count. A lower explicit quorum and the 2.0
+    default race at n>=3 commit at their bar instead."""
+    if fo.get("quorum_mode") in ("all", "settle"):
         return ("waits for every item \u2014 the straggler tail blocks "
                 "everything downstream")
     bar = fo.get("quorum")

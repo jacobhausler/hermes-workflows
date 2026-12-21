@@ -385,6 +385,13 @@
     "after": []
   },
   {
+    "case": "test_child_in_dir_est_nay3w.py",
+    "tier": 1,
+    "burn": "est-nay3w",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_child_managed_sy342_127.py",
     "tier": 1,
     "burn": "est-sy342.127",
@@ -885,6 +892,13 @@
     "case": "test_examples_params_hw-nul.py",
     "tier": 1,
     "burn": "#457",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_exec_node_c91ss.py",
+    "tier": 1,
+    "burn": "est-c91ss",
     "order_group": null,
     "after": []
   },
@@ -2368,6 +2382,13 @@
     "after": []
   },
   {
+    "case": "test_quorum_settle_d2gfl.py",
+    "tier": 1,
+    "burn": "est-d2gfl",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_quota_horizonless_25t.py",
     "tier": 1,
     "burn": "est-25t",
@@ -3180,6 +3201,13 @@
     "after": []
   },
   {
+    "case": "test_single_call_mode_ei6zk.py",
+    "tier": 1,
+    "burn": "est-ei6zk",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_skey_title_budget.py",
     "tier": 1,
     "burn": "est-i9bn0",
@@ -3728,6 +3756,13 @@
     "after": []
   },
   {
+    "case": "test_wait_gate_concurrent_m4ep3.py",
+    "tier": 1,
+    "burn": "est-m4ep3",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_wait_payload_76.py",
     "tier": 1,
     "burn": "est-sy342.41",
@@ -3878,6 +3913,13 @@
     "case": "test_wfcommon_contract_pins_batch13.py",
     "tier": 1,
     "burn": "est-k2ekt",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_contract_pins_batch14.py",
+    "tier": 1,
+    "burn": "est-9gsem",
     "order_group": null,
     "after": []
   },
