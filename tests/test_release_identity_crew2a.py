@@ -454,6 +454,11 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # 2.7.0 — new graph keys => feature floor per AGENTS 4d.
                        # Retires itself when the next cut folds the fragment.
                        "927": "minor",
+                       # est-d2gfl (#99): quorum_mode "settle" is new fan-out
+                       # authoring surface (new accepted value + commit policy)
+                       # => feature floor. Retires itself when the next cut
+                       # folds the fragment.
+                       "99": "minor",
                        # est-ei6zk (#103): the agent node gains the `mode` key
                        # (`mode: "single_call"` tools-free one-model-call node)
                        # — new authoring grammar => feature floor per AGENTS 4d.
