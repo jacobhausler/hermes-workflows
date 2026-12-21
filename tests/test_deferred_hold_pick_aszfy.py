@@ -532,10 +532,12 @@ pmir, err_mir = hooked_drive(rmir, "mirror-only", timeout=25)
 leg("b3-mirror-only", err_mir is None, "runner reached the bounded exit", err_mir)
 if err_mir is None:
     bmir = evs(rmir, "terminal_handoff.bounded")
-    leg("b3-mirror-only", exit_reason(rmir) == "held at A" and len(bmir) == 1
-        and bmir[0].get("gates") == ["G"],
-        "mirror churn does not reset the cap; one bounded event names G",
-        (exit_reason(rmir), bmir))
+    hand_mir = sum(1 for e in events(rmir) if e.get("event") == "run.resumed"
+                   and e.get("reason") == "terminal_handoff")
+    leg("b3-mirror-only", exit_reason(rmir) == "held at A" and hand_mir == 8
+        and len(bmir) == 1 and bmir[0].get("gates") == ["G"],
+        "mirror churn does not reset the cap; bound at exactly 8 handoffs, one event names G",
+        (exit_reason(rmir), hand_mir, bmir))
 
 # ---- B4: unchanged earlier hold A announced once across the handoff --------
 G_B4 = [
