@@ -245,7 +245,15 @@ def jload(path):
 
 
 LEGS = set((os.environ.get("SY34262_LEGS") or "1,B,G,2,3,4,F,C,E,R,W,L").split(","))
-WALL = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 1.0}
+# est-1jqs1: a loaded runner killed this leg's probe with SIGKILL at the
+# per-attempt budget (the legacy min(every_s, 300) cadence cap clamped to the
+# last few milliseconds of the wall), so the timeout error named `exit -9`
+# instead of the probe's own line. Each wall now dispatches ONE probe with an
+# explicit check_timeout_s (decoupled from the cadence) and a wall long enough
+# to let the probe finish; every_s >= timeout_s keeps a retry from starting
+# inside the deadline clamp. Forcing: a probe that sleeps 0.35 s on the
+# redaction leg (the review-251 diff) reds the old shape and passes this one.
+WALL = {"until_argv": PROBE, "every_s": 2.0, "check_timeout_s": 5, "timeout_s": 2.0}
 
 # ---- 1 [342.62] with 2/3 [342.63] riding the same parks --------------------
 if {"1", "2", "3"} & LEGS:

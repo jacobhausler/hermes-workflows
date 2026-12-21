@@ -1,0 +1,2 @@
+bump: patch
+* `tests/test_gate_repark_after_timeout_sy34262.py` walls no longer bet the check probe fits in the 0.2 s polling cadence: each wall dispatches one probe with an explicit `check_timeout_s` (2 s wall, `every_s` >= `timeout_s` so no retry starts inside the deadline clamp), so a loaded runner stops SIGKILLing the probe at the clamped 0.2 s budget and the timeout error names the probe's own stderr line instead of `last probe exit -9` (est-1jqs1, review 251 follow-up 5).
