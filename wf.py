@@ -11177,6 +11177,27 @@ def _cli_child_managed_outcome(meta):
     return "capable" if "--managed" in tokens else "absent"
 
 
+def _cli_in_dir_outcome(meta):
+    # est-nay3w: does THIS `hermes_bin`'s chat subcommand accept `--in DIR`?
+    # Same ONE shared `chat --help` read as the managed and display-title answers
+    # (lock-guarded, once per process), same exact-token check. Named outcome for
+    # the spawn log: capable | absent | timeout | error | off.
+    # The WORKFLOW_CHILD_MANAGED=0 off-switch is the operator's legacy-argv escape
+    # hatch: it answers `off` for BOTH child-execution flags without spawning the
+    # probe, so the pre-managed argv stays byte-identical for the runs that turn
+    # the managed path off (the off-switch means "no probe", not "probe and drop").
+    # Fail direction: a CLI without `--in` refuses it at argparse (exit 2) and a
+    # blind append would kill every spawn, so only a positive measurement carries
+    # the flag; every probe death means NO flag (fail OPEN to today's argv — the
+    # child still spawns, its session cwd just stays whatever the CLI resolves).
+    if os.environ.get("WORKFLOW_CHILD_MANAGED", "") == "0":
+        return "off"
+    rc, tokens, death = _cli_help_probe(meta)
+    if death or rc != 0:
+        return death or "error"
+    return "capable" if "--in" in tokens else "absent"
+
+
 _MANAGED_EVENT_KEY = "_managed_event_stamped"   # est-sy342.127 (FU-4): per-run memo
 
 
@@ -11447,6 +11468,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     pp = spawn_prompt_path(run, node, index, spawn_no)
     pp.write_text(prompt, encoding="utf-8")
     route = _profile_evidence(node)
+    # est-nay3w: the child's OWN node dir, also handed to the CLI as `--in` below.
+    wd = str(child_work_dir(run, node, index))
     cmd = [meta["hermes_bin"], "-p", node["profile"], "chat", "--query-file", str(pp), "--oneshot", "-Q", "--source", "workflow"] if route else [meta["hermes_bin"], "chat", "--query-file", str(pp), "--oneshot", "-Q", "--source", "workflow"]
     # est-ei6zk: tools-free single-call mode. The child gets the CLI's explicit
     # empty toolset selection (comma-only value -> toolsets: []), so its tool
@@ -11635,6 +11658,25 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     _managed = _child_managed_requested(meta)
     if _managed:
         cmd += ["--managed"]
+    # est-nay3w: the child's launch dir, stated to the CLI as `--in <wd>` — the
+    # documented "change into DIR before starting" pin. Popen cwd=wd and the
+    # inherited $TERMINAL_CWD do NOT reach the child's session: the CLI's own
+    # dotenv reload re-applies config.yaml's terminal.cwd over the launch dir
+    # (hermes_cli.env_loader._reapply_terminal_config_bridge restores the config
+    # value onto os.environ for the env=None path), so session.create carried the
+    # seat's work dir instead and a managed worker's terminal ran there. Measured
+    # on a local seat 2026-12-21: a managed child's `pwd` read the seat work dir
+    # with no --in, and its own <run>/work/<node> with it. Rides the SAME shared
+    # `chat --help` read as --managed (one read per runner): a CLI without `--in`
+    # exits 2 at argparse, so only a positive exact token carries the flag, and
+    # the WORKFLOW_CHILD_MANAGED=0 off-switch (the legacy-argv escape hatch) keeps
+    # the pre-managed argv byte-identical — no probe, no flag.
+    _in_outcome = _cli_in_dir_outcome(meta)
+    if _in_outcome == "capable":
+        cmd += ["--in", wd]
+    if _in_outcome != "off":
+        log(run, "dispatch.plan", node=node["id"], spawn=spawn_no,
+            in_dir=_in_outcome, work_dir=wd)
     lp = spawn_log_path(run, node, index, spawn_no)   # Q1: per-spawn stdout capture
     report_path = lp.with_name(lp.name.replace(".log", ".turn.json"))  # core -Q turn report
     # B1 cooperative steer (feedback #13/#40): bake this node's addressed inbox
@@ -11698,7 +11740,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # fb 625a3241: WORK_DIR_NOTE advertises wd as durable; under a safe root it must
     # also be writable. Append the child's OWN dir only; unset/'' = unrestricted in
     # core, so leave it exactly as inherited (setting it would newly restrict).
-    wd = str(child_work_dir(run, node, index))
+    # (wd is bound above, at the est-nay3w --in site.)
     sr = os.environ.get("HERMES_WRITE_SAFE_ROOT")
     if sr:
         env["HERMES_WRITE_SAFE_ROOT"] = sr + os.pathsep + wd
