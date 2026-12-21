@@ -18005,6 +18005,11 @@ def main(run_id):
                         return "serve_hold"
                     _dh = None   # dwell running or face unreadable: keep pumping
                 if _dh is not None:
+                    # est-aszfy legO: the `_live()` read above licensed this
+                    # park; a lane that retired while the receipt read ran must
+                    # re-pass before the plain hold parks over it.
+                    if _retired_after_sample():
+                        continue
                     _dhid = _dh["id"]
                     _dhkey = _gate_key(_dh, fp_memo)
                     _ans = wfcommon.gate_answer_valid(run, _dh, rs.byid)
@@ -18149,26 +18154,20 @@ def main(run_id):
                 # gate arms on it) instead of falling to a terminal verdict.
                 _defer_hold = True
             else:
-                # est-aszfy B1: only the synchronous park of an unanswered hold
-                # (plain, or timed with dwell unelapsed) defers when another
-                # ready pending gate has not been served in this pass.
-                _ht = gate.get("hold_timeout")
-                _ripe = False
-                if _ht is not None:
-                    _hs = wfcommon.held_since(run, gate, rs.byid, memo=fp_memo)
-                    _ripe = (isinstance(_hs, (int, float))
-                             and int(time.time() - _hs) >= _ht)
-                if not _ripe:
-                    _other_ready = [n for n in rs.nodes
-                                    if n["id"] != gate["id"]
-                                    and wfcommon.kind(n).spawns is False
-                                    and states[n["id"]] == "pending"
-                                    and deps_ok(n)
-                                    and (not n.get("requires") or deps_res(n))
-                                    and _phase(n) not in ("armed", "parked")]
-                    if _other_ready:
-                        _gate_transition(_akey, "deferred")
-                        continue
+                # est-aszfy B1: the synchronous park of an unanswered hold
+                # defers when another ready pending gate has not been served in
+                # this pass; the real gate service below decides, never a
+                # prediction of the park's own outcome.
+                _other_ready = [n for n in rs.nodes
+                                if n["id"] != gate["id"]
+                                and wfcommon.kind(n).spawns is False
+                                and states[n["id"]] == "pending"
+                                and deps_ok(n)
+                                and (not n.get("requires") or deps_res(n))
+                                and _phase(n) not in ("armed", "parked")]
+                if _other_ready:
+                    _gate_transition(_akey, "deferred")
+                    continue
             if _akey not in _gate_announced:
                 _announce_hold(gate, _akey)
             if _defer_hold:
@@ -18520,61 +18519,48 @@ def main(run_id):
             continue
         return v
 
-    def _terminal_pending_answered_gates():
+    def _terminal_pending_answered():
         g = jload(run / "graph.json", {}) or {}
         nodes = g.get("nodes") or []
         byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
         out = []
-        # follow-up 2 H1: the `type == gate` filter was deleted as redundant
-        # (canonical answer writers already refuse non-gate nodes).
         for n in nodes:
             st, _rec = node_rec(run, n, byid)
-            if st == "pending" and wfcommon.gate_answer_valid(run, n, byid) is not None:
-                out.append(n["id"])
+            if st == "pending":
+                ans = wfcommon.gate_answer_valid(run, n, byid)
+                if ans is not None:
+                    out.append((n["id"], ans))
         return out
 
-    def terminal_action_pending():
-        if (run / "restart.request").exists() or (run / "stop.request").exists():
-            return True
-        return bool(_terminal_pending_answered_gates())
+    def _gate_ans_instance(gid, ans):
+        body = json.dumps(ans, sort_keys=True, default=str).encode("utf-8", "replace")
+        return ("gate", gid, hashlib.sha256(body).hexdigest())
 
-    # est-aszfy: the terminal handoff is bounded — progress is what the runner
-    # committed (scheduler state only: graph revision, declared node records,
-    # pending gates with a valid answer receipt, lifecycle-marker generation).
-    # Mirror bytes (held/parked/watch faces) are never read; a pathname is not
-    # an identity (a mirror gates/A.held.json can alias gate id `A.held`).
-    _HANDOFF_SPIN_BOUND = 8
-
-    def _handoff_state_sig(lifecycle_gen):
-        h = hashlib.sha256()
-        try:
-            _gb = (run / "graph.json").read_bytes()
-        except OSError:
-            _gb = b""
-        h.update(b"graph\0" + _gb)
-        try:
-            _g = json.loads(_gb.decode("utf-8", "replace"))
-            _nodes = [n for n in (_g.get("nodes") or [])
-                      if isinstance(n, dict) and isinstance(n.get("id"), str)]
-        except Exception:
-            _nodes = []
-        _byid = {n["id"]: n for n in _nodes}
-        for n in sorted(_nodes, key=lambda x: x["id"]):
+    def _terminal_action_instances():
+        """The fence's action set, read with the lock RELEASED: exactly the
+        three things main's terminal_action_pending() recognised, each with an
+        instance identity. A gate: id plus a digest of the answer
+        gate_answer_valid returned (a fresh receipt after the old one stopped
+        being valid is a new instance). A marker: name plus
+        (st_ino, st_mtime_ns, st_size)."""
+        out = set()
+        for gid, ans in _terminal_pending_answered():
+            out.add(_gate_ans_instance(gid, ans))
+        for name in ("stop.request", "restart.request"):
             try:
-                _nb = (run / "nodes" / f"{n['id']}.json").read_bytes()
+                st = (run / name).stat()
             except OSError:
-                _nb = b""
-            h.update(b"\0node\0" + n["id"].encode() + b"\0" + _nb)
-        _pans = sorted(n["id"] for n in _nodes
-                       if wfcommon.kind(n).spawns is False
-                       and wfcommon.gate_answer_valid(run, n, _byid) is not None)
-        h.update(b"\0answered\0" + "\0".join(_pans).encode())
-        h.update(b"\0lifecycle\0" + str(lifecycle_gen).encode())
-        return h.hexdigest()
+                continue
+            out.add(("marker", name, st.st_ino, st.st_mtime_ns, st.st_size))
+        return out
 
-    _handoff_streak = 0
-    _handoff_sig = None
-    _handoff_life = 0
+    # est-aszfy B3b: the instances a full loop() run has already been given.
+    # The fence reads the action set only with the lock RELEASED; it reacquires
+    # solely to resume for an instance not in this set, and never holds the
+    # reacquired lock while deciding to exit.
+    _offered = set()
+    _handoff_resumes = 0
+    _last_bounded_gates = None
 
     # Q1 runner_exit: EVERY exit path records {reason, at} — the loop's verdict
     # or the exception one-liner on a crash. excepthook covers death paths the
@@ -18600,39 +18586,27 @@ def main(run_id):
             # recheck. A racing door either spawns a successor or leaves durable
             # state for this process to re-admit and consume. Exactly one wins the
             # flock; the loser yields without stamping a stale terminal verdict.
+            # est-aszfy: one typed event names the gates that were offered
+            # and are still pending and answered; logged once, under the lock,
+            # before the lock is released for the handoff fence.
+            _bg = [gid for gid, ans in _terminal_pending_answered()
+                   if _gate_ans_instance(gid, ans) in _offered]
+            if _bg and _bg != _last_bounded_gates:
+                _last_bounded_gates = _bg
+                log(run, "terminal_handoff.bounded", gates=_bg,
+                    resumes=_handoff_resumes, reason=reason)
             _release_terminal_lock(run)
             resume_self = False
             yield_to_successor = False
-            bounded_spin = False
-            deadline = time.monotonic() + 0.25
-            while time.monotonic() < deadline:
-                if terminal_action_pending():
+            _handoff_deadline = time.monotonic() + 0.25
+            while time.monotonic() < _handoff_deadline:
+                _actions = _terminal_action_instances()
+                if _actions - _offered:
                     if _reacquire_terminal_lock(run):
-                        # est-aszfy B2: a lifecycle action (stop, amend /
-                        # restart request) that arrived at the bound is
-                        # consumed, never stamped over by the previous verdict
-                        # or suppressed by the unchanged-state cap: it advances
-                        # the lifecycle generation in the progress signature.
-                        if ((run / "stop.request").exists()
-                                or (run / "restart.request").exists()):
-                            _handoff_life += 1
-                        _sig = _handoff_state_sig(_handoff_life)
-                        if _sig == _handoff_sig:
-                            _handoff_streak += 1
-                        else:
-                            _handoff_sig = _sig
-                            _handoff_streak = 1
-                        if _handoff_streak > _HANDOFF_SPIN_BOUND:
-                            # est-aszfy: stop the terminal-handoff spin. One
-                            # typed event names the answered-but-unconsumed
-                            # gate(s); the run exits with its verdict.
-                            bounded_spin = True
-                            log(run, "terminal_handoff.bounded",
-                                gates=_terminal_pending_answered_gates(),
-                                resumes=_HANDOFF_SPIN_BOUND, reason=reason)
-                        else:
-                            log(run, "run.resumed", reason="terminal_handoff")
-                            resume_self = True
+                        _offered = _actions
+                        _handoff_resumes += 1
+                        log(run, "run.resumed", reason="terminal_handoff")
+                        resume_self = True
                     else:
                         yield_to_successor = True
                     break
@@ -18640,10 +18614,10 @@ def main(run_id):
                     yield_to_successor = True
                     break
                 time.sleep(0.02)
+            if not resume_self and wfcommon.runner_lock_held(run):
+                yield_to_successor = True   # a door successor won the flock
             if resume_self:
                 continue
-            if bounded_spin:
-                break   # keep `reason`: exit with the verdict, spin stopped
             if yield_to_successor:
                 reason = None
             elif rs.graph.get("on_exit") and _terminal_status(reason) and not _reacquire_terminal_lock(run):

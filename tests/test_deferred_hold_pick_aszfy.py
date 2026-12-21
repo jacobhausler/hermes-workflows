@@ -46,6 +46,7 @@ os.environ["WF_PARK_WATCHDOG"] = "0"   # fixture owns the hold, not the suppress
 sys.path.insert(0, str(BUILD))
 sys.path.insert(0, str(HERE))
 import wfcommon  # noqa: E402
+import wf  # noqa: E402
 sys.modules.pop("hermes_cli.config", None)
 spec = importlib.util.spec_from_file_location("door_aszfy", BUILD / "__init__.py")
 door = importlib.util.module_from_spec(spec)
@@ -137,7 +138,7 @@ def exit_reason(run):
 
 
 DRIVER_SRC = r'''
-import importlib.util, json, os, sys, threading
+import importlib.util, json, os, sys, threading, time
 from pathlib import Path
 BUILD = Path(sys.argv[1]).resolve()
 RUN = Path(sys.argv[2]).resolve()
@@ -172,6 +173,7 @@ live_unlock = wf._release_terminal_lock
 latch = threading.Event()
 n_fence = 0
 node_map = {n["id"]: n for n in load(RUN / "graph.json")["nodes"]}
+real_sleep = time.sleep
 
 
 def log(run, ev, **kv):
@@ -190,23 +192,25 @@ def unlock(run):
     global n_fence
     i = n_fence
     n_fence += 1
-    if MODE == "stop-bound" and i == 8:
+    if MODE == "stop-bound" and i == 1:
         res = door.act_stop({"run_id": run.name})
         put(RUN.parent.parent / "stop-reply.json", res)
         assert res.get("ok") and (run / "stop.request").exists(), res
-    if MODE in ("dotted-held", "dotted-parked") and i == 8:
+    if MODE in ("dotted-held", "dotted-parked") and i == 1:
         reply("A.held" if MODE == "dotted-held" else "A.parked")
     if MODE == "machine-fallback":
-        if i == 8:
+        if i == 1:
             got = wf._write_gate_machine_answer(
                 run, node_map["W"], node_map,
                 {"answer": "timer", "kind": "timer"}, kind="timer", routing_face={})
             assert wc.gate_answer_valid(run, node_map["W"], node_map) == got
-        if i == 9:
+        if i == 2:
             reply("A")
             reply("W.machine")
     if MODE == "deferred-one" and i == 0:
         reply("B")
+    if MODE == "settled-answers" and i < 10:
+        reply(f"Z{i}")
     if MODE == "mirror-only" and i < 12:
         put(run / "gates" / "ghost.held.json", {"since": i})
         put(run / "gates" / "W.parked.json", {"kind": "timer", "started": i})
@@ -230,8 +234,130 @@ if MODE == "watch-overlap":
         return _old_notify(run, event, *a, **kw)
 
     wf.notify = _wake_with_jitter
+if MODE == "late-nextpoll":
+    _fired = {"x": False}
+
+    def _prof(frame, event, arg):
+        if _fired["x"] or event != "return":
+            return
+        if frame.f_globals is not wf.__dict__:
+            return
+        if frame.f_code.co_name != "_terminal_action_instances":
+            return
+        caller = frame.f_back
+        if caller is None:
+            return
+        off = caller.f_locals.get("_offered")
+        if off is None or not isinstance(arg, set):
+            return
+        if arg and not (arg - off):
+            _fired["x"] = True
+            put(RUN.parent.parent / "inject.json", {"at": "after_fence_read_no_new"})
+            reply("A")
+    sys.setprofile(_prof)
+if MODE == "late-lastpoll":
+    _fired = {"x": False}
+
+    def _sleep_hook(sec):
+        real_sleep(sec)
+        if _fired["x"]:
+            return
+        try:
+            f = sys._getframe(1)
+        except ValueError:
+            return
+        if f.f_code.co_name != "main" or f.f_globals is not wf.__dict__:
+            return
+        dl = f.f_locals.get("_handoff_deadline")
+        if dl is None or time.monotonic() < dl:
+            return
+        _fired["x"] = True
+        with door._graph_lock(RUN):
+            res = door._release_core(RUN, "A", "go", ui=True)
+        put(RUN.parent.parent / "inject.json",
+            {"at": "after_last_poll", "write_ok": bool(res.get("ok"))})
+    wf.time.sleep = _sleep_hook
+if MODE in ("legO-common", "legO-extra"):
+    _futs = {}
+    _real_tpe = wf.ThreadPoolExecutor
+    _fire = {}
+
+    class _Pool(_real_tpe):
+        def submit(self, fn, /, *a, **kw):
+            fut = super().submit(fn, *a, **kw)
+            if fn.__name__ == "_drive" and fn.__defaults__:
+                _futs[fn.__defaults__[0]["id"]] = fut
+            return fut
+
+    def _prof2(frame, event, arg):
+        if _fire or event != "call":
+            return
+        if threading.current_thread() is not threading.main_thread():
+            return
+        if frame.f_globals is not wf.__dict__ and frame.f_globals is not wf.wfcommon.__dict__:
+            return
+        if MODE == "legO-common":
+            if frame.f_code.co_name != "_live":
+                return
+            parent = frame.f_back
+            if parent is None or parent.f_code.co_name != "_sched_tick":
+                return
+            loc = parent.f_locals
+            if "_dh" not in loc or loc.get("_dh") is None or loc.get("pump_mode"):
+                return
+            st = loc.get("states") or {}
+            if st.get("L") not in ("pending", "running"):
+                return
+            if not (loc.get("_live_ids") or {}).get("L"):
+                return
+            ft = _futs.get("L")
+            if ft is None:
+                return
+            _fire["at"] = "_live"
+            ft.result(timeout=60)
+            _fire["retired"] = True
+        else:
+            if frame.f_code.co_name != "gate_answer_valid":
+                return
+            if not (frame.f_locals.get("gate") or {}).get("id") == "H":
+                return
+            gen = frame.f_back
+            if gen is None or gen.f_code.co_name != "<genexpr>":
+                return
+            parent = gen.f_back
+            if parent is None or parent.f_code.co_name != "_sched_tick":
+                return
+            loc = parent.f_locals
+            if "_dh_all" not in loc:
+                return
+            if loc.get("pump_mode") or not (loc.get("_live_ids") or {}).get("L"):
+                return
+            if (loc.get("states") or {}).get("L") not in ("pending", "running"):
+                return
+            ft = _futs.get("L")
+            if ft is None:
+                return
+            _fire["at"] = "gate_answer_valid"
+            ft.result(timeout=60)
+            _fire["retired"] = True
+
+    wf.ThreadPoolExecutor = _Pool
+    sys.setprofile(_prof2)
 wf.main(RUN.name)
+if MODE == "late-lastpoll":
+    res = door.act_release({"run_id": RUN.name, "gate_id": "A", "answer": "go"})
+    put(RUN.parent.parent / "inject.json",
+        {"at": "after_last_poll", "door": {k: res.get(k) for k in
+         ("ok", "already_answered", "auto_resumed", "resume_mode", "error")}})
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if (load(RUN / "runner_exit.json").get("reason") == "done"
+                and (load(RUN / "nodes" / "A.json").get("status") == "done")
+                and (load(RUN / "nodes" / "C.json").get("status") == "done")):
+            break
+        real_sleep(0.1)
 '''
+
 
 
 def hooked_drive(run, mode, timeout=40):
@@ -392,9 +518,10 @@ if err_d is None:
         b = bounded[0]
         leg("d", "G" in (b.get("gates") or []),
             "the typed event names the answered-but-unconsumed gate(s)", b)
-        resumed = ev_names(rd).count("run.resumed")
-        leg("d", resumed == b.get("resumes") and b.get("resumes", 0) >= 1,
-            "the resume count equals the stated bound", (resumed, b))
+        resumed = sum(1 for e in events(rd) if e.get("event") == "run.resumed"
+                      and e.get("reason") == "terminal_handoff")
+        leg("d", resumed == 1 and b.get("resumes") == 1,
+            "one confirmation resume before the bounded exit", (resumed, b))
     leg("d", rec_status(rd, "G") in (None, "pending"),
         "the unconsumable gate stayed pending (never committed)", rec_status(rd, "G"))
     leg("d", not evs(rd, "gate.released", "G"),
@@ -493,6 +620,34 @@ if err_tu is None:
         "no gate event for the unripe timed hold A before Z parks",
         (names_tu,))
 
+# ---- B1c: an aged timed hold without default_option never jumps a plain hold
+G_B1C = [
+    {"id": "Z", "type": "gate", "question": "Z?", "options": ["go"]},
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"],
+     "hold_timeout": 1},
+]
+r_anc = mkrun("leg_b1c_aged_no_default", G_B1C)
+_byid_c = {n["id"]: n for n in G_B1C}
+(r_anc / "gates" / "A.held.json").write_text(json.dumps(
+    wfcommon.held_face(wfcommon.efp(_byid_c, _byid_c["A"]), time.time() - 20)))
+p_anc, err_anc = drive(r_anc, timeout=10)
+leg("b1c-aged-no-default", err_anc is None, "runner terminated", err_anc)
+if err_anc is None:
+    names_anc = [f"{e.get('event')}:{e.get('node', '')}" for e in events(r_anc)]
+    leg("b1c-aged-no-default", exit_reason(r_anc) == "held at Z"
+        and rec_status(r_anc, "A") in (None, "pending")
+        and len(evs(r_anc, "gate.held", "Z")) == 1,
+        "plain Z parks and the run exits held at Z; aged timed A never jumps it",
+        (exit_reason(r_anc), rec_status(r_anc, "A"), names_anc[:12]))
+    leg("b1c-aged-no-default",
+        not any(nm.endswith(":A") for nm in names_anc if nm.startswith("gate.")),
+        "no gate event for the aged timed hold A (no gate.expired, no park)",
+        names_anc)
+    leg("b1c-aged-no-default",
+        sum(1 for e in events(r_anc) if e.get("event") == "run.resumed"
+            and e.get("reason") == "terminal_handoff") == 0,
+        "no terminal handoff resume for the aged timed hold", names_anc)
+
 G_B1U = [
     {"id": "Z", "type": "gate", "question": "Z?", "options": ["go"]},
     {"id": "A", "type": "gate", "question": "A?", "options": ["go"],
@@ -537,9 +692,10 @@ if err_stop is None:
         and not (rstop / "stop.request").exists(),
         "exactly one run.stopped and no stop marker left",
         (len(evs(rstop, "run.stopped")), (rstop / "stop.request").exists()))
-    leg("b2-stop-at-bound", not evs(rstop, "terminal_handoff.bounded"),
-        "the spin cap did not stamp over the arriving stop",
-        len(evs(rstop, "terminal_handoff.bounded")))
+    hand_stop = sum(1 for e in events(rstop) if e.get("event") == "run.resumed"
+                    and e.get("reason") == "terminal_handoff")
+    leg("b2-stop-at-bound", hand_stop == 2,
+        "one confirmation resume, then the arriving stop is consumed", hand_stop)
     wr = wait_recovery(rstop)
     leg("b2-stop-at-bound", wr.get("status") == "stopped"
         and wr.get("runner_exit", {}).get("reason") == "stopped",
@@ -565,10 +721,9 @@ for _aid, _mode in (("A.held", "dotted-held"), ("A.parked", "dotted-parked")):
             and rec_status(rd_, _aid) == "done" and rec_status(rd_, "C") == "done",
             f"answer to legal gate {_aid} at arrival 9 commits without a second wait",
             (exit_reason(rd_), rec_status(rd_, _aid), rec_status(rd_, "C")))
-        leg(f"b3-{_mode}", hand >= 9
-            and not evs(rd_, "terminal_handoff.bounded"),
-            "progressed past the 8-resume cap without a bounded event",
-            (hand, len(evs(rd_, "terminal_handoff.bounded"))))
+        leg(f"b3-{_mode}", hand == 2,
+            "one confirmation resume plus the late dotted answer delivery resume",
+            hand)
 
 # ---- B3 follow-up 1: nested machine answer slot gates/machine/<id>.json ----
 G_MF = [
@@ -596,10 +751,9 @@ if err_mf is None:
         (nested.exists(), exit_reason(rmf),
          (rec_status(rmf, "A"), rec_status(rmf, "W"),
           rec_status(rmf, "W.machine"))))
-    leg("b3-machine-fallback", hand_mf >= 10
-        and not evs(rmf, "terminal_handoff.bounded"),
-        "the nested machine answer reset the handoff cap",
-        (hand_mf, len(evs(rmf, "terminal_handoff.bounded"))))
+    leg("b3-machine-fallback", hand_mf == 3,
+        "one confirmation resume plus the machine answer and sibling deliveries",
+        hand_mf)
 
 # ---- B3 regression: read mirrors never reset the signature ----------------
 G_MIR = [
@@ -617,9 +771,9 @@ if err_mir is None:
     bmir = evs(rmir, "terminal_handoff.bounded")
     hand_mir = sum(1 for e in events(rmir) if e.get("event") == "run.resumed"
                    and e.get("reason") == "terminal_handoff")
-    leg("b3-mirror-only", exit_reason(rmir) == "held at A" and hand_mir == 8
+    leg("b3-mirror-only", exit_reason(rmir) == "held at A" and hand_mir == 1
         and len(bmir) == 1 and bmir[0].get("gates") == ["G"],
-        "mirror churn does not reset the cap; bound at exactly 8 handoffs, one event names G",
+        "mirror churn buys no resume: one confirmation resume, one event names G",
         (exit_reason(rmir), hand_mir, bmir))
 
 # ---- B3a: an aliased held mirror never resets the handoff progress ---------
@@ -654,8 +808,8 @@ if err_wo is None:
         ((r_wo / "gates" / "A.held.json").exists(),
          rec_status(r_wo, "A"), rec_status(r_wo, "A.held")))
     leg("b3a-watch-overlap", exit_reason(r_wo) == "held at A"
-        and hand_wo == 8 and len(b_wo) == 1 and b_wo[0].get("gates") == ["G"],
-        "mirror churn bounds at exactly 8 handoffs; one event names G",
+        and hand_wo == 1 and len(b_wo) == 1 and b_wo[0].get("gates") == ["G"],
+        "mirror churn buys no resume: one confirmation resume, one event names G",
         (exit_reason(r_wo), hand_wo, b_wo))
 
 # ---- B4: unchanged earlier hold A announced once across the handoff --------
@@ -682,6 +836,92 @@ if err_b4 is None:
     leg("b4-deferred-one", hand_b4 == 1 and not evs(rb4, "terminal_handoff.bounded"),
         "one quiescent handoff, no bounded event",
         (hand_b4, len(evs(rb4, "terminal_handoff.bounded"))))
+
+# ---- B3b: a late answer at the fence is never stranded --------------------
+def _late_graph():
+    return [
+        {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+        {"id": "G", "type": "gate", "after": ["A"], "question": "G?", "options": ["go"]},
+        {"id": "C", "type": "agent", "after": ["A"], "goal": "AGENTC-work"},
+    ]
+
+
+G_LATE = _late_graph()
+r_ln = mkrun("leg_b3b_late_nextpoll", G_LATE)
+answer(r_ln, G_LATE, "G")
+p_ln, err_ln = hooked_drive(r_ln, "late-nextpoll", timeout=30)
+leg("b3b-late-nextpoll", err_ln is None, "runner terminated", err_ln)
+if err_ln is None:
+    leg("b3b-late-nextpoll", (r_ln.parent.parent / "inject.json").exists(),
+        "the late UI receipt landed just after a fence read that found nothing new",
+        (r_ln.parent.parent / "inject.json").exists())
+    leg("b3b-late-nextpoll", exit_reason(r_ln) == "done"
+        and rec_status(r_ln, "A") == "done" and rec_status(r_ln, "C") == "done",
+        "the next poll picked A up and consumed it; the run closes done",
+        (exit_reason(r_ln), rec_status(r_ln, "A"), rec_status(r_ln, "C")))
+
+G_LATE2 = _late_graph()
+r_ll = mkrun("leg_b3b_late_lastpoll", G_LATE2)
+answer(r_ll, G_LATE2, "G")
+p_ll, err_ll = hooked_drive(r_ll, "late-lastpoll", timeout=45)
+leg("b3b-late-lastpoll", err_ll is None, "runner terminated", err_ll)
+if err_ll is None:
+    inj = {}
+    ip = r_ll.parent.parent / "inject.json"
+    if ip.exists():
+        inj = json.loads(ip.read_text())
+    leg("b3b-late-lastpoll", inj.get("at") == "after_last_poll"
+        and inj.get("door", {}).get("auto_resumed"),
+        "receipt landed after the last poll and the door spawned a successor", inj)
+    leg("b3b-late-lastpoll", exit_reason(r_ll) == "done"
+        and rec_status(r_ll, "A") == "done" and rec_status(r_ll, "C") == "done",
+        "the door-spawned successor consumed the receipt; the run closes done",
+        (exit_reason(r_ll), rec_status(r_ll, "A"), rec_status(r_ll, "C")))
+
+# ---- B3b negative control: settled answers never extend the handoff ------
+G_SET = ([{"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+          {"id": "G", "type": "gate", "after": ["A"], "question": "G?", "options": ["go"]},
+          {"id": "C", "type": "agent", "after": ["A"], "goal": "AGENTC-work"}]
+         + [{"id": f"Z{i}", "type": "gate", "question": f"Z{i}?", "options": ["go"]}
+            for i in range(10)])
+r_set = mkrun("leg_b3b_settled_answers", G_SET)
+_byid_set = {n["id"]: n for n in G_SET}
+for i in range(10):
+    wf.save_node(r_set, _byid_set[f"Z{i}"], _byid_set,
+                 {"status": "done", "output": {"answer": "go"}})
+answer(r_set, G_SET, "G")
+p_set, err_set = hooked_drive(r_set, "settled-answers", timeout=20)
+leg("b3b-settled-answers", err_set is None, "runner terminated", err_set)
+if err_set is None:
+    hand_set = sum(1 for e in events(r_set) if e.get("event") == "run.resumed"
+                   and e.get("reason") == "terminal_handoff")
+    b_set = evs(r_set, "terminal_handoff.bounded")
+    leg("b3b-settled-answers", exit_reason(r_set) == "held at A" and hand_set <= 1
+        and len(b_set) == 1 and b_set[0].get("gates") == ["G"],
+        "answers to already-done gates extend nothing: at most one confirmation resume",
+        (exit_reason(r_set), hand_set, b_set))
+
+# ---- CI legO: a retirement inside the re-entry receipt window re-passes ---
+SIB = [{"id": "H", "type": "gate", "question": "hold? answer go", "options": ["go"]},
+       {"id": "L", "type": "agent", "goal": "L-work SLEEP 1"},
+       {"id": "W", "type": "gate", "after": ["L"], "wait": {"wait_s": 1}},
+       {"id": "post", "type": "agent", "after": ["W"], "goal": "POST-work"},
+       {"id": "ship", "type": "agent", "after": ["H"], "goal": "SHIP-work"}]
+for _mode in ("legO-common", "legO-extra"):
+    r_lo = mkrun(f"leg_{_mode.replace('-', '_')}", [dict(n) for n in SIB])
+    p_lo, err_lo = hooked_drive(r_lo, _mode, timeout=40)
+    leg(f"c-{_mode}", err_lo is None, "runner terminated", err_lo)
+    if err_lo is None:
+        names_lo = [f"{e.get('event')}:{e.get('node', '')}" for e in events(r_lo)]
+        w_park = evs(r_lo, "gate.parked", "W")
+        w_rel = [e for e in evs(r_lo, "gate.released", "W") if e.get("by") == "timer"]
+        post_start = evs(r_lo, "node.started", "post")
+        w_tout = evs(r_lo, "gate.wait_timeout", "W")
+        leg(f"c-{_mode}", exit_reason(r_lo) == "held at H" and bool(w_park)
+            and bool(w_rel) and bool(post_start) and not w_tout
+            and rec_status(r_lo, "post") == "done",
+            "the stale sample is re-passed: W parks, post finishes before held at H",
+            (exit_reason(r_lo), names_lo[:20], rec_status(r_lo, "post")))
 
 if fails:
     print(f"FAILS {len(fails)}")
