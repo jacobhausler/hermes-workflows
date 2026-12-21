@@ -20,7 +20,7 @@ Staleness law (wfcommon.efp): each stored result is verified under its stamped r
 against the current graph (own def + all ancestors' defs). An amend upstream makes
 downstream result stale — downstream nodes re-run or re-hold; unchanged chains replay.
 """
-import json, os, random, re, select, shutil, signal, socket, subprocess, sys, threading, time
+import json, os, random, re, select, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 import errno
 import stat as _stat
 import fcntl
@@ -15504,6 +15504,132 @@ def _publisher_refusal(run, node, byid):
     return True
 
 
+def _exec_spool_read(fh, cap):
+    """est-c91ss: read a TemporaryFile spool bounded to `cap` bytes. Returns
+    (text, truncated, total_size). An oversized stream keeps head+tail and
+    carries an explicit marker naming the omitted byte count."""
+    size = os.fstat(fh.fileno()).st_size
+    fh.seek(0)
+    if size <= cap:
+        return fh.read().decode("utf-8", "replace"), False, size
+    half = cap // 2
+    head = fh.read(half)
+    fh.seek(size - half)
+    tail = fh.read(half)
+    omitted = size - len(head) - len(tail)
+    text = (head.decode("utf-8", "replace")
+            + f"\n…[truncated {omitted} bytes]…\n"
+            + tail.decode("utf-8", "replace"))
+    return text, True, size
+
+
+def _exec_run(run, node, byid):
+    """est-c91ss: run one exec node's fixed argv and build its commit record.
+
+    Fixed argv execve'd raw (no shell, no env expansion), cwd confined to the
+    run directory, bounded wall and bounded capture, zero model spawn. Returns
+    the record dict (status done|failed); the caller commits it through
+    _boundary_commit. `output` is the parsed JSON (parse: "json") of stdout or
+    of `read_file`, else the text; the record keeps the exec evidence fields
+    (exit_code, duration_ms, stdout/stderr bounded, tails, truncated) on both
+    done and failed records."""
+    run = Path(run)
+    run_res = run.resolve()
+    argv = list(node["argv"])
+    timeout = float(node.get("timeout", wfcommon.EXEC_TIMEOUT_DEFAULT_S))
+    expect = node.get("expect_exit") or [0]
+    parse = node.get("parse") or "text"
+    cwd_rel = node.get("cwd")
+    cwd = (run / cwd_rel) if cwd_rel else run
+    try:
+        cwd_res = cwd.resolve()
+    except OSError as exc:
+        return {"status": "failed", "error_class": "precondition", "ms": 0,
+                "error": f"exec cwd {cwd_rel!r} unreadable: {exc}"}
+    if not cwd_res.is_relative_to(run_res) or not cwd_res.is_dir():
+        return {"status": "failed", "error_class": "precondition", "ms": 0,
+                "error": f"exec cwd {cwd_rel!r} is not a directory inside the run directory"}
+    stdin_bytes = (node.get("stdin") or "").encode("utf-8")
+    t0 = time.monotonic()
+    with tempfile.TemporaryFile() as so, tempfile.TemporaryFile() as se:
+        try:
+            proc = subprocess.Popen(argv, cwd=str(cwd_res), stdin=subprocess.PIPE,
+                                    stdout=so, stderr=se, close_fds=True,
+                                    start_new_session=True)
+        except OSError as exc:
+            return {"status": "failed", "error_class": "spawn", "ms": 0,
+                    "error": f"exec spawn failed for {argv[0]!r}: {exc}"}
+        timed_out = False
+        try:
+            proc.communicate(input=stdin_bytes, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (OSError, ProcessLookupError):
+                proc.kill()
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            proc.wait()
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        rc = proc.returncode
+        out_txt, out_trunc, out_size = _exec_spool_read(so, wfcommon.EXEC_OUTPUT_CAP)
+        err_txt, err_trunc, err_size = _exec_spool_read(se, wfcommon.EXEC_OUTPUT_CAP)
+    ev = {"exit_code": rc, "duration_ms": duration_ms,
+          "stdout_bytes": out_size, "stderr_bytes": err_size,
+          "truncated": bool(out_trunc or err_trunc),
+          "stdout": out_txt, "stderr": err_txt,
+          "stdout_tail": out_txt[-wfcommon.EXEC_TAIL_CHARS:],
+          "stderr_tail": err_txt[-wfcommon.EXEC_TAIL_CHARS:]}
+    if timed_out:
+        return {"status": "failed", "error_class": "timeout",
+                "error": f"exec timed out after {timeout:g}s: {argv[0]!r}",
+                "ms": duration_ms, **ev}
+    if rc not in expect:
+        return {"status": "failed", "error_class": "precondition",
+                "error": f"exec exit_code {rc} not in expect_exit {expect}: {argv[0]!r}",
+                "ms": duration_ms, **ev}
+    rf = node.get("read_file")
+    if rf:
+        try:
+            pres = (cwd_res / rf).resolve()
+        except OSError as exc:
+            return {"status": "failed", "error_class": "inputs",
+                    "error": f"read_file {rf!r} unreadable: {exc}",
+                    "ms": duration_ms, **ev}
+        if not pres.is_relative_to(run_res):
+            return {"status": "failed", "error_class": "precondition",
+                    "error": f"read_file {rf!r} resolves outside the run directory",
+                    "ms": duration_ms, **ev}
+        if not pres.is_file():
+            return {"status": "failed", "error_class": "inputs",
+                    "error": f"read_file {rf!r} is missing (not a file) at commit",
+                    "ms": duration_ms, **ev}
+        fsize = pres.stat().st_size
+        if fsize > wfcommon.EXEC_FILE_CAP:
+            text = pres.read_bytes()[:wfcommon.EXEC_FILE_CAP].decode("utf-8", "replace")
+            text += f"\n…[truncated {fsize - wfcommon.EXEC_FILE_CAP} bytes]…"
+            ev = {**ev, "truncated": True}
+        else:
+            text = pres.read_bytes().decode("utf-8", "replace")
+        source = text
+    else:
+        source = out_txt
+    if parse == "json":
+        try:
+            value = json.loads(source)
+        except (TypeError, ValueError) as exc:
+            return {"status": "failed", "error_class": "schema",
+                    "error": f"parse:json failed: {exc}",
+                    "ms": duration_ms, **ev}
+    else:
+        value = source
+    return {"status": "done", "output": value, "ms": duration_ms, **ev}
+
+
 def _boundary_commit(run, node, byid, rec, attempts=0):
     """The gate->save->demote triple every zero-spawn commit edge owes
     (est-pygyy #56 + est-ikeon est-13z1): the effect-receipt gate and the
@@ -17441,8 +17567,11 @@ def main(run_id):
         # #13 echo nodes: an agent whose result is `output` verbatim — commit at the
         # pass head, no spawn, no metrics row. Replay-skip by fingerprint comes
         # free: state() == pending only when the stored efp matches (node_rec law).
+        # est-c91ss: exec nodes share the None-spawns schedule hook but run their
+        # own fixed argv (loop below), so this loop selects the echo type only.
         for n in rs.nodes:
-            if wfcommon.kind(n).spawns is None and states[n["id"]] == "pending" and deps_ok(n) and deps_res(n):
+            if (n.get("type") == "echo" and states[n["id"]] == "pending"
+                    and deps_ok(n) and deps_res(n)):
                 # est-2ek.1.603: an echo commits WITHOUT a spawn, so the publisher
                 # gate rides the echo commit path too — a declared publisher echo
                 # with no valid proof token fails typed and never commits.
@@ -17460,6 +17589,24 @@ def main(run_id):
                     continue
                 log(run, "node.done", node=n["id"], echo=True)
                 states[n["id"]] = "done"; outputs[n["id"]] = n.get("output")
+
+        # est-c91ss exec nodes: the deterministic command/data node commits at
+        # the same pass head with ZERO model spawn — a fixed argv execve'd raw
+        # (no shell), bounded capture, optional json parse of stdout or
+        # read_file into the committed output. Same replay-skip by efp and the
+        # same _boundary_commit gate triple as echo; a non-zero exit, timeout,
+        # parse failure or missing file commits failed typed (never green).
+        for n in rs.nodes:
+            if (n.get("type") != "exec" or states[n["id"]] != "pending"
+                    or not (deps_ok(n) and deps_res(n))):
+                continue
+            _xrec = _exec_run(run, n, rs.byid)
+            _xrec = _boundary_commit(run, n, rs.byid, _xrec)
+            if _xrec["status"] != "done":
+                states[n["id"]] = "failed"
+                continue
+            log(run, "node.done", node=n["id"], exec=True)
+            states[n["id"]] = "done"; outputs[n["id"]] = _xrec.get("output")
 
         # join nodes (jam-h25, est-6ksu): commit a deterministic json object of named
         # parent outputs at the scheduler pass head — zero spawn, zero tokens, same replay-skip
