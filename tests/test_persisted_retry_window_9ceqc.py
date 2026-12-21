@@ -1242,9 +1242,12 @@ check("U15c (est-sy342.161 FU-3) the HAND-BACK call (imminent=0) settles an "
 # durable writes fail open). `_window_proven_respawns` persists the durable
 # revert of an unearned raise; the heal-save beside it in `_honor_retry_window`
 # was already unguarded on main. With the guards an ENOSPC on the revert or an
-# EROFS on the heal leaves the disk stale (the marker is inert while the entry
-# reads closed, and the next ladder save rebuilds it — 'inert until the next
-# save', FU-C's wording) while the gate still answers; without them the boot
+# EROFS on the heal leaves the disk stale (the marker is inert only while the
+# entry reads closed; on a live one the boot's first spawn takes the pre-billed
+# number and re-earns the raise, and the next ladder-open save drops the marker
+# while keeping that base — bounded at one marker per entry, under-billing at
+# most one spawn, the over-grant side; 978.md's bound) while the gate still
+# answers; without them the boot
 # dies on a disk fault during a read. The raisers replace the WRITE seams at
 # the call boundary — the real ENOSPC/EROFS sources (write_text / os.replace)
 # surface identically as OSError there.
@@ -1271,8 +1274,12 @@ finally:
 check("U16 (FU-B) an ENOSPC on the durable revert FAILS OPEN: the boot gate "
       "still answers (None — the reverted floor 1-1 bills zero, the cap is not "
       "spent) instead of raising out of the read path, and the disk entry stays "
-      "exactly as seeded (raised base + marker: one pending raise, inert to "
-      "every reader and rebuilt by the next ladder save). No guard: OSError "
+      "exactly as seeded (raised base + marker on a LIVE ledger, attempts 1: "
+      "one pending raise that is NOT inert there — the boot's first spawn takes "
+      "the pre-billed number and re-earns the raise, and the next ladder-open "
+      "save drops the marker while keeping that base, so it stays bounded at "
+      "one marker per entry and under-bills at most one spawn, the over-grant "
+      "side, per 978.md). No guard: OSError "
       "escapes _window_proven_respawns and the boot dies",
       _blew16 is None and _gate16 is None
       and json.loads((r16 / "retry-window.json").read_text()) == _SEED16,

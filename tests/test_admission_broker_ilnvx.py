@@ -384,9 +384,17 @@ check("D4 status seats:true attaches door:{signal, ewma_per_min, convoy_recent, 
       and d.get("convoy_recent") == 0
       and d.get("ledger_path") == str(SEATS / "d3" / wfc.ADMISSION_BROKER_FILE_NAME),
       json.dumps(d))
+# w2-23: status stamps its own observation as whole seconds (`observed_at`);
+# two consecutive reads can straddle a second boundary on a loaded runner, so
+# compare modulo the opt-in key AND that freshness stamp (the stamp rides both
+# reads — pin its presence and the <=1 s drift the two calls can show).
 check("D4b the payload is byte-identical minus the opt-in key",
       "door" not in st_off
-      and {k: v for k, v in st_on.items() if k != "door"} == st_off)
+      and isinstance(st_on.get("observed_at"), int)
+      and isinstance(st_off.get("observed_at"), int)
+      and abs(st_on["observed_at"] - st_off["observed_at"]) <= 1
+      and {k: v for k, v in st_on.items() if k not in ("door", "observed_at")}
+          == {k: v for k, v in st_off.items() if k != "observed_at"})
 check("D5 door_wait is a closed-set member (seat_wait twin)",
       "door_wait" in wfmod.ERROR_CLASSES)
 
