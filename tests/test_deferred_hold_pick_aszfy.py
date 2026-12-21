@@ -137,7 +137,7 @@ def exit_reason(run):
 
 
 DRIVER_SRC = r'''
-import importlib.util, json, sys, threading
+import importlib.util, json, os, sys, threading
 from pathlib import Path
 BUILD = Path(sys.argv[1]).resolve()
 RUN = Path(sys.argv[2]).resolve()
@@ -216,6 +216,20 @@ def unlock(run):
 wf.log = log
 wf.run_agent_node = worker
 wf._release_terminal_lock = unlock
+if MODE == "watch-overlap":
+    os.environ["WF_PARK_WATCHDOG"] = "1"
+    _old_notify = wf.notify
+    _outcomes = []
+
+    def _wake_with_jitter(run, event, *a, **kw):
+        if (event == "gate.held" and kw.get("node") == "A"
+                and sys._getframe(1).f_code.co_name == "park_gate"):
+            _outcome = "undelivered" if len(_outcomes) % 2 == 0 else None
+            _outcomes.append(_outcome)
+            return _outcome
+        return _old_notify(run, event, *a, **kw)
+
+    wf.notify = _wake_with_jitter
 wf.main(RUN.name)
 '''
 
@@ -435,6 +449,75 @@ if err_s is None:
     leg("b1-order-skip", exit_reason(rs) == "done",
         "the run closes done", exit_reason(rs))
 
+# ---- B1a: an earlier gate that fails on unmet `requires` keeps main's order --
+G_B1R = [
+    {"id": "pre", "type": "echo", "output": {"val": 42}},
+    {"id": "Z", "type": "gate", "after": ["pre"],
+     "requires": {"pre": ["missing"]}, "question": "Z?", "options": ["go"]},
+    {"id": "B", "type": "gate", "after": ["pre"], "question": "B?",
+     "options": ["go"]},
+]
+r_rq = mkrun("leg_b1_order_requires", G_B1R)
+answer(r_rq, G_B1R, "B")
+p_rq, err_rq = drive(r_rq)
+leg("b1-order-requires", err_rq is None, "runner terminated", err_rq)
+if err_rq is None:
+    names_rq = [f"{e.get('event')}:{e.get('node', '')}" for e in events(r_rq)]
+    ifail = names_rq.index("node.failed:Z") if "node.failed:Z" in names_rq else -1
+    irel = names_rq.index("gate.released:B") if "gate.released:B" in names_rq else -1
+    leg("b1-order-requires", exit_reason(r_rq) == "blocked by failed Z"
+        and rec_status(r_rq, "Z") == "failed",
+        "unmet-requires Z fails typed in declaration order", exit_reason(r_rq))
+    leg("b1-order-requires", 0 <= ifail < irel,
+        "node.failed:Z commits before the later answered gate B (main's order)",
+        (ifail, irel, names_rq[:12]))
+
+# ---- B1b: a timed hold with unelapsed dwell is not an actionable gate ------
+G_B1T = [
+    {"id": "Z", "type": "gate", "question": "Z?", "options": ["go"]},
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"],
+     "hold_timeout": 1, "default_option": "go"},
+]
+r_tu = mkrun("leg_b1_tie_unripe", G_B1T)
+p_tu, err_tu = drive(r_tu)
+leg("b1b-tie-unripe", err_tu is None, "runner terminated", err_tu)
+if err_tu is None:
+    names_tu = [f"{e.get('event')}:{e.get('node', '')}" for e in events(r_tu)]
+    leg("b1b-tie-unripe", exit_reason(r_tu) == "held at Z"
+        and rec_status(r_tu, "A") in (None, "pending"),
+        "plain Z declared first parks; fresh timed A stays pending (main's order)",
+        (exit_reason(r_tu), rec_status(r_tu, "A")))
+    leg("b1b-tie-unripe",
+        "gate.held:Z" in names_tu
+        and not any(nm.endswith(":A") for nm in names_tu if nm.startswith("gate.")),
+        "no gate event for the unripe timed hold A before Z parks",
+        (names_tu,))
+
+G_B1U = [
+    {"id": "Z", "type": "gate", "question": "Z?", "options": ["go"]},
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"],
+     "hold_timeout": 1, "default_option": "go"},
+    {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+]
+r_ua = mkrun("leg_b1_order_unripe_answer", G_B1U)
+answer(r_ua, G_B1U, "B")
+p_ua, err_ua = drive(r_ua)
+leg("b1b-order-unripe-answer", err_ua is None, "runner terminated", err_ua)
+if err_ua is None:
+    names_ua = [f"{e.get('event')}:{e.get('node', '')}" for e in events(r_ua)]
+    irelb = names_ua.index("gate.released:B") if "gate.released:B" in names_ua else -1
+    iheldz = names_ua.index("gate.held:Z") if "gate.held:Z" in names_ua else -1
+    leg("b1b-order-unripe-answer", exit_reason(r_ua) == "held at Z"
+        and rec_status(r_ua, "B") == "done"
+        and rec_status(r_ua, "A") in (None, "pending"),
+        "answered B commits without waiting on fresh timed A",
+        (exit_reason(r_ua), rec_status(r_ua, "B"), rec_status(r_ua, "A")))
+    leg("b1b-order-unripe-answer",
+        0 <= irelb < iheldz
+        and not any(nm.endswith(":A") for nm in names_ua if nm.startswith("gate.")),
+        "B releases before Z parks; unripe timed A never acts",
+        (irelb, iheldz, names_ua[:12]))
+
 # ---- B2: lifecycle stop arriving at the bound is consumed ------------------
 G_B2 = [
     {"id": "X", "type": "agent", "goal": "CRASHME boom"},
@@ -538,6 +621,42 @@ if err_mir is None:
         and len(bmir) == 1 and bmir[0].get("gates") == ["G"],
         "mirror churn does not reset the cap; bound at exactly 8 handoffs, one event names G",
         (exit_reason(rmir), hand_mir, bmir))
+
+# ---- B3a: an aliased held mirror never resets the handoff progress ---------
+# Legal gates A and A.held coexist: gates/A.held.json is A's real watchdog
+# mirror AND A.held's nominal answer slot. The fixture alternates transport
+# outcomes at the synchronous park notification so the mirror bytes churn;
+# no answer commits and no node record changes. The bound must hold at 8.
+G_WO = [
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+    {"id": "G", "type": "gate", "after": ["A"], "question": "G?",
+     "options": ["go"]},
+    {"id": "W", "type": "gate", "after": ["A"],
+     "wait": {"wait_s": 1, "timeout_s": 10}},
+    {"id": "A.held", "type": "gate", "after": ["A"], "question": "H?",
+     "options": ["go"]},
+]
+r_wo = mkrun("leg_b3a_watch_overlap", G_WO)
+answer(r_wo, G_WO, "G")
+p_wo, err_wo = hooked_drive(r_wo, "watch-overlap", timeout=14)
+leg("b3a-watch-overlap", err_wo is None,
+    "runner reached the bounded exit (mirror churn never resets the signature)",
+    err_wo)
+if err_wo is None:
+    b_wo = evs(r_wo, "terminal_handoff.bounded")
+    hand_wo = sum(1 for e in events(r_wo) if e.get("event") == "run.resumed"
+                  and e.get("reason") == "terminal_handoff")
+    leg("b3a-watch-overlap",
+        (r_wo / "gates" / "A.held.json").exists()
+        and rec_status(r_wo, "A") in (None, "pending")
+        and rec_status(r_wo, "A.held") in (None, "pending"),
+        "the aliased mirror exists and neither legal gate committed",
+        ((r_wo / "gates" / "A.held.json").exists(),
+         rec_status(r_wo, "A"), rec_status(r_wo, "A.held")))
+    leg("b3a-watch-overlap", exit_reason(r_wo) == "held at A"
+        and hand_wo == 8 and len(b_wo) == 1 and b_wo[0].get("gates") == ["G"],
+        "mirror churn bounds at exactly 8 handoffs; one event names G",
+        (exit_reason(r_wo), hand_wo, b_wo))
 
 # ---- B4: unchanged earlier hold A announced once across the handoff --------
 G_B4 = [
