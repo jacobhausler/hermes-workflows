@@ -8,7 +8,7 @@ running the assembler, not by hand.
 python3 scripts/changelog_assemble.py check          # what a lane runs before it pushes
 python3 scripts/changelog_assemble.py list           # preview the assembled block (+ bump floor on stderr)
 python3 scripts/changelog_assemble.py plan           # release commit: the version-law decider
-python3 scripts/changelog_assemble.py --json fold    # release commit: insert + consume
+python3 scripts/changelog_assemble.py fold --release-version <version> # cut: write + verify + consume
 ```
 
 ## Why this shape, and not a bigger changelog
@@ -112,22 +112,24 @@ refuses too: the strict gate never reads an absent file as a closed one.
 
 ## At release
 
-The release commit runs `fold`. It validates the directory first — the same refusals
-`check` applies — so a bad fragment fails the release instead of being silently
-consumed. Entries then land above the existing `## Unreleased` content before any
-fragment is deleted. If killed during deletion, rerun the same command: when all
-remaining fragments are exact, whole entries in `Unreleased`, it only removes
-those files and prints `already folded: consumed N`. A mixed match, a match only
-in released history, or a retry with `--keep` still refuses. The release operator
-then renames the section to the version being cut.
+The release commit runs `fold --release-version <version>` with the version
+selected using `plan`. This writes the chosen heading in place of `## Unreleased`,
+or inserts it above the latest release when no Unreleased section exists. The
+assembler validates the fragments, writes the release, then verifies the on-disk
+heading and assembled bytes before deleting any fragments. Plain `fold` without
+`--release-version` only stages under an existing Unreleased heading.
 
-Before writing, a non-empty `fold` runs the uniqueness gate on `plan`'s `next`.
-An unpublished local tag already at HEAD reports the cut as done and prints the
-non-force `git push origin refs/tags/v<version>` command. This also works after
-all fragments are consumed, using the declared version tag. A tag on `origin`
-blocks a new fold; a local tag pointing away from HEAD also refuses. Neither
-case asks for a renumber. If the origin lookup is unavailable, `fold` warns and
-`plan` remains the fail-closed uniqueness gate.
+If killed during deletion, rerun the same command with the same release version.
+When all remaining fragments are exact, whole entries under that version's newest
+heading, the retry only removes those files and prints `already folded: consumed N`.
+A mixed match, a match only in older history, or a retry with `--keep` still refuses.
+
+Before writing, a non-empty release fold checks the selected version's tag.
+An unpublished local tag at HEAD only permits resuming publication when there are
+no fragments left and the committed release identity matches. In that case it
+prints `git push origin refs/tags/v<version>`. A tag on origin or a local tag
+pointing away from HEAD refuses the fold. If the origin lookup is unavailable,
+`fold` warns and `plan` remains the fail-closed uniqueness gate.
 
 ### Rotating released history
 

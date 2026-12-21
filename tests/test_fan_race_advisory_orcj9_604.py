@@ -167,7 +167,7 @@ _rows = F([{"id": "crew", "type": "agent",
             "fanout": {"items_from": "collect.items", "goal": "Sweep {item}",
                        "quorum_drain_s": 0}}])
 check("FU-3: the drain clause rides the items_from face too (0 = the immediate window)",
-      _rows and "still RUNNING are stopped when the 0s drain window ends"
+      _rows and "still RUNNING are stopped at the quorum moment"
       in _rows[0]["msg"], _rows)
 
 # (5) ITEMS_FROM WARNS — the wave size is unknown at admission
@@ -307,6 +307,96 @@ with tempfile.TemporaryDirectory() as td:
     check("wf.py validate: quorum_mode:\"all\" echo carries no race row",
           proc.returncode == 0 and "implicit majority" not in proc.stdout,
           proc.stdout[-400:])
+
+# -------------------------------------------------------- est-sy342.173 items 1-3
+# item 2: quorum_drain_s:0 IS the quorum moment (the runner runs the full cancel
+# there), so the row names that instead of a "0s drain window" that "ends".
+_rows = F([fan(items=[str(i) for i in range(9)], extra={"quorum_drain_s": 0})])
+check("173-2: quorum_drain_s:0 reads 'stopped at the quorum moment' (no 0s window)",
+      len(_rows) == 1
+      and "lanes still RUNNING are stopped at the quorum moment" in _rows[0]["msg"]
+      and "0s drain" not in _rows[0]["msg"], _rows)
+
+# item 3: seconds format without %g's 1e+06 exponent
+_rows = F([fan(items=[str(i) for i in range(9)],
+               extra={"quorum_drain_s": 1000000})])
+check("173-3: a 1e6 s drain window renders '1000000s' (no 1e+06 exponent)",
+      len(_rows) == 1 and "when the 1000000s drain window ends" in _rows[0]["msg"]
+      and "e+" not in _rows[0]["msg"], _rows)
+_rows = F([fan(items=[str(i) for i in range(9)], extra={"quorum_drain_s": 1.5})])
+check("173-3: a fractional window keeps its decimal form (1.5s)",
+      len(_rows) == 1 and "when the 1.5s drain window ends" in _rows[0]["msg"],
+      _rows)
+
+# item 1: the uncelled-fan advisory's wait clause is CONDITIONAL — "waits for
+# every item" is claimed only on a wait-all wave (quorum_mode:"all" or n<=2
+# with no policy); a racing wave commits at its bar instead.
+def _cell_rows(nodes):
+    fn = getattr(door, "_fanout_cell_warnings", None)
+    return fn({"name": "cell", "nodes": list(nodes)}) if callable(fn) else []
+
+_r = _cell_rows([fan(items=[str(i) for i in range(9)])])
+check("173-1: a no-policy 9-item fan's cell row does NOT claim 'waits for every item'",
+      len(_r) == 1 and "waits for every item" not in _r[0]
+      and "races at the implicit majority (5 of 9 = n//2+1)" in _r[0], _r)
+_r = _cell_rows([fan(items=[str(i) for i in range(9)], extra={"quorum": 2})])
+check("173-1: an explicit-quorum fan's cell row names its authored bar, not wait-all",
+      len(_r) == 1 and "waits for every item" not in _r[0]
+      and "commits at its authored quorum (2 of 9)" in _r[0], _r)
+_r = _cell_rows([fan(items=[str(i) for i in range(9)],
+                     extra={"quorum_mode": "all"})])
+check("173-1: a quorum_mode:all fan's cell row DOES say it waits for every item",
+      len(_r) == 1 and "waits for every item" in _r[0], _r)
+_r = _cell_rows([fan(items=["a", "b"])])
+check("173-1: an n<=2 no-policy fan's cell row says it waits for every item",
+      len(_r) == 1 and "waits for every item" in _r[0], _r)
+_r = _cell_rows([fan(items_from="collect.items")])
+check("173-1: an items_from no-policy fan's cell row names the launch-size race",
+      len(_r) == 1 and "3+ items" in _r[0]
+      and "n<=2 waits for every item" in _r[0], _r)
+# the shelved contradiction the bead measured: a 9-item no-policy fan carries
+# BOTH the race row and the cell row; they must agree.
+res = json.loads(door.handle({"action": "save", "name": "orcj9604-uncelled",
+                              "graph": graph_of(fan(items=[str(i) for i in range(9)]))}))
+_sw = res.get("save_warnings") or []
+_cell = [w for w in _sw if isinstance(w, str) and "consolidate cell" in w]
+check("173-1: a shelved 9-item no-policy fan carries BOTH rows and no contradiction",
+      "saved" in res and len(_cell) == 1 and len(race_rows(_sw)) == 1
+      and "waits for every item" not in _cell[0], _sw)
+
+# ---- review residuals: four runner faces the direct helper probes contradicted
+# 1) explicit 3-of-3: a full bar IS every item.
+_r = _cell_rows([fan(items=["a", "b", "c"], extra={"quorum": 3})])
+check("173-1 review: an explicit 3-of-3 bar says it waits for every item, never 'not at every item'",
+      len(_r) == 1 and "waits for every item" in _r[0]
+      and "3 of 3" in _r[0] and "not at every item" not in _r[0], _r)
+# 2) implicit 2-of-3 with quorum_drain_s=0: runner runs the FULL cancel at the
+#    quorum moment, so the cell row must not claim running lanes still land.
+_r = _cell_rows([fan(items=["a", "b", "c"], extra={"quorum_drain_s": 0})])
+_race = F([fan(items=["a", "b", "c"], extra={"quorum_drain_s": 0})])
+check("173-1 review: implicit 2-of-3 with drain=0 — cell names the bar only, race says running lanes stop at the quorum moment",
+      len(_r) == 1 and "2 of 3" in _r[0] and "running lanes still land" not in _r[0]
+      and len(_race) == 1 and "stopped at the quorum moment" in _race[0]["msg"]
+      and "still land" not in _race[0]["msg"], (_r, _race))
+# 3) explicit 2-of-3 with drain=5: the cell row has no straggler claim at all,
+#    and the implicit-race advisory is silent for an authored quorum.
+_r = _cell_rows([fan(items=["a", "b", "c"], extra={"quorum": 2, "quorum_drain_s": 5})])
+check("173-1 review: explicit 2-of-3 with drain=5 names the authored bar and makes no straggler claim",
+      len(_r) == 1 and "commits at its authored quorum (2 of 3)" in _r[0]
+      and "cancel at the quorum moment" not in _r[0]
+      and "still land" not in _r[0] and F([fan(items=["a", "b", "c"],
+          extra={"quorum": 2, "quorum_drain_s": 5})]) == [], _r)
+# 4) implicit 2-of-3 with no authored window: the zero-loss default leaves
+#    running lanes in flight, and the race row says so.
+_race = F([fan(items=["a", "b", "c"])])
+check("173-1 review: implicit 2-of-3 with no drain says running lanes are never auto-cancelled",
+      len(_race) == 1 and "never auto-cancelled" in _race[0]["msg"]
+      and "land their answers" in _race[0]["msg"], _race)
+# seconds: a positive sub-microsecond fraction must not format as '0'.
+_rows = F([fan(items=[str(i) for i in range(9)], extra={"quorum_drain_s": 0.0000004})])
+check("173-3 review: a positive sub-second window never renders zero (0.0000004s)",
+      len(_rows) == 1 and "0.0000004s" in _rows[0]["msg"]
+      and "0s drain" not in _rows[0]["msg"], _rows)
 
 print("FAILURES" if fails else "ALL PASS")
 sys.exit(1 if fails else 0)

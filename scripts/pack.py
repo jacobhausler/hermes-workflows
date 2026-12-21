@@ -428,27 +428,27 @@ DENIED_PATHS = frozenset({
 # Sweep-c event-class pin (est-y27zd): one added source member tests/test_wfcommon_contract_pins_batch12.py; no removals or mode changes; 747 members. Delta is that single test.
 # Tick host-namespace pin (est-orcj9.43): one added source member tests/test_tick_arm_host_namespace_orcj9_43.py; no removals or mode changes; 749 members. Delta is that single test.
 # Add the streaming-consolidation node-status regression; 750 members.
-# est-sy342.171 (FU-B/FU-C harvest): NINE removals, zero adds, zero mode
-# changes — the widened unpacked-root sweep (HERE/PLUGIN bases; existence
-# exemptions only where they dominate the read) named these shipped tests as
-# reading paths the ZIP omits; each was verified at an unpacked ZIP root
-# (test_examples_bundle_ypx 6 FAILs, test_gateway_sigterm_detach_6226 1 FAIL,
-# test_runner_orphan_666 / test_shelf_drift_husks_dv8q4 /
+# est-sy342.171 (FU-B/FU-C harvest) on main's S3 delta: NINE removals, TWO adds
+# (main's S3: tests/test_s3_meter_admission.py and tests/test_s3_write_fence.py),
+# zero mode changes — the widened unpacked-root sweep (HERE/PLUGIN bases;
+# existence exemptions only where they dominate the read) named these shipped
+# tests as reading paths the ZIP omits; each was verified at an unpacked ZIP
+# root (test_examples_bundle_ypx 6 FAILs, test_gateway_sigterm_detach_6226 1
+# FAIL, test_runner_orphan_666 / test_shelf_drift_husks_dv8q4 /
 # test_shelf_isolation_71 / test_skip_ledger_orcj9_18_1 red; the three cj2
 # observer tests read the denied tests/observe_outcome_cj2.mjs through the
 # corrected parents[1] root). The two golden-fake launch suites
 # (params_contract_bwv0h, provenance_contract_126) were harvested too, then
 # switched to the SHIPPED tests/fake launcher with identical coverage and
-# re-shipped, leaving the ZIP at 741 members.
+# re-shipped. Merged over main's 752-member S3 set: 752 - 9 + 0 = 743 members
+# (the two golden-fake suites stay shipped, as on the branch).
 # tests/test_examples_bundle_ypx.py, tests/test_gateway_sigterm_detach_6226.py,
 # tests/test_runner_orphan_666.py, tests/test_shelf_drift_husks_dv8q4.py,
 # tests/test_shelf_isolation_71.py, tests/test_skip_ledger_orcj9_18_1.py,
 # tests/test_amended_roster_race_cj2.py,
 # tests/test_fanout_input_generation_cj2.py,
 # tests/test_selected_item_ownership_cj2.py.
-# Diffed `pack.py --list-members` against the previous (750-member) ZIP:
-# removed = exactly those nine; added = none. 741 members.
-APPROVED_MEMBERS_SHA256 = "621338a42e366e2e71b42fb2bbd145ba37b1be8f46b395af5633b84a40bd6865"
+APPROVED_MEMBERS_SHA256 = "771751834c3eadb437b1e33098332c3b533a2cae6b2bff3dd065f3cffa876aa3"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

@@ -3990,7 +3990,7 @@ STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 # (newer files, older process) and the door must not silently pass file-truth
 # off as its own. Re-pinned at release in the SAME commit as plugin.yaml
 # (AGENTS 4d; a test gate compares them at HEAD).
-CODE_VERSION = "2.8.1"
+CODE_VERSION = "2.8.2"
 
 def _padded_eq_len(a, b):
     if a is None or b is None:
@@ -7783,6 +7783,54 @@ def fan_quorum_face(fo, n_wave):
     return "all", False, quorum, n_wave
 
 
+def fanout_cell_wait_clause(fo):
+    """How a fan-out's wave WAITS, for the uncelled-fan advisory (est-sy342.173
+    item 1): names the commit bar without duplicating straggler claims, which
+    belong to the race advisory where the runner's drain distinctions live.
+    "waits for every item" is true ONLY on a wait-all wave — the authored
+    quorum_mode:"all" opt-out, n<=2 with no authored bar, or an explicit bar
+    equal to the full item count. A lower explicit quorum and the 2.0 default
+    race at n>=3 commit at their bar instead."""
+    if fo.get("quorum_mode") == "all":
+        return ("waits for every item \u2014 the straggler tail blocks "
+                "everything downstream")
+    bar = fo.get("quorum")
+    items = fo.get("items")
+    n_wave = len(items) if isinstance(items, list) else None
+    if bar is not None:
+        if n_wave is not None:
+            if bar >= n_wave:
+                return (f"waits for every item \u2014 its authored quorum "
+                        f"({bar} of {n_wave}) is the full wave")
+            return (f"commits at its authored quorum ({bar} of {n_wave}), not "
+                    "at every item")
+        return ("commits at its authored quorum (a bar equal to the wave size "
+                "requires every item), not at every item until the wave size is known")
+    if n_wave is not None:
+        if n_wave < FANOUT_DEFAULT_RACE_MIN_ITEMS:
+            return ("waits for every item \u2014 the straggler tail blocks "
+                    "everything downstream")
+        return (f"races at the implicit majority ({implicit_quorum(n_wave)} of "
+                f"{n_wave} = n//2+1), not at every item")
+    return ("races at the implicit majority once it launches with "
+            f"{FANOUT_DEFAULT_RACE_MIN_ITEMS}+ items (n<=2 waits for every "
+            "item), not at every item")
+
+
+def advisory_seconds(secs):
+    """Seconds for advisory text without %g's 1e+06 exponent (est-sy342.173
+    item 3): whole values print as integers, positive fractions keep their
+    decimal form (never rounded to '0' at six places)."""
+    v = float(secs)
+    if v.is_integer():
+        return str(int(v))
+    for prec in (6, 9, 12, 15, 17):
+        s = f"{v:.{prec}f}".rstrip("0").rstrip(".")
+        if s and s not in ("0", "-0"):
+            return s
+    return repr(v)
+
+
 def fan_default_race_warnings(nodes):
     """est-orcj9.604: advisory {node, field, msg} rows for every fan-out that
     takes the IMPLICIT race — no `quorum` and no `quorum_mode` authored. The
@@ -7831,9 +7879,19 @@ def fan_default_race_warnings(nodes):
         # still RUNNING when the window ends are stopped there too.
         ds = fo.get("quorum_drain_s")
         drain = ""
-        if isinstance(ds, (int, float)) and not isinstance(ds, bool) and ds >= 0:
-            drain = (f"lanes still RUNNING are stopped when the {ds:g}s "
-                     f"drain window ends; ")
+        if ds is None:
+            # est-sy342.173 review: the runner's zero-loss default (no authored
+            # window on the implicit race) leaves running lanes in flight.
+            drain = ("lanes still RUNNING are never auto-cancelled and land "
+                     "their answers; ")
+        elif isinstance(ds, (int, float)) and not isinstance(ds, bool) and ds >= 0:
+            if ds == 0:
+                # est-sy342.173 item 2: a 0 s window IS the quorum moment —
+                # the runner runs the full cancel there, so no window "ends".
+                drain = "lanes still RUNNING are stopped at the quorum moment; "
+            else:
+                drain = (f"lanes still RUNNING are stopped when the "
+                         f"{advisory_seconds(ds)}s drain window ends; ")
         rows.append({"node": n.get("id"), "field": "fanout",
                      "msg": f"fan-out: {wave}: un-started items are cancelled "
                             f"once that majority lands (stopped before launch, "
@@ -12648,3 +12706,71 @@ def admission_broker_stamp(path, runner, outcome, ms=None, now=None):
             os.close(fd)
     except Exception:
         pass                                  # fail-open: never costs a spawn
+
+
+# ---------- est-5k3dv.1.3 S3 meter rows: ONE append law for runner and hook ----------
+# METER-ROW.md fixes the file name and the row shape; the runner writes `admit` and
+# `record` rows, the door's pre_tool_call fence leg writes `fence` rows. Both go
+# through meter_append so the ONE line-atomic append (O_APPEND, one os.write) and
+# the fail-open contract live in one place. Nothing on the spawn path READS these
+# files.
+# The admission floor and its mode (est-5k3dv.1.3, plan S3). BOTH are code constants:
+# no environment variable, config key, command-line flag or graph key reads or
+# overrides either one (a later release moves the mode to enforced). The floor literal
+# was pinned by the S0b study run 2026-12-20T19:16Z (census/s0b-20261220T1916Z,
+# rule_b grade 60_minute, 74.88 GiB); it is bytes, f_bavail x f_frsize. wf.py
+# re-exports both so the runner and the door (which loads only this module) agree.
+METER_FLOOR_BYTES = 80405428839
+METER_MODE = "report_only"               # "report_only" | "enforced"
+METER_ROW_VERSION = 1
+METER_FILE_SUFFIX = ".meter.jsonl"    # JSON Lines beside node records; no *.json glob matches it
+METER_FENCE_MAX_BYTES = 65536        # fence leg: a meter file bigger than this takes no row
+
+
+def meter_owner(run):
+    """The launching profile or seat, as the run records it; '' when unknown.
+    A door-made run.json records its owner as a session stamp (owner dict =>
+    session_id), not a seat name, so the honest answer there is the empty
+    string; a run that records a seat or profile name answers it."""
+    try:
+        meta = json.loads((Path(run) / "run.json").read_text(encoding="utf-8")) or {}
+    except Exception:
+        return ""
+    cands = []
+    o = meta.get("owner")
+    if isinstance(o, dict):
+        cands += [o.get("profile"), o.get("seat")]
+    cands += [meta.get("profile"), meta.get("seat")]
+    for v in cands:
+        if isinstance(v, str) and v.strip():
+            return v.strip()[:64]
+    return ""
+
+
+def meter_stem(node_id, index=None):
+    """The node's file stem: <id> for a plain node, <id>.<i> for fan item i."""
+    return f"{node_id}" if index is None else f"{node_id}.{index}"
+
+
+def meter_path(run, stem):
+    """<run>/nodes/<id>[.<i>].meter.jsonl — sibling of the node record, never it."""
+    return Path(run) / "nodes" / f"{stem}{METER_FILE_SUFFIX}"
+
+
+def meter_append(run, stem, row):
+    """Append ONE JSON-line row to the node's meter file. One os.write under
+    O_APPEND: a line this small lands or does not, and two writers (the runner's
+    lane thread and the gateway's hook) never interleave a half line. NEVER
+    raises: a failed write is a skipped row (the spawn and the node's own write
+    continue), answered False."""
+    try:
+        path = meter_path(run, stem)
+        blob = (json.dumps(row, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, blob)
+        finally:
+            os.close(fd)
+        return True
+    except Exception:
+        return False
