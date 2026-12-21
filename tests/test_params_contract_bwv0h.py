@@ -112,7 +112,13 @@ with tempfile.TemporaryDirectory(prefix="params-bwv0h-") as td:
         os.environ["WF_TEST_SCRATCH"] = "1"
         os.environ["WF_TEST_SUITE"] = "tests/test_params_contract_bwv0h.py"
         (sandbox / "runs" / "library").mkdir(parents=True)
-        os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "fixtures" / "11-golden-fake.py")
+        # est-sy342.171 review: point the child launcher at the SHIPPED
+        # tests/fake (which execs tests/fake_hermes.py) instead of the
+        # source-only tests/fixtures/11-golden-fake.py wrapper. That wrapper
+        # only appended 11-golden-env.jsonl (never asserted by this suite) and
+        # then exec'd tests/fake; the launch coverage is identical and the
+        # suite now works at an unpacked ZIP root.
+        os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "fake")
         os.environ["GOLDEN_FAKE"] = str(HERE / "fake")
         (sandbox / "safe").mkdir()
         os.environ["HERMES_WRITE_SAFE_ROOT"] = str(sandbox / "safe")

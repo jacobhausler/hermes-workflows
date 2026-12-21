@@ -160,9 +160,11 @@ merge_step = next((b for b in merge_blobs if "--merge" in b), "")
 def scalar_is_true(raw):
     """A workflow input scalar that means true (FU-3, est-sy342.157): the
     bare `true`, either quote style (`'true'`, `"true"`), and any of those
-    with a trailing ` # ...` comment — all spell actions/upload-artifact's
-    getBooleanInput accepts. Fail-closed on everything else: absent, empty,
-    false in any spelling, or a tail that is not a comment."""
+    with a trailing ` # ...` comment — all spell the three literals
+    actions/upload-artifact's getBooleanInput accepts (true / True / TRUE),
+    nothing case-folded past them (FU-E, est-sy342.171: `tRuE` is rejected).
+    Fail-closed on everything else: absent, empty, false in any spelling, or
+    a tail that is not a comment."""
     v = raw.strip()
     if not v:
         return False
@@ -174,9 +176,9 @@ def scalar_is_true(raw):
         rest = v[end + 1:].lstrip()
         if rest and not rest.startswith("#"):
             return False                      # junk after the closing quote
-        return v[1:end].strip().lower() == "true"
+        return v[1:end].strip() in ("true", "True", "TRUE")
     head = re.split(r"\s+#", v, maxsplit=1)[0]  # YAML comment: needs preceding whitespace
-    return head.strip().lower() == "true"
+    return head.strip() in ("true", "True", "TRUE")
 
 
 def rerun_safe(step):
@@ -246,6 +248,13 @@ check("the overwrite pin refuses false in every spelling and an absent key "
                                    "overwrite": "false  # two slots can exist"}})
       and not rerun_safe({"with": {"name": "ci-out-shard-0"}})
       and not rerun_safe({"with": {"name": "ci-out-shard-0", "overwrite": "trueish"}}))
+# FU-E (est-sy342.171): the true spellings are the three literals
+# getBooleanInput accepts — case-folded tRuE is NOT true.
+check("the overwrite pin accepts True / TRUE and refuses a mixed-case tRuE",
+      scalar_is_true("True") and scalar_is_true("TRUE")
+      and scalar_is_true("'True'") and scalar_is_true('"TRUE"')
+      and not scalar_is_true("tRuE") and not scalar_is_true("'tRuE'")
+      and not rerun_safe({"with": {"name": "ci-out-shard-0", "overwrite": "tRuE"}}))
 
 # --- FU-4 (est-sy342.157): a comment is not wiring ---
 check("run_attempt named only inside a merge-step comment does NOT satisfy "
