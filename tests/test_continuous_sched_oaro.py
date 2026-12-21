@@ -92,7 +92,7 @@ g = {"name": "convoy", "nodes": [
     {"id": "r", "type": "agent", "goal": "OK"},
     {"id": "slow", "type": "agent", "after": ["r"], "goal": "OK QSLEEP 6"},
     {"id": "g1", "type": "gate", "after": ["r"], "wait": {"wait_s": 2}},
-    {"id": "g2", "type": "gate", "after": ["r"], "wait": {"wait_s": 2}},
+    {"id": "g2", "type": "gate", "after": ["r"], "wait": {"wait_s": 4}},
     {"id": "d1", "type": "agent", "after": ["g1"], "goal": "OK"},
     {"id": "d2", "type": "agent", "after": ["g2"], "goal": "OK"},
 ]}
@@ -123,15 +123,23 @@ log_lines = (home / "fake.log").read_text().splitlines()
 check(sum(1 for l in log_lines if "QSLEEP" in l) == 1,
       "the long lane spawned exactly once (live-lane ledger blocks re-launch)")
 
-# stagger proof: g1 and g2 become ready together at r's commit; with the
-# pump each parks on its own deadline. g2 parks only after g1's release (one
-# loop thread), so its 2s window starts later — releases must be >=1.5s
-# apart and BOTH before the wave that used to end at 6s.
+# concurrency proof (est-m4ep3): g1 and g2 become ready together at r's
+# commit; each timer arms its OWN clock on that same pass (both gate.parked
+# rows land together) and releases at its own deadline — g1 at ~2 s, g2 at
+# ~4 s. Before the concurrent arm the parks serialised: g2's window started
+# only after g1 released (the pick met each pending wait gate in turn).
 from datetime import datetime
-_t1 = datetime.fromisoformat(r1)
-_t2 = datetime.fromisoformat(r2)
-gap = abs((_t2 - _t1).total_seconds())
-check(gap >= 1.5, f"the two simultaneous timers did NOT collapse onto one instant (gap {gap:.1f}s)")
+p1 = _ts("gate.parked", "g1")
+p2 = _ts("gate.parked", "g2")
+_t = lambda s: datetime.fromisoformat(s).timestamp()
+check(p1 is not None and p2 is not None and abs(_t(p2) - _t(p1)) <= 1.0,
+      f"both ready timers armed concurrently (gate.parked gap "
+      f"{abs(_t(p2) - _t(p1)):.2f}s)")
+_d1 = _t(r1) - _t(p1)
+_d2 = _t(r2) - _t(p2)
+check(2.0 <= _d1 <= 3.5 and 4.0 <= _d2 <= 5.5,
+      f"each timer released at its OWN deadline (g1 {_d1:.1f}s of 2, "
+      f"g2 {_d2:.1f}s of 4)")
 
 # ---- (2) plain human hold: announced mid-run, descendants wait, siblings run ----
 (home / "fake.log").unlink()

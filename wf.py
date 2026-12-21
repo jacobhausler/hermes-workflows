@@ -444,10 +444,12 @@ def _node_route_home(node):
     `_route_home(result)` which reads the same split off a result's route)."""
     return str(_profile_evidence(node).get("profile_home") or hermes_home())
 
-def _quorum_death_label(explicit_quorum, quorum, n_items):
+def _quorum_death_label(explicit_quorum, quorum, n_items, qmode=None):
     """est-4sx: a null-quorum fan-out dies on the runner's IMPLICIT majority
     (len(items)//2+1, sprint101 #12) — bare 'quorum not met' reads as if the
     graph declared a bar it never declared. Name the real death."""
+    if qmode == "settle":
+        return "all-settled fan-out: zero items committed"
     if explicit_quorum:
         return "quorum not met"
     return f"fanout_timeout_majority_unmet (implicit majority {quorum}/{n_items}; quorum not declared)"
@@ -14349,7 +14351,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # with partial credit.
             explicit_quorum = fo.get("quorum")
             n_wave = len(items)
-            wait_all = fo.get("quorum_mode") == "all"
+            wait_all = fo.get("quorum_mode") in ("all", "settle")
             # ONE arithmetic, shared with the door's echo (_fan_quorum_echo):
             # a second copy here is exactly how the advisory and the runner
             # drift apart (w3-09). mode/race/quorum, in that order.
@@ -14382,7 +14384,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             elif ds_raw is not None:
                 # Authored on a wave that cannot race: honest, never silent.
                 log(run, "fanout.drain_inert", node=nid, reason=(
-                    'quorum_drain_s is inert: quorum_mode "all" waits for every item' if wait_all else
+                    f'quorum_drain_s is inert: quorum_mode "{fo.get("quorum_mode")}" waits for every item'
+                    if wait_all else
                     f'quorum_drain_s is inert: wave of {n_wave} items waits for every item '
                     f"(n<{wfcommon.FANOUT_DEFAULT_RACE_MIN_ITEMS})"))
             drain_window = {"s": drain_s}
@@ -15273,7 +15276,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                      + "; ".join(f"[{f['index']}] {f['error']}" for f in fails)[:900],
                                             "failed_detail": fails,
                                             "output": {"all_results": results}})
-                log(run, "node.failed", node=nid, error=_quorum_death_label(bool(explicit_quorum), quorum, len(items)), failed_detail=fails,
+                log(run, "node.failed", node=nid, error=_quorum_death_label(bool(explicit_quorum), quorum, len(items), _qmode), failed_detail=fails,
                      error_class="quorum", attempts=1)
             else:
                 merged_rec = _lane_gate(run, node, {"status": "done",
@@ -15870,6 +15873,31 @@ def _mirror_park_ended(_pm):
             and bool(_w.get("settled")))
 
 
+def _write_gate_machine_answer(run, gate, byid, rec, *, kind, routing_face, attempt=0):
+    """Write a machine gate answer into its own slot (w2-33, R2-16 split-not-
+    lock): the door's operator answer at gates/<id>.json stays authoritative and
+    this arm can never overwrite it. Shared by park_gate's poll loop and the
+    concurrent timer-wait service in _sched_tick (est-m4ep3), so both producers
+    stamp the identical bytes and routing provenance."""
+    _via = ("callback" if kind == "check" else
+            "auto_release" if rec.get("_machine") == "auto_release" else "timer")
+    rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+           "owner_routing": dict(routing_face, via=_via), **rec,
+           "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
+    # A legal dotted gate id ("review.machine") owns `gates/<id>.machine.json`
+    # for its OPERATOR answer, so the default routes around it. GRAPH
+    # membership decides, not write order: an occupied-operator check alone
+    # was defeated by an operator answer landing AFTER the park.
+    p = run / "gates" / f"{gate['id']}.machine.json"
+    _occ = jload(p)
+    if (f"{gate['id']}.machine" in byid
+            or (_occ is not None and not (isinstance(_occ, dict) and _occ.get("_machine")))):
+        p = run / "gates" / "machine" / f"{gate['id']}.json"
+    p.parent.mkdir(exist_ok=True)
+    wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False))
+    return rec
+
+
 def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
     until_argv check, and the operator hold (kind="hold" — sprint101 #14):
@@ -15956,25 +15984,11 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         # "timer" for the wait-s ride. A reader never infers a callback from
         # routing bytes alone. The mirror and failure faces need no tag:
         # they carry `kind` on the same face.
-        _via = ("callback" if kind == "check" else
-                "auto_release" if rec.get("_machine") == "auto_release" else "timer")
-        rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-               "owner_routing": dict(_routing_face, via=_via), **rec,
-               "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
         # w2-33 (R2-16, split-not-lock): the machine default writes its OWN
-        # slot — the door's operator answer at gates/<id>.json is authoritative
-        # and this arm can never overwrite it. A legal dotted gate id
-        # ("review.machine") owns `gates/<id>.machine.json` for its OPERATOR
-        # answer, so the default routes around it. GRAPH membership decides,
-        # not write order: an occupied-operator check alone was defeated by an
-        # operator answer landing AFTER the park.
-        p = run / "gates" / f"{gate['id']}.machine.json"
-        _occ = jload(p)
-        if (f"{gate['id']}.machine" in byid
-                or (_occ is not None and not (isinstance(_occ, dict) and _occ.get("_machine")))):
-            p = run / "gates" / "machine" / f"{gate['id']}.json"
-        p.parent.mkdir(exist_ok=True)
-        wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False))
+        # slot through the shared writer; the door's operator answer at
+        # gates/<id>.json is authoritative and this arm can never overwrite it.
+        _write_gate_machine_answer(run, gate, byid, rec, kind=kind,
+                                   routing_face=_routing_face, attempt=attempt)
     # The persisted watchdog clock: a re-park inherits the elapsed window (a
     # restart must not buy a fresh park/hold); an efp-invalid mirror starts
     # clean — for a hold the clock rides INSIDE the held marker. An ENDED park
@@ -16927,6 +16941,7 @@ def main(run_id):
                 # park again on a new (or same) definition and must re-announce
                 # exactly once.
                 _gate_phase.clear()
+                _armed_waits.clear()
                 # E18: the amendment just consumed at this scheduler pass ships
                 # its promised nodes/<id>/amendment-applied.json + boundary.log
                 # evidence (idempotent per amends revision). bd_2026-11-13-oaro:
@@ -17037,12 +17052,17 @@ def main(run_id):
     _ready_rank = {}
     _pass_no = [0]
     _gate_phase = {}           # (gate id, fingerprint) -> announced/deferred/parked
+    _armed_waits = {}          # (gate id, efp) -> concurrent timer-wait park (est-m4ep3)
 
     def _gate_transition(key, phase):
         if phase is None:
             _gate_phase.pop(key, None)
         else:
             _gate_phase[key] = phase
+
+    def _is_timer_wait(n):
+        w = n.get("wait") if isinstance(n, dict) else None
+        return isinstance(w, dict) and bool(w) and not w.get("until_argv")
 
     def _gate_key(gate, memo):
         return gate["id"], efp(rs.byid, gate, memo=memo)
@@ -17057,6 +17077,56 @@ def main(run_id):
             return park_gate(run, gate, rs.byid, consume_markers, kind=kind, pump=pump)
         finally:
             _gate_transition(key, None)
+
+    def _armed_wait_mirror(st, **extra):
+        """The parked mirror park_gate writes for a timer gate, byte-for-byte
+        the same keys: the read model's parked face and the re-park anchor."""
+        rec = {"_def": st["def"], "fp_rule_version": FP_RULE_VERSION,
+               "kind": "timer", "attempt": st["attempt"], "started": st["t0"],
+               "deadline": st["deadline"], "next_at": None,
+               "owner_routing": st["routing_face"], **extra}
+        wfcommon.record_io.write(st["pk_path"], json.dumps(rec))
+
+    def _armed_wait_arm(gate, key):
+        """est-m4ep3: arm a timer wait gate as a CONCURRENT park. The gate
+        keeps its own persisted mirror + deadline (anchored to an unended
+        prior park exactly like park_gate's re-park), is journalled once as
+        gate.parked, and is then serviced at the pass head on every later
+        pass — N ready timer gates run side by side instead of serialising
+        (or starving) behind whichever one the pick met first."""
+        w = gate.get("wait") or {}
+        wait_s = float(w.get("wait_s", 0))
+        timeout_s = float(w.get("timeout_s", wfcommon.GATE_WAIT_DEFAULTS["timeout_s"]))
+        now = time.time()
+        t0 = now
+        deadline = t0 + timeout_s
+        wait_until = t0 + wait_s
+        (run / "gates").mkdir(exist_ok=True)
+        pk_path = run / "gates" / f"{gate['id']}.parked.json"
+        _routing = gate_owner_routing(run)
+        _routing_face = {k: _routing[k] for k in ("owner", "dispatched_by", "conflicts")}
+        _pm = jload(pk_path, {}) or {}
+        _repark = bool(record_efp_valid(_pm, rs.byid, gate, "_def")
+                       and _pm.get("kind") == "timer"
+                       and isinstance(_pm.get("started"), (int, float))
+                       and not _mirror_park_ended(_pm))
+        if _repark:
+            t0 = min(t0, float(_pm["started"]))
+            wait_until = t0 + wait_s
+            next_check = (float(_pm["next_at"])
+                          if isinstance(_pm.get("next_at"), (int, float)) else wait_until)
+            if isinstance(_pm.get("deadline"), (int, float)):
+                deadline = float(_pm["deadline"])
+        else:
+            next_check = wait_until
+            log(run, "gate.parked", node=gate["id"], kind="timer",
+                wait_s=w.get("wait_s"), every_s=None, timeout_s=deadline - t0)
+        st = {"gate": gate, "def": efp(rs.byid, gate), "t0": t0,
+              "deadline": deadline, "next_check": next_check, "attempt": 0,
+              "routing_face": _routing_face, "pk_path": pk_path}
+        _armed_waits[key] = st
+        _gate_transition(key, "armed")
+        _armed_wait_mirror(st)
 
     _face_pumps = [0]          # #804 mf1: bounded terminal-pass pumps over an open face
     _POLL_S = 0.25
@@ -17078,6 +17148,14 @@ def main(run_id):
         if _live_futs:
             _cf_wait(list(_live_futs), timeout=_POLL_S, return_when=FIRST_COMPLETED)
             _retire()
+        elif _armed_waits:
+            # est-m4ep3: no lane is live but armed timer waits poll on their
+            # own deadlines — sleep to the nearest one, bounded by the poll
+            # slice, so the loop neither hot-spins nor overshoots a timer.
+            _now = time.time()
+            _due = min(min(st.get("next_check", st["deadline"]), st["deadline"])
+                       for st in list(_armed_waits.values()))
+            time.sleep(max(0.02, min(_POLL_S, _due - _now)))
 
     def _rank(nid):
         _ready_rank.setdefault(nid, (_pass_no[0], nid))
@@ -17535,6 +17613,60 @@ def main(run_id):
         for _key in list(_gate_phase):
             if states.get(_key[0]) != "pending":
                 _gate_transition(_key, None)
+        _armed_did = False
+        for _wk in list(_armed_waits):
+            _wst = _armed_waits.get(_wk)
+            if _wst is None:
+                continue
+            _wg = rs.byid.get(_wk[0])
+            if (_wg is None or states.get(_wk[0]) != "pending"
+                    or not _is_timer_wait(_wg) or _gate_key(_wg, fp_memo) != _wk):
+                _armed_waits.pop(_wk, None)
+                _gate_transition(_wk, None)
+                continue
+            _wst["gate"] = _wg
+            _wans = wfcommon.gate_answer_valid(run, _wg, rs.byid)
+            if _wans is not None:
+                _armed_waits.pop(_wk, None)
+                _gate_transition(_wk, None)
+                _gate_release_commit(run, _wg, rs.byid, _wans)
+                states[_wk[0]] = "done"
+                _armed_did = True
+                break
+            _wnow = time.time()
+            if _wnow >= _wst["deadline"]:
+                _wout = {"answer": None, "wait": "timeout", "kind": "timer",
+                         "attempt": _wst["attempt"],
+                         "owner_routing": _wst["routing_face"]}
+                _werr = (f"wait: timed out after {int(_wnow - _wst['t0'])}s "
+                         f"(timer, attempt {_wst['attempt']})")
+                save_node(run, _wg, rs.byid, {"status": "failed", "error": _werr,
+                                              "output": _wout})
+                log(run, "gate.wait_timeout", node=_wg["id"],
+                    attempt=_wst["attempt"])
+                _armed_waits.pop(_wk, None)
+                _gate_transition(_wk, None)
+                _armed_wait_mirror(_wst, state="timeout")
+                states[_wk[0]] = "failed"
+                _armed_did = True
+                break
+            if _wnow >= _wst["next_check"]:
+                _wrec = _write_gate_machine_answer(
+                    run, _wg, rs.byid,
+                    {"answer": "timer", "waited_s": int(_wnow - _wst["t0"]),
+                     "kind": "timer", "attempt": _wst["attempt"]},
+                    kind="timer", routing_face=_wst["routing_face"],
+                    attempt=_wst["attempt"])
+                log(run, "gate.released", node=_wg["id"], by="timer")
+                _armed_wait_mirror(_wst, state="released")
+                _armed_waits.pop(_wk, None)
+                _gate_transition(_wk, None)
+                _gate_release_commit(run, _wg, rs.byid, _wrec)
+                states[_wk[0]] = "done"
+                _armed_did = True
+                break
+        if _armed_did:
+            continue
 
         def _phase(gate):
             return _gate_phase.get(_gate_key(gate, fp_memo)) if _gate_phase else None
@@ -17681,7 +17813,8 @@ def main(run_id):
                         _gate_transition(_dhkey, None)
                         _gate_release_commit(run, _dh, rs.byid, _ans)
                         continue
-                    _r = _park(_dhkey, _dh, kind="hold", pump=(_pump if _live() else None))
+                    _r = _park(_dhkey, _dh, kind="hold",
+                               pump=(_pump if (_live() or _armed_waits) else None))
                     if _r == "stopped": return "stopped"
                     if _r == "held": return f"held at {_dhid}"
                     continue
@@ -17692,12 +17825,18 @@ def main(run_id):
         # or dict luck. This is scheduling over the declared DAG, not a data collapse.
         gate = next((n for n in rs.nodes if wfcommon.kind(n).spawns is False and states[n["id"]] == "pending"
                      and deps_ok(n) and (not n.get("requires") or deps_res(n))
-                     and _phase(n) != "deferred"
+                     and _phase(n) not in ("deferred", "armed")
                      # est-sy342.31: the pump looks PAST the gate its own park
                      # parked — it is pending by construction and would win the
                      # pick every pass. The outer pass still picks it (its park
                      # is already running; the skip is pump-scope only).
-                     and not (pump_mode and _phase(n) == "parked")), None)
+                     and not (pump_mode and _phase(n) == "parked")
+                     # est-m4ep3: a pending CHECK wait gate cannot nest a park
+                     # inside a pump pass — the pick looks PAST it (the outer
+                     # pass parks it once the enclosing park unwinds) instead of
+                     # returning "pass" ahead of the spawn stage and starving
+                     # every ready agent for the life of the outer park.
+                     and not (pump_mode and n.get("wait") and not _is_timer_wait(n))), None)
         if gate:
             missing = (_unmet_requires(gate, outputs, prov, byid=rs.byid)
                        if gate.get("requires") else [])
@@ -17730,24 +17869,43 @@ def main(run_id):
                       and not _live_ids.get(n["id"])
                       and not n.get("consolidate")
                       and deps_ok(n) and deps_res(n)]
+            # est-m4ep3: "can work still move" also covers a SIBLING wait gate
+            # that is ready and not yet armed/parked — a hold or check park
+            # must keep the pump running so the sibling timer reaches its own
+            # deadline instead of freezing behind this park.
+            _maybe_wait = [n for n in rs.nodes if wfcommon.kind(n).spawns is False
+                           and n.get("wait") and states[n["id"]] == "pending"
+                           and deps_ok(n) and (not n.get("requires") or deps_res(n))
+                           and _phase(n) not in ("deferred", "armed", "parked")]
             if gate.get("wait"):
                 # bd_2026-11-13-oaro: the park is not a freeze. While work can
                 # move the park runs WITH THE PUMP — every poll does one
                 # scheduler pass (adopt settles, commit pass-head decisions,
                 # fire newly-ready spawns under the budget) and the gate
                 # commits AT ITS OWN DEADLINE mid-run, never at a shared drain
-                # boundary. Inside a pump pass the park must not nest: the
-                # outer park owns the poll tick; this gate's decision lands on
-                # that park's next pump pass.
+                # boundary. Inside a pump pass the park must not nest.
+                if _is_timer_wait(gate):
+                    # est-m4ep3: TIMER wait gates park CONCURRENTLY. Arm the
+                    # gate here (the same mirror park_gate writes, one
+                    # gate.parked row, re-park anchored) and move on: the pass
+                    # head services every armed timer at its OWN deadline, so
+                    # N ready timers release side by side and a pump pass arms
+                    # its siblings instead of returning ahead of the spawns.
+                    _armed_wait_arm(gate, _gate_key(gate, fp_memo))
+                    continue
                 if pump_mode:
+                    # Check gates never reach here inside a pump pass (the
+                    # pick skips them); kept fail-safe, never a bare freeze.
                     return "pass"
                 # est-sy342.31: register the park BEFORE the first poll — the
                 # pump runs inside park_gate synchronously and every pass must
                 # already look past this gate. finally-discarded: once the park
                 # unwinds (release, failure, marker), the gate re-enters the
                 # pump pick exactly like any other pending gate.
+                _maybe_wait_other = [n for n in _maybe_wait if n["id"] != gate["id"]]
                 res = _park(_gate_key(gate, fp_memo), gate,
-                            pump=(_pump if (_live() or _maybe) else None))
+                            pump=(_pump if (_live() or _maybe or _armed_waits
+                                            or _maybe_wait_other) else None))
                 if res == "stopped": return "stopped"
                 if res == "budget_exhausted": return res
                 continue   # released/failed/reloaded: top of loop recomputes states
@@ -17794,7 +17952,7 @@ def main(run_id):
                 # pass-only: a nested park would stall the enclosing gate's
                 # own deadline.
                 _gate_transition(_akey, "deferred")
-            elif _live() or _maybe:
+            elif _live() or _maybe or _armed_waits or _maybe_wait:
                 # bd_2026-11-13-oaro ruling 3: DEFER the park — announced, not
                 # parked; the id leaves the pick rotation so a second ready
                 # gate is not starved behind it, and the hold re-enters its
@@ -17802,8 +17960,14 @@ def main(run_id):
                 # predicate is "anything can still move", not "anything is
                 # moving": work this very pass is about to launch counts
                 # (parking before it would strand siblings the hold must not
-                # touch).
+                # touch). est-m4ep3 adds armed timer waits and ready sibling
+                # wait gates: a hold binds its DESCENDANTS, never a sibling
+                # clock, so it defers while one can still move; with no lane
+                # live and none spawnable the pass re-derives (the sibling
+                # gate arms on it) instead of falling to a terminal verdict.
                 _gate_transition(_akey, "deferred")
+                if not (_live() or _maybe or _armed_waits):
+                    continue
             else:
                 # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13 amendment):
                 # the automatic owner wake is RUNNER-AUTHORED protocol text only —
@@ -17941,6 +18105,11 @@ def main(run_id):
             # no abort verdict, no fail-close, no finalize. The settle that
             # frees the slot re-enters this pass and the verdict is taken
             # with the fuller picture.
+            return "pass"
+        if _armed_waits:
+            # est-m4ep3: concurrent armed timer wait gates own the run's clock
+            # exactly like a live park — the pass never takes a terminal
+            # verdict around them; the next pass services their deadlines.
             return "pass"
         if pump_mode:
             # est-sy342.31: the pump never takes a QUIESCENT verdict. Reached

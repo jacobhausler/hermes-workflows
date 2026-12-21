@@ -448,9 +448,10 @@ DENIED_PATHS = frozenset({
 # tests/test_amended_roster_race_cj2.py,
 # tests/test_fanout_input_generation_cj2.py,
 # tests/test_selected_item_ownership_cj2.py.
-# Child launch-dir pin (est-nay3w): one added source member
-# tests/test_child_in_dir_est_nay3w.py; no removals or mode changes; 744 members.
-APPROVED_MEMBERS_SHA256 = "accff651f7b712fdd1cf71e2221ea9c854dfb70195307c096253793ee3cdafee"
+# est-d2gfl + est-m4ep3 + est-nay3w: three added members
+# tests/test_quorum_settle_d2gfl.py, tests/test_wait_gate_concurrent_m4ep3.py,
+# tests/test_child_in_dir_est_nay3w.py; no removals or mode changes.
+APPROVED_MEMBERS_SHA256 = "c9d442a7ad685b80bda63025014cbd98884518cc0770bc60fcd301a86b0ae846"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

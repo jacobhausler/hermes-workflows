@@ -453,7 +453,12 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # gate|agent closed sets + GRAPH_KEY_MIN_VERSION rows at
                        # 2.7.0 — new graph keys => feature floor per AGENTS 4d.
                        # Retires itself when the next cut folds the fragment.
-                       "927": "minor"}
+                       "927": "minor",
+                       # est-d2gfl (#99): quorum_mode "settle" is new fan-out
+                       # authoring surface (new accepted value + commit policy)
+                       # => feature floor. Retires itself when the next cut
+                       # folds the fragment.
+                       "99": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()
