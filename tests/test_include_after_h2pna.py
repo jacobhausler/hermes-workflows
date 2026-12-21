@@ -14,7 +14,10 @@ est-h2pna acceptance:
       unbound key refused fail-closed; run_context map mode renders direct
       from= launches too;
   (f) WORKFLOW_INCLUDE_NODES_MAX clamps to [64, 1024], default stays 256, and the
-      refusal text carries the effective value.
+      refusal text carries the effective value;
+  (g) review-225 follow-up pins: rendered bead_close shape refusals, direct
+      from= unbound bead_close refusal + _run_contract_refer_keys scan, parent
+      rework.to exported public name, non-library graph= bead_close render.
 """
 import importlib.util, json, os, sys, tempfile
 from pathlib import Path
@@ -370,6 +373,79 @@ check("(f) env 99999 clamps down to 1024 (1100-node refusal names 1024)",
       "(1024)" in knob_msg("99999", "big1100"), knob_msg("99999", "big1100"))
 check("(f) malformed env falls back to default 256",
       "(256)" in knob_msg("notanint", "big300"), knob_msg("notanint", "big300"))
+
+# ---------- (g) review-225 follow-up pins ------------------------------------
+# (g1) run_context map mode rendering an invalid bead_close is refused pre-write
+# by _bc_rendered_check with no run dir written.
+for label, store_v, bead_v in (
+        ("(g1) run_context bead_close.id whitespace refused pre-write",
+         str(store_path), "est seeded"),
+        ("(g1) run_context bead_close.store newline refused pre-write",
+         str(store_path) + "\n", "est-seeded9"),
+        ("(g1) run_context bead_close.store NUL refused pre-write",
+         str(store_path) + "\x00", "est-seeded9")):
+    before = dirs()
+    r = call(action="run", **{"from": "bc-ctx"},
+             run_context={"STORE": store_v, "BEAD": bead_v, "ACTOR": "hermes"})
+    check(label, "error" in r and not r.get("run_id") and dirs() == before,
+          json.dumps(r)[:400])
+
+# (g2) direct from= launch of a library row whose bead_close carries {run.KEY}
+# with no run_context is refused fail-closed; _run_contract_refer_keys scans the
+# bead_close store/id/actor surface.
+before = dirs()
+r = call(action="run", **{"from": "bc-ctx"})
+check("(g2) direct from= bead_close {run.KEY} with no run_context refused fail-closed",
+      "error" in r and not r.get("run_id") and dirs() == before,
+      json.dumps(r)[:400])
+_keys = hw._common._run_contract_refer_keys({"nodes": [
+    {"id": "n", "type": "agent",
+     "bead_close": {"store": "{run.STORE}", "id": "{run.BEAD}", "actor": "{run.ACTOR}"}}]})
+check("(g2) _run_contract_refer_keys scans bead_close store/id/actor",
+      {"STORE", "BEAD", "ACTOR"} <= _keys, json.dumps(sorted(_keys)))
+
+# (g3) parent node whose rework.to names an include's exported public name
+# resolves to the namespaced id at the parent map_site.
+put_lib("agentlib", {"name": "agentlib", "nodes": [
+    {"id": "root", "type": "agent", "goal": "r"},
+    {"id": "fixer", "type": "agent", "after": ["root"], "goal": "f"}]})
+gpub = {"name": "rw-pub",
+        "include": [{"as": "x", "use": "agentlib", "exports": {"fixer": "xfix"}}],
+        "nodes": [{"id": "p", "type": "agent", "goal": "g", "after": ["xfix"],
+                   "rework": {"to": "xfix", "max_iters": 2}}]}
+r = call(action="validate", graph=gpub)
+check("(g3) parent rework.to exported public name validates",
+      r.get("ok") is True, json.dumps(r)[:400])
+exp, _ = hw._common.expand_includes(
+    gpub, lambda n: json.loads((LIB / f"{n}.json").read_text()))
+byid = {n["id"]: n for n in exp["nodes"]}
+check("(g3) parent rework.to exported public name resolves to namespaced id",
+      byid["p"].get("rework", {}).get("to") == "x__fixer",
+      json.dumps(byid.get("p")))
+
+# (g4) non-library graph= with run_context map mode renders bead_close
+# store/id/actor through the __init__._render_bc non-library branch.
+r = call(action="run", graph={
+    "name": "inc-bc-inline",
+    "nodes": [{"id": "rec", "type": "agent",
+               "goal": 'CLOSE-CLAIM {"result":"done","note":"inline ctx bead closed"} post the verdict',
+               "bead_close": {"store": "{run.STORE}", "id": "{run.BEAD}",
+                              "actor": "{run.ACTOR}"}}]},
+    run_context={"STORE": str(store_path), "BEAD": "est-seeded9", "ACTOR": "hermes"})
+rid = r.get("run_id")
+check("(g4) inline graph= run_context map launch with bead_close starts",
+      bool(rid), json.dumps(r)[:400])
+if rid:
+    rd = ROOT / rid
+    g = json.loads((rd / "graph.json").read_text())
+    bc = next(n for n in g["nodes"] if n["id"] == "rec")["bead_close"]
+    check("(g4) non-library graph= rendered bead_close store/id/actor",
+          bc.get("id") == "est-seeded9" and bc.get("store") == str(store_path)
+          and bc.get("actor") == "hermes", json.dumps(bc))
+    st = call(action="wait", run_id=rid, timeout=90)
+    check("(g4) inline bead_close run reaches done",
+          st.get("status") == "done", json.dumps(st)[:300])
+    call(action="stop", run_id=rid)
 
 print("TOTAL", _nchecks, "FAILS", 0 if ok else 1)
 sys.exit(0 if ok else 1)
