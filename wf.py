@@ -18019,6 +18019,7 @@ def main(run_id):
         # machine wait gate that parks or checks). Look past a candidate ONLY
         # when it is an UNANSWERED hold whose service would park the runner;
         # when every candidate is such a hold, the first one still parks.
+        _gate_records = wfcommon.meta_reader_for(run, rs.byid)
         gate = None
         for _cand in _gate_cands:
             if (_cand.get("wait")
@@ -18029,7 +18030,7 @@ def main(run_id):
             try:
                 _cand_cond = when_true(
                     _cand, outputs,
-                    records=wfcommon.meta_reader_for(run, rs.byid),
+                    records=_gate_records,
                     byid=rs.byid)
             except Exception:
                 _cand_cond = True
@@ -18053,7 +18054,7 @@ def main(run_id):
             # used to decide this one job twice).
             try:
                 cond = when_true(gate, outputs,
-                                 records=wfcommon.meta_reader_for(run, rs.byid),
+                                 records=_gate_records,
                                  byid=rs.byid)
             except Exception as e:  # broken 'when' FAILS SAFE: hold for the operator
                 cond = True
