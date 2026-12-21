@@ -6,7 +6,7 @@ against the source at this commit; `file:line` cites are exact at audit
 time; the cites below were re-pinned and re-read against the v2.8.0 tree
 (the 2.8.0 release adds starter graphs and documentation only; core code lines are
 unchanged from v2.7.3), and the last full re-pin before that was the v2.1.1
-cut. The 2.8.2 patch release adds bug fixes and documentation; its line cites were
+cut. The 2.8.3 patch release adds bug fixes and documentation; its line cites were
 not re-pinned, so trust the clause, not the line number (AGENTS.md 4d requires
 re-pinning at every release cut).
 
