@@ -344,7 +344,7 @@ if MODE in ("legO-common", "legO-extra"):
     wf.ThreadPoolExecutor = _Pool
     sys.setprofile(_prof2)
 wf.main(RUN.name)
-if MODE == "late-lastpoll":
+if MODE == "late-lastpoll" and _fired.get("x"):
     res = door.act_release({"run_id": RUN.name, "gate_id": "A", "answer": "go"})
     put(RUN.parent.parent / "inject.json",
         {"at": "after_last_poll", "door": {k: res.get(k) for k in
