@@ -17951,7 +17951,14 @@ def main(run_id):
             _relax = (_selfserve and _live()
                       and all(states.get(nid) in ("done", "skipped")
                               for nid in list(_live_ids)))
+            # est-aszfy B3c (round 3 review): a lane that retired after this
+            # pass's liveness sample (inside the guard -> re-entry window, which
+            # the deferred-answer read widens) makes the pass's states read of it
+            # stale. Re-pass instead of serving a hold over an unsettled sibling:
+            # the existing `if _retired_after_sample(): return "pass"` below
+            # re-derives the tick, so the sibling gate arms before the hold parks.
             if _dh is not None and (not _live() or _relax) \
+                    and not _retired_after_sample() \
                     and not _pre_maybe \
                     and (_dh_answered is not None or _selfserve or _pick_gate is None):
                 if pump_mode:
@@ -18154,7 +18161,13 @@ def main(run_id):
                 # ready pending gate has not been served in this pass.
                 _ht = gate.get("hold_timeout")
                 _ripe = False
-                if _ht is not None:
+                # est-aszfy B1c: a timed hold's synchronous park is nonblocking
+                # ONLY when the dwell has elapsed AND a default_option exists —
+                # park_gate's own expiry rule: it auto-releases on default_option,
+                # else logs gate.expired once and stays resident waiting for the
+                # operator. An aged no-default hold is therefore still a resident
+                # park and must defer behind another ready pending gate.
+                if _ht is not None and gate.get("default_option"):
                     _hs = wfcommon.held_since(run, gate, rs.byid, memo=fp_memo)
                     _ripe = (isinstance(_hs, (int, float))
                              and int(time.time() - _hs) >= _ht)
@@ -18565,12 +18578,16 @@ def main(run_id):
             except OSError:
                 _nb = b""
             h.update(b"\0node\0" + n["id"].encode() + b"\0" + _nb)
+        # est-aszfy B3b: only PENDING answered gates are scheduler progress. A
+        # canonical answer to an already-settled gate changes no node state and
+        # must not reset the cap (settled-only answers are not new work).
         _pans = sorted(n["id"] for n in _nodes
                        if wfcommon.kind(n).spawns is False
+                       and node_rec(run, n, _byid)[0] == "pending"
                        and wfcommon.gate_answer_valid(run, n, _byid) is not None)
         h.update(b"\0answered\0" + "\0".join(_pans).encode())
         h.update(b"\0lifecycle\0" + str(lifecycle_gen).encode())
-        return h.hexdigest()
+        return h.hexdigest(), _pans
 
     _handoff_streak = 0
     _handoff_sig = None
@@ -18616,20 +18633,35 @@ def main(run_id):
                         if ((run / "stop.request").exists()
                                 or (run / "restart.request").exists()):
                             _handoff_life += 1
-                        _sig = _handoff_state_sig(_handoff_life)
+                        _sig, _sig_pans = _handoff_state_sig(_handoff_life)
                         if _sig == _handoff_sig:
                             _handoff_streak += 1
                         else:
                             _handoff_sig = _sig
                             _handoff_streak = 1
                         if _handoff_streak > _HANDOFF_SPIN_BOUND:
-                            # est-aszfy: stop the terminal-handoff spin. One
-                            # typed event names the answered-but-unconsumed
-                            # gate(s); the run exits with its verdict.
-                            bounded_spin = True
-                            log(run, "terminal_handoff.bounded",
-                                gates=_terminal_pending_answered_gates(),
-                                resumes=_HANDOFF_SPIN_BOUND, reason=reason)
+                            # est-aszfy B3b: the cap decision must report the
+                            # SAME observation it acts on. A UI receipt can land
+                            # under the separate graph lock immediately after the
+                            # signature sample while this runner holds the
+                            # terminal lock; re-observe before bounding so fresh
+                            # consumable work vetoes the cap instead of being
+                            # stranded by it.
+                            _sig2, _sig2_pans = _handoff_state_sig(_handoff_life)
+                            if _sig2 != _sig:
+                                _handoff_sig = _sig2
+                                _handoff_streak = 1
+                                log(run, "run.resumed",
+                                    reason="terminal_handoff")
+                                resume_self = True
+                            else:
+                                # est-aszfy: stop the terminal-handoff spin. One
+                                # typed event names the answered-but-unconsumed
+                                # gate(s); the run exits with its verdict.
+                                bounded_spin = True
+                                log(run, "terminal_handoff.bounded",
+                                    gates=_sig2_pans,
+                                    resumes=_HANDOFF_SPIN_BOUND, reason=reason)
                         else:
                             log(run, "run.resumed", reason="terminal_handoff")
                             resume_self = True

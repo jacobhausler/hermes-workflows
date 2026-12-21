@@ -172,6 +172,8 @@ live_unlock = wf._release_terminal_lock
 latch = threading.Event()
 n_fence = 0
 node_map = {n["id"]: n for n in load(RUN / "graph.json")["nodes"]}
+_zids = [n["id"] for n in load(RUN / "graph.json")["nodes"]
+         if n["id"].startswith("Z")]
 
 
 def log(run, ev, **kv):
@@ -210,9 +212,26 @@ def unlock(run):
     if MODE == "mirror-only" and i < 12:
         put(run / "gates" / "ghost.held.json", {"since": i})
         put(run / "gates" / "W.parked.json", {"kind": "timer", "started": i})
+    if MODE == "sig-settled-answers" and i < len(_zids):
+        reply(_zids[i])
+    if MODE == "sig-late-answer" and i == 8:
+        def _late_answer(fr, ev, arg):
+            if ev != "return":
+                return
+            if fr.f_globals is not wf.__dict__:
+                return
+            if fr.f_code.co_name != "_handoff_state_sig":
+                return
+            sys.setprofile(None)
+            reply("A")
+        sys.setprofile(_late_answer)
     return live_unlock(run)
 
 
+if MODE == "sig-settled-answers":
+    for _zid in _zids:
+        wf.save_node(RUN, node_map[_zid], node_map,
+                     {"status": "done", "output": {"answer": "go"}})
 wf.log = log
 wf.run_agent_node = worker
 wf._release_terminal_lock = unlock
@@ -230,7 +249,77 @@ if MODE == "watch-overlap":
         return _old_notify(run, event, *a, **kw)
 
     wf.notify = _wake_with_jitter
-wf.main(RUN.name)
+if MODE.startswith("lego-retire"):
+    live_tpe = wf.ThreadPoolExecutor
+    futs = {}
+
+    class _Pool(live_tpe):
+        def submit(self, fn, /, *a, **kw):
+            fut = super().submit(fn, *a, **kw)
+            try:
+                if fn.__name__ == "_drive" and fn.__defaults__:
+                    futs[fn.__defaults__[0]["id"]] = fut
+            except Exception:
+                pass
+            return fut
+
+    wf.ThreadPoolExecutor = _Pool
+    fired = []
+
+    def ret_profile(frame, event, arg):
+        if event != "call":
+            return
+        if threading.current_thread() is not threading.main_thread():
+            return
+        if MODE == "lego-retire-serve":
+            if frame.f_globals is not wf.__dict__ or frame.f_code.co_name != "_live":
+                return
+            parent = frame.f_back
+            if parent is None or parent.f_code.co_name != "_sched_tick":
+                return
+            loc = parent.f_locals
+            st = loc.get("states") or {}
+            if fired or loc.get("pump_mode") or loc.get("_dh") is None:
+                return
+            if st.get("L") not in ("pending", "running"):
+                return
+            if not (loc.get("_live_ids") or {}).get("L"):
+                return
+            ft = futs.get("L")
+            if ft is None:
+                return
+            fired.append("serve")
+            ft.result(timeout=60)
+            return
+        if frame.f_code.co_name != "gate_answer_valid":
+            return
+        if fired:
+            return
+        par = frame.f_back
+        for _ in range(4):
+            if par is None:
+                return
+            if par.f_code.co_name == "_sched_tick" and par.f_locals.get("_dh_all"):
+                loc = par.f_locals
+                st = loc.get("states") or {}
+                if (st.get("L") in ("pending", "running")
+                        and not loc.get("pump_mode")
+                        and (loc.get("_live_ids") or {}).get("L")):
+                    ft = futs.get("L")
+                    if ft is not None:
+                        fired.append("scan")
+                        ft.result(timeout=60)
+                return
+            par = par.f_back
+
+    sys.setprofile(ret_profile)
+    try:
+        wf.main(RUN.name)
+    finally:
+        sys.setprofile(None)
+        wf.ThreadPoolExecutor = live_tpe
+else:
+    wf.main(RUN.name)
 '''
 
 
@@ -682,6 +771,112 @@ if err_b4 is None:
     leg("b4-deferred-one", hand_b4 == 1 and not evs(rb4, "terminal_handoff.bounded"),
         "one quiescent handoff, no bounded event",
         (hand_b4, len(evs(rb4, "terminal_handoff.bounded"))))
+
+# ---- B1c: an aged timed hold WITHOUT a default must not jump a plain hold --
+G_B1C = [
+    {"id": "Z", "type": "gate", "question": "Z?", "options": ["go"]},
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"],
+     "hold_timeout": 1},
+]
+r_an = mkrun("leg_b1c_aged_no_default", G_B1C)
+_byid_an = {n["id"]: n for n in G_B1C}
+(r_an / "gates" / "A.held.json").write_text(json.dumps(wfcommon.held_face(
+    wfcommon.efp(_byid_an, _byid_an["A"]), time.time() - 20)))
+p_an, err_an = drive(r_an, timeout=8)
+leg("b1c-aged-no-default", err_an is None, "runner terminated", err_an)
+if err_an is None:
+    names_an = [f"{e.get('event')}:{e.get('node', '')}" for e in events(r_an)]
+    leg("b1c-aged-no-default", exit_reason(r_an) == "held at Z"
+        and rec_status(r_an, "A") in (None, "pending"),
+        "aged no-default timed A defers; plain Z declared first parks first",
+        (exit_reason(r_an), rec_status(r_an, "A"), names_an[:12]))
+    leg("b1c-aged-no-default",
+        "gate.held:Z" in names_an and not evs(r_an, "gate.expired", "A"),
+        "Z is announced; aged no-default A never expires into a resident park",
+        (names_an, len(evs(r_an, "gate.expired", "A"))))
+
+# ---- B3b: a real UI receipt landing after the cap's signature sample -------
+G_B3L = [
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+    {"id": "G", "type": "gate", "after": ["A"], "question": "G?",
+     "options": ["go"]},
+    {"id": "C", "type": "agent", "after": ["A"], "goal": "AGENTC-work"},
+]
+r_late = mkrun("leg_b3b_late_answer", G_B3L)
+answer(r_late, G_B3L, "G")
+p_late, err_late = hooked_drive(r_late, "sig-late-answer", timeout=40)
+leg("b3b-late-answer", err_late is None, "runner terminated", err_late)
+if err_late is None:
+    hand_late = sum(1 for e in events(r_late) if e.get("event") == "run.resumed"
+                    and e.get("reason") == "terminal_handoff")
+    leg("b3b-late-answer", exit_reason(r_late) == "done"
+        and rec_status(r_late, "A") == "done"
+        and rec_status(r_late, "G") == "done"
+        and rec_status(r_late, "C") == "done",
+        "a UI answer landing after the bound signature sample is consumed, not stranded",
+        (exit_reason(r_late), rec_status(r_late, "A"),
+         rec_status(r_late, "G"), rec_status(r_late, "C")))
+    leg("b3b-late-answer", hand_late == 9
+        and not evs(r_late, "terminal_handoff.bounded"),
+        "the fresh answer resets the cap (9 handoffs, no bounded event)",
+        (hand_late, len(evs(r_late, "terminal_handoff.bounded"))))
+
+# ---- B3b: canonical answers to already-settled gates are not progress ------
+G_B3S = [
+    {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+    {"id": "G", "type": "gate", "after": ["A"], "question": "G?",
+     "options": ["go"]},
+    {"id": "X", "type": "echo", "output": {"revision": 0}},
+] + [{"id": f"Z{i}", "type": "gate", "question": "Z?", "options": ["go"]}
+     for i in range(10)]
+r_set = mkrun("leg_b3b_settled_answers", G_B3S)
+answer(r_set, G_B3S, "G")
+p_set, err_set = hooked_drive(r_set, "sig-settled-answers", timeout=40)
+leg("b3b-settled-answers", err_set is None, "runner terminated", err_set)
+if err_set is None:
+    hand_set = sum(1 for e in events(r_set) if e.get("event") == "run.resumed"
+                   and e.get("reason") == "terminal_handoff")
+    bset = evs(r_set, "terminal_handoff.bounded")
+    leg("b3b-settled-answers", hand_set == 8
+        and len(bset) == 1 and bset[0].get("gates") == ["G"],
+        "settled-gate answers do not reset the cap; bound at 8 naming only G",
+        (hand_set, bset))
+    leg("b3b-settled-answers", exit_reason(r_set) == "held at A",
+        "run exits with its held verdict", exit_reason(r_set))
+
+# ---- B3c: a lane retiring inside the guard -> re-entry window re-passes ----
+# SIB (sy342_29 legO): H plain hold, L SLEEP 1, W timer after L, post after W,
+# ship after H. Retirement is forced at BOTH placements: the re-entry `_live()`
+# call and the added deferred-answer read (`gate_answer_valid` scan).
+G_LEGO = [
+    {"id": "H", "type": "gate", "question": "hold? answer go",
+     "options": ["go"]},
+    {"id": "L", "type": "agent", "goal": "L-work SLEEP 1"},
+    {"id": "W", "type": "gate", "after": ["L"], "wait": {"wait_s": 1}},
+    {"id": "post", "type": "agent", "after": ["W"], "goal": "POST-work"},
+    {"id": "ship", "type": "agent", "after": ["H"], "goal": "SHIP-work"},
+]
+for _mode in ("lego-retire-serve", "lego-retire-scan"):
+    r_lg = mkrun("leg_b3c_" + _mode.replace("-", "_"),
+                 [dict(n) for n in G_LEGO])
+    p_lg, err_lg = hooked_drive(r_lg, _mode, timeout=40)
+    leg(f"b3c-{_mode}", err_lg is None, "runner terminated", err_lg)
+    if err_lg is None:
+        ev_lg = events(r_lg)
+        names_lg = [f"{e.get('event')}:{e.get('node', '')}:{e.get('by', '')}"
+                    for e in ev_lg]
+        wpark = any(e.get("event") == "gate.parked" and e.get("node") == "W"
+                    for e in ev_lg)
+        wrel = any(e.get("event") == "gate.released" and e.get("node") == "W"
+                   and e.get("by") == "timer" for e in ev_lg)
+        leg(f"b3c-{_mode}", exit_reason(r_lg) == "held at H"
+            and rec_status(r_lg, "W") == "done"
+            and rec_status(r_lg, "post") == "done"
+            and wpark and wrel
+            and not evs(r_lg, "gate.wait_timeout", "W"),
+            "forced retirement re-passes: W parks/releases by timer, post finishes, then held at H",
+            (exit_reason(r_lg), rec_status(r_lg, "W"),
+             rec_status(r_lg, "post"), wpark, wrel, names_lg[:20]))
 
 if fails:
     print(f"FAILS {len(fails)}")
