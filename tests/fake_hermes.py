@@ -1058,6 +1058,25 @@ if _FAKE_MODE == "early":          # writes stdout, then keeps cooking (mid-run 
 if _FAKE_MODE == "bad_schema":     # valid json fence that fails the node's schema
     print("```json\n" + json.dumps({"wrong": True}) + "\n```")
     sys.exit(0)
+if _FAKE_MODE == "schema_hold_correction":   # est-sy342.179 M-leg: first answer
+    # is schema-invalid; the runner's correction re-drive (attempt 1, prompt
+    # carries the schema note) latches FAKE_SCHEMA_HOLD_MARK and HOLDS until
+    # FAKE_SCHEMA_HOLD_RELEASE exists (bounded by FAKE_SCHEMA_HOLD_MAX), so the
+    # test can read the attempt-1 spawn marker and the replay scan WHILE the
+    # leg is still running, then answers valid once released.
+    if "failed schema validation" in q:
+        _mk = os.environ.get("FAKE_SCHEMA_HOLD_MARK")
+        if _mk:
+            with open(_mk, "a") as _fh:
+                _fh.write(str(os.getpid()) + "\n")
+        _rel = os.environ.get("FAKE_SCHEMA_HOLD_RELEASE")
+        _end = time.time() + float(os.environ.get("FAKE_SCHEMA_HOLD_MAX", "45"))
+        while time.time() < _end and _rel and not os.path.exists(_rel):
+            time.sleep(0.05)
+        print("```json\n" + json.dumps({"result": "corrected"}) + "\n```", flush=True)
+    else:
+        print("```json\n" + json.dumps({"wrong": True}) + "\n```", flush=True)
+    sys.exit(0)
 # ---- #107 enum-enforcement modes (prompt-scoped; the retry seam is visible
 # because the runner's attempt_note lands in the retry's prompt text) ----
 if _FAKE_MODE == "enum_out_then_in":  # first answer out-of-set, retry answers in-set

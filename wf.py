@@ -3189,7 +3189,7 @@ def _node_file(node, index):
     return node["id"] + (f".{index}" if index is not None else "")
 
 def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, started=None,
-                       prompt_path=None, started_ns=None, managed=None):
+                       prompt_path=None, started_ns=None, managed=None, idig=None):
     """Q1 spawn-time record, written at TWO instants of every spawn (est-w95h7):
     BEFORE the exec with pid=None (the started marker: a crash anywhere after it
     settles from this file's own name) and again after the exec with the proven
@@ -3210,6 +3210,15 @@ def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, st
     rec.update(_profile_evidence(node))
     if prompt_path:
         rec["prompt_path"] = str(prompt_path)   # A1: the prompt as sent, durable in logs/
+    if isinstance(idig, str) and idig:
+        # est-sy342.179 (FU-A): the spawn-time marker of a DYNAMIC fan leg
+        # carries the SAME dispatch digest the commit stamps. The digest is
+        # known at spawn (the value is the one being dispatched), and without
+        # it an over-cap marker has neither slot nor digest: the replay scan
+        # reads it unbound, so a replay-only cutoff treats the interrupted leg
+        # as un-started and cancels it instead of re-driving it. Scoped to the
+        # record's own key family by the scan's bind, exactly like a commit.
+        rec["idig"] = idig
     p = run / "nodes" / f"{_node_file(node, index)}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=str))
@@ -3302,6 +3311,13 @@ def commit_item_record(run, node, byid, index, result):
     rec = dict(rec)
     rec["status"] = rec_status
     rec["committed_at"] = now()
+    if adopted and not result.get("idig"):
+        # est-sy342.179 (FU-A x FU-E): a dynamic leg's spawn-time marker now
+        # carries the dispatch digest, so an over-cap `running` marker binds;
+        # an ADOPTED retire with no proven capture must not inherit that stamp
+        # — the adopted-merge law says such a row stands unproved (absence,
+        # not a label), so the digest leaves with the item it would name.
+        rec.pop("idig", None)
     # bd_2026-11-25-cj2 (item source, frozen-record repair): the committed
     # per-item record rides the BASE frozen byte shape — no `item` key is
     # added here. The resolved item is authentic execution evidence the run
@@ -11308,7 +11324,7 @@ def _child_exit_close(w):
 def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering=None, attempt=0, skey=None,
               inputs="", index=None, resume_preamble="",
               seat_cancel=None, seat_hold=None, seat_admit_lock=None, wall_s=None,
-              cue_sink=None):
+              cue_sink=None, idig=None):
     # est-g255 P255-1: seat_cancel is the fan-out's quorum cancel Event — it
     # aborts a seat wait and blocks the atomic spawn exactly like meta['_stop'].
     # seat_hold (fan-out items only) is a list the caller owns: a cleanly ended
@@ -12005,7 +12021,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # stamps the proven pid over the marker.
                 try:
                     write_spawn_record(run, node, byid, index, spawn_no, cmd, lp, None,
-                                       skey, prompt_path=str(pp), managed=_managed)
+                                       skey, prompt_path=str(pp), managed=_managed, idig=idig)
                 except OSError as e:
                     logf.close()
                     return _spawn_denial(spawn_no, f"started marker could not be written: {e}",
@@ -12115,7 +12131,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         try:
             write_spawn_record(run, node, byid, index, spawn_no, spawn_cmd, lp, proc.pid, skey,
                                started_iso, prompt_path=str(pp), started_ns=started_ns,
-                               managed=_managed)
+                               managed=_managed, idig=idig)
         except Exception as e:
             log(run, "spawn.record.error", node=node["id"], error=f"{type(e).__name__}: {e}")
         # #8 spawn-ledger: the child is legible from the moment its spawn record is.
@@ -12884,7 +12900,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                       attempt=attempt + 1, skey=skey, inputs=inputs, index=index,
                       resume_preamble="\n\n".join(p for p in (resume_preamble, hint) if p),
                       seat_cancel=seat_cancel, seat_hold=seat_hold,
-                      seat_admit_lock=seat_admit_lock)  # est-g255 r2 R1: admit atomicity survives the correction re-drive
+                      seat_admit_lock=seat_admit_lock,
+                      idig=idig)  # est-g255 r2 R1: admit atomicity survives the correction re-drive; est-sy342.179: the dispatch digest survives it too
         r["ms"] = r.get("ms", 0) + ms   # wall time of BOTH attempts
         return r
     eclass = "schema"   # sprint101 #3: was 'no_json' when unparseable, 'schema' when invalid
@@ -14749,7 +14766,13 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 replayed_idx.add(_i)
                 if _irec.get("status") == "done":
                     done_count[0] += 1
-            started_marker = {int(s) for s in _started_legs if 0 <= int(s) < len(items)}
+            # est-sy342.179 (FU-C): the scan already bounds a DYNAMIC marker
+            # by the roster it was handed (`_dynamic_leg_is_bound` returns
+            # unbound outside 0..len(roster)), and `one()` below only ever
+            # visits i < len(items) — so the set needs no roster filter of its
+            # own; only the string->int key conversion remains (the record
+            # walk hands back decimal stems).
+            started_marker = {int(s) for s in _started_legs}
             # A cutoff whose quorum is satisfied by the standing receipts
             # ALONE fires the same cancel branch the first live completion
             # would fire: the replayed legs do NOT skip the transition, they
@@ -14934,7 +14957,9 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                      skey=sk, inputs=inputs_txt, index=i, resume_preamble=resume_preamble,
                                      seat_cancel=_cancel_ev, seat_hold=held,
                                      seat_admit_lock=lock,
-                                     cue_sink=census["injected"], **kw)
+                                     cue_sink=census["injected"],
+                                     idig=(wfcommon.item_dispatch_digest(item)
+                                           if dynamic_fanout else None), **kw)
                 def spawn(resume_preamble="", **kw):
                     # est-g255 P255-1: only a DONE answer can trip quorum, so only
                     # its seat stays deferred until one()'s quorum block below; any

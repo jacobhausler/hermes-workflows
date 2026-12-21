@@ -192,7 +192,7 @@ def normalize(value, paths):
                  'idig',                # est-sy342.158 sanctioned delta: the per-item dispatch digest (SHA-256 of
                                         # the canonical dispatch bytes) stamped on dynamic item records at commit —
                                         # fixed width, never the payload. The frozen v1.0.15 baseline predates the
-                                        # stamp; its presence and 64-hex shape are proven by leg G1b of
+                                        # stamp; its presence and [0-9a-f]{64} shape are proven by leg G1b of
                                         # tests/test_fan_redrive_preserve_sy342_40.py, not by the golden.
                  'plugin_version',      # ra-plan#125-1/2 (est-ciin): unconditional provenance stamp —
                                         # sanctioned delta like `started`: its VALUE is the repo's own
