@@ -115,6 +115,7 @@ try:
             "this is an environment gap, not the r5 tripwire firing.")
 except Exception:
     _S4_NO_PARSER = ""
+_S4_RAN = []                                  # legs that really executed, not skipped
 with tempfile.TemporaryDirectory(prefix="shelf71b-") as td2:
     sb = Path(td2)
     canary = sb / "canary"                      # what the owner configured
@@ -149,6 +150,7 @@ with tempfile.TemporaryDirectory(prefix="shelf71b-") as td2:
             print("SKIP S4a control: unpinned door leaks into the settings canary — "
                   + _S4_NO_PARSER)
         else:
+            _S4_RAN.append("S4a")
             check("S4a control: unpinned door leaks into the settings canary",
                   (canary / "library" / "s4-leak.json").exists()
                   and not (scratch / "library" / "s4-leak.json").exists(),
@@ -166,6 +168,7 @@ with tempfile.TemporaryDirectory(prefix="shelf71b-") as td2:
             print("SKIP S4c owner canary STAYS EMPTY under the pinned mechanism — "
                   + _S4_NO_PARSER)
         else:
+            _S4_RAN.append("S4c")
             check("S4c owner canary STAYS EMPTY under the pinned mechanism",
                   leaked == ["library/s4-leak.json"], f"canary: {leaked}")
         # (c) the pinned door's own resolution proves the pin, not just the files
@@ -179,6 +182,28 @@ with tempfile.TemporaryDirectory(prefix="shelf71b-") as td2:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+# est-sy342.176 FU-1 (HOLD fj-review:17): the SKIP guard above is only as honest as the
+# probe it reads. Forcing `_S4_NO_PARSER` non-empty while a parser IS importable stayed
+# green (2 SKIP, ALL PASS), so "still checks YAML when a parser is present" rested on the
+# probe alone. Read parser presence a SECOND, independent way and demand the guard and the
+# executed-leg list agree with it: parser importable => S4a and S4c ran, no skip reason;
+# no parser => both skipped, reason printed.
+def _yaml_parser_present_71():
+    try:
+        from wfcommon import _yaml_load as _probe
+        _probe("a: 1")
+        return True
+    except Exception:
+        return False
+
+
+_S4_PARSER = _yaml_parser_present_71()
+check("S4e the YAML skip guard is honest: with a parser importable S4a/S4c really ran, and "
+      "with none both skipped (est-sy342.176 FU-1)",
+      _S4_RAN == (["S4a", "S4c"] if _S4_PARSER else [])
+      and (not _S4_NO_PARSER) == _S4_PARSER,
+      f"parser={_S4_PARSER} ran={_S4_RAN} skip_reason={_S4_NO_PARSER[:80]!r}")
 
 # ---- S5: execute the golden fixture's REAL save, not a token-presence audit. ----
 # Its patch.dict(clear=True) must not lift the env pin at the actual save;
@@ -382,6 +407,9 @@ SUBPROC_INHERIT_COUNT = 131
 # so the file is NAMED here — no general parameter-flow rule (operator ruling). When the
 # file adopts the helper or filters its spawn env, delete the row and lower
 # SUBPROC_INHERIT_COUNT in the same commit (FU-B law), pinned by the S6c ledger leg.
+# An adoption is the legitimate pay-off, so it ALSO deletes the named S6c pin below
+# (`test_lane_kill_parked_orcj9161.py` in `_subproc`), which otherwise prints "(row
+# deleted?)" at a pay-off that did nothing wrong (est-sy342.176 FU-C).
 SUBPROC_INHERIT_LEDGER = {
     "test_lane_kill_parked_orcj9161.py":
         "start_runner(rid, env) :200/:201 fed dict(os.environ, …) via envp :449 / env1 :544 / env2 :650 / env3 :708",
@@ -809,13 +837,66 @@ if _R2NAME in _scrub_audit({_R2NAME: _R2BODY})[2]:
     _filtered_wrong.append("a keyword env=dict(os.environ) on a CONTINUATION line was "
                            "still read as a binding — the anchor matched the start of a "
                            "line, not of a statement (est-sy342.162 B1 R2)")
+# est-sy342.176 FU-A: the COPY loop carries the same bracket filter as the binder loop, and
+# it was unpinned — deleting `if not _at_depth0(_sp, m.start(1)): continue` from
+# `_env_carriers` left this file at 131/ALL PASS. A copy-shaped keyword inside an open
+# bracket (`foo(…, e=dict(env))` same line; `foo(1,\n    e=env.copy())` continuation
+# line) is an ARGUMENT, not a binding of `e`, so the name `e` must not become a carrier and
+# a filtered `env=e` door spawn stays clean.
+_R8NAME, _R8BODY = "test_subproc_env_kwcopy.py", (
+    'env = dict(os.environ)\n'
+    'foo(something=1, e=dict(env))\n'
+    'e = {k: v for k, v in os.environ.items()'
+    ' if not k.startswith(("HERMES_", "WF_"))}\n'
+    + _SPAWN + ", env=e)")
+_R9NAME, _R9BODY = "test_subproc_env_kwcopy_cont.py", (
+    'env = dict(os.environ)\n'
+    'foo(1,\n'
+    '    e=env.copy())\n'
+    'e = {k: v for k, v in os.environ.items()'
+    ' if not k.startswith(("HERMES_", "WF_"))}\n'
+    + _SPAWN + ", env=e)")
+if _R8NAME in _scrub_audit({_R8NAME: _R8BODY})[2]:
+    _filtered_wrong.append("a copy-shaped KEYWORD argument (foo(…, e=dict(env))) was read "
+                           "as a binding of e, so the filtered door spawn `env=e` was "
+                           "counted (est-sy342.176 FU-A)")
+if _R9NAME in _scrub_audit({_R9NAME: _R9BODY})[2]:
+    _filtered_wrong.append("a copy-shaped KEYWORD argument on a CONTINUATION line "
+                           "(foo(1, e=env.copy())) was read as a binding of e, so the "
+                           "filtered door spawn `env=e` was counted (est-sy342.176 FU-A)")
+# est-sy342.176 FU-B (ruled boundary, recorded here so it cannot drift silently): a
+# PARAMETER DEFAULT, `def spawn(env=dict(os.environ))` with the door spawn fed by that
+# parameter, is read as an ARGUMENT by the bracket filter and is NOT counted at this head
+# (the pre-B1 line-start anchor counted it). The operator ruling forbids a parameter-flow
+# rule, so NOT counted is the law; when a real tests/ file first uses this shape it takes
+# an explicit SUBPROC_INHERIT_LEDGER row. Pinned in that direction: a binder change that
+# flips it surfaces HERE instead of quietly moving the census.
+_PBNAME, _PBBODY = "test_subproc_env_paramdefault.py", (
+    'def spawn(env=dict(os.environ)):\n'
+    '    subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", "g.json"], env=env)\n'
+    'spawn()\n')
+_boundary_flipped = []
+if _PBNAME in _scrub_audit({_PBNAME: _PBBODY})[2]:
+    _boundary_flipped.append("the parameter-default shape (def spawn(env=dict(os.environ)) "
+                             "… env=env) was counted — the ruled boundary moved; either "
+                             "restore the bracket filter or record the shape as an explicit "
+                             "SUBPROC_INHERIT_LEDGER row (est-sy342.176 FU-B)")
 # est-sy342.162 B1: every explicit census row must land in the live counted set — the
 # `<=` cap can never go red at zero, so a silently dropped row would be invisible.
 _ledger_blind = sorted(n for n in SUBPROC_INHERIT_LEDGER if n not in _subproc)
 # The B1 row is also pinned BY NAME: deleting it entirely would free a real inheritor
 # under the `<=` cap, and the operator ruling says the file must stay counted.
 if "test_lane_kill_parked_orcj9161.py" not in _subproc:
-    _ledger_blind.append("test_lane_kill_parked_orcj9161.py (row deleted?)")
+    if "test_lane_kill_parked_orcj9161.py" in _FILES \
+            and _scrubbed(_FILES["test_lane_kill_parked_orcj9161.py"]):
+        _ledger_blind.append(
+            "test_lane_kill_parked_orcj9161.py adopted the helper/marker — a legitimate "
+            "pay-off: delete this named pin AND the SUBPROC_INHERIT_LEDGER row, and lower "
+            "SUBPROC_INHERIT_COUNT in the same commit (est-sy342.176 FU-C)")
+    else:
+        _ledger_blind.append(
+            "test_lane_kill_parked_orcj9161.py (row deleted? it is still an inheriting "
+            "spawn, so put the row back)")
 _S6C_BITS = []
 if _subproc_blind:
     _S6C_BITS.append("not counted: " + ", ".join(_subproc_blind))
@@ -823,6 +904,8 @@ if _filtered_wrong:
     _S6C_BITS.append("clean shape miscounted: " + "; ".join(_filtered_wrong))
 if _ledger_blind:
     _S6C_BITS.append("explicit census row not counted: " + ", ".join(_ledger_blind))
+if _boundary_flipped:
+    _S6C_BITS.append("ruled boundary moved: " + "; ".join(_boundary_flipped))
 check("S6c …and the subprocess leg counts every inheriting spelling AT ITS OWN SPAWN — "
       "`dict(os.environ…)`, `{**os.environ…}`, bare `os.environ`, `os.environ.copy()`, a "
       "spawn call naming no `env=` keyword, an env carried in a variable bound to a "
@@ -830,10 +913,12 @@ check("S6c …and the subprocess leg counts every inheriting spelling AT ITS OWN
       "an argv variable spawned with no env= — while a filtered "
       "spawn env, an unrelated subprocess's counted env, and an unrelated call's keyword "
       "`env=` re-bound to a filtered dict (same-line or continuation-line) stay clean, and "
-      "every explicit ledger row lands in the census, so the predicate "
+      "every explicit ledger row lands in the census, the ruled parameter-default boundary "
+      "stays where the ruling put it, so the predicate "
       "cannot silently go blind (est-sy342.141 FU-C, HOLD 7580221659 cure (a); "
-      "est-sy342.153 FU-A/FU-B/FU-C/FU-D; est-sy342.162 F1/B1)",
-      not _subproc_blind and not _filtered_wrong and not _ledger_blind,
+      "est-sy342.153 FU-A/FU-B/FU-C/FU-D; est-sy342.162 F1/B1; est-sy342.176 FU-A/FU-B)",
+      not _subproc_blind and not _filtered_wrong and not _ledger_blind
+      and not _boundary_flipped,
       " / ".join(_S6C_BITS))
 
 # FU-B's own teeth: the three ledger assertions must each fire on the mutation they claim
