@@ -241,7 +241,7 @@ regex:^hermes plugins install jacobhausler/hermes-workflows$
 # owner path is load-bearing for the published media; anchored to the exact
 # repository host/path so no other jacob/nous occurrence is covered.
 regex:^.*github\.com/jacobhausler/hermes-workflows(\s|\)|\]|$)
-regex:^.*github\.com/jacobhausler/hermes-workflows/(releases/tag|tree)/v2\.8\.2
+regex:^.*github\.com/jacobhausler/hermes-workflows/(releases/tag|tree)/v2\.8\.3
 regex:^.*raw\.githubusercontent\.com/jacobhausler/hermes-workflows/
 
 # Public provider IDs from upstream hermes_cli/auth.py PROVIDER_REGISTRY,

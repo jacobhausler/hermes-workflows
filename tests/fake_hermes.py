@@ -17,7 +17,8 @@ if args[:2] == ["chat", "--help"]:   # capability probes (wf.py): the s20
     # exit 0 like the real argparse; write no logs, no answers, so a probe never
     # looks like a spawn to a spawn-counting pin.
     # FAKE_DT_CAP=1 advertises --display-title; FAKE_MANAGED_CAP=1 advertises
-    # --managed; FAKE_MANAGED_NEARLINE=1 advertises a `--managed-x` lookalike and
+    # --managed; FAKE_MPR_CAP=1 advertises --max-provider-requests (the capped
+    # child flag; default absent = stock CLI); FAKE_MANAGED_NEARLINE=1 advertises a `--managed-x` lookalike and
     # the bare word "managed" in prose but NOT the option (the exact-token law);
     # FAKE_DT_PROBE_FAIL=1 prints the table then dies (rc=3 — an UNRELIABLE
     # answer, not a silent one);
@@ -38,6 +39,8 @@ if args[:2] == ["chat", "--help"]:   # capability probes (wf.py): the s20
     print("usage: fake hermes chat [-h] [--query-file PATH] [--oneshot] [-Q]")
     if os.environ.get("FAKE_DT_CAP") == "1":
         print("  --display-title LABEL   display-only session label (creation metadata)")
+    if os.environ.get("FAKE_MPR_CAP") == "1":
+        print("  --max-provider-requests N   refuse provider requests past N")
     if os.environ.get("FAKE_MANAGED_CAP") == "1":
         print("  --managed               run this turn in a managed out-of-process worker")
     if os.environ.get("FAKE_MANAGED_NEARLINE") == "1":

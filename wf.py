@@ -11122,6 +11122,21 @@ def _cli_display_title_capable(meta):
     return "--display-title" in tokens
 
 
+def _cli_max_provider_requests_capable(meta):
+    # HW-CEIL: MEASURED CLI capability for the capped-child flag, same shared
+    # `chat --help` read as display-title/managed. A stock CLI's argparse does
+    # not know `--max-provider-requests` and exits 2 on the unknown option, so a
+    # blind append kills every capped child before it starts work. Exact token,
+    # never a substring. None = undecidable probe death: the caller fails closed
+    # (a declared ceiling is a budget contract); False = a clean table without
+    # the flag: the caller omits the flag and relies on the runner-side telemetry
+    # ceiling (node_telemetry.py sidecar, sampled by the poll loop).
+    rc, tokens, death = _cli_help_probe(meta)
+    if rc != 0 or death:
+        return None
+    return "--max-provider-requests" in tokens
+
+
 def _cli_child_managed_outcome(meta):
     # est-sy342.127: does THIS `hermes_bin`'s chat subcommand accept `--managed`?
     # Derived from the runner's ONE shared help read (H2), so it rides the same
@@ -11449,7 +11464,24 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     detail="child CLI does not advertise --display-title; pair "
                            "omitted (argv identical to pre-label shape)")
     if node.get("max_api_calls") is not None:
-        cmd += ["--max-provider-requests", str(node["max_api_calls"])]
+        # HW-CEIL: capability-gated like display-title — a stock CLI would die
+        # rc=2 on an unknown flag. Absent → omit and let the runner-side sidecar
+        # ceiling enforce; undecidable probe → fail closed typed.
+        _mcap = _cli_max_provider_requests_capable(meta)
+        if _mcap is None:
+            return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): "
+                                   f"--max-provider-requests capability probe undecidable "
+                                   f"on launcher {meta.get('hermes_bin')!r}; refused the spawn")
+        log(run, "dispatch.plan", node=node["id"], spawn=spawn_no,
+            max_provider_requests="carried" if _mcap else "omitted")
+        if _mcap:
+            cmd += ["--max-provider-requests", str(node["max_api_calls"])]
+        else:
+            log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
+                kind="max_provider_requests_unsupported",
+                detail="child CLI does not advertise --max-provider-requests; "
+                       "flag omitted; the runner-side telemetry ceiling still "
+                       "applies to the declared max_api_calls")
     if node.get("model"): cmd += ["-m", node["model"]]
     if node.get("provider"): cmd += ["--provider", node["provider"]]
     # est-3acn #483 (the est-yq2xq funnel strip is DELETED — the gateway ships
@@ -11557,6 +11589,12 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # probe-death site above) — the node.failed commit is the one channel.
         return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): display-title pair "
                                        "reached the argv under a not-capable CLI measurement")
+    if (node.get("max_api_calls") is not None
+            and "--max-provider-requests" in cmd
+            and _cli_max_provider_requests_capable(meta) is False):
+        return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): "
+                               "--max-provider-requests reached the argv under a "
+                               "not-capable CLI measurement")
     # est-sy342.127: run this child's turn OUT OF PROCESS (`--managed`, the M1
     # step of the gateway layer-e ladder — issue #849 comment 7573250569: owner
     # control p50 42-75 ms against 431 ms-3.7 s in process, zero create failures
