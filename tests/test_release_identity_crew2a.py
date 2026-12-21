@@ -457,7 +457,7 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # est-h2pna: include[].after is a new authoring key on include
                        # directives (plus seeded bead_close render and a new knob) =>
                        # feature floor. Retires when the next cut folds the fragment.
-                       "est-h2pna": "minor"}
+                       "100": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()
