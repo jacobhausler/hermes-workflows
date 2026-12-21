@@ -1733,6 +1733,11 @@ AGENT_KEYS = _NODE_SHARED_KEYS | {"goal", "context", "schema", "model", "provide
               # the wave boundary instead of a spawn. See CONSOLIDATE_KEYS.
               "consolidate",
               "tier", "shape", "repo", "bead_close",
+              # est-ei6zk: agent-mode switch. `"single_call"` makes the node a
+              # tools-free one-model-call node (the child gets the CLI's empty
+              # toolset selection, so zero tools exist to start a loop);
+              # absent/`"agent"` keeps the ordinary agent spawn byte-identical.
+              "mode",
               # est-bwv0h: door-time parameter seam — presence gate + conditional patch
               "where", "by",
               # #24/#25: fail-closed pinned routes. Default TRUE for nodes
@@ -2315,6 +2320,23 @@ SHAPE_PRESETS = {
     "review":  {"max_turns": 65,  "timeout": 2400},
     "publish": {"max_turns": 75,  "timeout": 1500},
 }
+# est-ei6zk: tools-free single-call agent mode. `mode: "single_call"` spawns a
+# child with the CLI's explicit empty toolset selection (the argv carries the
+# tools flag with a comma-only value, which the CLI resolves to toolsets: [] —
+# the core's documented zero-tools form), so the child holds zero tools, makes
+# exactly one model call, and has no tool loop to run. The preset is the small
+# bound on that one call: turn headroom for one schema-correction retry, and a
+# 5-minute wall. Existing agent nodes (mode absent or "agent") are untouched.
+AGENT_MODES = ("agent", "single_call")
+SINGLE_CALL_MODE = "single_call"
+SINGLE_CALL_PRESET = {"max_turns": 2, "timeout": 300}
+# The argv pair that selects zero tools on the child CLI: `-t` with a
+# comma-only value. The CLI's policy splitter filters the empty names into the
+# explicit empty list (toolsets: []), which core treats as "no tools at all"
+# (tools/toolsets.py _get_platform_tools: an explicitly saved empty list means
+# zero toolsets with no MCP/context-engine merge). Probed live on the estate
+# core: the child session's tool pin is {"tools": []} and api_call_count == 1.
+SINGLE_CALL_TOOLS_ARGV = ("-t", ",")
 # Use the build census bucket for unshaped budgets, not for lane rules. The
 # pooled p95 is not recoverable from per-shape p95s and sample counts; keep
 # the existing numbers until a comparable raw census supports a decision.
@@ -2437,13 +2459,20 @@ def apply_graph_defaults(graph):
                       "msg": f"shape {n['shape']!r} invalid; allowed: "
                              f"{sorted(SHAPE_PRESETS)}"}]))
             preset = _budget_preset(n)
+            single_call = n.get("mode") == SINGLE_CALL_MODE
             for k in ("max_turns", "timeout"):
                 if n.get(k) is None:
                     # precedence: an author-named shape preset is per-node
                     # intent and wins; otherwise graph defaults fill, with the
                     # unshaped budget as the floor ([D] smart default).
-                    v = preset.get(k) if n.get("shape") is not None else \
-                        defaults.get(k, preset.get(k))
+                    # est-ei6zk: a single_call node takes its own small preset
+                    # (one model call, no tool loop) and never inherits a wide
+                    # graph default or a shape row.
+                    if single_call:
+                        v = SINGLE_CALL_PRESET.get(k)
+                    else:
+                        v = preset.get(k) if n.get("shape") is not None else \
+                            defaults.get(k, preset.get(k))
                     if v is not None:
                         n[k] = v
             for k in ("schema", "reasoning", "provider", "model"):
@@ -2551,6 +2580,8 @@ def _lane_wall_seconds(node, defaults):
             return None  # invalid shape name: the validator owns the defect
         v = preset.get("timeout")
         return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+    if node.get("mode") == SINGLE_CALL_MODE:
+        return SINGLE_CALL_PRESET["timeout"]
     if isinstance(defaults, dict):
         d = defaults.get("timeout")
         if isinstance(d, (int, float)) and not isinstance(d, bool) and d > 0:
@@ -3315,6 +3346,30 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             shp = n.get("shape")
             if shp is not None and shp not in SHAPE_PRESETS:
                 E(nid, "shape", f"shape {shp!r} invalid; allowed: {sorted(SHAPE_PRESETS)}")
+            # est-ei6zk: agent mode switch. `single_call` is the tools-free
+            # one-model-call node: it has no tools, so shapes/lanes/fan-out/
+            # publishing/closing are refused rather than silently inert, and
+            # its turn budget is capped at the one-call preset.
+            if "mode" in n:
+                md = n.get("mode")
+                if not isinstance(md, str) or md not in AGENT_MODES:
+                    E(nid, "mode", f"mode {md!r} invalid; allowed: {list(AGENT_MODES)}")
+                elif md == SINGLE_CALL_MODE:
+                    for _k, _why in (
+                            ("fanout", "single_call nodes make one model call: fanout is not supported"),
+                            ("repo", "single_call nodes have zero tools and cannot own a repo lane"),
+                            ("publishes", "single_call nodes have zero tools and cannot publish"),
+                            ("bead_close", "single_call nodes have zero tools and cannot close a bead"),
+                            ("shape", "shape presets are agent-run budgets; single_call uses its own small preset")):
+                        if n.get(_k) is not None:
+                            E(nid, _k, _why)
+                    if n.get("max_turns") is not None:
+                        _mt = n["max_turns"]
+                        if (not isinstance(_mt, (int, float)) or isinstance(_mt, bool)
+                                or _mt > SINGLE_CALL_PRESET["max_turns"]):
+                            E(nid, "max_turns",
+                              f"single_call max_turns must be <= {SINGLE_CALL_PRESET['max_turns']} "
+                              "(one model call; no tool loop exists)")
             rp = n.get("repo")
             # deep review #29 F3: a mistyped `repo` must never silently disable the
             # lane-clean gate it opts into (123/["x"]/{...}/"" all read as no-declaration

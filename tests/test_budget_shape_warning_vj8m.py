@@ -122,6 +122,24 @@ class BudgetShapeWarning(unittest.TestCase):
             self.assertIs(result.get("ok"), True, result)
             self.assertNotIn("warnings", result)
 
+    def test_single_call_mode_uses_its_own_preset_not_a_shape_row(self):
+        # est-ei6zk: mode single_call bakes its own 2-turn preset; the shape-p95
+        # advisory (build 65) must not fire for a node that declares no shape.
+        node = self.agent(mode="single_call",
+                          schema={"type": "object",
+                                  "properties": {"ok": {"type": "boolean"}},
+                                  "required": ["ok"]})
+        result = self.validate(node)
+        self.assert_ok(result)
+        self.assertNotIn("warnings", result, result)
+        result = self.validate(self.agent(mode="single_call",
+                                          schema={"type": "object",
+                                                  "properties": {"ok": {"type": "boolean"}},
+                                                  "required": ["ok"]},
+                                          timeout=120))
+        self.assert_ok(result)
+        self.assertNotIn("warnings", result, result)
+
     def test_invalid_budgets_still_fail_validation(self):
         for cap in (0, -1, True, "5", 201):
             result = self.validate(self.agent(shape="review", max_turns=cap))

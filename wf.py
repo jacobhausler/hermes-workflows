@@ -4463,6 +4463,8 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
     whose cue EXISTS after this call — injected now or claimed by a prior
     generation — is booked there, so the straggler audit row answers
     'which open items were already cued?' from memory, not events.jsonl."""
+    if node.get("mode") == wfcommon.SINGLE_CALL_MODE:
+        return True    # est-ei6zk: tools-free one-call node cannot persist work; no cue
     if not (isinstance(max_turns, int) and not isinstance(max_turns, bool)
             and max_turns > 0) or not skey:
         return True                                  # uncapped/unobservable: nothing to do
@@ -11469,6 +11471,14 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # est-nay3w: the child's OWN node dir, also handed to the CLI as `--in` below.
     wd = str(child_work_dir(run, node, index))
     cmd = [meta["hermes_bin"], "-p", node["profile"], "chat", "--query-file", str(pp), "--oneshot", "-Q", "--source", "workflow"] if route else [meta["hermes_bin"], "chat", "--query-file", str(pp), "--oneshot", "-Q", "--source", "workflow"]
+    # est-ei6zk: tools-free single-call mode. The child gets the CLI's explicit
+    # empty toolset selection (comma-only value -> toolsets: []), so its tool
+    # pin is {"tools": []} and one model call answers the reply contract: no
+    # tools exist to start a loop. Existing agent nodes add no argv bytes.
+    if node.get("mode") == wfcommon.SINGLE_CALL_MODE:
+        cmd += list(wfcommon.SINGLE_CALL_TOOLS_ARGV)
+        log(run, "dispatch.plan", node=node["id"], spawn=spawn_no,
+            mode=wfcommon.SINGLE_CALL_MODE, toolsets="none")
     # Deterministic child→session join (papercut 2026-09-23: no per-node tokens/liveness):
     # `--continue <key> --create-if-missing` makes the child's sessions row carry title=<key>,
     # so the read model can join state.db live counters (tokens, api/tool calls,
