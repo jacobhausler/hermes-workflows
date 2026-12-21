@@ -2052,7 +2052,7 @@ check("M0 (RED when the correction re-drive drops the digest: the attempt-1 mark
       _M_MARK.exists() and _marker19.get("status") == "running"
       and _marker19.get("idig") == wfcommon.item_dispatch_digest(_M_ITEMS[0])
       and not (r19 / "fanout-inputs" / "f.json").exists()
-      and _p19 == [] and _f19 == [] and _s19 == ["0"],
+      and not _p19 and _f19 == [] and _s19 == ["0"],
       json.dumps({"mark": _M_MARK.exists(), "status": _marker19.get("status"),
                   "idig": _marker19.get("idig"),
                   "want": wfcommon.item_dispatch_digest(_M_ITEMS[0]),
