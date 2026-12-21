@@ -142,6 +142,10 @@ mirrored rules):
     unbound and a replay-only cutoff cancelled it instead of re-driving it.
     The spawn-time marker now carries the same dispatch digest the commit
     stamps (run 16 G0b, run 16c H0-H2), so the exemption holds under the caps.
+  M schema-correction digest carry (run 19, est-sy342.179): run_child's recursive
+    schema-correction re-drive forwards the dispatch digest, so a dynamic
+    over-cap leg whose first answer failed schema validation keeps a BOUND
+    attempt-1 running marker and the replay scan lists it in `started`.
   G-B doc-cap isolation and negative pins (runs 16b/16d, est-sy342.179 FU-D/E):
     run 16b makes every slot FIT and crosses 64 KB on the image alone (the doc
     cap is the gate; the fourth slot is refused and its leg is bound by
@@ -1996,13 +2000,93 @@ check("L2 (teeth: the interleaved indices themselves — a bind that mis-pairs i
                   "moved": {i: rec_sha(r18, f"f.{i}") != _sha18[i] for i in (0, 2)}}))
 
 
+# ============ run 19: M — the dispatch digest survives run_child's
+# SCHEMA-CORRECTION re-drive (est-sy342.179, exact-head hold on #90) =========
+# run_child recursed into itself for the schema-correction re-drive WITHOUT
+# forwarding `idig`, so a dynamic over-cap leg whose first answer failed
+# schema validation overwrote its own spawn marker with a `running` record
+# that carried neither capture slot nor digest: the replay scan read it
+# unbound and a replay-only cutoff would cancel it exactly as FU-A described.
+# The fake answers schema-invalid on attempt 0 and HOLDS on the correction
+# attempt (prompt carries the runner's schema note) until released, so the
+# attempt-1 marker and the scan are read WHILE the leg is running.
+# Mutation: drop `idig=idig` from the recursive run_child call and M0 reddens
+# (the marker has no `idig`; the scan returns started=[]).
+_M_ITEMS = [{"q": "dyn0 DYNMARK0", "blob": "CAP0-" + ("Z" * 24576)}]
+
+
+def dyn_schema_nodes():
+    return [{"id": "src", "type": "echo", "output": {"items": _M_ITEMS}},
+            {"id": "f", "type": "agent", "after": ["src"], "goal": "GOAL-FX40 schema base",
+             "schema": SCHEMA,
+             "fanout": {"items_from": "src.items", "goal": "GOAL-FX40 {q}",
+                        "quorum_mode": "all"},
+             "retry": {"transient": 0}},
+            {"id": "report", "type": "agent", "after": ["f"], "goal": "OK M-REPORT"}]
+
+
+_M_MARK = HOME / "schema-hold-correction.mark"
+_M_REL = HOME / "schema-hold-correction.release"
+os.environ["FAKE_MODE"] = "schema_hold_correction"
+os.environ.pop("FAKE_CREATE_FAIL_IF", None)
+os.environ["FAKE_SCHEMA_HOLD_MARK"] = str(_M_MARK)
+os.environ["FAKE_SCHEMA_HOLD_RELEASE"] = str(_M_REL)
+os.environ["FAKE_SCHEMA_HOLD_MAX"] = "45"
+r19 = mk("fx40-schema-correction", dyn_schema_nodes(), item_concurrency=1)
+_proc19 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "fx40-schema-correction"],
+                           env=dict(os.environ, HERMES_HOME=str(HOME),
+                                    WF_ARGV_STABLE_ROOTS=str(HOME)),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+_deadline19 = time.monotonic() + 40
+while time.monotonic() < _deadline19 and not (_M_MARK.exists()
+                                              and isinstance(rec_opt(r19, "f.0").get("pid"), int)
+                                              and rec_opt(r19, "f.0").get("status") == "running"):
+    time.sleep(0.05)
+_marker19 = rec_opt(r19, "f.0")
+_byid19 = {n["id"]: n for n in json.loads((r19 / "graph.json").read_text())["nodes"]}
+_p19, _f19, _s19 = wfcommon.fan_item_replay_scan(r19, _byid19, _byid19["f"], items=_M_ITEMS)
+check("M0 (RED when the correction re-drive drops the digest: the attempt-1 marker carries no "
+      "`idig` and the over-cap leg reads unbound) the correction attempt's running marker keeps "
+      "the dispatch digest (no capture artifact exists: the item is over the slot cap) and the "
+      "disk-rebuilt scan binds it — preserved [], failed [], started [0]",
+      _M_MARK.exists() and _marker19.get("status") == "running"
+      and _marker19.get("idig") == wfcommon.item_dispatch_digest(_M_ITEMS[0])
+      and not (r19 / "fanout-inputs" / "f.json").exists()
+      and _p19 == [] and _f19 == [] and _s19 == ["0"],
+      json.dumps({"mark": _M_MARK.exists(), "status": _marker19.get("status"),
+                  "idig": _marker19.get("idig"),
+                  "want": wfcommon.item_dispatch_digest(_M_ITEMS[0]),
+                  "carrier": (r19 / "fanout-inputs" / "f.json").is_file(),
+                  "preserved": sorted(_p19), "failed": _f19, "started": _s19}))
+_M_REL.write_text("go\n")
+try:
+    _proc19.wait(timeout=90)
+except subprocess.TimeoutExpired:
+    _proc19.kill()
+    _proc19.wait(timeout=10)
+_st19 = settle("fx40-schema-correction", {"done", "failed"}, timeout=120)
+check("M1 the released correction lands the leg done (the schema-corrected answer) and the run "
+      "converges done over one output with one downstream spawn",
+      _st19.get("status") == "done" and rec_opt(r19, "f.0").get("status") == "done"
+      and (rec_opt(r19, "f.0").get("output") or {}).get("result") == "corrected"
+      and rec_opt(r19, "f").get("status") == "done"
+      and len(_items(rec_opt(r19, "f"))) == 1
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " M-REPORT" in ln) == 1,
+      json.dumps({"run": _st19.get("status"), "leg": rec_opt(r19, "f.0").get("status"),
+                  "out": (rec_opt(r19, "f.0").get("output") or {}).get("result"),
+                  "report": sum(1 for ln in FAKELOG.read_text().splitlines() if " M-REPORT" in ln)}))
+os.environ.pop("FAKE_SCHEMA_HOLD_MARK", None)
+os.environ.pop("FAKE_SCHEMA_HOLD_RELEASE", None)
+os.environ.pop("FAKE_SCHEMA_HOLD_MAX", None)
+
+
 # teardown: stop anything still live so no daemon outlives the file
 for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash",
              "fx40-src-marker", "fx40-src-commit", "fx40-src-replay",
              "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn", "fx40-dotted",
              "fx40-o9-fan", "fx40-crash-wait", "fx40-dyn-crash", "fx40-dyn-drift",
              "fx40-dyn-caps", "fx40-dyn-race", "fx40-dyn-w3", "fx40-doc-cap",
-             "fx40-caps-race", "fx40-caps-adopt"):
+             "fx40-caps-race", "fx40-caps-adopt", "fx40-schema-correction"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)

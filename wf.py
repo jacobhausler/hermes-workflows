@@ -12621,7 +12621,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                       attempt=attempt + 1, skey=skey, inputs=inputs, index=index,
                       resume_preamble="\n\n".join(p for p in (resume_preamble, hint) if p),
                       seat_cancel=seat_cancel, seat_hold=seat_hold,
-                      seat_admit_lock=seat_admit_lock)  # est-g255 r2 R1: admit atomicity survives the correction re-drive
+                      seat_admit_lock=seat_admit_lock,
+                      idig=idig)  # est-g255 r2 R1: admit atomicity survives the correction re-drive; est-sy342.179: the dispatch digest survives it too
         r["ms"] = r.get("ms", 0) + ms   # wall time of BOTH attempts
         return r
     eclass = "schema"   # sprint101 #3: was 'no_json' when unparseable, 'schema' when invalid
