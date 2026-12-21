@@ -31,6 +31,10 @@ BUILD = Path(os.environ.get("WF_TEST_BUILD") or Path(__file__).parent)
 ROOT = BUILD.parent
 sys.path.insert(0, str(ROOT))
 import wfcommon  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+from wf_caller_scrub import scrub_caller_identity  # noqa: E402  # caller-scrub: door launch is a fresh top-level family
+
+scrub_caller_identity()
 
 FAKE = str(BUILD / "fake")
 TMP = Path(tempfile.mkdtemp(prefix="wf-exec-c91ss-"))
