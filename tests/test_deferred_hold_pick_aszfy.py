@@ -118,6 +118,10 @@ def ev_names(run):
     return [e.get("event") for e in events(run)]
 
 
+def _idx(names, tok):
+    return names.index(tok) if tok in names else -1
+
+
 def evs(run, name, node=None):
     return [e for e in events(run) if e.get("event") == name
             and (node is None or e.get("node") == node)]
@@ -138,7 +142,7 @@ def exit_reason(run):
 
 
 DRIVER_SRC = r'''
-import importlib.util, json, os, sys, threading, time
+import importlib.util, json, os, subprocess, sys, threading, time
 from pathlib import Path
 BUILD = Path(sys.argv[1]).resolve()
 RUN = Path(sys.argv[2]).resolve()
@@ -172,6 +176,7 @@ live_worker = wf.run_agent_node
 live_unlock = wf._release_terminal_lock
 latch = threading.Event()
 n_fence = 0
+state = {}
 node_map = {n["id"]: n for n in load(RUN / "graph.json")["nodes"]}
 real_sleep = time.sleep
 
@@ -180,11 +185,29 @@ def log(run, ev, **kv):
     live_log(run, ev, **kv)
     if MODE == "deferred-one" and ev == "gate.held" and kv.get("node") == "B":
         latch.set()
+    if MODE == "reentry-actionable-sibling" and ev == "gate.held" and kv.get("node") == "B":
+        latch.set()
+    if MODE == "two-unanswered-then-answered" and ev == "gate.held" \
+            and kv.get("node") == "B" and not state.get("answered_b"):
+        state["answered_b"] = True
+        reply("B")
+    if MODE == "reload-inloop-fresh-receipt" and ev == "run.resumed" \
+            and not state.get("amended"):
+        state["amended"] = True
+        new = {"name": "amended", "nodes": [
+            {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+            {"id": "G", "type": "gate", "question": "Approve G (v2)?", "options": ["go"]},
+            {"id": "C", "type": "agent", "after": ["G"], "goal": "AGENTC-work"}]}
+        res = door.act_amend({"run_id": run.name, "graph": new})
+        state["amend"] = {k: res.get(k) for k in ("ok", "error")}
+        put(RUN.parent.parent / "inject.json", state)
 
 
 def worker(run, meta, byid, node, *a, **kw):
-    if MODE == "deferred-one" and node["id"] == "pre":
-        assert latch.wait(6), "pre never saw gate.held B"
+    if MODE in ("deferred-one", "reentry-actionable-sibling") and node["id"] == "pre":
+        assert latch.wait(8), "pre never saw gate.held B"
+        if MODE == "reentry-actionable-sibling":
+            reply("B")
     return live_worker(run, meta, byid, node, *a, **kw)
 
 
@@ -211,6 +234,27 @@ def unlock(run):
         reply("B")
     if MODE == "settled-answers" and i < 10:
         reply(f"Z{i}")
+    if MODE == "reload-inloop-fresh-receipt" and i == 1 and state.get("amended"):
+        with door._graph_lock(run):
+            res = door._release_core(run, "G", "go", ui=True)
+        state["inject"] = {"at": "fence-1-entry",
+                           "ui": {k: res.get(k) for k in ("ok", "error")}}
+        put(RUN.parent.parent / "inject.json", state)
+    if MODE == "graph-progress":
+        if i < 10:
+            g = load(run / "graph.json")
+            g["name"] = f"graph-revision-{i}"
+            put(run / "graph.json", g)
+            (run / "restart.request").write_text(f"revision-{i}")
+        elif i == 10:
+            reply("A")
+    if MODE == "marker-second-instance":
+        if i == 0:
+            (run / "restart.request").write_text("marker-v1")
+        elif i == 1:
+            (run / "restart.request").write_text("marker-v2-new-instance")
+            state["phase"] = 1
+        put(RUN.parent.parent / "inject.json", state)
     if MODE == "mirror-only" and i < 12:
         put(run / "gates" / "ghost.held.json", {"since": i})
         put(run / "gates" / "W.parked.json", {"kind": "timer", "started": i})
@@ -255,7 +299,7 @@ if MODE == "late-nextpoll":
             put(RUN.parent.parent / "inject.json", {"at": "after_fence_read_no_new"})
             reply("A")
     sys.setprofile(_prof)
-if MODE == "late-lastpoll":
+if MODE in ("tool-lastpoll", "ui-lastpoll", "yield-guard"):
     _fired = {"x": False}
 
     def _sleep_hook(sec):
@@ -271,12 +315,67 @@ if MODE == "late-lastpoll":
         dl = f.f_locals.get("_handoff_deadline")
         if dl is None or time.monotonic() < dl:
             return
+        # just after the LAST poll of this fence: the runner decided nothing new
         _fired["x"] = True
-        with door._graph_lock(RUN):
-            res = door._release_core(RUN, "A", "go", ui=True)
-        put(RUN.parent.parent / "inject.json",
-            {"at": "after_last_poll", "write_ok": bool(res.get("ok"))})
+        if MODE == "tool-lastpoll":
+            # The door call is made by the TEST process, outside this runner's
+            # process ancestry (production: the gateway). Only signal it.
+            put(RUN.parent.parent / "lastpoll.trigger",
+                {"at": "after_last_poll", "run": RUN.name,
+                 "fence": n_fence - 1})
+        elif MODE == "ui-lastpoll":
+            # The UI writer (no respawn) writes the receipt; the runner exits.
+            with door._graph_lock(RUN):
+                res = door._release_core(RUN, "A", "go", ui=True)
+            put(RUN.parent.parent / "inject.json",
+                {"at": "after_last_poll", "fence": n_fence - 1,
+                 "ui": {k: res.get(k) for k in ("ok", "error")}})
+        else:  # yield-guard: another process takes the flock at the last poll
+            subprocess.Popen([sys.executable, "-c",
+                "import fcntl,os,sys,time\n"
+                "fd=os.open(sys.argv[1],os.O_CREAT|os.O_RDWR,0o644)\n"
+                "fcntl.flock(fd,fcntl.LOCK_EX)\n"
+                "open(sys.argv[2],'w').write('held')\n"
+                "time.sleep(4)\n"
+                "open(sys.argv[3],'w').write('released')\n",
+                str(RUN / "runner.lock"), str(RUN.parent.parent / "holder.flag"),
+                str(RUN.parent.parent / "holder.done")])
+            t_end = time.monotonic() + 3
+            while not (RUN.parent.parent / "holder.flag").exists() and time.monotonic() < t_end:
+                real_sleep(0.02)
+            put(RUN.parent.parent / "inject.json",
+                {"at": "after_last_poll",
+                 "holder": (RUN.parent.parent / "holder.flag").exists()})
+
     wf.time.sleep = _sleep_hook
+if MODE == "b4-reload-wipes-phase":
+    _prior_park = wf.park_gate
+    _wrote = {"x": False}
+
+    def _park_with_reload(run, gate, *a, **kw):
+        if not _wrote["x"]:
+            _wrote["x"] = True
+            (run / "restart.request").write_text("restart-inside-hold-park")
+        return _prior_park(run, gate, *a, **kw)
+
+    wf.park_gate = _park_with_reload
+if MODE == "marker-second-instance":
+    _orig_unlink = Path.unlink
+    _orig_jload = wf.jload
+
+    def _unlink_retained(p, *a, **kw):
+        if p.name == "restart.request" and state.get("phase", 0) == 0:
+            raise PermissionError("fixture: retained marker")
+        return _orig_unlink(p, *a, **kw)
+
+    def _jload_rejected(p, *a, **kw):
+        if p.name == "graph.json" and state.get("phase", 0) == 0 \
+                and sys._getframe(1).f_code.co_name == "consume_markers":
+            return None
+        return _orig_jload(p, *a, **kw)
+
+    Path.unlink = _unlink_retained
+    wf.jload = _jload_rejected
 if MODE in ("legO-common", "legO-extra"):
     _futs = {}
     _real_tpe = wf.ThreadPoolExecutor
@@ -344,18 +443,6 @@ if MODE in ("legO-common", "legO-extra"):
     wf.ThreadPoolExecutor = _Pool
     sys.setprofile(_prof2)
 wf.main(RUN.name)
-if MODE == "late-lastpoll" and _fired.get("x"):
-    res = door.act_release({"run_id": RUN.name, "gate_id": "A", "answer": "go"})
-    put(RUN.parent.parent / "inject.json",
-        {"at": "after_last_poll", "door": {k: res.get(k) for k in
-         ("ok", "already_answered", "auto_resumed", "resume_mode", "error")}})
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        if (load(RUN / "runner_exit.json").get("reason") == "done"
-                and (load(RUN / "nodes" / "A.json").get("status") == "done")
-                and (load(RUN / "nodes" / "C.json").get("status") == "done")):
-            break
-        real_sleep(0.1)
 '''
 
 
@@ -615,9 +702,11 @@ if err_tu is None:
         "plain Z declared first parks; fresh timed A stays pending (main's order)",
         (exit_reason(r_tu), rec_status(r_tu, "A")))
     leg("b1b-tie-unripe",
-        "gate.held:Z" in names_tu
-        and not any(nm.endswith(":A") for nm in names_tu if nm.startswith("gate.")),
-        "no gate event for the unripe timed hold A before Z parks",
+        names_tu.count("gate.held:Z") == 1 and names_tu.count("gate.held:A") == 1
+        and 0 <= _idx(names_tu, "gate.held:Z") < _idx(names_tu, "gate.held:A")
+        and not any(nm.endswith(":A") for nm in names_tu
+                    if nm.startswith("gate.") and not nm.startswith("gate.held:")),
+        "R-ASZFY-5: each ready hold announced once on first pick; Z parks, A never acts",
         (names_tu,))
 
 # ---- B1c: an aged timed hold without default_option never jumps a plain hold
@@ -628,8 +717,8 @@ G_B1C = [
 ]
 r_anc = mkrun("leg_b1c_aged_no_default", G_B1C)
 _byid_c = {n["id"]: n for n in G_B1C}
-(r_anc / "gates" / "A.held.json").write_text(json.dumps(
-    wfcommon.held_face(wfcommon.efp(_byid_c, _byid_c["A"]), time.time() - 20)))
+_face_c = wfcommon.held_face(wfcommon.efp(_byid_c, _byid_c["A"]), time.time() - 20)
+(r_anc / "gates" / "A.held.json").write_text(json.dumps(_face_c))
 p_anc, err_anc = drive(r_anc, timeout=10)
 leg("b1c-aged-no-default", err_anc is None, "runner terminated", err_anc)
 if err_anc is None:
@@ -640,9 +729,16 @@ if err_anc is None:
         "plain Z parks and the run exits held at Z; aged timed A never jumps it",
         (exit_reason(r_anc), rec_status(r_anc, "A"), names_anc[:12]))
     leg("b1c-aged-no-default",
-        not any(nm.endswith(":A") for nm in names_anc if nm.startswith("gate.")),
-        "no gate event for the aged timed hold A (no gate.expired, no park)",
+        names_anc.count("gate.held:Z") == 1 and names_anc.count("gate.held:A") == 1
+        and not any(nm.endswith(":A") for nm in names_anc
+                    if nm.startswith("gate.") and not nm.startswith("gate.held:")),
+        "R-ASZFY-5: each ready hold announced once; the aged hold A never parks/expires",
         names_anc)
+    leg("b1c-aged-no-default",
+        json.loads((r_anc / "gates" / "A.held.json").read_text()).get("since")
+        == _face_c["since"],
+        "announcing A keeps its existing held face: the dwell clock is not re-seeded",
+        json.loads((r_anc / "gates" / "A.held.json").read_text()).get("since"))
     leg("b1c-aged-no-default",
         sum(1 for e in events(r_anc) if e.get("event") == "run.resumed"
             and e.get("reason") == "terminal_handoff") == 0,
@@ -668,9 +764,11 @@ if err_ua is None:
         "answered B commits without waiting on fresh timed A",
         (exit_reason(r_ua), rec_status(r_ua, "B"), rec_status(r_ua, "A")))
     leg("b1b-order-unripe-answer",
-        0 <= irelb < iheldz
-        and not any(nm.endswith(":A") for nm in names_ua if nm.startswith("gate.")),
-        "B releases before Z parks; unripe timed A never acts",
+        0 <= _idx(names_ua, "gate.held:A") < irelb
+        and names_ua.count("gate.held:Z") == 1 and names_ua.count("gate.held:A") == 1
+        and not any(nm.endswith(":A") for nm in names_ua
+                    if nm.startswith("gate.") and not nm.startswith("gate.held:")),
+        "both ready holds announced once before B releases; the run still ends held at Z",
         (irelb, iheldz, names_ua[:12]))
 
 # ---- B2: lifecycle stop arriving at the bound is consumed ------------------
@@ -837,6 +935,82 @@ if err_b4 is None:
         "one quiescent handoff, no bounded event",
         (hand_b4, len(evs(rb4, "terminal_handoff.bounded"))))
 
+# ---- R-ASZFY-5: every ready hold announced on the pass that first picks it -
+# The four ann-* shapes of review 251's probe_r4.py. Order is asserted from
+# the event log against a sibling's node.started row, never from wall time.
+G_ANN_Q = [{"id": "Z", "type": "gate", "question": "Z?", "options": ["go"]},
+           {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+           {"id": "C", "type": "agent", "after": ["B"], "goal": "QSLEEP 3"}]
+r_aq = mkrun("leg_ann_quiescent", G_ANN_Q)
+answer(r_aq, G_ANN_Q, "B")
+_, err_aq = drive(r_aq, timeout=60)
+leg("ann-quiescent", err_aq is None, "runner terminated", err_aq)
+if err_aq is None:
+    names_aq = [f"{e.get('event')}:{e.get('node', '')}" for e in events(r_aq)]
+    leg("ann-quiescent", exit_reason(r_aq) == "held at Z"
+        and rec_status(r_aq, "B") == "done" and rec_status(r_aq, "C") == "done",
+        "park order and exit verdict unchanged: B and C finish, run ends held at Z",
+        (exit_reason(r_aq), rec_status(r_aq, "B"), rec_status(r_aq, "C")))
+    leg("ann-quiescent", names_aq.count("gate.held:Z") == 1
+        and 0 <= _idx(names_aq, "gate.held:Z") < _idx(names_aq, "node.started:C"),
+        "quiescent Z is announced once on its first pick, before sibling C starts",
+        names_aq[:12])
+
+G_ANN_F = [{"id": "Z", "type": "gate", "question": "Z?", "options": ["go"]},
+           {"id": "B", "type": "gate", "when": "False", "on_skip": "pass",
+            "question": "B?", "options": ["go"]},
+           {"id": "C", "type": "agent", "after": ["B"], "goal": "QSLEEP 3"}]
+r_af = mkrun("leg_ann_fwhen", G_ANN_F)
+_, err_af = drive(r_af, timeout=60)
+leg("ann-fwhen", err_af is None, "runner terminated", err_af)
+if err_af is None:
+    names_af = [f"{e.get('event')}:{e.get('node', '')}" for e in events(r_af)]
+    leg("ann-fwhen", exit_reason(r_af) == "held at Z"
+        and "gate.skipped:B" in names_af and rec_status(r_af, "B") == "done"
+        and rec_status(r_af, "C") == "done",
+        "the false-when sibling skips and C runs; the run ends held at Z",
+        (exit_reason(r_af), rec_status(r_af, "B"), rec_status(r_af, "C")))
+    leg("ann-fwhen", names_af.count("gate.held:Z") == 1
+        and 0 <= _idx(names_af, "gate.held:Z") < _idx(names_af, "node.started:C"),
+        "quiescent Z is announced once before the skipping sibling's child starts",
+        names_af[:12])
+
+G_ANN_T = [{"id": "A", "type": "gate", "question": "A?", "options": ["go"],
+            "hold_timeout": 2},
+           {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+           {"id": "C", "type": "agent", "after": ["B"], "goal": "QSLEEP 3"}]
+r_at = mkrun("leg_ann_timed_nodefault", G_ANN_T)
+answer(r_at, G_ANN_T, "B")
+_, err_at = drive(r_at, timeout=13)
+# A hold_timeout with no default_option keeps holding after expiry: the drive
+# cap is expected and the leg reads the event order only.
+leg("ann-timed-nodefault", err_at is not None,
+    "timed hold with no default stays resident after expiry (drive capped)", err_at)
+names_at = [f"{e.get('event')}:{e.get('node', '')}" for e in events(r_at)]
+leg("ann-timed-nodefault", names_at.count("gate.held:A") == 1
+    and 0 <= _idx(names_at, "gate.held:A") < _idx(names_at, "node.started:C"),
+    "the timed hold A is announced once on its first pick, before sibling C starts",
+    names_at[:12])
+
+G_ANN_L = [{"id": "L", "type": "agent", "goal": "QSLEEP 2"},
+           {"id": "Z", "type": "gate", "question": "Z?", "options": ["go"]},
+           {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+           {"id": "C", "type": "agent", "after": ["B"], "goal": "QSLEEP 3"}]
+r_al = mkrun("leg_ann_live", G_ANN_L)
+answer(r_al, G_ANN_L, "B")
+_, err_al = drive(r_al, timeout=60)
+leg("ann-live", err_al is None, "runner terminated", err_al)
+if err_al is None:
+    names_al = [f"{e.get('event')}:{e.get('node', '')}" for e in events(r_al)]
+    leg("ann-live", exit_reason(r_al) == "held at Z"
+        and rec_status(r_al, "B") == "done" and rec_status(r_al, "C") == "done",
+        "the live control is unchanged: B and C finish, the run ends held at Z",
+        (exit_reason(r_al), rec_status(r_al, "B"), rec_status(r_al, "C")))
+    leg("ann-live", names_al.count("gate.held:Z") == 1
+        and 0 <= _idx(names_al, "gate.held:Z") < _idx(names_al, "node.started:L"),
+        "control: on a live pass Z was already announced before sibling L starts",
+        names_al[:12])
+
 # ---- B3b: a late answer at the fence is never stranded --------------------
 def _late_graph():
     return [
@@ -860,23 +1034,86 @@ if err_ln is None:
         "the next poll picked A up and consumed it; the run closes done",
         (exit_reason(r_ln), rec_status(r_ln, "A"), rec_status(r_ln, "C")))
 
+# ---- B3b: a late answer at the last poll. The tool writer's door call runs
+# from THIS process — outside the runner's process ancestry (production: the
+# gateway) — so the successor it spawns is not the runner's descendant and
+# cannot die in the runner's exit orphan sweep.
 G_LATE2 = _late_graph()
-r_ll = mkrun("leg_b3b_late_lastpoll", G_LATE2)
+r_ll = mkrun("leg_b3b_tool_lastpoll", G_LATE2)
 answer(r_ll, G_LATE2, "G")
-p_ll, err_ll = hooked_drive(r_ll, "late-lastpoll", timeout=45)
-leg("b3b-late-lastpoll", err_ll is None, "runner terminated", err_ll)
-if err_ll is None:
-    inj = {}
-    ip = r_ll.parent.parent / "inject.json"
-    if ip.exists():
-        inj = json.loads(ip.read_text())
-    leg("b3b-late-lastpoll", inj.get("at") == "after_last_poll"
-        and inj.get("door", {}).get("auto_resumed"),
-        "receipt landed after the last poll and the door spawned a successor", inj)
-    leg("b3b-late-lastpoll", exit_reason(r_ll) == "done"
-        and rec_status(r_ll, "A") == "done" and rec_status(r_ll, "C") == "done",
-        "the door-spawned successor consumed the receipt; the run closes done",
-        (exit_reason(r_ll), rec_status(r_ll, "A"), rec_status(r_ll, "C")))
+_script_ll = home / "hooked_driver_aszfy.py"
+if not _script_ll.exists():
+    _script_ll.write_text(DRIVER_SRC)
+p_ll = subprocess.Popen(
+    [sys.executable, str(_script_ll), str(BUILD), str(r_ll), "tool-lastpoll"],
+    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=ENV)
+_trig_ll = r_ll.parent.parent / "lastpoll.trigger"
+_dl_ll = time.monotonic() + 40
+while time.monotonic() < _dl_ll and not _trig_ll.exists() and p_ll.poll() is None:
+    time.sleep(0.02)
+leg("b3b-tool-lastpoll", _trig_ll.exists(),
+    "the trigger fired after the last poll of the exit fence", _trig_ll.exists())
+if _trig_ll.exists():
+    os.environ.update({k: ENV[k] for k in
+                       ("HERMES_HOME", "WF_RUNS_ROOT", "WF_ARGV_STABLE_ROOTS",
+                        "WORKFLOW_CHILD_MANAGED", "WORKFLOW_SPAWN_SPACING_S",
+                        "WF_PARK_WATCHDOG", "FAKE_LOG", "FAKE_PROMPT_LOG")})
+    res_ll = door.act_release({"run_id": r_ll.name, "gate_id": "A", "answer": "go"})
+    leg("b3b-tool-lastpoll", res_ll.get("ok") and res_ll.get("auto_resumed"),
+        "the tool act_release from outside the runner respawned a successor",
+        {k: res_ll.get(k) for k in ("ok", "auto_resumed", "resume_mode", "error")})
+    _dl_done = time.monotonic() + 40
+    while time.monotonic() < _dl_done:
+        if (exit_reason(r_ll) == "done" and rec_status(r_ll, "A") == "done"
+                and rec_status(r_ll, "C") == "done"):
+            break
+        time.sleep(0.1)
+    leg("b3b-tool-lastpoll", exit_reason(r_ll) == "done"
+        and rec_status(r_ll, "A") == "done" and rec_status(r_ll, "G") == "done"
+        and rec_status(r_ll, "C") == "done",
+        "the door-spawned successor consumed the late receipt; the run closes done",
+        (exit_reason(r_ll), rec_status(r_ll, "A"), rec_status(r_ll, "G"),
+         rec_status(r_ll, "C")))
+try:
+    p_ll.wait(timeout=20)
+except subprocess.TimeoutExpired:
+    p_ll.kill()
+
+# ---- B3b: the UI writer never respawns. Its backstop is the watchdog's
+# dead-runner candidate: the read model says interrupted + candidate, and the
+# watchdog bridge's respawn consumes the receipt.
+G_LATE3 = _late_graph()
+r_ul = mkrun("leg_b3b_ui_lastpoll", G_LATE3)
+answer(r_ul, G_LATE3, "G")
+p_ul, err_ul = hooked_drive(r_ul, "ui-lastpoll", timeout=30)
+leg("b3b-ui-lastpoll", err_ul is None, "runner terminated", err_ul)
+if err_ul is None:
+    _ul_inj = {}
+    _ul_ip = r_ul.parent.parent / "inject.json"
+    if _ul_ip.exists():
+        _ul_inj = json.loads(_ul_ip.read_text())
+    leg("b3b-ui-lastpoll", _ul_inj.get("at") == "after_last_poll"
+        and _ul_inj.get("ui", {}).get("ok") and exit_reason(r_ul) == "held at A"
+        and rec_status(r_ul, "A") in (None, "pending"),
+        "the UI writer (never respawns) wrote the receipt; the runner exits held at A",
+        (_ul_inj, exit_reason(r_ul), rec_status(r_ul, "A")))
+    st_ul = wfcommon.run_state(r_ul, telemetry=False)
+    leg("b3b-ui-lastpoll", st_ul.get("status") == "interrupted"
+        and wfcommon.dead_runner_candidate(st_ul),
+        "the read model calls the dead runner an interrupted candidate (watchdog backstop)",
+        {k: st_ul.get(k) for k in ("status", "runner_exit")})
+    if wfcommon.dead_runner_candidate(st_ul):
+        door._respawn_runner(r_ul)   # what runner_watchdog.tick does for a candidate
+        _dl_ul = time.monotonic() + 30
+        while time.monotonic() < _dl_ul:
+            if (exit_reason(r_ul) == "done" and rec_status(r_ul, "A") == "done"
+                    and rec_status(r_ul, "C") == "done"):
+                break
+            time.sleep(0.1)
+        leg("b3b-ui-lastpoll", exit_reason(r_ul) == "done"
+            and rec_status(r_ul, "A") == "done" and rec_status(r_ul, "C") == "done",
+            "the watchdog respawn consumes the UI receipt; the run closes done",
+            (exit_reason(r_ul), rec_status(r_ul, "A"), rec_status(r_ul, "C")))
 
 # ---- B3b negative control: settled answers never extend the handoff ------
 G_SET = ([{"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
@@ -900,6 +1137,172 @@ if err_set is None:
         and len(b_set) == 1 and b_set[0].get("gates") == ["G"],
         "answers to already-done gates extend nothing: at most one confirmation resume",
         (exit_reason(r_set), hand_set, b_set))
+
+# ---- Follow-up 2: main's `type == gate` filter in the handoff action set ---
+# A receipt-shaped gates/X.json on an AGENT node is not an action: main refuses
+# it (its terminal_action_pending filters on type == gate), so no resume and no
+# terminal_handoff.bounded event may be produced for it.
+G_NG = [{"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+        {"id": "X", "type": "agent", "after": ["A"], "goal": "AGENTX-work"}]
+r_ng = mkrun("leg_nongate_receipt", G_NG)
+_bm_ng = {n["id"]: n for n in G_NG}
+(r_ng / "gates" / "X.json").write_text(json.dumps(
+    {"answer": "go", "_def": wfcommon.efp(_bm_ng, _bm_ng["X"]),
+     "fp_rule_version": wfcommon.FP_RULE_VERSION}))
+assert wfcommon.gate_answer_valid(r_ng, _bm_ng["X"], _bm_ng) is not None
+_, err_ng = drive(r_ng, timeout=40)
+leg("nongate-receipt", err_ng is None, "runner terminated", err_ng)
+if err_ng is None:
+    hand_ng = sum(1 for e in events(r_ng) if e.get("event") == "run.resumed"
+                  and e.get("reason") == "terminal_handoff")
+    leg("nongate-receipt", exit_reason(r_ng) == "held at A" and hand_ng == 0
+        and not evs(r_ng, "terminal_handoff.bounded"),
+        "a receipt-shaped answer on an agent node buys no resume and no bounded event",
+        (exit_reason(r_ng), hand_ng, evs(r_ng, "terminal_handoff.bounded")))
+
+# ---- Follow-up 1: legs for the guards that survived their own deletion -----
+# M10: the answered-first preference in the deferred pick. A1/A2 unanswered
+# are deferred ahead of the answered B; B (answered) must be consumed and its
+# child run before the first unanswered hold parks.
+G_M10 = [{"id": "A1", "type": "gate", "question": "A1?", "options": ["go"]},
+         {"id": "A2", "type": "gate", "question": "A2?", "options": ["go"]},
+         {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+         {"id": "C", "type": "agent", "after": ["B"], "goal": "AGENTC-work"},
+         {"id": "pre", "type": "agent", "goal": "QSLEEP 2"}]
+r_m10 = mkrun("leg_m10_answered_first", G_M10)
+_, err_m10 = hooked_drive(r_m10, "two-unanswered-then-answered", timeout=45)
+leg("m10-answered-first", err_m10 is None, "runner terminated", err_m10)
+if err_m10 is None:
+    hand_m10 = sum(1 for e in events(r_m10) if e.get("event") == "run.resumed"
+                   and e.get("reason") == "terminal_handoff")
+    leg("m10-answered-first", exit_reason(r_m10) == "held at A1"
+        and rec_status(r_m10, "B") == "done" and rec_status(r_m10, "C") == "done"
+        and hand_m10 == 0,
+        "the answered deferred hold B commits and C runs before A1 parks",
+        (exit_reason(r_m10), rec_status(r_m10, "B"), rec_status(r_m10, "C"),
+         hand_m10))
+    leg("m10-answered-first",
+        [len(evs(r_m10, "gate.held", g)) for g in ("A1", "A2", "B")] == [1, 1, 1],
+        "each of A1, A2 and B is announced exactly once",
+        (len(evs(r_m10, "gate.held", "A1")), len(evs(r_m10, "gate.held", "A2")),
+         len(evs(r_m10, "gate.held", "B"))))
+
+# M11: the `_dh_answered is not None` conjunct. A ready non-deferred sibling
+# gate W (a check gate) is pick-actionable without the operator, so the
+# re-entry must NOT park the deferred hold A over it: B releases, W parks and
+# succeeds, D runs.
+r_m11 = runs / "20990101-140000-leg_m11_actionable_sibling"
+G_M11 = [{"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+         {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
+         {"id": "pre", "type": "agent", "goal": "AGENTPRE-work"},
+         {"id": "W", "type": "gate", "after": ["pre"],
+          "wait": {"until_argv": ["/usr/bin/test", "-e", str(r_m11 / "nodes" / "B.json")],
+                   "timeout_s": 5, "every_s": 1}},
+         {"id": "D", "type": "agent", "after": ["W"], "goal": "AGENTD-work"}]
+r_m11 = mkrun("leg_m11_actionable_sibling", G_M11)
+_, err_m11 = hooked_drive(r_m11, "reentry-actionable-sibling", timeout=45)
+leg("m11-actionable-sibling", err_m11 is None, "runner terminated", err_m11)
+if err_m11 is None:
+    hand_m11 = sum(1 for e in events(r_m11) if e.get("event") == "run.resumed"
+                   and e.get("reason") == "terminal_handoff")
+    leg("m11-actionable-sibling", exit_reason(r_m11) == "held at A"
+        and rec_status(r_m11, "B") == "done" and rec_status(r_m11, "W") == "done"
+        and rec_status(r_m11, "D") == "done" and hand_m11 == 0,
+        "the sibling W parks and succeeds, D runs, only then A parks",
+        (exit_reason(r_m11), rec_status(r_m11, "B"), rec_status(r_m11, "W"),
+         rec_status(r_m11, "D"), hand_m11))
+
+# M12: `_gate_announced.clear()` on reload. A reload inside the hold park is a
+# new park generation: the hold re-announces exactly once (2 gate.held rows).
+G_M12 = [{"id": "A", "type": "gate", "question": "A?", "options": ["go"],
+          "hold_timeout": 1, "default_option": "go"}]
+r_m12 = mkrun("leg_m12_reload_reannounce", G_M12)
+_, err_m12 = hooked_drive(r_m12, "b4-reload-wipes-phase", timeout=40)
+leg("m12-reload-reannounce", err_m12 is None, "runner terminated", err_m12)
+if err_m12 is None:
+    leg("m12-reload-reannounce", exit_reason(r_m12) == "done"
+        and len(evs(r_m12, "gate.held", "A")) == 2
+        and len(evs(r_m12, "graph.reloaded")) == 1,
+        "the reload opens a new park generation: A re-announces exactly once",
+        (exit_reason(r_m12), len(evs(r_m12, "gate.held", "A")),
+         len(evs(r_m12, "graph.reloaded"))))
+
+# M5: the post-loop yield guard. Another process holds the run's flock at the
+# exit fence: the runner must yield without stamping a stale `held at A`.
+G_M5 = [{"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+        {"id": "C", "type": "agent", "after": ["A"], "goal": "AGENTC-work"}]
+r_m5 = mkrun("leg_m5_yield_guard", G_M5)
+_, err_m5 = hooked_drive(r_m5, "yield-guard", timeout=30)
+leg("m5-yield-guard", err_m5 is None, "runner terminated", err_m5)
+if err_m5 is None:
+    _inj_m5 = json.loads((r_m5.parent.parent / "inject.json").read_text())
+    _stamped_m5 = exit_reason(r_m5)
+    _dl_m5 = time.monotonic() + 6
+    while (time.monotonic() < _dl_m5
+           and not (r_m5.parent.parent / "holder.done").exists()):
+        time.sleep(0.1)
+    leg("m5-yield-guard", _inj_m5.get("holder") is True,
+        "another process held the flock at the last poll", _inj_m5)
+    leg("m5-yield-guard", _stamped_m5 is None,
+        "the runner yielded to the flock holder and stamped no stale verdict",
+        _stamped_m5)
+
+# M6: the bounded-event dedup. Ten reload-driven exits with the same offered
+# answered gate log ONE terminal_handoff.bounded event, not ten.
+G_LATE6 = _late_graph()
+r_m6 = mkrun("leg_m6_bounded_dedup", G_LATE6)
+answer(r_m6, G_LATE6, "G")
+_, err_m6 = hooked_drive(r_m6, "graph-progress", timeout=60)
+leg("m6-bounded-dedup", err_m6 is None, "runner terminated", err_m6)
+if err_m6 is None:
+    b_m6 = evs(r_m6, "terminal_handoff.bounded")
+    leg("m6-bounded-dedup", exit_reason(r_m6) == "done"
+        and rec_status(r_m6, "A") == "done" and rec_status(r_m6, "C") == "done"
+        and len(evs(r_m6, "graph.reloaded")) == 10,
+        "the reload chain runs to done: A and C finish",
+        (exit_reason(r_m6), rec_status(r_m6, "A"), rec_status(r_m6, "C"),
+         len(evs(r_m6, "graph.reloaded"))))
+    leg("m6-bounded-dedup", len(b_m6) == 1 and b_m6[0].get("gates") == ["G"],
+        "ten exits with the same offered gate log ONE terminal_handoff.bounded",
+        b_m6)
+
+# M4: the marker's stat identity. A retained restart.request (unlink refused,
+# reload refused) is rewritten as a NEW instance: the fence must resume for it.
+G_M4 = [{"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+        {"id": "C", "type": "agent", "after": ["A"], "goal": "AGENTC-work"}]
+r_msi = mkrun("leg_m4_marker_new_instance", G_M4)
+_, err_msi = hooked_drive(r_msi, "marker-second-instance", timeout=40)
+leg("m4-marker-new-instance", err_msi is None, "runner terminated", err_msi)
+if err_msi is None:
+    hand_msi = sum(1 for e in events(r_msi) if e.get("event") == "run.resumed"
+                   and e.get("reason") == "terminal_handoff")
+    leg("m4-marker-new-instance", exit_reason(r_msi) == "held at A"
+        and hand_msi == 2 and len(evs(r_msi, "graph.reloaded")) == 1
+        and not (r_msi / "restart.request").exists(),
+        "the rewritten retained marker is a new instance: one resume each, reload consumed",
+        (exit_reason(r_msi), hand_msi, len(evs(r_msi, "graph.reloaded")),
+         (r_msi / "restart.request").exists()))
+
+# M3: the receipt digest in the gate identity. A receipt written under an
+# amended graph is a new instance for the same gate id; the fence resumes on
+# it and the amended branch (G, C) commits.
+G_M3 = [{"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
+        {"id": "G", "type": "gate", "after": ["A"], "question": "G?",
+         "options": ["go"]},
+        {"id": "C", "type": "agent", "after": ["G"], "goal": "AGENTC-work"}]
+r_m3 = mkrun("leg_m3_receipt_digest", G_M3)
+answer(r_m3, G_M3, "G")
+_, err_m3 = hooked_drive(r_m3, "reload-inloop-fresh-receipt", timeout=45)
+leg("m3-receipt-digest", err_m3 is None, "runner terminated", err_m3)
+if err_m3 is None:
+    hand_m3 = sum(1 for e in events(r_m3) if e.get("event") == "run.resumed"
+                  and e.get("reason") == "terminal_handoff")
+    leg("m3-receipt-digest", exit_reason(r_m3) == "held at A"
+        and rec_status(r_m3, "G") == "done" and rec_status(r_m3, "C") == "done"
+        and hand_m3 == 2 and len(evs(r_m3, "graph.reloaded")) == 1,
+        "the fresh receipt under the amended definition is a new gate instance",
+        (exit_reason(r_m3), rec_status(r_m3, "G"), rec_status(r_m3, "C"),
+         hand_m3, len(evs(r_m3, "graph.reloaded"))))
 
 # ---- CI legO: a retirement inside the re-entry receipt window re-passes ---
 SIB = [{"id": "H", "type": "gate", "question": "hold? answer go", "options": ["go"]},
