@@ -5,6 +5,43 @@ release it describes. Paths named below (`tests/…`, `scripts/…`) are that tr
 addresses, not members of the current release ZIP; links are still resolved by
 tests/test_docs_surface_drift.py. -->
 
+## 2.8.2 — 2026-12-20
+
+- Model-time path-existence check (est-oochu, BUGHUNT-v203 bucket-a item 3 / L-4): a model-authored brief (node `goal`/`context`/`question` or a fan-out `goal`) citing an absolute host path that does not exist at consumption time — the plan-time-fiction row (a `receipts/` file in a directory that never existed, a fixture that was a runtime-generated temp home, a doc absent from git history) — now rides the door's validate and launch warnings channel: `wfcommon.cited_path_warnings` reports an advisory `{node, field, msg}` row naming each missing absolute path (`/…`, `~/…`, `$HOME/…`) with the law "cite artifacts as generated (the producing node's output or a run-dir path), not by an intended absolute path"; an output path a child is told to create stays legal, env-rooted (`$HERMES_HOME/…`), templated (`{run.KEY}`, `<id>`, globs) and relative tokens are skipped as runtime/origin-unknown, and the check is warn-never-refuse. Documented in references/grammar.md and references/operator-playbook.md; pinned by tests/test_cited_path_warnings_oochu.py, including the `wf.py validate --json` channel; zero rows over all 148 shipped and test graphs.
+
+- Admission-broker namespace (est-ud1cl, BUGHUNT-v203(a)6): the W0 admission door's Python surface no longer borrows the bare `door` noun that also names the tool entry point (`__init__.py`, `DOOR_ERROR_CLASSES`, `door_reload_note`) and the graph-key admission guard (`admission_ledger_errors`). The broker's shared read-model symbols are now `admission_broker_*` / `ADMISSION_BROKER_*` in `wfcommon.py` (`admission_broker_ledger_path`, `admission_broker_estimate`, `admission_broker_tail`, `admission_broker_view`, `admission_broker_stamp`, `_admission_broker_trim`, `_admission_broker_stamp_blob`, the caps/outcomes constants), and the runner's gate surface is `_admission_broker_gate_wait`, `_admission_broker_enabled`, `_admission_broker_abort_sleep`, `ADMISSION_BROKER_ENV` and the `_ADMISSION_BROKER_*` park/probe constants; `runner_watchdog._admission_broker_signal` is the watchdog's broker read. The broker's test files carry the reserved `test_admission_broker_*` prefix (`test_admission_broker_ilnvx.py`, `test_admission_broker_stamp_bytes_1t0j.py`, `test_admission_broker_red_probe_sy34259.py`) and `references/development.md` states the rule. The published WIRE names are unchanged on purpose — the on-disk ledger `door.jsonl`, the `WORKFLOW_DOOR` knob, the `door_wait` error class, the `door.park`/`door.probe`/`door.spacing` events and the `status seats:true` key `door`: treating a shared ledger filename or a published error class as a rename target would split a mixed-version fleet's ledger and break consumers for a grep convenience. Naming only; no behavior change (all admission-broker suites green before and after).
+
+- Retire the estate-ci contract pin and observe wiring (est-bd0za, E16): `.github/workflows/estate-ci-observe.yml` pinned the estate-ci reusable workflow at `@v1` as P1 OBSERVE only — its `contract-call` job was `if: false` and the P2 cutover never landed — and GitHub Actions is disabled on the mirror, the Forgejo trunk lane (`.forgejo/workflows/ci.yml`) being the CI. The estate-ci repo folds into the ops repo as a design record, so the observe workflow and `scripts/ci_preflight_observe.py` (with its `pack.py` source-only row, `tests/test_packaging.py` ledger entry and the `.scrub-guards` handle guard) are deleted; no file in the repo names the retired contract repo any more.
+
+- Forge CI token split (est-mwm7b.14, option (a)): the shard workflow (`.forgejo/workflows/ci.yml`) names only the ledger-only package token `FJ_LEDGER_TOKEN`, handed by env to the four steps that spend it — the shard ledger publish and the gates fetch, drop and sweep steps; it no longer names the org-wide packages token `FJ_PACKAGES_TOKEN`, which stays in `ci-image.yml` alone (hwci-publish, the one job that runs no suite code). PR code run by a suite therefore cannot write or delete any package but the ledger store. The forge lane contract test pins the split in both directions and refuses the old spelling.
+
+- The one `graph.json` serializer (`wfcommon.graph_json_bytes` — behind the amend write, the runner's boot repair and the did-it-land content test) now carries a direct contract test: canonical `json.dumps(ensure_ascii=False, indent=2)` UTF-8 bytes with no trailing newline and a content round-trip, raw UTF-8 for unicode values and keys, insertion key order preserved, scalar/nested fidelity, `None` on unserializable or circular graphs, deterministic bytes, and `b"{}"` for an empty graph — so a change in the one encoding the amend and boot paths share goes red instead of silently reformatting `graph.json`.
+
+- Added direct contract pins for `wfcommon.event_has_class` and `wfcommon.latest_gate_close_event`, covering event-class lookup, unknown classes, and gate-close history boundaries so the wake/notice callers cannot drift silently.
+
+- Added direct contract pins for `wfcommon.open_rework_faces` and `wfcommon.rework_carrier_ids`, covering carrier scoping, amend-orphan faces, and sorted face paths so the runner and the status read model cannot disagree on open rework work.
+
+- Forge CI: the ledger-token steps now hand the Authorization header to curl through a stdin config (`curl -K -`), never on argv; the CI contract pins refuse a `$FJ` on any command line, a variable-holding-expansion path root, any `||` after the pin comparison, a mid-line loop filter and a commented-out dirs line, and the test's temp dir is closed.
+
+- Tests for the forge PR-compliance gate now pin the C8 lone-CR line-scope case and drive both remaining add/modify spellings (`changed`, `modified`) to C1/C8, so the landed claim that all three are covered is true.
+
+- Forge helper scripts: a token carrying a non-latin-1 character now gets the Authorization-header rejection label (pinned by a U+2028 case) instead of a misleading "reply is not JSON" line, and the `ci_plan` redaction docstring matches what it actually scrubs.
+
+- The forge timing generator (`scripts/timing_observe.py`) no longer crashes when `--source log` or `--source ledger` is given without a forge URL — it derives URL and repo together and refuses cleanly — and its default run selection now walks past cancelled or pull-request ledger versions to the newest completed push to main, naming every version it skipped.
+
+- The PR-tag audit's docstring pin now requires the whole snapshot law to be stated inside the one docstring paragraph that names the committed snapshot, and the changelog assembler's NAMING note records that numeric fragment order stops tracking landing order across the 2026-12-08 trunk cutover.
+
+- Record the desktop overhaul R0-9 keep/delete ruling receipt (est-qzw4q): the reviewed screen classes pinned to shipped symbols at trunk, the superseded surface tree ruled deleted and verified gone (`desktop/` is `desktop/plugin.js` only), and the v2.1.0/v2.1.1 desktop-half finding. The record is repository-only (pack denylist), so the release ZIP and its membership digest are unchanged.
+
+- The adopted-child done gate no longer outranks a typed turn-budget verdict: a valid fenced answer printed under a `cap_exhausted` -Q turn report (no death print) now commits `partial cap_exhausted` with the answer harvested, the class the rc-observable face has always answered — the last surviving turn-budget face divergence is closed, with legs on both faces.
+  * `tests/test_viewer_disconnect_orcj9129.py` pins `WORKFLOW_CHILD_MANAGED=0` locally: `_drive_run_child_shape` counts stub invocations, and the `chat --help` capability probe was a phantom second spawn on a solo run (84 pass / 11 fail before, 97 pass / 0 fail after); `_env` also force-unsets the knob per leg so a developer's shell cannot leak in.
+
+- Fan-out advisories now match the runner's policy faces: the uncelled-fan cell row names the commit bar (a full explicit bar waits for every item; a lower bar or the default race commits at its quorum) without duplicating straggler claims, the implicit-race row states how running lanes are treated for the unset/0/drain-window cases, and drain seconds render without `%g` exponents or rounding a positive fraction to zero.
+
+- `kill` on a failed-rollup run with a pending `stop.request` now answers `already: stopping` (with `stop_pending: true`) instead of predicting `failed`; no marker is written and the live runner still closes the run `stopped`. The kill test's F2 commit bound reads the record's own `committed_at` (else `started_ns` + `ms`) instead of the file mtime, and a real-runner leg pins the abort-flagged fanned-out-to-empty shape: a kill inside the abort window is accepted and the lane commits `failed`/`killed` inside the 8 s bound.
+
+- Tick arm inside the host's plugin namespace (est-orcj9.43): the watchdog tick could never be armed where the gateway runs it — the host's plugin loader imports the plugin by path under a namespace package and never puts the plugin dir on `sys.path`, so cron_bridge's bare `from wfcommon import …` sibling lookups raised ModuleNotFoundError, the launch's arm swallowed it, and no `hermes-workflows-tick` job was ever created (a runner killed by a gateway/container SIGTERM wave then sat `interrupted` until a manual resume — est-6226's "runners never auto-resume" half). `runner_watchdog.bind(common)` now also binds the door's path-bound wfcommon into cron_bridge, which routes its three sibling lookups (home, tick schedule, entrypoint residency) through the bound common and falls back to the plain import only for the standalone script; pinned by tests/test_tick_arm_host_namespace_orcj9_43.py, which loads watchdog + bridge by path in a child process with the plugin dir off `sys.path` and no top-level `wfcommon` importable.
+
 ## 2.8.1 — 2026-12-16
 
 - The one JSONL row iterator (`wfcommon.iter_jsonl_rows` — behind `events.jsonl` and the runner's spawn-ledger replay) now carries a direct contract test: dict rows in file order, malformed/blank/invalid-UTF-8/non-object lines skipped as corruption tolerance, no-trailing-newline tolerance, empty-file zero rows, and the lazy-generator OSError boundary, so a change in what the ledger readers skip goes red instead of silently dropping rows.
@@ -767,9 +804,12 @@ tests/test_docs_surface_drift.py. -->
   attempt's own spawn record, bounded by `owner_turn_cancel_s`, verdict logged as
   `node.turn_cancel why=lane_kill` and carried on the killed record). A dial that did
   not prove settlement is typed `turn_draining` — the sessions it named, the verb's
-  reason, and the viewer pid the runner did own — and the error text says the turn is
-  still draining rather than implying it ended; with no `state.db` there is no
-  canonical authority, so the record keeps its exact pre-fix bytes. Whether the
+  reason, and the viewer pid the runner did own — and only a face whose report named
+  an unsettled session says the turn is still draining; a face with no session report
+  claims the turn NOT PROVEN ENDED instead (naming the missing receipt, or a proven
+  absent gateway endpoint with no staleness proof), so no face implies a live drain
+  it did not prove; with no `state.db` there is no canonical authority, so the
+  record keeps its exact pre-fix bytes. Whether the
   gateway ends the worker and its in-flight tool inside the kill contract is core's
   decision (an interrupt lands at a message seam, and the cancel receipt reports a
   generation rather than a pid), so that half ships as an XFAIL leg, not as silence:

@@ -12,6 +12,7 @@ import importlib.util, json, math, os, re, select, shutil, stat, subprocess, sys
 import fcntl, hashlib, uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Bind our sibling by path, never another plugin's already-imported wfcommon.
 _COMMON_PATH = Path(__file__).resolve().parent / "wfcommon.py"
@@ -1338,7 +1339,8 @@ def _provider_claim_ok(provider):
     return not surface or provider in surface
 
 
-def _resolve_models(nodes, committed=None, keep=(), default_provider=None, rows=None) -> tuple[str | None, dict | None, dict | None]:
+def _resolve_models(nodes, committed=None, keep=(), default_provider=None, rows=None, *,
+                    report_default=False) -> tuple[str | None, dict | None, dict | None]:
     """Resolve tier keys in place and return (error, model_table, routes).
 
     `rows` (hwsep-tnz w2-08) is an optional collector: a refusal appends its own
@@ -1376,6 +1378,7 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None, rows=
     # w2-012: ONE seat-config read per resolution pass (the _model_policy_error shape).
     # The _seat_aliases/_seat_default wrappers re-invoked a FULL config read per call.
     seat = _seat_model_cfg()
+    configured_default = seat.get("configured_default") if report_default else None
     table, routes = {}, {}
     # tier TARGETS are seat-owned names: resolution bakes them, so re-resolving a baked
     # def must accept them (idempotence; fb 034849a23af94418).
@@ -1544,6 +1547,10 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None, rows=
             # the door's routes entry, the run payload, the dashboard.
             ent["provider_override"] = {"from": override_from, "to": provider,
                                         "named_by": tier or requested_model}
+        # The preview reports launcher configuration, not a pin or a live
+        # provider verdict. A named profile has its own route, not this one.
+        if configured_default and not requested_model and not provider and not n.get("profile"):
+            ent["configured_default"] = configured_default
         # route for the PER-ROUTE reasoning check (same target id as the route table).
         requests.append((n["id"], requested_model, provider, n,
                          eff_provider, route_model))
@@ -2216,9 +2223,24 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
                                           as_of=_quota_stamp_as_of(hit.get("at"))))
     return None
 
+def _preview_endpoint(value):
+    # Custom path segments, URL userinfo and query/fragment text can contain
+    # credentials. Echo only bare HTTP(S) endpoints and standard API paths.
+    if not isinstance(value, str) or re.search(r"[\s\x00-\x20\x7f%?#@\\]", value):
+        return None
+    try:
+        url = urlsplit(value)
+        host, port = url.hostname, url.port
+    except ValueError:
+        return None
+    if (url.scheme in {"http", "https"} and host and (port is None or port > 0)
+            and re.fullmatch(r"(?:/(?:api|openai))?(?:/v[0-9]+)?/?", url.path)):
+        return value
+    return None
+
+
 def _seat_model_cfg():
-    """The seat's `model:` block ({default, aliases}) — hermes_cli when importable, else a
-    stdlib-only read of config.yaml (tests, bare CLI: no hermes_cli, maybe no PyYAML)."""
+    """The seat's model declarations via core, with a stdlib-only fallback."""
     _sfm = _common.seat_forbidden_models()          # never raises; single read serves both paths
     try:
         from hermes_cli.config import load_config_readonly
@@ -2229,8 +2251,15 @@ def _seat_model_cfg():
             # Keep EMPTY targets in what we return: the FEEDBACK #43 preflight must see an
             # alias that declares itself but resolves to nothing. Resolution consumers
             # inline their known-name sets (aliases + default + tiers) at _resolve_models.
-            return {"default": str(mc["default"]) if mc.get("default") else None, "aliases": al,
-                    "workflows_forbidden_models": _sfm}
+            out = {"default": str(mc["default"]) if mc.get("default") else None, "aliases": al,
+                   "workflows_forbidden_models": _sfm}
+            model, provider = mc.get("default"), mc.get("provider")
+            if (isinstance(model, str) and model.strip() and isinstance(provider, str)
+                    and provider.strip() and provider.strip().lower() != "auto"):
+                out["configured_default"] = {
+                    "model": model, "provider": provider, "base_url": _preview_endpoint(mc.get("base_url")),
+                }
+            return out
     except Exception:
         pass
     out = {"default": None, "aliases": {}, "workflows_forbidden_models": _sfm}
@@ -3020,22 +3049,27 @@ def _operative_texts(obj, path=""):
 
 def _fanout_cell_warnings(graph):
     """est-fanout-cell (sys-96dcod): the encouragement channel. A fan-out node
-    whose wave has NO declared consolidate partner is legal — but it waits for
-    the whole cohort (the straggler tail blocks everything downstream). One
-    warning per uncalled fan-out, naming the fix; a celled graph stays
-    byte-identical response-wise (no empty key). NON-FATAL by law, same shape
-    as the stale-literal warning: authors hear it at the exact moment they
-    shelve or validate the graph."""
+    whose wave has NO declared consolidate partner is legal — but nothing
+    streams to a consumer until the wave commits, and on a wait-all wave
+    (quorum_mode:"all", or n<=2 with no policy) that means the straggler tail
+    blocks everything downstream. est-sy342.173 item 1: the wait clause is
+    CONDITIONAL — a racing wave (explicit `quorum`, or the 2.0 default race at
+    n>=3) commits at its bar and never "waits for every item". One warning per
+    uncalled fan-out, naming the fix; a celled graph stays byte-identical
+    response-wise (no empty key). NON-FATAL by law, same shape as the
+    stale-literal warning: authors hear it at the exact moment they shelve or
+    validate the graph."""
     notes = []
     nodes = graph.get("nodes") or []
     partners = {n.get("consolidate", {}).get("from") for n in nodes
                 if isinstance(n.get("consolidate"), dict)}
     for n in nodes:
-        if isinstance(n.get("fanout"), dict) and n.get("id") not in partners:
+        fo = n.get("fanout")
+        if isinstance(fo, dict) and n.get("id") not in partners:
             nid = str(n.get("id"))
             notes.append(
                 "fanout without a consolidate cell (" + nid + "): the wave "
-                "waits for every item \u2014 pair it: an agent with "
+                + _common.fanout_cell_wait_clause(fo) + "; pair it: an agent with "
                 '"consolidate":{"from":"' + nid + '","batch":1} '
                 "streams finished members while the straggler tail is still out")
     return notes
@@ -3751,7 +3785,8 @@ def _route_intent_rows(graph, committed=None, skip=()):
     return rows
 
 
-def _admission(graph, args, *, launch=False, run_dir=None, committed=None, keep=(), bind=None):
+def _admission(graph, args, *, launch=False, run_dir=None, committed=None, keep=(), bind=None,
+               report_default=False):
     """ONE admission pipeline — validate, run, amend and save all come through here.
 
     hwsep-tnz w2-09: `validate` used to compose four of run's gates and skip the
@@ -3818,7 +3853,8 @@ def _admission(graph, args, *, launch=False, run_dir=None, committed=None, keep=
     rows = []
     err, models, routes = _resolve_models(
         graph["nodes"], committed=committed, keep=keep,
-        default_provider=(graph.get("defaults") or {}).get("provider"), rows=rows)
+        default_provider=(graph.get("defaults") or {}).get("provider"), rows=rows,
+        report_default=report_default)
     if err:
         return None, None, _refusal(rows, error=err)
     ctx["models"], ctx["routes"] = models, routes
@@ -4055,6 +4091,75 @@ def _owner_stamp():
     return {"session_id": _session_env("HERMES_SESSION_ID") or None,
             "ui_session_id": _session_env("HERMES_UI_SESSION_ID") or None,
             "platform": _session_env("HERMES_SESSION_PLATFORM") or None}
+
+
+# ---------- est-5k3dv.1.3 S3 item 4: launch-level admission floor (enforced only) ----------
+# The runner's spawn gate has the per-node admission meter; a launch that never reaches a
+# spawn gate (no run directory exists yet) is met HERE. The floor and the mode are
+# wfcommon's two code constants (re-exported by wf.py), never a flag, env var or config
+# key. ENFORCED only: in report_only nothing is read, refused or spooled.
+def _meter_launch_read():
+    """ONE os.statvfs of the Hermes home the door already resolves: (free, total) bytes
+    (f_bavail x f_frsize, f_blocks x f_frsize) or None on any failure."""
+    try:
+        st = os.statvfs(str(_common.hermes_root()))
+        return int(st.f_bavail * st.f_frsize), int(st.f_blocks * st.f_frsize)
+    except Exception:
+        return None
+
+
+def _launch_disk_floor_notice(name, free, floor, at):
+    """ONE notice to the existing mid-turn notice spool (notice_spool.py) for an enforced
+    launch-level refusal: one offer, the spool's own ENTRY_CAP (200) decides whether a
+    slot exists. Never raises; nothing is written in report_only (the caller never
+    reaches here)."""
+    try:
+        sp = _notice_spool
+        if sp is None:
+            return
+        owner = _owner_stamp()
+        sid = owner.get("session_id") if isinstance(owner, dict) else None
+        if not sid:
+            return
+        tid = hashlib.sha256(
+            f"disk_floor\0{sid}\0{name}\0{free}\0{floor}\0{at}".encode("utf-8")).hexdigest()[:32]
+        text = (f"workflow launch refused at the door: free disk {free} B is below the pinned "
+                f"floor {floor} B at {at} (METER_MODE=enforced); no run directory was created")
+        sp.offer(sid, {"event": "launch.disk_floor", "run_id": None}, text, tid, None,
+                 platform=owner.get("platform"))
+    except Exception:
+        pass
+
+
+def _launch_disk_floor_refusal(name):
+    """est-5k3dv.1.3 S3 item 4: the launch-level admission floor, ENFORCED ONLY.
+    Runs in act_run BEFORE _create_run would mkdir a run dir: when METER_MODE is
+    'enforced' and the seat volume's free bytes are below METER_FLOOR_BYTES, answers the
+    typed refusal (no run dir is created, no runner spawns) and offers ONE notice to the
+    notice spool. report_only answers None and writes nothing to the spool. A failed
+    volume read admits (the same law as the runner's admit()); any fault answers None, so
+    the floor can never break a launch."""
+    try:
+        if _common.METER_MODE != "enforced":
+            return None
+        read = _meter_launch_read()
+        if read is None:
+            return None
+        free, total = read
+        floor = int(_common.METER_FLOOR_BYTES)
+        if free >= floor:
+            return None
+        at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        msg = (f"disk_floor: launch refused before any run dir — free {free} B below the "
+               f"pinned floor {floor} B at {at} (METER_MODE=enforced)")
+        _launch_disk_floor_notice(name, free, floor, at)
+        return _refusal([{"node": None, "field": "disk_floor", "msg": msg}],
+                        error=msg, error_type="disk_floor", ok=False,
+                        disk_floor={"free_bytes": free, "floor_bytes": floor,
+                                    "total_bytes": total, "read_at": at})
+    except Exception:
+        return None
+
 
 def _card(rid):
     return f'::workflow{{id="{rid}"}}'
@@ -5041,7 +5146,8 @@ def act_run(args, *, _start_echo=False):
     # validation, author route intent, the launch binder, profile/model policy and
     # route resolution — offline, before any write or spawn. `validate` runs the
     # same list, so its verdict is the launch door's verdict.
-    graph, _ctx, bad = _admission(graph, args, launch=True, bind=_bind)
+    graph, _ctx, bad = _admission(graph, args, launch=True, bind=_bind,
+                                  report_default=bool(args.get("dry_run")))
     if bad:
         return bad
     _include_notes, _includes = _ctx["include_notes"], _ctx["includes"]
@@ -5120,6 +5226,11 @@ def act_run(args, *, _start_echo=False):
             out["depth"] = _new_depth      # (a depth-1 preview keeps the historic
             out["parent_run_id"] = _parent_run   # key set byte-identical)
         return out
+    # est-5k3dv.1.3 S3 item 4: launch-level admission floor (enforced only) — before any
+    # lane entry or _create_run write. In report_only this answers None and writes nothing.
+    _df_ref = _launch_disk_floor_refusal(name)
+    if _df_ref is not None:
+        return _df_ref
     key = args.get("lane_key")
     if key is not None:
         path, lock_path = _lane_paths(key)
@@ -7945,7 +8056,9 @@ def act_kill(args):
     # (node_rec demotes failed+cancelled), and a marker written there would
     # last the whole run — a killed lane stays killed — against a verdict the
     # rollup has already closed, so the pending-stop shape keeps act_stop's
-    # answer. The abort flag is the opposite case: it dooms the run to
+    # deferral (no marker) and, est-sy342.175 FU1, answers the pending stop
+    # (`already: stopping`) instead of predicting `failed`. The abort flag is
+    # the opposite case: it dooms the run to
     # `failed` but never ends a live lane (wf.py never kills a lane for the
     # flag), and a fan-out whose items_from resolves to [] with no else-arm
     # dies fanout_empty and writes abort.json while siblings are still
@@ -7956,6 +8069,16 @@ def act_kill(args):
     _node_st = ((st or {}).get("nodes", {}).get(nid) or {}).get("status")
     if _node_st in ("done", "partial", "failed", "skipped"):   # committed lanes never re-spawn, and a kill there is a no-op (#4 vocabulary)
         return {"ok": True, "already": _node_st}
+    if (st and st["status"] == "failed" and st.get("runner_live")
+            and (r / "stop.request").exists()):
+        # est-sy342.175 FU1: the pending-stop shape (failed rollup, live runner,
+        # a stop.request already present). Not writing a marker is correct — the
+        # live runner consumes the stop and closes the run `stopped` — but
+        # answering `already: failed` predicted a verdict the pending stop will
+        # overwrite; name the pending stop instead.
+        return {"ok": True, "already": "stopping", "stop_pending": True,
+                "note": "a stop.request is already pending on this failed-rollup run; "
+                        "the live runner will close it stopped — no kill marker written"}
     _live_failure = (st and st["status"] == "failed" and st.get("runner_live")
                      and not (r / "stop.request").exists())
     if st and _common.run_is_terminal(st["status"]) and not _live_failure:
@@ -9876,7 +9999,7 @@ def _fence_session_root(session_id):
     return None if v is False else v
 
 
-def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
+def _lane_delete_fence_verdict(tool_name=None, args=None, session_id=None, **_):
     """Core `pre_tool_call` veto ({"action":"block","message":…} refuses; anything
     else, incl. None, lets the call ride — core's contract). See the section
     comment: workflow children only, guard not sandbox, fail-open on any doubt.
@@ -9922,6 +10045,144 @@ def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
                               "This is a text-matching guard, not a sandbox.")}
     except Exception:
         return None
+
+
+# ---------- est-5k3dv.1.3 S3: the canary write fence (METER-ROW.FENCE.md) ----------
+# A report-only leg BESIDE the delete fence, always on for workflow children: when a
+# file-writing tool call names an ABSOLUTE target outside the child's own node
+# directory <run>/work/<node>[.<i>], one `fence` row is appended to that node's meter
+# file and the call proceeds. It never refuses, needs no flag, config key or graph
+# key, and records the target CLASS only — never a path, file name or argument value.
+# The file-writing tools are the core's own FILE_MUTATING_TOOL_NAMES (write_file,
+# patch), whose target is one `path` argument. Writes made through terminal commands
+# or execute_code payloads are NOT covered by this leg (their target is prose, not an
+# argument); that gap is named, not papered over. Bounds: a meter file already larger
+# than METER_FENCE_MAX_BYTES takes no row (one stat decides); any failure anywhere in
+# this leg is swallowed and the tool call proceeds exactly as it would without it.
+_FENCE_METER_TOOLS = frozenset(("write_file", "patch"))
+
+
+def _fence_meter_context(session_id):
+    """(run, stem, node_id, index, attempt) for the calling workflow child, or None.
+    Session-only (the state.db title join the delete fence already uses): the title
+    is `wf:<run>:<node>[:<i>]:<efp>.<nonce>#a<attempt>`, the record whose `skey`
+    equals it names the node's stem, and the skey's own parts answer node/index/attempt
+    when no record matches (torn run dir). Never raises."""
+    try:
+        if not isinstance(session_id, str) or not session_id:
+            return None
+        title = _common.session_title(session_id)
+        if not isinstance(title, str) or not title.startswith("wf:"):
+            return None
+        skey, _, tail = title.partition("#a")
+        attempt = int(tail) if tail.isdigit() else 0
+        parts = skey.split(":")
+        if len(parts) < 4:
+            return None
+        try:
+            run = _common.find_run(_valid_run_id(parts[1]))
+        except ValueError:
+            return None
+        if not (run / "run.json").is_file():
+            return None
+        stem = None
+        try:
+            for p in sorted((run / "nodes").glob("*.json")):
+                try:
+                    rec = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(rec, dict) and rec.get("skey") == skey:
+                    stem = p.name[:-len(".json")]
+                    break
+        except OSError:
+            pass
+        if stem is not None:
+            node_id, index = stem, None
+            base, dot, idx = stem.rpartition(".")
+            if dot and idx.isdigit():
+                node_id, index = base, int(idx)
+            return run, stem, node_id, index, attempt
+        node_seg = parts[2]
+        if not _FENCE_SAFE_SEG_RE.fullmatch(node_seg or ""):
+            return None
+        index = int(parts[3]) if len(parts) >= 5 and parts[3].isdigit() else None
+        stem = f"{node_seg}.{index}" if index is not None else node_seg
+        return run, stem, node_seg, index, attempt
+    except Exception:
+        return None
+
+
+def _fence_meter_class(target, node_root, run):
+    """Where an ABSOLUTE target lies, as METER-ROW.FENCE.md names the classes:
+    numbered_root | work_other | run_other | runs_other | scratch | home_other |
+    outside. None = inside the node's own directory (no row)."""
+    t = os.path.normpath(target)
+    nr = os.path.normpath(node_root) if node_root else ""
+    if nr and (t == nr or t.startswith(nr + os.sep)):
+        return None
+    home = os.path.normpath(str(_common.hermes_root()))
+    work = os.path.join(home, "work")
+    runs = os.path.normpath(str(_common.runs_root()))
+    if t == work or t.startswith(work + os.sep):
+        rel = t[len(work) + 1:] if t != work else ""
+        first = rel.split(os.sep, 1)[0] if rel else ""
+        if first.startswith("living") or first.startswith("drain-"):
+            return "numbered_root"
+        return "work_other"
+    rr = os.path.normpath(str(run))
+    if t == rr or t.startswith(rr + os.sep):
+        return "run_other"
+    if t == runs or t.startswith(runs + os.sep):
+        return "runs_other"
+    scratch = os.path.join(home, "cache", "scratch")
+    if t == scratch or t.startswith(scratch + os.sep):
+        return "scratch"
+    if t == home or t.startswith(home + os.sep):
+        return "home_other"
+    return "outside"
+
+
+def _lane_meter_write_fence(tool_name, args, session_id):
+    """The report-only fence leg's whole body. Appends ONE `fence` row when a
+    file-writing call names an absolute target outside the node directory; never
+    refuses, never raises, and writes nothing for a relative or in-root target."""
+    if tool_name not in _FENCE_METER_TOOLS or not isinstance(args, dict):
+        return
+    target = args.get("path")
+    if not isinstance(target, str) or not target.startswith("/"):
+        return
+    ctx = _fence_meter_context(session_id)
+    if ctx is None:
+        return
+    run, stem, node_id, index, attempt = ctx
+    node_root = os.path.join(str(run), "work", stem)
+    cls = _fence_meter_class(target, node_root, run)
+    if cls is None:
+        return
+    try:
+        if os.stat(str(_common.meter_path(run, stem))).st_size > _common.METER_FENCE_MAX_BYTES:
+            return                          # one stat decides; over the cap: no row
+    except OSError:
+        pass
+    row = {"v": _common.METER_ROW_VERSION, "kind": "fence", "run_id": run.name,
+           "node_id": str(node_id), "index": index, "attempt": int(attempt),
+           "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "owner": _common.meter_owner(run), "free_bytes": None,
+           "tool": tool_name, "would_refuse": True, "target_class": cls}
+    _common.meter_append(run, stem, row)
+
+
+def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
+    """Core `pre_tool_call` hook: the delete-fence verdict FIRST and unchanged, then
+    the report-only write fence leg BESIDE it (est-5k3dv.1.3). The fence leg is
+    wrapped: an exception inside it changes nothing about the call or the verdict."""
+    verdict = _lane_delete_fence_verdict(tool_name=tool_name, args=args, session_id=session_id)
+    try:
+        _lane_meter_write_fence(tool_name, args, session_id)
+    except Exception:
+        pass
+    return verdict
 
 
 def _hook_surface():

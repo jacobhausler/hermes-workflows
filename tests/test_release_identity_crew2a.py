@@ -220,6 +220,13 @@ check("a local-only tag at HEAD with pending entries refuses publication advice"
       and (d / "CHANGELOG.md").read_text() == CHANGELOG
       and (d / "changelog.d" / "coll.md").is_file(), r.stdout + r.stderr)
 
+r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
+        "--repo", str(rO), "--current", "0.4.13", "--release-version", "2.0.0")
+check("the versioned fold checks the selected tag even when the calculated floor differs",
+      r.returncode == 1 and "v2.0.0 already exists" in r.stderr
+      and (d / "CHANGELOG.md").read_text() == CHANGELOG
+      and (d / "changelog.d" / "coll.md").is_file(), r.stdout + r.stderr)
+
 # Exact U07 reproduction: current version is 2.7.3, pending patch makes 2.7.4,
 # but a local tag was prematurely placed at HEAD before folding the fragment.
 rPremature = make_repo(with_origin=True)

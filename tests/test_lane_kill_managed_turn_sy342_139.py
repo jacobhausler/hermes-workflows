@@ -72,8 +72,8 @@ Legs:
      endpoint field answering False earns endpoint_absent;
   K10 (est-sy342.154 FU-C) the two tree_kill sites inside the #61 completeness
      gate (_account_tree) carry the same guard, forced at both the proven-dead
-     and the stuck face, with a control run pinning the guarded sites still
-     dial;
+     and the stuck face, with a control run pinning the guarded proven-dead
+     site still dials (the stuck face's dial is not exercised by that control);
   K6b (est-sy342.154 FU-1/FU-2) the K6 locator's scoping self-tested on
      synthetic changelogs: sibling exclusion, banned-phrase exclusion, the
      miss detail (never a whole-file fallback), root-scoped post-fold reads,
@@ -562,8 +562,11 @@ def row_K6b_locator_scope(home):
     code the shipped leg uses and forces each scoping claim: (1) a sibling
     carrying the locator words plus the re-measure words but not the bead id
     is EXCLUDED (mB dies here); (2) the banned phrase in a sibling is IGNORED
-    (any match-broadening dies here); (3) no #962 bullet at all yields the
-    MISS detail, not the whole file (mA dies here); (4) the post-fold branch
+    (the banned-phrase sibling also carries 'xfail leg' without the bead id,
+    so a locator without the (est-sy342.139) conjunct admits it and this check
+    itself fails under mB; any match-broadening dies here); (3) no #962
+    bullet at all yields the MISS detail, not the whole file (mA dies here);
+    (4) the post-fold branch
     reads the CHANGELOG.md under the ROOT IT IS GIVEN (a root-ignoring
     fallback dies on the nonce); (5) FU-2: a fold-blank line (rendered
     two spaces) inside the bullet SPLITS it — only the first paragraph is
@@ -574,14 +577,14 @@ def row_K6b_locator_scope(home):
     real = ("- Real (est-sy342.139) nonce-k6b-7f3a: the xfail leg documents the\n"
             "  core gap and is re-measured when core changes.\n")
     sib_mB = ("- Sibling mB (est-sy342.7): the xfail leg needs its own re-measure note.\n")
-    sib_banned = ("- Sibling banned (est-sy342.8): this leg reddens the moment core makes it pass.\n")
+    sib_banned = ("- Sibling banned (est-sy342.8): the xfail leg reddens the moment core makes it pass.\n")
     body_a = header + real + sib_mB + sib_banned
     text_a, miss_a = _k6_shipped_962_text(text=body_a)
     check("K6b the locator hits the #962 bullet and EXCLUDES a sibling carrying the locator+re-measure words without the bead id (RED under mutant mB: dropping the (est-sy342.139) conjunct lets the sibling in)",
           miss_a is None and isinstance(text_a, str)
           and "nonce-k6b-7f3a" in text_a and "est-sy342.7" not in text_a,
           json.dumps({"miss": miss_a, "text": (text_a or "")[:200]}))
-    check("K6b the banned phrase in a sibling is IGNORED — the returned text is scoped to the located entry (RED under any matcher that widens past the locator conjuncts)",
+    check("K6b the banned phrase in a sibling is IGNORED — the returned text is scoped to the located entry (RED under mutant mB: this sibling carries 'xfail leg' and the banned phrase without the bead id, so a locator without the (est-sy342.139) conjunct admits it here; RED under any matcher that widens past the locator conjuncts)",
           "reddens the moment core makes it pass" not in " ".join((text_a or "").split()).lower(),
           json.dumps((text_a or "")[:200]))
     text_b, miss_b = _k6_shipped_962_text(text=header + sib_mB + sib_banned)
@@ -723,8 +726,10 @@ def row_K10_account_tree_sites_guarded(home):
     at both faces that reach a site (proven-dead, stuck), driving the gate
     itself; the RuntimeError must not escape and the kill verdict must be
     byte-faithful to the un-raised shape. A control run with the real dial
-    pins the sites are live — a guard must never hide a removed call (the
-    leg-K3-of-the-wallkill-file contract, drawn for the guards)."""
+    pins the PROVEN-DEAD site is live — a guard must never hide a removed
+    call (the leg-K3-of-the-wallkill-file contract, drawn for the guards); the
+    stuck face's dial is NOT exercised by that control — leg K10 only forces
+    the guard at the stuck face."""
     global _META
     home, run, db, meta = setup(home)
     _META = meta
@@ -789,7 +794,7 @@ def row_K10_account_tree_sites_guarded(home):
         wf._account_tree(meta, {"id": "n1"}, None, 0, child.pid, set(), False)
     child.kill()
     child.wait()
-    check("K10 control the guarded sites still dial: one node.turn_cancel why=tree_kill naming this lane's title (a guard must not hide a dead call)",
+    check("K10 control the guarded proven-dead site still dials: one node.turn_cancel why=tree_kill naming this lane's title (a guard must not hide a dead call; the stuck face's dial is not exercised by this control)",
           gw.dials == [sid]
           and [(e.get("why"), e.get("dialed")) for e in events(run, "node.turn_cancel")]
               == [("tree_kill", [title])],

@@ -408,7 +408,10 @@ DENIED_PATHS = frozenset({
 # Sweep-c event-class pin (est-y27zd): one added source member tests/test_wfcommon_contract_pins_batch12.py; no removals or mode changes; 747 members. Delta is that single test.
 # Tick host-namespace pin (est-orcj9.43): one added source member tests/test_tick_arm_host_namespace_orcj9_43.py; no removals or mode changes; 749 members. Delta is that single test.
 # Add the streaming-consolidation node-status regression; 750 members.
-APPROVED_MEMBERS_SHA256 = "656c2251e35b2884a98436e80aafbb4098444c2806822c552865217f4be7ffaf"
+# S3 runner meter + report-only admission floor (est-5k3dv.1.3): two added source
+# members tests/test_s3_meter_admission.py and tests/test_s3_write_fence.py; no
+# removals or mode changes; 752 members.
+APPROVED_MEMBERS_SHA256 = "0d0be69ccbda57fdbb7650a019c92745d205ce089d1cfb9a4a9916c5919946ab"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
