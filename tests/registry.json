@@ -2361,6 +2361,13 @@
     "after": []
   },
   {
+    "case": "test_quorum_settle_d2gfl.py",
+    "tier": 1,
+    "burn": "est-d2gfl",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_quota_horizonless_25t.py",
     "tier": 1,
     "burn": "est-25t",
