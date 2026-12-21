@@ -1,6 +1,6 @@
 """jam-h24 node-types registry: NODE_TYPES is the ONE table.
 Pins the contract every converted site leans on:
-  (1) NODE_TYPES has exactly agent|gate|echo with the closed key-sets;
+  (1) NODE_TYPES has exactly agent|gate|echo|exec with the closed key-sets;
   (2) the schedule hook: agent spawns, gate holds, echo commits verbatim;
   (3) kind() gives the implicit-agent default, and an unknown type can never
       match any scheduling branch (fallback spawns matches no True/False/None);
@@ -23,13 +23,16 @@ def check(cond, label):
         failures.append(label)
 
 NT = wfcommon.NODE_TYPES
-check(set(NT) == {"agent", "gate", "echo"}, "NODE_TYPES is exactly agent|gate|echo")
+check(set(NT) == {"agent", "gate", "echo", "exec"},
+      "NODE_TYPES is exactly agent|gate|echo|exec")
 check(NT["agent"].keys is wfcommon.AGENT_KEYS
       and NT["gate"].keys is wfcommon.GATE_KEYS
-      and NT["echo"].keys is wfcommon.ECHO_KEYS,
-      "closed key-sets come from the registry (same objects as AGENT/GATE/ECHO_KEYS)")
-check(NT["agent"].spawns is True and NT["gate"].spawns is False and NT["echo"].spawns is None,
-      "schedule hook: agent spawns / gate holds / echo commits verbatim")
+      and NT["echo"].keys is wfcommon.ECHO_KEYS
+      and NT["exec"].keys is wfcommon.EXEC_KEYS,
+      "closed key-sets come from the registry (same objects as AGENT/GATE/ECHO/EXEC_KEYS)")
+check(NT["agent"].spawns is True and NT["gate"].spawns is False
+      and NT["echo"].spawns is None and NT["exec"].spawns is None,
+      "schedule hook: agent spawns / gate holds / echo and exec commit at the boundary")
 
 check(wfcommon.kind({"id": "a"}).spawns is True, "kind() defaults an untyped node to the agent kind")
 for bad in ("weird", "AGENT", ""):
@@ -38,8 +41,8 @@ for bad in ("weird", "AGENT", ""):
           f"kind() fallback for unknown type {bad!r} matches no scheduling branch")
 
 errs = wfcommon.validate_graph_errors([{"id": "a", "type": "robot", "goal": "g"}])
-check(any(e["field"] == "type" and e["msg"] == "type must be agent|gate|echo" for e in errs),
-      "unknown type error text is byte-identical through the table")
+check(any(e["field"] == "type" and e["msg"] == "type must be agent|gate|echo|join|exec" for e in errs),
+      "unknown type error text names the full type set")
 errs = wfcommon.validate_graph_errors([{"id": "e", "type": "echo", "after": [], "output": "x", "goal": "nope"}])
 check(any(e["field"] == "goal" and "unknown key" in e["msg"]
           and '"output"' in e["msg"] and '"goal"' not in e["msg"] for e in errs),

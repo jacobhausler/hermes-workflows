@@ -1977,6 +1977,24 @@ ECHO_KEYS = _NODE_SHARED_KEYS | {"output",
              # a close claim riding that object is read back from the store exactly
              # like an agent's, so the echo path carries the declaration too.
              "bead_close"}
+# est-c91ss: deterministic command/data node (`type: "exec"`). A fixed argv
+# execve'd raw (no shell, no env expansion, same argv-residency/stable-root law
+# as machine gates), zero model spawn: commits the bounded exec evidence plus
+# the stdout (or `read_file`) value parsed per `parse`. Closed key set — an
+# exec node has no goal/tools/schema; it runs a command, never a model.
+EXEC_KEYS = _NODE_SHARED_KEYS | {"argv", "cwd", "timeout", "stdin", "parse",
+             "read_file", "expect_exit"}
+# The exec node's bounds: the wall default/cap (the command runs synchronously
+# at the scheduler pass head, so the cap stays small), the stdin ceiling, the
+# bounded per-stream capture (head+tail with an explicit truncation marker), the
+# tail kept for evidence, and the parsed-file read ceiling.
+EXEC_TIMEOUT_DEFAULT_S = 60
+EXEC_TIMEOUT_MAX_S = 300
+EXEC_STDIN_CAP = 65536
+EXEC_OUTPUT_CAP = 32768
+EXEC_TAIL_CHARS = 2048
+EXEC_FILE_CAP = 1048576
+EXEC_PARSE_MODES = ("text", "json")
 # est-pygyy (issue #56): the closed shape of one effect-receipt row (validated at
 # the door, enforced by wf._effect_gate at the runner's commit edge).
 EFFECT_KEYS = {"file", "sha256", "min_bytes"}
@@ -2034,16 +2052,19 @@ _RE_BC_ITEM_TOKEN = re.compile(r"\{[A-Za-z0-9_]+\}")
 JOIN_KEYS = _NODE_SHARED_KEYS | {"keys", "wait"}
 # ONE table for node kinds: closed key-set + the schedule hook. `spawns` is True
 # (agent: spawn a child when ready), False (gate: hold at the wave boundary), None
-# (echo: commit `output` verbatim at the boundary, zero tokens). Scheduling and
-# validation consult NODE_TYPES, never a hardcoded type-literal tuple. The join
-# kind (jam-h25, est-6ksu) is deliberately NOT a table row — it is the fourth
-# boundary-commit kind with its own dedicated block (JOIN_KEYS closed set at the
-# validator, join loop in wf.py); kind() gives it the non-spawning fallback, so
-# it matches none of the True/False/None schedule branches.
+# (zero-model boundary-commit kinds: echo commits `output` verbatim; exec runs
+# its fixed argv raw — both commit at the boundary with zero tokens, and the
+# runner dispatches them by type). Scheduling and validation consult NODE_TYPES,
+# never a hardcoded type-literal tuple. The join kind (jam-h25, est-6ksu) is
+# deliberately NOT a table row — it is the fourth boundary-commit kind with its
+# own dedicated block (JOIN_KEYS closed set at the validator, join loop in
+# wf.py); kind() gives it the non-spawning fallback, so it matches none of the
+# True/False/None schedule branches.
 NodeKind = namedtuple("NodeKind", "keys spawns")
 NODE_TYPES = {"agent": NodeKind(AGENT_KEYS, True),
               "gate": NodeKind(GATE_KEYS, False),
-              "echo": NodeKind(ECHO_KEYS, None)}
+              "echo": NodeKind(ECHO_KEYS, None),
+              "exec": NodeKind(EXEC_KEYS, None)}
 
 def kind(node):
     """A node's NodeKind, with the implicit-agent default for an untyped node and a
@@ -3025,7 +3046,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             _type_keys = NODE_TYPES[t].keys  # the ONE table (est-voip); no second dict
         else:
             _type_keys = None
-            E(nid, "type", "type must be agent|gate|echo")
+            E(nid, "type", "type must be agent|gate|echo|join|exec")
             # NO continue: type-INDEPENDENT defects (after refs, numeric bounds,
             # ids) still surface below in one pass; only the per-type key grammar
             # (undefined without a type) is skipped via _type_keys below.
@@ -3039,6 +3060,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 _owned.add("wait")
             elif t == "gate":
                 _owned.add("inputs")
+            elif t == "exec":
+                # exec carries neither key (est-c91ss): let the unknown-key
+                # check name them with EXEC_KEYS' allowed list.
+                _owned = set()
             for field, msg in _reject_unknown(n, _type_keys, "{k}",
                                               "unknown key; allowed: {allowed_json}",
                                               skip=_owned):
@@ -3572,6 +3597,48 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             except (TypeError, ValueError):
                 E(nid, "output", f"echo output {o!r} must be a JSON-serialisable "
                                  f"value ({type(o).__name__} cannot be committed verbatim)")
+        if t == "exec":
+            # est-c91ss: deterministic command/data node. Fixed argv execve'd
+            # raw (no shell, no env expansion; the same argv-residency/stable-
+            # root law as machine gates), run-dir-confined cwd/read_file, a
+            # bounded wall, optional stdin, and an optional json parse of the
+            # stdout (or a named file) into the committed output. Zero model
+            # spawn; unknown keys were already refused by the closed key set.
+            argv = n.get("argv")
+            if argv is None:
+                E(nid, "argv", "exec node needs a fixed argv list (raw execve, no shell)")
+            elif (not isinstance(argv, list) or not argv
+                  or not all(isinstance(a, str) and a and "\x00" not in a for a in argv)):
+                E(nid, "argv", "argv must be a non-empty list of non-empty strings "
+                               "(fixed argv, no shell)")
+            else:
+                for finding in argv_residency(argv, allow_templates=False):
+                    E(nid, "argv", f"argv[{finding['index']}] {finding['entrypoint']!r} is not "
+                                   f"resident ({finding['status']}: {finding['detail']}); use a "
+                                   "stable install root (WF_ARGV_STABLE_ROOTS declares "
+                                   "additional roots, path-separated)")
+            to = n.get("timeout")
+            if to is not None and (not isinstance(to, (int, float)) or isinstance(to, bool)
+                                   or to <= 0 or to > EXEC_TIMEOUT_MAX_S):
+                E(nid, "timeout", f"exec timeout must be a number in (0, {EXEC_TIMEOUT_MAX_S}]")
+            if n.get("cwd") is not None and not _exec_relpath_ok(n.get("cwd")):
+                E(nid, "cwd", "cwd must be a non-empty run-dir-relative path "
+                              "(no absolute path, ~, $, {} or .. segments)")
+            stin = n.get("stdin")
+            if stin is not None and (not isinstance(stin, str) or len(stin) > EXEC_STDIN_CAP):
+                E(nid, "stdin", f"stdin must be a string of at most {EXEC_STDIN_CAP} characters")
+            prs = n.get("parse")
+            if prs is not None and prs not in EXEC_PARSE_MODES:
+                E(nid, "parse", f"parse {prs!r} invalid; allowed: {list(EXEC_PARSE_MODES)}")
+            if n.get("read_file") is not None and not _exec_relpath_ok(n.get("read_file")):
+                E(nid, "read_file", "read_file must be a non-empty run-dir-relative path "
+                                    "(no absolute path, ~, $, {} or .. segments)")
+            ee = n.get("expect_exit")
+            if ee is not None and (not isinstance(ee, list) or not ee
+                                   or not all(isinstance(x, int) and not isinstance(x, bool)
+                                              and 0 <= x <= 255 for x in ee)):
+                E(nid, "expect_exit", "expect_exit must be a non-empty list of exit codes "
+                                      "(integers 0..255)")
         osk = n.get("on_skip")
         if osk is not None and n.get("type") in ("gate", "agent"):   # est-l2ey: gate|agent (echo/join: closed-key check already rejected it)
             if osk not in ("pass", "prune"):
@@ -7548,6 +7615,18 @@ def argv_residency(argv, stable_roots=None, *, allow_templates=False):
             check(i, script=True)
             break
     return out
+
+def _exec_relpath_ok(v):
+    """est-c91ss: a run-dir-relative path for exec `cwd` / `read_file` — a
+    literal relative path only (no absolute path, no ~/$/{}/NUL, no `..`
+    segment). The runner resolves it against the run directory and refuses
+    anything that resolves outside the run dir."""
+    if not isinstance(v, str) or not v or "\x00" in v:
+        return False
+    if v.startswith(("/", "~")) or any(ch in v for ch in "~${}"):
+        return False
+    return ".." not in Path(v).parts
+
 
 def wait_spec_ok(w):
     """gate.wait = {wait_s?, until_argv?, every_s?, timeout_s?, check_timeout_s?}:
