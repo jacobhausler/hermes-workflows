@@ -444,10 +444,12 @@ def _node_route_home(node):
     `_route_home(result)` which reads the same split off a result's route)."""
     return str(_profile_evidence(node).get("profile_home") or hermes_home())
 
-def _quorum_death_label(explicit_quorum, quorum, n_items):
+def _quorum_death_label(explicit_quorum, quorum, n_items, qmode=None):
     """est-4sx: a null-quorum fan-out dies on the runner's IMPLICIT majority
     (len(items)//2+1, sprint101 #12) — bare 'quorum not met' reads as if the
     graph declared a bar it never declared. Name the real death."""
+    if qmode == "settle":
+        return "all-settled fan-out: zero items committed"
     if explicit_quorum:
         return "quorum not met"
     return f"fanout_timeout_majority_unmet (implicit majority {quorum}/{n_items}; quorum not declared)"
@@ -14307,7 +14309,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # with partial credit.
             explicit_quorum = fo.get("quorum")
             n_wave = len(items)
-            wait_all = fo.get("quorum_mode") == "all"
+            wait_all = fo.get("quorum_mode") in ("all", "settle")
             # ONE arithmetic, shared with the door's echo (_fan_quorum_echo):
             # a second copy here is exactly how the advisory and the runner
             # drift apart (w3-09). mode/race/quorum, in that order.
@@ -14340,7 +14342,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             elif ds_raw is not None:
                 # Authored on a wave that cannot race: honest, never silent.
                 log(run, "fanout.drain_inert", node=nid, reason=(
-                    'quorum_drain_s is inert: quorum_mode "all" waits for every item' if wait_all else
+                    f'quorum_drain_s is inert: quorum_mode "{fo.get("quorum_mode")}" waits for every item'
+                    if wait_all else
                     f'quorum_drain_s is inert: wave of {n_wave} items waits for every item '
                     f"(n<{wfcommon.FANOUT_DEFAULT_RACE_MIN_ITEMS})"))
             drain_window = {"s": drain_s}
@@ -15231,7 +15234,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                      + "; ".join(f"[{f['index']}] {f['error']}" for f in fails)[:900],
                                             "failed_detail": fails,
                                             "output": {"all_results": results}})
-                log(run, "node.failed", node=nid, error=_quorum_death_label(bool(explicit_quorum), quorum, len(items)), failed_detail=fails,
+                log(run, "node.failed", node=nid, error=_quorum_death_label(bool(explicit_quorum), quorum, len(items), _qmode), failed_detail=fails,
                      error_class="quorum", attempts=1)
             else:
                 merged_rec = _lane_gate(run, node, {"status": "done",

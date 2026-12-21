@@ -3387,11 +3387,12 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     if q is not None and (not isinstance(q, int) or isinstance(q, bool) or q < 1):
                         E(nid, "fanout.quorum", "fanout.quorum must be a positive int")
                     if "quorum_mode" in fo:
-                        if fo["quorum_mode"] != "all":
-                            E(nid, "fanout.quorum_mode", 'fanout.quorum_mode must be "all"')
+                        if fo["quorum_mode"] not in ("all", "settle"):
+                            E(nid, "fanout.quorum_mode",
+                              'fanout.quorum_mode must be "all" or "settle"')
                         elif q is not None:
                             E(nid, "fanout.quorum_mode",
-                              'fanout.quorum_mode "all" cannot be combined with fanout.quorum')
+                              f'fanout.quorum_mode "{fo["quorum_mode"]}" cannot be combined with fanout.quorum')
                     # est-06xk (#123), flipped by bd_2026-11-13-eh1: drain-window
                     # seconds >= 0 (0 = immediate SIGKILL at the quorum moment).
                     # Legal on ANY racing wave: with an explicit numeric quorum
@@ -3412,10 +3413,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                             E(nid, "fanout.quorum_drain_s",
                               "fanout.quorum_drain_s must be a number >= 0 (drain-window "
                               "seconds; 0 = cancel stragglers immediately at the quorum moment)")
-                        elif fo.get("quorum_mode") == "all":
+                        elif fo.get("quorum_mode") in ("all", "settle"):
                             E(nid, "fanout.quorum_drain_s",
-                              'fanout.quorum_drain_s cannot be combined with fanout.quorum_mode "all" '
-                              "(wait-all cancels nothing to drain)")
+                              f'fanout.quorum_drain_s cannot be combined with fanout.quorum_mode '
+                              f'"{fo["quorum_mode"]}" (wait-all cancels nothing to drain)')
                         elif q is None and isinstance(fo.get("items"), list) \
                                 and len(fo["items"]) < FANOUT_DEFAULT_RACE_MIN_ITEMS:
                             E(nid, "fanout.quorum_drain_s",
@@ -7775,16 +7776,24 @@ def fan_quorum_face(fo, n_wave):
 
     The ruled default (bd_2026-11-13-eh1) is UNCHANGED: n>=3 with no authored
     policy RACES at the implicit majority (n//2+1), `quorum_mode:"all"` waits for
-    every item, an explicit `quorum` keeps its exact pre-flip bar, n<=2 waits."""
+    every item, an explicit `quorum` keeps its exact pre-flip bar, n<=2 waits.
+    `quorum_mode:"settle"` (est-d2gfl) also waits for every item but commits at
+    the ANY-ONE bar (quorum 1, bar 1): the aggregate commits done with the
+    failed lanes named in failed_items/all_results, and the node fails typed
+    only when zero items committed (all-settled, the Promise.allSettled shape)."""
     explicit = fo.get("quorum")
-    wait_all = fo.get("quorum_mode") == "all"
+    qmode = fo.get("quorum_mode")
+    wait_all = qmode in ("all", "settle")
+    settle = qmode == "settle"
     auto_race = (explicit is None and not wait_all
                  and n_wave >= FANOUT_DEFAULT_RACE_MIN_ITEMS)
-    quorum = explicit or (n_wave // 2 + 1)
+    quorum = explicit or (1 if settle else (n_wave // 2 + 1))
     if explicit is not None:
         return "explicit", True, quorum, quorum
     if auto_race:
         return "race", True, quorum, quorum
+    if settle:
+        return "settle", False, 1, 1
     return "all", False, quorum, n_wave
 
 
@@ -7793,10 +7802,10 @@ def fanout_cell_wait_clause(fo):
     item 1): names the commit bar without duplicating straggler claims, which
     belong to the race advisory where the runner's drain distinctions live.
     "waits for every item" is true ONLY on a wait-all wave — the authored
-    quorum_mode:"all" opt-out, n<=2 with no authored bar, or an explicit bar
-    equal to the full item count. A lower explicit quorum and the 2.0 default
-    race at n>=3 commit at their bar instead."""
-    if fo.get("quorum_mode") == "all":
+    quorum_mode:"all"/"settle" opt-out, n<=2 with no authored bar, or an explicit
+    bar equal to the full item count. A lower explicit quorum and the 2.0
+    default race at n>=3 commit at their bar instead."""
+    if fo.get("quorum_mode") in ("all", "settle"):
         return ("waits for every item \u2014 the straggler tail blocks "
                 "everything downstream")
     bar = fo.get("quorum")
