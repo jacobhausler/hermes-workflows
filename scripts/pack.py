@@ -448,7 +448,9 @@ DENIED_PATHS = frozenset({
 # tests/test_amended_roster_race_cj2.py,
 # tests/test_fanout_input_generation_cj2.py,
 # tests/test_selected_item_ownership_cj2.py.
-APPROVED_MEMBERS_SHA256 = "771751834c3eadb437b1e33098332c3b533a2cae6b2bff3dd065f3cffa876aa3"
+# Fan-out all-settled commit policy (est-d2gfl): one added source member
+# tests/test_quorum_settle_d2gfl.py; no removals or mode changes.
+APPROVED_MEMBERS_SHA256 = "cb4ce9d275cf99c1a384ccd15ac605d4686c4c88038e7f39d71d1b54c08912f8"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
