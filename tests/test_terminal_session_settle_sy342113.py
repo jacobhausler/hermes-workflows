@@ -89,6 +89,13 @@ bind that skips registration cannot hide from the (wiring) FU-5 pin (FU-R3);
 the (wiring) FU-γ label names the unset face as the module-top note does
 (FU-R6).
 
+est-sy342.172 (this lap, #19 review follow-ups): the (xv) FU-1(b) SKIP line
+prints only OUTSIDE a checkout, so the checkout face that loses both #951 homes
+FAILs without also claiming to be an unpacked release ZIP (FU-b); the
+socket.bind wrap skips abstract-namespace AF_UNIX addresses (leading NUL),
+whose `Path(...).parent` is `.` and would fail the FU-5 /tmp conjunct with a
+confusing detail (FU-c). Both pinned.
+
 Run: python3 tests/test_terminal_session_settle_sy342113.py
 """
 import asyncio
@@ -180,7 +187,14 @@ def _auto_register_bind(self, address):
     # FU-R3: registration at the bind seam itself, so the registry cannot
     # under-report; non-AF_UNIX binds pass through untouched.
     if self.family == socket.AF_UNIX:
-        SOCK_BIND_DIRS.append(str(Path(os.fsdecode(os.fspath(address))).parent))
+        _addr = os.fsdecode(os.fspath(address))
+        # FU-c (est-sy342.172): an abstract-namespace address (leading NUL)
+        # names no filesystem path — Path("\0name").parent is "." — so it is
+        # not a directory the FU-5 /tmp conjunct can judge. Skip it; a leg
+        # that ever binds one stays out of SOCK_BIND_DIRS instead of poisoning
+        # the all() conjunct with a bare ".".
+        if not _addr.startswith("\0"):
+            SOCK_BIND_DIRS.append(str(Path(_addr).parent))
     return _REAL_BIND(self, address)
 
 
@@ -1699,7 +1713,48 @@ def leg_xv():
         check("(xv) est-sy342.164 FU-R5: FU-1(b) takes its SKIP only OUTSIDE a checkout — a tree with .git that finds neither home (no changelog.d/951.md fragment, no folded #951 bullet in CHANGELOG.md) has lost the claim outside a release fold and must FAIL, not skip (reversal: delete changelog.d/951.md from a checkout of this head — no fold has consumed it — and THIS check reddens while the ZIP face prints the SKIP below)",
               not (ROOT / ".git").exists(),
               f"no #951 home inside a checkout: {ROOT}")
-        print("SKIP (xv) FU-1(b): neither home — changelog.d/951.md is not shipped and the shipped CHANGELOG.md carries no folded #951 entry yet: this is an unpacked release ZIP. The claim stays pinned in every checkout and in every ZIP cut after the release fold.", flush=True)
+        # FU-b (est-sy342.172): the SKIP line is true only OUTSIDE a checkout.
+        # Inside one, the check above already FAILed and "this is an unpacked
+        # release ZIP" would misname the face that actually failed.
+        if not (ROOT / ".git").exists():
+            print("SKIP (xv) FU-1(b): neither home — changelog.d/951.md is not shipped and the shipped CHANGELOG.md carries no folded #951 entry yet: this is an unpacked release ZIP. The claim stays pinned in every checkout and in every ZIP cut after the release fold.", flush=True)
+    # FU-b (est-sy342.172): the FU-1(b) SKIP line above is true only OUTSIDE a
+    # checkout. Inside one, the FU-R5 check already FAILed; an unguarded print
+    # told that checkout it was "an unpacked release ZIP". The guard has no
+    # checkout-side behaviour to run (a checkout always takes the in-tree or
+    # folded arm), so it is pinned over the source AST: the SKIP print call
+    # must sit inside an `if not (ROOT / ".git").exists():`.
+    import ast as _ast
+
+    def _skip_print_guarded(source_text):
+        # est-sy342.172 FU-b review: scope the scan to the guard's TRUE body
+        # (`If.body`), never the else arm — walking the If itself accepted a
+        # print in `else:` as guarded. The else-arm negative control below
+        # keeps the scope honest.
+        tree = _ast.parse(source_text)
+        for _n in _ast.walk(tree):
+            if (isinstance(_n, _ast.If)
+                    and _ast.unparse(_n.test) == "not (ROOT / '.git').exists()"):
+                for _stmt in _n.body:
+                    for _i in _ast.walk(_stmt):
+                        if (isinstance(_i, _ast.Call)
+                                and isinstance(_i.func, _ast.Name)
+                                and _i.func.id == "print" and _i.args
+                                and isinstance(_i.args[0], _ast.Constant)
+                                and isinstance(_i.args[0].value, str)
+                                and _i.args[0].value.startswith("SKIP (xv) FU-1(b):")):
+                            return True
+        return False
+
+    _b_guarded = _skip_print_guarded(src)
+    _b_else_control = _skip_print_guarded(
+        "if not (ROOT / \".git\").exists():\n"
+        "    pass\n"
+        "else:\n"
+        "    print(\"SKIP (xv) FU-1(b): wrong arm\")\n")
+    check("(xv) est-sy342.172 FU-b: the FU-1(b) SKIP line prints only OUTSIDE a checkout — the print call is nested under the TRUE body of `not (ROOT / \".git\").exists()`, so a checkout with neither #951 home FAILs the FU-R5 check and does NOT also claim to be an unpacked release ZIP (reversal: lift the print out of the guard or into its else arm and THIS check reddens)",
+          _b_guarded and not _b_else_control,
+          f"FU-1(b) SKIP print guarded={_b_guarded} else_control_rejected={not _b_else_control}")
     # The pin must also survive the fold: render the fragment exactly the way
     # the release assembler will, and read the same two claims out of the entry
     # it produces (once the fragment is gone the folded CHANGELOG is the source,
@@ -2196,6 +2251,21 @@ def leg_wiring():
     # is auto-collected by the module-top bind() wrap, so a bind that skips
     # registration cannot hide from this check — the probe below binds a fresh
     # directory with no manual append and demands the registry grew.
+    # FU-c (est-sy342.172): an abstract-namespace AF_UNIX address (leading
+    # NUL) has no filesystem parent — Path("\0name").parent is "." — so the
+    # bind wrap must SKIP it. Recording "." would fail the FU-5 /tmp conjunct
+    # below with a confusing detail naming no real directory. The probe binds
+    # a process-unique abstract name BEFORE the FU-5 all() conjunct, so
+    # dropping the leading-NUL skip reddens this check and FU-5 together.
+    # Linux only: the abstract namespace is a Linux AF_UNIX feature.
+    if sys.platform.startswith("linux"):
+        _abs_before = len(SOCK_BIND_DIRS)
+        _as = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        _as.bind(f"\0hw113-fu-c-{os.getpid()}")
+        _as.close()
+        check("(wiring) est-sy342.172 FU-c: an abstract-namespace AF_UNIX bind (leading NUL) records NO filesystem dir in SOCK_BIND_DIRS — Path(...).parent would be '.' and fail the FU-5 /tmp conjunct below (reversal: drop the leading-NUL skip and THIS check reddens, plus FU-5 on top)",
+              len(SOCK_BIND_DIRS) == _abs_before and "." not in SOCK_BIND_DIRS,
+              f"registered={SOCK_BIND_DIRS[_abs_before:]}")
     _probe_dir = Path(_SOCK_HOME_DIR.name) / "fu-r3-probe"
     _probe_dir.mkdir(exist_ok=True)
     _ps = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
