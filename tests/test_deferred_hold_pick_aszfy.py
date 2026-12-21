@@ -229,7 +229,6 @@ def unlock(run):
             assert wc.gate_answer_valid(run, node_map["W"], node_map) == got
         if i == 2:
             reply("A")
-            reply("W.machine")
     if MODE == "deferred-one" and i == 0:
         reply("B")
     if MODE == "settled-answers" and i < 10:
@@ -264,20 +263,6 @@ def unlock(run):
 wf.log = log
 wf.run_agent_node = worker
 wf._release_terminal_lock = unlock
-if MODE == "watch-overlap":
-    os.environ["WF_PARK_WATCHDOG"] = "1"
-    _old_notify = wf.notify
-    _outcomes = []
-
-    def _wake_with_jitter(run, event, *a, **kw):
-        if (event == "gate.held" and kw.get("node") == "A"
-                and sys._getframe(1).f_code.co_name == "park_gate"):
-            _outcome = "undelivered" if len(_outcomes) % 2 == 0 else None
-            _outcomes.append(_outcome)
-            return _outcome
-        return _old_notify(run, event, *a, **kw)
-
-    wf.notify = _wake_with_jitter
 if MODE == "late-nextpoll":
     _fired = {"x": False}
 
@@ -824,16 +809,21 @@ for _aid, _mode in (("A.held", "dotted-held"), ("A.parked", "dotted-parked")):
             hand)
 
 # ---- B3 follow-up 1: nested machine answer slot gates/machine/<id>.json ----
+# R-ASZFY-6 refuses a gate `W.machine` beside gate `W` (gates/W.machine.json is
+# W's machine default AND that gate's answer). The nested slot still serves a
+# legal graph when the primary name is held by a leftover operator answer — the
+# file a gate amended away leaves behind — so the fixture seeds exactly that.
 G_MF = [
     {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
     {"id": "G", "type": "gate", "after": ["A"], "question": "G?", "options": ["go"]},
     {"id": "C", "type": "agent", "after": ["A"], "goal": "AGENTC-work"},
     {"id": "W", "type": "gate", "after": ["A"],
      "wait": {"wait_s": 1, "timeout_s": 10}},
-    {"id": "W.machine", "type": "gate", "after": ["A"], "question": "Wm?",
-     "options": ["go"]},
 ]
 rmf = mkrun("leg_b3_machine_fallback", G_MF)
+(rmf / "gates" / "W.machine.json").write_text(
+    json.dumps({"answer": "stale-operator"}))
+_occ_mf = (rmf / "gates" / "W.machine.json").read_bytes()
 answer(rmf, G_MF, "G")
 pmf, err_mf = hooked_drive(rmf, "machine-fallback")
 leg("b3-machine-fallback", err_mf is None, "runner terminated", err_mf)
@@ -842,13 +832,13 @@ if err_mf is None:
     hand_mf = sum(1 for e in events(rmf) if e.get("event") == "run.resumed"
                   and e.get("reason") == "terminal_handoff")
     leg("b3-machine-fallback", nested.exists()
+        and (rmf / "gates" / "W.machine.json").read_bytes() == _occ_mf
         and exit_reason(rmf) == "done"
-        and rec_status(rmf, "A") == "done" and rec_status(rmf, "W") == "done"
-        and rec_status(rmf, "W.machine") == "done",
-        "nested gates/machine/W.json answer is in the signature; run completes",
+        and rec_status(rmf, "A") == "done" and rec_status(rmf, "W") == "done",
+        "nested gates/machine/W.json answer is in the signature and the occupied "
+        "operator file is untouched; run completes",
         (nested.exists(), exit_reason(rmf),
-         (rec_status(rmf, "A"), rec_status(rmf, "W"),
-          rec_status(rmf, "W.machine"))))
+         (rec_status(rmf, "A"), rec_status(rmf, "W"))))
     leg("b3-machine-fallback", hand_mf == 3,
         "one confirmation resume plus the machine answer and sibling deliveries",
         hand_mf)
@@ -875,40 +865,11 @@ if err_mir is None:
         (exit_reason(rmir), hand_mir, bmir))
 
 # ---- B3a: an aliased held mirror never resets the handoff progress ---------
-# Legal gates A and A.held coexist: gates/A.held.json is A's real watchdog
-# mirror AND A.held's nominal answer slot. The fixture alternates transport
-# outcomes at the synchronous park notification so the mirror bytes churn;
-# no answer commits and no node record changes. The bound must hold at 8.
-G_WO = [
-    {"id": "A", "type": "gate", "question": "A?", "options": ["go"]},
-    {"id": "G", "type": "gate", "after": ["A"], "question": "G?",
-     "options": ["go"]},
-    {"id": "W", "type": "gate", "after": ["A"],
-     "wait": {"wait_s": 1, "timeout_s": 10}},
-    {"id": "A.held", "type": "gate", "after": ["A"], "question": "H?",
-     "options": ["go"]},
-]
-r_wo = mkrun("leg_b3a_watch_overlap", G_WO)
-answer(r_wo, G_WO, "G")
-p_wo, err_wo = hooked_drive(r_wo, "watch-overlap", timeout=14)
-leg("b3a-watch-overlap", err_wo is None,
-    "runner reached the bounded exit (mirror churn never resets the signature)",
-    err_wo)
-if err_wo is None:
-    b_wo = evs(r_wo, "terminal_handoff.bounded")
-    hand_wo = sum(1 for e in events(r_wo) if e.get("event") == "run.resumed"
-                  and e.get("reason") == "terminal_handoff")
-    leg("b3a-watch-overlap",
-        (r_wo / "gates" / "A.held.json").exists()
-        and rec_status(r_wo, "A") in (None, "pending")
-        and rec_status(r_wo, "A.held") in (None, "pending"),
-        "the aliased mirror exists and neither legal gate committed",
-        ((r_wo / "gates" / "A.held.json").exists(),
-         rec_status(r_wo, "A"), rec_status(r_wo, "A.held")))
-    leg("b3a-watch-overlap", exit_reason(r_wo) == "held at A"
-        and hand_wo == 1 and len(b_wo) == 1 and b_wo[0].get("gates") == ["G"],
-        "mirror churn buys no resume: one confirmation resume, one event names G",
-        (exit_reason(r_wo), hand_wo, b_wo))
+# Retired by R-ASZFY-6 (est-aszfy PR #107 r6): the "legal gates A and A.held
+# coexist" fixture is exactly the gates/A.held.json collision the validator now
+# refuses at the door, so the coexistence cannot be authored. The ghost-file
+# shape (read mirrors never reset the signature) stays pinned by b3-mirror-only
+# above; the refusal itself is pinned by run 11b of test_fan_redrive_preserve_sy342_40.py.
 
 # ---- B4: unchanged earlier hold A announced once across the handoff --------
 G_B4 = [
