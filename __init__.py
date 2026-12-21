@@ -4020,6 +4020,11 @@ def act_validate(args):
     for node in graph["nodes"]:
         if _common.kind(node).spawns is not True:
             continue
+        # est-ei6zk: a single_call node's small preset (2 turns / 300 s) is its
+        # own law, not a shape row — the shape-p95 advisory would tell the
+        # author to unset max_turns for a shape it never declared.
+        if node.get("mode") == _common.SINGLE_CALL_MODE:
+            continue
         shape = node.get("shape") or _common.DEFAULT_SHAPE
         budget = _common.SHAPE_PRESETS[shape]["max_turns"]
         cap = node["max_turns"]  # already resolved by apply_graph_defaults
