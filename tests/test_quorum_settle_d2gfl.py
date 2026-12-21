@@ -28,7 +28,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
 import wfcommon
+from wf_caller_scrub import scrub_caller_identity  # noqa: E402
+
+scrub_caller_identity()
 
 ok = True
 
