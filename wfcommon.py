@@ -1616,6 +1616,63 @@ def profile_errors(nodes, launcher=None, profiles_dir=None):
     return errs
 
 
+# ---------- est-o6h56: the read-only node tool surface (ONE definition) ----------
+# A node declaring `read_only: true` may call ONLY these tools; the plugin's
+# pre_tool_call veto (__init__._read_only_fence_verdict) refuses every other tool
+# name at the tool layer, and wf.py states the same set to the child in its prompt.
+# Read/search only: no write/edit/delete tools, no shell, no code execution, no
+# delegation, no browser or desktop control, no memory/board/cron mutations.
+READ_ONLY_TOOLS = frozenset({
+    "read_file", "search_files",
+    "web_search", "web_extract",
+    "skills_list", "skill_view",
+    "session_search", "vision_analyze",
+    "lcm_grep", "lcm_recall", "lcm_load_session", "lcm_describe", "lcm_expand",
+    "lcm_expand_query", "lcm_status", "lcm_inspect", "lcm_doctor", "lcm_recent",
+    "lcm_retrieve", "lcm_compute", "lcm_compile_evidence", "lcm_evidence_pack",
+})
+
+
+def read_only_profile_errors(nodes, profiles_dir=None):
+    """est-o6h56: door-level capability gate for profile-delegated read_only nodes.
+    The read_only veto executes inside the PROCESS whose tool layer runs the child —
+    the target profile's gateway/CLI — so that profile must load this plugin
+    (plugins.enabled carries `hermes-workflows`, and no plugins.entries override
+    disables it). A target whose config cannot honour the restriction is refused
+    pre-spawn with a typed row (field `read_only`); nodes without a profile are
+    enforced by the launcher's own loaded plugin and need no check here."""
+    profiles_dir = Path(profiles_dir) if profiles_dir is not None else profiles_root()
+    errs = []
+    for n in nodes or []:
+        if not isinstance(n, dict) or n.get("type", "agent") != "agent":
+            continue
+        if n.get("read_only") is not True:
+            continue
+        prof = n.get("profile")
+        if not isinstance(prof, str) or not prof.strip() or _PROFILE_NAME_BAD.search(prof):
+            continue                       # profile_errors owns the malformed/missing row
+        cfg_path = profiles_dir / prof / "config.yaml"
+        if not cfg_path.is_file():
+            continue                       # profile_errors owns the missing-profile row
+        try:
+            cfg = _yaml_load(cfg_path.read_text(encoding="utf-8"))
+        except Exception:
+            cfg = None
+        plugins = cfg.get("plugins") if isinstance(cfg, dict) else None
+        enabled = plugins.get("enabled") if isinstance(plugins, dict) else None
+        entries = plugins.get("entries") if isinstance(plugins, dict) else None
+        entry = entries.get("hermes-workflows") if isinstance(entries, dict) else None
+        disabled = isinstance(entry, dict) and entry.get("enabled") is False
+        if not (isinstance(enabled, list) and "hermes-workflows" in enabled) or disabled:
+            errs.append({"node": n.get("id"), "field": "read_only",
+                         "msg": f"node {n.get('id')!r} declares read_only:true under profile "
+                                f"{prof!r}, but that profile's config.yaml does not enable the "
+                                "hermes-workflows plugin — the profile's tool layer cannot "
+                                "enforce the read-only surface (read_only_unsupported); "
+                                "refused pre-spawn"})
+    return errs
+
+
 def _ancestor_closure(nid, seed_after, parents, idset):
     """Transitive ancestor set of `nid` over `parents` ({id: [direct parent ids]}),
     seeded with the node's direct-parent list (`seed_after`; None rides parents[nid]).
@@ -1756,6 +1813,12 @@ AGENT_KEYS = _NODE_SHARED_KEYS | {"goal", "context", "schema", "model", "provide
               # harvest-on-death `partial` ancestor — a plain after-edge blocks on one
               # (typed fail at the wave boundary, never a silent release, never a spawn).
               "profile", "requires", "after_partial",
+              # est-o6h56: `read_only` (bool, agent only) — the node spawns under the
+              # plugin's pre_tool_call enforcement with ONLY the read/search surface
+              # (READ_ONLY_TOOLS below). Not an argv flag: the hook refuses every other
+              # tool call at the tool layer, and a profile-delegated read_only node whose
+              # target profile cannot load the plugin fails closed at the door.
+              "read_only",
               # #130: `resume_hint` (bool; absent = auto when the durable work dir holds a
               # prior attempt's artifacts) — prompt-side dead-attempt inventory on re-runs.
               "resume_hint",
@@ -3003,7 +3066,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             # double-report); after_partial/order_only: the dedicated blocks
             # below name the key (echo-meaningless / type). The skip set is the
             # old in-loop continue, hoisted.
-            _owned = {"after_partial", "order_only"}
+            _owned = {"after_partial", "order_only", "read_only"}
             if t == "agent":
                 _owned.add("wait")
             elif t == "gate":
@@ -3042,6 +3105,16 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             elif not isinstance(n["after_partial"], bool):
                 E(nid, "after_partial", "after_partial must be a boolean "
                                         "(true = this node consumes a partial ancestor's harvest)")
+        if "read_only" in n:
+            # est-o6h56: agent-only bool — a non-boolean truthy is never enough to
+            # arm a tool-layer veto. Gate/echo are refused by name, not left to the
+            # closed-key message alone.
+            if t != "agent":
+                E(nid, "read_only", "read_only is agent-only (it restricts a spawned "
+                                    "child's tool surface; gate/echo/join spawn nothing)")
+            elif not isinstance(n["read_only"], bool):
+                E(nid, "read_only", "read_only must be a boolean "
+                                    "(true = spawn this node with the read-only tool surface)")
         if "wake_tier" in n:
             # WF-GRAFT-1 (est-1f7cn): closed value set (agent/gate only — an echo
             # carries no node-subject notice, so the closed key set already refuses it
@@ -3978,6 +4051,12 @@ GRAPH_KEY_MIN_VERSION = {
     # nobody. Enforcement: wfcommon.skip_ledger at wf.py run.finalize;
     # references/grammar.md §The when-predicate carries the contract.
     "alternate_validation": "2.7.0", "skip_ok": "2.7.0",
+    # est-o6h56: `read_only` — an AGENT node key (bool; enforced by the plugin's
+    # pre_tool_call veto, wfcommon.READ_ONLY_TOOLS). Same node-key precedent as the
+    # skip-ledger pair above: the row books the grammar's floor honestly (a 2.8.x
+    # door refuses the key at every level) and costs top-level acceptance, which
+    # stays inert (a top-level `read_only` is read by nobody). Floor = next feature.
+    "read_only": "2.9.0",
 }
 
 # THE single structural enumeration (one table, no drift possible): the closed
