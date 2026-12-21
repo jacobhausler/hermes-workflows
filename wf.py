@@ -11662,8 +11662,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     _in_outcome = _cli_in_dir_outcome(meta)
     if _in_outcome == "capable":
         cmd += ["--in", wd]
-    log(run, "dispatch.plan", node=node["id"], spawn=spawn_no,
-        in_dir=_in_outcome, work_dir=wd)
+    if _in_outcome != "off":
+        log(run, "dispatch.plan", node=node["id"], spawn=spawn_no,
+            in_dir=_in_outcome, work_dir=wd)
     lp = spawn_log_path(run, node, index, spawn_no)   # Q1: per-spawn stdout capture
     report_path = lp.with_name(lp.name.replace(".log", ".turn.json"))  # core -Q turn report
     # B1 cooperative steer (feedback #13/#40): bake this node's addressed inbox

@@ -38,6 +38,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from wf_caller_scrub import scrub_caller_identity  # noqa: E402
+
+scrub_caller_identity()
 FAILS = []
 
 
@@ -88,6 +92,7 @@ def run_graph(tmp, name, graph, extra_env=None):
                FAKE_LOG=str(fake_log))
     env.pop("HERMES_WRITE_SAFE_ROOT", None)
     env.pop("TERMINAL_CWD", None)
+    env.pop("WORKFLOW_CHILD_MANAGED", None)
     env.update(extra_env or {})
     p = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", name],
                        env=env, text=True, capture_output=True, timeout=120, cwd=str(tmp))
