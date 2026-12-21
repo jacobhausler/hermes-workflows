@@ -109,6 +109,7 @@ SOURCE_ONLY_TESTS = {
     "tests/test_bead_close_claim_13z1.py",
     "tests/test_budget_fanout_gates_ps8i9.py",
     "tests/test_skip_pass_bead_close_ikeon.py",
+    "tests/test_include_after_h2pna.py",
     "tests/test_convoy_splice_ij0.py",
     "tests/test_quorum_flip_replay_eh1.py",
     "tests/test_examples_params_hw-nul.py",
