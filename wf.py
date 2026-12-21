@@ -17568,6 +17568,7 @@ def main(run_id):
         for _key in list(_gate_phase):
             if states.get(_key[0]) != "pending":
                 _gate_transition(_key, None)
+        _armed_did = False
         for _wk in list(_armed_waits):
             _wst = _armed_waits.get(_wk)
             if _wst is None:
@@ -17585,7 +17586,8 @@ def main(run_id):
                 _gate_transition(_wk, None)
                 _gate_release_commit(run, _wg, rs.byid, _wans)
                 states[_wk[0]] = "done"
-                continue
+                _armed_did = True
+                break
             _wnow = time.time()
             if _wnow >= _wst["deadline"]:
                 _wout = {"answer": None, "wait": "timeout", "kind": "timer",
@@ -17601,7 +17603,8 @@ def main(run_id):
                 _gate_transition(_wk, None)
                 _armed_wait_mirror(_wst, state="timeout")
                 states[_wk[0]] = "failed"
-                continue
+                _armed_did = True
+                break
             if _wnow >= _wst["next_check"]:
                 _wrec = _write_gate_machine_answer(
                     run, _wg, rs.byid,
@@ -17615,7 +17618,10 @@ def main(run_id):
                 _gate_transition(_wk, None)
                 _gate_release_commit(run, _wg, rs.byid, _wrec)
                 states[_wk[0]] = "done"
-                continue
+                _armed_did = True
+                break
+        if _armed_did:
+            continue
 
         def _phase(gate):
             return _gate_phase.get(_gate_key(gate, fp_memo)) if _gate_phase else None
