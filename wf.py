@@ -17913,14 +17913,15 @@ def main(run_id):
             # the deferred-hold re-entry's own liveness read can still race a
             # sibling lane that retired inside the guard->serve window (its
             # _drive committed, popped _live_ids and its future completed),
-            # leaving states[sibling] unsettled ('pending').  Serving the hold
-            # here would park it over the stale read and exit `held at H`
-            # before the now-ready sibling work arms.  Re-check the ONE
-            # staleness predicate at the serve point so the pass falls through
-            # to the re-pass below and re-derives on fresh states.
-            if _dh is not None and (not _live() or _relax) \
-                    and not _retired_after_sample() \
-                    and not _pre_maybe \
+            # leaving states[sibling] unsettled ('pending').  Re-check the ONE
+            # staleness predicate at the serve point and continue to a fresh
+            # pass (which re-samples _live_ids, so the retired id is no longer
+            # was-live: each continue consumes a retirement and cannot spin;
+            # the pick below must never act on this invalidated sample).
+            _can_serve = _dh is not None and (not _live() or _relax)
+            if _can_serve and _retired_after_sample():
+                continue
+            if _can_serve and not _pre_maybe \
                     and (_selfserve or _pick_gate is None):
                 if pump_mode:
                     # Same service predicate, pump scope, but the unwind is
