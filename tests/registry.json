@@ -3728,6 +3728,13 @@
     "after": []
   },
   {
+    "case": "test_wait_gate_concurrent_m4ep3.py",
+    "tier": 1,
+    "burn": "est-m4ep3",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_wait_payload_76.py",
     "tier": 1,
     "burn": "est-sy342.41",
