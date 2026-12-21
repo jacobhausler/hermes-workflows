@@ -17207,24 +17207,15 @@ def main(run_id):
 
     def _park(key, gate, *, kind=None, pump=None):
         # The synchronous pump must look past its own park. No phase
-        # survives an unwind, even when the pump consumed a graph reload —
-        # EXCEPT a `held` exit (est-aszfy B4): the hold's announcement
-        # identity (announced/deferred) survives that one unwind, so a
-        # same-runner terminal-handoff resume does not announce the unchanged
-        # earlier hold a second time.
-        _prev = _gate_phase.get(key)
+        # survives an unwind, even when the pump consumed a graph reload.
         _gate_transition(key, "parked")
         try:
             if kind is None:
-                res = park_gate(run, gate, rs.byid, consume_markers, pump=pump)
-            else:
-                res = park_gate(run, gate, rs.byid, consume_markers,
-                                kind=kind, pump=pump)
-        except BaseException:
+                return park_gate(run, gate, rs.byid, consume_markers, pump=pump)
+            return park_gate(run, gate, rs.byid, consume_markers,
+                             kind=kind, pump=pump)
+        finally:
             _gate_transition(key, None)
-            raise
-        _gate_transition(key, _prev if res == "held" else None)
-        return res
 
     def _armed_wait_mirror(st, **extra):
         """The parked mirror park_gate writes for a timer gate, byte-for-byte
@@ -17782,7 +17773,6 @@ def main(run_id):
         for _key in list(_gate_phase):
             if states.get(_key[0]) != "pending":
                 _gate_transition(_key, None)
-                _gate_announced.discard(_key)
         _armed_did = False
         for _wk in list(_armed_waits):
             _wst = _armed_waits.get(_wk)
@@ -18154,20 +18144,11 @@ def main(run_id):
                 # gate arms on it) instead of falling to a terminal verdict.
                 _defer_hold = True
             else:
-                # est-aszfy B1: the synchronous park of an unanswered hold
-                # defers when another ready pending gate has not been served in
-                # this pass; the real gate service below decides, never a
-                # prediction of the park's own outcome.
-                _other_ready = [n for n in rs.nodes
-                                if n["id"] != gate["id"]
-                                and wfcommon.kind(n).spawns is False
-                                and states[n["id"]] == "pending"
-                                and deps_ok(n)
-                                and (not n.get("requires") or deps_res(n))
-                                and _phase(n) not in ("armed", "parked")]
-                if _other_ready:
-                    _gate_transition(_akey, "deferred")
-                    continue
+                # est-aszfy B1: a quiescent unanswered hold defers one pass;
+                # the real pick and re-entry below decide when it parks — no
+                # readiness prediction list here (round 4).
+                _gate_transition(_akey, "deferred")
+                continue
             if _akey not in _gate_announced:
                 _announce_hold(gate, _akey)
             if _defer_hold:
