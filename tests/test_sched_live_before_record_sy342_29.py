@@ -1941,6 +1941,332 @@ check("legO-seam a deferred plain hold does not park over a stale-unsettled "
        seam["err"]))
 shutil.rmtree(root, ignore_errors=True)
 
+def drive_oom0c_seam(rid, graph, hold_id="H", victim_id="L", mode="pending"):
+    """est-oom0c refix: force the deferred-hold serve-point window on the REAL
+    scheduler pass (no mocked scheduler decision, no mocked node record).
+
+    The victim lane is held live with an unsettled sampled record (modes
+    'pending' / 'relax') or with a committed failed record pinned 'running'
+    ('failed') when the pass reaches the deferred-hold re-entry.  A profile
+    seam releases it at the real `_live()` call that licenses the serve: the
+    serve-line call for 'pending'/'failed', the `_relax` line for 'relax' (a
+    committed S remains ledger-live so `_relax` reads True).  The victim's
+    commit, live-id pop and future completion are awaited inside that call;
+    `_live()` then reads the retired ledger and the pass proceeds on stale
+    `states`.
+    """
+    root, runs = fresh(rid)
+    r = runs / rid
+    if callable(graph):
+        graph = graph(r)
+    (r / "graph.json").write_text(json.dumps({"nodes": graph}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE,
+                                            "concurrency": 4}))
+    env = pin_env(dict(os.environ, HERMES_HOME=str(root)), runs, home=root)
+    env["FAKE_LOG"] = str(root / "fake.log")
+    env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
+    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    byid = {n["id"]: n for n in graph}
+    src = (ROOT / "wf.py").read_text(encoding="utf-8").splitlines()
+    sub = ("_relax = (_selfserve and _live()" if mode == "relax"
+           else "(not _live() or _relax)")
+    seam_lines = [i for i, ln in enumerate(src, 1) if sub in ln]
+    if len(seam_lines) != 1:
+        raise Cut(f"legO-seam-{mode}: seam line {sub!r} found {seam_lines}")
+    seam_line = seam_lines[0]
+    real_tpe = wf.ThreadPoolExecutor
+    orig_child = wf.run_child
+    orig_agent = wf.run_agent_node
+    futs = {}
+    fire = []
+    armed, release = threading.Event(), threading.Event()
+    done_s, release_s = threading.Event(), threading.Event()
+    err = [None]
+
+    class _Pool(real_tpe):
+        def submit(self, fn, /, *a, **kw):
+            fut = super().submit(fn, *a, **kw)
+            if fn.__name__ == "_drive" and fn.__defaults__:
+                nid = fn.__defaults__[0]["id"]
+                futs[nid] = fut
+                if mode == "failed" and nid == victim_id:
+                    if not armed.wait(60):
+                        raise Cut(f"legO-seam-{mode}: lane {victim_id} never failed")
+            return fut
+
+    def child(meta, node, *a, **kw):
+        res = orig_child(meta, node, *a, **kw)
+        if node.get("id") == victim_id and mode in ("pending", "relax") \
+                and not armed.is_set():
+            armed.set()
+            if not release.wait(60):
+                raise Cut(f"legO-seam-{mode}: parked lane {victim_id} never released")
+        return res
+
+    def agent(run, meta, nodes, node, *a, **kw):
+        res = orig_agent(run, meta, nodes, node, *a, **kw)
+        nid = node.get("id")
+        if mode == "relax" and nid == "S":
+            done_s.set()
+            if not release_s.wait(60):
+                raise Cut(f"legO-seam-{mode}: settled lane S never released")
+        if mode == "failed" and nid == victim_id:
+            if wf.node_rec(r, node, nodes)[0] != "failed":
+                raise Cut(f"legO-seam-{mode}: lane {victim_id} did not commit failed")
+            armed.set()
+            if not release.wait(60):
+                raise Cut(f"legO-seam-{mode}: failed lane {victim_id} never released")
+        return res
+
+    def profile(frame, event, arg):
+        if threading.current_thread() is not threading.main_thread():
+            return
+        if frame.f_globals is not wf.__dict__:
+            return
+        fn = frame.f_code.co_name
+        parent = frame.f_back
+        if event == "call" and fn == "_park" and parent is not None \
+                and parent.f_code.co_name == SCHED_FRAME and mode == "relax":
+            loc = frame.f_locals
+            g = loc.get("gate") or loc.get("node") or loc.get("g")
+            gid = g.get("id") if isinstance(g, dict) else None
+            if gid in ("H", "W"):
+                release_s.set()
+            return
+        if event != "call" or fn != LIVE_FRAME:
+            return
+        if parent is None or parent.f_code.co_name != SCHED_FRAME:
+            return
+        if parent.f_lineno != seam_line:
+            return
+        loc = parent.f_locals
+        if fire or "_dh" not in loc or loc.get("_dh") is None:
+            return
+        if loc.get("pump_mode"):
+            return
+        if loc.get("_dh", {}).get("id") != hold_id:
+            return
+        st = loc.get("states") or {}
+        if st.get(victim_id) not in ("pending", "running"):
+            return
+        if mode == "failed" and st.get(victim_id) != "running":
+            return
+        if not (loc.get("_live_ids") or {}).get(victim_id):
+            return
+        ft = futs.get(victim_id)
+        if ft is None:
+            return
+        if mode == "relax":
+            if not done_s.wait(60):
+                raise Cut(f"legO-seam-{mode}: S never committed")
+            if st.get("S") != "done" or not (loc.get("_live_ids") or {}).get("S"):
+                return
+        mark = {"pass": (loc.get("_pass_no") or [0])[0],
+                "stale_state": st.get(victim_id),
+                "was_live": sorted(loc.get("_was_live") or []),
+                "line": parent.f_lineno,
+                "pick_gate": (loc.get("_pick_gate") or {}).get("id"),
+                "relax": loc.get("_relax") if "_relax" in loc else None,
+                "s_state": st.get("S"),
+                "s_live": bool((loc.get("_live_ids") or {}).get("S"))}
+        if not armed.wait(60):
+            raise Cut(f"legO-seam-{mode}: lane {victim_id} never reached its hold")
+        release.set()
+        ft.result(timeout=60)
+        expect = "failed" if mode == "failed" else "done"
+        if victim_id in (loc.get("_live_ids") or {}) \
+                or wf.node_rec(r, byid[victim_id], byid)[0] != expect:
+            raise Cut(f"legO-seam-{mode}: {victim_id} did not retire with {expect}")
+        mark["retired_mid_window"] = True
+        fire.append(mark)
+
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+    try:
+        with patch.object(wf, "ThreadPoolExecutor", _Pool), \
+                patch.object(wf, "run_child", child), \
+                patch.object(wf, "run_agent_node", agent), \
+                patch.dict(os.environ, env, clear=True):
+            sys.setprofile(profile)
+            try:
+                wf.main(rid)
+            except SystemExit:
+                pass
+    except BaseException as exc:  # noqa: BLE001 — leg reports the red row
+        err[0] = f"{type(exc).__name__}: {exc}"
+    finally:
+        sys.setprofile(None)
+        release_s.set()
+        release.set()
+        if wf._LOCK_FD is not None:
+            os.close(wf._LOCK_FD)
+            setattr(wf, "_LOCK_FD", None)
+        wf._EXIT_WRITTEN[0] = False
+        for fut in list(futs.values()):
+            try:
+                fut.result(timeout=10)
+            except BaseException:
+                pass
+    return root, runs, {"fire": fire, "err": err[0]}
+
+
+# -------------- leg (o-seam-check): stale pass must not park a ready machine
+# check before a timed/default hold's dwell: selecting W on the stale sample
+# starts W's deadline ahead of H's service, W times out and strands `post`
+# (HOLD 249 BLOCKER 1, plain face).
+CHECK_DONE = ("import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); "
+              "sys.exit(0 if p.is_file() and json.loads(p.read_text())['status']=='done' else 1)")
+
+
+def _check_nodes(r):
+    return [{"id": "H", "type": "gate", "question": "hold H?",
+             "options": ["go"], "hold_timeout": 6, "default_option": "go"},
+            {"id": "L", "type": "agent", "goal": "L result"},
+            {"id": "W", "type": "gate",
+             "wait": {"until_argv": [sys.executable, "-c", CHECK_DONE,
+                                     str(r / "nodes" / "H.json")],
+                      "every_s": 1, "timeout_s": 3}},
+            {"id": "post", "type": "agent", "after": ["W"], "goal": "post result"},
+            {"id": "ship", "type": "agent", "after": ["H"], "goal": "ship result"}]
+
+
+root, runs, seam = drive_oom0c_seam("check_seam_oom0c", _check_nodes,
+                                    hold_id="H", victim_id="L", mode="pending")
+o = observe(root, runs, "check_seam_oom0c")
+ro = runs / "check_seam_oom0c"
+exit_o = json.loads((ro / "runner_exit.json").read_text()) \
+    if (ro / "runner_exit.json").exists() else {}
+ev_hauto = ev_ix(o["ev"], "gate.auto_released", node="H")
+ev_wpark = ev_ix(o["ev"], "gate.parked", node="W")
+ev_wcheck = [i for i in ev_ix(o["ev"], "gate.released", node="W")
+             if o["ev"][i].get("by") == "check"]
+ev_wtout = ev_ix(o["ev"], "gate.wait_timeout", node="W")
+ev_post = ev_ix(o["ev"], "node.started", node="post")
+ev_ship = ev_ix(o["ev"], "node.started", node="ship")
+check("legO-seam-check the serve window was really forced: one fire at the "
+      "serve `_live()` call, stale unsettled state, sibling was-live, retired "
+      "mid-window, stale pick would be W, no seam error",
+      not seam["err"] and len(seam["fire"]) == 1
+      and seam["fire"][0].get("stale_state") in ("pending", "running")
+      and seam["fire"][0].get("was_live") == ["L"]
+      and seam["fire"][0].get("pick_gate") == "W"
+      and seam["fire"][0].get("retired_mid_window") is True,
+      (seam, exit_o.get("reason")))
+byid_ck = {n["id"]: n for n in _check_nodes(ro)}
+check("legO-seam-check the stale sample is re-derived before ANY gate pick: "
+      "H auto-releases BEFORE W parks, W releases by check (never on its "
+      "timeout), post and ship finish and the run closes done",
+      ev_hauto and ev_wpark and ev_hauto[0] < ev_wpark[0]
+      and ev_wcheck and not ev_wtout and ev_post and ev_ship
+      and o["status"] == "done" and exit_o.get("reason") == "done"
+      and wf.node_rec(ro, byid_ck["post"], byid_ck)[0] == "done",
+      (ev_hauto, ev_wpark, ev_wcheck, ev_wtout, ev_post, ev_ship,
+       o["status"], exit_o.get("reason"),
+       wf.node_rec(ro, byid_ck["post"], byid_ck)[0], seam["err"]))
+shutil.rmtree(root, ignore_errors=True)
+
+
+# -------------- leg (o-seam-relax): same stale pass with a settled lane S
+# still ledger-live (`_relax` True): the stale pick still parks W before H's
+# dwell even though the serve arm was licensed by `_relax` (HOLD 249 BLOCKER 1,
+# payload `_relax=True` face).
+def _relax_nodes(r):
+    return [{"id": "H", "type": "gate", "question": "hold H?",
+             "options": ["go"], "hold_timeout": 6, "default_option": "go"},
+            {"id": "L", "type": "agent", "goal": "L result"},
+            {"id": "S", "type": "agent", "goal": "S result"},
+            {"id": "W", "type": "gate", "after": ["S"],
+             "wait": {"until_argv": [sys.executable, "-c", CHECK_DONE,
+                                     str(r / "nodes" / "H.json")],
+                      "every_s": 1, "timeout_s": 3}},
+            {"id": "post", "type": "agent", "after": ["W"], "goal": "post result"},
+            {"id": "ship", "type": "agent", "after": ["H"], "goal": "ship result"}]
+
+
+root, runs, seam = drive_oom0c_seam("relax_seam_oom0c", _relax_nodes,
+                                    hold_id="H", victim_id="L", mode="relax")
+o = observe(root, runs, "relax_seam_oom0c")
+ro = runs / "relax_seam_oom0c"
+exit_o = json.loads((ro / "runner_exit.json").read_text()) \
+    if (ro / "runner_exit.json").exists() else {}
+ev_hauto = ev_ix(o["ev"], "gate.auto_released", node="H")
+ev_wpark = ev_ix(o["ev"], "gate.parked", node="W")
+ev_wcheck = [i for i in ev_ix(o["ev"], "gate.released", node="W")
+             if o["ev"][i].get("by") == "check"]
+ev_wtout = ev_ix(o["ev"], "gate.wait_timeout", node="W")
+ev_post = ev_ix(o["ev"], "node.started", node="post")
+ev_ship = ev_ix(o["ev"], "node.started", node="ship")
+check("legO-seam-relax the `_relax` serve window was really forced: one fire "
+      "at the `_relax` `_live()` call with S settled and still ledger-live, "
+      "stale unsettled L, both was-live, L retired mid-window, stale pick W, "
+      "no seam error",
+      not seam["err"] and len(seam["fire"]) == 1
+      and seam["fire"][0].get("stale_state") in ("pending", "running")
+      and seam["fire"][0].get("was_live") == ["L", "S"]
+      and seam["fire"][0].get("s_state") == "done"
+      and seam["fire"][0].get("s_live") is True
+      and seam["fire"][0].get("pick_gate") == "W"
+      and seam["fire"][0].get("retired_mid_window") is True,
+      (seam, exit_o.get("reason")))
+check("legO-seam-relax with `_relax=True` the stale sample is still re-derived "
+      "before any pick: H auto-releases BEFORE W parks, W releases by check "
+      "(never on its timeout), post and ship finish and the run closes done",
+      ev_hauto and ev_wpark and ev_hauto[0] < ev_wpark[0]
+      and ev_wcheck and not ev_wtout and ev_post and ev_ship
+      and o["status"] == "done" and exit_o.get("reason") == "done",
+      (ev_hauto, ev_wpark, ev_wcheck, ev_wtout, ev_post, o["status"],
+       exit_o.get("reason"), seam["err"]))
+shutil.rmtree(root, ignore_errors=True)
+
+
+# -------------- leg (o-seam-wrong-held): premature `held at J`: with a ready
+# plain hold J, L's real failed commit pinned `running` at the sample, and a
+# timed/default hold H, the stale pass must not park J pump-less before H's
+# dwell releases it and `ship` commits (HOLD 249 BLOCKER 2).
+WRONG_HELD_NODES = [
+    {"id": "H", "type": "gate", "question": "hold H?", "options": ["go"],
+     "hold_timeout": 1, "default_option": "go"},
+    {"id": "L", "type": "agent", "goal": "CRASHME",
+     "retry": {"transient": 0, "bounded": 0}},
+    {"id": "J", "type": "gate", "question": "hold J?", "options": ["go"]},
+    {"id": "ship", "type": "agent", "after": ["H"], "goal": "ship result"}]
+root, runs, seam = drive_oom0c_seam("wrong_held_seam_oom0c",
+                                    [dict(n) for n in WRONG_HELD_NODES],
+                                    hold_id="H", victim_id="L", mode="failed")
+o = observe(root, runs, "wrong_held_seam_oom0c")
+ro = runs / "wrong_held_seam_oom0c"
+exit_o = json.loads((ro / "runner_exit.json").read_text()) \
+    if (ro / "runner_exit.json").exists() else {}
+byid_w = {n["id"]: n for n in WRONG_HELD_NODES}
+ev_hauto = ev_ix(o["ev"], "gate.auto_released", node="H")
+ev_jheld = ev_ix(o["ev"], "gate.held", node="J")
+ev_ship = ev_ix(o["ev"], "node.started", node="ship")
+check("legO-seam-wrong-held the serve window was really forced: one fire at "
+      "the serve `_live()` call, L's real failed commit pinned 'running', "
+      "L was-live, retired mid-window with its failed record durable, stale "
+      "pick J, no seam error",
+      not seam["err"] and len(seam["fire"]) == 1
+      and seam["fire"][0].get("stale_state") == "running"
+      and seam["fire"][0].get("was_live") == ["L"]
+      and seam["fire"][0].get("pick_gate") == "J"
+      and seam["fire"][0].get("retired_mid_window") is True
+      and wf.node_rec(ro, byid_w["L"], byid_w)[0] == "failed",
+      (seam, exit_o.get("reason")))
+check("legO-seam-wrong-held no premature `held at J`: H auto-releases and its "
+      "successor `ship` commits done BEFORE the run exits `held at J`",
+      ev_hauto and ev_jheld and ev_ship and ev_hauto[0] < ev_ship[0]
+      and wf.node_rec(ro, byid_w["ship"], byid_w)[0] == "done"
+      and wf.node_rec(ro, byid_w["H"], byid_w)[0] == "done"
+      and wf.node_rec(ro, byid_w["J"], byid_w)[0] == "pending"
+      and exit_o.get("reason") == "held at J",
+      (ev_hauto, ev_jheld, ev_ship, o["status"], exit_o.get("reason"),
+       {n: wf.node_rec(ro, byid_w[n], byid_w)[0] for n in byid_w},
+       seam["err"]))
+shutil.rmtree(root, ignore_errors=True)
+
+
 # ------------- leg (p): the un-advanceable rework face, SEEDED (B1 teeth)
 # Leg (k) reaches this face at one cadence, so the same board is seeded by hand
 # and the assertion holds at every one: a `fixing` face whose anchor is the
