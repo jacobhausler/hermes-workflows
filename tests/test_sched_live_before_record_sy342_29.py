@@ -161,6 +161,15 @@ Legs:
       work still move". A hold that resolves without the operator
       (`hold_timeout` + `default_option`) still leads the pick: legN pins
       that half, so the cure is the sibling case, not the deadline case.
+  (o-seam) the DEFERRED plain hold's guard->serve stale sibling (est-oom0c):
+      the pass head's staleness guard runs before the deferred-hold re-entry,
+      but a sibling lane can still retire inside the guard->serve window. A
+      profile seam parks the sibling live with an unsettled 'pending' record,
+      then releases and retires it at the re-entry's `_live()` call. The serve
+      condition must re-check the ONE staleness predicate and fall through to
+      the re-pass: W parks, releases `by=timer`, post starts, and the run then
+      exits `held at H`. Without the serve-point conjunct the stale pass parks
+      the plain hold pump-less and exits `held at H` before W is ever armed.
   (p) the un-advanceable rework face, DETERMINISTIC (B1 of the HOLD at
       096e23e2): leg (k) reaches the shape only at one cadence, so the same
       board is seeded by hand — a `fixing` face anchored on a fixer whose
@@ -1713,6 +1722,108 @@ check("legN honest tail: publish started exactly once and the run closed "
       (len(ev_start), o["status"]))
 shutil.rmtree(root, ignore_errors=True)
 
+def drive_sib_seam(rid, graph, hold_id="H", live_id="L", park_id="W"):
+    """est-oom0c: force the deferred-hold re-entry's guard->serve window.
+
+    The sibling lane is parked after its child answered, so it is live with an
+    unsettled 'pending' record when the re-entry calls `_live()`. That call is
+    intercepted on the profile seam (caller `_sched_tick`, `_dh` set, stale
+    sibling state, sibling still in `_live_ids`): the parked lane is released
+    and its retirement awaited (commit + pop + future done) BEFORE `_live()`
+    answers False. No record and no scheduler decision is replaced — only
+    scheduling is controlled. Returns (root, runs, forcing).
+    """
+    root, runs = fresh(rid)
+    r = runs / rid
+    (r / "graph.json").write_text(json.dumps({"nodes": graph}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE,
+                                            "concurrency": 4}))
+    env = pin_env(dict(os.environ, HERMES_HOME=str(root)), runs, home=root)
+    env["FAKE_LOG"] = str(root / "fake.log")
+    env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
+    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    real_tpe = wf.ThreadPoolExecutor
+    orig_child = wf.run_child
+    futs = {}
+    fire = []
+    armed, release = threading.Event(), threading.Event()
+    err = [None]
+
+    class _Pool(real_tpe):
+        def submit(self, fn, /, *a, **kw):
+            fut = super().submit(fn, *a, **kw)
+            if fn.__name__ == "_drive" and fn.__defaults__:
+                futs[fn.__defaults__[0]["id"]] = fut
+            return fut
+
+    def child(meta, node, *a, **kw):
+        res = orig_child(meta, node, *a, **kw)
+        if node.get("id") == live_id and not armed.is_set():
+            armed.set()
+            if not release.wait(60):
+                raise Cut(f"legO-seam: parked lane {live_id} never released")
+        return res
+
+    def profile(frame, event, arg):
+        if threading.current_thread() is not threading.main_thread():
+            return
+        if frame.f_globals is not wf.__dict__:
+            return
+        if event != "call" or frame.f_code.co_name != LIVE_FRAME:
+            return
+        parent = frame.f_back
+        if parent is None or parent.f_code.co_name != SCHED_FRAME:
+            return
+        loc = parent.f_locals
+        if fire or "_dh" not in loc or loc.get("_dh") is None:
+            return
+        if loc.get("pump_mode"):
+            return
+        if loc.get("_dh", {}).get("id") != hold_id:
+            return
+        st = loc.get("states") or {}
+        if st.get(live_id) not in ("pending", "running"):
+            return
+        if not (loc.get("_live_ids") or {}).get(live_id):
+            return
+        ft = futs.get(live_id)
+        if ft is None:
+            return
+        fire.append({"pass": (loc.get("_pass_no") or [0])[0],
+                     "stale_state": st.get(live_id),
+                     "was_live": sorted(loc.get("_was_live") or []),
+                     "pick_gate_is_none": loc.get("_pick_gate") is None})
+        if not armed.wait(60):
+            raise Cut(f"legO-seam: lane {live_id} never reached its parked child")
+        release.set()
+        ft.result(timeout=60)
+        fire[-1]["retired_mid_window"] = True
+
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+    try:
+        with patch.object(wf, "ThreadPoolExecutor", _Pool), \
+                patch.object(wf, "run_child", child), \
+                patch.dict(os.environ, env, clear=True):
+            sys.setprofile(profile)
+            try:
+                wf.main(rid)
+            except SystemExit:
+                pass
+    except BaseException as exc:  # noqa: BLE001 — leg reports the red row
+        err[0] = f"{type(exc).__name__}: {exc}"
+    finally:
+        sys.setprofile(None)
+        release.set()
+        if wf._LOCK_FD is not None:
+            os.close(wf._LOCK_FD)
+            setattr(wf, "_LOCK_FD", None)
+        wf._EXIT_WRITTEN[0] = False
+    return root, runs, {"fire": fire, "err": err[0]}
+
+
 # ------------------- leg (o): a DEFERRED plain hold never binds a SIBLING gate
 # B2 of HOLD 7561446440 (port of the reviewer's banked `probe_shape.py
 # sibwait`/`sibwhen`). Ordinary unforced runs — no seam, no window. H (no
@@ -1785,6 +1896,49 @@ check("legO and a `when`-false sibling gate skips BEFORE the hold binds "
       and wf.node_rec(ro, SIBW[3], {x["id"]: x for x in SIBW})[0] == "skipped"
       and o["status"] == "held" and exit_o.get("reason") == "held at H",
       (ev_wskip, ev_pskip, exit_o.get("reason")))
+shutil.rmtree(root, ignore_errors=True)
+
+# --------- leg (o-seam): the deferred plain hold's guard->serve stale sibling
+# est-oom0c: the pass head's ONE staleness guard (est-sy342.29) runs before the
+# deferred-hold re-entry, but the re-entry's own `_live()` read can land after
+# a sibling lane retired inside that guard->serve window (its _drive committed,
+# popped _live_ids and its future completed). The pass then holds a stale
+# 'pending' read of the sibling: `_pick_gate` is None (the sibling's successor
+# W is not ready on stale states), `_live()` is False, and a plain hold parks
+# pump-less and exits `held at H` before W is ever armed. The serve condition
+# must re-check the staleness predicate and fall through to the re-pass.
+root, runs, seam = drive_sib_seam("sibwait_seam_oom0c",
+                                  [dict(n) for n in SIB])
+o = observe(root, runs, "sibwait_seam_oom0c")
+ro = runs / "sibwait_seam_oom0c"
+exit_o = json.loads((ro / "runner_exit.json").read_text()) \
+    if (ro / "runner_exit.json").exists() else {}
+ev_wpark = ev_ix(o["ev"], "gate.parked", node="W")
+ev_wrel = [i for i in ev_ix(o["ev"], "gate.released", node="W")
+           if o["ev"][i].get("by") == "timer"]
+ev_tout = ev_ix(o["ev"], "gate.wait_timeout", node="W")
+ev_post = ev_ix(o["ev"], "node.started", node="post")
+check("legO-seam the guard->serve window was really forced: the re-entry's "
+      "`_live()` read ran with the sibling settled after its own sample — one "
+      "fire, stale 'pending' state, sibling was-live, retired mid-window, no "
+      "seam error",
+      not seam["err"] and len(seam["fire"]) == 1
+      and seam["fire"][0].get("stale_state") in ("pending", "running")
+      and seam["fire"][0].get("was_live") == ["L"]
+      and seam["fire"][0].get("retired_mid_window") is True,
+      (seam, exit_o.get("reason")))
+check("legO-seam a deferred plain hold does not park over a stale-unsettled "
+      "sibling: W parks and releases `by=timer` (never on the timeout), "
+      "`post` starts after that, and only then does the run exit `held at H` "
+      "— red without the serve-point staleness conjunct: `held at H` with W "
+      "never parked and post pending",
+      ev_wpark and ev_wrel and ev_post and not ev_tout
+      and ev_wpark[0] < ev_wrel[0] < ev_post[0]
+      and o["status"] == "held" and exit_o.get("reason") == "held at H"
+      and wf.node_rec(ro, SIB[3], {x["id"]: x for x in SIB})[0] == "done"
+      and not ev_ix(o["ev"], "node.started", node="ship"),
+      (ev_wpark, ev_wrel, ev_tout, ev_post, exit_o.get("reason"),
+       seam["err"]))
 shutil.rmtree(root, ignore_errors=True)
 
 # ------------- leg (p): the un-advanceable rework face, SEEDED (B1 teeth)

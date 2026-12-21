@@ -17909,7 +17909,17 @@ def main(run_id):
             _relax = (_selfserve and _live()
                       and all(states.get(nid) in ("done", "skipped")
                               for nid in list(_live_ids)))
+            # est-oom0c: the pass-head staleness guard ran BEFORE this block;
+            # the deferred-hold re-entry's own liveness read can still race a
+            # sibling lane that retired inside the guard->serve window (its
+            # _drive committed, popped _live_ids and its future completed),
+            # leaving states[sibling] unsettled ('pending').  Serving the hold
+            # here would park it over the stale read and exit `held at H`
+            # before the now-ready sibling work arms.  Re-check the ONE
+            # staleness predicate at the serve point so the pass falls through
+            # to the re-pass below and re-derives on fresh states.
             if _dh is not None and (not _live() or _relax) \
+                    and not _retired_after_sample() \
                     and not _pre_maybe \
                     and (_selfserve or _pick_gate is None):
                 if pump_mode:
