@@ -7259,7 +7259,17 @@ def _lane_killed(run, nid):
     node = byid.get(nid)
     if node is None:
         return True                      # dropped by an amendment: the SPAWN was the target
-    return wfcommon.efp(byid, node, memo=memo) == stamped
+    # est-v6sfn r4: definition identity must be TOTAL over malformed on-disk
+    # graph data. A node whose shape defeats the identity walk (e.g. `after:
+    # true` -> TypeError in sorted()) yields no positive mismatch, so there is
+    # no evidence the marker is stale: stand the marker and keep sweeping the
+    # other markers instead of letting the exception abort the sweep. Narrow
+    # catch: an unrelated internal failure still surfaces.
+    try:
+        current = wfcommon.efp(byid, node, memo=memo)
+    except (TypeError, ValueError, KeyError):
+        return True
+    return current == stamped
 
 def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None,
                        tracked=None, tokens=None):

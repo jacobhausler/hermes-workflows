@@ -10,6 +10,7 @@ marker stops applying BY ITSELF, with no cleanup verb for the operator to run.
 Legacy unstamped markers keep their old meaning (honored), so historical runs
 are unchanged.
 """
+from contextlib import ExitStack
 import errno
 import importlib.util
 import json
@@ -135,7 +136,9 @@ class KillMarkerIdentity(unittest.TestCase):
         put(run / 'kill/work.json', {'node': 'work', 'efp': wf.efp({'work': agent}, agent),
                                      'fp_rule_version': common.FP_RULE_VERSION})
         for bad in ('[]', '{"nodes": true}', '{"nodes": "work"}', '{"nodes": [1, 2]}',
-                    'null', '7'):
+                    'null', '7',
+                    json.dumps({'name': 'axiom', 'nodes': [dict(agent, after=True)]}),
+                    json.dumps({'name': 'axiom', 'nodes': [dict(agent, after=[{'x': 1}])]})):
             (run / 'graph.json').write_text(bad)
             self.assertTrue(wf._lane_killed(run, 'work'),
                             f'current-rule marker retired under unusable graph {bad}')
@@ -178,6 +181,144 @@ def _reap(proc):
         proc.wait(timeout=5)
     except Exception:
         pass
+
+
+def _group_has_member(pgid):
+    for name in os.listdir('/proc'):
+        if not name.isdigit():
+            continue
+        try:
+            fields = Path(f'/proc/{name}/stat').read_text().rsplit(')', 1)[1].split()
+        except OSError:
+            continue
+        if int(fields[2]) == pgid:
+            return True
+    return False
+
+
+def _stop_fixture(proc, graceful=False):
+    """Reap ONE owned fixture child. `graceful` lets the fixture parent kill
+    and wait its own helper on SIGTERM first; only a stuck parent falls back
+    to a bounded owned-group SIGKILL, and a leftover session-group member is
+    swept only when the group belongs to this fixture (an empty group is never
+    touched)."""
+    if graceful and proc.poll() is None:
+        try:
+            proc.terminate()        # parent handler kills+waits its helper
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)   # bounded owned-group fallback
+        except OSError:
+            pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    if graceful and proc.poll() is not None and _group_has_member(proc.pid):
+        # Belt for a fixture parent that died before it could reap its helper:
+        # the session group is the parent's pid, so a survivor is SIGKILLed in
+        # place (an empty group is never touched).
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+class _FixtureOwner(ExitStack):
+    """Scoped custody for every fixture child a test spawns.
+
+    The owner is entered BEFORE the FIRST spawn; each successful Popen is
+    registered for teardown the instant it exists, so a forced startup failure
+    (e.g. EAGAIN on a later spawn) or a partial ready handoff still leaves no
+    surviving fixture when the scope exits. One cleanup pattern for every
+    helper; `procs` keeps the handles for the end-of-test reaped assertion."""
+
+    def __init__(self):
+        super().__init__()
+        self.procs = []
+
+    def spawn(self, graceful=False):
+        proc = _spawn_fixture()
+        self.procs.append(proc)
+        self.callback(_stop_fixture, proc, graceful=graceful)
+        return proc
+
+    def spawn_popen(self, args, graceful=False, **kwargs):
+        proc = subprocess.Popen(args, **kwargs)
+        self.procs.append(proc)
+        self.callback(_stop_fixture, proc, graceful=graceful)
+        return proc
+
+
+HELPER_SCRIPT = (
+    "import os, signal, subprocess, sys, time\n"
+    "stop = [False]\n"
+    "def onterm(*_a):\n"
+    "    stop[0] = True\n"
+    "signal.signal(signal.SIGTERM, onterm)\n"
+    "h = subprocess.Popen([sys.executable, '-c', "
+    "'import time; time.sleep(60)'])\n"
+    "rc = 1\n"
+    "try:\n"
+    "    try:\n"
+    "        os.write(int(sys.argv[1]), ('%d\\n' % h.pid).encode())\n"
+    "    except Exception:\n"
+    "        pass\n"
+    "    while not stop[0]:\n"
+    "        code = h.poll()\n"
+    "        if code is not None:\n"
+    "            rc = 1 if code != 0 else 0\n"
+    "            break\n"
+    "        time.sleep(0.02)\n"
+    "finally:\n"
+    "    try: h.kill()\n"
+    "    except Exception: pass\n"
+    "    try: h.wait(timeout=5)\n"
+    "    except Exception: pass\n"
+    "os._exit(rc)\n")
+
+
+def _admit_replacement(run, meta, owner, new, new_token):
+    """The replacement generation admitted after the group kill. Every Popen
+    goes through the owner BEFORE any ready handoff read, so a refused spawn
+    or an empty/partial ready pipe leaves no surviving fixture."""
+    put(run / 'graph.json', {'name': 'axiom', 'nodes': [new]})
+    rfd, wfd = os.pipe()
+    try:
+        repl = owner.spawn_popen(
+            [sys.executable, '-c', HELPER_SCRIPT, str(wfd)],
+            graceful=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True,
+            pass_fds=(wfd,))
+        os.close(wfd)
+        wfd = None
+        ready, _, _ = select.select([rfd], [], [], 5)
+        data = os.read(rfd, 64) if ready else b''
+    finally:
+        if wfd is not None:
+            try: os.close(wfd)
+            except OSError: pass
+        try: os.close(rfd)
+        except OSError: pass
+    if not data.strip():
+        raise RuntimeError('replacement fixture never handed off its helper pid')
+    helper_pid = int(data.split()[0])
+    meta['_spawn_tokens'].setdefault('lane:0', []).append(new_token)
+    wf._register_survivor(wf._sidecar_path(run), new_token, helper_pid)
+    track = owner.spawn()
+    meta['_proctree_tracked'].setdefault(('lane', 0), set()).add(track.pid)
+    return repl, helper_pid, track
 
 
 class _SweeperGate:
@@ -233,8 +374,8 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
             {'node': 'amended', 'efp': wf.efp({'amended': old}, old),
              'fp_rule_version': common.FP_RULE_VERSION})
         put(run / 'graph.json', {'name': 'axiom', 'nodes': [new]})
-        proc = _spawn_fixture()
-        try:
+        with _FixtureOwner() as owner:
+            proc = owner.spawn()
             meta = self.sweep_meta(run, 'amended', proc)
             for _ in range(2):
                 wf._lane_kill_sweep(run, meta)
@@ -244,8 +385,6 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
                 'an amended definition\'s restarted child was re-killed by the sweep')
             self.assertTrue((run / 'kill/amended.json').exists(),
                             'the sweep consumed a marker it did not honor')
-        finally:
-            _reap(proc)
 
     def test_sweep_kills_every_marker_under_unusable_graph_shapes(self):
         # est-v6sfn r3 B1: structurally invalid graph JSON is no usable
@@ -253,7 +392,9 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
         # nor let a marked case silently survive — for a current-rule stamp
         # and a legacy marker alike, in the same sweep (mixed records).
         node = {'id': 'stamped', 'type': 'agent', 'goal': 'unchanged fixture'}
-        for idx, shape in enumerate(('[]', '{"nodes": true}', '{"nodes": "stamped"}')):
+        before_true = dict(node, after=True)      # passes container checks, breaks efp
+        for idx, shape in enumerate(('[]', '{"nodes": true}', '{"nodes": "stamped"}',
+                                     json.dumps({'name': 'axiom', 'nodes': [before_true]}))):
             with self.subTest(shape=shape):
                 run = self.root / f'sweep-shape-{idx}'
                 (run / 'nodes').mkdir(parents=True)
@@ -265,8 +406,8 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
                      'fp_rule_version': common.FP_RULE_VERSION})
                 (run / 'kill/legacy.json').write_text('{"node":"legacy"}')
                 (run / 'graph.json').write_text(shape)
-                procs = {'stamped': _spawn_fixture(), 'legacy': _spawn_fixture()}
-                try:
+                with _FixtureOwner() as owner:
+                    procs = {lane: owner.spawn() for lane in ('stamped', 'legacy')}
                     meta = {'_run': run, '_procs_lock': threading.Lock(),
                             '_procs': {f'{lane}:0:fixture': proc
                                        for lane, proc in procs.items()},
@@ -280,9 +421,6 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
                         self.assertEqual(
                             proc.returncode, -signal.SIGKILL,
                             f'{lane} marker survived under graph shape {shape}')
-                finally:
-                    for proc in procs.values():
-                        _reap(proc)
 
     def test_sweep_kills_an_unchanged_definition(self):
         stable = {'id': 'stable', 'type': 'agent', 'goal': 'same work'}
@@ -290,8 +428,8 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
         put(run / 'kill/stable.json',
             {'node': 'stable', 'efp': wf.efp({'stable': stable}, stable),
              'fp_rule_version': common.FP_RULE_VERSION})
-        proc = _spawn_fixture()
-        try:
+        with _FixtureOwner() as owner:
+            proc = owner.spawn()
             meta = self.sweep_meta(run, 'stable', proc)
             wf._lane_kill_sweep(run, meta)
             try:
@@ -302,8 +440,6 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
                 proc.poll(),
                 'a killed node with an unchanged definition survived the sweep')
             self.assertEqual(proc.returncode, -signal.SIGKILL)
-        finally:
-            _reap(proc)
 
 
     def test_sweep_spares_replacement_registered_before_registry_snapshot(self):
@@ -320,9 +456,8 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
                      'fp_rule_version': common.FP_RULE_VERSION})
         original_marker = marker.read_bytes()
 
-        prior = _spawn_fixture()
         replacement = None
-        allowed = {prior.pid}
+        allowed = set()
         signalled = []
         real_killpg = os.killpg
 
@@ -333,9 +468,11 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
             signalled.append(group)
 
         gate = _SweeperGate()
-        meta = {'_run': run, '_procs_lock': gate,
-                '_procs': {'lane:0:prior': prior}, '_proctree_tracked': {}}
-        try:
+        with _FixtureOwner() as owner:
+            prior = owner.spawn()             # armed BEFORE the first spawn
+            allowed.add(prior.pid)
+            meta = {'_run': run, '_procs_lock': gate,
+                    '_procs': {'lane:0:prior': prior}, '_proctree_tracked': {}}
             with patch.object(wf.os, 'killpg', trace_killpg):
                 # The old generation is genuinely killed by a real sweep.
                 wf._lane_kill_sweep(run, meta)
@@ -365,7 +502,7 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
                     with gate:
                         # run_child's policy check under the same lock.
                         self.assertFalse(wf._lane_killed(run, 'lane'))
-                        replacement = _spawn_fixture()
+                        replacement = owner.spawn()
                         meta['_procs']['lane:0:replacement'] = replacement
                         allowed.add(replacement.pid)
                 finally:
@@ -384,10 +521,6 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
                 self.assertEqual(signalled, [prior.pid])
                 self.assertEqual(marker.read_bytes(), original_marker,
                                  'the sweep consumed or rewrote a marker it did not honor')
-        finally:
-            _reap(prior)
-            if replacement is not None:
-                _reap(replacement)
 
 
     def test_sweep_keeps_old_tree_only_after_replacement_is_admitted(self):
@@ -407,155 +540,49 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
         old_token = 'lane:0:old:fixture'
         new_token = 'lane:0:new:fixture'
 
-        # est-v6sfn r3 B2: the fixture owns every child it spawns. Each Popen
-        # is registered for teardown the moment it succeeds, so a partial
-        # startup (e.g. a failed ready handoff) still reaps everything. The
-        # fixture parent reaps its own helper on SIGTERM before exiting; only
-        # a stuck parent falls back to a bounded owned-group SIGKILL.
-        cleaned = []                  # [(proc, graceful)] in spawn order
+        # est-v6sfn r4: ONE cleanup pattern (scoped ExitStack owner) across
+        # every fixture helper. The owner is entered BEFORE the first spawn
+        # and each successful Popen is registered for teardown the instant it
+        # exists, so forced startup failures (EAGAIN at any position) and a
+        # partial ready handoff leave no surviving fixture.
+        with _FixtureOwner() as owner:
+            prior, old_tracked, old_token_helper = (owner.spawn(),
+                                                    owner.spawn(),
+                                                    owner.spawn())
+            new_tracked = None
+            new_helper_pid = None
 
-        def _group_has_member(pgid):
-            for name in os.listdir('/proc'):
-                if not name.isdigit():
-                    continue
-                try:
-                    fields = Path(f'/proc/{name}/stat').read_text().rsplit(')', 1)[1].split()
-                except OSError:
-                    continue
-                if int(fields[2]) == pgid:
-                    return True
-            return False
+            allowed = {prior.pid}
+            signalled = []
+            sentinels = []
+            admitted = []
+            real_killpg = os.killpg
+            results = {'repl': None, 'hp': None, 'nt': None}
+            meta = {'_run': run, '_procs_lock': threading.Lock(),
+                    '_procs': {'lane:0:prior': prior},
+                    '_spawn_tokens': {'lane:0': [old_token]},
+                    '_proctree_tracked': {('lane', 0): {old_tracked.pid}}}
 
-        def stop_fixture(proc, graceful=False):
-            if graceful and proc.poll() is None:
-                try:
-                    proc.terminate()        # parent handler kills+waits its helper
-                except OSError:
-                    pass
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
-            if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)   # bounded owned-group fallback
-                except OSError:
-                    pass
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                pass
-            if graceful and proc.poll() is not None and _group_has_member(proc.pid):
-                # Belt for a fixture parent that died before it could reap its
-                # helper: the session group is the parent's pid, so a survivor
-                # is SIGKILLed in place (an empty group is never touched).
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
-                    pass
+            def admit_replacement():
+                """The replacement generation admitted after the group kill."""
+                r, hp, nt = _admit_replacement(run, meta, owner, new, new_token)
+                return r, hp, nt
 
-        def own_fixture():
-            proc = _spawn_fixture()
-            cleaned.append((proc, False))
-            return proc
+            def trace_killpg(group, signum):
+                if group == -1:                       # _lane_kill_endtree's pgid=-1
+                    # The no-group sentinel is refused, never forwarded: killpg(-1)
+                    # would signal every process the caller may signal.
+                    sentinels.append(int(signum))
+                    raise OSError(errno.EINVAL, 'no-group sentinel is not an owned group')
+                if group not in allowed:
+                    raise AssertionError(f'refusing to signal non-fixture group {group}')
+                real_killpg(group, signum)
+                signalled.append(group)
+                if not admitted:
+                    admitted.append(True)
+                    r, hp, nt = admit_replacement()
+                    results['repl'], results['hp'], results['nt'] = r, hp, nt
 
-        prior = own_fixture()                     # the killed seat (own group)
-        old_tracked = own_fixture()               # old tree, tracked channel
-        old_token_helper = own_fixture()          # old tree, token channel
-        replacement = None
-        new_tracked = None
-        new_helper_pid = None
-
-        allowed = {prior.pid}
-        signalled = []
-        sentinels = []
-        admitted = []
-        real_killpg = os.killpg
-        helper_script = (
-            "import os, signal, subprocess, sys, time\n"
-            "stop = [False]\n"
-            "def onterm(*_a):\n"
-            "    stop[0] = True\n"
-            "signal.signal(signal.SIGTERM, onterm)\n"
-            "h = subprocess.Popen([sys.executable, '-c', "
-            "'import time; time.sleep(60)'])\n"
-            "rc = 1\n"
-            "try:\n"
-            "    try:\n"
-            "        os.write(int(sys.argv[1]), ('%d\\n' % h.pid).encode())\n"
-            "    except Exception:\n"
-            "        pass\n"
-            "    while not stop[0]:\n"
-            "        code = h.poll()\n"
-            "        if code is not None:\n"
-            "            rc = 1 if code != 0 else 0\n"
-            "            break\n"
-            "        time.sleep(0.02)\n"
-            "finally:\n"
-            "    try: h.kill()\n"
-            "    except Exception: pass\n"
-            "    try: h.wait(timeout=5)\n"
-            "    except Exception: pass\n"
-            "os._exit(rc)\n")
-
-        def admit_replacement():
-            """The replacement generation admitted after the group kill."""
-            put(run / 'graph.json', {'name': 'axiom', 'nodes': [new]})
-            rfd, wfd = os.pipe()
-            try:
-                repl = subprocess.Popen(
-                    [sys.executable, '-c', helper_script, str(wfd)],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, start_new_session=True,
-                    pass_fds=(wfd,))
-                cleaned.append((repl, True))      # owned before any handoff read
-                os.close(wfd)
-                wfd = None
-                # Pipe-based ready handoff: either the helper pid arrives whole
-                # or the read comes back empty and this raises, with `repl`
-                # already owned and reaped by the cleanup below.
-                ready, _, _ = select.select([rfd], [], [], 5)
-                data = os.read(rfd, 64) if ready else b''
-            finally:
-                if wfd is not None:
-                    try: os.close(wfd)
-                    except OSError: pass
-                try: os.close(rfd)
-                except OSError: pass
-            if not data.strip():
-                raise RuntimeError('replacement fixture never handed off its helper pid')
-            helper_pid = int(data.split()[0])
-            meta['_spawn_tokens'].setdefault('lane:0', []).append(new_token)
-            wf._register_survivor(wf._sidecar_path(run), new_token, helper_pid)
-            track = own_fixture()
-            meta['_proctree_tracked'].setdefault(('lane', 0), set()).add(track.pid)
-            return repl, helper_pid, track
-
-        def trace_killpg(group, signum):
-            if group == -1:                       # _lane_kill_endtree's pgid=-1
-                # The no-group sentinel is refused, never forwarded: killpg(-1)
-                # would signal every process the caller may signal.
-                sentinels.append(int(signum))
-                raise OSError(errno.EINVAL, 'no-group sentinel is not an owned group')
-            if group not in allowed:
-                raise AssertionError(f'refusing to signal non-fixture group {group}')
-            real_killpg(group, signum)
-            signalled.append(group)
-            if not admitted:
-                admitted.append(True)
-                r, hp, nt = admit_replacement()
-                results['repl'], results['hp'], results['nt'] = r, hp, nt
-
-        results = {'repl': None, 'hp': None, 'nt': None}
-        meta = {'_run': run, '_procs_lock': threading.Lock(),
-                '_procs': {'lane:0:prior': prior},
-                '_spawn_tokens': {'lane:0': [old_token]},
-                '_proctree_tracked': {('lane', 0): {old_tracked.pid}}}
-        try:
             wf._register_survivor(wf._sidecar_path(run), old_token, old_token_helper.pid)
             with patch.object(wf.os, 'killpg', trace_killpg):
                 wf._lane_kill_sweep(run, meta)
@@ -584,16 +611,89 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
             self.assertIsNone(
                 new_tracked.poll(),
                 'the sweep adopted the replacement generation via live tracked pids')
-        finally:
-            for proc, graceful in cleaned:
-                if graceful:
-                    stop_fixture(proc, graceful=True)
-            for proc, graceful in cleaned:
-                if not graceful:
-                    stop_fixture(proc)
-            unreaped = [proc.pid for proc, _graceful in cleaned if proc.returncode is None]
-            if unreaped and sys.exc_info()[0] is None:
-                self.fail(f'fixture processes not reaped at teardown: {unreaped}')
+            owner_procs = list(owner.procs)
+        unreaped = [proc.pid for proc in owner_procs if proc.returncode is None]
+        self.assertFalse(unreaped, f'fixture processes not reaped at teardown: {unreaped}')
+
+    def _flaky_popen(self, fail_at, real_popen):
+        calls = []
+
+        def flaky(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == fail_at:
+                raise OSError(errno.EAGAIN, 'forced EAGAIN')
+            return real_popen(*args, **kwargs)
+        return flaky
+
+    def test_fixture_startup_failures_leave_no_survivor(self):
+        # est-v6sfn r4: forced EAGAIN at EACH startup position (mixed-marker
+        # first/second spawn, B2's three initial spawns and the replacement
+        # spawn) must leave NO surviving fixture child at method return.
+        real_popen = subprocess.Popen
+        for fail_at in (1, 2):
+            owner = _FixtureOwner()
+            with self.assertRaises(OSError):
+                with owner:
+                    with patch.object(subprocess, 'Popen',
+                                      self._flaky_popen(fail_at, real_popen)):
+                        for _lane in ('stamped', 'legacy'):
+                            owner.spawn()
+            self.assertEqual(len(owner.procs), fail_at - 1)
+            for proc in owner.procs:
+                self.assertIsNotNone(proc.returncode,
+                                     f'mixed spawn failure at {fail_at} leaked {proc.pid}')
+                self.assertFalse(_group_has_member(proc.pid),
+                                 f'mixed spawn failure at {fail_at} left group member')
+        for fail_at in (1, 2, 3, 4):
+            run = self.root / f'b2-eagain-{fail_at}'
+            (run / 'nodes').mkdir(parents=True)
+            (run / 'kill').mkdir()
+            node = {'id': 'lane', 'type': 'agent', 'goal': 'old work'}
+            new = dict(node, goal='new work')
+            put(run / 'graph.json', {'name': 'axiom', 'nodes': [node]})
+            put(run / 'run.json', {})
+            meta = {'_run': run, '_procs_lock': threading.Lock(),
+                    '_procs': {}, '_spawn_tokens': {'lane:0': []},
+                    '_proctree_tracked': {}}
+            owner = _FixtureOwner()
+            with self.assertRaises(OSError):
+                with owner:
+                    with patch.object(subprocess, 'Popen',
+                                      self._flaky_popen(fail_at, real_popen)):
+                        owner.spawn()
+                        owner.spawn()
+                        owner.spawn()
+                        _admit_replacement(run, meta, owner, new, 'lane:0:new:fixture')
+            self.assertEqual(len(owner.procs), fail_at - 1)
+            for proc in owner.procs:
+                self.assertIsNotNone(proc.returncode,
+                                     f'B2 spawn failure at {fail_at} leaked {proc.pid}')
+                self.assertFalse(_group_has_member(proc.pid),
+                                 f'B2 spawn failure at {fail_at} left group member')
+
+    def test_partial_ready_replacement_handoff_leaves_no_survivor(self):
+        # est-v6sfn r4: the replacement's ready handoff comes back empty
+        # (partial start) — the already-spawned fixture is owned and reaped.
+        run = self.root / 'partial-ready'
+        (run / 'nodes').mkdir(parents=True)
+        (run / 'kill').mkdir()
+        node = {'id': 'lane', 'type': 'agent', 'goal': 'old work'}
+        new = dict(node, goal='new work')
+        put(run / 'graph.json', {'name': 'axiom', 'nodes': [new]})
+        put(run / 'run.json', {})
+        meta = {'_run': run, '_procs_lock': threading.Lock(),
+                '_procs': {}, '_spawn_tokens': {'lane:0': []},
+                '_proctree_tracked': {}}
+        owner = _FixtureOwner()
+        with self.assertRaises(RuntimeError):
+            with owner:
+                with patch.object(select, 'select', return_value=([], [], [])):
+                    _admit_replacement(run, meta, owner, new, 'lane:0:new:fixture')
+        self.assertEqual(len(owner.procs), 1)
+        proc = owner.procs[0]
+        self.assertIsNotNone(proc.returncode, 'partial-ready fixture was not reaped')
+        self.assertFalse(_group_has_member(proc.pid),
+                         'partial-ready fixture left a session-group survivor')
 
 
 if __name__ == '__main__':
