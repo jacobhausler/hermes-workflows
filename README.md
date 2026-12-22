@@ -210,7 +210,6 @@ per-class repair table is [references/death-table.md](references/death-table.md)
 | `library` | Find reusable graphs and check their inputs. |
 | `save` | Add a graph to your library. |
 | `submit` | Send a graph to the study inbox, not the library. |
-| `gc` | Preview cleanup of old runs. Deletion requires `apply: true`. |
 | `doctor_version` | Compare FILE truth (the installed manifest) with PROCESS truth (the loaded plugin). `door_matches_disk` compares versions. Matching versions do not prove equal code. |
 
 Plus a `/wf` shortcut for browsing the library. You can keep working after

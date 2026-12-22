@@ -970,11 +970,6 @@
     "timeout_s": 101
   },
   {
-    "case": "test_gc_verb_orcj305.py",
-    "wall_s": 1.4,
-    "timeout_s": 5
-  },
-  {
     "case": "test_goal_placeholder_door_warn.py",
     "wall_s": 0.4,
     "timeout_s": 2
