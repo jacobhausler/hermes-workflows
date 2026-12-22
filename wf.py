@@ -17394,6 +17394,7 @@ def main(run_id):
                 # park again on a new (or same) definition and must re-announce
                 # exactly once.
                 _gate_phase.clear()
+                _gate_announced.clear()
                 _armed_waits.clear()
                 # E18: the amendment just consumed at this scheduler pass ships
                 # its promised nodes/<id>/amendment-applied.json + boundary.log
@@ -17512,6 +17513,7 @@ def main(run_id):
     _ready_rank = {}
     _pass_no = [0]
     _gate_phase = {}           # (gate id, fingerprint) -> announced/deferred/parked
+    _gate_announced = set()    # (gate id, fingerprint) already announced this runner
     _armed_waits = {}          # (gate id, efp) -> concurrent timer-wait park (est-m4ep3)
 
     def _gate_transition(key, phase):
@@ -17534,7 +17536,8 @@ def main(run_id):
         try:
             if kind is None:
                 return park_gate(run, gate, rs.byid, consume_markers, pump=pump)
-            return park_gate(run, gate, rs.byid, consume_markers, kind=kind, pump=pump)
+            return park_gate(run, gate, rs.byid, consume_markers,
+                             kind=kind, pump=pump)
         finally:
             _gate_transition(key, None)
 
@@ -18152,6 +18155,27 @@ def main(run_id):
         def _phase(gate):
             return _gate_phase.get(_gate_key(gate, fp_memo)) if _gate_phase else None
 
+        def _announce_hold(gate, akey):
+            """Announce a hold once per (id, efp) this runner: log, emit,
+            seed the held read-face (dwell reader), wake the owner."""
+            _gate_transition(akey, "announced")
+            log(run, "gate.held", node=gate["id"],
+                question=wfcommon.gate_question(gate, rs.nodes),
+                options=gate.get("options"), context=gate.get("context"))
+            emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
+            (run / "gates").mkdir(exist_ok=True)
+            _hpath = run / "gates" / f"{gate['id']}.held.json"
+            # Only a definition-valid face can carry a clock across re-entry.
+            _hp = wfcommon.read_held_face(run, gate, rs.byid, memo=fp_memo)
+            if _hp is None:
+                _hp = wfcommon.held_face(akey[1], time.time())
+            wfcommon.record_io.write(_hpath, json.dumps(_hp))
+            # est-sy342.36: the send rides the same ONE bounded drain.
+            _notice_drain_request(
+                run, graph=rs.graph,
+                announce=(f"{gate['id']}:{akey[1]}", gate["id"]))
+            _gate_announced.add(akey)
+
         if ("deferred" in _gate_phase.values() and
                 (not pump_mode or any(phase == "parked" and "wait" in rs.byid[nid]
                                       for (nid, _), phase in _gate_phase.items()))):
@@ -18160,8 +18184,16 @@ def main(run_id):
                           and not _live_ids.get(n["id"])
                           and not n.get("consolidate")
                           and deps_ok(n) and deps_res(n)]
-            _dh = next((n for n in rs.nodes if _phase(n) == "deferred"
-                        and states.get(n["id"]) == "pending"), None)
+            # est-aszfy: an answered deferred hold is consumed BEFORE an
+            # earlier-declared unanswered one is parked; declaration order
+            # holds within each class (est-1n7gx). The pass-head phase cleanup
+            # already clears every non-pending gate's phase, so the phase is
+            # the pending filter here (follow-up 2 D2: redundant pending
+            # recheck deleted).
+            _dh_all = [n for n in rs.nodes if _phase(n) == "deferred"]
+            _dh_answered = next((n for n in _dh_all
+                                 if wfcommon.gate_answer_valid(run, n, rs.byid) is not None), None)
+            _dh = _dh_answered if _dh_answered is not None else next(iter(_dh_all), None)
             # est-sy342.106 item 2 (B2, HOLD 7561446440): the re-entry leads
             # the pick ONLY where leading is owed. A ready non-deferred gate is
             # pick-actionable without the operator — it releases on an answer,
@@ -18235,7 +18267,7 @@ def main(run_id):
                               for nid in list(_live_ids)))
             if _dh is not None and (not _live() or _relax) \
                     and not _pre_maybe \
-                    and (_selfserve or _pick_gate is None):
+                    and (_dh_answered is not None or _selfserve or _pick_gate is None):
                 if pump_mode:
                     # Same service predicate, pump scope, but the unwind is
                     # gated on serving WITHOUT parking (HOLD 7582749989 R1).
@@ -18287,6 +18319,11 @@ def main(run_id):
                         return "serve_hold"
                     _dh = None   # dwell running or face unreadable: keep pumping
                 if _dh is not None:
+                    # est-aszfy legO: the `_live()` read above licensed this
+                    # park; a lane that retired while the receipt read ran must
+                    # re-pass before the plain hold parks over it.
+                    if _retired_after_sample():
+                        continue
                     _dhid = _dh["id"]
                     _dhkey = _gate_key(_dh, fp_memo)
                     _ans = wfcommon.gate_answer_valid(run, _dh, rs.byid)
@@ -18294,6 +18331,12 @@ def main(run_id):
                         _gate_transition(_dhkey, None)
                         _gate_release_commit(run, _dh, rs.byid, _ans)
                         continue
+                    if _dhkey not in _gate_announced:
+                        _announce_hold(_dh, _dhkey)
+                    # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13):
+                    # the automatic owner wake is RUNNER-AUTHORED protocol text
+                    # only — _park passes no text (notify() re-reads the
+                    # question AT THE NOTIFY POINT from the committed graph).
                     _r = _park(_dhkey, _dh, kind="hold",
                                pump=(_pump if (_live() or _armed_waits) else None))
                     if _r == "stopped": return "stopped"
@@ -18304,6 +18347,8 @@ def main(run_id):
         # when several gates are simultaneously ready (branch twins), the pick is the
         # GRAPH's own node enumeration (deterministic in graph.json bytes), never fs
         # or dict luck. This is scheduling over the declared DAG, not a data collapse.
+        # est-aszfy: main's declaration-order pick; no pre-scan predicts which
+        # gate the runner could act on — the REAL gate service below decides.
         gate = next((n for n in rs.nodes if wfcommon.kind(n).spawns is False and states[n["id"]] == "pending"
                      and deps_ok(n) and (not n.get("requires") or deps_res(n))
                      and _phase(n) not in ("deferred", "armed")
@@ -18318,6 +18363,7 @@ def main(run_id):
                      # returning "pass" ahead of the spawn stage and starving
                      # every ready agent for the life of the outer park.
                      and not (pump_mode and n.get("wait") and not _is_timer_wait(n))), None)
+        _gate_records = wfcommon.meta_reader_for(run, rs.byid)
         if gate:
             missing = (_unmet_requires(gate, outputs, prov, byid=rs.byid)
                        if gate.get("requires") else [])
@@ -18333,7 +18379,7 @@ def main(run_id):
             # used to decide this one job twice).
             try:
                 cond = when_true(gate, outputs,
-                                 records=wfcommon.meta_reader_for(run, rs.byid),
+                                 records=_gate_records,
                                  byid=rs.byid)
             except Exception as e:  # broken 'when' FAILS SAFE: hold for the operator
                 cond = True
@@ -18397,76 +18443,23 @@ def main(run_id):
             # sit inside a pump pass. The run parks/exits `held` only once the
             # rest of the graph can no longer progress; a release that lands
             # meanwhile reads exactly like an answer (pass-head commit).
+            # R-ASZFY-5: that announce is the pass that first PICKS the hold,
+            # quiescent or live — a ready hold is never hidden behind sibling
+            # work, and its hold_timeout clock starts when it is asked. No
+            # readiness prediction is made here (est-aszfy B1): the pick and
+            # the re-entry below are the one park, in every case.
             _akey = _gate_key(gate, fp_memo)
-            if _akey not in _gate_phase:
-                _gate_transition(_akey, "announced")
-                log(run, "gate.held", node=gate["id"],
-                    question=wfcommon.gate_question(gate, rs.nodes),
-                    options=gate.get("options"), context=gate.get("context"))
-                emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
-                (run / "gates").mkdir(exist_ok=True)
-                _hpath = run / "gates" / f"{gate['id']}.held.json"
-                # Only a definition-valid face can carry a clock across re-entry.
-                _hp = wfcommon.read_held_face(run, gate, rs.byid, memo=fp_memo)
-                if _hp is None:
-                    _hp = wfcommon.held_face(_akey[1], time.time())
-                wfcommon.record_io.write(_hpath, json.dumps(_hp))
-                # est-sy342.36: the announce is the one gate.held seam whose
-                # verdict main discards — its send rides the same ONE bounded
-                # drain (the durable fact is the held face committed just
-                # above; park_gate's synchronous hold-entry re-notify re-arms
-                # the wake when the run goes quiescent, and the est-sy342.11
-                # render-time re-check guarantees a wake that outlives its
-                # hold can never read as a live hold).
-                _notice_drain_request(
-                    run, graph=rs.graph,
-                    announce=(f"{gate['id']}:{_akey[1]}", gate["id"]))
-            if pump_mode:
-                # est-sy342.31: a hold announced inside a pump pass DEFERS —
-                # the outer-path rule below, reached one pass earlier. The old
-                # bare return froze every sibling spawn for the life of the
-                # enclosing park: a hold binds DESCENDANTS, never siblings
-                # (oaro ruling 3), and deferral is exactly what the non-pump
-                # path does when work can still move — which it can, because
-                # the park passes a pump only while lanes are live or spawn-
-                # able. The quiescent arm below keeps the inline park outer-
-                # pass-only: a nested park would stall the enclosing gate's
-                # own deadline.
-                _gate_transition(_akey, "deferred")
-            elif _live() or _maybe or _armed_waits or _maybe_wait:
-                # bd_2026-11-13-oaro ruling 3: DEFER the park — announced, not
-                # parked; the id leaves the pick rotation so a second ready
-                # gate is not starved behind it, and the hold re-enters its
-                # park point below the moment the run goes quiescent. The
-                # predicate is "anything can still move", not "anything is
-                # moving": work this very pass is about to launch counts
-                # (parking before it would strand siblings the hold must not
-                # touch). est-m4ep3 adds armed timer waits and ready sibling
-                # wait gates: a hold binds its DESCENDANTS, never a sibling
-                # clock, so it defers while one can still move; with no lane
-                # live and none spawnable the pass re-derives (the sibling
-                # gate arms on it) instead of falling to a terminal verdict.
-                _gate_transition(_akey, "deferred")
-                if not (_live() or _maybe or _armed_waits):
-                    continue
-            else:
-                # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13 amendment):
-                # the automatic owner wake is RUNNER-AUTHORED protocol text only —
-                # this call site passes no text. The gate's question/options/context
-                # no longer force the operator to poll status (E13: 28/28 cold seats
-                # missed the question): notify() re-reads them AT THE NOTIFY POINT
-                # from the run's committed graph.json and rides them as inert
-                # JSON-quoted pointer fields (gate_id, gate_hold_diff first, dwell,
-                # then the rendered question) — attributed, quoted data that can
-                # never speak outside its field. A graph
-                # author therefore cannot speak as the owner's master.
-                # sprint101 #14 (WP-04 fold): the hold is ONE park — park_gate
-                # (kind="hold") serves timer/until_argv/hold_timeout; held.json is
-                # the read face; expiry auto-releases or logs gate.expired once.
-                res = _park(_akey, gate, kind="hold")
-                if res == "stopped": return "stopped"
-                if res == "held": return f"held at {gate['id']}"
-                continue   # top of loop: the answer reads exactly like an operator release
+            if _akey not in _gate_announced:
+                _announce_hold(gate, _akey)
+            _gate_transition(_akey, "deferred")
+            # est-sy342.31/est-m4ep3: the id leaves the pick rotation so a
+            # second ready gate is not starved behind it. DEFER the park while
+            # work can still move — a lane live now, a node this pass can
+            # launch, an armed timer wait (a hold binds its DESCENDANTS, never
+            # a sibling lane or clock) — or inside a pump pass; otherwise the
+            # pass re-derives and the re-entry above is the one park.
+            if not (_live() or _maybe or _armed_waits):
+                continue
 
         # bd_2026-11-13-oaro: the live-lane exclusion is the continuous
         # scheduler's own anti-double-spawn law — a node whose retry ladder is
@@ -18794,19 +18787,50 @@ def main(run_id):
             continue
         return v
 
-    def terminal_action_pending():
-        if (run / "restart.request").exists() or (run / "stop.request").exists():
-            return True
+    def _terminal_pending_answered():
         g = jload(run / "graph.json", {}) or {}
         nodes = g.get("nodes") or []
         byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
+        out = []
         for n in nodes:
             if n.get("type") != "gate":
                 continue
             st, _rec = node_rec(run, n, byid)
-            if st == "pending" and wfcommon.gate_answer_valid(run, n, byid) is not None:
-                return True
-        return False
+            if st == "pending":
+                ans = wfcommon.gate_answer_valid(run, n, byid)
+                if ans is not None:
+                    out.append((n["id"], ans))
+        return out
+
+    def _gate_ans_instance(gid, ans):
+        body = json.dumps(ans, sort_keys=True, default=str).encode("utf-8", "replace")
+        return ("gate", gid, hashlib.sha256(body).hexdigest())
+
+    def _terminal_action_instances():
+        """The fence's action set, read with the lock RELEASED: exactly the
+        three things main's terminal_action_pending() recognised, each with an
+        instance identity. A gate: id plus a digest of the answer
+        gate_answer_valid returned (a fresh receipt after the old one stopped
+        being valid is a new instance). A marker: name plus
+        (st_ino, st_mtime_ns, st_size)."""
+        out = set()
+        for gid, ans in _terminal_pending_answered():
+            out.add(_gate_ans_instance(gid, ans))
+        for name in ("stop.request", "restart.request"):
+            try:
+                st = (run / name).stat()
+            except OSError:
+                continue
+            out.add(("marker", name, st.st_ino, st.st_mtime_ns, st.st_size))
+        return out
+
+    # est-aszfy B3b: the instances a full loop() run has already been given.
+    # The fence reads the action set only with the lock RELEASED; it reacquires
+    # solely to resume for an instance not in this set, and never holds the
+    # reacquired lock while deciding to exit.
+    _offered = set()
+    _handoff_resumes = 0
+    _last_bounded_gates = None
 
     # Q1 runner_exit: EVERY exit path records {reason, at} — the loop's verdict
     # or the exception one-liner on a crash. excepthook covers death paths the
@@ -18832,13 +18856,25 @@ def main(run_id):
             # recheck. A racing door either spawns a successor or leaves durable
             # state for this process to re-admit and consume. Exactly one wins the
             # flock; the loser yields without stamping a stale terminal verdict.
+            # est-aszfy: one typed event names the gates that were offered
+            # and are still pending and answered; logged once, under the lock,
+            # before the lock is released for the handoff fence.
+            _bg = [gid for gid, ans in _terminal_pending_answered()
+                   if _gate_ans_instance(gid, ans) in _offered]
+            if _bg and _bg != _last_bounded_gates:
+                _last_bounded_gates = _bg
+                log(run, "terminal_handoff.bounded", gates=_bg,
+                    resumes=_handoff_resumes, reason=reason)
             _release_terminal_lock(run)
             resume_self = False
             yield_to_successor = False
-            deadline = time.monotonic() + 0.25
-            while time.monotonic() < deadline:
-                if terminal_action_pending():
+            _handoff_deadline = time.monotonic() + 0.25
+            while time.monotonic() < _handoff_deadline:
+                _actions = _terminal_action_instances()
+                if _actions - _offered:
                     if _reacquire_terminal_lock(run):
+                        _offered = _actions
+                        _handoff_resumes += 1
                         log(run, "run.resumed", reason="terminal_handoff")
                         resume_self = True
                     else:
@@ -18848,6 +18884,8 @@ def main(run_id):
                     yield_to_successor = True
                     break
                 time.sleep(0.02)
+            if not resume_self and wfcommon.runner_lock_held(run):
+                yield_to_successor = True   # a door successor won the flock
             if resume_self:
                 continue
             if yield_to_successor:

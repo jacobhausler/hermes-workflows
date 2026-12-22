@@ -1137,7 +1137,127 @@ check("R5 (teeth: a refusal keyed on the id containing a dot instead of on the D
       "tail) the same sibling as `fan.7report` keeps the graph legal",
       _check_sibling == [], json.dumps(_check_sibling))
 
-# ============ run 12: O-9 — a live FAN amended away before its aggregate exists ==
+# ============ run 11b: R-ASZFY-6 — a gate id that IS another gate's face path ====
+# A gate X answers at gates/X.json and writes its held face, park mirror and
+# machine default at gates/X.{held,parked,machine}.json. A gate literally named
+# X.held (X.parked, X.machine) owns that same path as its ANSWER, so an early
+# hold announcement of X destroys a valid accepted answer for X.held (review 254,
+# B6). Same one-path rule as run 11's fan item: the pair dies at the DOOR, only
+# when BOTH nodes are gates (only gates write under gates/). A dotted gate id
+# with no stem gate stays legal — the B3 legs use one alone.
+def _r6_gate(gid):
+    return {"id": gid, "type": "gate", "question": f"Approve {gid}?", "options": ["go"]}
+
+
+R6_ALIAS = [
+    {"id": "Z", "type": "gate", "question": "Approve Z?", "options": ["go"], "after": []},
+    {"id": "A", "type": "gate", "question": "Approve A?", "options": ["go"], "after": []},
+    {"id": "A.held", "type": "gate", "question": "Approve A.held?", "options": ["go"], "after": []},
+    {"id": "C", "type": "agent", "after": ["A.held"], "goal": "review fixture"},
+]
+for _face in ("held", "parked", "machine"):
+    _pair = [_r6_gate("G"), _r6_gate(f"G.{_face}")]
+    _r6_rows = [e for e in C.validate_graph_errors(_pair) if e.get("field") == "id"]
+    check(f"R6 the validator refuses gate G.{_face} beside gate G: one id row on the "
+          f"shadowing gate, naming both ids and the shared gates/G.{_face}.json path",
+          len(_r6_rows) == 1 and _r6_rows[0]["node"] == f"G.{_face}"
+          and "'G'" in _r6_rows[0]["msg"] and f"'G.{_face}'" in _r6_rows[0]["msg"]
+          and f"gates/G.{_face}.json" in _r6_rows[0]["msg"], json.dumps(_r6_rows))
+    _r6_alone = C.validate_graph_errors([_pair[1]])
+    check(f"R6 (teeth: a refusal keyed on any dotted gate id) gate G.{_face} ALONE is legal",
+          _r6_alone == [], json.dumps(_r6_alone))
+    _r6_as = [{"id": "G", "type": "agent", "goal": "GOAL-R6 stem"}, _pair[1]]
+    check(f"R6 (teeth: only gates write under gates/) an AGENT stem G beside gate "
+          f"G.{_face} is legal", C.validate_graph_errors(_r6_as) == [],
+          json.dumps(C.validate_graph_errors(_r6_as)))
+    _r6_ac = [_pair[0], {"id": f"G.{_face}", "type": "agent", "goal": "GOAL-R6 child"}]
+    check(f"R6 (teeth: only gates write under gates/) gate G beside an AGENT G.{_face} "
+          f"is legal", C.validate_graph_errors(_r6_ac) == [],
+          json.dumps(C.validate_graph_errors(_r6_ac)))
+_r6_alias_all = C.validate_graph_errors(R6_ALIAS)
+_r6_alias_id = [e for e in _r6_alias_all if e.get("field") == "id"]
+_r6_alias_proj = [(e["node"], e["msg"]) for e in _r6_alias_id]
+check("R6 the review-254 alias-held graph (gates Z, A and A.held) is refused by the "
+      "validator with exactly one id row on A.held, naming gates/A.held.json",
+      len(_r6_alias_all) == 1 and len(_r6_alias_id) == 1
+      and _r6_alias_id[0]["node"] == "A.held" and "'A'" in _r6_alias_id[0]["msg"]
+      and "gates/A.held.json" in _r6_alias_id[0]["msg"], json.dumps(_r6_alias_all))
+_r6_why = ("R6 alias-held study fixture: the library has no gate-face collision graph, "
+           "and this pin proves the submit door refuses the alias pair before study")
+_r6_sub = call(action="submit", graph={"name": "fx40-gateface-alias", "nodes": R6_ALIAS},
+               why_not_library=_r6_why)
+check("R6 the SUBMIT door refuses the alias-held graph: graph_invalid carrying the same "
+      "id row before anything reaches the study inbox",
+      _r6_sub.get("error_class") == "graph_invalid"
+      and "submitted" not in _r6_sub
+      and [(e.get("node"), e.get("msg")) for e in _r6_sub.get("errors", [])
+           if e.get("field") == "id"] == _r6_alias_proj,
+      json.dumps(_r6_sub)[:400])
+_r6_am_run = mk("fx40-gateface-amend", [{"id": "base", "type": "agent", "goal": "GOAL-R6 base"}])
+_r6_am_before = (_r6_am_run / "graph.json").read_text()
+_r6_am = call(action="amend", run_id="fx40-gateface-amend",
+              graph={"name": "fx40-gateface-alias", "nodes": R6_ALIAS})
+check("R6 the AMEND door refuses the alias-held graph: graph_invalid carrying the same "
+      "id row with graph.json untouched",
+      _r6_am.get("error_class") == "graph_invalid"
+      and [(e.get("node"), e.get("msg")) for e in _r6_am.get("errors", [])
+           if e.get("field") == "id"] == _r6_alias_proj
+      and (_r6_am_run / "graph.json").read_text() == _r6_am_before,
+      json.dumps(_r6_am)[:400])
+_r6_disk = mk("fx40-gateface-disk", R6_ALIAS)
+_r6_dout = boot("fx40-gateface-disk", timeout=90)
+_r6_dex = json.loads((_r6_disk / "runner_exit.json").read_text()) \
+    if (_r6_disk / "runner_exit.json").exists() else {}
+check("R6 a RUNNER STARTED on the alias-held graph written straight to disk refuses at "
+      "boot: typed graph invalid naming gates/A.held.json and zero node records",
+      "WORKFLOW_FAILED" in _r6_dout and "graph invalid" in _r6_dout
+      and "A.held" in _r6_dout and "gates/A.held.json" in _r6_dout
+      and _r6_dex.get("reason") == "crashed: graph invalid"
+      and not list((_r6_disk / "nodes").glob("*.json")),
+      (_r6_dout[-240:], _r6_dex))
+_r6_ok_nodes = json.loads(json.dumps(R6_ALIAS))
+_r6_ok_nodes[2]["id"] = "A.other"
+_r6_ok_nodes[3]["after"] = ["A.other"]
+_r6_okr = mk("fx40-gateface-ok", _r6_ok_nodes)
+_r6_okout = boot("fx40-gateface-ok", timeout=90)
+_r6_okex = json.loads((_r6_okr / "runner_exit.json").read_text()) \
+    if (_r6_okr / "runner_exit.json").exists() else {}
+check("R6 (teeth: the runner admits a disk graph whose dotted gate is not a face path) "
+      "A.other beside gate A starts and reaches its hold, never graph invalid",
+      "WORKFLOW_HELD" in _r6_okout and "graph invalid" not in _r6_okout
+      and str(_r6_okex.get("reason", "")).startswith("held at "),
+      _r6_okout[-240:] + json.dumps(_r6_okex)[:160])
+
+# ============ run 11c: R-ASZFY-7 — gate names compare with case folded ====
+# R-ASZFY-6 compared ids byte-exactly, while the estate Mac's APFS treats
+# gates/A.Held.json and gates/A.held.json as one file (review 266 B6-ci). Both
+# the suffix and the stem fold case on every host.
+def _r7_rows(nodes):
+    return [e for e in C.validate_graph_errors(nodes) if e.get("field") == "id"]
+
+
+_r7_hi = _r7_rows([_r6_gate("A"), _r6_gate("A.Held")])
+check("R7 gate A.Held beside gate A is refused: one id row on A.Held naming both "
+      "shared files gates/A.Held.json and gates/A.held.json",
+      len(_r7_hi) == 1 and _r7_hi[0]["node"] == "A.Held"
+      and "'A'" in _r7_hi[0]["msg"]
+      and "gates/A.Held.json" in _r7_hi[0]["msg"]
+      and "gates/A.held.json" in _r7_hi[0]["msg"], json.dumps(_r7_hi))
+_r7_lo = _r7_rows([_r6_gate("a"), _r6_gate("A.held")])
+check("R7 gate A.held beside gate a is refused: one id row on A.held naming both "
+      "shared files gates/A.held.json and gates/a.held.json",
+      len(_r7_lo) == 1 and _r7_lo[0]["node"] == "A.held"
+      and "'a'" in _r7_lo[0]["msg"]
+      and "gates/A.held.json" in _r7_lo[0]["msg"]
+      and "gates/a.held.json" in _r7_lo[0]["msg"], json.dumps(_r7_lo))
+_r7_other = C.validate_graph_errors([_r6_gate("A"), _r6_gate("A.Other")])
+check("R7 (teeth: folding case must not refuse a different face suffix) gate A.Other "
+      "beside gate A stays legal", _r7_other == [], json.dumps(_r7_other))
+_r7_alone = C.validate_graph_errors([_r6_gate("A.Held")])
+check("R7 (teeth: a dotted gate id with no stem gate) gate A.Held ALONE stays legal",
+      _r7_alone == [], json.dumps(_r7_alone))
+
+# ============ run 12: O-9 — a live FAN amended away before its aggregate exists ===
 # The handle law (bd_2026-11-13-oaro O-9: one over-claim beats a stranded child)
 # over a FAN. The fan is live; its item 0 is the only spawn record — the node's
 # aggregate arrives at wave end, which is exactly what removing the node moved.
@@ -2086,7 +2206,8 @@ for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj",
              "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn", "fx40-dotted",
              "fx40-o9-fan", "fx40-crash-wait", "fx40-dyn-crash", "fx40-dyn-drift",
              "fx40-dyn-caps", "fx40-dyn-race", "fx40-dyn-w3", "fx40-doc-cap",
-             "fx40-caps-race", "fx40-caps-adopt", "fx40-schema-correction"):
+             "fx40-caps-race", "fx40-caps-adopt", "fx40-schema-correction",
+             "fx40-gateface-amend", "fx40-gateface-disk", "fx40-gateface-ok"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)
