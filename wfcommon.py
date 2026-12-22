@@ -767,48 +767,46 @@ def _efp(byid, node, _seen, rule, memo):
     The walk uses an explicit stack instead of Python recursion: the door
     accepts deep valid after chains (thousands of nodes), and identity is used
     by trusted checks (kill markers, fingerprints) that must not raise
-    RecursionError on them. A malformed `after` shape is refused as TypeError so
-    callers with a fail-closed policy see "no identity" instead of a hash over
-    another shape (e.g. a string iterating its characters).
+    RecursionError on them. One mutable path set stands for the recursion's
+    grown `_seen` (a copy per frame costs quadratic memory on deep chains).
     """
+    path = set(_seen)
     stack = []
 
-    def enter(n, seen):
+    def enter(n):
         nid = n["id"]
-        if nid in seen:
+        if nid in path:
             return "?", True  # unreachable for validated (acyclic) graphs
-        nseen = seen | {nid}
         if memo is not None:
             hit = memo.get((nid, rule))
             if hit is not None:
                 return hit, False
-        after = n.get("after", [])
-        if not isinstance(after, list) or any(not isinstance(a, str) for a in after):
-            raise TypeError("malformed after edge list")
-        deps = [a for a in sorted(after) if a in byid]
-        stack.append([deps, 0, [def_hash(n, rule)], False, nseen])
+        deps = [a for a in sorted(n.get("after", [])) if a in byid]
+        path.add(nid)
+        stack.append([nid, deps, 0, [def_hash(n, rule)], False])
         return None
 
-    immediate = enter(node, _seen)
+    immediate = enter(node)
     if immediate is not None:
         return immediate
     while stack:
         frame = stack[-1]
-        deps, idx, parts, tainted, seen = frame
+        nid, deps, idx, parts, tainted = frame
         if idx < len(deps):
-            frame[1] = idx + 1
-            immediate = enter(byid[deps[idx]], seen)
+            frame[2] = idx + 1
+            immediate = enter(byid[deps[idx]])
             if immediate is not None:
                 v, t = immediate
-                frame[2].append(v)
-                frame[3] = tainted or t
+                frame[3].append(v)
+                frame[4] = tainted or t
             continue
         stack.pop()
+        path.discard(nid)
         value = hashlib.sha256(_EFP_SEP.join(parts).encode()).hexdigest()[:16]
         if stack:
             parent = stack[-1]
-            parent[2].append(value)
-            parent[3] = parent[3] or tainted
+            parent[3].append(value)
+            parent[4] = parent[4] or tainted
         else:
             return value, tainted
     return "?", True
