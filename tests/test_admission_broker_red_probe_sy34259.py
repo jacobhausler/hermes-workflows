@@ -498,6 +498,18 @@ try:
     # its birth, popped at the seam where the runner calls Popen), never the
     # door.probe event's intent — the same reading ACCEPT(3) uses. RED at the
     # held head: all three children start within milliseconds of each other.
+    #
+    # Time window (est-i1ztt): the claim mtime also carries that child's own
+    # interpreter launch latency after the door's booked slot. The leg used to
+    # run the shipped 1.5 s spacing and bet that launch jitter stayed under
+    # 0.5 s; on a loaded CI shard (run 986 shard 3) a 0.53 s skew between the
+    # three starts compressed the first slot gap to 0.969 s and reddened the
+    # unchanged >= 1.0 s threshold. The leg now sets its OWN spacing window to
+    # 4.0 s (and a 40 s wall to fit three slots plus the reserve), leaving
+    # 3.0 s of launch-jitter headroom; the assertion is unchanged, and the
+    # two-hold defect still books one shared slot and starts all three
+    # children within milliseconds.
+    wfmod._ADMISSION_BROKER_PROBE_SPACING_S = 4.0
     class _YieldReleaseLock:
         """Probe-lock wrapper: the inner lock is ALREADY free when release()
         sleeps, so a sibling gets the entire decision before the releasing
@@ -533,7 +545,7 @@ try:
 
     def _r3_gate_then_spawn(k):
         bar_r3.wait()                   # all three reach the gate together
-        r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 20 + k, 1, 10,
+        r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 20 + k, 1, 40,
                                   lambda: False)
         if r is not None:
             refusal_r3[k] = r
@@ -581,6 +593,7 @@ try:
           "three children in one second logged none)",
           len(spaced_r3) == 2 and all(e["park_s"] >= 1.0 for e in spaced_r3),
           str([(e.get("park_s")) for e in spaced_r3])[:300])
+    wfmod._ADMISSION_BROKER_PROBE_SPACING_S = _saved[1]
     wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
 
     # ---- (R4) the spacing decision reads ONLY clocks sampled INSIDE the
