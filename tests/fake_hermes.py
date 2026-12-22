@@ -209,7 +209,7 @@ if "CLOSE-CLAIM" in q:
     _body = _line.split("CLOSE-CLAIM", 1)[1].strip()
     print("Done — posted the verdict.\n```json\n" + _body + "\n```")
     sys.exit(0)
-if os.environ.get("FAKE_MODE") == "background" and "BGPROGRESS" in q:   # #61: the 06f57ea9 shape —
+if os.environ.get("FAKE_MODE") == "background" and "BGPROGRESS" in q:   # #61: the detached-suite shape —
     # background the REAL work, print progress chatter, exit 0 with NO fenced
     # block (suite.a0.log verbatim style: "Suite is running ... Waiting").
     _t0 = time.time()

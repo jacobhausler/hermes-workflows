@@ -8390,7 +8390,7 @@ def _tree_verdict_error(node_id, spawn_no, pid, live, out):
     """The exit-judged contract, spelled out in the failure itself (#61): a
     progress string is not an exit. Names what was measured (live pids), why the
     exit was not believed (no fenced answer + live tree), and the verdict law
-    (06f57ea9: a suite verdict comes from the run's exit code after the runner
+    (field case: a suite verdict comes from the run's exit code after the runner
     sees the tree empty — never from the child's prose)."""
     tail = (re.sub(r"\s+", " ", (out or "").strip())[-200:]) or "<empty log>"
     return (f"progress-not-result: node '{node_id}' spawn a{spawn_no} (pid={pid}) exited "
@@ -8455,7 +8455,7 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     (or the table was unreadable — #61b B2 fail-closed);
     ('partial', extras) when a valid fenced answer rode stdout while the real
     work outlived the turn; ('failed', extras) — progress-not-result, the
-    06f57ea9 suite-chatter shape — when no valid answer existed. `extras` is
+    detached suite-chatter shape — when no valid answer existed. `extras` is
     the tree evidence once PROVEN dead. The tracked set is persisted per
     (node, index) across the retry ladder (#61b B1) and re-adopts through each
     tracked pid's process group — an overlap retry never under-counts."""
@@ -9739,7 +9739,7 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
     still alive, and re-walk /proc until every pid is dead. The killpg targets
     the spawn's group (the child is the group leader — start_new_session at
     spawn); known pids are killed INDIVIDUALLY because setsid detach escapees
-    sit OUTSIDE the group (the 06f57ea9 shape). Returns (proof, still_live):
+    sit OUTSIDE the group (the detached-suite shape). Returns (proof, still_live):
     ('', []) when there was nothing to account for — the dead-or-empty case the
     healthy retry path must not touch; ('settled', []) when every pid exited on
     its own inside the hold window and NO signal was ever sent — the same
@@ -12458,7 +12458,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # #61: the dead spawn's SURVIVING tree rides its record so a retry ladder
     # quarantines it BEFORE re-spawning (the pgid walk in _isolate_prior is the
     # primary reach; this ppid sample adds setsid escapees outside the group —
-    # the 06f57ea9 shape). Emitted only when something was actually alive at
+    # the detached-suite shape). Emitted only when something was actually alive at
     # the judgment instant: a healthy spawn's record stays byte-identical
     # (solo byte-identity law; honest absence, never a stub []).
     # #61b B1: persist the tracked set across the retry ladder (meta outlives

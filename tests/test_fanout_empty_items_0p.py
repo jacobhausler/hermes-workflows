@@ -70,7 +70,7 @@ g5 = [{"id": "lanes", "type": "agent",
        "fanout": {"items": ["alpha", "beta"], "goal": "audit {item}"}}]
 check("non-empty items not tripped", V(g5) == [], V(g5))
 
-# 6. regression fixture mirroring preimage dual-adjudicator.json.d5e-s4s6
+# 6. regression fixture mirroring preimage dual-adjudicator.json
 #    (node lanes: fanout.items=[], goal template present — the exact shipped shape)
 dual = [{"id": "lanes", "type": "agent", "model": "seat", "max_turns": 40,
          "fanout": {"items": [],
@@ -80,7 +80,7 @@ dual = [{"id": "lanes", "type": "agent", "model": "seat", "max_turns": 40,
 check("dual-adjudicator preimage shape rejected",
       any(e["node"] == "lanes" and MSG in e["msg"] for e in V(dual)), V(dual))
 
-# 7. regression fixture mirroring preimage probe-verify-remediate.json.d5e-s4s6
+# 7. regression fixture mirroring preimage probe-verify-remediate.json
 #    (three baked-empty fan-out nodes: probe, verify, remediate — every one named)
 pvr = [{"id": n, "type": "agent", "goal": "g",
         "fanout": {"items": [], "goal": "work {item}"}} for n in ("probe", "verify", "remediate")]

@@ -986,7 +986,7 @@ PG = [{"id": "tail", "type": "agent", "goal": "OK tail"},
 
 def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
                   drain_join=(), child_results=None, vacate_fn=None, late=False):
-    """Reviewer's r29/retirement-windows.py forcings in this file's harness.
+    """Reviewer's retirement-window forcings in this file's harness.
 
     Parked lanes block at their FIRST launch and are released only when the
     scheduler is mid-`_sched_tick` about to read the first victim's record;

@@ -20,7 +20,7 @@ Contracts proven here (RED before the fix):
      descendant is NOT done and NOT blind-retried: exactly one spawn, failed
      error_class=left_live_descendants, error names progress-not-result + the
      fenced block, the tree killed and proven dead; the exit-judged node shape
-     names the verdict law in the error (the 06f57ea9 suite-verdict-from-chatter
+     names the verdict law in the error (the suite-verdict-from-chatter
      repro shape).
  R-B a retry that DOES fire (Q4 transport, api_calls==0) proves the prior tree
      dead (node.tree_kill proof=dead) BEFORE the next spawn, and every prior
@@ -167,7 +167,7 @@ check("R-A not done: typed left_live_descendants",
 check("R-A progress-not-result named in the error",
       "progress" in (rec.get("error") or "").lower()
       and "fenc" in (rec.get("error") or "").lower(), (rec.get("error") or "")[:200])
-check("R-A exit-judged contract names the verdict law (06f57ea9 repro shape)",
+check("R-A exit-judged contract names the verdict law (detached-suite repro shape)",
       "verdict" in (rec.get("error") or "").lower(), (rec.get("error") or "")[:200])
 check("R-A NO blind re-drive: exactly one spawn", n_spawns == 1,
       f"spawns={n_spawns} out={out[:150]}")
