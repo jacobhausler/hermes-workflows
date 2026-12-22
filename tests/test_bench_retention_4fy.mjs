@@ -12,7 +12,7 @@
 // incomplete scan, an alive DETACHED supervisor with a manifest present, and
 // the boot window between the owned marker and the first supervisor record.
 // The real CLI entrypoint is exercised on synthetic temp trees only (the
-// review's retention-probe.mjs shape survives the shipped sweep). Imports
+// review's retention probe shape survives the shipped sweep). Imports
 // the driver module (the CLI guard proves importing never boots the bench).
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -185,7 +185,7 @@ assert.ok(fs.existsSync(path.join(gproof, 'run-tracked-proof'))
 console.log('PASS committed proof bytes + manifest-referenced trees: never deleted (git)')
 
 // --- PREMISE: valid git + corrupt manifest (wave-B review) -------------------
-// The review's retention-probe.mjs shape against a repoRoot where git WORKS:
+// The review's retention probe shape against a repoRoot where git WORKS:
 // a one-second-old owned scratch dir whose manifest.json is unreadable junk.
 // A corrupt manifest is NOT the terminal record, so existence must not skip
 // the grace window — the tree is kept. And the corrupt content never FREEZES

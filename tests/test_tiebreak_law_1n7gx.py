@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """est-1n7gx — WF-GRAFT-7: deterministic tie-break law on every collapse-to-one row.
 
-Peer law (iw-recon, live at write): packages/core/src/runtime/db/runRepository.ts
-:143/:413 — `ORDER BY COALESCE(started_at, -1) DESC, id DESC`: every collapse-to-one
-query names a TOTAL order, because the primary key ties at timestamp granularity
-(their tests: packages/core/tests/db.test.ts:273-284 and :467-483; the seq-variant
-is seq DESC, node_id ASC). Our side had pick-one sites whose only tie-break was
+Peer law (live at write): `ORDER BY COALESCE(started_at, -1) DESC, id DESC`:
+every collapse-to-one query names a TOTAL order, because the primary key ties at
+timestamp granularity (the seq-variant is seq DESC, node_id ASC). Our side had
+pick-one sites whose only tie-break was
 filesystem walk order — same-second mtime granularity is routine on coarsely-
 timestamped filesystems, so the head of those lists was directory-traversal luck.
 

@@ -1,6 +1,6 @@
 """bd_2026-11-13-cj2 (Wave G): the CURRENT chat's authority is the committed graph.
 
-The captain pending-amend review (receipts/ship20-recovery/cj2-pending-amend-review.py,
+The captain pending-amend review (a captured replay,
 RED at 559ae1fe) ran the ACTUAL act_amend write, suspended the continuation before
 the replacement spawn, kept the old record byte-identical, and re-read the live
 dashboard._view: the node read pending/stale_of_amend, yet the pane still offered

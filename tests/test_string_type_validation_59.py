@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """#59 — string-type holes in the submit validator (fb-fix ledger 97e90c2205f17fb0).
 
-Repro (run 20260930-051209-fb-fix-436f89c3-rem): agent `context` authored as a LIST
+Repro (run 20990101-000014-fixturexxxxxxxxxxxx): agent `context` authored as a LIST
 passed validate_graph_errors, then the FIRST spawn crashed in wf.py run_child:
     prompt = goal + ("\\n\\n" + context ...)
     -> node crashed: TypeError: can only concatenate str (not "list") to str
@@ -77,7 +77,7 @@ for bad_goal in ([ "do", "it" ], {"t": "x"}, 42, True):
 errs = V([{"id": "a", "type": "agent", "goal": "   \n " }])
 check(any(e["node"] == "a" and e["field"] == "goal" for e in errs),
       "whitespace-only goal rejected (whitespace-only law, mirrors fanout item goal)")
-# ra-59 review finding 1: PRESENT falsy non-str goals — checked independently of
+# #59 review finding 1: PRESENT falsy non-str goals — checked independently of
 # truthiness, incl. as the fan-out prefix goal (first cut let [] {} 0 False through
 # to a created run dir when items supplied their own goals).
 for falsy in ([], {}, 0, False, None):
@@ -179,7 +179,7 @@ try:
     check(not runs.exists() or list(runs.iterdir()) == [],
           "REJECT WRITES ZERO RUN DIRS (WF_RUNS_ROOT untouched)")
     check(spawn_pings == [], "REJECT SPAWNS NOTHING")
-    # ra-59 review finding 1/2 door rows: each falsy/null case the first candidate
+    # #59 review finding 1/2 door rows: each falsy/null case the first candidate
     # accepted (fan-out prefix goals [] {} 0 False, explicit-null agent/gate context
     # and gate question) must refuse at the door AND create zero run dirs.
     for label, node in (

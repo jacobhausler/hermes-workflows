@@ -7,7 +7,7 @@ skipped/quarantined outputs. Pins:
   1. a structurally invalid shelf graph (unknown fanout key / missing node type)
      is quarantined with an 'invalid:' reason and never listed;
   2. bad JSON and wrong-shape files keep their existing quarantine behavior;
-  3. a schema carrying `enum` (the ra-fix contract that started this) passes;
+  3. a schema carrying `enum` (the fix contract that started this) passes;
   4. a bare legacy entry still lists with the exact 1.1 key-set;
   5. discovery fires NO liveness ping.
 Stdlib only; no runner, no network.
@@ -64,7 +64,7 @@ rows, skipped, quarantined = door._library_rows()
 names = [r["name"] for r in rows]
 qids = {q["id"]: q for q in quarantined}
 check("valid entry lists", any(n.endswith("good828") for n in names), str(names))
-check("enum-carrying schema (the ra-fix contract) passes discovery",
+check("enum-carrying schema (the fix contract) passes discovery",
       any(n.endswith("enumfix828") for n in names), str(names))
 check("structurally invalid entry quarantined with typed invalid: reason",
       any(k.endswith("badstruct828.json") for k in qids)

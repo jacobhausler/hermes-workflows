@@ -1,7 +1,7 @@
 """est-orcj9.44: the door WARNS (never refuses) when a literal {placeholder}
 survives in a NON-fan-out agent goal.
 
-Victim shape (20261016-113029-ra-pr-light, V16): a plain agent goal carrying
+Victim shape (20990101-000032-fixturexxxx, V16): a plain agent goal carrying
 '{item}' rode verbatim into a live prompt. The warn-only scan
 _dangling_placeholders existed but had exactly one runtime caller — the
 fan-out goal render loop — so only fan-out goals self-diagnosed. This test

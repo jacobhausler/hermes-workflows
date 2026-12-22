@@ -370,7 +370,7 @@ def main():
         # NODE-ID LAW: a row's node-id set attributes a hand-rebuilt run ONLY if
         # the set is distinctive (>=2 nodes). Single-node rows ('review' alone)
         # are a grammar dialect, not a fingerprint — measured: pr-review-xbot
-        # false-matched 9 ra-pr light runs under the loose rule.
+        # false-matched 9 light review runs under the loose rule.
         launched = exact + prefix + nodeid
         last = max((r["mtime"] or r["ts"] or "" for r in launched), default=None)
         refs = []

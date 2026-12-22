@@ -54,7 +54,7 @@ NOW_ISO = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 # one real-shaped run + an adversarial .seats dir that LOOKS like a run —
 # a name-blind enumeration would surface a phantom dashboard run.
-run = RUNS / "20261006-000000-s"
+run = RUNS / "20990101-000023-f"
 (run / "nodes").mkdir(parents=True)
 (run / "graph.json").write_text(json.dumps(GRAPH))
 (run / "run.json").write_text(json.dumps({"run_id": run.name, "name": "s",

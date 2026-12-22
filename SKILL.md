@@ -1,13 +1,13 @@
 ---
 name: workflow
 description: "Workflow fan-out audit and census: run agent graphs"
-version: 2.8.3
+version: 2.9.0
 metadata:
   hermes:
     tags: [workflows, fan-out, audit, census, orchestration]
 ---
 
-# Workflow authoring (2.8.3)
+# Workflow authoring (2.9.0)
 
 ## What you call (first screen)
 
@@ -43,7 +43,7 @@ launch a replacement or mutate configuration.
 - Independent tasks: separate nodes or one `fanout` with `items`. A wave of n>=3 defaults to a race at the implicit majority: un-started lanes cancel at the quorum moment, running lanes always land (zero completed answers dropped); n<=2 waits for all. Pin `quorum_mode:"all"` for coverage or dissent (wait for every item, majority commit bar) or `quorum_mode:"settle"` for an all-settled wave (any ONE committed item commits the node done with failed lanes named). Numeric `quorum` races a fixed N, `quorum_drain_s:<s>` authors the bounded kill (0 = immediate full cancel). Pair every fan-out with a `consolidate` partner (`{"from":"<fan>","batch":1}`) — left-open items past the cohort clock fire one `fanout.stragglers` wake, never poll.
 - Shared settings go in a graph-level `defaults` once. Leave node budgets unset and
   name a `shape`; see [budgets](references/budgets.md). A constant travels as an
-  `echo` node, never an agent spawn.
+  `echo` node and a fixed command as an `exec` node, never an agent spawn; a look-only worker sets `read_only:true`, a tools-free reduction `mode:"single_call"` (stock Hermes needs the create-policy patch for it; [grammar](references/grammar.md)).
 - RunBudget `budget:{tokens:N}` (graph root or node) caps metered tokens only, never `usd`; a capped run closes `partial` and `budget_ledger.json` names the never-launched.
 - Routing: unset `model` rides the seat default (including fan-outs); name `model` (with
   `provider`) per node only when routing matters; never change persistent model preferences

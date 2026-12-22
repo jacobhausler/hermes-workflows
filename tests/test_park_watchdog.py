@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WF-GRAFT-9: the park watchdog (peer row atbrace:hw-36y, SYNTHESIS #23/#25).
+"""WF-GRAFT-9: the park watchdog (peer row atbrace:hw-36y).
 
 Work parked on external events (machine-gate probes, human-gate holds) gets a
 persisted blocked-since clock. N consecutive dispatcher-failure strikes or the

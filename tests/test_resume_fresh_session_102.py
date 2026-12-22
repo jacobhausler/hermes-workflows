@@ -21,7 +21,7 @@ Contracts pinned here (runner-side, _bounded_retry):
     standard resume preamble, NO harvest header, no fresh_session key on the
     node.retry event or the attempts_log entry.
 
-Run: cd tests && env -u WF_RUNS_ROOT -u HERMES_HOME HOME=/home/hermes \
+Run: cd tests && env -u WF_RUNS_ROOT -u HERMES_HOME HOME=/tmp/fixture-home \
      PYTHONPATH=/opt/hermes /opt/hermes/.venv/bin/python3 test_resume_fresh_session_102.py
 """
 import json, os, shutil, subprocess, sys

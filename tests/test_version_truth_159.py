@@ -214,8 +214,8 @@ with tempfile.TemporaryDirectory(prefix=".tmp-vt159-") as td:
           repo_from("file:///srv/git/hermes-workflows") == "unknown",
           repr(repo_from("file:///srv/git/hermes-workflows")))
     check("V16b bare-path origin answers unknown (F1)",
-          repo_from("/srv/ci/lanes/est-opuob") == "unknown",
-          repr(repo_from("/srv/ci/lanes/est-opuob")))
+          repo_from("/synthetic/checkout/repo") == "unknown",
+          repr(repo_from("/synthetic/checkout/repo")))
     check("V16c host-carrying forms still resolve (F1 controls)",
           repo_from("git@github.com:octo/fake-workflows.git") == FAKE_REPO
           and repo_from("https://github.com/octo/fake-workflows") == FAKE_REPO

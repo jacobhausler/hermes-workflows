@@ -9,7 +9,7 @@ error strings are copied byte-for-byte, so a reader who knows one gate recognize
 the other. tests/test_pr_compliance_forge_mwm7b16.py pins both halves against
 the workflow file itself, so the pair cannot drift apart silently.
 
-Rules (haus-docs rules/pr-diagram-standard.md C1/C2/C8; owner directive
+Rules (.github/PULL_REQUEST_TEMPLATE.md C1/C2/C8; owner directive
 2026-10-09: agents must NOT be able to avoid compliance; the machine checks
 FORM, claim truth stays with the reviewer):
 
@@ -80,10 +80,10 @@ OK_C2 = "compliant: two-claim exemption token (C2)"
 OK_C18 = "compliant: archify explainer in PR diff + prose header in body (C1/C8)"
 ERR_C8 = ("::error::diagram present but body lacks a leading Problem / User-story / "
           "Story / Why / Context prose section (C8: reviewers must get the what/why "
-          "before the canvas — haus-docs rules/pr-diagram-standard.md)")
+          "before the canvas — .github/PULL_REQUEST_TEMPLATE.md)")
 ERR_C1 = ("::error::needs a docs/pr-diagrams/*.png ADDED IN THIS PR'S DIFF "
           "(tree-inherited PNGs do not count — est-2d1c9) OR 'pr-diagram: exempt — "
-          "<what>. <why>.' in the body (haus-docs rules/pr-diagram-standard.md C1/C2)")
+          "<what>. <why>.' in the body (.github/PULL_REQUEST_TEMPLATE.md C1/C2)")
 
 # `unchanged` is in the AM set because on this forge's PR-files route it IS a
 # modification: the binary spelling (see the docstring; verdict 8 H1).

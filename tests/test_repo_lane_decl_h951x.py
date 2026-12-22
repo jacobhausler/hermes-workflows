@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""est-h951x: every ra-work verb that hands an agent a git worktree must DECLARE
+"""est-h951x: every verb that hands an agent a git worktree must DECLARE
 the lane via node `repo: {run.lane_root}/{run.bead}` — otherwise the mechanical
 lane guards (incomplete_work / lane_wreckage) never see the lane and a dead
 child's uncommitted tree silently becomes the next child's base.

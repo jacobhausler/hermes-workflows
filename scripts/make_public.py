@@ -36,8 +36,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-PATTERN = re.compile(r"192\.168|\bhaus\b|callindor|gaidin|rhuidean|jacob|\bnous\b", re.I)
+PATTERN = re.compile(r"192\.168|\bhaus\b|jacob|\bnous\b", re.I)
 SCRUB_LIST_FILE = "scripts/scrub-list.txt"
+# Splitting a private string into joined quoted parts does not hide it: the audit
+# also reads each line with quote-plus-quote and quote-space-quote joins removed.
+LITERAL_JOIN = re.compile(r"""["'`]\s*\+?\s*["'`]""")
+# Private estate literals live in an ignored, untracked file that never ships;
+# the private scan merges it when present so the public tree never ships them.
+PRIVATE_SCRUB_LIST_FILE = "scripts/scrub-list.private.txt"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_lint  # noqa: E402  (#477 — same directory, ships together)
@@ -63,13 +69,15 @@ def load_scrub_list(repo: Path) -> re.Pattern:
     file = built-in only (pre-Core-10 trees keep auditing exactly as before); a line
     that fails to compile is fatal, never silently skipped."""
     pats = [PATTERN.pattern]
-    f = repo / SCRUB_LIST_FILE
-    if f.exists():
+    for name in (SCRUB_LIST_FILE, PRIVATE_SCRUB_LIST_FILE):
+        f = repo / name
+        if not f.exists():
+            continue
         for raw, entry in _config_entries(f.read_text(encoding="utf-8")):
             try:
                 re.compile(entry, re.I)
             except re.error as e:
-                print(f"FATAL: {SCRUB_LIST_FILE}:{raw[:60]!r} does not compile: {e}",
+                print(f"FATAL: {name}:{raw[:60]!r} does not compile: {e}",
                       file=sys.stderr)
                 raise SystemExit(2)
             pats.append(entry)
@@ -79,7 +87,7 @@ def load_scrub_list(repo: Path) -> re.Pattern:
 # One mechanism decides exclusions. The NAME / NAME/* / */NAME / */NAME/* arms
 # cover every component position the old EXCLUDE_DIRS component check caught for
 # ".git" and "__pycache__", so the pattern set is exactly its semantics.
-EXCLUDE_PATTERNS = ["docs/PUBLISH-SCRUB.md",
+EXCLUDE_PATTERNS = ["docs/PUBLISH-SCRUB.md", "scripts/scrub-list.private.txt",
                     ".forgejo", ".forgejo/*",
                     "__pycache__", "__pycache__/*", "*/__pycache__", "*/__pycache__/*",
                     "tests/home*", "*.log",
@@ -182,7 +190,7 @@ def main() -> int:
         # one binary exemption and no suffix can hide a text file.
         text = raw.decode("utf-8", errors="replace")
         for i, line in enumerate(text.splitlines(), 1):
-            if audit.search(line):
+            if audit.search(line) or audit.search(LITERAL_JOIN.sub("", line)):
                 if rel in guard_files or (rel, i) in guard_lines:
                     continue
                 if any(rx.search(line) for rx in guard_regexes):
