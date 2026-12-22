@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 import wf
 import wf_test_isolation
+import wf_caller_scrub as _scrub
+_scrub.scrub_caller_identity()
 
 spec = importlib.util.spec_from_file_location('stop_door', ROOT / '__init__.py')
 door = importlib.util.module_from_spec(spec)
