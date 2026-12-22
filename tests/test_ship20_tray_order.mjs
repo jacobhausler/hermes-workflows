@@ -4,7 +4,7 @@
 // every remaining pair: equal known timestamps keep ledger input order; an
 // unparseable time is never fabricated onto the axis, so it sinks BELOW every
 // known time (unknown-vs-unknown keeps ledger input order). The reviewed
-// pairwise-tie law was intransitive — see §4/§4b (review tray_probe.js.txt). The
+// pairwise-tie law was intransitive — see §4/§4b (review). The
 // clean-finished fold (3gh/2.0 law) replaces the cap-5 terminal list with
 // clean-finished membership only: exactly six clean rows are exposed with no
 // disclosure, seven fold closed by default, seventeen open ALL 17; failures
@@ -166,7 +166,7 @@ assert.deepEqual(trayOrder([mk('v1', 'running', { started: iso(1) }), mk('bx', '
   ['v1', 'bx'], 'same outcome in the other input order — the result is order-independent')
 
 // -- 4b. MIXED known/unknown ledger — the reviewer red input, unchanged shape -------------
-// review tray_probe.js.txt: ledger [older, unknown, newer] must order the two
+// ledger [older, unknown, newer] must order the two
 // comparable timestamps DESC (newer first) even with an unknown row present —
 // on the live `started` axis AND on the fold's `updated` axis. The reviewed
 // candidate kept ['older','unknown','newer'] on both axes.

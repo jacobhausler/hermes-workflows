@@ -2,7 +2,7 @@
 """est-sy342.11 — a gate.held wake RENDERED after its gate was answered or
 after its run went terminal must not read as a live hold.
 
-The incident (run 20261205-182321-poteto-takeover, gate remit): hold at
+The incident (run 20990101-000071-fixturexxxxxxxx, gate remit): hold at
 18:23:26Z, released at 18:23:50Z, run.done at 19:12:25Z — and the hold wake
 still POSTed after all of it, worded "The workflow is HELD at a human gate"
 with gate_hold_dwell_s=0. The 2h20m delivery lag itself is owner-session turn
@@ -128,7 +128,7 @@ def notify_hold(r, gate_id, gate_def, out=None):
 # ---- 1. the bead timeline: hold, release, run.done, THEN the render. RED on
 # origin/main, where the wake POSTs and still words a live hold.
 try:
-    r = seed("poteto-takeover", [dict(GATE)],
+    r = seed("fixture-takeover", [dict(GATE)],
              events=[ev("run.started", ts=T1_ISO),
                      ev("gate.held", node="remit", ts=T1_ISO),
                      ev("gate.released", node="remit", ts=T2_ISO),

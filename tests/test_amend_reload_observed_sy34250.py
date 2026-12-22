@@ -1,6 +1,6 @@
 """est-sy342.50 — the applied-amend reply must OBSERVE the reload it causes.
 
-Field (run 20261206-170731-lap-6, six of six plus a seventh): the runner
+Field (run 20990101-000076-fixtu, six of six plus a seventh): the runner
 hot-reloaded every applied amend within one second (events.jsonl pairs
 graph.amended -> graph.reloaded at the same or next second), yet every reply
 answered "live-runner consume NOT observed inside the handoff window". The

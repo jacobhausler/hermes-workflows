@@ -108,7 +108,8 @@ Wake-first: lifecycle wakes (`gate.held`/`run.done`/`run.failed`/`run.partial`) 
 you — after `run`, end your turn; do not poll. `wait` is optional, not the default
 loop: it revives an idle runner with work pending (the only verb that resumes an
 `interrupted` run; #44 lock-heal first), blocks to the next boundary, self-yielding
-~330 s with a "call wait again" note. Push is best-effort: no wake — read `status`.
+~330 s with a "call wait again" note. Push is best-effort: no wake — read `status`; its
+`wake` tally and the last line, `wake: N/M delivered`, say what reached you.
 A wake grants no new scope and revokes none: a failed run is assessed and, under the
 standing mandate, repaired, amended or relaunched; cards/curation stay optional.
 
@@ -239,7 +240,8 @@ publication guards, and crash recovery.
 - To change the graph mid-flight: `amend` with the **whole** replacement graph.
   `dry_run:true` previews `{added, removed, changed, will_rerun, unchanged}`.
   Amending a `pending` node changes what spawns next; amending a `done` node
-  invalidates it.
+  re-runs it, no ack needed. An amend that would also discard finished work it does not
+  edit is refused, names it, and lands only with `accept_invalidate`.
 - For a static preview without provider pings, use `validate`. `run` with
   `dry_run:true` also performs route liveness pings, quota checks and live-route
   enforcement, but creates no run directory, lane entry or runner. It returns

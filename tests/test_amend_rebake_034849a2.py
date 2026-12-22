@@ -13,12 +13,12 @@ atexit.register(tmp_dir.cleanup)
 home = Path(tmp_dir.name)
 os.environ["HERMES_HOME"] = str(home)
 os.environ["WF_RUNS_ROOT"] = str(home / "workflows")  # #71 shelf pin
-ALIASES = ("  aliases:\n    fable: anthropic/claude-fable-5.1\n    opus: anthropic/claude-opus-5-5\n"
-           "    sol: openai-codex/gpt-6-sol\n")
-SEAT_DEFAULT = "model:\n  default: qwen38-next\n" + ALIASES      # default-profile seat
+ALIASES = ("  aliases:\n    fable: anthropic/fixture-reviewer-5.1\n    opus: anthropic/claude-opus-5-5\n"
+           "    sample: openai-codex/fixture-reasoning-v1\n")
+SEAT_DEFAULT = "model:\n  default: fixture-worker\n" + ALIASES      # default-profile seat
 SEAT_FIXER = "model:\n  default: claude-opus-5-5\n" + ALIASES    # fixer-profile seat
-TIERS_DEFAULT = {"worker": "qwen38-next", "manager": "fable", "frontier": "sol"}
-TIERS_FIXER = {"worker": "qwen38-next", "manager": "opus", "frontier": "sol"}
+TIERS_DEFAULT = {"worker": "fixture-worker", "manager": "fable", "frontier": "sample"}
+TIERS_FIXER = {"worker": "fixture-worker", "manager": "opus", "frontier": "sample"}
 (home / "config.yaml").write_text(SEAT_DEFAULT)
 door = importlib.import_module("__init__")
 import wf_test_isolation as _iso71; _iso71.install(door)  # #71 r5: pin settings.runs_root alongside WF_RUNS_ROOT
@@ -77,7 +77,7 @@ g = commit_run("run-A")
 check("committed defs are the live shape",
       [(n["id"], n.get("model"), n.get("tier"), n.get("provider")) for n in g["nodes"]]
       == [("recon", "fable", "manager", None), ("check", "fable", "manager", None),
-          ("impl", "qwen38-next", "worker", None)])
+          ("impl", "fixture-worker", "worker", None)])
 
 # 1. same seat, byte-identical COMMITTED graph resubmitted -> nothing re-runs
 seat("default")
@@ -114,7 +114,7 @@ check("E1 goal edit on check: will_rerun == [check,impl]", out.get("will_rerun")
 a = author(); a["nodes"][2]["model"] = "frontier"
 out = amend("run-A", a)
 check("E2 impl worker->frontier: will_rerun == [impl]", out.get("will_rerun") == ["impl"], out.get("will_rerun"))
-check("E2 impl resolved model 'sol'", route(out, "impl")[1] == "sol", route(out, "impl"))
+check("E2 impl resolved model 'sample'", route(out, "impl")[1] == "sample", route(out, "impl"))
 a = author(); a["nodes"][0]["model"] = "opus"
 out = amend("run-A", a)
 check("E3 recon manager->opus: will_rerun == [recon,check,impl]",

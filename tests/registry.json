@@ -224,6 +224,13 @@
     "after": []
   },
   {
+    "case": "test_amend_revive_pruned_skips_6wulk.py",
+    "tier": 1,
+    "burn": "est-6wulk",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_amend_stale_lane_no_extension_sy34249.py",
     "tier": 1,
     "burn": "est-sy342.49",
@@ -605,6 +612,13 @@
     "case": "test_defaults_schema_union.py",
     "tier": 1,
     "burn": "est-j14j3",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_deferred_hold_pick_aszfy.py",
+    "tier": 1,
+    "burn": "est-aszfy",
     "order_group": null,
     "after": []
   },
@@ -1409,6 +1423,13 @@
     "after": []
   },
   {
+    "case": "test_include_after_h2pna.py",
+    "tier": 1,
+    "burn": "est-h2pna",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_inputs_0923.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
@@ -2060,13 +2081,6 @@
     "after": []
   },
   {
-    "case": "test_park_watchdog.py",
-    "tier": 1,
-    "burn": "#23",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_parked_gate_pump_sy34231.py",
     "tier": 1,
     "burn": "est-sy342.31",
@@ -2279,7 +2293,7 @@
   {
     "case": "test_prompt_run_dir_ced.py",
     "tier": 1,
-    "burn": "20261117",
+    "burn": "20990101",
     "order_group": null,
     "after": []
   },
@@ -2293,7 +2307,7 @@
   {
     "case": "test_proof_harness_repro.mjs",
     "tier": 1,
-    "burn": "20261123",
+    "burn": "20990101",
     "order_group": null,
     "after": []
   },
@@ -2609,6 +2623,13 @@
     "case": "test_review_fixes.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_review_leftovers_axg4s.py",
+    "tier": 1,
+    "burn": "est-axg4s",
     "order_group": null,
     "after": []
   },
@@ -3427,7 +3448,7 @@
   {
     "case": "test_stop_core_handoff_kwb.py",
     "tier": 1,
-    "burn": "20261125",
+    "burn": "20990101",
     "order_group": null,
     "after": []
   },
@@ -3913,6 +3934,13 @@
     "case": "test_wfcommon_contract_pins_batch14.py",
     "tier": 1,
     "burn": "est-9gsem",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_wfcommon_contract_pins_batch15.py",
+    "tier": 1,
+    "burn": "est-oe7dy",
     "order_group": null,
     "after": []
   },

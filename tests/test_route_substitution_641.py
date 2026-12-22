@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-2ek.1.641 — post-admission route substitution is DENIED before submit.
 
-Evidence (runs 20261004-070649-zap-night-est-2ek1562 / 071125 / 072517): the door
+Evidence (runs 20990101-000021-fixturexxxxxxxxxxxxxx / 071125 / 072517): the door
 proved the pinned route ALIVE at admission (a proved-alive receipt exists for the
 lane), yet a subsequent spawn for that lane billed a DIFFERENT model
 (claude-opus) — the require_route gate covers the admission ping and #25's commit

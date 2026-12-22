@@ -246,7 +246,7 @@ for detail in (None, "full"):
 # Every item of a fan-out commits through the same node def (wf.py 14028), so the
 # challenge must void the proof PER ITEM (the note on the record), never on the
 # shared def: at the pre-fix head the first item's pop left item 1 a silent clean
-# done that was billed off-route (reviewer probe_fanout_shared_def.py).
+# done that was billed off-route (reviewer probe).
 answer_c = door.act_run({"graph": {"name": "rh290c", "nodes": [pinned()]}})
 run_c = HOME / "runs" / answer_c.get("run_id")
 def_c = copy.deepcopy(json.loads((run_c / "graph.json").read_text())["nodes"][0])

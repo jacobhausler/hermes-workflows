@@ -137,7 +137,7 @@ DRIVES = [
 ]
 
 def variant(src_nodes, ans):
-    """The r2probe.py transformation, as a loop body: topology, `when`,
+    """The reviewer probe's transformation, as a loop body: topology, `when`,
     `on_skip`, `after_partial`, `order_only`, echo outputs and the two ledger keys verbatim
     (`order_only` and agent `schema` dropped — ordering/shape, not reach); agent goals become fake-child JSON answers; WHEN-carrying
     gates become 1 s wait gates (a live arm must close, never answer);

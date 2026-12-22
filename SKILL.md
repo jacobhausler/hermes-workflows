@@ -1,13 +1,13 @@
 ---
 name: workflow
 description: "Workflow fan-out audit and census: run agent graphs"
-version: 2.8.3
+version: 2.9.0
 metadata:
   hermes:
     tags: [workflows, fan-out, audit, census, orchestration]
 ---
 
-# Workflow authoring (2.8.3)
+# Workflow authoring (2.9.0)
 
 ## What you call (first screen)
 
@@ -43,7 +43,7 @@ launch a replacement or mutate configuration.
 - Independent tasks: separate nodes or one `fanout` with `items`. A wave of n>=3 defaults to a race at the implicit majority: un-started lanes cancel at the quorum moment, running lanes always land (zero completed answers dropped); n<=2 waits for all. Pin `quorum_mode:"all"` for coverage or dissent (wait for every item, majority commit bar) or `quorum_mode:"settle"` for an all-settled wave (any ONE committed item commits the node done with failed lanes named). Numeric `quorum` races a fixed N, `quorum_drain_s:<s>` authors the bounded kill (0 = immediate full cancel). Pair every fan-out with a `consolidate` partner (`{"from":"<fan>","batch":1}`) — left-open items past the cohort clock fire one `fanout.stragglers` wake, never poll.
 - Shared settings go in a graph-level `defaults` once. Leave node budgets unset and
   name a `shape`; see [budgets](references/budgets.md). A constant travels as an
-  `echo` node, never an agent spawn.
+  `echo` node and a fixed command as an `exec` node, never an agent spawn; a look-only worker sets `read_only:true`, a tools-free reduction `mode:"single_call"` (stock Hermes needs the create-policy patch for it; [grammar](references/grammar.md)).
 - RunBudget `budget:{tokens:N}` (graph root or node) caps metered tokens only, never `usd`; a capped run closes `partial` and `budget_ledger.json` names the never-launched.
 - Routing: unset `model` rides the seat default (including fan-outs); name `model` (with
   `provider`) per node only when routing matters; never change persistent model preferences
@@ -86,7 +86,7 @@ launch a replacement or mutate configuration.
 - Optional recipes: `library` lists; `run` with `from:<name>` replays; `save` explicitly shelves reusable graphs and always stamps provenance.
   The save source shapes the row: `save(run_id)` shelves the run's baked `graph.json` — defaults/shape budgets concrete, `source: null` unless passed —
   so its `source_digest` (sha256 over the canonical `nodes`, budgets included) never equals the author file's digest; a `graph`/`graph_path` save
-  shelves author bytes and the digests match. A `run_context:{required?,defaults?}` contract refuses a launch missing a key, pre-write. One-off `run` needs no library lookup, tags, save or `why_not_library`. Explicit study-only `submit` retains its receipt requirement. A composite run refuses `save(run_id)` — shelf the author form. [grammar](references/grammar.md).
+  shelves author bytes and the digests match. A `run_context:{required?,defaults?}` contract refuses a launch missing a key, pre-write. One-off `run` needs no library lookup, tags, save or `why_not_library`. Explicit study-only `submit` retains its receipt requirement. A composite run refuses `save(run_id)` — shelf the author form. Composites (`include`) compose shelf rows, wire an include's roots in dependency order with `include[].after` (parent id, `alias__<id>`, or exported public name), and seed `{run.KEY}` into `bead_close` store/id/actor like any other text surface. [grammar](references/grammar.md).
 - Optional typed `params` contract (pin/tune) with node `where`/`by` door-time seams: the door materializes, refuses every violation in one answer, and stamps the reproducibility triple. [grammar](references/grammar.md#params--the-typed-contract-and-the-door-time-seam-optional).
 - No double-dispatch for pollers: `run` with `lane_key:<key>` — while an UNFINISHED
   incumbent holds the key, a second `run` is deduped, never spawns. `needs_resume`

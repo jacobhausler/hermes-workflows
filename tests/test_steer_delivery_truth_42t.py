@@ -140,7 +140,7 @@ check("S2 spawn env stamps HERMES_WF_PYTHON (the fake seat runs the runner's int
 # Index discipline on the bake seam (est-orcj9.606): the cue addresses ONE
 # (node,index). In a fan-out, a cue stamped to item 0 is a foreign generation
 # to item 1 — item 1's bake must DRAIN it, not carry it. The measured incident
-# (run 20261209-231423-zap-burn-w97-a): item 0 earned '5 turns left' and 4 of 4
+# (run 20990101-000083-fixturexxxxxxx): item 0 earned '5 turns left' and 4 of 4
 # later lanes spawned lied-to with that cue against their full max_turns=26.
 u3 = RUNS / "t42t-e14-sibling"
 (u3 / "steer").mkdir(parents=True)

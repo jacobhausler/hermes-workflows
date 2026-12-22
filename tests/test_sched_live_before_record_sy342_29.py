@@ -71,8 +71,8 @@ Legs:
       is still parked — the shipped sibling-progress contract
       (references/grammar.md, Gates and branches).
   (f)/(g) a ready HUMAN hold and a LATER-DECLARED machine gate share one
-      retired prerequisite (lap-6 must_fix shapes of review-pr811-lap5c and
-      review-pr811-lap6): the due hold must be served BEFORE the machine gate
+      retired prerequisite (the lap-6 must_fix shapes): the due hold must be
+      served BEFORE the machine gate
       parks (main's hold order), publish starts while that gate pumps, and the
       run closes `done`. Event order decides pass/fail; every latch is bounded
       at 60 s, no sleep decides anything, and the pass cap pins termination
@@ -116,7 +116,7 @@ Legs:
       (stuck-with-face-open vs converged-done); the leg asserts the
       disjunction plus the shared invariants, so no SLEEP order decides it.
   (l) the late window with an ALREADY-FAILED sibling (H1 of HOLD 7543967638,
-      port of `probe_fu2_failed_late.py`): X's child result is injected
+      port of the banked failed-late probe): X's child result is injected
       `failed`, `pre` SLEEPs 1 so X has failed and retired before `tail`
       launches, `tail` (after pre) commits-and-retires inside the terminal
       `_live()` of the pass past its ready computation (the banked r29
@@ -128,7 +128,7 @@ Legs:
       match the no-late-window run — `report` starts and the run closes
       `blocked by failed X` with `blocked: []`.
   (m) the deferred-hold re-entry on a stale quiescent pass (est-sy342.106
-      item 1, port of the banked `probe_fu_deferred_hold.py`): gate G (no
+      item 1, port of the banked deferred-hold probe): gate G (no
       deps) is ready on the pass that launches `pre`, so it announces and
       DEFERS (`_maybe` non-empty — oaro ruling 3); tail then commits-and-
       retires inside the terminal `_live()` of the pass past ready (the
@@ -233,7 +233,7 @@ Legs:
       one pump tick, the outer re-entry parks H synchronously to +8 s, and
       the anchored re-park reads `now >= deadline (+6.3 s)` before its first
       probe — `gate.wait_timeout(W1)`, run FAILED (the reviewer's
-      `r2/probe_r2.py SHAPE=indep` order). With the gated unwind the pump
+      independent-shape order). With the gated unwind the pump
       keeps polling, W1 releases by check MID-DWELL, the hold then serves on
       a quiescent outer pass, and the run closes `done` — the order on main
       and on the cured engine. The wall-clock drivers are only the declared
@@ -751,7 +751,7 @@ check("legE run closes done", o["status"] == "done", o["status"])
 shutil.rmtree(root, ignore_errors=True)
 
 # ------------------------------------------------ leg (f): retire-mid-pass hold
-# est-sy342.29 lap-6 must_fix (review-pr811-lap5c): a ready HUMAN hold and a
+# est-sy342.29 lap-6 must_fix: a ready HUMAN hold and a
 # LATER-DECLARED machine gate share one prerequisite whose commit+retire is
 # forced mid-pass, after the pass's liveness sample and before the record
 # read (before-read). Whatever the pass's own belief, the rule is behavior:
@@ -807,7 +807,7 @@ leg_deferred("receipt", lambda run: {
     "every_s": 1, "timeout_s": 9})
 
 # --------------------------------------------- leg (g): settle before machine park
-# est-sy342.29 lap-6 must_fix (a) (review-pr811-lap6): the port of the
+# est-sy342.29 lap-6 must_fix (a): the port of the
 # reviewer's forcing. A round-1 APPROVE carrier and an independent lead lane
 # retire DURING the pass that reads them (before-read on the re-driven
 # carrier). The pass whose liveness sample held those lanes must not carry any
@@ -972,8 +972,8 @@ check("legG honest totals: two fixer and two reviewer starts, one lead, one "
 shutil.rmtree(root, ignore_errors=True)
 
 # ---------------- legs (h)/(i): a FINAL record read after retirement is RUNNING
-# est-sy342.29 lap-6 review HOLDs (review-pr29-lap6 must_fix (a)×2), ports of
-# the reviewer's r29 forcings (`work/r29/retirement-windows.py`, modes
+# est-sy342.29 lap-6 review HOLDs (must_fix (a)×2), ports of
+# the reviewer's r29 forcings (a retirement-window probe, modes
 # `partial-gate` and `budget-metered`) in leg G's hook shape. A lane live at
 # its liveness sample that retires BEFORE its record is read has a FINAL
 # record in hand (the pop proves the commit landed) — a pin that outlives its
@@ -995,7 +995,7 @@ PG = [{"id": "tail", "type": "agent", "goal": "OK tail"},
 
 def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
                   drain_join=(), child_results=None, vacate_fn=None, late=False):
-    """Reviewer's r29/retirement-windows.py forcings in this file's harness.
+    """Reviewer's retirement-window forcings in this file's harness.
 
     Parked lanes block at their FIRST launch and are released only when the
     scheduler is mid-`_sched_tick` about to read the first victim's record;
@@ -1093,7 +1093,7 @@ def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
     late_fire = []
 
     def profile(frame, event, arg):
-        # Banked r29 `late` forcing (retirement-windows.py): the retire seam
+        # Banked r29 `late` forcing: the retire seam
         # sits INSIDE the terminal _live() call of the scheduler pass — the
         # caller frame has its `ready` list computed (the ready/re-pass check
         # is behind it) and its states still unsettled for the victim. The
@@ -1251,10 +1251,10 @@ check("legI the run still closes budget_exhausted",
 shutil.rmtree(root, ignore_errors=True)
 
 # ------------------------------------------- leg (j): the banked `late` window
-# est-sy342.57 (PR #827 review followups[0], receipts/review-pr29b-lap6.md
+# est-sy342.57 (PR #827 review followups[0], a captured review
 # table row `late`): the worker commits its done record and retires AFTER
 # the pass's ready/re-pass check but BEFORE the terminal `_live()` read.
-# Port of the banked retirement-windows.py forcing: the sys.setprofile seam
+# Port of the banked retirement-window forcing: the sys.setprofile seam
 # fires the commit-and-retire inside the terminal liveness call of the pass
 # whose ready list is already computed and whose states still hold the
 # victim's stale unsettled read. The complementary stale-window on the
@@ -1299,7 +1299,7 @@ shutil.rmtree(root, ignore_errors=True)
 # records (cone freeze, fixing-phase target holds) while a face is open; on an
 # un-advanceable face the broader predicate hot-spins the pump forever and the
 # #804 mf1 fall-through never lands. Port of the reviewer probe
-# (`probe_face_stuck.py`, nested review loops; the graph is validator-clean and
+# (nested review loops; the graph is validator-clean and
 # the runner is otherwise UNPATCHED): the only seam is a counting `node_rec`
 # wrapper that raises once `_sched_tick` itself has taken `read_cap` record
 # reads. A live pass re-reads every node at its head, so real progress adds
@@ -1534,7 +1534,7 @@ else:
     shutil.rmtree(root, ignore_errors=True)
 
 # --------------------------- leg (l): the late window with a failed sibling
-# H1 of HOLD 7543967638 (port of `probe_fu2_failed_late.py`): the staleness
+# H1 of HOLD 7543967638 (port of the banked failed-late probe): the staleness
 # gate must sit AHEAD OF EVERY terminal verdict, not only before the stuck
 # fall-through. With X durably failed and tail's commit-and-retire landing
 # inside the terminal `_live()` of the pass past its ready computation, a
@@ -1591,7 +1591,7 @@ shutil.rmtree(root, ignore_errors=True)
 
 # ----------------------- leg (m): the deferred-hold re-entry on a stale pass
 # est-sy342.106 item 1 (PR #902 follow-up; port of the banked
-# `probe_fu_deferred_hold.py`, hw-lanes/termpump/t/review/r3/): gate G is
+# deferred-hold probe): gate G is
 # announced while `tail` is live, so it DEFERS (est-sy342.31 — a hold defers
 # for the lane's sake and binds DESCENDANTS, never siblings). tail then
 # commits-and-retires inside the terminal `_live()` of the pass past ready
@@ -1825,8 +1825,8 @@ def drive_sib_seam(rid, graph, hold_id="H", live_id="L", park_id="W"):
 
 
 # ------------------- leg (o): a DEFERRED plain hold never binds a SIBLING gate
-# B2 of HOLD 7561446440 (port of the reviewer's banked `probe_shape.py
-# sibwait`/`sibwhen`). Ordinary unforced runs — no seam, no window. H (no
+# B2 of HOLD 7561446440 (port of the reviewer's banked shape probe
+# sibwait/sibwhen). Ordinary unforced runs — no seam, no window. H (no
 # deps) announces and DEFERS while `L` is live; L retires, and on that
 # quiescent pass the sibling gate W is ready: a machine wait in the first
 # shape, a `when`-false gate in the second. Neither has any relation to H, and
@@ -1941,7 +1941,23 @@ check("legO-seam a deferred plain hold does not park over a stale-unsettled "
        seam["err"]))
 shutil.rmtree(root, ignore_errors=True)
 
-def drive_oom0c_seam(rid, graph, hold_id="H", victim_id="L", mode="pending"):
+_DOOR_ANSWER = {}
+
+
+def _door_for_answer():
+    """Load the real tool/UI door for a valid operator receipt (review 252:
+    a plain hold answered through the UI writer while a lane retires)."""
+    if "door" not in _DOOR_ANSWER:
+        spec = importlib.util.spec_from_file_location("door_oom0c_answer",
+                                                      ROOT / "__init__.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _DOOR_ANSWER["door"] = mod
+    return _DOOR_ANSWER["door"]
+
+
+def drive_oom0c_seam(rid, graph, hold_id="H", victim_id="L", mode="pending",
+                     answer_id=None, answer_val="go"):
     """est-oom0c refix: force the deferred-hold serve-point window on the REAL
     scheduler pass (no mocked scheduler decision, no mocked node record).
 
@@ -1953,7 +1969,9 @@ def drive_oom0c_seam(rid, graph, hold_id="H", victim_id="L", mode="pending"):
     committed S remains ledger-live so `_relax` reads True).  The victim's
     commit, live-id pop and future completion are awaited inside that call;
     `_live()` then reads the retired ledger and the pass proceeds on stale
-    `states`.
+    `states`.  With `answer_id` set, the operator answer is written through
+    the real UI door (`_release_core(..., ui=True)`) inside that same window,
+    after the retirement is durable and before `_live()` returns.
     """
     root, runs = fresh(rid)
     r = runs / rid
@@ -2078,6 +2096,22 @@ def drive_oom0c_seam(rid, graph, hold_id="H", victim_id="L", mode="pending"):
                 or wf.node_rec(r, byid[victim_id], byid)[0] != expect:
             raise Cut(f"legO-seam-{mode}: {victim_id} did not retire with {expect}")
         mark["retired_mid_window"] = True
+        if answer_id is not None:
+            door = _door_for_answer()
+            receipt = door._release_core(r, answer_id, answer_val, ui=True)
+            if receipt.get("ok") is not True:
+                raise Cut(f"legO-seam-{mode}: answer {answer_id} refused: {receipt}")
+            ans = wf.wfcommon.gate_answer_valid(r, byid[answer_id], byid)
+            if not (isinstance(ans, dict) and ans.get("_ui") is True
+                    and ans.get("answer") == answer_val
+                    and ans.get("at") == receipt.get("at")):
+                raise Cut(f"legO-seam-{mode}: answer receipt mismatch: {ans} vs {receipt}")
+            if wf.node_rec(r, byid[answer_id], byid)[0] != "pending":
+                raise Cut(f"legO-seam-{mode}: gate {answer_id} committed before "
+                          f"_live() returned")
+            mark["answer"] = {"ui": True, "answer": ans.get("answer"),
+                              "at": receipt.get("at"),
+                              "status_before_commit": "pending"}
         fire.append(mark)
 
     if wf._LOCK_FD is not None:
@@ -2264,6 +2298,68 @@ check("legO-seam-wrong-held no premature `held at J`: H auto-releases and its "
       (ev_hauto, ev_jheld, ev_ship, o["status"], exit_o.get("reason"),
        {n: wf.node_rec(ro, byid_w[n], byid_w)[0] for n in byid_w},
        seam["err"]))
+shutil.rmtree(root, ignore_errors=True)
+
+
+# -------------- leg (o-seam-answer): a plain hold answered while a lane retires
+# (review 252 / HOLD 326e40d2, blocker: "A newly ready machine check fails
+# ahead of an already-answered plain hold"). On the fresh pass the sibling W
+# is pickable, so the serve predicate must still let a valid deferred answer
+# through (`_dh_answered`) and commit H BEFORE W parks; otherwise W parks
+# pump-less, times out on attempt 3 and strands `post` while H's answer waits.
+def _answer_nodes(r):
+    return [{"id": "H", "type": "gate", "question": "hold H?",
+             "options": ["go"]},
+            {"id": "L", "type": "agent", "goal": "L result"},
+            {"id": "W", "type": "gate", "after": ["L"],
+             "wait": {"until_argv": [sys.executable, "-c", CHECK_DONE,
+                                     str(r / "nodes" / "H.json")],
+                      "every_s": 1, "timeout_s": 3}},
+            {"id": "post", "type": "agent", "after": ["W"], "goal": "post result"},
+            {"id": "ship", "type": "agent", "after": ["H"], "goal": "ship result"}]
+
+
+root, runs, seam = drive_oom0c_seam("answer_seam_oom0c", _answer_nodes,
+                                    hold_id="H", victim_id="L", mode="pending",
+                                    answer_id="H", answer_val="go")
+o = observe(root, runs, "answer_seam_oom0c")
+ro = runs / "answer_seam_oom0c"
+exit_o = json.loads((ro / "runner_exit.json").read_text()) \
+    if (ro / "runner_exit.json").exists() else {}
+byid_a = {n["id"]: n for n in _answer_nodes(ro)}
+ev_hheld = ev_ix(o["ev"], "gate.held", node="H")
+ev_hrel = ev_ix(o["ev"], "gate.released", node="H")
+ev_wpark = ev_ix(o["ev"], "gate.parked", node="W")
+ev_wcheck = [i for i in ev_ix(o["ev"], "gate.released", node="W")
+             if o["ev"][i].get("by") == "check"]
+ev_wtout = ev_ix(o["ev"], "gate.wait_timeout", node="W")
+ev_post = ev_ix(o["ev"], "node.started", node="post")
+ev_ship = ev_ix(o["ev"], "node.started", node="ship")
+check("legO-seam-answer the guard->serve window was really forced: one fire at "
+      "the serve `_live()` call with L's stale pending state, L was-live and "
+      "retired mid-window, the UI answer receipt valid (ui=True, answer 'go', "
+      "same `at`) while H's record is still pending, no seam error",
+      not seam["err"] and len(seam["fire"]) == 1
+      and seam["fire"][0].get("stale_state") in ("pending", "running")
+      and seam["fire"][0].get("was_live") == ["L"]
+      and seam["fire"][0].get("retired_mid_window") is True
+      and seam["fire"][0].get("answer", {}).get("ui") is True
+      and seam["fire"][0].get("answer", {}).get("answer") == "go"
+      and seam["fire"][0].get("answer", {}).get("status_before_commit") == "pending"
+      and ev_hheld,
+      (seam, exit_o.get("reason")))
+check("legO-seam-answer a plain hold answered while its sibling lane retires "
+      "commits BEFORE the fresh-pass gate pick: H releases ahead of W's park "
+      "(event order), W releases `by=check` on attempt 1 (never its timeout), "
+      "`post` and `ship` finish and the run closes done",
+      ev_hrel and ev_wpark and ev_hrel[0] < ev_wpark[0] and ev_wcheck
+      and not ev_wtout and ev_post and ev_ship
+      and o["status"] == "done" and exit_o.get("reason") == "done"
+      and wf.node_rec(ro, byid_a["H"], byid_a)[0] == "done"
+      and wf.node_rec(ro, byid_a["post"], byid_a)[0] == "done"
+      and wf.node_rec(ro, byid_a["ship"], byid_a)[0] == "done",
+      (ev_hrel, ev_wpark, ev_wcheck, ev_wtout, ev_post, ev_ship,
+       o["status"], exit_o.get("reason"), seam["err"]))
 shutil.rmtree(root, ignore_errors=True)
 
 
@@ -3525,7 +3621,7 @@ shutil.rmtree(root, ignore_errors=True)
 # window — no sibling gate anywhere (HOLD 25 B1: the review's literal D3 is
 # LIVE on this shape; the "inert behind the `_pick_gate` shield / a plain-hold
 # shape always has the sibling pickable" premise was false). The reviewer's
-# probe (t/review/probe_d3.py, logs probe-d3-*: head and forge/main exit
+# probe (head and forge/main exit
 # `held at H` with a pump-less first park; the literal single-site mutant
 # D3a crashes the runner; this file was 108/108 under D3a) is the before-face.
 # Leg X survives the same mutant only because its graph carries a sibling

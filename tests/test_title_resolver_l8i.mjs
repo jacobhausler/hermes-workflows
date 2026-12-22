@@ -103,7 +103,7 @@ assert.equal(templateTag({ id: 'r', name: 'estate-bead-crew' }), null,
   'unlabeled run: title IS the name, the tag nulls (never printed twice)')
 
 // -- 3. ACCEPTANCE PROOF CASE: pill renders the label, not the template -------
-const proof = { id: '20261124-123529-ship20-m', name: 'estate-bead-crew',
+const proof = { id: '20990101-000044-fixturex', name: 'estate-bead-crew',
   lane_key: 'ship20W2c', status: 'done', nodes_done: 4, nodes_total: 4 }
 const pill = pillModel(proof)
 assert.ok(pill.collapsedLine.startsWith('ship20W2c · '),

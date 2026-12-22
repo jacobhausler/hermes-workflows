@@ -3,7 +3,7 @@
 Linux /proc; on a no-procfs platform the ancestor set is silently empty and a
 nested admission deadlocks to the seat_wait expiry instead of lending.
 
-Base failure (zap independent-results.json / no_procfs_nested_admission): with
+Base failure (zap probe / no_procfs_nested_admission): with
 only /proc reads made absent, the same held ancestor-shaped ticket Linux
 excludes (count=0) was counted by the waiter, cap=1 nested admission expired.
 _proc_alive has a ps fallback; _ancestors has NONE. Native Darwin was not

@@ -1,7 +1,7 @@
 """est-m4ep3: a second ready wait gate starves every spawn while another wait
 gate is parked (hermes-workflows 2.8.1, _sched_tick wait-gate branch).
 
-Field: run 20261221-004312-estate-delivery (4 root wait gates) parked one wait
+Field: run 20990101-000091-fixturexxxxxxxx (4 root wait gates) parked one wait
 gate and then started NO root agent; a pump pass kept picking the next pending
 wait gate and returning 'pass' before the spawn stage. Rebuilt here as the two
 probe graphs the bead spec names, plus the N-concurrent leg its acceptance

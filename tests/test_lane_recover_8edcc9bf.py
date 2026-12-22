@@ -49,7 +49,7 @@ MESSAGES_DDL = """CREATE TABLE messages (
     role TEXT NOT NULL, content TEXT, tool_call_id TEXT, tool_calls TEXT, tool_name TEXT,
     timestamp REAL NOT NULL)"""
 
-SKEY = "wf:20260929-000000-synthetic:build:0123abcd.abcdef"
+SKEY = "wf:20990101-000000-synthetic:build:0123abcd.abcdef"
 TITLE = SKEY + "#a0"
 
 BASE_A = "def f():\n    return 1\n\n\ndef g():\n    return 2\n"
@@ -92,14 +92,14 @@ def seed(db):
                    "new_string": "def g():\n    return 20\n"})                              # 5 fuzzy (ws drift)
     # an empty session: no journaled calls at all (exit 3)
     c.execute("insert into sessions(id, source, started_at, title) values (?,?,?,?)",
-              ("sess_synth_2", "workflow", 1100.0, "wf:20260929-000000-synthetic:empty:0123abcd.000000#a0"))
+              ("sess_synth_2", "workflow", 1100.0, "wf:20990101-000000-synthetic:empty:0123abcd.000000#a0"))
     c.execute("insert into messages(session_id, role, content, timestamp) values (?,?,?,?)",
               ("sess_synth_2", "user", "nothing", 1100.5))
     c.commit()
     c.close()
 
 
-SKEY2 = "wf:20260929-000000-synthetic:review:0123abcd.fedcba"
+SKEY2 = "wf:20990101-000000-synthetic:review:0123abcd.fedcba"
 TITLE2 = SKEY2 + "#a0"
 BASE_B = "x = 1\ny = 2\nx = 1\nz = 3\n"
 # index 0 write_file BASE_B; #1 refused (never applied); #2 ambiguous (never applied);
@@ -211,15 +211,15 @@ def main():
         check("--db overrides the profile mapping", rc == 0 and "6 journaled" in out, (rc, out, err))
 
         # ---- exit codes: 2 no session, 3 no journaled calls ----
-        rc, out, err = run("--profile", "lanebot", "--skey", "wf:20260929-000000-synthetic:ghost:00000000.000000", env=env)
+        rc, out, err = run("--profile", "lanebot", "--skey", "wf:20990101-000000-synthetic:ghost:00000000.000000", env=env)
         check("exit 2: unknown session key", rc == 2 and "no session" in err, (rc, out, err))
         rc, out, err = run("--profile", "nosuch", "--skey", SKEY, env=env)
         check("exit 2: profile without a state.db", rc == 2 and "no state.db" in err, (rc, out, err))
-        rc, out, err = run("--profile", "lanebot", "--skey", "wf:20260929-000000-synthetic:empty:0123abcd.000000", env=env)
+        rc, out, err = run("--profile", "lanebot", "--skey", "wf:20990101-000000-synthetic:empty:0123abcd.000000", env=env)
         check("exit 3: session with no journaled write_file/patch calls", rc == 3 and "no write_file/patch" in err, (rc, out, err))
 
         # ---- --run reads the key from the run dir's node record (no key needed) ----
-        run_id = "20260929-000000-synthetic"
+        run_id = "20990101-000000-synthetic"
         r = launcher / "workflows" / run_id
         (r / "nodes").mkdir(parents=True)
         (r / "graph.json").write_text(json.dumps({"name": "s", "nodes": [{"id": "build", "type": "agent", "goal": "x"}]}))

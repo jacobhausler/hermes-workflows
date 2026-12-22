@@ -3,7 +3,7 @@
 // CONTROLLED FIXTURE CENSUS under the registered consumer's own walk law —
 // NEVER from the count of sampled witness ids (the observer records at most
 // 8 ids per response: witness-id counts say nothing about windows). The
-// native-preboot review (salvage/native-preboot.md, decisive red 1) held the
+// native-preboot review (decisive red 1) held the
 // candidate because one merged page carrying every seeded id satisfied the
 // live caller; its successor defect planned ceil(n_ids/100) windows, so a
 // real >100-row census walked into an UNPLANNED second page while the merged

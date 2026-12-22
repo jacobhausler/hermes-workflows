@@ -3,7 +3,7 @@
 collateral, and when it DOES signal-kill one, the death must be attributed
 honestly.
 
-Witnessed shape (2026-10-06 10:06:17-19Z, run 20261006-041852-fb-fix-fb609):
+Witnessed shape (synthetic repro, run 20990101-000010-fb-fix-example):
 the s6-supervise parent SIGTERMs the gateway; the wave propagates beyond the
 gateway's own session and kills workflow runners spawned under the caller's
 process family. The runner's handler recorded reason="terminated: SIGTERM" —

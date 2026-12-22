@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-orcj9.161 — a lane killed while PARKED (before its spawn) ends `killed`.
 
-Defect shape (run 20261026-142738-pstack-bug-fix-by266-exe): a field-patch amend
+Defect shape (run 20990101-000037-fixturexxxxxxxxxxxxxxxxx): a field-patch amend
 plus action=kill lands on a lane parked at seat admission. Every pre-spawn abort
 site in `run_child` classified the abort `cancelled` and appended the prose
 `(quorum already met)` whenever `_stop` was unset, so the run-lifetime kill

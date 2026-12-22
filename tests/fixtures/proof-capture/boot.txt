@@ -1,7 +1,7 @@
 // RC11 capture fixture boot: registers the real plugin against the stub SDK,
 // mounts the registered surfaces into the fixture shell, answers the baked
 // read-model payloads, and performs the scripted interactions per ?state=.
-// See index.html for the query-parameter contract and SHOOT.md for the shot
+// See index.html for the query-parameter contract and the shot
 // matrix. Any module error is painted into the page (screenshots are evidence;
 // silent breakage would lie).
 import * as sdk from './stubs/sdk.mjs'

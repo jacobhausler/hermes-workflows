@@ -2,7 +2,7 @@
 """est-g255 P255-2 (zap, HIGH) — the advertised BOUNDED seat wait is unbounded
 while blocked in flock, and admits after the deadline / abort.
 
-Base failure (zap independent-results.json / lock_contention_timeout_and_abort):
+Base failure (zap probe / lock_contention_timeout_and_abort):
 an isolated lock holder slept 1.3 s on <seats>/.lock; a waiter with bounded_s
 0.15 and abort=True nevertheless ADMITTED at 1.304 s — flock LOCK_EX blocks
 before either predicate is checked, so a stuck lock holder defeats the node

@@ -41,7 +41,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 FIXTURE = HERE / "test_plugin_asks_166_version_handshake.py"
 SRC = FIXTURE.read_text()
-LATE_ID = "20261208-000001-asks166-mixed"   # the prior invocation's second armed run
+LATE_ID = "20990101-000099-fixture-mixed"   # the prior invocation's second armed run
 DELAY_S = 0.6                              # explicit: lands after cleanup, every time
 
 fails = 0
@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory(prefix="asks166-isolation-") as td:
 
     # ---- W1: shared state + an explicitly delayed prior writer = the bug ----
     shared = tdp / "home_166"
-    (shared / "workflows" / "20261208-000000-asks166").mkdir(parents=True)
+    (shared / "workflows" / "20990101-000080-fixture").mkdir(parents=True)
     prior = delayed_writer(shared / "workflows" / LATE_ID, DELAY_S)
     check("W1 the shared root passes the cleanup check while the writer sleeps",
           shared_root_check(shared))

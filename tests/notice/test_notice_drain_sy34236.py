@@ -2,7 +2,7 @@
 """est-sy342.36 — the scheduler pass never waits on notice transport: one
 bounded drain worker, no queue, no thread per send, no new ledger.
 
-The measured defect (run 20261206-122549-lap-5, live 2.3.1): `notify` ran the
+The measured defect (run 20990101-000073-fixtu, live 2.3.1): `notify` ran the
 native ladder synchronously ON THE SCHEDULER THREAD — one admission against a
 busy gateway cost 50-94 s and nothing else in the run moved (no reload, no
 spawn). The #870 attempt (worker + replay queue) was held on review

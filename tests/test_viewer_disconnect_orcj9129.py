@@ -59,8 +59,8 @@ disconnect pair (last line, or inside its own fenced answer) stays `done`
 the class AND dials the settlement on EVERY adopted return that reaches a
 death, the harvest-partial twin of run_child's N2 face (FU-B/S2/S3, workdir
 twin included) and the prose-death twin that today commits `failed schema`
-over the death it printed (FU-C/S4). The reviewer's ported probe shapes
-(hw-lanes/adoptpins/t/review/probe/probe_shapes.py) read at origin/main:
+# over the death it printed (FU-C/S4). The reviewer's ported probe shapes
+# read at origin/main:
 S5 `failed viewer_disconnect` + a dial against a completed turn, S6
 `partial unknown`, S2/S3 `partial unknown` with no settlement, S4
 `failed schema`.
@@ -101,16 +101,14 @@ DISCONNECTED = ("Gateway disconnected; turn outcome is unknown. Resume the print
                 "resend the work.")
 NOT_SENT = ("Gateway disconnected before the request was sent; nothing was sent.")
 # The core's REAL death bytes (gateway_chat.py failed() -> "Error: " + message,
-# stderr, rc=1). FIELD_CAPTURE is verbatim this seat's
-# workflows/20261201-002638-zap-restart-20261201-rec/logs/verify.a1.log (the
-# sibling VER.a0.log differs only in the session id).
+# stderr, rc=1). FIELD_CAPTURE is the captured workflow child stderr, session id replaced
+# (the sibling VER.a0.log differs only in the session id).
 DISC_ERR = "Error: " + DISCONNECTED
 NOTS_ERR = "Error: " + NOT_SENT
-FIELD_CAPTURE = ("Session local-0555923f44af795e1d4ef069788079657671b7a776a653cb"
-                 "3b6be71150daccbc found but has no messages. Starting fresh.\n"
+FIELD_SID = "local-" + "1" * 64
+FIELD_CAPTURE = (f"Session {FIELD_SID} found but has no messages. Starting fresh.\n"
                  + DISC_ERR + "\n\n"
-                 "session_id: local-0555923f44af795e1d4ef069788079657671b7a776a65"
-                 "3cb3b6be71150daccbc\n")
+                 f"session_id: {FIELD_SID}\n")
 ESCALATION = "hermes -z: agent failed: " + DISCONNECTED
 
 fails = total = 0
@@ -481,7 +479,7 @@ with TemporaryDirectory(prefix="vd129e-") as td:
     ec.execute(SCHEMA)
     ec.commit()
     ec.close()
-    E_SID = ("local-0555923f44af795e1d4ef069788079657671b7a776a653cb3b6be71150daccbc")
+    E_SID = FIELD_SID
     seed(edb, E_SID, "wf:e2e:work#a1", ended=time.time())     # THIS attempt: drained
     seed(edb, "local-e2e-bare", "wf:e2e:work", ended=None)    # bare-skey decoy
     seed(edb, "local-e2e-prior", "wf:e2e:work#a0", ended=None)  # prior attempt decoy
@@ -712,7 +710,7 @@ with TemporaryDirectory(prefix="vd129n2-") as td3:
 # `_adopt_child` (a parseable fence harvests; prose falls back to {result:…}).
 # At the held head eee1ba8c this record committed `viewer_disconnect` with
 # `gateway_settlement` absent, 0 cancel frames and the row still live — the
-# reviewer's own fixture (hw-lanes/pr934/t/review/probe_adopt.py, ev/adopt-*.json).
+# reviewer's own fixture.
 # Ported here as the committed leg. Like the F4-reworked N2 partial (which now
 # seeds the row LIVE so the dial is asserted on that face too), this row is
 # LIVE, so the leg asserts the DIAL itself, like E2: the leg goes red if
@@ -800,8 +798,7 @@ with TemporaryDirectory(prefix="vd129n2b-") as td4:
 # `skey_base + "#a" + child["attempt"]`: the dial lands on the counter-derived
 # decoy row, the LIVE `#a0` turn is never cancelled, and the error names a session
 # the child never carried. Ported from the reviewer's forcing
-# (hw-lanes/classifyfu/t/review/probe_adopt2.py drift, ev/adopt-head-drift.json
-# vs ev/adopt-mutjoin-drift.json).
+# (head-drift vs mutated-join drift).
 with TemporaryDirectory(prefix="vd129n2c-") as td5:
     h5 = Path(td5)
     db5 = h5 / "state.db"
@@ -1112,7 +1109,7 @@ with TemporaryDirectory(prefix="vd129n2e-") as td7:
 
 # ---- est-sy342.126 FU-A/FU-B/FU-C: the adopt face types the disconnect only ----
 # off core's REAL death print. One driver, six shapes, mirroring the reviewer's
-# ported probe (hw-lanes/adoptpins/t/review/probe/probe_shapes.py S2-S6): every
+# ported probe (S2-S6): every
 # capture drives the real `_adopt_child` against a LIVE gateway row under the
 # launched title, a prior-attempt decoy, and a FakeGateway control channel, so
 # the legs assert status, class, settlement phase and the dial frame itself.

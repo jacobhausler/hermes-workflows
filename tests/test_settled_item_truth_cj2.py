@@ -2,7 +2,7 @@
 recorded chat to the item's OWN committed record — one request-local decision.
 
 Red at ca5f30f9 (replayed at c8b9ffa3; the independent event-boundary witness is
-receipts/ship20-recovery/cj2-event-boundary-c8b9ffa3.Lrd56n/source-only.log):
+a captured event-boundary replay):
 the real runner commits item `#a1` done and journals `item.finished` while the
 parked sibling keeps the aggregate unpublished. The response publishes the
 settled chip (event branch) but the recorded-chat binding still rides the

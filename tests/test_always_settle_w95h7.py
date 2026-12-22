@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""est-w95h7 (atbrace:hw-i6e, SYNTHESIS #21): the always-settle law over the
+"""est-w95h7 (atbrace:hw-i6e): the always-settle law over the
 spawn seam of the spawn-backed child path (wf.py run_child).
 
 Three fault injections:

@@ -38,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import wfcommon as C  # noqa: E402
 
-RUN = "20261207-000000-settle-metrics-pin"
+RUN = "20990101-000000-settle-metrics-pin"
 SKEY = f"wf:{RUN}:nodeA:abcd1234.ef1234"
 # a case variant of the SAME node: folds under a DIFFERENT key, never under SKEY
 CASE_SKEY = f"WF:{RUN}:nodeA:abcd1234.ef1234"

@@ -331,11 +331,11 @@ def row_R1_settled(home):
     evs = events(r, "node.retry")
     proof = (evs[0].get("owner_turn") or {}) if evs else {}
     # The claim is the deterministic marker, not a wall proxy: the settled
-    # readback pays ZERO patience window (proof.waited_s 0.0). The wall bound
-    # (5 s) only catches an accidental full-window drive; a 1 s wall proxy
-    # reddened under CI co-residency while waited_s stayed 0.0.
+    # readback pays ZERO patience window (proof.waited_s 0.0). Wall bounds
+    # redden under CI co-residency while waited_s stays 0.0 (measured 10.77 s
+    # against a 5 s bound), so no wall bound is asserted here.
     check("R1 the settled readback cost no patience window",
-          proof.get("waited_s") == 0.0 and waited < 5.0,
+          proof.get("waited_s") == 0.0,
           f"waited_s={proof.get('waited_s')} wall={waited:.2f}s")
     check("R1 the retry's spawn record carries the ended-turn proof",
           len(evs) == 1 and proof.get("proof") == "ended_readback", json.dumps(evs[:1]))

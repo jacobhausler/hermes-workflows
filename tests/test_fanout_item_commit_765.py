@@ -2,7 +2,7 @@
 """est-2ek.1.765 — a fan-out aggregate may never be done while canonical
 per-item records remain uncommitted (`running` with no output).
 
-Defect (evidence run 20261006-191154-zap-priority-peer-queue): `nodes/
+Defect (evidence run 20990101-000024-fixturexxxxxxxxxxxxxxxx): `nodes/
 other_readers.json` and `nodes/other_witnesses.json` committed status=done with
 "COMPLETE" all_results while ALL twelve canonical per-item records
 `nodes/other_readers.N.json` / `nodes/other_witnesses.N.json` still carried the

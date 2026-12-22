@@ -346,6 +346,8 @@ DENIED_PATHS = frozenset({
     "tests/test_gate_lint_477.py",
     "tests/test_golden_seat_no_inherited_identity_862.py",
     "tests/test_harness_probe_and_park_races.py",
+    # est-h2pna: reads the denied fake bd store like its three bead-close siblings.
+    "tests/test_include_after_h2pna.py",
     "tests/test_lane_recover_8edcc9bf.py",
     "tests/test_mechanic_admission_gate_104.py",
     "tests/test_motion_record_binding.mjs",
@@ -378,10 +380,10 @@ DENIED_PATHS = frozenset({
 # review act: compare `--list-members` byte-for-byte against the previous ZIP
 # before touching this line.
 #
-# Composed candidate head (night/candidate): 718 members, re-derived on the
+# Composed candidate head: 718 members, re-derived on the
 # exact tree. Delta vs base 679/6cabbd50: 8 renames (tests/test_notice_* ->
 # tests/notice/), 2 denylist drops (.gitignore, scripts/pack.py), 7 builder-test
-# exclusions (night/digest-ruling.md §1), 48 genuine adds (wf_notice.py,
+# exclusions (digest ruling), 48 genuine adds (wf_notice.py,
 # scripts/liveness_shadow.py, 3 docs, tests/lib/plugin_harness.mjs, 40 .py
 # tests, 3 .mjs tests), 4 mode rows (LICENSE and two tests 755->644, wf.py
 # 644->755). ZIP 0755 set = 3 (tests/fake, tests/fake-b1, wf.py), index-derived.
@@ -455,7 +457,16 @@ DENIED_PATHS = frozenset({
 # or mode changes.
 # Sweep-c meter-helper pins (est-9gsem): one added source member
 # tests/test_wfcommon_contract_pins_batch14.py; no removals or mode changes; 749 members.
-APPROVED_MEMBERS_SHA256 = "99eb842ffa85607e703fb628cfc321811faf2a941e9f1145364888099adf793d"
+# est-6wulk: one added member tests/test_amend_revive_pruned_skips_6wulk.py; no
+# removals or mode changes; 750 members.
+# est-aszfy: one added member tests/test_deferred_hold_pick_aszfy.py; no
+# removals or mode changes.
+# est-axg4s: one added member tests/test_review_leftovers_axg4s.py; no removals
+# or mode changes.
+# Sweep-c advisory/wait/refusal helper pins (est-oe7dy): one added source member
+# tests/test_wfcommon_contract_pins_batch15.py; no removals or mode changes;
+# 753 members.
+APPROVED_MEMBERS_SHA256 = "55e572340b3015a03b1020b5697636848b066bf4a08fdf8104b35aa0fa2eda38"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
