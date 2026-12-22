@@ -59,7 +59,7 @@ _LEAK_PATH = "/home/" + _LEAK_USER + "/" + ".hermes" + "/workflows"
 
 LEAKY_DOCSTRING = (
     '"""pin for 199.\n\n'
-    'Postmortem (incident 20260927-082306-fb-fix-cef3acf6): a door launched via an\n'
+    'Postmortem (incident 20990101-000011-fb-fix-example): a door launched via an\n'
     'importlib import returned a run_id whose dir never landed under the durable\n'
     f'root ({_LEAK_PATH}) — neighbours intact, cause unknown.\n"""\n'
     "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue(True)\n"

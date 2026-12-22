@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-13z1 — bead-close claims are checked against the store at the commit edge.
 
-The incident (run 20261008-013428-ra-pr-deep-283, node reconcile): the child's
+The incident (synthetic run, node reconcile): the child's
 fenced answer carried note "est-o90l closed" and the prose line "bead est-o90l
 is closed"; the node committed DONE and the run reached run.done. The bd
 read-back right after run.done said est-o90l was still in_progress, assignee
