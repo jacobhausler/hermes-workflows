@@ -262,11 +262,11 @@ assert.notEqual(pathsOf(deadGroup)[0].props.markerEnd, pathsOf(groupsOf(page.svg
 // identities: 10 nodes, 14 dependencies, 28 endpoint echoes — MEASURED here,
 // never transplanted from a bench report.
 {
-  // Source: research ui2/synthesis/fixtures-real/20261122-121032-wave6-council.json
+  // Source: synthetic fixture 20990101-000042-fixturexxxxxx.json
   // (sha256 8ad015ceb58e0dd8e61d017a279e654c5c33bd70ffcbfcbf159b4e7ae5139922):
   // graph.nodes verbatim (4); critics.output.all_results carried 6 done records.
   const council = {
-    id: '20261122-121032-wave6-council',
+    id: '20990101-000042-fixturexxxxxx',
     graph: { nodes: [
       { id: 'charter', type: 'agent' },
       { id: 'critics', type: 'agent', after: ['charter'], fanout: { items: [{}, {}, {}, {}, {}, {}] } },

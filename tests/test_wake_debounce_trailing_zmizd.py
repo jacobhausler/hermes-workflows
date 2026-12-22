@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Wake-burst coalescer with trailing re-check (est-zmizd).
 
-Peer graft (atbrace:hjs-epl, SYNTHESIS.md #12): a cross-process debounce on the
+Peer graft: a cross-process debounce on the
 wake path so a fan-out/straggler wake burst collapses to a bounded number of
-owner turns. The audited shape (iw-recon hermes_workflows/hooks.py:50-179)
+owner turns. The audited shape
 DROPS every suppressed event: the last wake of a burst can be the only wake
 that names a state the owner has not yet seen, so a dropped tail is a lost
 transition. This port fixes the flaw: a suppressed wake records a PENDING

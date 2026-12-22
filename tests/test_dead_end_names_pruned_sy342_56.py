@@ -7,7 +7,7 @@ still reads failed per est-f1w4u (fail-closed is by design; the REPORT SHAPE
 was the defect). The row's decide-and-record: an all-pruned tail after done
 work keeps reading failed, and this file pins that reading.
 
-The regression graph mirrors the incident row (run 20261206-170731-lap-6):
+The regression graph mirrors the incident row (run 20990101-000076-fixtu):
 a done sibling, a review that returned verdict hold, and two merge agents
 with when out.review.verdict == 'merge' + on_skip prune, each carrying the
 done sibling as an order_only predecessor. The reviews held, the merges

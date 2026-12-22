@@ -104,8 +104,10 @@ check(not any(k == "model" for _, k in walk(g)),
 # scrub list (scripts/scrub-list.txt, Core-10 contract) end to end — hosts, LAN IPs,
 # snowflakes, estate vocabulary, model aliases. Binding to the contract file keeps
 # this guard honest when the peer list grows and keeps no banned token in this file.
-_scrub_lines = [ln.strip() for ln in
-                (ROOT / "scripts" / "scrub-list.txt").read_text(encoding="utf-8").splitlines()
+_scrub_sources = [ROOT / "scripts" / "scrub-list.txt",
+                  ROOT / "scripts" / "scrub-list.private.txt"]
+_scrub_lines = [ln.strip() for src in _scrub_sources if src.exists()
+                for ln in src.read_text(encoding="utf-8").splitlines()
                 if ln.strip() and not ln.strip().startswith("#")]
 scrub_hits = [ln for ln in _scrub_lines if re.search(ln, RAW, re.I)]
 check(_scrub_lines and not scrub_hits,

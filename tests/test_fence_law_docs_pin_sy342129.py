@@ -9,7 +9,7 @@ nodes/ is lost or truncated" half-sentence away from its own truth) with every
 test green. Behaviour is pinned by rows S1/S2/S9-S11 of
 tests/test_state_db_final_errors_sy342120.py; THIS file pins the seven
 clauses of the dictated text — the same normalization the r2 review probe
-(probe_h1.py, text half) used, so a clause present there is present here.
+(the text-half probe) used, so a clause present there is present here.
 
 Green at origin/main by design (the clauses landed with #944): the leg's teeth
 are reversal — edit any one clause in operations.md (e.g. "fails closed" ->

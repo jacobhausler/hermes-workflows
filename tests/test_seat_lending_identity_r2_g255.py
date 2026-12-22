@@ -2,7 +2,7 @@
 """est-g255 r2 R2 (zap CHANGES at 1233d3fd, HIGH) — ancestor lending must
 require the child occupant's IDENTITY, not bare PID ancestry membership.
 
-Failure (zap r2 probes-repo.json / contradicted-lending): a ticket whose child
+Failure (zap r2 probe / contradicted-lending): a ticket whose child
 pid sits in this process's ancestor chain is LENT (exempt from the cap) even
 when the pinned child identity is CONTRADICTED (child_boottime disagrees with
 the live occupant's start tick) — a live runner holder keeps the ticket

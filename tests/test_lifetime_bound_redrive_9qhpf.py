@@ -10,7 +10,7 @@ lifetime bound of 3, and the settled death commits the mislabeled
 error_class=transport attempts=1 attempts_log=[] (the boot-local log is empty
 and the seeded-cap demotion never fires on that exit — est-ja41 record-vs-
 ledger agreement broken across the restart seam). Repro shape:
-probe_bound2.py from the review lane (RED at main tip: TOTAL_SPAWNS=4).
+The review-lane probe shape (RED at main tip: TOTAL_SPAWNS=4).
 
 Pinned law:
   * a boot finding persisted attempts >= the node's transient cap refuses the

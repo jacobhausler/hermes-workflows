@@ -209,7 +209,7 @@ if "CLOSE-CLAIM" in q:
     _body = _line.split("CLOSE-CLAIM", 1)[1].strip()
     print("Done — posted the verdict.\n```json\n" + _body + "\n```")
     sys.exit(0)
-if os.environ.get("FAKE_MODE") == "background" and "BGPROGRESS" in q:   # #61: the 06f57ea9 shape —
+if os.environ.get("FAKE_MODE") == "background" and "BGPROGRESS" in q:   # #61: the detached-suite shape —
     # background the REAL work, print progress chatter, exit 0 with NO fenced
     # block (suite.a0.log verbatim style: "Suite is running ... Waiting").
     _t0 = time.time()
@@ -571,6 +571,12 @@ if _FAKE_MODE == "budget_lane":
         c.execute("insert or replace into sessions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   ("f-" + _title, _title, "fake", "fake-provider", 0, 0, 0, 0, n, n, 0.0, t, "", t, t))
         c.commit(); c.close()
+    # The first attempt must see delivery to *its own* live steer file before
+    # simulating the cap. Poll only the fixture seam; the test below drives
+    # the actual consumer on a copy of its original cursor.
+    _cue_file = os.environ.get("HERMES_WF_STEER_FILE")
+    _wait_for_cue = os.environ.get("FAKE_BUDGET_LATCH_CUE") == "1" and \
+        os.environ.get("HERMES_WF_STEER_SPAWN") == "0"
     _n = 0
     while True:
         _n += 1
@@ -579,6 +585,18 @@ if _FAKE_MODE == "budget_lane":
             print("```json\n" + json.dumps({"result": "finished-before-cap"}) + "\n```")
             sys.exit(0)
         if _n > _mt:
+            if _wait_for_cue:
+                _deadline = time.monotonic() + 25
+                while True:
+                    try:
+                        with open(_cue_file, encoding="utf-8") as f:
+                            if "persist your work now" in f.read():
+                                break
+                    except (OSError, TypeError):
+                        pass
+                    if time.monotonic() >= _deadline:
+                        sys.exit("fixture: budget cue never reached spawn 0")
+                    time.sleep(0.05)
             _rp = os.environ.get("HERMES_QUIET_TURN_REPORT_FILE")
             if _rp:
                 with open(_rp, "w") as f:
@@ -770,7 +788,7 @@ if _FAKE_MODE == "create_fail":
         print("```json\n" + json.dumps({"result": "created-on-redrive",
                                         "goal": q.splitlines()[0][:80]}) + "\n```", flush=True)
         sys.exit(0)
-    # est-sy342.2 / est-orcj9.110 (field shape, run 20261205-115318 width 20):
+    # est-sy342.2 / est-orcj9.110 (field shape, run 20990101-000105-fixture width 20):
     # the titled-session create times out at the gateway — the CLI prints its
     # refusal verbatim and exits rc=1 with an EMPTY session behind it. First K
     # spawns fail (FAKE_CREATE_FAILS, default always), later spawns answer.

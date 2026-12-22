@@ -282,7 +282,7 @@ finally:
 
 # ---------- est-sy342.128 FU-1 (PR #940's MERGE review): a ratelimit park's
 # respawns are NOT transient grants. The review's probe P1 shape (its kit:
-# hw-lanes/rwfloor/t/review/probe/probe.py), driven in-process here: a transport
+# the reviewer's probe shape), driven in-process here: a transport
 # death at a0 opens the ladder, rung 1 (a1) dies on the credential banner, and
 # `_ratelimit_park` takes over — the PARK's respawn (a2) then dies transport. The
 # park's respawns raise the spawn high-water without being grants, so a window
@@ -758,7 +758,11 @@ def _ev_count(r, needle):
 
 r = mk("est9c-restart",
        [{"id": "a", "type": "agent", "goal": "G"}],
-       retry_backoff=[3.0, 1.0])
+       # A 3.0 s det draws under the 0.2 s kill delay: the fixed-list jitter
+       # span is max(det/2, 4.0), so det=3 spans [0, 3] and the first boot
+       # could spawn a.a1.log BEFORE the kill. det=8 draws [4, 8], so the
+       # kill always lands mid-sleep and the resumed boot owns a1.
+       retry_backoff=[8.0, 1.0])
 (HOME / "fake.log").unlink(missing_ok=True)
 
 proc = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "est9c-restart"],
@@ -1213,8 +1217,7 @@ check("U15b a re-stamp that DOES raise starts the raise from the fallback base: 
 # ---------- est-sy342.161 item 3 (#978 follow-up FU-3): the same
 # `eff = _park_pending_base(d, hi)` line also serves the HAND-BACK call
 # (imminent=0), which U15/U15b did not pin. The reviewer read this branch
-# unprobed ("I did not probe it"); probed before shipping (t/probes/
-# probe_u15c.py): the U15 seed at imminent=0 settles to {base: 1} marker-less
+# unprobed ("I did not probe it"); probed before shipping: the U15 seed at imminent=0 settles to {base: 1} marker-less
 # at head, and MH2d keeps base 2 with the marker dropped — an unearned raise
 # made permanent. The natural reachable shape is a park respawn refused
 # before its log opens (door, seat or budget refusal) followed by the

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """est-ulwpg — runner spawn ENOENT: <run>/work/<node> deleted between wd capture
-and Popen must not be a 100% typed spawn death (witness 20261009-072611-fb-closeout-batch).
+and Popen must not be a 100% typed spawn death (witness 20990101-000030-fixturexxxxxxxxxx).
 
 Witness receipt (nodes/triage.json): status=failed, error_class=spawn, ms=0,
 attempts=1, "launcher spawn failed: [Errno 2] No such file or directory:

@@ -138,7 +138,7 @@ def wait_dead(rid, budget=15.0):
         time.sleep(0.2)
     return False
 
-# est-2ek.1.166/ra-plan#125-1: EVERY run now stamps plugin_version (derived from
+# est-2ek.1.166 (issue #125): EVERY run now stamps plugin_version (derived from
 # plugin.yaml, never invented) — a sanctioned meta key, not a knob key.
 # est-sy342.110 (#447): EVERY run stamps `depth` (the nesting level; a top-level
 # launch is 1) — sanctioned like plugin_version, never a knob-passed value. A

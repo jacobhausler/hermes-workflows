@@ -2,7 +2,7 @@
 """est-g255 P255-4 (zap, MED) — an exception AFTER Popen but before the polling
 try/finally leaks the seat and skips child cleanup.
 
-Base failure (zap independent-results.json / post_popen_exception_release):
+Base failure (zap probe / post_popen_exception_release):
 fault-injecting a RuntimeError at _route_receipt_bake left one seat ticket and
 one registered live child on disk — _seat_bind/_route_receipt_bake/
 write_spawn_record/ledger_row all run OUTSIDE the try that owns the

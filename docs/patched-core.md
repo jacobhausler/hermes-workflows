@@ -11,6 +11,7 @@ Hermes Agent v1.0.4.
 |---|---|---|
 | Graphs, fan-outs, gates, steer, resume, desktop view, cards | Works | Works |
 | Per-node explicit `model`/`provider` pin | Refused at child resume (`route_inexpressible`); use `profile:` routes | Works with the gateway create-policy patch |
+| `mode: "single_call"` node (sent as an empty `-t`) | Refused at child resume (`route_inexpressible`), 1.0.8 included; use an ordinary agent node | Works with the gateway create-policy patch |
 | Typed `cap_exhausted` for a child that dies on `max_turns` | `error_class: unknown`, with partial output and the child log preserved | Works with the quiet turn-report patch |
 | What to do | Nothing; choose a profile route or the profile default | Apply only what you need; the plugin never patches your core |
 
@@ -56,8 +57,8 @@ profile name on the node instead of `model`/`provider`:
 ```yaml
 # <profile home>/config.yaml
 model:
-  provider: lite-llm
-  default: ds4.1
+  provider: my-provider
+  default: my-model
 ```
 
 ```json

@@ -119,10 +119,17 @@ door = load_door()
 # 12-turn walk under a 90 s wall reaches BOTH the soft-cap (turn 7) and the hard
 # cap with ~3x observed-load margin: the cue and the cap death become
 # load-deterministic, and the file stays well inside the suite's per-file wall.
+# The primary lane's tick is 0.75 s: the runner observes consumed turns through
+# a 1.0 s poller that publishes one fold late, so cue delivery can trail the
+# soft-cap crossing by up to ~2 s. A 0.25 s tick left 1.5 s between the
+# crossing (turn 7) and the cap death (turn 12), a coin flip under load where
+# the cue landed on the re-drive instead of spawn 0; 0.75 s leaves 4.5 s.
+# Do not race the metrics poller: the fake reports the first cap only after
+# the cue reaches spawn 0 (or fails the fixture at a bounded deadline).
 CAP = 12
 r = mk("bbfy-lane", [{"id": "a", "type": "agent", "goal": "bbfy lane budget", "max_turns": CAP}])
-wf("bbfy-lane", {"FAKE_MODE": "budget_lane", "FAKE_BUDGET_TICK": "0.25",
-                 "FAKE_BUDGET_MT": str(CAP)})   # walk length == tested cap, loaded or not
+wf("bbfy-lane", {"FAKE_MODE": "budget_lane", "FAKE_BUDGET_TICK": "0.75",
+                 "FAKE_BUDGET_MT": str(CAP), "FAKE_BUDGET_LATCH_CUE": "1"})
 
 rows = cue_rows(r)
 check("(1) exactly ONE budget cue line was injected", len(rows) == 1,

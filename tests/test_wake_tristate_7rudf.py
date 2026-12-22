@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Tri-state wake delivery + at-most-once markers (est-7rudf, peer atbrace:hw-0e2).
+"""Tri-state wake delivery + at-most-once markers (est-7rudf).
 
 The flattened-bool failure mode: the wake sender recorded "no endpoint at all"
 with the SAME `delivered: false` as "endpoint answered 500". One bool cannot tell
 a retryable miss from a permanent nowhere, so every respawn of a decided
 transition re-POSTed a delivery that could never land, and the ledger grew a
-row per attempt forever. The peer audit's convergence (iw-recon
-notify_sender.py:29-43,69-93 + engine.py:871-967, SYNTHESIS.md #10): the sender
+row per attempt forever. The peer audit's convergence: the sender
 returns True/False/None = delivered / try-later / nowhere-ever, and the
 once-per-transition marker persists only on True-or-None. A headless no-op
 never stamps delivered; a nowhere-ever transition settles instead of

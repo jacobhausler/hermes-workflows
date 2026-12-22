@@ -168,7 +168,7 @@ options:
   --pass-session-id     Include the session ID in the agent's system prompt
   --checkpoints         Enable filesystem checkpoints before destructive file
                         operations (use /rollback to restore)
-  --ignore-user-config  Ignore /private/tmp/s20dp-a0r4Hj/fresh/config.yaml and
+  --ignore-user-config  Ignore /home/user/hermes-home/config.yaml and
                         fall back to built-in defaults (credentials in .env
                         are still loaded)
   --ignore-rules        Skip auto-injection of AGENTS.md, SOUL.md,

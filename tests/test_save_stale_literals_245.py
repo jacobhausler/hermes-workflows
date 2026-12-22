@@ -41,7 +41,7 @@ _iso.install(door)
 # SHIPS (pack ZIP + export audit) and an operator's absolute home path in
 # shipped bytes is exactly the R9 category scripts/scrub-list.txt gained in
 # est-2ek.1.867 — the test must not become its own offender.
-_USER = "hermes"
+_USER = "user"
 LANE_PATH = "/home/" + _USER + "/" + ".hermes/cache/scratch/lane-a"
 
 STALE = {"name": "stale-fbfix-probe", "nodes": [

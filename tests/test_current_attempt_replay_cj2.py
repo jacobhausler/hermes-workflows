@@ -4,7 +4,7 @@ projection (run_child_metrics + fold_child_metrics, the seam both dashboard
 _view and door act_status serialize) -> the rendered/click path on the REAL
 candidate module through the stub-host harness.
 
-The captain review (receipts/ship20-recovery/cj2-missing-current-review.py at
+The captain review (a captured review replay at
 27d2afbd, exit 1) folded through a BARE child_metrics call, which has no run
 records in view; the live navigation surfaces never fold there — every
 conversation-link payload ships from run_child_metrics, where the run's own
@@ -23,8 +23,7 @@ carries that SAME authoritative current attempt through those seams:
   projection (dashboard/plugin_api._view, the seam the pane fetches): amendment
   pre-row, valid-present opening exactly once, then the captain's amended-generation
   counterexample — deleting the SOLE row of the record-named new skey must never
-  hand the click to a superseded key's survivor (receipts/ship20-recovery/
-  cj2-amend-missing-current-review.py, exit 1 at 5c08216c, green at this head)
+  hand the click to a superseded key's survivor (a captured review replay, exit 1 at 5c08216c, green at this head)
   obs12 amended fan-out     an item's new skey has zero rows     -> that item CLOSED,
   its sibling keeps its OWN binding — absence never crosses item lines
   obs13 zero rows           claim names a skey, telemetry absent -> NO metrics, no
