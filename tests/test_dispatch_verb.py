@@ -346,13 +346,17 @@ class Test6DoorPark(_Env):
         # loaded runner's process launch from deciding the verdict. The pin is
         # 60 s: the inter-call path measures 1.6-3.0 s (H1), so any pin near
         # that range is a launch-latency bet, while 60 s makes the second call
-        # owe ~57 s against the 0.6 s budget — it refuses whatever the launch
+        # owe ~57 s against the 3.0 s budget — it refuses whatever the launch
         # speed. The first call is unaffected: a fresh seats dir has no carried
-        # slot, so it is still a first probe and passes. test_e is
+        # slot, so it is still a first probe and passes. The budget was 0.6 s:
+        # the red park spends half the wall and the gate reserves the greater
+        # of 15% of it and 0.25 s, leaving 0.05 s of slack, so any sleep
+        # overshoot refused the first call. 3.0 s leaves 1.05 s of slack and
+        # keeps the carried 60 s pin far beyond the budget. test_e is
         # the same carry with a NARROW pin: the opposite verdict.
         with patch.dict(os.environ, {"WORKFLOW_DOOR_PROBE_SPACING_S": "60"}):
             with patch.object(door, "_spawn_runner", lambda r: self.spawned.append(r)):
-                first = self.call(items=["solo"], wait_s=0.6)
+                first = self.call(items=["solo"], wait_s=3.0)
                 self.assertEqual(first["rows"][0]["state"], "admitted")
                 self.assertEqual(first["park"]["outcome"], "cleared")
                 self.assertGreaterEqual(first["park"]["waited_s"], 0.25)  # the real slice
@@ -362,8 +366,8 @@ class Test6DoorPark(_Env):
                 events = [json.loads(l) for l in
                           (dirs[0] / "events.jsonl").read_text().splitlines()]
                 self.assertEqual([e["event"] for e in events], ["door.park", "door.probe"])
-                self.assertLess(events[0]["park_s"], 0.6)   # ONE park inside the wait
-                second = self.call(items=["solo2"], wait_s=0.6)
+                self.assertLess(events[0]["park_s"], 3.0)   # ONE park inside the wait
+                second = self.call(items=["solo2"], wait_s=3.0)
                 self.assertEqual(second["park"]["outcome"], "refused")
                 self.assertEqual(second["rows"][0]["reason"], "door-wait")
                 self.assertIn("probe spacing", second["rows"][0]["detail"])
@@ -394,17 +398,24 @@ class Test6DoorPark(_Env):
         # `wf.py dispatch-gate` child, so the gate's spacing constant is widened
         # through the CHILD's env (WORKFLOW_DOOR_PROBE_SPACING_S) instead of a
         # patch on a module object, and the booked probe slot rides from one
-        # child to the next on <seats>/.dispatch-probe. The warm call below is
-        # what books that slot: without the cross-process carry the second call
-        # would be a first probe again and this leg would prove nothing —
-        # test_c is the same carry seen from the other side (it REFUSES there).
+        # child to the next on <seats>/.dispatch-probe. A future-carried slot
+        # is seeded (clamped to 0 s elapsed) so the verdict rides the gate's
+        # own spacing arithmetic, not the previous child's launch latency: the
+        # warm call books .05 s after it, and with the default 1.5 s the same
+        # probe refuses. test_c is the same carry seen from the other side (it
+        # REFUSES there on a 60 s pin).
         _red_ledger(self.seats, age_s=1.0)
+        (self.seats / ".dispatch-probe").write_text(f"{time.time() + 30:.6f}")
         with patch.dict(os.environ, {"WORKFLOW_DOOR_PROBE_SPACING_S": "0.05"}):
             with patch.object(door, "_spawn_runner", lambda r: self.spawned.append(r)):
-                warm = self.call(items=["w"], wait_s=0.9)
+                # 1.4 s leaves 0.45 s between the red park + the 0.25 s
+                # reserve floor and the budget (0.9 s left 0.20 s and refused
+                # the probe when a sleep ran late), while the default 1.5 s
+                # spacing still refuses the same probe.
+                warm = self.call(items=["w"], wait_s=1.4)
                 self.assertEqual(warm["park"]["outcome"], "cleared")
                 self.assertEqual(warm["rows"][0]["state"], "admitted")
-                out = self.call(items=["z"], wait_s=0.9)
+                out = self.call(items=["z"], wait_s=1.4)
         self.assertEqual(out["park"]["outcome"], "cleared")
         self.assertEqual(out["rows"][0]["state"], "admitted")
 
@@ -681,14 +692,14 @@ class Test10DirectDispatchGateLeg(_Env):
     def test_a_future_stamp_reads_zero_elapsed(self):
         # A wall-clock step may not stretch a park: the carried stamp is
         # clamped at 0 s elapsed, so with the 0.05 s pin the probe passes
-        # inside the 0.6 s budget — cleared with launch latency fully out
+        # inside the 3.0 s budget — cleared with launch latency fully out
         # of the picture. Without the clamp the same stamp owes ~30 s and
         # the leg refuses (the receipt's mutation proves the reversal).
         _red_ledger(self.seats)
         (self.seats / ".dispatch-probe").write_text(f"{time.time() + 30:.6f}")
-        out = self._spawn_arm("0.05")
+        out = self._spawn_arm("0.05", wait_s=3.0)
         self.assertEqual(out["park"]["outcome"], "cleared")
-        self.assertLess(out["park"]["waited_s"], 0.6)   # inside the budget:
+        self.assertLess(out["park"]["waited_s"], 3.0)   # inside the budget:
         # the number is the CHILD's park, not a door-side span
         self.assertEqual(out["door_enabled"], True)
         carried = float((self.seats / ".dispatch-probe").read_text().strip())
@@ -698,13 +709,16 @@ class Test10DirectDispatchGateLeg(_Env):
     def test_b_spacing_env_is_honoured_by_the_child(self):
         # The same request with the override blanked runs the gate's OWN
         # default spacing (1.5 s): the future stamp still reads 0 s elapsed,
-        # but after the ~0.3 s park the probe owes ~1.2 s against the 0.6 s
-        # budget — refused on spacing. That refusal is proof the env was
-        # READ (mutant M4 collapsed both halves); the cleared half above is
-        # the proof it was honoured. The margin lives inside ONE child.
+        # but after the ~0.7 s park the probe owes ~0.8 s plus the 0.15 wall
+        # reserve against the 1.4 s budget — refused on spacing. The park
+        # keeps 0.7 s of abort room; the 0.6 s budget left 0.3 s and turned
+        # a late sleep into a cancelled park instead of the spacing refusal.
+        # That refusal is proof the env was READ (mutant M4 collapsed both
+        # halves); the cleared half above is the proof it was honoured. The
+        # margin lives inside ONE child.
         _red_ledger(self.seats)
         (self.seats / ".dispatch-probe").write_text(f"{time.time() + 30:.6f}")
-        out = self._spawn_arm("")
+        out = self._spawn_arm("", wait_s=1.4)
         self.assertEqual(out["park"]["outcome"], "refused")
         self.assertIn("probe spacing", out["park"]["detail"])
 

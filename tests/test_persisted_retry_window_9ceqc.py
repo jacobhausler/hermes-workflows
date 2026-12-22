@@ -758,7 +758,11 @@ def _ev_count(r, needle):
 
 r = mk("est9c-restart",
        [{"id": "a", "type": "agent", "goal": "G"}],
-       retry_backoff=[3.0, 1.0])
+       # A 3.0 s det draws under the 0.2 s kill delay: the fixed-list jitter
+       # span is max(det/2, 4.0), so det=3 spans [0, 3] and the first boot
+       # could spawn a.a1.log BEFORE the kill. det=8 draws [4, 8], so the
+       # kill always lands mid-sleep and the resumed boot owns a1.
+       retry_backoff=[8.0, 1.0])
 (HOME / "fake.log").unlink(missing_ok=True)
 
 proc = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "est9c-restart"],
