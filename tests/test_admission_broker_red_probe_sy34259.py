@@ -502,20 +502,23 @@ try:
     # instead of hoping for it: the module's probe lock is swapped for a
     # wrapper that yields at every RELEASE, and three red re-reads of THIS
     # process reach the spacing decision together over a start barrier. The
-    # measure is a fake child's LAUNCH (popped at the seam where the runner
-    # calls Popen), never the door.probe event's intent — the same reading
-    # ACCEPT(3) uses. RED at the held head: all three children launch within
-    # milliseconds of each other.
+    # measure is a fake child's OWN start (the O_EXCL claim the child draws at
+    # its birth, popped at the seam where the runner calls Popen), never the
+    # door.probe event's intent — the same reading ACCEPT(3) uses. RED at the
+    # held head: all three children start within milliseconds of each other.
     #
-    # Time window (est-i1ztt): the leg sets its OWN spacing window to 4.0 s
-    # (and a 40 s wall to fit three slots plus the reserve) instead of betting
-    # that a loaded shard stays within the 0.5 s between the shipped 1.5 s and
-    # the unchanged >= 1.0 s threshold. est-7ub5o: the start used to be the
-    # mtime of the claim the child draws, which also carries that child's own
-    # interpreter start; two hosted children differed by more than 5 s there,
-    # which no spacing window outlasts. The launch instant does not carry it.
-    # The claims still prove that three children really ran.
-    wfmod._ADMISSION_BROKER_PROBE_SPACING_S = 4.0
+    # Time window (est-i1ztt): the claim mtime also carries that child's own
+    # interpreter launch latency after the door's booked slot. The leg used to
+    # run the shipped 1.5 s spacing and bet that launch jitter stayed under
+    # 0.5 s. Loaded CI shards lost that bet twice: a 0.53 s skew (run 986
+    # shard 3, first gap 0.969 s) and a second child about 5.0 s late (run
+    # 2789 attempt 2 shard 3, gaps 6.521 s and 0.231 s). The leg now sets its
+    # OWN spacing window to 8.0 s (and a 40 s wall to fit three slots plus the
+    # reserve). That leaves 7.0 s of headroom: one child's launch may take up
+    # to 7.0 s longer than the next one's before their gap falls under the
+    # unchanged 1.0 s threshold. The two-hold defect still books one shared
+    # slot and starts all three children within milliseconds.
+    wfmod._ADMISSION_BROKER_PROBE_SPACING_S = 8.0
     class _YieldReleaseLock:
         """Probe-lock wrapper: the inner lock is ALREADY free when release()
         sleeps, so a sibling gets the entire decision before the releasing
@@ -548,7 +551,6 @@ try:
     _lock0 = wfmod._ADMISSION_BROKER_PROBE_LOCK
     bar_r3 = threading.Barrier(3)
     refusal_r3 = {}
-    launched_r3 = {}
 
     def _r3_gate_then_spawn(k):
         bar_r3.wait()                   # all three reach the gate together
@@ -558,9 +560,8 @@ try:
             refusal_r3[k] = r
             return
         # the gate passed this spawn; the runner's next act is Popen. Pop the
-        # real fake child HERE so the assertion reads its launch, not an
+        # real fake child HERE so the assertion reads its birthtime, not an
         # event time. FAKE_CREATE_FAILS=0: it claims, answers, exits 0.
-        launched_r3[k] = time.time()
         subprocess.run([FAKE, "chat", "--query-file", str(q_r3), "--oneshot",
                         "-Q", "--source", "workflow"],
                        env=dict(os.environ, HERMES_HOME=str(HOME),
@@ -582,7 +583,8 @@ try:
         wfmod._ADMISSION_BROKER_PROBE_LOCK = _lock0
     claim_r3 = att_r3 / "claims" / "shared"
     missing_r3 = [n for n in (0, 1, 2) if not (claim_r3 / str(n)).is_file()]
-    starts_r3 = sorted(launched_r3.values()) if not missing_r3 else []
+    starts_r3 = sorted((claim_r3 / str(n)).stat().st_mtime
+                       for n in (0, 1, 2)) if not missing_r3 else []
     gaps_r3 = [round(b - a, 4) for a, b in zip(starts_r3, starts_r3[1:])]
     check("(R3) the whole spacing decision is ONE atomic lock hold: three red "
           "re-reads of one runner forced to reach it together (a probe lock "
