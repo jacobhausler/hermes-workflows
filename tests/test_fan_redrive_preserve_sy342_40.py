@@ -1228,7 +1228,36 @@ check("R6 (teeth: the runner admits a disk graph whose dotted gate is not a face
       and str(_r6_okex.get("reason", "")).startswith("held at "),
       _r6_okout[-240:] + json.dumps(_r6_okex)[:160])
 
-# ============ run 12: O-9 — a live FAN amended away before its aggregate exists ==
+# ============ run 11c: R-ASZFY-7 — gate names compare with case folded ====
+# R-ASZFY-6 compared ids byte-exactly, while the estate Mac's APFS treats
+# gates/A.Held.json and gates/A.held.json as one file (review 266 B6-ci). Both
+# the suffix and the stem fold case on every host.
+def _r7_rows(nodes):
+    return [e for e in C.validate_graph_errors(nodes) if e.get("field") == "id"]
+
+
+_r7_hi = _r7_rows([_r6_gate("A"), _r6_gate("A.Held")])
+check("R7 gate A.Held beside gate A is refused: one id row on A.Held naming both "
+      "shared files gates/A.Held.json and gates/A.held.json",
+      len(_r7_hi) == 1 and _r7_hi[0]["node"] == "A.Held"
+      and "'A'" in _r7_hi[0]["msg"]
+      and "gates/A.Held.json" in _r7_hi[0]["msg"]
+      and "gates/A.held.json" in _r7_hi[0]["msg"], json.dumps(_r7_hi))
+_r7_lo = _r7_rows([_r6_gate("a"), _r6_gate("A.held")])
+check("R7 gate A.held beside gate a is refused: one id row on A.held naming both "
+      "shared files gates/A.held.json and gates/a.held.json",
+      len(_r7_lo) == 1 and _r7_lo[0]["node"] == "A.held"
+      and "'a'" in _r7_lo[0]["msg"]
+      and "gates/A.held.json" in _r7_lo[0]["msg"]
+      and "gates/a.held.json" in _r7_lo[0]["msg"], json.dumps(_r7_lo))
+_r7_other = C.validate_graph_errors([_r6_gate("A"), _r6_gate("A.Other")])
+check("R7 (teeth: folding case must not refuse a different face suffix) gate A.Other "
+      "beside gate A stays legal", _r7_other == [], json.dumps(_r7_other))
+_r7_alone = C.validate_graph_errors([_r6_gate("A.Held")])
+check("R7 (teeth: a dotted gate id with no stem gate) gate A.Held ALONE stays legal",
+      _r7_alone == [], json.dumps(_r7_alone))
+
+# ============ run 12: O-9 — a live FAN amended away before its aggregate exists ===
 # The handle law (bd_2026-11-13-oaro O-9: one over-claim beats a stranded child)
 # over a FAN. The fan is live; its item 0 is the only spawn record — the node's
 # aggregate arrives at wave end, which is exactly what removing the node moved.
