@@ -459,7 +459,10 @@ DENIED_PATHS = frozenset({
 # tests/test_wfcommon_contract_pins_batch14.py; no removals or mode changes; 749 members.
 # est-6wulk: one added member tests/test_amend_revive_pruned_skips_6wulk.py; no
 # removals or mode changes; 750 members.
-APPROVED_MEMBERS_SHA256 = "06288387d3a8f92ea99afd9f90196aa7ee3213d5519d2037b0b66dce799c022e"
+# est-kcgpe: removed the two gc verb test members (tests/test_gc_verb_orcj305.py,
+# tests/test_gc_husk_absence_axy.py) with the gc verb; no additions or mode
+# changes; 748 members.
+APPROVED_MEMBERS_SHA256 = "b6a66803ff14e8cd8e40d4d7d1af8a4e9c67bbf33418ea62637bf90ccbd2dbc1"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

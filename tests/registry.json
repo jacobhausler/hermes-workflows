@@ -1269,13 +1269,6 @@
     "after": []
   },
   {
-    "case": "test_gc_verb_orcj305.py",
-    "tier": 1,
-    "burn": "est-orcj9.305",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_goal_placeholder_door_warn.py",
     "tier": 1,
     "burn": "est-orcj9.44",
