@@ -2353,6 +2353,7 @@ check("legO-seam-answer a plain hold answered while its sibling lane retires "
       "(event order), W releases `by=check` on attempt 1 (never its timeout), "
       "`post` and `ship` finish and the run closes done",
       ev_hrel and ev_wpark and ev_hrel[0] < ev_wpark[0] and ev_wcheck
+      and o["ev"][ev_wcheck[0]].get("attempt") == 1
       and not ev_wtout and ev_post and ev_ship
       and o["status"] == "done" and exit_o.get("reason") == "done"
       and wf.node_rec(ro, byid_a["H"], byid_a)[0] == "done"
