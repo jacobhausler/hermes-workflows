@@ -4492,6 +4492,8 @@ def _profile_error(graph):
     Same error shape as _validation_error."""
     errs = _common.profile_errors(graph["nodes"], launcher=_common.launcher_profile(),
                                   profiles_dir=_common.profiles_root())
+    errs = errs + _common.read_only_profile_errors(graph["nodes"],
+                                                   profiles_dir=_common.profiles_root())
     if not errs:
         return None
     _common.stamp_error_examples(errs)   # z79: rejection rows carry `example`
@@ -10110,6 +10112,67 @@ def _lane_delete_fence_verdict(tool_name=None, args=None, session_id=None, **_):
         return None
 
 
+# ---------- est-o6h56: read-only node surface (core pre_tool_call veto) ----------
+# An agent node declaring `read_only: true` spawns with the read/search surface
+# ONLY (wfcommon.READ_ONLY_TOOLS — one definition, stated to the child in its
+# prompt too). Enforcement rides the same pre_tool_call hook as the delete fence
+# and resolves the node the same way: a gateway-served child by its sessions-row
+# title (wf:<run>:<node>...), a CLI-spawned child by the runner's own
+# HERMES_WF_RUN_DIR + HERMES_WF_STEER_NODE pins. The node's committed definition
+# is read from <run>/graph.json; a tool call whose name is not in the frozen
+# read/search set is refused with a typed block message instead of running.
+# Non-workflow sessions and nodes without the flag are untouched; an
+# unresolvable session rides (the operator is never fenced) and an unreadable
+# graph rides (the same fail-open doubt law as the delete fence — the door
+# refuses a profile-delegated read_only node whose target cannot load this
+# plugin, wfcommon.read_only_profile_errors). IT IS A GUARD AT THE TOOL LAYER,
+# not a sandbox: a tool that is absent/denied in core never reaches here, and
+# anything this plugin does not see (a second plugin's hook, an in-process
+# caller) is outside it.
+def _read_only_node_flag(run, node_id):
+    """True/False when the committed graph names the node; None when unreadable."""
+    try:
+        g = json.loads((Path(run) / "graph.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    for n in g.get("nodes") or []:
+        if isinstance(n, dict) and n.get("id") == node_id:
+            return n.get("read_only") is True
+    return None
+
+
+def _read_only_fence_verdict(tool_name=None, args=None, session_id=None, **_):
+    """Core `pre_tool_call` veto for read_only nodes: {"action":"block", ...} or None."""
+    try:
+        if not isinstance(tool_name, str) or not tool_name:
+            return None
+        root = _fence_session_root(session_id)
+        if root is None:
+            # second source: a CLI-spawned (non-gateway) child carries the pins
+            rd = os.environ.get("HERMES_WF_RUN_DIR")
+            nid = os.environ.get("HERMES_WF_STEER_NODE")
+            if not rd or not nid:
+                return None
+            run, node_id = Path(rd), str(nid)
+        else:
+            ctx = _fence_meter_context(session_id)
+            if ctx is None:
+                return None
+            run, _stem, node_id, _index, _attempt = ctx
+        if _read_only_node_flag(run, node_id) is not True:
+            return None
+        if tool_name in _common.READ_ONLY_TOOLS:
+            return None
+        return {"action": "block",
+                "message": ("read-only node: refused — tool " + repr(tool_name)
+                            + " is not on the read-only surface (read_only: true on node "
+                            + repr(str(node_id)) + "). Allowed tools: "
+                            + ", ".join(sorted(_common.READ_ONLY_TOOLS))
+                            + ". Report findings; make no edits and run no mutating commands.")}
+    except Exception:
+        return None
+
+
 # ---------- est-5k3dv.1.3 S3: the canary write fence (METER-ROW.FENCE.md) ----------
 # A report-only leg BESIDE the delete fence, always on for workflow children: when a
 # file-writing tool call names an ABSOLUTE target outside the child's own node
@@ -10237,9 +10300,13 @@ def _lane_meter_write_fence(tool_name, args, session_id):
 
 
 def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
-    """Core `pre_tool_call` hook: the delete-fence verdict FIRST and unchanged, then
-    the report-only write fence leg BESIDE it (est-5k3dv.1.3). The fence leg is
-    wrapped: an exception inside it changes nothing about the call or the verdict."""
+    """Core `pre_tool_call` hook: the read-only veto FIRST (a read_only node's tool
+    surface), then the delete-fence verdict, then the report-only write fence leg
+    BESIDE it (est-5k3dv.1.3). The fence leg is wrapped: an exception inside it
+    changes nothing about the call or the verdict."""
+    ro = _read_only_fence_verdict(tool_name=tool_name, args=args, session_id=session_id)
+    if ro is not None:
+        return ro
     verdict = _lane_delete_fence_verdict(tool_name=tool_name, args=args, session_id=session_id)
     try:
         _lane_meter_write_fence(tool_name, args, session_id)
@@ -10257,7 +10324,8 @@ def _hook_surface():
     allow-list intersection is name-based, so both ride the same gate. The
     `pre_tool_call` pair is the est-sy342.74 lane delete-fence (bypass
     classes closed at est-sy342.103: cd-tracked frames, find -exec rm,
-    rsync --delete, execute_code): it self-gates on
+    rsync --delete, execute_code) plus the est-o6h56 read-only node veto
+    (a node with read_only:true may call only wfcommon.READ_ONLY_TOOLS): it self-gates on
     the session's workflow identity (the state.db title join; the runner's spawn
     pins ride as a second source), so non-workflow processes pay one cached dict
     read."""

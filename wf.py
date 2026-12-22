@@ -11449,6 +11449,16 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                      "a re-drive spawns under the next attempt key. Gateway-served "
                      "shells lack $HERMES_WF_ATTEMPT; set it with "
                      "export HERMES_WF_ATTEMPT='" + _attempt_key + "'.")
+    # est-o6h56: a read_only node's enforced surface — the plugin's pre_tool_call
+    # veto refuses every other tool call; stating the same frozen set (one source,
+    # wfcommon.READ_ONLY_TOOLS) here saves the child wasted refused calls. Goal
+    # half, so the fan-out item identity law ('## Inputs' onward) is untouched;
+    # absent flag = prompt bytes byte-identical to before.
+    if node.get("read_only") is True:
+        prompt += ("\n\nRead-only node: only the read/search surface is available ("
+                   + ", ".join(sorted(wfcommon.READ_ONLY_TOOLS))
+                   + "). Every other tool call is refused at the tool layer — report "
+                     "findings; make no edits and run no mutating commands.")
     if inputs:
         prompt += "\n\n" + inputs
     if steering:
