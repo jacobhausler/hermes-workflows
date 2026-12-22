@@ -51,7 +51,7 @@ Legs (acceptance mapping in parentheses):
       gate calls still admit no closer than the interval — the reservation
       is the LAST act before admit, so a park cannot collapse the spacing
       it paid (B2).
-  S7  the door path of a quorum drain: a real fan-out wave, interval 2.0, the
+  S7  the door path of a quorum drain: a real fan-out wave, interval 8.0, the
       QSLEEP straggler delayed to the gate by a persisted retry window, so it
       is UN-STARTED and parked at the door when the drain lands — the record
       carries the same quorum-moment evidence a killed RUNNING child carries
@@ -522,9 +522,18 @@ check("S6 the hold-postponed admits book their waits loudly",
 
 # ---------------- S7 quorum drain during the spacing park keeps the evidence --
 # The B1 twin of test_quorum_default_flip_eh1 leg C, at the DOOR path: a real
-# fan-out wave (fake children, real runner), interval 2.0, and the QSLEEP
-# straggler delayed to the gate by a 0.8 s persisted retry window — so the two
-# quick lanes hold the near slots, the straggler parks AT THE DOOR, and the
+# fan-out wave (fake children, real runner), interval 8.0, and the QSLEEP
+# straggler delayed to the gate by a 5.0 s persisted retry window — so the two
+# quick lanes hold the near slots, the straggler parks AT THE DOOR, and quorum
+# lands while it is parked. A 0.8 s window with a 2.0 s interval bet that both
+# quick lanes booked inside 0.8 s; on a loaded runner lane `a` booked later,
+# the straggler took the second slot and started. One quick lane is held by a
+# 1.5 s retry window (so the straggler's 0 s window still lands it on a slot
+# before both quick bookings, keeping the teeth), the straggler's window is
+# 5.0 s (outlasts a 2 s delay stacked on that quick lane's 1.5 s wait, and
+# lands after both bookings), and the interval is 8.0 s (the quick lanes spawn
+# at ~0 and ~8 s while the straggler's next slot is ~16 s, so quorum lands at
+# ~8.3 s and cancels it during the spacing park, well before its slot).
 # drain's SIGKILL scan finds no registered child: the cancel lands during the
 # spacing wait, before the spawn ever happened. Deterministic (the window is
 # the engine's own pre-spawn seam, est-9ceqc), and it is the exact incident
@@ -546,10 +555,11 @@ r7 = RUNS / "s7-quorum-spacing"
 use_seats("s7")
 disarm_stamp()   # the pass owes its waits: the straggler's slot lands seconds ahead
 (r7 / "retry-window.json").write_text(json.dumps(
-    {"w#2": {"deadline": time.time() + 0.8, "attempts": 0, "log": []}}))
+    {"w#0": {"deadline": time.time() + 1.5, "attempts": 0, "log": []},
+     "w#2": {"deadline": time.time() + 5.0, "attempts": 0, "log": []}}))
 flog7 = HOME / "s7.log"
 flog7.write_text("")
-os.environ["WORKFLOW_SPAWN_SPACING_S"] = "2.0"
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "8.0"
 p7 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", r7.name],
                       env=dict(os.environ, FAKE_LOG=str(flog7)),
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
