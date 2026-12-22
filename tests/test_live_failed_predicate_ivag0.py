@@ -453,6 +453,121 @@ try:
                           "terminal": lv_row.get("terminal"),
                           "nodes_failed": lv_row.get("nodes_failed")})[:300])
 
+    # ---- review 391: an open global seat wait of the current execution is
+    # live work. A failed peer + pending node queued on the seat semaphore
+    # (seat.wait event, no renderer/child yet) is not a settled run: the same
+    # runner takes the freed seat and finishes the step. A pending node with
+    # no seat wait (never launched) is still not live work, and a terminal
+    # close of this execution is not reopened (later resume puts a new wait in
+    # the new execution).
+    def make_seat_wait_fixture(rid, rows):
+        r = RUNS / rid
+        (r / "nodes").mkdir(parents=True)
+        (r / "gates").mkdir()
+        nodes = [
+            {"id": "bad", "type": "agent", "goal": "fail"},
+            {"id": "next", "type": "agent", "goal": "ok"},
+            {"id": "never", "type": "agent", "goal": "unlaunched", "after": ["next"]},
+        ]
+        graph = {"name": rid, "nodes": nodes}
+        (r / "graph.json").write_text(json.dumps(graph))
+        (r / "run.json").write_text(json.dumps({
+            "name": rid, "started": "2026-12-22T10:00:00+00:00"}))
+        byid = {n["id"]: n for n in nodes}
+        (r / "nodes" / "bad.json").write_text(json.dumps({
+            "status": "failed", "error": "boom", "error_class": "provider_400",
+            "efp": W.efp(byid, byid["bad"])}))
+        (r / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows))
+        fd = os.open(r / "runner.lock", os.O_RDWR | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        FDS.append(fd)
+        return r
+
+    base_rows = [
+        {"event": "run.started", "ts": "2026-12-22T10:00:00+00:00"},
+        {"event": "node.failed", "node": "bad", "error_class": "provider_400"},
+        {"event": "seat.wait", "node": "next", "ts": "2026-12-22T10:02:00+00:00",
+         "cap": 4, "spawn": "waiting for a global agent seat"},
+    ]
+    sw_r = make_seat_wait_fixture("ivag0-seat-wait-open", base_rows)
+    sw_st = W.run_state(sw_r)
+    check("open seat wait: next node carries seat_wait, never-launched peer does not",
+          isinstance(sw_st["nodes"]["next"].get("seat_wait"), dict)
+          and "seat_wait" not in sw_st["nodes"]["never"]
+          and sw_st["nodes"]["never"]["status"] == "pending",
+          json.dumps(sw_st["nodes"])[:400])
+    check("open seat wait: live_work_step_count counts the waiting step, not the unlaunched one",
+          getattr(W, "live_work_step_count", lambda s, **k: -1)(sw_st) == 1
+          and stamp_pred(sw_r, sw_st) is True,
+          json.dumps({"count": getattr(W, "live_work_step_count", lambda s, **k: -1)(sw_st)}))
+    sw_status = door.act_status({"run_id": sw_r.name}) or {}
+    sw_row = next((x for x in (door.act_list({}) or {}).get("runs", [])
+                   if x.get("run_id") == sw_r.name), {})
+    sw_short = api._view(sw_r) or {}
+    sw_full = api._view(sw_r, full=True) or {}
+    for label, payload in (("act_status", sw_status), ("act_list", sw_row),
+                           ("dashboard short", sw_short), ("dashboard full", sw_full)):
+        count_ok = (len(payload.get("failed_nodes") or []) == 1 if label == "act_status"
+                    else payload.get("nodes_failed") == 1)
+        check(f"open seat wait {label}: status failed, terminal false, failed count 1",
+              payload.get("status") == "failed" and payload.get("terminal") is False and count_ok,
+              json.dumps({k: payload.get(k) for k in ("status", "terminal", "nodes_failed", "failed_nodes")})[:300])
+    check("open seat wait: census counts the run as running, not failed",
+          W.run_summary([sw_short])["counts"].get("running") == 1
+          and W.run_summary([sw_short])["counts"].get("failed", 0) == 0,
+          json.dumps(W.run_summary([sw_short])["counts"]))
+
+    # Terminal close of the current execution: a seat.wait that preceded the
+    # close is not reopened; faces stamp terminal true as on main.
+    sw_close_r = make_seat_wait_fixture("ivag0-seat-wait-close", base_rows + [
+        {"event": "run.blocked", "failed": ["bad"], "blocked": ["next"]},
+    ])
+    sw_close_st = W.run_state(sw_close_r)
+    check("seat wait before a terminal close: not live work, stamp predicate false",
+          getattr(W, "live_work_step_count", lambda s, **k: -1)(
+              sw_close_st, gate_close=W.latest_gate_close_event(sw_close_r) is not None) == 0
+          and stamp_pred(sw_close_r, sw_close_st) is False,
+          json.dumps({"count": getattr(W, "live_work_step_count", lambda s, **k: -1)(
+              sw_close_st, gate_close=W.latest_gate_close_event(sw_close_r) is not None)}))
+    for label, payload in (
+            ("act_status", door.act_status({"run_id": sw_close_r.name}) or {}),
+            ("act_list", next((x for x in (door.act_list({}) or {}).get("runs", [])
+                               if x.get("run_id") == sw_close_r.name), {})),
+            ("dashboard view", api._view(sw_close_r) or {})):
+        check(f"seat wait + terminal close {label}: status failed, terminal true, no nodes_failed",
+              payload.get("status") == "failed" and payload.get("terminal") is True
+              and "nodes_failed" not in payload,
+              json.dumps({k: payload.get(k) for k in ("status", "terminal", "nodes_failed")}))
+
+    # A newer resume puts a fresh seat wait in the new execution: live again.
+    sw_res_r = make_seat_wait_fixture("ivag0-seat-wait-resumed", base_rows + [
+        {"event": "run.blocked", "failed": ["bad"], "blocked": ["next"]},
+        {"event": "run.resumed", "reason": "terminal_handoff"},
+        {"event": "seat.wait", "node": "next", "ts": "2026-12-22T10:04:00+00:00",
+         "cap": 4, "spawn": "waiting for a global agent seat"},
+    ])
+    sw_res_st = W.run_state(sw_res_r)
+    sw_res_row = next((x for x in (door.act_list({}) or {}).get("runs", [])
+                       if x.get("run_id") == sw_res_r.name), {})
+    check("seat wait after a newer resume boundary: live work, terminal false",
+          isinstance(sw_res_st["nodes"]["next"].get("seat_wait"), dict)
+          and getattr(W, "live_work_step_count", lambda s, **k: 0)(sw_res_st) >= 1
+          and stamp_pred(sw_res_r, sw_res_st) is True
+          and sw_res_row.get("terminal") is False and sw_res_row.get("nodes_failed") == 1,
+          json.dumps({"terminal": sw_res_row.get("terminal"),
+                      "nodes_failed": sw_res_row.get("nodes_failed")}))
+
+    # A redrive is a new execution boundary: a wait from the previous execution
+    # no longer counts.
+    sw_rd_r = make_seat_wait_fixture("ivag0-seat-wait-redriven", base_rows + [
+        {"event": "run.redriven", "mode": "fresh", "ts": "2026-12-22T10:03:00+00:00"},
+    ])
+    sw_rd_st = W.run_state(sw_rd_r)
+    check("stale seat wait before run.redriven is cleared", 
+          "seat_wait" not in sw_rd_st["nodes"]["next"]
+          and getattr(W, "live_work_step_count", lambda s, **k: -1)(sw_rd_st) == 0,
+          json.dumps(sw_rd_st["nodes"]["next"])[:300])
+
     # ---- review 379 finding 3: aborted and stopping failed timer graphs keep
     # main's pending node detail and blocked_by (no parked stamp on a doomed run)
     for tag, kw in (("stop", {"stop": True, "human_first": False}),

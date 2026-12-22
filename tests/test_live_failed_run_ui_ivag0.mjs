@@ -161,6 +161,29 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
     assert.ok(live && live.props.children === '· 12 running', 'pill live span carries a two-digit running count whole')
     assert.ok(held12.status === 'held' && held12.live_held === true, 'control: held two-digit translation')
   }
+  // Review 391: at 220 px the pill keeps the full Running word and hides the
+  // count; the count rides the tooltip and the accessible name. The rail is a
+  // size container and the shipped CSS hides .wf-pill-live below the width
+  // where word and count both fit (235 px).
+  {
+    assert.ok(mod.MOTION_CSS.includes('.wf-pill-rail { container-type: inline-size; } @container (max-width: 246px) { .wf-pill-live { display: none; } }'),
+      'shipped CSS hides the count below the fit width so the status word paints whole')
+    const rail = mod.PillRail({ runs: [row], sid: 'S4' })
+    assert.equal(rail?.props?.className, 'wf-pill-rail', 'the pill rail is the size container for the compact rule')
+
+    const plain = mod.Pill({ run: row, sid: 'S4', open: false, onToggle: () => {} })
+    const plainBtn = walk(plain).find(n => n.props && typeof n.props.className === 'string' && n.props.className.includes('wf-pill-btn'))
+    const plainPill = walk(plain).find(n => n.props && n.props.className === 'wf-pill')
+    const plainWord = walk(plain).find(n => n.props && n.props.className === 'wf-pill-word')
+    const plainLive = walk(plain).find(n => n.props && n.props.className === 'wf-pill-live')
+    assert.equal(plainWord?.props?.children, '· running', 'the pill paints the full Running word')
+    assert.equal(plainLive?.props?.children, '· 4 failed', 'the pill still carries the count span for wide rails')
+    assert.ok(/4 failed/.test(String(plainBtn?.props?.['aria-label'] || ''))
+      && /running/i.test(String(plainBtn?.props?.['aria-label'] || '')),
+      'the pill accessible name carries the status word and the failed count')
+    assert.ok(/4 failed/.test(String(plainPill?.props?.title || '')),
+      'the pill tooltip carries the failed count')
+  }
 
   const fleet = mod.fleetModel([row], {})
   assert.deepEqual(fleet.running.map(r => r.id), [row.id], 'row lands in the fleet running group')

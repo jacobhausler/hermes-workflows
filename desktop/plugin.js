@@ -2463,13 +2463,15 @@ export function Pill({ run, sid, open, onToggle }) {
     ro.observe(el)
     return () => ro.disconnect()
   }, [short])
+  const accessible = `${name} · ${liveCount ? `${word} · ${liveCount}` : word}${bits.length ? ` · ${bits.join(' · ')}` : ''}`
   return jsx('div', {
     role: 'group', className: 'wf-pill',
     // Instance label in the tooltip headline; the demoted template rides
-    // behind it as the secondary fact.
-    title: templateTag(run)
+    // behind it as the secondary fact. The live count rides the tooltip too
+    // so a narrow pill (count hidden from the visible row) still names it.
+    title: (templateTag(run)
       ? `${name} (template ${run.name}) — node strip above the rail`
-      : `${name} — node strip above the rail`,
+      : `${name} — node strip above the rail`) + (liveCount ? ` · ${liveCount}` : ''),
     style: {
       display: 'inline-flex', alignItems: 'stretch', maxWidth: 'min(360px, 100%)', minHeight: 'var(--wf-touch)',
       borderRadius: 'var(--wf-radius-control)',
@@ -2487,7 +2489,7 @@ export function Pill({ run, sid, open, onToggle }) {
       // control is a real button; Enter/Space and focus are native).
       jsxs('button', {
         type: 'button', className: liveCount ? 'wf-pill-btn has-live' : 'wf-pill-btn',
-        'aria-expanded': !!open,
+        'aria-expanded': !!open, 'aria-label': accessible,
         'aria-controls': `wf-rail-panel-${sid}-${run.id}`,
         onClick: e => { e?.stopPropagation?.(); onToggle?.() },
         children: [
@@ -2511,6 +2513,7 @@ export function PillRail({ runs, sid, railOpen, onPill, expanded, onToggleExpand
   if (!pills.length) return null
   const byId = Object.fromEntries((runs || []).map(r => [r.id, r]))
   return jsxs('div', {
+    className: 'wf-pill-rail',
     style: {
       display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 6,
       flexWrap: 'wrap', padding: '2px 0',
@@ -4373,6 +4376,13 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-pill-btn.has-live .wf-pill-name { min-width: 2ch; }\n` +
   `.wf-pill-btn.has-live .wf-pill-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
   `.wf-pill-live { color: var(--ui-text-secondary); flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
+  // Review 391: below the width where the status word and its live count both
+  // fit, the pill keeps the full word and hides the count (it still rides the
+  // tooltip and the accessible name). The rail is the size container (a
+  // block-level row whose width is the available slot); 247px is the first
+  // width where the status word and its count fit whole, even for a
+  // three-digit failed count.
+  `.wf-pill-rail { container-type: inline-size; } @container (max-width: 246px) { .wf-pill-live { display: none; } }\n` +
   `.wf-pill-facts { color: var(--ui-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
   `.wf-pill-more { min-height: var(--wf-touch); padding: 0 8px; background: none; border: none; font: inherit; font-size: var(--wf-body-text);\n` +
   `  color: var(--ui-text-secondary); cursor: pointer; }\n` +

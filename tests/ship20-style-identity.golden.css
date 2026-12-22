@@ -204,6 +204,7 @@
 .wf-pill-btn.has-live .wf-pill-name { min-width: 2ch; }
 .wf-pill-btn.has-live .wf-pill-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .wf-pill-live { color: var(--ui-text-secondary); flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wf-pill-rail { container-type: inline-size; } @container (max-width: 246px) { .wf-pill-live { display: none; } }
 .wf-pill-facts { color: var(--ui-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .wf-pill-more { min-height: var(--wf-touch); padding: 0 8px; background: none; border: none; font: inherit; font-size: var(--wf-body-text);
   color: var(--ui-text-secondary); cursor: pointer; }

@@ -8906,7 +8906,7 @@ def open_seat_waits(r, events_text=None):
         ev = e.get("event")
         if not isinstance(ev, str):
             continue
-        if ev in ("run.started", "run.resumed", "run.stopped"):
+        if ev in ("run.started", "run.resumed", "run.stopped", "run.redriven"):
             waits.clear()
         elif ev == "seat.wait" and e.get("node"):
             waits[(e["node"], e.get("index"))] = {"since": e.get("ts"), "cap": e.get("cap"),
@@ -9176,19 +9176,25 @@ def park_mirror_ended(pm):
             and bool(_w.get("settled")))
 
 
-def live_work_step_count(st):
+def live_work_step_count(st, *, gate_close=False):
     """Nodes that prove the runner still owns live workflow work.
 
     Only verified active work counts: rows derived `running` (verified active
-    spawns / draining fanouts) PLUS armed machine wait gates the read model
-    stamped `parked` from a valid, non-ended park mirror **only while the
-    run has no current terminal close event** (a retained mirror from an
-    earlier park is not proof the scheduler is still working it — a RunBudget
-    skip-debt refusal retrying its terminal failure wake keeps the mirror on
-    disk while the runner is closing). A pending node whose dependencies
-    merely look ready is NOT evidence either: the scheduler may have refused
-    to launch it. A closing runner has every workflow node settled and no
-    live armed gate, so this reads 0 and the run stays terminal as on main.
+    spawns / draining fanouts), armed machine wait gates the read model
+    stamped `parked` from a valid, non-ended park mirror, AND pending nodes
+    whose open `seat.wait` belongs to the current execution (the runner is
+    queued on the global seat semaphore and will take the freed seat — the
+    same scheduler that owns the failed run's remaining lanes). `gate_close`
+    suppresses the seat wait once the current execution published a terminal
+    close, exactly as the parked arm does for a retained mirror. All of this
+    is **only while the run has no current terminal close event** (a retained
+    mirror from an earlier park is not proof the scheduler is still working
+    it — a RunBudget skip-debt refusal retrying its terminal failure wake
+    keeps the mirror on disk while the runner is closing). A pending node
+    whose dependencies merely look ready is NOT evidence either: the
+    scheduler may have refused to launch it. A closing runner has every
+    workflow node settled and no live armed gate or seat wait, so this reads
+    0 and the run stays terminal as on main.
     """
     nodes = st.get("nodes") if isinstance(st, dict) else None
     if not isinstance(nodes, dict):
@@ -9202,6 +9208,9 @@ def live_work_step_count(st):
             live += 1
         elif (s == "pending" and n.get("type") == "gate"
               and isinstance(n.get("parked"), dict)):
+            live += 1
+        elif (s == "pending" and not gate_close
+              and isinstance(n.get("seat_wait"), dict)):
             live += 1
     return live
 
@@ -9222,15 +9231,17 @@ def failed_run_still_working(r, st, *, honor_abort=True, require_running_steps=F
 
     The API's `terminal` stamp passes require_running_steps=True: a live
     runner with no workflow work left (no running step, no ready pending node,
-    no armed machine gate the runner is polling) is closing — terminal
-    run.failed wake retries, on_exit after the exit receipt — so the run stays
-    terminal as on main and the desktop renders Failed, never Running.
+    no armed machine gate the runner is polling, no open seat wait of the
+    current execution) is closing — terminal run.failed wake retries, on_exit
+    after the exit receipt — so the run stays terminal as on main and the
+    desktop renders Failed, never Running.
     """
     if not isinstance(st, dict) or st.get("status") != "failed" or not st.get("runner_live"):
         return False
-    if require_running_steps and live_work_step_count(st) < 1:
-        return False
     r = Path(r)
+    if require_running_steps and live_work_step_count(
+            st, gate_close=latest_gate_close_event(r) is not None) < 1:
+        return False
     if (r / "stop.request").exists():
         return False
     return not (honor_abort and run_abort_flag(r))
