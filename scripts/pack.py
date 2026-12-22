@@ -470,8 +470,9 @@ DENIED_PATHS = frozenset({
 # tests/test_live_failed_unchanged_ivag0.mjs; plus two held-run members
 # tests/test_live_held_run_ivag0.py, tests/test_live_held_run_ui_ivag0.mjs;
 # est-aszfy: one added member tests/test_deferred_hold_pick_aszfy.py;
-# merged union; no removals or mode changes; 758 members.
-APPROVED_MEMBERS_SHA256 = "2a4a5b528595e5338caec1cf34db81ff63a1ef75013b3dbe628ae44f6edf85d0"
+# merged union with est-s93sn's one added member tests/test_node_id_casefold_s93sn.py;
+# no removals or mode changes; 759 members.
+APPROVED_MEMBERS_SHA256 = "ebe136627d2e5cbd9961019bb5de025191429e8c26178faa9e86134df381a727"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
