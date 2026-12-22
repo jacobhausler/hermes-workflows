@@ -1899,6 +1899,13 @@
     "after": []
   },
   {
+    "case": "test_node_id_casefold_s93sn.py",
+    "tier": 1,
+    "burn": "est-s93sn",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_node_metrics_receipt_r4.py",
     "tier": 1,
     "burn": "est-only",
