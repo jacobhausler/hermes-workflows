@@ -39,8 +39,9 @@ Fan-out resolution is a policy, not only quorum. Waves of three or more default
 to an implicit majority race: un-started lanes cancel at quorum, while running
 lanes finish; waves of one or two wait for every item. Set `quorum_mode: "all"`
 to wait for every item and need a majority, `quorum_mode: "settle"` to wait for
-the whole wave and need one committed `done` or `partial` item (zero qualifying
-items fails quorum; failed items remain in `all_results`), or `quorum: N` to race
+the whole wave and need one committed `done` or `partial` item for quorum (zero
+qualifying items fails quorum; stop, budget, policy and commit-gate outcomes
+still apply; failed items remain in `all_results`), or `quorum: N` to race
 at an explicit threshold;
 `quorum_drain_s` bounds a race's drain.
 
@@ -265,9 +266,11 @@ without the optional patches:
 |---|---|---|
 | Graphs, fan-outs, gates, steer, resume, desktop view, cards | Works | Works |
 | A node that names its own `model` and `provider` | Refused at child resume (`route_inexpressible`); use a `profile:` node per route | Works with the create-policy patch |
-| `mode: "single_call"` (one model call, no tools) | Refused at child resume (`route_inexpressible`); use an ordinary agent node | Works with the create-policy patch |
-| `max_api_calls` on a node | The node runs, but the limit is not enforced; use `timeout` to stop it | Same; neither patch adds the limit |
-| A child that dies on its `max_turns` cap | `error_class: unknown`, with partial output and the child log preserved | `error_class: cap_exhausted`, with the loop's reason |
+| `mode: "single_call"` (one tools-free model response per attempt, with one possible schema correction) | Refused at child resume (`route_inexpressible`); use an ordinary agent node | Works with the create-policy patch |
+| `max_api_calls` on a node | The node runs, but the limit is not enforced; `timeout` bounds the runner's wait on the node, not provider requests | Same; neither patch adds the limit |
+| A child that dies on its core session turn cap | `error_class: unknown`, with partial output and the child log preserved | `error_class: cap_exhausted`, with the loop's reason |
+
+An authored `max_turns` is an advisory cue; the core session policy owns the actual turn cap.
 
 **Per-node model/provider pins** need a core that carries the gateway
 create-policy fix (`workflow-create-policy`, P07). Without it, choose a route by

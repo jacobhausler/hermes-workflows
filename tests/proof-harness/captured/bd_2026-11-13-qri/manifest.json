@@ -14,8 +14,8 @@
     "merge_base_origin_main": "c94874af6863bad531ef97ed0b115aca7554e0da"
   },
   "app": {
-    "repo": "~/code/hermes-agent-proof-qri6",
-    "hermes_version": "Hermes Agent v0.23.3+984.g0f602c5 (2026.9.24) · stable · local 0f602c5f6f18\nInstall directory: ~/code/hermes-agent-proof-qri6\nInstall method: git\nPython: 3.14.9\nOpenAI SDK: 2.54.0\nUpdate available — run 'hermes update'",
+    "repo": "<isolated-checkout>/hermes-agent",
+    "hermes_version": "Hermes Agent v0.23.3+984.g0f602c5 (2026.9.24) · stable · local 0f602c5f6f18\nInstall directory: <isolated-checkout>/hermes-agent\nInstall method: git\nPython: 3.14.9\nOpenAI SDK: 2.54.0\nUpdate available — run 'hermes update'",
     "commit": "0f602c5f6f18615632535251d62a2db74ce93b69",
     "dirty_entries": 1,
     "package_version": "0.0.0",
@@ -25,7 +25,7 @@
   "seeds": {
     "held_gate_run": {
       "kind": "engine_seed",
-      "run_id": "20261124-110709-ui2-proof-gate",
+      "run_id": "20990101-000104-ui2-proof-gate",
       "graph_sha256": "325debf66509feaed3d73c05b4368ee471460af79a4b3f6bccb54418b0714c85"
     }
   },

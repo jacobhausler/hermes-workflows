@@ -2,7 +2,7 @@
 session_ids must land in CHRONOLOGY order so the selector (last entry) opens
 the NEWEST recorded attempt.
 
-Astra's reproduction (additional-boundaries.py): one skey with attempts #a2 at
+Review reproduction (additional-boundaries.py): one skey with attempts #a2 at
 time 2 and #a10 at time 10 folded to [newer, older] because the metrics SELECT
 ordered by `title` first — and `...#a10` sorts lexicographically BEFORE
 `...#a2`. The UI (desktop/plugin.js latestStoredSessionId) takes the last

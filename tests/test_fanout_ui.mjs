@@ -183,7 +183,7 @@ const load = run => {
 }
 // 9. RC ch4 (bd_2026-11-13-33h) MF1 synthetic regression — CLEARLY SYNTHETIC:
 //    parent done + raw child 'partial', no borrowed metrics. The frozen shelf
-//    fixture (research ui2/synthesis/fixtures-real/20990101-000042-fixturexxxxxx.json,
+//    fixture (synthetic 20990101-000042-fixturexxxxxx.json,
 //    sha256 8ad015ceb58e0dd8e61d017a279e654c5c33bd70ffcbfcbf159b4e7ae5139922)
 //    reads done for parent AND children and is preserved byte-for-byte — the
 //    source was NOT rewritten to fit the audit; this synthetic row exercises

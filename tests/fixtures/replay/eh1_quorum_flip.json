@@ -24,7 +24,7 @@
     "inputs_matched": "82/82 pins, 41 directories, 0 mismatches",
     "research_paths": {
       "replay_root": "phase-s2/quorum-replay (research host, not vendored here)",
-      "drift_guard": "20261122-121032-wave6-council events.jsonl/graph.json re-pin W2->W3; old pin exits 2"
+      "drift_guard": "20990101-000042-wave6-council events.jsonl/graph.json re-pin W2->W3; old pin exits 2"
     },
     "owner_ruling": "bd_2026-11-13-3ia (2026-11-24): FLIP AS RECOMMENDED"
   },
@@ -66,7 +66,7 @@
     "max_faster_seconds": 2642.0,
     "named_waves": {
       "wave6-council-critics": "row equals the preserved W2 row; no would-cancel items",
-      "20261122-201136 crew": "loses its late PARTIAL item, not a late_done answer"
+      "20990101-000043 crew": "loses its late PARTIAL item, not a late_done answer"
     },
     "zero_loss_gate": {
       "completed_answers_dropped_by_shipped_default": 0,

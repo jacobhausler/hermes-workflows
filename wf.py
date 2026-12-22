@@ -11541,8 +11541,10 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
                 kind="max_provider_requests_unsupported",
                 detail="child CLI does not advertise --max-provider-requests; "
-                       "flag omitted; the runner-side telemetry ceiling still "
-                       "applies to the declared max_api_calls")
+                       "native cap flag omitted, so no hard request cap is "
+                       "enforced; the runner-side telemetry ceiling applies "
+                       "only when attempt telemetry (a sidecar) is available, "
+                       "and gateway-run stock children write none")
     if node.get("model"): cmd += ["-m", node["model"]]
     if node.get("provider"): cmd += ["--provider", node["provider"]]
     # est-3acn #483 (the est-yq2xq funnel strip is DELETED — the gateway ships

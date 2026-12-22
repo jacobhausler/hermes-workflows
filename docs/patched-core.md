@@ -57,8 +57,8 @@ profile name on the node instead of `model`/`provider`:
 ```yaml
 # <profile home>/config.yaml
 model:
-  provider: lite-llm
-  default: ds4.1
+  provider: my-provider
+  default: my-model
 ```
 
 ```json

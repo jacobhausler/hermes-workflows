@@ -38,14 +38,15 @@ version with a stated requirement refuses too: a runner that cannot prove it is 
 not assumed new enough; with NO declared floor an unknown version never blocks. Absent key =
 no check, byte-identical old behavior.
 
-A graph that uses any 2.9.0 authoring feature — an agent node's `mode` (including
-`mode: "single_call"`), the `exec` node type or any of its fields (`argv`, `cwd`, `timeout`,
-`stdin`, `parse`, `read_file`, `expect_exit`), `include[].after`, or
+A graph that uses any 2.9.0 authoring feature — an agent node's `read_only` or `mode`
+(including `mode: "single_call"`), the `exec` node type or any of its fields (`argv`, `cwd`,
+`timeout`, `stdin`, `parse`, `read_file`, `expect_exit`), `include[].after`, or
 `fanout.quorum_mode: "settle"` — should declare `requires_plugin: "2.9.0"` so an older door
-fails fast and names the floor instead of refusing a nested key as unknown. Their scoped
-floors live in `wfcommon.NESTED_GRAMMAR_MIN_VERSION`, separate from `GRAPH_KEY_MIN_VERSION`
-and top-level admission: `mode`, `argv` and the other nested fields are NOT legal at graph
-root (they stay unknown graph keys there).
+fails fast and names the floor instead of refusing a nested key as unknown. The nested
+fields' scoped floors live in `wfcommon.NESTED_GRAMMAR_MIN_VERSION` (the `read_only` floor
+stays its existing `GRAPH_KEY_MIN_VERSION` row), separate from top-level admission: `mode`,
+`argv` and the other nested fields are NOT legal at graph root (they stay unknown graph keys
+there), and graph-root admission is unchanged.
 
 ## Wake noise: tiers, and the `[SILENT]` verdict (optional)
 
@@ -111,9 +112,9 @@ fact it is — the validator refuses such a graph with one error naming both ids
 
 ### Tools-free single-call mode (`mode: "single_call"`)
 
-`mode` on an agent node selects the execution mode: omitted or `"agent"` is the ordinary agent spawn (byte-identical to before); `"single_call"` is the tools-free one-model-call node the `/swarm` Stage 0 reducer and cheap structured extraction use in place of a full agent. A `single_call` node makes one tools-free model response per attempt with the node's `schema` as the reply contract (same reply-contract/schema/correction law as any agent node; a schema miss can trigger one correction attempt, so one node can observe up to two spawns) and holds ZERO tools: the spawn argv carries the CLI's explicit empty toolset selection (`-t ,`, which the CLI's policy splitter reads as `toolsets: []` — the core's documented zero-tools form, `tools/toolsets.py`: "an explicitly saved empty list means zero toolsets with no MCP merge"). The proof lives at the child boundary, not in prompt prose: for a completed single response the child session's tool pin is `{"tools": []}` and its recorded `api_call_count` is 1 with `tool_call_count` 0. No tools means no tool loop exists to run away.
+`mode` on an agent node selects the execution mode: omitted or `"agent"` is the ordinary agent spawn (byte-identical to before); `"single_call"` is the tools-free single-response-per-attempt node the `/swarm` Stage 0 reducer and cheap structured extraction use in place of a full agent. A `single_call` node makes one tools-free model response per attempt with the node's `schema` as the reply contract (same reply-contract/schema/correction law as any agent node; a schema miss triggers one correction attempt, so one node can observe up to two spawns) and holds ZERO tools: the spawn argv carries the CLI's explicit empty toolset selection (`-t ,`, which the CLI's policy splitter reads as `toolsets: []` — the core's documented zero-tools form, `tools/toolsets.py`: "an explicitly saved empty list means zero toolsets with no MCP merge"). The proof lives at the child boundary, not in prompt prose: for a completed single response the child session's tool pin is `{"tools": []}` and its recorded `api_call_count` is 1 with `tool_call_count` 0. No tools means no tool loop exists to run away.
 
-A node that wants no model pin needs none — an unset `model`/`provider` uses the seat default route, so cheap `/swarm` rows stay unpinned. The mode's budget is small and baked by `apply_graph_defaults` from `wfcommon.SINGLE_CALL_PRESET`: `max_turns: 2` (one tools-free model response per attempt plus headroom for the one schema-correction retry) and `timeout: 300` (five minutes); an author may set a smaller `timeout`, and `max_turns` may not exceed 2 (refused at the door, along with `fanout`, `repo`, `publishes`, `bead_close` and `shape`, which all need tools or a multi-turn agent run). The budget cue is skipped for a single-call node (it cannot persist work). Typed failures are the ordinary agent classes: a reply outside schema takes one correction retry then `error_class:"schema"`; a child create death stays `session_create_failed`; a wall kill stays `timeout`. A core that refuses the empty toolset selection fails the child create typed rather than silently falling back to default toolsets. Unpatched stock Hermes is such a core (measured on 1.0.4 and 1.0.8): it drops `-t` when it creates the titled session, then refuses it on attach, so the node fails `route_inexpressible`. The optional create-policy patch (`patches/`) fixes it on its target, Hermes Agent 1.0.4; on unpatched stock Hermes use an ordinary agent node instead.
+A node that wants no model pin needs none — an unset `model`/`provider` uses the seat default route, so cheap `/swarm` rows stay unpinned. The mode's budget is small and baked by `apply_graph_defaults` from `wfcommon.SINGLE_CALL_PRESET`: `max_turns: 2` (one tools-free model response per attempt plus headroom for the one schema-correction retry) and `timeout: 300` (five minutes); an author may set a smaller `timeout`, and `max_turns` may not exceed 2 (refused at the door, along with `fanout`, `repo`, `publishes`, `bead_close` and `shape`, which all need tools or a multi-turn agent run). `timeout` bounds the runner's wait on the node, not provider requests; the authored `max_turns` is an advisory cue, while a core session policy owns the actual turn cap. The budget cue is skipped for a single-call node (it cannot persist work). Typed failures are the ordinary agent classes: a reply outside schema takes one correction retry then `error_class:"schema"`; a child create death stays `session_create_failed`; a wall kill stays `timeout`. A core that refuses the empty toolset selection fails the child create typed rather than silently falling back to default toolsets. Unpatched stock Hermes is such a core (measured on 1.0.4 and 1.0.8): it drops `-t` when it creates the titled session, then refuses it on attach, so the node fails `route_inexpressible`. The optional create-policy patch (`patches/`) fixes it on its target, Hermes Agent 1.0.4; on unpatched stock Hermes use an ordinary agent node instead.
 
 ### Deterministic command node (`type: "exec"`)
 

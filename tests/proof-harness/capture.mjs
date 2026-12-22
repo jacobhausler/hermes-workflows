@@ -2038,7 +2038,7 @@ async function ensureBackend(routeProfile, opts) {
   __host.onEnsure()
   return {
     mode: 'local',
-    baseUrl: 'http://hermes.local',
+    baseUrl: 'http://127.0.0.1',
     gatewayEndpoint: __host.isFirstDispatch() ? __host.expected.owner.endpoint : null,
     epoch: 1,
   }
