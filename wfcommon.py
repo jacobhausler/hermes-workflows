@@ -4408,6 +4408,11 @@ def _run_contract_refer_keys(graph):
             if isinstance(t, str):
                 for m in _RUN_CONTRACT_REF.finditer(t):
                     out.add(m.group(1))
+        for _lbl, _p in _include_bead_close_fields(n):
+            t = _include_get(n, _p)
+            if isinstance(t, str):
+                for m in _RUN_CONTRACT_REF.finditer(t):
+                    out.add(m.group(1))
     # est-bwv0h: where/by slots are refs too — a tune knob that drives presence or
     # patching is consumed AT THE DOOR, so a gate-driven key is never dead.
     # est-7m6wv P-04: and every string leaf inside a by-patch is operative text
@@ -4810,11 +4815,12 @@ def _run_ref_scan(graph, safe_nodes):
 #   * deterministic namespacing: id -> `<alias>__<inner-id>` (double underscore,
 #     never a dot — ids double as nodes/<id>.json basenames and `out.<id>` syntax),
 #     length-checked against ID_OK's 64-char cap: on overflow REFUSE, never truncate.
-#   * six id-ref surfaces rewritten in lockstep inside the subtree: after, inputs
-#     heads, requires keys, fanout.items_from head AND its after entry (the
-#     items_from head must remain a direct after parent, :914-920), fanout.ledger
-#     source heads (#85, rewritten by _ledger_ref_rewrite in both passes), and
-#     `when` out.<id>. paths. `when` heads are NOT existence-checked by the validator
+#   * id-ref surfaces rewritten in lockstep inside the subtree: after, inputs
+#     heads, requires keys, rework.to, fanout.items_from head AND its after entry
+#     (the items_from head must remain a direct after parent, :914-920),
+#     fanout.ledger source heads (#85, rewritten by _ledger_ref_rewrite in both
+#     passes), and `when` out.<id>. paths. `when` heads are NOT existence-checked
+#     by the validator
 #     (:1298-1309 parses structure only), so this pass validates them against the
 #     namespace-local id set itself — a missed rewrite is a silent gate-fire failure.
 #   * seed contract: include `seeds` render {run.KEY} INSIDE the included subtree
@@ -4828,9 +4834,11 @@ def _run_ref_scan(graph, safe_nodes):
 # Constants here MIRROR the door's (GRAPH_MAX_BYTES __init__.py:51); the door owns
 # its copies and may re-check the merged artifact with its own caps after expansion.
 INCLUDE_DEPTH_MAX = 4        # nested composites: A includes B includes C includes D
-INCLUDE_NODES_MAX = 256      # merged node-count cap (tunable)
+INCLUDE_NODES_MAX = 256      # merged node-count cap (default; knob below)
+INCLUDE_NODES_ENV = "WORKFLOW_INCLUDE_NODES_MAX"
+INCLUDE_NODES_RANGE = (64, 1024)   # clamp for the env knob
 INCLUDE_BYTES_MAX = 1024 * 1024   # merged bytes cap, mirrors door GRAPH_MAX_BYTES
-INCLUDE_KEYS = {"as", "use", "seeds", "exports"}
+INCLUDE_KEYS = {"as", "use", "seeds", "exports", "after"}
 # No hyphen, no dots: an alias becomes the head prefix of generated ids, and ids
 # appear inside `when` out.<id> paths — WHEN_TOKEN (:1738) lexes heads as
 # [A-Za-z0-9_.] only, so a hyphenated alias + a child when-gate would make the
@@ -4846,6 +4854,33 @@ _INCLUDE_RUN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 _INCLUDE_ABS_PATH = re.compile(
     r"(?<![\w~./:-])(?:/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+|~(?:/[A-Za-z0-9._-]+)+)")
 _INCLUDE_NS_SEP = "__"
+
+
+def _include_nodes_max():
+    """Effective merged-node cap: WORKFLOW_INCLUDE_NODES_MAX clamped to
+    INCLUDE_NODES_RANGE, default INCLUDE_NODES_MAX (256). Malformed env falls
+    back to the default; the effective number always rides the refusal text."""
+    raw = os.environ.get(INCLUDE_NODES_ENV)
+    if raw is None:
+        return INCLUDE_NODES_MAX
+    try:
+        v = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return INCLUDE_NODES_MAX
+    lo, hi = INCLUDE_NODES_RANGE
+    return max(lo, min(hi, v))
+
+
+def _include_bead_close_fields(node):
+    """Opaque bead_close ref fields (store/id/actor) that join the {run.KEY}
+    seed/render surface: a shelf row closes a launch-time bead. Kept SEPARATE
+    from _include_text_fields so scratch-path detection (store is a path) and
+    the prose-surface walker stay unchanged."""
+    bc = node.get("bead_close")
+    if isinstance(bc, dict):
+        for k in ("store", "id", "actor"):
+            if isinstance(bc.get(k), str):
+                yield f"bead_close.{k}", ("bead_close", k)
 
 
 def _include_error(alias, msg):
@@ -5132,6 +5167,11 @@ def _include_namespace_child(child, alias, library_name):
                            for ref in n["inputs"]]
         if isinstance(n.get("requires"), dict):
             n["requires"] = {ns.get(k, k): v for k, v in n["requires"].items()}
+        if isinstance(n.get("rework"), dict) and isinstance(n["rework"].get("to"), str):
+            # est-h2pna: rework.to is a node-id ref surface like after/inputs —
+            # an included row with a bonded loop otherwise expands to a bare
+            # `to: "fixer"` and the door refuses it (must name an existing id).
+            n["rework"] = dict(n["rework"], to=ns.get(n["rework"]["to"], n["rework"]["to"]))
         fo = n.get("fanout")
         _led = _fanout_ledger_rewrite(fo, lambda h: ns.get(h, h))
         if _led is not None:
@@ -5214,6 +5254,7 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
     includes = graph["include"]
     if not isinstance(includes, list) or not includes:
         own(None, "include must be a non-empty list of {as, use, seeds?, exports?} directives")
+    _nodes_max = _include_nodes_max()
 
 
     # Issue #192 (PR#84 follow-up, D15-sibling): a malformed PARENT id (truthy but
@@ -5248,6 +5289,13 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
                        f"[a-z0-9_.-], <= 64 chars)")
         if "exports" in inc and not isinstance(inc["exports"], dict):
             own(alias, "exports must be an object {inner_id: public_name}")
+        if "after" in inc:
+            af = inc["after"]
+            if not isinstance(af, list) or not af:
+                own(alias, "after must be a non-empty list of node references")
+            for j, ref in enumerate(af):
+                if not isinstance(ref, str) or not ref.strip():
+                    own(alias, f"after[{j}] must be a non-empty string")
         if alias in aliases:
             own(alias, "duplicate alias — two includes share the alias "
                        f"{alias!r} (every alias must be unique)")
@@ -5266,6 +5314,7 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
     child_scratch_seen = set()                   # paths in previously expanded graphs
     child_policies = []                          # [(alias, forbidden_models)] to union at fuse
     child_require_aliases = []                   # [(alias, bool)] — require_model floor
+    inc_after_claims = []                        # [(alias, child_nodes, own_ns, own_publics, after)]
     parent_scratch = set()
     for n in nodes:
         parent_scratch.update(_include_scratch_paths(n))
@@ -5341,6 +5390,10 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
                     # path was fanout, so options[i] and wait.until_argv[i]
                     # could never land (PR#84 round-2 fix caution).
                     n = _include_set(n, path, val)
+                for label, path in _include_bead_close_fields(n):
+                    val = _include_render(_include_get(n, path), seeds, fanout=False,
+                                          alias=alias, where=f"node {n['id']} {label}")
+                    n = _include_set(n, path, val)
                 rendered.append(n)
             child_nodes = rendered
 
@@ -5385,11 +5438,17 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
             alias_of_inner.setdefault(n["id"], alias)
         full_ns |= nsset
         merged.extend(child_nodes)
+        if isinstance(inc.get("after"), list):
+            inc_after_claims.append(
+                (alias, child_nodes, set(nsset),
+                 {v for v in (inc.get("exports") or {}).values()
+                  if isinstance(v, str)} if isinstance(inc.get("exports"), dict) else set(),
+                 list(inc["after"])))
 
         # --- per-include merged-size guards ---
-        if len(expanded) + len(merged) > INCLUDE_NODES_MAX:
+        if len(expanded) + len(merged) > _nodes_max:
             own(alias, f"merged graph would exceed the node-count cap "
-                       f"({INCLUDE_NODES_MAX}) — the include pushes the composite "
+                       f"({_nodes_max}) — the include pushes the composite "
                        f"past the materialize budget")
         candidate = json.dumps(dict(graph, nodes=expanded + merged), sort_keys=True,
                                ensure_ascii=False, separators=(",", ":"))
@@ -5412,6 +5471,34 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
             own(alias, f"exports public name {public!r} shadows an existing "
                        f"node id or include alias")
 
+    # --- include[].after: wire each include's ROOTS in the parent namespace ---
+    # Resolved after namespacing and the parent-ref sites (full_ns / exports_map
+    # are closed): each entry names a parent node id, a literal alias__id of
+    # another include, or an exported public name. A ref into the include's own
+    # subtree, an unknown ref, or a malformed list refuses naming include:<alias>;
+    # cycles fall to the existing full validation. Absent key = untouched bytes.
+    for alias, cnodes, own_ns, own_publics, after_list in inc_after_claims:
+        resolved = []
+        for ref in after_list:
+            if ref in own_ns or ref in own_publics:
+                own(alias, f"after entry {ref!r} names a node inside this "
+                           f"include's own subtree — an include cannot wait on itself")
+            if ref in exports_map:
+                tgt = exports_map[ref]
+                if tgt in own_ns:
+                    own(alias, f"after entry {ref!r} names a node inside this "
+                               f"include's own subtree — an include cannot wait on itself")
+                resolved.append(tgt)
+            elif ref in parent_ids or ref in full_ns:
+                resolved.append(ref)
+            else:
+                own(alias, f"after entry {ref!r} names an unknown node — expected "
+                           f"a parent node id, an '<alias>__<id>' of another "
+                           f"include, or an exported public name")
+        for n in cnodes:
+            if not n.get("after"):
+                n["after"] = list(resolved)
+
     # --- parent ref sites rewritten against the include boundary (step 7) ---
     def map_site(nid, site, h):
         return _rewrite_parent_head(h, parent_ids, full_ns, set(aliases), exports_map,
@@ -5431,6 +5518,9 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
         if isinstance(n.get("requires"), dict):
             n["requires"] = {map_site(nid, "requires", k): v
                              for k, v in n["requires"].items()}
+        if isinstance(n.get("rework"), dict) and isinstance(n["rework"].get("to"), str):
+            n["rework"] = dict(n["rework"],
+                               to=map_site(nid, "rework.to", n["rework"]["to"]))
         fo = n.get("fanout")
         new_item_head = None
         _led = _fanout_ledger_rewrite(fo, lambda h: map_site(nid, "fanout.ledger", h))
@@ -5505,9 +5595,9 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
     # ref rewrite and the policy merge just happened. Re-check the FINAL fused
     # artifact (door's graph.json write form) against both caps — an oversized
     # composite must refuse here, not ship bytes the door will clip or choke on.
-    if len(fused["nodes"]) > INCLUDE_NODES_MAX:
+    if len(fused["nodes"]) > _nodes_max:
         own(None, f"expanded graph exceeds the node-count cap "
-                  f"({INCLUDE_NODES_MAX}: {len(fused['nodes'])} nodes) after the "
+                  f"({_nodes_max}: {len(fused['nodes'])} nodes) after the "
                   f"parent-reference rewrite")
     if len(json.dumps(fused).encode()) > INCLUDE_BYTES_MAX:
         own(None, f"expanded graph exceeds the size cap ({INCLUDE_BYTES_MAX} "
@@ -5568,8 +5658,10 @@ def include_provenance(graph, library_reader):
             if not isinstance(entry, dict):
                 raise ValueError(f"include '{alias}': library entry {use!r} is not "
                                  f"a graph object")
-            out.append({"alias": alias, "name": use,
-                        "source_digest": source_digest(entry)})
+            out.append({**{"alias": alias, "name": use,
+                           "source_digest": source_digest(entry)},
+                        **({"after": list(inc["after"])}
+                           if isinstance(inc.get("after"), list) else {})})
             walk(entry, alias, chain + (use,))
     if isinstance(graph, dict):
         walk(graph, "", ("<graph>",))
