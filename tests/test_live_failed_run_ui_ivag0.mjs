@@ -194,8 +194,10 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
       'shipped CSS pins the dock count non-shrinking and nowrap')
     assert.ok(/\.wf-fleet-prefix-word \{[^}]*text-overflow: ellipsis;[^}]*flex: 0 0 auto;/.test(mod.MOTION_CSS),
       'review 382: the dock status word never shrinks below its own width')
-    assert.ok(/\.wf-fleet-fact > \.wf-fleet-prefix \{[^}]*min-width: auto;/.test(mod.MOTION_CSS),
+    assert.ok(/\.wf-fleet-fact > \.wf-fleet-prefix \{ flex: 0 1 auto; min-width: auto; display: inline-flex;/.test(mod.MOTION_CSS),
       'review 382: the dock prefix floors at the word+count min-content instead of shrinking the word')
+    assert.ok(/\.wf-fleet-fact > \.wf-fleet-prefix \{ flex: 0 1 auto; min-width: auto; \}/.test(mod.MOTION_CSS),
+      'review 382: the narrow dock prefix keeps the same word+count floor')
 
     const trayTree = mod.RunTrayRunRow({ run: row, open: false, onToggleRow: () => {}, onOpenPane: () => {} })
     const chip = walk(trayTree).find(n => n.props && typeof n.props.className === 'string' && n.props.className.includes('wf-tray-status'))
@@ -204,7 +206,7 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
     assert.ok(chip && chip.props.className.includes('has-live'), 'tray status chip uses the has-live arm')
     assert.ok(tlive && tlive.props.children === ' · 4 failed', 'tray live span carries the exact failed count')
     assert.ok(openBtn, 'tray Open control is rendered')
-    assert.ok(/\.wf-tray-status\.has-live \{[^}]*flex: 0 0 auto;/.test(mod.MOTION_CSS),
+    assert.ok(/\.wf-tray-status\.has-live \{ display: inline-flex; align-items: baseline; flex: 0 0 auto;/.test(mod.MOTION_CSS),
       'review 382: the tray status chip (word + count) never shrinks')
     assert.ok(/\.wf-tray-status\.has-live \.wf-tray-word \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
       'review 382: the tray status word keeps its full painted width beside the count')
