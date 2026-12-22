@@ -70,7 +70,7 @@ try {
   function heldFixture({ running }) {
     const gate = { id: 'ask', question: 'Ship the fixture?', options: ['ship', 'hold'], context: null }
     const row = {
-      id: '20261222-151001-ivag0-held-fixture',
+      id: '20991222-151001-ivag0-held-fixture',
       name: 'synthetic-held-run',
       lane_key: 'team/synthetic-held-run',
       status: 'held', terminal: false, runner_live: running,
@@ -104,7 +104,7 @@ try {
 
   function failedClosingFixture({ exitReceipt }) {
     const row = {
-      id: '20261222-151002-ivag0-closed-failed',
+      id: '20991222-151002-ivag0-closed-failed',
       name: 'synthetic-closed-failed',
       status: 'failed', terminal: true, runner_live: true,
       nodes_done: 1, nodes_skipped: 0, nodes_total: 2,

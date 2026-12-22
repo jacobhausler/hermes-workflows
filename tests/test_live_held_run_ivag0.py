@@ -128,7 +128,7 @@ def make_failed(rid, *, working):
 
 
 try:
-    working = make_run("20261222-151001-ivag0-held-working", running=True, locked=True)
+    working = make_run("20991222-151001-ivag0-held-working", running=True, locked=True)
     st = W.run_state(working)
     check("real held run with a working sibling: status held, slow node running",
           st.get("status") == "held" and st["nodes"]["slow"]["status"] == "running"
@@ -165,7 +165,7 @@ try:
           (full.get("nodes") or {}).get("slow", {}).get("status") == "running")
 
     # ---- quiet held: nothing running carries no new stamp and matches main ----
-    quiet = make_run("20261222-151002-ivag0-held-quiet", running=False, locked=False)
+    quiet = make_run("20991222-151002-ivag0-held-quiet", running=False, locked=False)
     q_st = W.run_state(quiet)
     check("quiet held run: status held, no running step",
           q_st.get("status") == "held" and getattr(W, "running_step_count", lambda s: 0)(q_st) == 0
@@ -181,9 +181,9 @@ try:
               json.dumps({k: payload.get(k) for k in ("status", "terminal", "nodes_running")}))
 
     # ---- census summary is all-census and counts a live failed rollup as running
-    live_failed = make_failed("20261222-151003-ivag0-failed-working", working=True)
-    make_failed("20261222-151004-ivag0-failed-closing", working=False)
-    done = RUNS / "20261222-151005-ivag0-done"
+    live_failed = make_failed("20991222-151003-ivag0-failed-working", working=True)
+    make_failed("20991222-151004-ivag0-failed-closing", working=False)
+    done = RUNS / "20991222-151005-ivag0-done"
     (done / "nodes").mkdir(parents=True)
     done_graph = {"name": "done", "nodes": [{"id": "d", "type": "agent"}]}
     (done / "graph.json").write_text(json.dumps(done_graph))

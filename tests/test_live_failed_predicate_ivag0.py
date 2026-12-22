@@ -180,6 +180,12 @@ try:
           and waited.get("terminal") is False,
           json.dumps({k: waited.get(k) for k in ("status", "terminal")}))
 
+    # ---- redrive refuses the live failed rollup as on main -------------------
+    rd_res = door.act_redrive({"run_id": live_r.name}) or {}
+    check("redrive refuses the live failed rollup as on main",
+          rd_res.get("ok") is not True and "runner alive with failed lanes" in str(rd_res.get("error")),
+          json.dumps(rd_res)[:240])
+
     # ---- steer accepts a live sibling on the failed rollup -------------------
     st_res = door.act_steer({"run_id": live_r.name, "node": "slow1", "text": "ivag0 steer"}) or {}
     check("steer accepts a live sibling on the failed rollup (behaves as on main)",
@@ -233,14 +239,21 @@ try:
     # ---- a closing failure (lock held, no step working) stays terminal as on main
     close_r = make_fixture("ivag0-closing", live=True, working=False)
     close_st = W.run_state(close_r)
+
+    def stamp_pred(run_dir, state):
+        try:
+            return pred(run_dir, state, require_running_steps=True)
+        except TypeError:
+            return None  # pre-review predicate cannot express the closing guard
+
     check("closing failure (live lock, all steps settled): stamp predicate false",
-          pred(close_r, close_st, require_running_steps=True) is False,
+          stamp_pred(close_r, close_st) is False,
           json.dumps({k: close_st.get(k) for k in ("status", "runner_live")}))
     check("closing failure: door contract (steer/stop/kill) stays main's default",
           pred(close_r, close_st) is True,
           json.dumps({k: close_st.get(k) for k in ("status", "runner_live")}))
     check("closing failure: no node is shown running",
-          W.running_step_count(close_st) == 0)
+          getattr(W, "running_step_count", lambda s: -1)(close_st) == 0)
     for label, payload in (
             ("act_status", door.act_status({"run_id": close_r.name}) or {}),
             ("act_list", next((x for x in (door.act_list({}) or {}).get("runs", [])
@@ -253,7 +266,7 @@ try:
     post_r = make_fixture("ivag0-postmortem", live=True, working=False, exit_receipt=True)
     post_st = W.run_state(post_r)
     check("terminal exit receipt with live on_exit lock: stamp predicate false",
-          pred(post_r, post_st, require_running_steps=True) is False,
+          stamp_pred(post_r, post_st) is False,
           json.dumps({k: post_st.get(k) for k in ("status", "runner_live")}))
     post_payload = door.act_status({"run_id": post_r.name}) or {}
     check("terminal exit receipt with live on_exit lock: terminal true",

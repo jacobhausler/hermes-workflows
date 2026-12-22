@@ -17,7 +17,7 @@ const now = Date.now()
 const started = new Date(now - 10 * 3600e3 - 5000).toISOString()
 const updated = new Date(now - 2 * 3600e3).toISOString()
 const base = {
-  id: '20261222-120100-ivag0-settled',
+  id: '20991222-120100-ivag0-settled',
   name: 'synthetic-settled-failed',
   lane_key: 'team/synthetic-settled-failed',
   nodes_done: 2, nodes_skipped: 0, nodes_total: 6, nodes_failed: 4,
