@@ -6429,16 +6429,24 @@ def _wait_receipt_sig(r):
         return None
     return (st.st_mtime_ns, st.st_size)
 
+def _amended_stop(r, st):
+    """A stopped run its owner amended afterwards (est-rmatq). The status stays
+    `stopped` until a runner boots, and that boot accepts exactly this marker
+    pair (wf.py main), so the explicit wait is what starts it."""
+    return (st["status"] == "stopped" and (r / "restart.request").exists()
+            and not (r / "stop.request").exists())
+
 def act_wait(args):
     """Explicit resume/watch verb. Read-only status/list never spawn; wait may
-    resume pending or interrupted work, then block while a verified runner lives."""
+    resume pending, interrupted or stopped-then-amended work, then block while a
+    verified runner lives."""
     r, st, resolved_via = _resolve_read_run(args.get("run_id"))
     if not st:
         return {"error": "unknown run_id"}
     if resolved_via:   # #58: read convenience only — never spawn a runner from a foreign root
         return _wait_foreign(args, st, resolved_via)
     top_alive = None
-    if st["status"] in ("running", "pending", "interrupted"):
+    if st["status"] in ("running", "pending", "interrupted") or _amended_stop(r, st):
         top_alive = bool(st.get("runner_live"))   # A2 one-read law: THE ONE read
         if not top_alive and st.get("runner_lock") == "wedged":
             # #44 escape hatch (automatic half): the lock says HELD while the
@@ -6543,7 +6551,8 @@ def act_wait(args):
         rx = (st.get("runner_exit") or {}).get("reason")
         if rx == "done" and not alive:
             return _echo(act_status(args, _derived=(r, st)))
-        if st["status"] not in ("running", "pending") or not alive:
+        if not alive or (st["status"] not in ("running", "pending")
+                         and not _amended_stop(r, st)):   # booting: marker not consumed yet
             if st["status"] == "interrupted" and top_alive \
                     and _respawn_throttled():
                 time.sleep(0.25)
@@ -7999,6 +8008,9 @@ def act_amend(args):
                    + str(_reload_ev.get("ts") or "unknown")
                    + "; efp replay-skip re-runs changed nodes and everything downstream")
         hint = "the reload is on this run's events.jsonl; continuation is automatic and the owner session wakes at the next transition"
+    elif mode == "consumed" and _amended_stop(r, run_state(r)):
+        applies = "amend durable; the run is stopped and stays stopped until `wait` starts it"
+        hint = "call `wait` to start the run again; finished nodes this amend does not change are kept"
     elif preview.get("will_rerun"):
         applies = ("amend durable; live-runner consume NOT observed inside the handoff window"
                    if mode == "live" else
@@ -8265,7 +8277,7 @@ def act_redrive(args):
     if refusal:
         return refusal
     stop_pending = {"ok": False, "error": "stop pending — the run was stopped, not left failed; "
-                                          "resume a stopped run with `run`/`amend`, redrive refuses"}
+                                          "resume a stopped run with `amend`, then `wait`; redrive refuses"}
     if (r / "stop.request").exists():
         return stop_pending
     wd = _watchdog_module()
