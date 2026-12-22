@@ -136,8 +136,8 @@ tests/fake_bd_close_13z1.py
 tests/test_bead_close_claim_13z1.py
 # ---- est-ikeon (2026-10-21): the bead_close gate on the skip-pass + on_exit edges ----
 # The est-13z1 regression suite that grew onto two more commit edges carries the same
-# estate actor vocabulary as its parent above: "gh-dispatch" as the ASSIGNEE value of a
-# bead row in a FAKE-bd fixture (scrub-list line 23, estate-vocab alternation). The row
+# estate actor vocabulary as its parent above: a second seat as the ASSIGNEE value of a
+# bead row in a FAKE-bd fixture (bead vocabulary). The row
 # is the fixture's ground truth that the read-back gate is pinning a store against — the
 # check is meaningless without an assignee the child may not close as. File-guarded
 # exactly like tests/test_bead_close_claim_13z1.py: the est-867 lesson is that file:LINE

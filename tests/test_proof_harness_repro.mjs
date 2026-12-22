@@ -32,7 +32,7 @@ const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex')
     'run 5m 54s', '20990101-000042-ui2-proof-held', '1 min ago', 'now',
     '2026-11-23T21:00:00', 'runs 1 · running 0 · held 1 · failed 0',
     'UI2 proof: release this held gate after capture?',
-    '@local-40efe64dac6ddd336cd2fc986bfab43033b4bea13f4539bc5a7df5f1b7d3ee06', '<1s>',
+    '@local-3333333333333333333333333333333333333333333333333333333333333333', '<1s>',
     '10:53 PM',
   ].join('\n')
   const masked = maskVolatile(sample)

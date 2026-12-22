@@ -2816,7 +2816,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
 
 export function SessionStrip() {
   // KEY PAIRING (measured 2026-09-26 against this desktop): run.json.owner.session_id
-  // carries the GATEWAY runtime id (`20260923_143041_27e8d2` — state.db sessions.id),
+  // carries the GATEWAY runtime id (`20990101_000101_a1b2c3` — state.db sessions.id),
   // owner.ui_session_id carries the DESKTOP stored id (`3184ce5e`). The SDK names them
   // inversely to intuition: host.state.focusedSessionId is $focusedRuntimeId (the runtime
   // id), host.state.focusedStoredSessionId is the desktop token — the SDK exposes both

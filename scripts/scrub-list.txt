@@ -1,4 +1,4 @@
-# Core-10 committed scrub-grep list (peer-agreed with the austin-exec estate, 2026-10-01).
+# Core-10 committed scrub-grep list (agreed with a peer estate, 2026-10-01).
 # One regex per line (Python `re`, case-insensitive); empty lines and `#` comments ignored.
 # scripts/make_public.py MERGES this with its built-in pattern and audits every copied
 # file with the union — a hit in ANY shipped file that is not allow-listed in
@@ -9,6 +9,9 @@
 #
 # --- hosts & LAN (established: 192.168 + host names) ---
 \b192\.168\.\d{1,3}\.\d{1,3}\b|\b10\.\d{1,3}\.\d{1,3}\.\d{1,3}\b(?![0-9.])|\b172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}\b
+# --- real run and session ids; fixtures use 2099 or 20260101 dates and repeated digits ---
+\b20(?!9|260101)\d{6}[-_]\d{6}[-_][0-9a-z]
+\blocal-(?!0{64}|1{64}|2{64}|3{64})[0-9a-f]{40,}
 # --- Discord snowflake ids (18-19 digits starting 15) ---
 \b15\d{16,17}\b
 # --- estate / internal vocabulary ---

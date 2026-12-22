@@ -5,8 +5,8 @@ The incident (synthetic run, node reconcile): the child's
 fenced answer carried note "est-o90l closed" and the prose line "bead est-o90l
 is closed"; the node committed DONE and the run reached run.done. The bd
 read-back right after run.done said est-o90l was still in_progress, assignee
-gh-dispatch. Prompt law ("close the bead and check it closed") cannot be
-trusted — the assignee guard ('cannot close: assignee is gh-dispatch, actor is
+other-seat. Prompt law ("close the bead and check it closed") cannot be
+trusted — the assignee guard ('cannot close: assignee is other-seat, actor is
 <other>') makes an honest-looking false claim easy to emit. So the RUNNER owns
 the check, the same law #56 owns for effect receipts and 64c6772b owns for
 lanes: a claimed external state change is only believed when the runner reads
@@ -102,7 +102,7 @@ class BeadCloseClaim(unittest.TestCase):
     # ---- (a) THE INCIDENT REGRESSION: a fake child output claims the bead was
     #         closed; the store says in_progress => the check catches it.
     def test_a_false_close_claim_caught(self):
-        self.set_store(**{"est-closed1": {"status": "in_progress", "assignee": "gh-dispatch"}})
+        self.set_store(**{"est-closed1": {"status": "in_progress", "assignee": "other-seat"}})
         r = self.mk("bc-a", [{
             "id": "rec", "type": "agent",
             "goal": 'CLOSE-CLAIM {"result":"done","note":"est-closed1 closed"} post the verdict',
@@ -118,7 +118,7 @@ class BeadCloseClaim(unittest.TestCase):
         row = rec.get("bead_close_receipt")
         self.assertIsInstance(row, dict, "measured read-back must ride the FAILED record")
         self.assertEqual(row.get("observed_status"), "in_progress")
-        self.assertEqual(row.get("assignee"), "gh-dispatch")
+        self.assertEqual(row.get("assignee"), "other-seat")
         self.assertTrue(row.get("ok") is False)
         # the runner ran the store read ITSELF, with bd's own argv shape
         argvs = self.bdlog.read_text().splitlines() if self.bdlog.exists() else []
@@ -144,11 +144,11 @@ class BeadCloseClaim(unittest.TestCase):
     # ---- (c) honest non-claim: child returns close-pending (no claimed=) =>
     #         no store read, node commits done untouched.
     def test_c_close_pending_never_checked(self):
-        self.set_store(**{"est-closed1": {"status": "in_progress", "assignee": "gh-dispatch"}})
+        self.set_store(**{"est-closed1": {"status": "in_progress", "assignee": "other-seat"}})
         r = self.mk("bc-c", [{
             "id": "rec", "type": "agent",
             "goal": 'CLOSE-CLAIM {"result":"in_progress","close-pending":"cannot close: '
-                    'assignee is gh-dispatch, actor is hermes","note":"left open honestly"}',
+                    'assignee is other-seat, actor is hermes","note":"left open honestly"}',
             "bead_close": self.decl()}])
         out = self.wf("bc-c")
         self.assertIn("WORKFLOW_DONE", out)
@@ -190,7 +190,7 @@ class BeadCloseClaim(unittest.TestCase):
     # ---- (f) the check is a proven-fail: outside BOTH retry ladders, so the
     #         false-close child spawns exactly once.
     def test_f_proven_fail_never_retried(self):
-        self.set_store(**{"est-closed1": {"status": "in_progress", "assignee": "gh-dispatch"}})
+        self.set_store(**{"est-closed1": {"status": "in_progress", "assignee": "other-seat"}})
         self.assertNotIn("bead_close", wf._RETRYABLE_CLASSES + wf._BOUNDED_RETRY_CLASSES)
         (self.home / "fake.log").write_text("")
         r = self.mk("bc-f", [{

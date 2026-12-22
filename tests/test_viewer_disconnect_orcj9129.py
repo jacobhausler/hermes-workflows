@@ -101,15 +101,14 @@ DISCONNECTED = ("Gateway disconnected; turn outcome is unknown. Resume the print
                 "resend the work.")
 NOT_SENT = ("Gateway disconnected before the request was sent; nothing was sent.")
 # The core's REAL death bytes (gateway_chat.py failed() -> "Error: " + message,
-# stderr, rc=1). FIELD_CAPTURE is verbatim the captured workflow child stderr
+# stderr, rc=1). FIELD_CAPTURE is the captured workflow child stderr, session id replaced
 # (the sibling VER.a0.log differs only in the session id).
 DISC_ERR = "Error: " + DISCONNECTED
 NOTS_ERR = "Error: " + NOT_SENT
-FIELD_CAPTURE = ("Session local-0555923f44af795e1d4ef069788079657671b7a776a653cb"
-                 "3b6be71150daccbc found but has no messages. Starting fresh.\n"
+FIELD_SID = "local-" + "1" * 64
+FIELD_CAPTURE = (f"Session {FIELD_SID} found but has no messages. Starting fresh.\n"
                  + DISC_ERR + "\n\n"
-                 "session_id: local-0555923f44af795e1d4ef069788079657671b7a776a65"
-                 "3cb3b6be71150daccbc\n")
+                 f"session_id: {FIELD_SID}\n")
 ESCALATION = "hermes -z: agent failed: " + DISCONNECTED
 
 fails = total = 0
@@ -480,7 +479,7 @@ with TemporaryDirectory(prefix="vd129e-") as td:
     ec.execute(SCHEMA)
     ec.commit()
     ec.close()
-    E_SID = ("local-0555923f44af795e1d4ef069788079657671b7a776a653cb3b6be71150daccbc")
+    E_SID = FIELD_SID
     seed(edb, E_SID, "wf:e2e:work#a1", ended=time.time())     # THIS attempt: drained
     seed(edb, "local-e2e-bare", "wf:e2e:work", ended=None)    # bare-skey decoy
     seed(edb, "local-e2e-prior", "wf:e2e:work#a0", ended=None)  # prior attempt decoy

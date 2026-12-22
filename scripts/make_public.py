@@ -38,7 +38,7 @@ from pathlib import Path
 
 PATTERN = re.compile(r"192\.168|\bhaus\b|jacob|\bnous\b", re.I)
 SCRUB_LIST_FILE = "scripts/scrub-list.txt"
-# Private estate literals live in a tracked file excluded from the public export;
+# Private estate literals live in an ignored, untracked file that never ships;
 # the private scan merges it when present so the public tree never ships them.
 PRIVATE_SCRUB_LIST_FILE = "scripts/scrub-list.private.txt"
 

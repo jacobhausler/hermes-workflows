@@ -69,7 +69,7 @@ wc = load('stored_session_order_wfcommon', ROOT / 'wfcommon.py')
 
 A_ID = 'local-' + 'a' * 64          # attempt #a2
 B_ID = 'local-' + 'b' * 64          # attempt #a10 (newer)
-RUNTIME_ID = '20260923_143041_27e8d2'
+RUNTIME_ID = '20990101_000101_a1b2c3'
 KEY = 'wf:orderfix:node:12345678.123456'
 
 FULL_SCHEMA = ('create table sessions (id text, title text, model text, '

@@ -98,7 +98,7 @@ export const Fragment = 'Fragment'
   const A = 'local-' + 'a'.repeat(64)
   const B = 'local-' + 'b'.repeat(64)
   const C = 'local-' + 'c'.repeat(64)
-  const RUNTIME = '20260923_143041_27e8d2'
+  const RUNTIME = '20990101_000101_a1b2c3'
 
   const render = props => {
     globalThis.__effects = []
