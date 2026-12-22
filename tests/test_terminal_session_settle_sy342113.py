@@ -3,7 +3,7 @@
 TERMINAL run or to a superseded attempt of a live run.
 
 THE DISEASE (field, three instances on the 2026-12-09 14:19Z and 17:58Z gateway
-boots): run 20261209-030818-hw-wave1-1209 went terminal at 06:26:41Z (run.blocked,
+boots): run 20990101-000082-fixturexxxxxx went terminal at 06:26:41Z (run.blocked,
 no runner process), yet the 14:19Z boot revived its superseded #a0 sessions
 (fix_rcdisconnect, fix_wallkill — killed mid-turn by the 03:46Z restart and
 re-driven as #a1/#a2) into FRESH execution generations replaying the dead lap's
@@ -1172,7 +1172,7 @@ def leg_viii():
         # C' (est-sy342.125 review 1): the LOCK width, pinned. A first home
         # whose store sits under a live BEGIN EXCLUSIVE writer answers
         # `read_failed:OperationalError` (sqlite "database is locked" — the
-        # probe at lane t/probe/probe_shapes.py measured 5.01 s at timeout 5,
+        # probe measured 5.01 s at timeout 5,
         # instant at the settle's own bounded read). A lock is an ANSWER: the
         # walk MUST stop there, and the row MUST record it, never the next
         # home's. MB4 (walk also on read_failed:*) reddens exactly this check.

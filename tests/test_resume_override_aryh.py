@@ -12,7 +12,7 @@ that landed server-side after the client gave up (titled-create convoy, core
 branch fix/titled-create-convoy-retry) — is refused with
 "Resume retains gateway session policy; creation overrides are unsupported on
 resume" at rc=2. Field-proven 2026-12-01 twice on run
-20261201-185103-oaro-continuous-schedule (logs/review.a0..a5, two generations
+20990101-000066-fixturexxxxxxxxxxxxxxxxx (logs/review.a0..a5, two generations
 of transport_exhausted with api_calls=0) and once on campaign rev-wp-readme:
 a model-pinned node can never survive an internal re-drive.
 
@@ -37,7 +37,7 @@ Law pinned (the bead's prescription: keep the pairs ONLY for first creation):
   T7  (est-orcj9.596 cure (a)) the FAIL-CLOSED face needs runner-side proof of
       a prior dispatch: a dispatch carrying skey + pair whose probed state.db is
       PRESENT but UNREADABLE (field shape: a lock-read of a multi-GB db,
-      est-rxa0z — run 20261208-060751-zap-burn-w58 died rc=2 3/3 attempts on
+      est-rxa0z — run 20990101-000081-fixturexxxxx died rc=2 3/3 attempts on
       exactly this face), with a prior `child` row for that skey in the run's
       spawn-ledger (a proven re-dispatch), ships WITHOUT the creation pair and
       types the skipped evidence gate (dispatch.warn
@@ -291,7 +291,7 @@ check("T6 unpinned re-entry runs and logs NO resume_override_strip",
 # The bead's incident shape: a re-dispatch whose row evidence cannot be read
 # — the probed state.db is PRESENT but UNREADABLE (field: a locked read of a
 # multi-GB db, est-rxa0z) — must NOT let the pair ride into the deterministic
-# rc=2 wall (run 20261208-060751-zap-burn-w58: 3/3 identical attempts). Under
+# rc=2 wall (run 20990101-000081-fixturexxxxx: 3/3 identical attempts). Under
 # cure (a) the face closes on the RUNNER'S OWN proof it already dispatched this
 # skey: a prior `child` row in the run's spawn-ledger — the exact shape a
 # re-drive, runner restart, redrive or the client-gave-up convoy leaves behind

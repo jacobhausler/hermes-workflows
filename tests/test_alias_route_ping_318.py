@@ -52,7 +52,7 @@ check("_route_liveness_ping is handed the TARGET id, not the bare alias",
       pinged == [("example-provider", "example-model-1")], pinged)
 
 # 1b. the proof receipt names what the ping PROVED (the target id), not the bare
-# alias (ra-review observation on the route_verified bake; runner _route_hold still
+# alias (review observation on the route_verified bake; runner _route_hold still
 # accepts the served model via its alias-map candidates).
 door._route_enforcement({"nodes": nodes}, routes)
 check("alive proof route_verified bakes the TARGET id the ping proved",

@@ -21,7 +21,7 @@ Contracts pinned (prompt-side only; the def-hash law):
   E closed grammar: resume_hint registered in AGENT_KEYS; true/false accepted;
     a non-bool value and an echo-node use are REJECTED.
 
-Run: cd tests && env -u WF_RUNS_ROOT -u HERMES_HOME HOME=/home/hermes \
+Run: cd tests && env -u WF_RUNS_ROOT -u HERMES_HOME HOME=/tmp/fixture-home \
      PYTHONPATH=/opt/hermes /opt/hermes/.venv/bin/python3 test_resume_hint_130.py
 """
 import json, os, shutil, subprocess, sys

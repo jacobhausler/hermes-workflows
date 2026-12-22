@@ -180,16 +180,16 @@ check("E7 route_inexpressible is in ERROR_CLASSES",
 # beside it (est-2fdpl: the funnel consumes nothing). The profile face stays
 # policed downstream by _profile_evidence + the route billing hold.
 LEDGER.write_text("")
-(HOME / "profiles" / "zap").mkdir(parents=True, exist_ok=True)
-(HOME / "profiles" / "zap" / "config.yaml").write_text("model:\n  default: zap-default\n")
-n8 = node("zapleg", profile="zap", provider=PROV, model=MODEL)
-r8 = wf.run_child(META(RUN_A), n8, {"zapleg": n8}, "do the work", "", None,
-                  skey="wf:ex483a:zapleg")
+(HOME / "profiles" / "seat-a").mkdir(parents=True, exist_ok=True)
+(HOME / "profiles" / "seat-a" / "config.yaml").write_text("model:\n  default: seat-a-default\n")
+n8 = node("seataleg", profile="seat-a", provider=PROV, model=MODEL)
+r8 = wf.run_child(META(RUN_A), n8, {"seataleg": n8}, "do the work", "", None,
+                  skey="wf:ex483a:seataleg")
 check("E8 profile lane spawns with -p AND the pin billed through argv",
       r8.get("status") == "done" and ledger_lines() == PINNED, (r8, ledger_lines()))
 check("E8 the profile lane is NOT refused (no dispatch.refused for this node)",
       not [e for e in events(RUN_A) if e.get("event") == "dispatch.refused"
-           and e.get("node") == "zapleg"], events(RUN_A)[-3:])
+           and e.get("node") == "seataleg"], events(RUN_A)[-3:])
 
 print(f"{'FAILED' if not ok else 'OK'}: spawn-expressibility #483 suite")
 sys.exit(1 if not ok else 0)

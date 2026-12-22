@@ -2,7 +2,7 @@
 path/owner helpers `wfcommon.meter_owner`, `wfcommon.meter_stem` and
 `wfcommon.meter_path` — the ONE naming and ownership contract the runner's lane
 thread and the door's pre_tool_call fence leg share for the meter files
-(METER-ROW.md; est-5k3dv.1.3, landed #95).
+(est-5k3dv.1.3, landed #95).
 Measured ZERO direct test references in the 225-public-callable census of
 wfcommon.py vs tests/ (21 zero-ref at 50cfa866, after batch-13 pinned
 open_rework_faces + rework_carrier_ids).
@@ -97,9 +97,9 @@ check(
 check(
     "meter_owner: owner.profile, owner.seat, top-level profile and top-level seat all answer",
     W.meter_owner(mkrun("op", {"owner": {"profile": "hermes"}})) == "hermes"
-    and W.meter_owner(mkrun("os", {"owner": {"seat": "zap"}})) == "zap"
+    and W.meter_owner(mkrun("os", {"owner": {"seat": "seat-a"}})) == "seat-a"
     and W.meter_owner(mkrun("p", {"profile": "hermes"})) == "hermes"
-    and W.meter_owner(mkrun("s", {"seat": "zap"})) == "zap",
+    and W.meter_owner(mkrun("s", {"seat": "seat-a"})) == "seat-a",
 )
 check(
     "meter_owner: precedence is owner.profile > owner.seat > profile > seat",

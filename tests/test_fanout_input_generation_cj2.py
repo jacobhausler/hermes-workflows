@@ -3,8 +3,8 @@ child is DISPATCHED with is captured at spawn under its own fresh execution key,
 and a pre-aggregate row's identity resolves by matching the record's OWN base
 key into that capture — never by re-walking the ancestor's current output.
 
-Ported writer legs (choose_cj2_generation_law/probe.py 'writer-*' and
-samedef_cj2.py legs D/R, as CANDIDATE greens — the original drivers pinned the
+Ported writer legs ('writer-*' and
+legs D/R, as CANDIDATE greens — the original drivers pinned the
 defect, this one pins the fix). All offline; only the model transport is
 substituted (AGENTS.md: transport substitution lives in the bench). Real
 runners (wf.main), real door amend/redrive writers, the real dashboard

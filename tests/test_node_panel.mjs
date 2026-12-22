@@ -326,7 +326,7 @@ const activeTabOf = tree => {
 }
 
 // ---- bd_2026-11-25-cj2 (partial output): the REAL read model, no item_records
-// The red-pin witness (receipts/ship20-recovery/cj2-partial-c93734f1,
+// The red-pin witness (a captured incident replay's
 // partial-real-2/view.json) proves what the actual runner + _view return for a
 // settled partial fan-out: the node record merges `output.all_results` and
 // `item_metrics`, and `item_records` appears NOWHERE in the response. A test

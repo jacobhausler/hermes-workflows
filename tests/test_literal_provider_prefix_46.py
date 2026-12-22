@@ -7,8 +7,8 @@ literal whose prefix is a provider the seat itself routes through (the 'provider
 of a seat alias or tier target, or a configured `providers:` key).
 
 Pinned here:
-  (1) alias 'sol' and the literal 'openai-codex/gpt-6-sol' resolve to the SAME route
-      (provider openai-codex, model gpt-6-sol / alias target) in routes.resolved;
+  (1) alias 'sample' and the literal 'openai-codex/fixture-reasoning-v1' resolve to the SAME route
+      (provider openai-codex, model fixture-reasoning-v1 / alias target) in routes.resolved;
   (2) the author's request is preserved in routes.requested (provider None, literal model);
   (3) a vendor-namespaced id whose prefix the seat does not route through is left
       alone (an aggregator route's 'vendor/model' is not a provider claim);
@@ -34,7 +34,7 @@ door = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(door)
 import wf_test_isolation as _iso71; _iso71.install(door)  # #71 r5: pin settings.runs_root alongside WF_RUNS_ROOT
 
-SEAT = {"default": "seat-default", "aliases": {"sol": "openai-codex/gpt-6-sol"}}
+SEAT = {"default": "seat-default", "aliases": {"sample": "openai-codex/fixture-reasoning-v1"}}
 
 
 def node(nid, **kw):
@@ -59,26 +59,26 @@ class LiteralProviderPrefix46(unittest.TestCase):
         return routes
 
     def test_alias_and_literal_resolve_to_the_same_route(self):
-        alias, literal = node("alias", model="sol"), node("literal", model="openai-codex/gpt-6-sol")
+        alias, literal = node("alias", model="sample"), node("literal", model="openai-codex/fixture-reasoning-v1")
         routes = self.resolve(alias, literal)
         self.assertEqual(routes["alias"]["resolved"]["provider"], "openai-codex")
         self.assertEqual(routes["literal"]["resolved"],
-                         {"provider": "openai-codex", "model": "gpt-6-sol"})
+                         {"provider": "openai-codex", "model": "fixture-reasoning-v1"})
         self.assertEqual(literal["provider"], "openai-codex")
-        self.assertEqual(literal["model"], SEAT["aliases"]["sol"].partition("/")[2])
+        self.assertEqual(literal["model"], SEAT["aliases"]["sample"].partition("/")[2])
 
     def test_request_is_preserved_in_routes(self):
-        routes = self.resolve(node("literal", model="openai-codex/gpt-6-sol"))
+        routes = self.resolve(node("literal", model="openai-codex/fixture-reasoning-v1"))
         self.assertEqual(routes["literal"]["requested"],
-                         {"provider": None, "model": "openai-codex/gpt-6-sol"})
+                         {"provider": None, "model": "openai-codex/fixture-reasoning-v1"})
 
     def test_literal_equal_to_a_tier_target_still_bakes(self):
         # the seat-owned name set (tier targets) is where the literal usually lives
-        with patch.object(door, "model_tiers", lambda: {"sol-tier": "openai-codex/gpt-6-sol"}):
-            n = node("literal", model="openai-codex/gpt-6-sol")
+        with patch.object(door, "model_tiers", lambda: {"sample-tier": "openai-codex/fixture-reasoning-v1"}):
+            n = node("literal", model="openai-codex/fixture-reasoning-v1")
             routes = self.resolve(n)
         self.assertEqual(routes["literal"]["resolved"],
-                         {"provider": "openai-codex", "model": "gpt-6-sol"})
+                         {"provider": "openai-codex", "model": "fixture-reasoning-v1"})
 
     def test_unrouted_vendor_prefix_is_left_literal(self):
         n = node("vendor", model="vendor-a/alpha")
@@ -88,17 +88,17 @@ class LiteralProviderPrefix46(unittest.TestCase):
         self.assertEqual(routes["vendor"]["resolved"], {"provider": None, "model": "vendor-a/alpha"})
 
     def test_explicit_provider_wins_and_rebake_is_a_noop(self):
-        explicit = node("explicit", provider="other-prov", model="openai-codex/gpt-6-sol")
+        explicit = node("explicit", provider="other-prov", model="openai-codex/fixture-reasoning-v1")
         self.resolve(explicit)
         self.assertEqual(explicit["provider"], "other-prov")
-        literal = node("literal", model="openai-codex/gpt-6-sol")
+        literal = node("literal", model="openai-codex/fixture-reasoning-v1")
         self.resolve(literal)
         baked = dict(literal)
         self.resolve(literal)
         self.assertEqual(literal, baked)
 
 
-LITERAL = "openai-codex/gpt-6-sol"
+LITERAL = "openai-codex/fixture-reasoning-v1"
 
 
 class BakedIdentityComparators46(unittest.TestCase):
@@ -131,7 +131,7 @@ class BakedIdentityComparators46(unittest.TestCase):
         err, _t, _r = door._resolve_models(g["nodes"])
         self.assertIsNone(err, err)
         self.assertEqual((g["nodes"][0].get("provider"), g["nodes"][0]["model"]),
-                         ("openai-codex", "gpt-6-sol"))
+                         ("openai-codex", "fixture-reasoning-v1"))
         r = self.home / "workflows" / rid
         (r / "nodes").mkdir(parents=True)
         (r / "graph.json").write_text(json.dumps(g))
@@ -146,7 +146,7 @@ class BakedIdentityComparators46(unittest.TestCase):
 
     # F1: a full-id ban still binds the amend path (policy runs after the bake there)
     def test_f1_full_id_ban_binds_baked_node(self):
-        baked = node("a", provider="openai-codex", model="gpt-6-sol")
+        baked = node("a", provider="openai-codex", model="fixture-reasoning-v1")
         err = door._model_policy_error({"nodes": [baked],
                                         "model_policy": {"forbidden_models": [LITERAL]}})
         self.assertIsNotNone(err)

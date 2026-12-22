@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Persistent wake-delivery failure must TERMINATE the runner, not trap it (est-orcj9.157).
 
-The estate failure mode this pins (run 20261026-050222-supervisor-manifest-writer-b):
+The estate failure mode this pins (run 20990101-000036-fixturexxxxxxxxxxxxxxxxxxxxx):
 a run finalized, every owner-session wake POST died at HTTP 502, the runner pid
 slept on after its final WORKFLOW_DONE with no children and no sockets, and the
 ops census (external supervisor) — which reads `<run>/runner_exit.json` and defaults to `running`

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-sy342.40 — a same-fingerprint fan redrive preserves DONE legs byte-exact.
 
-Field incident (live v2.3.1, run 20261206-133910-routing-plan-v4-gauntlet,
+Field incident (live v2.3.1, run 20990101-000074-fixturexxxxxxxxxxxxxxxxx,
 14:56:16Z): a 6-item fan left items 0,1,3 done and 2,4,5 failed at session
 create. The `redrive` verb (default mode same-fingerprint-resume) answered and
 logged `run.redriven` naming wave_2.0/.1/.3 as PRESERVED; the scheduler then
@@ -84,7 +84,7 @@ mirrored rules):
     (#692-F) and may not be claimed. Run 9 pins the bound shape (door reply,
     run.redriven event, child ledger, spawn trace and canonical bytes ALL
     agree); run 14 pins the crash → `wait` → resume face — the field incident
-    (rc11-p1, plugin 2.7.0, run 20261210-035701-hw-rc11-p1) relaunched six DONE
+    (rc11-p1, plugin 2.7.0, run 20990101-000084-fixturexxx) relaunched six DONE
     dynamic legs over a gateway restart and rewrote their receipts, and freed
     slots went to committed work while the INTERRUPTED legs waited; run 15
     drifts ONE producer value and shows the precision: exactly that leg
@@ -524,7 +524,7 @@ for _tag, _fo, _label in (("fx40-q4", {"quorum": 4}, "numeric quorum 4"),
 
 # ============ run 6: CRASH RECOVERY — a replayed leg cancels only a NEVER-STARTED
 # leg (cycle-3 hold) ============
-# The reviewer's width-3 forcing (review-fx40b-lap6.md; work/r40b/force-765-crash.py):
+# The reviewer's width-3 forcing (a crash forced between two commits):
 # a three-item racing fan at width 3, the runner SIGKILLed at item 2's finalize
 # instant. Items 0 and 1 are committed done; item 2's answer is already harvested
 # in its child log while its canonical record still sits at the spawn-time
@@ -577,8 +577,8 @@ check("C2 the recovery cost NOTHING to the preserved legs: item.started fired on
       str(sorted(started_indices_since(r6, mark))))
 
 # ============ run 7: the cutoff is judged by SOURCE, not by dispatch timing
-# (cycle-4 hold; the reviewer's width-1 boundary forcing — review-fx40c-lap6.md,
-# work/r40c/boundary.py) ============
+# (cycle-4 hold; the reviewer's width-1 boundary forcing
+# of the cutoff boundary) ============
 # Six-item static fan at width 1, explicit numeric quorum 3, quorum_drain_s 0.
 # The first pass leaves items 0,1 committed done and item 2 create-failed, and
 # dies mid item 3 — at the pre-Popen started marker (S-A: pid null, child log
@@ -734,8 +734,8 @@ check("S-C2 the recovery lands the third output: item 2 done with its answer, th
                   "n_items": len(_items(rec(r7c, "f"))) }))
 
 # ============ run 8: MIXED cutoff — both vote orderings, order-free source ============
-# (exact-head hold on #820; the reviewer's forcing mixed-cutoff.py with the
-# mixed-{head,old,main}.jsonl observations) A six-item static fan at width 1,
+# (exact-head hold on #820; the reviewer's mixed-cutoff forcing with the
+# head/old/main observations) A six-item static fan at width 1,
 # explicit quorum 3, quorum_drain_s 0. The first pass commits two DONE legs,
 # dies one leg at create, and HARVESTS a third leg's answer while an injected
 # terminal commit fault leaves that record at the started marker; item 3's
@@ -746,9 +746,9 @@ check("S-C2 the recovery lands the third output: item 2 done with its answer, th
 # SECOND replayed receipt settles AFTER the one live landing — the last
 # counted receipt is a REPLAY, and a cutoff-source judged at the transition
 # exempts the marker leg and launches a child main cancels
-# (mixed-head.jsonl: starts [1, 3], cancelled [4, 5]). Order B moves the
+# (head: starts [1, 3], cancelled [4, 5]). Order B moves the
 # create failure to 2: the last counted receipt is LIVE, and every candidate
-# cancels item 3 (mixed-old head fails BOTH cases; mixed-main re-launches the
+# cancels item 3 (the old head fails BOTH cases; main re-launches the
 # banked winners in both). The scan-time source collapses the distinction —
 # here the cutoff is NOT replay-only (two standing receipts under a quorum of
 # three) — so in either ordering the marker leg belongs to the cutoff: boot 2
@@ -1258,7 +1258,7 @@ check("W3 (teeth: the resume that rewrites the committed record) the committed i
 
 # ============ run 14: V — the bead's face: a crashed DYNAMIC wave resumed by ===
 # `wait` must not re-launch its committed legs -------------------------------
-# Field incident (plugin 2.7.0, run 20261210-035701-hw-rc11-p1, fan `score`,
+# Field incident (plugin 2.7.0, run 20990101-000084-fixturexxx, fan `score`,
 # fanout.items_from: capture.frames, width 9): the gateway restarted at 05:25Z,
 # the runner was reaped `crashed (no exit record)`, and `workflow action=wait`
 # resumed the run at 05:33:16Z. item.started then fired for items 3,4,5,6,7 and

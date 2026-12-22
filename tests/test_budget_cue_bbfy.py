@@ -124,10 +124,12 @@ door = load_door()
 # soft-cap crossing by up to ~2 s. A 0.25 s tick left 1.5 s between the
 # crossing (turn 7) and the cap death (turn 12), a coin flip under load where
 # the cue landed on the re-drive instead of spawn 0; 0.75 s leaves 4.5 s.
+# Do not race the metrics poller: the fake reports the first cap only after
+# the cue reaches spawn 0 (or fails the fixture at a bounded deadline).
 CAP = 12
 r = mk("bbfy-lane", [{"id": "a", "type": "agent", "goal": "bbfy lane budget", "max_turns": CAP}])
 wf("bbfy-lane", {"FAKE_MODE": "budget_lane", "FAKE_BUDGET_TICK": "0.75",
-                 "FAKE_BUDGET_MT": str(CAP)})   # walk length == tested cap, loaded or not
+                 "FAKE_BUDGET_MT": str(CAP), "FAKE_BUDGET_LATCH_CUE": "1"})
 
 rows = cue_rows(r)
 check("(1) exactly ONE budget cue line was injected", len(rows) == 1,

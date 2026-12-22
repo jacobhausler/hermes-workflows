@@ -1,6 +1,6 @@
 """est-qohvi: {run.KEY} refs bound at launch were NEVER re-bound at amend — a wake
 recovery re-submitting RAW binder output committed literal tokens into a bound
-run's live graph (wake-31 lived it: ra-pr deep run 20261027-072003, review.a1 and
+run's live graph (wake-31 lived it: a deep review run 20990101-000108-fixture, review.a1 and
 reconcile.a0 rendered {run.ITEM} after the 07:41:10 amend, bead= suffix stripped,
 BEAD LAW file-one-first fallback fired, nodes re-paid via fresh GET).
 
@@ -43,7 +43,7 @@ BIND = {"ITEM": ITEM}
 
 def author():
     """The RAW binder output — exactly what the lane script re-renders."""
-    return {"name": "ra-pr-probe", "nodes": [
+    return {"name": "review-probe", "nodes": [
         {"id": "review", "type": "agent", "model": "worker",
          "goal": "ITEM: {run.ITEM}\n\nRun the repo-admin pr-review lane — DEEP."},
         {"id": "reconcile", "type": "agent", "model": "worker", "after": ["review"],

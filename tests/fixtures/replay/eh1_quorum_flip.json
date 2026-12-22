@@ -2,7 +2,7 @@
   "_comment": [
     "bd_2026-11-13-8gx pinned replay, transcribed into the repo for the eh1 flip's",
     "regression fixture. Rows are the AGGREGATE the replay emitted (W3, independently",
-    "re-emitted by ASTRA REVIEW 2, exit-0 double replay byte-identical). The per-wave",
+    "re-emitted by DESKTOP REVIEW, exit-0 double replay byte-identical). The per-wave",
     "raw rows live in the research artifact results.json (SHA-256 below) under",
     "phase-s2/quorum-replay/ on the research host; re-pin by pulling that file and",
     "diffing waves[] against this aggregate. This fixture pins the LAW the flip ships",
@@ -24,7 +24,7 @@
     "inputs_matched": "82/82 pins, 41 directories, 0 mismatches",
     "research_paths": {
       "replay_root": "phase-s2/quorum-replay (research host, not vendored here)",
-      "drift_guard": "20261122-121032-wave6-council events.jsonl/graph.json re-pin W2->W3; old pin exits 2"
+      "drift_guard": "20990101-000042-wave6-council events.jsonl/graph.json re-pin W2->W3; old pin exits 2"
     },
     "owner_ruling": "bd_2026-11-13-3ia (2026-11-24): FLIP AS RECOMMENDED"
   },
@@ -66,14 +66,14 @@
     "max_faster_seconds": 2642.0,
     "named_waves": {
       "wave6-council-critics": "row equals the preserved W2 row; no would-cancel items",
-      "20261122-201136 crew": "loses its late PARTIAL item, not a late_done answer"
+      "20990101-000043 crew": "loses its late PARTIAL item, not a late_done answer"
     },
     "zero_loss_gate": {
       "completed_answers_dropped_by_shipped_default": 0,
       "would_drop_under_measured_clamped_drain": 6,
       "owner_comments": [
-        "01a210ec-a456-7877-a881-9a4e2a3cd807 (2026-11-25: zero-loss gate exited 1; keep eh1 open for the zero-loss default flip)",
-        "01a21110-3168-7dbf-862b-77ccb750bc1c (2026-11-25: the frozen replay dropped 6/81 completed answers; keep the default-change bead open)"
+        "00000000-0000-7000-8000-000000000001 (2026-11-25: zero-loss gate exited 1; keep eh1 open for the zero-loss default flip)",
+        "00000000-0000-7000-8000-000000000002 (2026-11-25: the frozen replay dropped 6/81 completed answers; keep the default-change bead open)"
       ]
     }
   }

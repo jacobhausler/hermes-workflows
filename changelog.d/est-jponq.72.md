@@ -1,3 +1,0 @@
-bump: patch
-
-A capped node (`max_api_calls`) no longer sends `--max-provider-requests` to a child CLI whose `chat --help` does not advertise it: the flag is capability-gated on the runner's shared help probe, omitted with a dispatch row on stock Hermes 1.0.4 (the runner-side telemetry ceiling still enforces the declared limit), and an undecidable probe refuses the spawn typed. A stock-CLI end-to-end regression covers the launch, the omission, the runner-side ceiling and the probe death; with `HERMES_STOCK_CLI` pointing at a real stock binary, S5-S7 additionally pin its clean help table, the runner probe's not-capable answer, and its rc=2 argparse refusal of the unprobed flag.

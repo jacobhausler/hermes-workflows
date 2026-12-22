@@ -30,15 +30,15 @@ class Ctx:
     def __init__(self, tiers): self.t = tiers
     def get_config(self, k, d=None): return self.t if k == "models" else d
 
-door._CTX = Ctx({"worker": "qwen38-next", "manager": "fable", "5": "openai/o-huge"})
+door._CTX = Ctx({"worker": "fixture-worker", "manager": "fable", "5": "openai/o-huge"})
 
 # 1. tier key -> literal, tier recorded, table echoes both
 nodes = [{"id": "a", "type": "agent", "model": "worker"}, {"id": "b", "type": "agent", "model": "5"},
          {"id": "c", "type": "agent"}, {"id": "g", "type": "gate"}]
 err, table, _ = door._resolve_models(nodes)
-check("tier keys resolve", err is None and nodes[0]["model"] == "qwen38-next" and nodes[1]["model"] == "openai/o-huge", err)
+check("tier keys resolve", err is None and nodes[0]["model"] == "fixture-worker" and nodes[1]["model"] == "openai/o-huge", err)
 check("tier name kept on node", nodes[0].get("tier") == "worker" and nodes[1].get("tier") == "5")
-check("table shows literal + tier", table["a"] == "qwen38-next  (worker)" and table["c"] == "(seat default)", table)
+check("table shows literal + tier", table["a"] == "fixture-worker  (worker)" and table["c"] == "(seat default)", table)
 check("gate untouched", "g" not in table and "model" not in nodes[3])
 
 # 2. literal provider/model bakes the provider the seat routes through (est-2ek.1.46); seat alias and default pass through unchanged
@@ -57,7 +57,7 @@ check("unknown key rejected", err is not None and "genius" in err and "worker" i
 #    (replay determinism) and differ from a different tier.
 from wfcommon import efp
 g1 = [{"id": "a", "type": "agent", "goal": "x", "model": "worker"}]
-g2 = [{"id": "a", "type": "agent", "goal": "x", "model": "qwen38-next", "tier": "worker"}]
+g2 = [{"id": "a", "type": "agent", "goal": "x", "model": "fixture-worker", "tier": "worker"}]
 g3 = [{"id": "a", "type": "agent", "goal": "x", "model": "manager"}]
 for g in (g1, g3): door._resolve_models(g)
 fp = lambda g: efp({n["id"]: n for n in g}, g[0])
@@ -72,7 +72,7 @@ err, t, _ = door._resolve_models([{"id": "a", "type": "agent", "model": "fable"}
 check("no tiers: alias + unset fine", err is None and t == {"a": "fable", "b": "(seat default)"}, (err, t))
 
 # 6. act_run rejects before creating a run dir (fail-closed leaves no litter)
-door._CTX = Ctx({"worker": "qwen38-next"})
+door._CTX = Ctx({"worker": "fixture-worker"})
 before = set(p.name for p in (Path(tmp) / "workflows").glob("*")) if (Path(tmp) / "workflows").exists() else set()
 out = door.act_run({"graph": {"name": "bad", "nodes": [{"id": "a", "type": "agent", "goal": "x", "model": "nope"}]}})
 after = set(p.name for p in (Path(tmp) / "workflows").glob("*")) if (Path(tmp) / "workflows").exists() else set()

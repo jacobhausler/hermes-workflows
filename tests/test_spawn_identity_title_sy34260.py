@@ -2,7 +2,7 @@
 """est-sy342.60 — the spawn-record verification law searches for the title the
 child was LAUNCHED WITH, never a title re-derived from the record's `attempt`.
 
-THE DEFECT (dogfood, run 20261206-225715-hw-burndown-003 node fix_f). The runner
+THE DEFECT (dogfood, run 20990101-000077-fixturexxxxxxxx node fix_f). The runner
 launches a child with `--continue <skey>#a<N>`, where N is `run_child`'s attempt
 PARAMETER — and a re-drive that mints a FRESH session key (the transient ladder,
 the #5 bounded re-drive, an amend re-fire) restarts that parameter at 0. The
@@ -426,7 +426,7 @@ check("(g2) a FRESH runner ADOPTS the re-fired live child instead of re-launchin
 def lock_holder(run_dir):
     """est-sy342.79 item 1: the cross-namespace twin needs a live pid holding the run's
     flock — but NOT behind a `flock <lock> sleep 120` wrapper: this seat's flock(1) FORKS
-    (red proof in the PR receipt: the child pid is in
+    (red proof: the child pid is in
     /proc/<flock-pid>/task/<flock-pid>/children, and it was still holding the lock after
     the wrapper was terminated and the run dir deleted). The fixture holds with a direct
     fcntl.flock in ONE child it owns, so terminate is sufficient and the holder is

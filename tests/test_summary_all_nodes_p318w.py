@@ -1,6 +1,6 @@
 """est-p318w: summary.md must list EVERY node's status + output.
 
-Repro of run 20261008-111700-ra-release-peer: prepare -> peer_review (verdict
+Repro of run 20990101-000028-fixturexxxxxxxx: prepare -> peer_review (verdict
 'decision') -> peer_gate (when verdict == 'merge', on_skip: prune) -> publish.
 The gate skips, publish (the only leaf) is pruned, the runner closes the run
 `done` -- and finalize() rendered only leaf nodes whose status was done/partial,

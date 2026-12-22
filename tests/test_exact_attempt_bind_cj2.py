@@ -2,8 +2,7 @@
 the EXACT ATTEMPT the published row names — skey membership is neither a claim
 nor proof of a matching attempt.
 
-The exact-head challenge replay (receipts/ship20-recovery/
-cj2-exact-attempt-e7d521c6.OL0zC8/candidate.log, red AT e7d521c6ec67300e550dcfc68646bcf591e06c8e)
+The exact-head challenge replay (a captured replay, red AT e7d521c6ec67300e550dcfc68646bcf591e06c8e)
 holds the graph, the item label and the skey all fixed and moves only the
 attempt INSIDE the skey: the runner's schema correction recurses under the same
 skey at `#a1` (wf.py run_child), the aggregate certifies `#a1` done, and the

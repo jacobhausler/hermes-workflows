@@ -48,3 +48,6 @@ tests/writer_2lcp8.pids
 # run litters an unignored directory on an otherwise clean checkout
 # (nightly sweep-c, 2026-11-25).
 p01-home-*/
+
+# Private scrub-audit inputs (never exported or mirrored)
+scripts/scrub-list.private.txt

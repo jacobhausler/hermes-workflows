@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""est-2ek.1.318 (ra-review observation 2 / zap marker 6068266252, verdict=changes):
+"""est-2ek.1.318 (review observation 2 / zap marker 6068266252, verdict=changes):
 the TARGET-shaped route_verified bake must not false-deny the same-alias respawn.
 
 The #318 fix bakes the door's alive-proof as the resolved alias TARGET

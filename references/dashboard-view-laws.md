@@ -67,8 +67,8 @@ that hides the same figure).
   not that an unread row exists — the unknown-total disclosure says
   `more unknown (page cap)`, never 'more exist'.
 - Stored-session navigation (bd_2026-11-13-cj2, UI-2 RC navigation
-  adapter): the read-only law (synthesis/NAVIGATION.md §
-  Resume-without-side-effects); `openSession` was inspected at wiring
+  adapter): the read-only law (pinned by tests/test_stored_session_nav.mjs:
+  resume-without-side-effects); `openSession` was inspected at wiring
   time — the options union admits intent 'in-place'|'main'|'stack'|'tab'|
   'window' and NO readOnly option, so none is invented. The captain
   missing-current counterexample: a binding whose row was expunged reads
@@ -87,15 +87,15 @@ that hides the same figure).
   heartbeat, one word, tone-coded; absent stays absent; the words are
   the run_state vocabulary verbatim. METER_TONE must sit BELOW EDGE_TONE
   (TDZ at module-eval).
-- Motion region (ui2 DESIGN Round 10 "Registered motion vocabulary";
-  synthesis/DESIGN.md "Phase, liveness and hard budget"; review R7
+- Motion region (the shipped motion contract "Registered motion vocabulary";
+  tests/test_ui2_motion.mjs "Phase, liveness and hard budget"; review R7
   "nothing may pulse forever"): one frozen token table is the single
   source for the emitted sheet and the allocator's clock reads; the
   allocator is the only liveness decider — no setTimeout/interval/rAF in
   the render layer; caps never tween a number that stands for a fact.
   s20-motion-style owns emission identity. Live check: bead
   bd_2026-11-13-s20-motion-policies.
-- Ship 2.0 lifecycle table (ui2 FINAL): the table IS the public-label
+- Ship 2.0 lifecycle table: the table IS the public-label
   law (see the shared view-model block header for the bullets). Where it
   is wrong, it is wrong in ONE direction only.
 

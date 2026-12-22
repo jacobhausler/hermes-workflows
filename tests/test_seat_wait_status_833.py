@@ -1,6 +1,6 @@
 """est-2ek.1.833: status/next expose global-seat back-pressure.
 
-Run 20261008-053450-ponytail-v5-estate-scope read runner_live=true with every node
+Run 20990101-000027-fixturexxxxxxxxxxxxxxxxx read runner_live=true with every node
 `pending` through a 330s wait while events.jsonl held `node.started` then
 `seat.wait cap=4` — status said nothing about WHY nothing progressed. The read
 model now derives (derive-only, from events.jsonl + spawn-ledger.jsonl the runner

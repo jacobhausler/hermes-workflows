@@ -6,7 +6,7 @@ death (`_isolate_prior`) and session persistence (`_session_has_messages`) but
 never the git lane; the dirty-lane verdict fires only at the commit-time review
 (`_lane_gate`). A timeout that died mid-write therefore burns its one re-drive
 on a deterministic 'lane dirty after commit-time review' death (field: run
-20261003-031144-fb-fix-2dd8de73-r13, implB a0 -> a1). The fix reuses the boot
+20990101-000019-fixturexxxxxxxxxxxx, implB a0 -> a1). The fix reuses the boot
 assert's porcelain scan (`_boot_lane_assert`) at the retry seam: a declared lane
 still holding the dead attempt's TRACKED wreckage fails typed `lane_wreckage`
 BEFORE the backoff wait, the budget draw, and the spawn — naming the stash/WIP

@@ -12,15 +12,17 @@ failure events (`error_class` + `attempts` on every `node.failed` — the
 parent never infers from exit code + prose). Ships a desktop DAG view (SDK
 surface only), an inline `::workflow{id}` transcript card, and the authoring
 skill with measured budget recipes. Children are spawned through the stock quiet
-one-shot CLI (`hermes chat --query-file … --oneshot -Q --source workflow`; turn
-caps are runner-side since SLIM-30 WP-10).
+one-shot CLI (`hermes chat --query-file … --oneshot -Q --source workflow`).
+`timeout` bounds the runner's wait on a child, not gateway-side requests; an
+authored `max_turns` is an advisory cue, while the core session policy owns its
+own turn cap.
 
 Repo: https://github.com/jacobhausler/hermes-workflows — README with
 screenshots, [`docs/press-kit.md`](https://github.com/jacobhausler/hermes-workflows/blob/main/docs/press-kit.md)
 for boilerplate and media, `AGENTS.md` (agent front door: install / operate /
 contribute), `INSTALL.md`.
 
-## Screenshots (2.8.3)
+## Screenshots (2.9.0)
 
 The catalog `image` and three `screenshots` are raw URLs pinned to the same
 commit as `sha`:
@@ -40,11 +42,11 @@ to the Workflows pane; no mock computer UI.
 
 | Rule | Evidence |
 |---|---|
-| 2 — exact pin | at the next catalog re-pin, `sha` is the 40-char commit of the newest tag (currently `v2.8.3`); `image`/`screenshots` are raw URLs pinned to the same SHA |
-| 3 — no self-updater | No update checks; the only outbound HTTP is the core-client liveness ping and the wake POST to core's configured api_server, loopback by default (`wf.py:2116-2131`); the P1 outbound bridge (`hooks_outbound.py`) shipped OFF and was DELETED in the SLIM-30 shrink; zero `fetch(` in `desktop/plugin.js`; the plugin never loads code it did not ship |
-  | 6 — capabilities match | `provides_tools: [workflow]`; 11 hooks declared. Two are spawn-env-gated: `post_api_request` and `post_tool_call` register only inside runner-spawned workflow children, where the runner pins the `HERMES_WF_TELEMETRY` join key in the child spawn environment — anywhere else, zero registrations. The other nine are the shipped surface — `pre_tool_call` (est-sy342.74 lane delete-fence: refuses delete-verb targets outside the node's own writable root for workflow children only; a guard, not a sandbox) and the est-i9bn0 notice-batch surface (`transform_tool_result`, `pre_llm_call`, `post_llm_call`, `post_compaction` + the `on_session_finalize` lineage pair) plus the orphan-watch quartet — registered behind the operator's `enabled_hooks` allow-list (unset = shipped surface; a malformed list registers NOTHING — fail-closed), every handler fail-open advisory; the orphan-watch quartet is default-ON advisory, disabled with `orphan_watch: false`. No opt-in hook groups remain: the P3 subagent ledger (P3) and the P5 approval bridge were both retired in the SLIM-30 shrink. The P1 outbound bridge (`hooks_outbound.py`) was retired in the SLIM-30 shrink; it never rode the hook surface. No middleware; `requires_env: []` — the runner's `HERMES_WF_STEER_*` vars are plugin-internal IPC set by the runner for its own children, never user-provided (`docs/manifest-decisions.md`) |
-| 7 — install scanner | `hermes plugins validate .` → `Validation passed.` (exit 0), **not** a clean `safe` scan: `security scan — caution` plus private-core-import warnings, left visible here for the maintainer review rule 7 requires. Scanner findings: `destructive_home_rm` (`tests/test_lane_delete_fence_sy342_74.py:237`), `destructive_root_rm` (`tests/test_lane_delete_fence_sy342_74.py:161`, `:226`), `proc_access` (`wf.py:8407`, `:8412`), `python_os_environ` (`report-and-verify.json:43`), `python_os_popen` (`bench_census_latency.py:122`). Also: 22 private-core-import warnings (`__init__.py:1173` … `notice_spool.py:952`, full list in the validate output) and one `provides_hooks declares post_api_request, post_tool_call but register() did not register them` warning (spawn-env-gated by design, rule 6) |
-| 8 — desktop surface | `desktop/plugin.js` imports only `@hermes/plugin-sdk` / `react`; gate answers are recorded through the plugin's own REST API via the SDK (`ctx.rest`, `desktop/plugin.js:4390`) and surface as a durable receipt with a View-exact-gate action; no composer submit/insertText (retired, #716), no app DOM reach, no private composer events |
+| 2 — exact pin | at the next catalog re-pin, `sha` is the 40-char commit of the target `v2.9.0` release tag (the tag is not cut yet); `image`/`screenshots` are raw URLs pinned to the same SHA |
+| 3 — no self-updater | No update checks. The plugin's own outbound HTTP is only the fallback wake POST to core's configured api_server, loopback by default (`wf.py:1429-1444`, `notice_spool.py:697-713`), used when native local gateway admission is unavailable; provider liveness pings and catalog reads go through Hermes' core auxiliary client's own network path, and wake/steer/stop otherwise use the native local gateway paths (core gateway client / local control socket). The P1 outbound bridge (`hooks_outbound.py`) shipped OFF and was DELETED in the SLIM-30 shrink; zero `fetch(` in `desktop/plugin.js`; the plugin never loads code it did not ship |
+  | 6 — capabilities match | `provides_tools: [workflow]`; 11 hooks declared. Two are spawn-env-gated: `post_api_request` and `post_tool_call` register only inside runner-spawned workflow children, where the runner pins the `HERMES_WF_TELEMETRY` join key in the child spawn environment — anywhere else, zero registrations. The other nine are the shipped surface. `pre_tool_call` is the ONE VETO (workflow children only: refuses delete-verb targets outside the node's own writable root; refuses every tool off the read/search list on a `read_only: true` node — only while `pre_tool_call` is registered and the workflow session, node and its graph can be resolved; an unresolvable session or unreadable graph fails open, so no veto fires; and, report-only, appends one `fence` row — target class only — to the node's meter file when `write_file`/`patch` names an absolute target outside the node work directory; it never refuses those calls, covers no relative targets and no terminal/execute_code writes, and is a guard, not a sandbox). The remaining hooks are advisory observers: the est-i9bn0 notice-batch surface (`transform_tool_result`, `pre_llm_call`, `post_llm_call`, `post_compaction` + the `on_session_finalize` lineage pair) and the orphan-watch quartet. They register behind the operator's `enabled_hooks` allow-list (unset = shipped surface; a malformed list registers NOTHING — fail-closed; omitting `pre_tool_call` disables the veto and its report-only meter row); all except the veto are fail-open advisory, and the orphan-watch quartet is default-ON advisory, disabled with `orphan_watch: false`. No opt-in hook groups remain: the P3 subagent ledger (P3) and the P5 approval bridge were both retired in the SLIM-30 shrink. The P1 outbound bridge (`hooks_outbound.py`) was retired in the SLIM-30 shrink; it never rode the hook surface. No middleware; `requires_env: []` — the runner's `HERMES_WF_STEER_*` vars are plugin-internal IPC set by the runner for its own children, never user-provided (`docs/manifest-decisions.md`) |
+| 7 — install scanner | `hermes plugins validate .` → `Validation passed.` (exit 0), **not** a clean `safe` scan: `security scan — caution` plus private-core-import warnings, left visible here for the maintainer review rule 7 requires. Scanner findings: `destructive_home_rm` (`tests/test_lane_delete_fence_sy342_74.py:244`), `destructive_root_rm` (`tests/test_lane_delete_fence_sy342_74.py:168`, `:233`, `tests/test_s3_write_fence.py:215`), `proc_access` (`wf.py:8675`, `:8680`), `python_os_environ` (`report-and-verify.json:43`), `python_os_popen` (`bench_census_latency.py:122`). Also: 22 private-core-import warnings (`__init__.py:1174` … `notice_spool.py:952`, full list in the validate output) and one `provides_hooks declares post_api_request, post_tool_call but register() did not register them` warning (spawn-env-gated by design, rule 6) |
+| 8 — desktop surface | `desktop/plugin.js` imports only `@hermes/plugin-sdk` / `react`; gate answers are recorded through the plugin's own REST API via the SDK (`ctx.rest`, `desktop/plugin.js:8689`) and surface as a durable receipt with a View-exact-gate action; no composer submit/insertText (retired, #716), no app DOM reach, no private composer events |
 | 9 — dependencies | None. Stdlib-only Python; no `python_dependencies`, no `pyproject.toml` |
 
 ## Disclosure (what the plugin actually does at runtime)
@@ -52,23 +54,32 @@ to the Workflows pane; no mock computer UI.
 Each `workflow run` starts a detached `wf.py run <id>` process, independent of
 the originating session and gateway; disabling the plugin does not stop an
 already-running process. It continues until a graph boundary or `workflow stop`
-(subject to host process shutdown), and interrupted runs need an explicit
-resume. Each agent node launches an operator-configured `hermes chat
+(subject to host process shutdown); interrupted runs can be revived
+automatically by the watchdog where core cron is available, or with an explicit
+`wait` resume. Each agent node launches an operator-configured `hermes chat
 --query-file … --oneshot -Q …` child (the launcher comes only from plugin
 settings / `HERMES_WF_HERMES_BIN`, never from tool arguments), with optional
 routing/budget flags and a copy of the runner environment plus workflow IPC
-variables. A graph-authored gate `wait.until_argv` executes a fixed argv
-command without a shell directly in the runner, outside Hermes tool approval.
+variables. A graph-authored gate `wait.until_argv`, and a graph-authored `exec`
+node, each execute a fixed argv command without a shell directly in the runner,
+outside Hermes tool approval.
 Run state is stored under `$HERMES_HOME/workflows/`. The plugin arms exactly one
 self-terminating core cron watchdog (`hermes-workflows-tick`, `no_agent` — zero agent
-wakes; armed idempotently by every accepted launch, deleted by the tick itself once no
-run stays active; default cadence `every 2m`, tunable via `WF_TICK_SCHEDULE` or config
-`workflows.tick_schedule`) and opens no sockets or credential-store reads of its own;
-however,
-run/amend may issue one provider liveness request per distinct explicitly
-routed model through Hermes' core auxiliary client, child agents may make
-provider/tool calls with the inherited environment, the Desktop half uses the
-Hermes plugin REST API, and gate commands inherit the runner environment.
+wakes; armed best-effort and idempotently on accepted launches where core cron is
+available, deleted by the tick itself once no run stays active; default cadence
+`every 2m`, tunable via `WF_TICK_SCHEDULE` or config `workflows.tick_schedule`); it
+can automatically revive eligible interrupted runners, with explicit `wait` as the
+fallback. Wakes, steers and stops use the native local gateway paths (core's gateway
+client or the gateway's local control socket); if native admission is unavailable,
+the one outbound HTTP request the plugin builds itself is a wake fallback POST to
+core's configured api_server (loopback by default). Provider liveness pings and
+catalog reads go through Hermes' core auxiliary client's own network path, not a
+plugin-built request. The plugin opens no other
+network connection of its own. Submitting a graph may ping each explicitly routed
+model through Hermes' core auxiliary client, and may ask core's own auth readers
+which providers have a credential; it keeps provider names only. Child agents may
+make provider/tool calls with the inherited environment, the Desktop half uses the
+Hermes plugin REST API, and gate and `exec` commands inherit the runner environment.
 Stop live runs before disabling. Clause-by-clause `file:line` evidence:
 [`docs/catalog/disclosure-check.md`](disclosure-check.md).
 
@@ -80,20 +91,20 @@ The floor was measured against the flags the spawn passed at that pin
 `HERMES_QUIET_TURN_REPORT_FILE` turn-report contract in
 `hermes_cli/quiet_single_query.py`. That walk measures the HISTORICAL argv.
 Today's spawn argv is a different set and neither set is a subset of the
-other: `--oneshot` always rides and `--display-title` /
-`--max-provider-requests` are optional shapes, each capability-gated on the
-runner's shared `chat --help` probe (`_cli_help_probe`, exact token), while
-`--max-turns`/`--run-budget`/`--reasoning`/`--toolsets` are no longer built
-(runner-side caps since SLIM-30 WP-10, docs/catalog/disclosure-check.md §2).
-The CI pin below (a clone of `hermes-agent` at `v0.23.6`) therefore proves only
-the baseline `--oneshot` argv — not the older walk, and not the optional shapes:
-at that pin `--display-title` and `--max-provider-requests` are unrecognized
-arguments (rc 2). The probe covers both: `--display-title` is omitted when the
-help table lacks it, `--max-provider-requests` is omitted on a CLI that does
-not advertise it (the runner-side telemetry ceiling still enforces
-`max_api_calls`), and an undecidable probe refuses the spawn typed
-(`references/operations.md`, per-node ceilings). The published floor ships as the
-historical measurement it is. Walking published
+other: `--oneshot` always rides, a `mode: "single_call"` node adds `-t ,`, and
+`--display-title`, `--max-provider-requests`, `--managed` and `--in` are optional.
+Each is sent only when the runner's one `chat --help` probe succeeds and its
+exact help table lists the token (`_cli_help_probe`); `--managed` and `--in`
+also require `WORKFLOW_CHILD_MANAGED` is not `0` (that off-switch skips the
+probe and keeps pre-managed argv byte-identical). `--max-turns`/`--run-budget`/
+`--reasoning` are no longer built (docs/catalog/disclosure-check.md §2). At the
+CI pin below (`hermes-agent` `v1.0.4`) the CLI lists `--in` and not the other
+three. There `--max-provider-requests` is omitted, so a capped node runs to its
+end but its `max_api_calls` limit is not enforced on stock Hermes (gateway-run
+stock writes no telemetry sidecar); an undecidable read refuses a capped spawn,
+typed (`references/operations.md`, per-node ceilings). This floor ships as
+historical CLI-floor evidence measured over older tags, not as a new
+clean-stock qualification of the 2.9.0 ZIP. Walking published
 tags newest → older: `v2026.9.24` PASS, `v2026.9.21` PASS, `v2026.9.14` FAIL
 (flags present, turn report absent). `v2026.9.21` is `pyproject.toml` version
 `0.21.4`.
@@ -103,11 +114,11 @@ tags newest → older: `v2026.9.24` PASS, `v2026.9.21` PASS, `v2026.9.14` FAIL
 - Serial suite, desktop syntax, manifest validation and scrub audit must all pass on the exact tagged tree before re-pinning.
 - CI in the repo runs the same four gates (ESM parse, suite, private-string
   scrub audit, `hermes plugins validate`) against a clone of `hermes-agent`
-  pinned by `HERMES_PIN` (tag `v0.23.6`); the measured runtime floor stays
-  `v2026.9.21` (`.github/workflows/ci.yml`).
-- Core imports are two, both soft with fallbacks (`hermes_constants`,
-  `hermes_cli.config`); the state.db metrics join reads stock columns only,
-  `mode=ro`.
+  pinned by `HERMES_PIN` (tag `v1.0.4`); the measured runtime floor stays
+  `v2026.9.21`. The required run is `.forgejo/workflows/ci.yml`.
+- Private core imports are the ones the validator lists (rule 7); each is a
+  reviewed row in `tests/test_private_core_imports.py`. The state.db metrics join
+  reads stock columns only, `mode=ro`.
 
 ## Relationship to a patched core
 
@@ -118,6 +129,8 @@ the gateway create-policy fix (`workflow-create-policy`, P07): stock Hermes
 1.0.4 refuses `-m`/`--provider` when the child resumes its titled session and
 records `route_inexpressible`. Without the patch, give each route a profile and
 select it with `profile:`; a node carrying both `profile` and a pin still fails.
+A `mode: "single_call"` node needs the same patch, because stock refuses its
+empty `-t` in the same way.
 
 Stock Hermes also records a child that dies on its turn cap as
 `error_class: unknown` (partial output and log preserved). Upstream PR #121041

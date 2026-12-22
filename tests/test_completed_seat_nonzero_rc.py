@@ -3,7 +3,7 @@
 path, not a crash) must not land as `error_class=unknown` with the #102
 dead-session CLI line quoted back as its verdict.
 
-Field shape (receipt 20261107-143106-b2p-sysggxeiu, claim-plan a0, pinned
+Field shape (receipt 20990101-000040-fixturexxxxxx, claim-plan a0, pinned
 byte-for-byte below): the capture opens with 'Session ... found but has no
 messages. Starting fresh.', carries the finished answer prose, and CLOSES with
 a fenced json answer that PARSES but misses required schema keys. The #4
@@ -56,7 +56,7 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + ("" if cond or not detail else f"  {detail}"))
     ok = ok and bool(cond)
 
-# a0's real fenced answer (claim-plan node, receipt 20261107-143106-b2p-sysggxeiu,
+# a0's real fenced answer (claim-plan node, receipt 20990101-000040-fixturexxxxxx,
 # logs/claim-plan.a0.log — the ONLY fence in that capture), embedded verbatim
 # except personal home paths scrubbed to '~' (test_personal_path_scrub_867 ships
 # the tree; the schema-miss pin rides the KEYS, so the scrub is shape-neutral).

@@ -121,7 +121,7 @@ def normalize(value, paths):
         # est-syim (#126) default-on save provenance: provenance.version is the plugin
         # release that stamped the entry — the repo's own plugin.yaml version, bumping
         # every release. Sanctioned delta exactly like run.json `plugin_version`
-        # (ra-plan#125 est-ciin): pinning it would re-freeze a volatile; the PRESENCE
+        # (issue #125, est-ciin): pinning it would re-freeze a volatile; the PRESENCE
         # law is proven by tests/test_provenance_contract_126.py T1e, not by the golden.
         # graph_revision "<seq>:<sha16>" is a digest OVER those stamped bytes, so it
         # inherits the volatility — the seq (amend count) stays pinned; only the
@@ -194,7 +194,7 @@ def normalize(value, paths):
                                         # fixed width, never the payload. The frozen v1.0.15 baseline predates the
                                         # stamp; its presence and [0-9a-f]{64} shape are proven by leg G1b of
                                         # tests/test_fan_redrive_preserve_sy342_40.py, not by the golden.
-                 'plugin_version',      # ra-plan#125-1/2 (est-ciin): unconditional provenance stamp —
+                 'plugin_version',      # issue #125 (est-ciin): unconditional provenance stamp —
                                         # sanctioned delta like `started`: its VALUE is the repo's own
                                         # plugin.yaml version (bumps every release), so pinning it would
                                         # re-freeze a volatile; its PRESENCE is proven by the coarse
@@ -356,14 +356,14 @@ def capture(root, after_save=None):
                     os.environ['WF_RUNS_ROOT'] = str(home/'workflows')
                     try:
                         with _core_home(inherited_override):
-                            save = door.act_save({'graph':graph,'name':'ra-review-golden'})
+                            save = door.act_save({'graph':graph,'name':'replay-golden'})
                             assert 'saved' in save, save
                             if after_save is not None:
                                 after_save(home/'workflows')  # probe before any runner spawn
                     finally:
                         os.environ.pop('WF_RUNS_ROOT', None)
                     library = door.act_library({})
-                    started = door.act_run({'from':'ra-review-golden'})
+                    started = door.act_run({'from':'replay-golden'})
                 else:
                     library = None
                     started = door.act_run({'graph':graph})

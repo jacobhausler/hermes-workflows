@@ -1,7 +1,7 @@
 # proof-harness — real-app proof driver (source-only)
 
 Repeatable capture of the ACTUAL React/SDK renderer of the hermes-workflows
-desktop half — never CHATFRAME, never `synthesis/index.html`, never a
+desktop half — never CHATFRAME, never a static HTML mock, never a
 file-openable RC or a JSX-to-DOM fake, as production proof.
 
 Interface (the contract later beads use — slice A, bd_2026-11-13-iqf):
@@ -457,7 +457,7 @@ in the BEAD RECEIPT after review, not in the driver's file.
 
 Append an entry to `cases.json`. If it renders a surface the driver does not
 know, capture.mjs exits 3 naming it a new test. Do not "make it pass" by
-pointing at `synthesis/index.html`. Wire real renderer surfaces into the
+pointing at a static HTML mock. Wire real renderer surfaces into the
 capture section of capture.mjs and extend `surfaces_registry` instead.
 
 ## The `gate` case (bd_2026-11-13-qri)
@@ -496,6 +496,9 @@ independent benches (own ports, own user-data, own seeds), so an equal
 combined content hash is reproducibility, not a re-read of one scratch dir.
 Committed copies of both sets ride at `captured/bd_2026-11-13-iqf/` and are
 re-verified from bytes by `tests/test_proof_harness_repro.mjs` (CI-safe).
+Before release, grey bars were drawn over the run, session and checkout names
+in these PNGs, and in `01`/`02` of `captured/bd_2026-11-13-qri/`. The manifests
+pin the edited bytes; the content layer and its combined hash did not change.
 
 On a loaded box (crew waves), first paint can outgrow the 60 s default and
 the run dies exit 5 while vite/CDP are healthy — pass
