@@ -7273,7 +7273,7 @@ def _lane_killed(run, nid):
     # catch: an unrelated internal failure still surfaces.
     try:
         current = wfcommon.efp(byid, node, memo=memo)
-    except (TypeError, ValueError, KeyError):
+    except (TypeError, ValueError, KeyError, RecursionError):
         return True
     return current == stamped
 
