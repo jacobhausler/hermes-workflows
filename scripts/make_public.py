@@ -38,6 +38,9 @@ from pathlib import Path
 
 PATTERN = re.compile(r"192\.168|\bhaus\b|jacob|\bnous\b", re.I)
 SCRUB_LIST_FILE = "scripts/scrub-list.txt"
+# Splitting a private string into joined quoted parts does not hide it: the audit
+# also reads each line with quote-plus-quote and quote-space-quote joins removed.
+LITERAL_JOIN = re.compile(r"""["'`]\s*\+?\s*["'`]""")
 # Private estate literals live in an ignored, untracked file that never ships;
 # the private scan merges it when present so the public tree never ships them.
 PRIVATE_SCRUB_LIST_FILE = "scripts/scrub-list.private.txt"
@@ -187,7 +190,7 @@ def main() -> int:
         # one binary exemption and no suffix can hide a text file.
         text = raw.decode("utf-8", errors="replace")
         for i, line in enumerate(text.splitlines(), 1):
-            if audit.search(line):
+            if audit.search(line) or audit.search(LITERAL_JOIN.sub("", line)):
                 if rel in guard_files or (rel, i) in guard_lines:
                     continue
                 if any(rx.search(line) for rx in guard_regexes):

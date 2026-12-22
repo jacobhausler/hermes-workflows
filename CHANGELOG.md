@@ -51,13 +51,15 @@ tests/test_docs_surface_drift.py. -->
 
 - `AGENTS.md`: says what the `wake` tally in `status` means, and what `amend` does to finished work: editing a done node re-runs it without an acknowledgement, while an amend that would also discard finished work it does not edit is refused until `accept_invalidate`.
 
+- Added direct contract pins for `wfcommon.advisory_seconds`, `wfcommon.fanout_cell_wait_clause`, `wfcommon.fanout_inputs_path`, `wfcommon.seat_cap_error` and `wfcommon.depth_refusal` — the advisory seconds formatter, the uncelled-fan commit-bar clause, the dispatch-input artifact path, the seat-cap refusal text and the nesting-depth refusal payload.
+
 ## 2.8.3 — 2026-12-21
 
 - Show the configured model, provider and safe endpoint for unpinned launcher-seat agents in workflow launch previews. The preview does not pin the agent, ping its inherited route, or claim a named profile uses the launcher configuration.
 
 - Release folds now write and read back the chosen version heading before consuming changelog fragments. A cut works without an Unreleased section and can retry interrupted fragment cleanup without duplicating entries.
 
-- The runner writes a per-node meter: `<run>/nodes/<id>[.<i>].meter.jsonl` JSON Lines (METER-ROW.md as corrected by METER-ROW.CORRECTION-1.md; no existing `*.json` pattern matches the suffix, so node-record readers are unchanged) — an `admit` row once per spawn at the admission gate point (one `statvfs` read of the Hermes home, free = `f_bavail x f_frsize`), and a `record` row at the node's terminal write from one bounded walk of its work dir (2,000 entries / 2 s). An admission floor at `METER_FLOOR_BYTES = 80405428839` (74.88 GiB, S0b study 2026-12-20T19:16Z) starts **report-only**: a below-floor spawn logs `would_refuse` and is admitted; the mode and the floor are code constants (no flag, env var, config key or graph key). A failed read admits and logs `ReadFailed`; a failed row write never blocks a spawn. `enforced` (not shipped) returns a typed refusal so no child starts and the node stays pending, and a launch-level `enforced` refusal at the door creates no run dir and offers one notice to the existing notice spool (report-only writes nothing there).
+- The runner writes a per-node meter: `<run>/nodes/<id>[.<i>].meter.jsonl` JSON Lines (no existing `*.json` pattern matches the suffix, so node-record readers are unchanged) — an `admit` row once per spawn at the admission gate point (one `statvfs` read of the Hermes home, free = `f_bavail x f_frsize`), and a `record` row at the node's terminal write from one bounded walk of its work dir (2,000 entries / 2 s). An admission floor at `METER_FLOOR_BYTES = 80405428839` (74.88 GiB, S0b study 2026-12-20T19:16Z) starts **report-only**: a below-floor spawn logs `would_refuse` and is admitted; the mode and the floor are code constants (no flag, env var, config key or graph key). A failed read admits and logs `ReadFailed`; a failed row write never blocks a spawn. `enforced` (not shipped) returns a typed refusal so no child starts and the node stays pending, and a launch-level `enforced` refusal at the door creates no run dir and offers one notice to the existing notice spool (report-only writes nothing there).
   * The `pre_tool_call` hook gains a report-only canary write fence beside the delete fence: when `write_file` or `patch` names an absolute target outside the child's node directory, one `fence` row (target class only) is appended to the node's meter file and the call proceeds; a relative target records nothing (no base guess). No refusing fence, no narrowed write-safe root, no trim hook; nothing on the spawn path reads a meter file.
 
 - Runner watch CPU at width 20 (est-40zxg.17): a hermes chat child carries 60-70 tids, so the per-tick targeted subtree walk opens one `children` file per tid per spawn; three changes cut the runner's watch CPU without changing a single verdict or read-model answer — (1) `_proc_read_text` reads each `/proc` row/children file with one raw open/read/close instead of `Path().read_text()` (same decode-replace and error propagation, ~4x cheaper per file), (2) the eager whole-`/proc` root listdir inside the targeted branch is gone (the targeted reads themselves answer None on any unreadable row/file and fall through to the snapshot walk, whose own `_proc_state()` probe + listing keep the #61b B2 fail-closed law; the capability-off fallback keeps its two-listing shape), and (3) concurrent `_tree_watch` walks serialize behind one runner-wide lock while every walk stays its own FRESH read — never a shared snapshot. Measured on a width-20 harness with 20 live 64-tid children (interleaved, same box): 87-126% of one core on 2.8.1 -> 14.9-15.1% on this candidate, read syscalls unchanged (~4.5k/s — the same fresh per-tid reads). Pinned by legs F4/I added to `tests/test_poll_storm_bound_40zxg17.py`. The est-g255 no-procfs seat simulation (`tests/fixtures/seat_acquire_driver.py`) now closes the same seam at `os.open`/`os.listdir` for `/proc` paths, so its simulated platform without procfs still fails the new raw reader.
@@ -6205,14 +6207,14 @@ Patch release: 6 merged PRs since v1.4.2 — the grammar-doc seat-cap trap named
 
 ## 1.4.2 — 2026-10-26
 
-Patch release: 4 merged PRs since v1.4.1 — the ra-release merge step now ships a machine gate (est-clrlx, #547): the release lane issues its squash-merge only through `scripts/release_merge_gate.py`, which refuses (exit 1, zero writes) unless the newest review marker carries `verdict=merge` at the exact current head from a non-author peer; CI-green alone is no longer merge authority. Plus the lane-declaration invariant for worktree verbs (#549), the W1/B3 wall-pin retiming against the v0.22.5 cold config-import floor (#550), and the §3b front-door skipped-head sentinel exception docs (#551).
+Patch release: 4 merged PRs since v1.4.1 — the release merge step now ships a machine gate (est-clrlx, #547): the release lane issues its squash-merge only through `scripts/release_merge_gate.py`, which refuses (exit 1, zero writes) unless the newest review marker carries `verdict=merge` at the exact current head from a non-author peer; CI-green alone is no longer merge authority. Plus the lane-declaration invariant for worktree verbs (#549), the W1/B3 wall-pin retiming against the v0.22.5 cold config-import floor (#550), and the §3b front-door skipped-head sentinel exception docs (#551).
 
 ### Merged PRs
 
 - docs(agents): name the #473 skipped-head sentinel exception in the §3b front-door law (est-1tlcg) (#551)
 - test(159c): retime W1/B3 wall pins against the v0.22.5 cold config-import floor (drift fix) (#550)
 - test(h951x): lane-declaration invariant for worktree verbs (#549)
-- feat(release): gate the ra-release merge step on an exact-head peer receipt (est-clrlx) (#547)
+- feat(release): gate the release merge step on an exact-head peer receipt (est-clrlx) (#547)
 
 ### Contributors by PR
 
@@ -7528,15 +7530,15 @@ Detailed entries (Unreleased work folded in):
   concatenate str`, `error_class:'crashed'`, burning an already-answered gate release).
   `validate_graph_errors` now rejects, with named-node `{node, field, msg}` errors
   mirroring the fan-out item-goal law: agent `goal` — a PRESENT non-str (`[]`, `{}`,
-  `0`, `False`, `null` included; truthiness-independent, ra-59 review finding 1) — and
+  `0`, `False`, `null` included; truthiness-independent, #59 review finding 1) — and
   plain-agent whitespace-only str; agent AND gate `context` and gate `question` —
   present-key-must-be-str, so explicit null is rejected like a list/dict (string-when-
-  present contract, ra-59 review finding 2; absent and `''` stay legal optional keys);
+  present contract, #59 review finding 2; absent and `''` stay legal optional keys);
   `fanout.goal` template present-non-str (same first-spawn crash class — `fmt_goal`
   re.sub + node-goal concat); and echo `output` non-JSON-serialisable (the door's own
   `graph.json`/node commit write is where a set or custom object used to explode;
   dict/list/str/num/bool/null stay the documented verbatim-commit shapes — the echo
-  JSON-verbatim contract is RETAINED, per the ra-59 compatibility clarification).
+  JSON-verbatim contract is RETAINED, per the #59 compatibility clarification).
   Absent/`''` goals keep the exact legacy "agent node has no goal" message. NO coercion
   at resolve — strict-at-submit is the engine law (closed grammar: an un-validatable
   graph must never be accepted). Additive validation: well-typed graphs validate
@@ -7818,7 +7820,7 @@ Patch release: every merged PR since v1.1.0, in merge order. Solo default-profil
 
 ## 1.1.0 — 2026-09-28 — bot-team features: optional `profile` / `requires` / `lane_key` / runs-root / provenance
 
-Every feature is OPTIONAL: a no-team run (default profile, no `WF_RUNS_ROOT`) is byte-identical to 1.0.15 — proven by the frozen 1.0.15 suite pass-set plus a golden solo diff (`tests/golden_solo/v1.0.15.json`, EMPTY diff across six fake_hermes graphs) re-run after every lane merge. Stdlib-only backend; desktop imports frozen to `@hermes/plugin-sdk`, `react`, `react/jsx-runtime`. Sprint contract: `wf-team-sprint-1.1/RATIFY.md` (F1–F5; F6 cut, F7 skill-side). Integrator Hermes Agent; lanes A–F built by agent children (git author `Hermes Agent`), one writer per file.
+Every feature is OPTIONAL: a no-team run (default profile, no `WF_RUNS_ROOT`) is byte-identical to 1.0.15 — proven by the frozen 1.0.15 suite pass-set plus a golden solo diff (`tests/golden_solo/v1.0.15.json`, EMPTY diff across six fake_hermes graphs) re-run after every lane merge. Stdlib-only backend; desktop imports frozen to `@hermes/plugin-sdk`, `react`, `react/jsx-runtime`. Sprint contract: F1–F5; F6 cut, F7 skill-side. Integrator Hermes Agent; lanes A–F built by agent children (git author `Hermes Agent`), one writer per file.
 
 - F1 runs root + run identity (scaffold 0e8b1e8, Hermes Agent): ONE resolver `wfcommon.runs_root()` (`WF_RUNS_ROOT` if set, else `$HERMES_HOME/workflows`) replaces the four inline computations in door, runner, read model and dashboard; `runner_alive` compares the runner's EFFECTIVE root from `/proc` environ (legacy env reduces to the 1.0.15 `HERMES_HOME == r.parent.parent` check verbatim). `run.json` gains `dispatched_by`, `launch_root`, `team`, `lane_key`, `targets[]`, `graph_source` ONLY when derivable; solo default-profile key set == 1.0.15. Children receive `HERMES_WF_RUN_DIR` so `inbox` resolves without guessing the root. `source_digest(graph)` = sha256 over canonical nodes JSON (`graph_fingerprint` untouched).
 - F2 profile-routed agent nodes — lane C read model (e43639c, Hermes Agent / lane C) + lane A runner (4a2f15b, Hermes Agent / lane A): `profile` on an agent node (node-level only, `{run.KEY}` rendered BEFORE validation) runs the child AS a named teammate profile — delegation, not isolation. Validation before any write/spawn: non-empty profile DIRECTORY with `config.yaml`, never `default`, and the TARGET-owned `<profile_home>/workflow_team.json` lists the launcher in `accept_from` (launcher identity from the door's own HERMES_HOME, never a graph arg). Runner spawns with `-p <profile>` under an env whitelist + `HERMES_HOME=<root>`, re-checks the target before Popen (deleted target → typed `error_class:"spawn"` `profile gone: <name>`, never a launcher fallback), records `profile_home` on node records and reads child metrics from the target's state.db. `node_facts` render the routed profile.

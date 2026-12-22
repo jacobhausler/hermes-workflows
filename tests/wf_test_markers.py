@@ -5,7 +5,7 @@ fixtures reuse ONE helper family instead of each hand-rolling the same wait.
 The race class: a marker file becomes visible at OPEN, before its buffered
 bytes reach it, so `while not p.exists(): sleep` can exit on an EMPTY file and
 the very next read raises ValueError/IndexError (fixture-only race, seen as the
-lone red in serial suite run 20990101-000125-fixture ra-pr-deep-wf158). The writers
+lone red in serial suite run 20990101-000125-fixture deep-review-wf158). The writers
 live in embedded child scripts and non-atomic write_text calls, so the gate
 goes on the READER side: wait for PARSEABLE content, never mere existence.
 

@@ -2,7 +2,7 @@
 path/owner helpers `wfcommon.meter_owner`, `wfcommon.meter_stem` and
 `wfcommon.meter_path` — the ONE naming and ownership contract the runner's lane
 thread and the door's pre_tool_call fence leg share for the meter files
-(METER-ROW.md; est-5k3dv.1.3, landed #95).
+(est-5k3dv.1.3, landed #95).
 Measured ZERO direct test references in the 225-public-callable census of
 wfcommon.py vs tests/ (21 zero-ref at 50cfa866, after batch-13 pinned
 open_rework_faces + rework_carrier_ids).

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """release_merge_gate.py — the peer-receipt-before-merge predicate for the
-ra-release lane (est-clrlx, hermes-workflows#545 class).
+release lane (est-clrlx, hermes-workflows#545 class).
 
 Incident: run 20990101-000034-fixturexxx prepare issued
 `PUT /pulls/545/merge` on gates-green + mergeable ALONE, while the independent

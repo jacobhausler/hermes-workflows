@@ -2724,7 +2724,7 @@ def _lib_path(name):
         raise ValueError(f"invalid library name {name!r} (lowercase alnum, [-_.], <=64)")
     return library_root() / f"{n}.json"
 
-# est-2ek.1.599 (waves 26-31): ra-pr-deep committee LANES re-materialized their run
+# est-2ek.1.599 (waves 26-31): deep-review committee LANES re-materialized their run
 # graphs onto the SHARED shelf — the runner bakes HERMES_WF_RUN_DIR into every agent
 # spawn (wf.py), so a process carrying it is a spawned child: it may only publish
 # RUN-LOCAL copies (under its own run dir), never onto the shared library.
@@ -5483,7 +5483,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
             and graph["budget"]["tokens"] > 0:
         meta["budget"] = {"tokens": graph["budget"]["tokens"]}
     meta.update(_identity_stamps(args, graph, lib_name))   # 1.1: only derivable keys land
-    # est-2ek.1.166 → ra-plan#125-1 (issue #125): EVERY run reports the arming
+    # est-2ek.1.166 (issue #125): EVERY run reports the arming
     # door's own truth (plugin.yaml via wfcommon.plugin_version), not only runs
     # that declared requires_plugin — a stale seat is visible from status for
     # plain runs too, without opening a run dir. The stamp stays DERIVED, never
@@ -10173,7 +10173,7 @@ def _read_only_fence_verdict(tool_name=None, args=None, session_id=None, **_):
         return None
 
 
-# ---------- est-5k3dv.1.3 S3: the canary write fence (METER-ROW.FENCE.md) ----------
+# ---------- est-5k3dv.1.3 S3: the canary write fence ----------
 # A report-only leg BESIDE the delete fence, always on for workflow children: when a
 # file-writing tool call names an ABSOLUTE target outside the child's own node
 # directory <run>/work/<node>[.<i>], one `fence` row is appended to that node's meter
@@ -10240,7 +10240,7 @@ def _fence_meter_context(session_id):
 
 
 def _fence_meter_class(target, node_root, run):
-    """Where an ABSOLUTE target lies, as METER-ROW.FENCE.md names the classes:
+    """Where an ABSOLUTE target lies, as the fence row contract names the classes:
     numbered_root | work_other | run_other | runs_other | scratch | home_other |
     outside. None = inside the node's own directory (no row)."""
     t = os.path.normpath(target)

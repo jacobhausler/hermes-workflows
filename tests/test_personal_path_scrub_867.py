@@ -106,6 +106,13 @@ with tempfile.TemporaryDirectory(prefix="personal-scrub-867-") as td:
           "test_incident_prose_199.py" in (r.stdout + r.stderr),
           (r.stdout + r.stderr)[:300])
 
+    # A path split into joined literals is the same leak (review 328).
+    leaky.write_text('P = "/home/al" + "ice/.her" \'mes/workflows\'\n', encoding="utf-8")
+    rj = run_make_public(src, base / "dst-joined")
+    check("audit catches a personal path split into joined literals",
+          rj.returncode != 0 and "test_incident_prose_199.py" in rj.stderr,
+          f"rc={rj.returncode} {rj.stderr[:200]}")
+
     # control: the same file with the narrative reduced to the neutral shape
     # (no personal home path) exports clean — the gate bites the prose, not
     # the whole test-shipping pattern.

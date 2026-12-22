@@ -235,7 +235,7 @@ with tempfile.TemporaryDirectory(prefix="shelf71-golden-") as td3:
 
     observed = {}
     def after_golden_save(scratch_runs):
-        observed["scratch_save"] = (scratch_runs / "library" / "ra-review-golden.json").exists()
+        observed["scratch_save"] = (scratch_runs / "library" / "replay-golden.json").exists()
         observed["canary_files"] = {p.relative_to(canary).as_posix(): p.read_bytes()
                                     for p in canary.rglob("*") if p.is_file()}
         raise SavedGolden

@@ -10,7 +10,7 @@ its own contract — but _final_quiesce only believed proof == 'dead' and
 replaced the verdict with `left-live-descendants ... live process tree []`:
 an EMPTY list quoted as proof of liveness. A transient timeout-with-corpus
 record (re-drivable, resume=true) was dead-lettered under the TERMINAL class,
-so the nightly ra-issue lane needed a manual close.
+so the nightly issue lane needed a manual close.
 
 Laws proven here:
   1. _final_quiesce: proof == '' (drained mid-check) returns the record

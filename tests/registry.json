@@ -2074,13 +2074,6 @@
     "after": []
   },
   {
-    "case": "test_park_watchdog.py",
-    "tier": 1,
-    "burn": "#23",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_parked_gate_pump_sy34231.py",
     "tier": 1,
     "burn": "est-sy342.31",

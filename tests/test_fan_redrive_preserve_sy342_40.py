@@ -746,9 +746,9 @@ check("S-C2 the recovery lands the third output: item 2 done with its answer, th
 # SECOND replayed receipt settles AFTER the one live landing — the last
 # counted receipt is a REPLAY, and a cutoff-source judged at the transition
 # exempts the marker leg and launches a child main cancels
-# (mixed-head.jsonl: starts [1, 3], cancelled [4, 5]). Order B moves the
+# (head: starts [1, 3], cancelled [4, 5]). Order B moves the
 # create failure to 2: the last counted receipt is LIVE, and every candidate
-# cancels item 3 (mixed-old head fails BOTH cases; mixed-main re-launches the
+# cancels item 3 (the old head fails BOTH cases; main re-launches the
 # banked winners in both). The scan-time source collapses the distinction —
 # here the cutoff is NOT replay-only (two standing receipts under a quorum of
 # three) — so in either ordering the marker leg belongs to the cutoff: boot 2

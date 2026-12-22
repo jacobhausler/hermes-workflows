@@ -513,7 +513,7 @@ def _lane_gate(run, node, r):
 
 # ---------- ui2-round4: durable per-node metrics receipt ----------
 # The closed metrics column set committed into every nodes/<id>[.<i>].json
-# record (mesh fix; DESIGN.md (B) "Receipt metrics columns" is the read-side
+# record (mesh fix; "Receipt metrics columns" is the read-side
 # spec). A key is NEVER omitted at a commit site: where the child reported
 # nothing the value is an explicit null, so the dashboard's em-dash path is
 # driven by the committed receipt itself, not by a reader's guess.
@@ -6118,8 +6118,8 @@ def _spawn_space_gate(abort, rem):
 # ---------- est-5k3dv.1.3 S3: per-node meter and the report-only admission floor ----------
 # admit(subject) runs once per spawn at the ONE gate point (_admission_broker_gate_wait),
 # before the child process is started; record(workroot) runs once at the node's terminal
-# write. Rows go to <run>/nodes/<id>[.<i>].meter.jsonl (METER-ROW.md as corrected
-# by METER-ROW.CORRECTION-1.md, est-5k3dv.1.3).
+# write. Rows go to <run>/nodes/<id>[.<i>].meter.jsonl (the meter row
+# contract, est-5k3dv.1.3).
 # The floor and the mode are the two wfcommon code constants (no environment
 # variable, config key, command-line flag or graph key reads or overrides either
 # one); re-exported here for the runner's own readers and tests.
@@ -6196,7 +6196,7 @@ def _meter_admit(subject):
 
 
 def _meter_common_row(subject, kind, at, free_bytes):
-    """The keys every meter row carries (METER-ROW.md / METER-ROW.FENCE.md)."""
+    """The keys every meter row carries (meter and fence rows)."""
     run = subject["run"]
     idx = subject.get("index")
     att = subject.get("attempt")

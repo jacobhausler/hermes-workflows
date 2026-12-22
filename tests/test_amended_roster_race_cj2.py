@@ -2,7 +2,7 @@
 graph amendment may not let the PRE-AGGREGATE panel label a still-valid old
 item from the newer roster while the click still opens the old exact chat.
 
-selected-item-proof.md item 4: "In both root forms, also publish the
+Selected-item proof, item 4: "In both root forms, also publish the
 reordered ancestor after the view captures its graph, while leaving the
 selected item valid for that captured graph. The label and tooltip must not
 follow the newer roster while the click still opens the older item's exact

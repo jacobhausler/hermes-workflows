@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""est-clrlx — the ra-release merge step is GATED on a peer receipt at the
+"""est-clrlx — the release merge step is GATED on a peer receipt at the
 exact head (RED-class pin: without scripts/release_merge_gate.py a release
 lane can merge on green CI alone, which is exactly what shipped #545).
 

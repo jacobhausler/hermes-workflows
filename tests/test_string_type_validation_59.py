@@ -77,7 +77,7 @@ for bad_goal in ([ "do", "it" ], {"t": "x"}, 42, True):
 errs = V([{"id": "a", "type": "agent", "goal": "   \n " }])
 check(any(e["node"] == "a" and e["field"] == "goal" for e in errs),
       "whitespace-only goal rejected (whitespace-only law, mirrors fanout item goal)")
-# ra-59 review finding 1: PRESENT falsy non-str goals — checked independently of
+# #59 review finding 1: PRESENT falsy non-str goals — checked independently of
 # truthiness, incl. as the fan-out prefix goal (first cut let [] {} 0 False through
 # to a created run dir when items supplied their own goals).
 for falsy in ([], {}, 0, False, None):
@@ -179,7 +179,7 @@ try:
     check(not runs.exists() or list(runs.iterdir()) == [],
           "REJECT WRITES ZERO RUN DIRS (WF_RUNS_ROOT untouched)")
     check(spawn_pings == [], "REJECT SPAWNS NOTHING")
-    # ra-59 review finding 1/2 door rows: each falsy/null case the first candidate
+    # #59 review finding 1/2 door rows: each falsy/null case the first candidate
     # accepted (fan-out prefix goals [] {} 0 False, explicit-null agent/gate context
     # and gate question) must refuse at the door AND create zero run dirs.
     for label, node in (

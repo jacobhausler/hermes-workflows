@@ -6,7 +6,7 @@ validation and the node committed with zero children: a vacuous pass, not a
 fan-out. The runtime already fails `fanout resolved to no items`
 (error_class fanout_empty) but the DOOR must refuse the shape at submit so
 every consumer is safe, not just the QM admission gate
-(scripts_curate/admission_check.py fanout_vacuous covers the shelf only).
+(the shelf's own check covers saved graphs only).
 
 Fix law: reject when isinstance(items, list) and len(items) == 0 with
 "fanout.items must be a non-empty literal or use items_from". items_from
@@ -14,8 +14,8 @@ resolution stays untouched (dynamic count is unknown at admit).
 
 Regression fixtures mirror two library graphs
 that were saved with empty item lists:
- dual-adjudicator.json  -> node 'lanes' items:[]
- probe-verify-remediate.json -> probe/verify/remediate.
+ adjudicator graph      -> node 'lanes' items:[]
+ three-stage graph      -> probe/verify/remediate.
 
 Runnable two ways (repo convention): `python3 tests/test_fanout_empty_items_0p.py`
 prints PASS/FAIL lines, exit 0 = green; pytest can also collect test_*.
@@ -70,22 +70,22 @@ g5 = [{"id": "lanes", "type": "agent",
        "fanout": {"items": ["alpha", "beta"], "goal": "audit {item}"}}]
 check("non-empty items not tripped", V(g5) == [], V(g5))
 
-# 6. regression fixture mirroring preimage dual-adjudicator.json
+# 6. regression fixture mirroring preimage: the adjudicator graph
 #    (node lanes: fanout.items=[], goal template present — the exact shipped shape)
 dual = [{"id": "lanes", "type": "agent", "model": "seat", "max_turns": 40,
          "fanout": {"items": [],
                     "goal": "Attack DECISION_Q from your assigned lens."}},
         {"id": "adj_sol", "type": "agent", "after": ["lanes"],
          "goal": "INDEPENDENT adjudicator: rank the lane tables."}]
-check("dual-adjudicator preimage shape rejected",
+check("adjudicator preimage shape rejected",
       any(e["node"] == "lanes" and MSG in e["msg"] for e in V(dual)), V(dual))
 
-# 7. regression fixture mirroring preimage probe-verify-remediate.json
+# 7. regression fixture mirroring preimage: the three-stage graph
 #    (three baked-empty fan-out nodes: probe, verify, remediate — every one named)
 pvr = [{"id": n, "type": "agent", "goal": "g",
         "fanout": {"items": [], "goal": "work {item}"}} for n in ("probe", "verify", "remediate")]
 named = {e["node"] for e in V(pvr) if MSG in e["msg"]}
-check("all three probe-verify-remediate nodes named",
+check("all three baked-empty nodes named",
       named == {"probe", "verify", "remediate"}, named)
 
 # 8. R10 (PR #280 review): the guard is SUBMIT-door only. A persisted, in-flight

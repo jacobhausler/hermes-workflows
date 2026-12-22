@@ -6,7 +6,7 @@ Contract (wf.py _WAKE_TEMPLATES): answer ONE gate release / apply ONE amend and
 stop — "the run resumes on its own", "Do not poll or wait: the next transition —
 including completion — wakes this session."
 
-Failure mode pinned (dossier pr97-r18-council-dossier.md; rig runs
+Failure mode pinned (PR #97 review, round 18; rig runs
 20990101-000017-fixturexxxxxxxxxxxxxxxxx / 20990101-000018-fixturexxxxxxxxxxxxxxxxx;
 independent review repro reproduced BOTH legs deterministically at 55eb8fee — pinned in
 red.json). api_server holds the wake POST open for the whole owner turn, so the

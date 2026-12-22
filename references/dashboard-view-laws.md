@@ -95,7 +95,7 @@ that hides the same figure).
   the render layer; caps never tween a number that stands for a fact.
   s20-motion-style owns emission identity. Live check: bead
   bd_2026-11-13-s20-motion-policies.
-- Ship 2.0 lifecycle table (ui2 FINAL): the table IS the public-label
+- Ship 2.0 lifecycle table: the table IS the public-label
   law (see the shared view-model block header for the bullets). Where it
   is wrong, it is wrong in ONE direction only.
 

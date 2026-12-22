@@ -3027,7 +3027,7 @@ def stamp_error_examples(errs):
 
 # #59 (fb-fix ledger 97e90c2205f17fb0) string-when-present law as ONE table
 # (WP-20/A6): a PRESENT string-typed key listed here must be a str (explicit
-# null counts as present non-str, ra-59 finding 2). The goal keys keep a
+# null counts as present non-str, #59 finding 2). The goal keys keep a
 # bespoke arm: they add an emptiness law on top of the type law.
 _STR_WHEN_PRESENT = {"gate": ("question", "context"), "agent": ("context",)}
 
@@ -3430,7 +3430,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "hold_timeout", "hold_timeout must be a positive number of seconds")
         if t == "agent":
             # #59: non-str PRESENT goal rejected independently of truthiness
-            # (ra-59: first cut let falsy goals through); ABSENT/'' goal keeps
+            # (first cut let falsy goals through); ABSENT/'' goal keeps
             # the legacy message (test_validate_0923's pin). Context rode the
             # table pass above with the gate's question.
             if "goal" in n:
@@ -13118,7 +13118,7 @@ def admission_broker_stamp(path, runner, outcome, ms=None, now=None):
 
 
 # ---------- est-5k3dv.1.3 S3 meter rows: ONE append law for runner and hook ----------
-# METER-ROW.md fixes the file name and the row shape; the runner writes `admit` and
+# The meter row contract fixes the file name and the row shape; the runner writes `admit` and
 # `record` rows, the door's pre_tool_call fence leg writes `fence` rows. Both go
 # through meter_append so the ONE line-atomic append (O_APPEND, one os.write) and
 # the fail-open contract live in one place. Nothing on the spawn path READS these

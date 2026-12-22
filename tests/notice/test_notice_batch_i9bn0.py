@@ -1308,7 +1308,7 @@ door._notice_turn_end(session_id=OWNER, platform="local")
 # name. Leg 15's terminal face seeds runner_exit.json `reason: done` BESIDE a
 # run.done events line, so mutant MX (_exit_reason_terminal never terminal)
 # leaves the file green: the events tail names that face either way (MERGE
-# 7577811739, r2/probe/item1_faces.py F2/F3). The faces here carry no
+# 7577811739, faces F2/F3). The faces here carry no
 # run.done/run.failed/run.partial line at all — `run.stopped` is in neither
 # tail list, and the crashed face has no events tail — so only the helper can
 # mark them, and MX goes RED on both.

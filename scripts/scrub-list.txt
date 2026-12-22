@@ -17,6 +17,9 @@
 # --- estate / internal vocabulary ---
 # private lane/receipt subpaths and seat-as-fixture shapes (review 328)
 \b(?:hw-lanes|iw-recon|ra-work|ui2/synthesis|haus-docs)\b
+# private review-lane names, and design/review documents this repo does not ship
+\bra-(?:pr|release|review|fix|drift|issue|plan|merge)\b|\bra-\d+\b
+(?-i:\b(?:METER-ROW|FINAL|DESIGN|NAVIGATION|NEXTGEN-CI|INCHAT|REVISIONS|RATIFY|SHOOT|VERDICT|SYNTHESIS)(?:\.[A-Z0-9-]+)?\.md\b)|\bSYNTHESIS #\d
 /private/tmp/[A-Za-z0-9_.-]{3,}
 (?:/home/hermes|/Users/home)(?:/|\b)
 ["'](?:profile|seat)["']\s*:\s*["'](?:zap|clinker|gh-dispatch|haus-keeper|beadguy)["']

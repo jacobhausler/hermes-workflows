@@ -96,7 +96,7 @@ env = {"FAKE_MODE": "ratelimit", "FAKE_RL_FAILS": "1", "FAKE_ATTEMPT_DIR": str(a
 # assume an unloaded laptop. `_boot` = one bare interpreter round-trip under
 # the CURRENT load. A straggler-wait regression parks ~300s and is still
 # caught by two orders of magnitude.
-# ra-drift v0.22.5 re-measure: the runner process also cold-imports the core
+# upstream-drift v0.22.5 re-measure: the runner process also cold-imports the core
 # config module (load_config_readonly on the run hot path), and upstream
 # v0.22.5 doubled that floor (bare ~0.05s -> import ~0.80s at bf0203a; the
 # v0.21.4 pin floor ~0.45s left the old bound 2.0+2x_boot enough headroom).
@@ -265,7 +265,7 @@ r = mk("b3-quorum", [{"id": "f", "type": "agent",
 env = {"FAKE_MODE": "ratelimit_straggler"}
 t0 = time.time(); out = runx("b3-quorum", env, timeout=90); dt = time.time() - t0
 rec = rec_of(r, "f")
-# Bound re-measured against upstream v0.22.5 (ra-drift probe 2026-10-25): the
+# Bound re-measured against upstream v0.22.5 (upstream-drift probe 2026-10-25): the
 # runner's cold import of hermes_cli.config (plugin hot path) doubled at that
 # tag (~0.45s -> ~0.80s floor; 1485-line churn in hermes_cli/config.py added
 # non-lazy module-level imports), so the 1.8s bound — sized at the v0.21.4 pin
