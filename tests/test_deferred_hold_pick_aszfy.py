@@ -2,7 +2,7 @@
 """est-aszfy: an answered deferred hold is consumed before an earlier
 unanswered hold is parked, and the terminal handoff cannot spin forever.
 
-Field case (hermes-workflows 2.8.3, run 20261221-005443-estate-delivery): the
+Field case (hermes-workflows 2.8.3): the
 re-entry pick took the FIRST deferred pending hold in declaration order. When
 an earlier-declared hold stayed unanswered, a LATER-declared hold that already
 carried a valid answer was never committed; the terminal-handoff fence saw the
