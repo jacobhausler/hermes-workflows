@@ -5885,7 +5885,7 @@ def act_status(args, _derived=None):
            # #19: the graph head rides EVERY status read (derived, never stored —
            # status is where a CAS caller reads the token before a guarded write).
            "graph_revision": _graph_revision(r)}
-    if _common.held_run_still_working(st):
+    if _common.held_run_still_working(r, st):
         out["nodes_running"] = _common.running_step_count(st)
     if not full:
         # est-sy342.20: the compact slice folds clock fields every clocked node
@@ -8833,7 +8833,7 @@ def act_list(_args):
                "runner_live": st["runner_live"]}  # A2 one-read law
         if live_failed:
             row["nodes_failed"] = len(st["failed_nodes"])
-        if _common.held_run_still_working(st):
+        if _common.held_run_still_working(r, st):
             row["nodes_running"] = _common.running_step_count(st)
         meta = jload(r / "run.json", {}) or {}
         # #57 census fold (QM digest, #52 pinned vocab — no renames): one field read

@@ -132,6 +132,24 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
   assert.ok(/Running/.test(rail.pills[0].status), `rail pill status reads running: ${rail.pills[0].status}`)
   assert.ok(/4 failed/.test(rail.pills[0].status), `rail pill carries the failed count: ${rail.pills[0].status}`)
 
+  // Narrow rail: "4 failed" rides its own non-yielding span (has-live arm),
+  // never the tail of the shrinkable progress facts that a 220px pill
+  // ellipsizes. The shipped CSS rules are the paint contract.
+  {
+    const pillTree = mod.Pill({ run: row, sid: 'S1', open: false, onToggle: () => {} })
+    const btn = walk(pillTree).find(n => n.props && typeof n.props.className === 'string' && n.props.className.includes('wf-pill-btn'))
+    const live = walk(pillTree).find(n => n.props && n.props.className === 'wf-pill-live')
+    const facts = walk(pillTree).find(n => n.props && n.props.className === 'wf-pill-facts')
+    assert.ok(btn && btn.props.className.includes('has-live'), 'rail pill with failed count uses the has-live arm')
+    assert.ok(live, 'rail pill renders the failed count in its own span')
+    assert.equal(live.props.children, '· 4 failed', 'the dedicated span carries the exact failed count')
+    assert.ok(facts && !/failed/.test(String(facts.props.children)), 'the count is not left in the shrinkable facts span')
+    assert.ok(mod.MOTION_CSS.includes('.wf-pill-live {') && /\.wf-pill-live \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
+      'shipped CSS pins the live count as a non-shrinking nowrap span')
+    assert.ok(mod.MOTION_CSS.includes('.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }'),
+      'shipped CSS gives the live-count row the narrow floor that keeps 220 px legible')
+  }
+
   const fleet = mod.fleetModel([row], {})
   assert.deepEqual(fleet.running.map(r => r.id), [row.id], 'row lands in the fleet running group')
   assert.deepEqual(fleet.interrupted, [], 'row is not in the interrupted/failed group')

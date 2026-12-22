@@ -308,7 +308,7 @@ def _view(r, full=False, lock_state=None):
             "updated": (r / "events.jsonl").stat().st_mtime if (r / "events.jsonl").exists() else 0}
     if live_failed:
         view["nodes_failed"] = len(st["failed_nodes"])
-    if common.held_run_still_working(st):
+    if common.held_run_still_working(r, st):
         view["nodes_running"] = common.running_step_count(st)
     # Every held row and full detail view needs the same graph identity to scope
     # transient gate receipts. Use wfcommon's CAS token, not a guessed version;

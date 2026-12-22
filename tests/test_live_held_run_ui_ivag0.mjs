@@ -194,6 +194,32 @@ try {
   assert.match(heldLater.texts.axisTitle, /first event → now/)
   now -= 9000
 
+  // ---- narrow rail: the running count is its own non-yielding span, never
+  // a tail the progress facts ellipsize away (real Chromium measurement in
+  // the lane's screenshot evidence pins the painted pixels; this pins the
+  // rendered node + shipped CSS rules that make it legible at 220-260 px).
+  {
+    const pillTree = mod.Pill({ run: held.row, sid: 'S1', open: false, onToggle: () => {} })
+    const btn = findEl(pillTree, p => typeof p.className === 'string' && /wf-pill-btn/.test(p.className))
+    const live = findEl(pillTree, p => p.className === 'wf-pill-live')
+    const facts = findEl(pillTree, p => p.className === 'wf-pill-facts')
+    assert.ok(btn && btn.className.includes('has-live'), 'rail pill with a live count uses the has-live arm')
+    assert.ok(live, 'rail pill renders the running count in its own span')
+    assert.equal(live.children, '· 1 running', 'the dedicated span carries the exact count')
+    assert.ok(facts && !/running/.test(String(facts.children)), 'the count is not left in the shrinkable facts span')
+    assert.ok(mod.MOTION_CSS.includes('.wf-pill-live {') && /\.wf-pill-live \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
+      'shipped CSS pins the live count as a non-shrinking nowrap span')
+    assert.ok(mod.MOTION_CSS.includes('.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }'),
+      'shipped CSS gives the live-count row the narrow floor that keeps 220 px legible')
+  }
+  // A held row carrying a pending stop.request is stopped/closed by main's
+  // rules even if a caller hands the translator the live count: no marker.
+  {
+    const stopping = mod.translateRun({ ...heldFixture({ running: true }).row, stop_request: true })
+    assert.equal(stopping.live_held, undefined, 'pending stop.request suppresses the held live marker')
+    assert.equal(stopping.status, 'held', 'status word stays held while stopping')
+  }
+
   // ---- quiet held: nothing running looks as on main (no live marker, no count)
   const quiet = await show(heldFixture({ running: false }))
   assert.equal(mod.translateRun(heldFixture({ running: false }).row).live_held, undefined,

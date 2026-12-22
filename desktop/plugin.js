@@ -62,6 +62,11 @@ export const runIsTerminal = r => typeof r?.terminal === 'boolean' ? r.terminal 
  *  older server (terminal true or absent) are left byte-identical. */
 export const translateRun = run => {
   if (!run || typeof run !== 'object') return run
+  // A pending stop.request is already closing the run: main adds neither the
+  // live failed view nor a held running count while the runner has yet
+  // to consume it. Defensive against a caller-supplied wire shape; the fixed
+  // read model already withholds the live stamps in this window.
+  if (run.stop_request === true) return run
   if (run.status === 'failed' && run.terminal === false) {
     const failed = Number.isSafeInteger(run.nodes_failed) ? run.nodes_failed
       : Array.isArray(run.failed_nodes) ? run.failed_nodes.length
@@ -523,12 +528,14 @@ const verdictWord = run => {
 }
 // A live failed rollup carries its failed count beside the running word; a
 // live held run carries its running-step count beside the held word. Both are
-// translated once at the API entry.
-const liveCountSuffix = run => run?.live_failed === true
+// translated once at the API entry. The rail draws this as its own non-
+// yielding span (wf-pill-live) so the narrow pill never ellipsizes the count.
+const liveCountText = run => run?.live_failed === true
   && Number.isSafeInteger(run.nodes_failed) && run.nodes_failed > 0
-  ? ` · ${run.nodes_failed} failed`
+  ? `${run.nodes_failed} failed`
   : run?.live_held === true && Number.isSafeInteger(run.nodes_running) && run.nodes_running > 0
-    ? ` · ${run.nodes_running} running` : ''
+    ? `${run.nodes_running} running` : null
+const liveCountSuffix = run => { const c = liveCountText(run); return c ? ` · ${c}` : '' }
 // The run-scoped public state word: activity-qualified running, the class of a
 // terminal ending, the table's Finished, every other raw status its exact word.
 const runStatusLabel = (run, stale = false) => stale ? staleLabel(run?.status)
@@ -2308,9 +2315,7 @@ function pillFacts(run) {
   const word = run?.status === 'held' ? (dwell ? `held ${dwell}` : 'held') : String(statusLabel(run?.status)).toLowerCase()
   const bits = [pillProgress(run)]
   const f = Number.isSafeInteger(run?.nodes_failed) && run.nodes_failed > 0 ? run.nodes_failed : null
-  if (f != null) bits.push(`${f} failed`)
-  if (run?.live_held === true && Number.isSafeInteger(run.nodes_running) && run.nodes_running > 0)
-    bits.push(`${run.nodes_running} running`)
+  if (f != null && run?.live_failed !== true) bits.push(`${f} failed`)
   if (Number.isSafeInteger(run?.notices) && run.notices > 0) bits.push(`${run.notices} notices`)
   return { word, bits }
 }
@@ -2434,6 +2439,7 @@ export function Pill({ run, sid, open, onToggle }) {
     short = (cut || name.slice(0, 27)) + '…'
   }
   const { word, bits } = pillFacts(run)
+  const liveCount = liveCountText(run)
   // est-jf71c (REVISIONS item 14 pill-name law): the clamped label is measured
   // against the slot the flex row actually gave it; a label that would be
   // re-cut by the browser's ellipsis steps back to the longest whole word.
@@ -2480,7 +2486,7 @@ export function Pill({ run, sid, open, onToggle }) {
       // Native disclosure (button-in-button law: the pill is a group, the
       // control is a real button; Enter/Space and focus are native).
       jsxs('button', {
-        type: 'button', className: 'wf-pill-btn',
+        type: 'button', className: liveCount ? 'wf-pill-btn has-live' : 'wf-pill-btn',
         'aria-expanded': !!open,
         'aria-controls': `wf-rail-panel-${sid}-${run.id}`,
         onClick: e => { e?.stopPropagation?.(); onToggle?.() },
@@ -2488,6 +2494,7 @@ export function Pill({ run, sid, open, onToggle }) {
           jsx('span', { 'aria-hidden': true, style: { color: trayInk(st) }, children: statusGlyph(st) }, 'glyph'),
           jsx('span', { ref: nameRef, className: 'wf-pill-name', children: shown }, 'name'),
           jsx('span', { className: 'wf-pill-word', style: { color: trayInk(st) }, children: `· ${word}` }, 'word'),
+          liveCount ? jsx('span', { className: 'wf-pill-live', children: `· ${liveCount}` }, 'live') : null,
           jsx('span', { className: 'wf-pill-facts', children: `· ${bits.join(' · ')}` }, 'facts')
         ]
       }, 'disclose'),
@@ -4349,6 +4356,14 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // order — the name gives up first (weight 10), facts and the demoted
   // template ride 3/2, the status word, glyph and Open never yield.
   `.wf-pill-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 10 auto; }\n` +
+  // The live count is the pill's alarm fact: its own span never shrinks so a
+  // narrow rail ellipsizes the name and the progress facts, never "1 failed"
+  // / "1 running" (the rail is the first surface the operator meets). The
+  // has-live arm gives the name/count row a tighter floor and gap so the
+  // count stays whole down to a 220px rail.
+  `.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }\n` +
+  `.wf-pill-btn.has-live .wf-pill-name { min-width: 3ch; }\n` +
+  `.wf-pill-live { color: var(--ui-text-secondary); flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
   `.wf-pill-facts { color: var(--ui-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
   `.wf-pill-more { min-height: var(--wf-touch); padding: 0 8px; background: none; border: none; font: inherit; font-size: var(--wf-body-text);\n` +
   `  color: var(--ui-text-secondary); cursor: pointer; }\n` +

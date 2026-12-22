@@ -26,6 +26,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
+import wf_caller_scrub  # noqa: E402
+wf_caller_scrub.scrub_caller_identity()
 
 BASE = Path(tempfile.mkdtemp(prefix="wf-ivag0-pred-"))
 HOME = BASE / "home"
@@ -65,7 +67,7 @@ NODES = [
     {"id": "dead3", "type": "agent", "goal": "d3"},
     {"id": "dead4", "type": "agent", "goal": "d4"},
     {"id": "slow1", "type": "agent", "goal": "s1"},
-    {"id": "slow2", "type": "agent", "goal": "s2"},
+    {"id": "slow2", "type": "agent", "goal": "s2", "after": ["dead1"]},
 ]
 FDS = []
 PROCS = []
@@ -272,6 +274,114 @@ try:
     check("terminal exit receipt with live on_exit lock: terminal true",
           post_payload.get("status") == "failed" and post_payload.get("terminal") is True,
           json.dumps({k: post_payload.get(k) for k in ("status", "terminal")}))
+
+    # ---- armed timer gate: a REAL runner keeps executing after a peer fails.
+    # bad fails while timer is parked; the runner owns the timer deadline and
+    # releases it to run aftertimer. The read model must call that live work,
+    # not closing, until the timer actually releases.
+    import datetime
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class _Sink(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            self.send_response(502)
+            self.end_headers()
+            self.wfile.write(b"deliberately unavailable local fixture")
+
+        def log_message(self, *_):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Sink)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    timer_rid = "ivag0-failed-timer"
+    tr = RUNS / timer_rid
+    (tr / "nodes").mkdir(parents=True)
+    (tr / "gates").mkdir()
+    tnodes = [
+        {"id": "bad", "type": "agent", "goal": "FAILME"},
+        {"id": "timer", "type": "gate", "wait": {"wait_s": 4}},
+        {"id": "aftertimer", "type": "agent", "goal": "OK", "after": ["timer"]},
+    ]
+    (tr / "graph.json").write_text(json.dumps({"name": timer_rid, "nodes": tnodes}))
+    (tr / "run.json").write_text(json.dumps({
+        "name": timer_rid, "hermes_bin": str(HERE / "fake"), "concurrency": 4,
+        "node_timeout": 30,
+        "started": datetime.datetime.now(datetime.timezone.utc).isoformat()}))
+    tenv = {**os.environ, "WORKFLOW_TEST_MODE": "1",
+            "WF_WAKE_SINK_PORT": str(srv.server_port),
+            "WF_WAKE_TERMINAL_DELAYS": "0,0", "WF_WAKE_NATIVE_ATTEMPTS": "1",
+            "FAKE_LOG": str(BASE / "timer-fake.log")}
+    (BASE / "timer-fake.log").touch()
+    tproc = subprocess.Popen([sys.executable, str(ROOT / "wf.py"), "run", timer_rid],
+                             cwd=str(ROOT), env=tenv,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        armed = False
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            st_t = W.run_state(tr)
+            ev_text = (tr / "events.jsonl").read_text() if (tr / "events.jsonl").exists() else ""
+            if (st_t and st_t.get("status") == "failed" and st_t.get("runner_live")
+                    and "gate.parked" in ev_text):
+                armed = True
+                break
+            if tproc.poll() is not None:
+                break
+            time.sleep(0.08)
+        check("real runner: failed peer + armed timer observed live", armed)
+        if armed:
+            st_t = W.run_state(tr)
+            check("armed timer node reads pending with the parked face",
+                  st_t["nodes"]["timer"]["status"] == "pending"
+                  and isinstance(st_t["nodes"]["timer"].get("parked"), dict)
+                  and st_t["nodes"]["timer"]["parked"].get("kind") == "timer",
+                  json.dumps(st_t["nodes"]["timer"]))
+            check("live_work_step_count counts the armed timer as live work",
+                  getattr(W, "live_work_step_count", lambda s: 0)(st_t) >= 1,
+                  json.dumps({k: v for k, v in st_t["nodes"].items()}))
+            check("stamp predicate true for failed + armed timer",
+                  stamp_pred(tr, st_t) is True,
+                  json.dumps({k: st_t.get(k) for k in ("status", "runner_live")}))
+            t_status = door.act_status({"run_id": timer_rid}) or {}
+            check("armed timer act_status: status failed, terminal false",
+                  t_status.get("status") == "failed" and t_status.get("terminal") is False,
+                  json.dumps({k: t_status.get(k) for k in ("status", "terminal")}))
+            t_row = next((x for x in (door.act_list({}) or {}).get("runs", [])
+                          if x.get("run_id") == timer_rid), {})
+            check("armed timer act_list row: status failed, terminal false, nodes_failed 1",
+                  t_row.get("status") == "failed" and t_row.get("terminal") is False
+                  and t_row.get("nodes_failed") == 1,
+                  json.dumps({k: t_row.get(k) for k in ("status", "terminal", "nodes_failed")}))
+            for label, view in (("short", api._view(tr) or {}), ("full", api._view(tr, full=True) or {})):
+                check(f"armed timer dashboard {label}: status failed, terminal false, nodes_failed 1",
+                      view.get("status") == "failed" and view.get("terminal") is False
+                      and view.get("nodes_failed") == 1,
+                      json.dumps({k: view.get(k) for k in ("status", "terminal", "nodes_failed")}))
+            # The same runner then releases the timer and completes its descendant.
+            tproc.wait(timeout=40)
+            st_done = W.run_state(tr)
+            check("timer released: descendant ran to done, run closed failed",
+                  st_done["nodes"]["bad"]["status"] == "failed"
+                  and st_done["nodes"]["timer"]["status"] == "done"
+                  and st_done["nodes"]["aftertimer"]["status"] == "done"
+                  and st_done["status"] == "failed",
+                  json.dumps({k: v["status"] for k, v in st_done["nodes"].items()}))
+            t_final = door.act_status({"run_id": timer_rid}) or {}
+            check("after timer completion: terminal true, no nodes_failed stamp",
+                  t_final.get("status") == "failed" and t_final.get("terminal") is True
+                  and "nodes_failed" not in t_final,
+                  json.dumps({k: t_final.get(k) for k in ("status", "terminal", "nodes_failed")}))
+    finally:
+        if tproc.poll() is None:
+            tproc.terminate()
+            try:
+                tproc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                tproc.kill()
+        srv.shutdown()
 finally:
     for proc in PROCS:
         try:

@@ -9129,6 +9129,44 @@ def running_step_count(st):
                if isinstance(n, dict) and n.get("status") == "running")
 
 
+def park_mirror_ended(pm):
+    """True iff a stored park mirror records an ENDED park (either shipped
+    shape): a top-level `state` in _PARK_ENDED_STATES, or the terminal
+    `watch.settled` reason park_watch.tick stamped inside the clock."""
+    if isinstance(pm, dict) and pm.get("state") in ("timeout", "watchdog_settled"):
+        return True
+    _w = pm.get("watch") if isinstance(pm, dict) else None
+    return (isinstance(_w, dict) and isinstance(_w.get("settled"), str)
+            and bool(_w.get("settled")))
+
+
+def live_work_step_count(st):
+    """Nodes the runner still owns as live workflow work.
+
+    Running rows (verified active spawns / draining fanouts) PLUS ready
+    pending nodes the runner will schedule on its next pass. A pending gate
+    counts only when the read model stamped it `parked` — an armed machine
+    wait gate the runner is polling; an operator hold waits on a human and is
+    not runner work. A closing runner (terminal wake retries, an on_exit
+    postmortem after the exit receipt) has every workflow node settled, so
+    this reads 0 and the run stays terminal as on main.
+    """
+    nodes = st.get("nodes") if isinstance(st, dict) else None
+    if not isinstance(nodes, dict):
+        return 0
+    live = 0
+    for n in nodes.values():
+        if not isinstance(n, dict):
+            continue
+        s = n.get("status")
+        if s == "running":
+            live += 1
+        elif s == "pending" and not n.get("blocked_by"):
+            if n.get("type") != "gate" or isinstance(n.get("parked"), dict):
+                live += 1
+    return live
+
+
 def failed_run_still_working(r, st, *, honor_abort=True, require_running_steps=False):
     """True when a run reads `failed` but its runner is still working.
 
@@ -9144,13 +9182,14 @@ def failed_run_still_working(r, st, *, honor_abort=True, require_running_steps=F
     live lanes still need the operator's only remaining kill verb.
 
     The API's `terminal` stamp passes require_running_steps=True: a live
-    runner with no step working is closing (terminal run.failed wake retries,
-    on_exit after the exit receipt), so the run stays terminal as on main and
-    the desktop renders Failed, never Running.
+    runner with no workflow work left (no running step, no ready pending node,
+    no armed machine gate the runner is polling) is closing — terminal
+    run.failed wake retries, on_exit after the exit receipt — so the run stays
+    terminal as on main and the desktop renders Failed, never Running.
     """
     if not isinstance(st, dict) or st.get("status") != "failed" or not st.get("runner_live"):
         return False
-    if require_running_steps and running_step_count(st) < 1:
+    if require_running_steps and live_work_step_count(st) < 1:
         return False
     r = Path(r)
     if (r / "stop.request").exists():
@@ -9158,15 +9197,20 @@ def failed_run_still_working(r, st, *, honor_abort=True, require_running_steps=F
     return not (honor_abort and run_abort_flag(r))
 
 
-def held_run_still_working(st):
+def held_run_still_working(r, st):
     """True when a run reads `held` while sibling steps are still running.
 
     The status word stays `held` (the run belongs in the needs-you group with
     its gate question); the API stamps nodes_running so the desktop can show
     the live step count and keep the clock moving. A quiet held run has no
-    running step and stays byte-identical to main.
+    running step and stays byte-identical to main. A pending stop.request is
+    already closing the run: main adds neither the count nor a moving clock,
+    so the stamp is suppressed until the runner consumes it.
     """
-    return isinstance(st, dict) and st.get("status") == "held" and running_step_count(st) > 0
+    if (not isinstance(st, dict) or st.get("status") != "held"
+            or running_step_count(st) < 1):
+        return False
+    return not (Path(r) / "stop.request").exists()
 
 
 # ---------- T15 / w1-14: the liveness shadow (read-only, additive) ----------
@@ -9646,6 +9690,24 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                 held = None
         elif not (r / "events.jsonl").exists() and not (r / "wf.pid").exists():
             status = "pending"
+    if status == "failed" and live:
+        # A failed rollup (one node failed, siblings still owned by the runner)
+        # skips the gate arm above, so an armed machine wait gate would look
+        # like a plain pending node. Surface the SAME parked face the held/
+        # running arm stamps: the runner is polling this gate, and its release
+        # will run descendants. An ended mirror anchors nothing (the runner's
+        # re-park law); an operator hold has no `wait` and is not stamped.
+        _fg = next((n for n in graph["nodes"] if kind(n).spawns is False
+                    and states[n["id"]] == "pending" and deps_ok(n)), None)
+        if _fg and _fg.get("wait") and gate_answer_valid(r, _fg, byid, fp_memo, legacy_memo) is None:
+            _pk = jload(r / "gates" / f"{_fg['id']}.parked.json", {}) or {}
+            if (record_efp_valid(_pk, byid, _fg, "_def", memo=fp_memo)
+                    and not park_mirror_ended(_pk)):
+                nodes[_fg["id"]]["parked"] = {k: v for k, v in _pk.items() if k != "_def"}
+            else:
+                nodes[_fg["id"]]["parked"] = {
+                    "kind": "timer" if not _fg["wait"].get("until_argv") else "check",
+                    "attempt": 0}
     # P1: nearest unfinished ancestors with their state, derived here, never stored.
     meta = {}
     for n in graph["nodes"]:

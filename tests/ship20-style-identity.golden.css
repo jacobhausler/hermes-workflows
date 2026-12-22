@@ -196,6 +196,9 @@
   font: inherit; font-size: var(--wf-body-text); line-height: 18px; color: var(--ui-text-primary); cursor: pointer; white-space: nowrap;
   font-variant-numeric: tabular-nums; }
 .wf-pill-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 10 auto; }
+.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }
+.wf-pill-btn.has-live .wf-pill-name { min-width: 3ch; }
+.wf-pill-live { color: var(--ui-text-secondary); flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .wf-pill-facts { color: var(--ui-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .wf-pill-more { min-height: var(--wf-touch); padding: 0 8px; background: none; border: none; font: inherit; font-size: var(--wf-body-text);
   color: var(--ui-text-secondary); cursor: pointer; }

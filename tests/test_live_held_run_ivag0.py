@@ -137,7 +137,7 @@ try:
     check("running_step_count reads 1 on the working held run",
           getattr(W, "running_step_count", lambda s: 0)(st) == 1)
     check("held_run_still_working true on the working held run",
-          getattr(W, "held_run_still_working", lambda s: False)(st) is True)
+          getattr(W, "held_run_still_working", lambda *a: False)(working, st) is True)
 
     status = door.act_status({"run_id": working.name}) or {}
     check("act_status: status held, terminal false, nodes_running 1, question kept",
@@ -164,12 +164,39 @@ try:
     check("dashboard full detail still shows the sibling node running",
           (full.get("nodes") or {}).get("slow", {}).get("status") == "running")
 
+    # ---- held while stopping: a pending stop.request is already closing the
+    # run. Main adds neither the running count nor a moving clock while the
+    # engine has yet to consume the request; suppress the stamp on all three
+    # faces (the runner settles Stopped next).
+    stopping = make_run("20991222-151006-ivag0-held-stopping", running=True, locked=True)
+    (stopping / "stop.request").write_text("2026-12-22T10:05:00+00:00")
+    st_stop = W.run_state(stopping)
+    check("held stopping run: status held, live, one running step",
+          st_stop.get("status") == "held" and st_stop.get("runner_live") is True
+          and getattr(W, "running_step_count", lambda s: 0)(st_stop) == 1,
+          json.dumps({k: st_stop.get(k) for k in ("status", "runner_live")}))
+    check("held_run_still_working false while stop.request is pending",
+          getattr(W, "held_run_still_working", lambda *a: True)(stopping, st_stop) is False)
+    s_status = door.act_status({"run_id": stopping.name}) or {}
+    s_row = next((x for x in (door.act_list({}) or {}).get("runs", [])
+                  if x.get("run_id") == stopping.name), {})
+    s_view = api._view(stopping) or {}
+    for label, payload in (("act_status", s_status), ("act_list", s_row), ("dashboard view", s_view)):
+        _g = payload.get("gate")
+        _q = (_g.get("question") if isinstance(_g, dict)
+              else (payload.get("held_gate") or {}).get("question")
+              if isinstance(payload.get("held_gate"), dict) else None)
+        check(f"held stopping {label}: status held, question kept, no nodes_running",
+              payload.get("status") == "held" and "nodes_running" not in payload
+              and (_q == "Ship the fixture?" or (label == "act_list" and _g == "ask")),
+              json.dumps({k: payload.get(k) for k in ("status", "nodes_running", "gate", "held_gate")}))
+
     # ---- quiet held: nothing running carries no new stamp and matches main ----
     quiet = make_run("20991222-151002-ivag0-held-quiet", running=False, locked=False)
     q_st = W.run_state(quiet)
     check("quiet held run: status held, no running step",
           q_st.get("status") == "held" and getattr(W, "running_step_count", lambda s: 0)(q_st) == 0
-          and getattr(W, "held_run_still_working", lambda s: False)(q_st) is False)
+          and getattr(W, "held_run_still_working", lambda *a: False)(quiet, q_st) is False)
     q_status = door.act_status({"run_id": quiet.name}) or {}
     q_row = next((x for x in (door.act_list({}) or {}).get("runs", [])
                   if x.get("run_id") == quiet.name), {})
@@ -197,7 +224,7 @@ try:
         counts = {}
     check("door census counts: live failed rollup counted running, closing failure failed",
           counts.get("running") == 1 and counts.get("failed") == 1
-          and counts.get("held") == 2 and counts.get("done") == 1,
+          and counts.get("held") == 3 and counts.get("done") == 1,
           json.dumps((door.act_list({}) or {}).get("counts")))
     page = api._list_runs(offset=0, limit=1)
     check("dashboard page of 1 still carries the complete-census counts",
