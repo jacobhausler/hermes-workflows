@@ -3106,6 +3106,25 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                               f"fan item {_m.group(2)} of {_m.group(1)!r} is named "
                               f"{_sid!r} — the two would share one record path "
                               f"nodes/{_sid}.json")
+    # est-aszfy R-ASZFY-6 (PR #107 r6, review 254 B6): the same one-path rule for
+    # gate faces. A gate X answers at gates/X.json and writes its held face, park
+    # mirror and machine default at gates/X.{held,parked,machine}.json — a gate
+    # literally named `X.held` (X.parked, X.machine) is the ANSWER slot of that
+    # same path, so the pair dies at the door exactly as the fan item above does.
+    # Only gates write under gates/, so BOTH nodes must be gates; a dotted gate
+    # id with no stem gate stays legal.
+    # est-aszfy R-ASZFY-7: fold case on both sides, since a case-ignoring filesystem
+    # (the estate Mac's APFS) treats gates/A.Held.json and gates/A.held.json as one file.
+    _gate_ids = {n["id"] for n in nodes if n.get("type") == "gate"}
+    _gate_ids_ci = {g.lower(): g for g in _gate_ids}
+    for _sid in ids:
+        _m = (re.fullmatch(r"(.+)\.(held|parked|machine)", _sid, re.IGNORECASE)
+              if _sid in _gate_ids else None)
+        _stem = _gate_ids_ci.get(_m.group(1).lower()) if _m else None
+        if _stem:
+            E(_sid, "id", f"gate id {_sid!r} collides with gate {_stem!r}: "
+                          f"gates/{_sid}.json and gates/{_stem}.{_m.group(2).lower()}.json "
+                          f"are one file on a filesystem that ignores case")
     parents = {n["id"]: [a for a in n.get("after", []) if a in idset] for n in nodes}
     byid_of = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}   # jam-h23: on_fail target lookup
     for n in nodes:

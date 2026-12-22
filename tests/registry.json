@@ -616,6 +616,13 @@
     "after": []
   },
   {
+    "case": "test_deferred_hold_pick_aszfy.py",
+    "tier": 1,
+    "burn": "est-aszfy",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_deleted_cwd_resume_5c37b19.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
