@@ -161,15 +161,17 @@ Legs:
       work still move". A hold that resolves without the operator
       (`hold_timeout` + `default_option`) still leads the pick: legN pins
       that half, so the cure is the sibling case, not the deadline case.
-  (o-seam) the DEFERRED plain hold's guard->serve stale sibling (est-oom0c):
-      the pass head's staleness guard runs before the deferred-hold re-entry,
-      but a sibling lane can still retire inside the guard->serve window. A
-      profile seam parks the sibling live with an unsettled 'pending' record,
-      then releases and retires it at the re-entry's `_live()` call. The serve
-      condition must re-check the ONE staleness predicate and fall through to
-      the re-pass: W parks, releases `by=timer`, post starts, and the run then
-      exits `held at H`. Without the serve-point conjunct the stale pass parks
-      the plain hold pump-less and exits `held at H` before W is ever armed.
+  (o-seam) a lane that retires between the pass head's staleness guard and the
+      deferred-hold re-entry's `_live()` read (est-oom0c). A profile seam
+      retires the lane at that call. The re-entry must re-check for the
+      retirement BEFORE it decides whether to serve the hold, not only when it
+      serves it. `legO-seam-partial` pins that: the serve arm is closed, so
+      without the early re-check the pass goes on to the gate pick and parks
+      the ready check gate W on the outdated sample without a pump; M, the
+      successor of a lane that had just ended `partial`, cannot start while W
+      waits for it, and W times out. The other legs (`legO-seam`, `-check`,
+      `-relax`, `-wrong-held`, `-answer`) are regression cover for the same
+      window: they also pass where the re-check sits only inside the serve arm.
   (p) the un-advanceable rework face, DETERMINISTIC (B1 of the HOLD at
       096e23e2): leg (k) reaches the shape only at one cadence, so the same
       board is seeded by hand — a `fixing` face anchored on a fixer whose
@@ -1904,9 +1906,10 @@ shutil.rmtree(root, ignore_errors=True)
 # a sibling lane retired inside that guard->serve window (its _drive committed,
 # popped _live_ids and its future completed). The pass then holds a stale
 # 'pending' read of the sibling: `_pick_gate` is None (the sibling's successor
-# W is not ready on stale states), `_live()` is False, and a plain hold parks
-# pump-less and exits `held at H` before W is ever armed. The serve condition
-# must re-check the staleness predicate and fall through to the re-pass.
+# W is not ready on stale states), `_live()` is False, and with no re-check at
+# all a plain hold parks pump-less and exits `held at H` before W is ever armed.
+# Regression cover: a re-check inside the serve arm alone also passes this leg;
+# legO-seam-partial is the one that needs it ahead of the serve decision.
 root, runs, seam = drive_sib_seam("sibwait_seam_oom0c",
                                   [dict(n) for n in SIB])
 o = observe(root, runs, "sibwait_seam_oom0c")
@@ -1930,7 +1933,7 @@ check("legO-seam the guard->serve window was really forced: the re-entry's "
 check("legO-seam a deferred plain hold does not park over a stale-unsettled "
       "sibling: W parks and releases `by=timer` (never on the timeout), "
       "`post` starts after that, and only then does the run exit `held at H` "
-      "— red without the serve-point staleness conjunct: `held at H` with W "
+      "— red without any staleness re-check at the re-entry: `held at H` with W "
       "never parked and post pending",
       ev_wpark and ev_wrel and ev_post and not ev_tout
       and ev_wpark[0] < ev_wrel[0] < ev_post[0]
@@ -1957,13 +1960,15 @@ def _door_for_answer():
 
 
 def drive_oom0c_seam(rid, graph, hold_id="H", victim_id="L", mode="pending",
-                     answer_id=None, answer_val="go"):
+                     answer_id=None, answer_val="go", final="failed",
+                     fake_mode=None):
     """est-oom0c refix: force the deferred-hold serve-point window on the REAL
     scheduler pass (no mocked scheduler decision, no mocked node record).
 
     The victim lane is held live with an unsettled sampled record (modes
     'pending' / 'relax') or with a committed failed record pinned 'running'
-    ('failed') when the pass reaches the deferred-hold re-entry.  A profile
+    ('failed'; `final` names the committed status, `fake_mode` the child that
+    produces it) when the pass reaches the deferred-hold re-entry.  A profile
     seam releases it at the real `_live()` call that licenses the serve: the
     serve-line call for 'pending'/'failed', the `_relax` line for 'relax' (a
     committed S remains ledger-live so `_relax` reads True).  The victim's
@@ -1984,6 +1989,8 @@ def drive_oom0c_seam(rid, graph, hold_id="H", victim_id="L", mode="pending",
     env["FAKE_LOG"] = str(root / "fake.log")
     env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
     env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    if fake_mode:
+        env["FAKE_MODE"] = fake_mode
     byid = {n["id"]: n for n in graph}
     src = (ROOT / "wf.py").read_text(encoding="utf-8").splitlines()
     sub = ("_relax = (_selfserve and _live()" if mode == "relax"
@@ -2029,8 +2036,8 @@ def drive_oom0c_seam(rid, graph, hold_id="H", victim_id="L", mode="pending",
             if not release_s.wait(60):
                 raise Cut(f"legO-seam-{mode}: settled lane S never released")
         if mode == "failed" and nid == victim_id:
-            if wf.node_rec(r, node, nodes)[0] != "failed":
-                raise Cut(f"legO-seam-{mode}: lane {victim_id} did not commit failed")
+            if wf.node_rec(r, node, nodes)[0] != final:
+                raise Cut(f"legO-seam-{mode}: lane {victim_id} did not commit {final}")
             armed.set()
             if not release.wait(60):
                 raise Cut(f"legO-seam-{mode}: failed lane {victim_id} never released")
@@ -2091,7 +2098,7 @@ def drive_oom0c_seam(rid, graph, hold_id="H", victim_id="L", mode="pending",
             raise Cut(f"legO-seam-{mode}: lane {victim_id} never reached its hold")
         release.set()
         ft.result(timeout=60)
-        expect = "failed" if mode == "failed" else "done"
+        expect = final if mode == "failed" else "done"
         if victim_id in (loc.get("_live_ids") or {}) \
                 or wf.node_rec(r, byid[victim_id], byid)[0] != expect:
             raise Cut(f"legO-seam-{mode}: {victim_id} did not retire with {expect}")
@@ -2361,6 +2368,62 @@ check("legO-seam-answer a plain hold answered while its sibling lane retires "
       and wf.node_rec(ro, byid_a["ship"], byid_a)[0] == "done",
       (ev_hrel, ev_wpark, ev_wcheck, ev_wtout, ev_post, ev_ship,
        o["status"], exit_o.get("reason"), seam["err"]))
+shutil.rmtree(root, ignore_errors=True)
+
+
+# -------------- leg (o-seam-partial): the re-pass must run BEFORE the serve
+# predicate, not inside the serve arm. H is a plain unanswered hold and W a
+# ready sibling check, so the serve arm is closed and the pass goes to the gate
+# pick. L really committed `partial` but still reads `running` in the sample,
+# so its `after_partial` successor M is not launchable there: the stale pick
+# parks W without a pump, M cannot start, and W times out waiting for M.
+def _partial_nodes(r):
+    return [{"id": "H", "type": "gate", "question": "hold H?",
+             "options": ["go"]},
+            {"id": "L", "type": "agent", "goal": "DIETEST L",
+             "retry": {"transient": 0, "bounded": 0}},
+            {"id": "W", "type": "gate",
+             "wait": {"until_argv": [sys.executable, "-c", CHECK_DONE,
+                                     str(r / "nodes" / "M.json")],
+                      "every_s": 1, "timeout_s": 10}},
+            {"id": "M", "type": "agent", "after": ["L"], "after_partial": True,
+             "goal": "M result"},
+            {"id": "post", "type": "agent", "after": ["W"], "goal": "post result"}]
+
+
+root, runs, seam = drive_oom0c_seam("partial_seam_oom0c", _partial_nodes,
+                                    hold_id="H", victim_id="L", mode="failed",
+                                    final="partial", fake_mode="die_after_json")
+o = observe(root, runs, "partial_seam_oom0c")
+ro = runs / "partial_seam_oom0c"
+exit_o = json.loads((ro / "runner_exit.json").read_text()) \
+    if (ro / "runner_exit.json").exists() else {}
+byid_p = {n["id"]: n for n in _partial_nodes(ro)}
+ev_wpark = ev_ix(o["ev"], "gate.parked", node="W")
+ev_wcheck = [i for i in ev_ix(o["ev"], "gate.released", node="W")
+             if o["ev"][i].get("by") == "check"]
+ev_wtout = ev_ix(o["ev"], "gate.wait_timeout", node="W")
+ev_m = ev_ix(o["ev"], "node.started", node="M")
+ev_post = ev_ix(o["ev"], "node.started", node="post")
+check("legO-seam-partial the serve window was really forced: one fire at the "
+      "serve `_live()` call, L's real partial commit pinned 'running', L was-live "
+      "and retired mid-window, stale pick W, no seam error",
+      not seam["err"] and len(seam["fire"]) == 1
+      and seam["fire"][0].get("stale_state") == "running"
+      and seam["fire"][0].get("was_live") == ["L"]
+      and seam["fire"][0].get("pick_gate") == "W"
+      and seam["fire"][0].get("retired_mid_window") is True
+      and wf.node_rec(ro, byid_p["L"], byid_p)[0] == "partial",
+      (seam, exit_o.get("reason")))
+check("legO-seam-partial a ready check gate is never parked pump-less on the "
+      "stale sample: M starts while W is parked, W releases `by=check` (never "
+      "its timeout), `post` finishes and only the plain hold is left",
+      ev_wpark and ev_m and ev_wcheck and ev_post and not ev_wtout
+      and ev_wpark[0] < ev_m[0] < ev_wcheck[0] < ev_post[0]
+      and wf.node_rec(ro, byid_p["post"], byid_p)[0] == "done"
+      and exit_o.get("reason") == "held at H",
+      (ev_wpark, ev_m, ev_wcheck, ev_wtout, ev_post, o["status"],
+       exit_o.get("reason"), seam["err"]))
 shutil.rmtree(root, ignore_errors=True)
 
 

@@ -18265,18 +18265,17 @@ def main(run_id):
             _relax = (_selfserve and _live()
                       and all(states.get(nid) in ("done", "skipped")
                               for nid in list(_live_ids)))
-            # est-oom0c: the pass-head staleness guard ran BEFORE this block;
-            # the deferred-hold re-entry's own liveness read can still race a
-            # sibling lane that retired inside the guard->serve window (its
-            # _drive committed, popped _live_ids and its future completed),
-            # leaving states[sibling] unsettled ('pending').  Re-check the ONE
-            # staleness predicate at the serve point and continue to a fresh
-            # pass (which re-samples _live_ids, so the retired id is no longer
-            # was-live: each continue consumes a retirement and cannot spin;
-            # the pick below must never act on this invalidated sample).
-            # The answered-first arm from #107 stays: on the fresh pass a
-            # valid deferred answer is eligible before a ready sibling gate
-            # (W) is parked.
+            # est-oom0c: a lane can retire between the pass-head staleness
+            # guard and this re-entry's `_live()` reads, which leaves its
+            # `states` entry unsettled.  Re-check here, before the decision
+            # whether to serve the hold, not only inside the serve arm: when
+            # that arm is closed the pass goes on to the gate pick, which would
+            # park a ready check gate on the outdated sample without a pump.
+            # After a lane ended `partial`, its successor could then not start
+            # while the gate waited for it, and the gate timed out
+            # (legO-seam-partial pins this).  This is the only re-check here:
+            # past it no unsettled lane is left to retire.  Each continue
+            # consumes one retirement, so it cannot spin.
             _can_serve = _dh is not None and (not _live() or _relax)
             if _can_serve and _retired_after_sample():
                 continue
@@ -18333,11 +18332,6 @@ def main(run_id):
                         return "serve_hold"
                     _dh = None   # dwell running or face unreadable: keep pumping
                 if _dh is not None:
-                    # est-aszfy legO: the `_live()` read above licensed this
-                    # park; a lane that retired while the receipt read ran must
-                    # re-pass before the plain hold parks over it.
-                    if _retired_after_sample():
-                        continue
                     _dhid = _dh["id"]
                     _dhkey = _gate_key(_dh, fp_memo)
                     _ans = wfcommon.gate_answer_valid(run, _dh, rs.byid)
