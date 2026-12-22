@@ -2,7 +2,7 @@
 """est-g255 P255-3 (zap, HIGH) — ticket and heartbeat identity must be more
 than a bare PID, and an unreadable registry must never silently undercount.
 
-Base failures (zap independent-results.json):
+Base failures (zap probe):
   * a corrupt busy.json was RETAINED but a new cap=1 seat was admitted —
     malformed ticket rows are silently omitted from the live count
     (_seat_live_tickets `continue`s past them), so a torn/unreadable registry

@@ -9,7 +9,7 @@
  *
  * Controls pinned here:
  *  1. token-set: MOTION_TOKENS is EXACTLY the 15 approved Round 10 dur/ease
- *     tokens (ui2/synthesis/DESIGN.md "Registered motion tokens") — names,
+ *     tokens (the shipped motion contract "Registered motion tokens") — names,
  *     values and table order byte-exact, in both directions; no other
  *     --dur-* or --ease-* custom property may appear in the emitted bytes.
  *  2. golden-byte: the sheet PolishStyles emits equals ship20-style-identity.

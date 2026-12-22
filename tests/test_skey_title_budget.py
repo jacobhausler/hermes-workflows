@@ -84,7 +84,7 @@ def jload(p, d=None):
 
 
 # ---- identities -------------------------------------------------------------
-INCIDENT_RUN = "20261127-185833-ship20-poteto-runner-rec"       # 40 chars, verbatim incident
+INCIDENT_RUN = "20990101-000046-fixturexxxxxxxxxxxxxxxxx"       # 40 chars, verbatim incident
 INCIDENT_NODE = "w2_separate_before_serializing_shared_state"   # 43 chars, verbatim incident
 INCIDENT_TITLE = f"wf:{INCIDENT_RUN}:{INCIDENT_NODE}:87e427ae.d9c50f#a0"
 MIX_RUN = "20990101-000000-mix00"                              # 21 chars
@@ -195,7 +195,7 @@ check("all three dynamic items aliased", len(dyn_items) == 3 and
 # survives (distinct full titles per spawn), and the committed record replays the
 # EXACT adopted reference — its stored skey plus that attempt's own suffix bytes.
 graph3 = {"name": "sb3", "nodes": [{"id": INCIDENT_NODE, "type": "agent", "goal": "TOOLCALL541"}]}
-run3 = mkrun("20990101-000001-ship20-poteto-runner-retry", graph3)
+run3 = mkrun("20990101-000001-ship20-sample-runner-retry", graph3)
 p3, t3 = drive(run3, extra_env={"FAKE_MODE": "toolcall_text_541", "FAKE_RC": "1",
                                 "FAKE_ATTEMPT_DIR": str(HOME / "att3")})
 rec3 = jload(run3 / "nodes" / f"{INCIDENT_NODE}.json", {})
@@ -222,7 +222,7 @@ graph3c = {"name": "sb3c", "nodes": [{"id": INCIDENT_NODE, "type": "agent", "goa
                                                  "properties": {"result": {"type": "string"}},
                                                  "required": ["result"]},
                                       "resume_hint": True}]}
-run3c = mkrun("20990101-000003-ship20-poteto-runner-retry", graph3c)
+run3c = mkrun("20990101-000003-ship20-sample-runner-retry", graph3c)
 p3c, t3c = drive(run3c, extra_env={"FAKE_MODE": "seed_schema_qh6", "FAKE_API_CALLS": "0",
                                    "FAKE_ATTEMPT_DIR": str(HOME / "att3c")})
 rec3c = jload(run3c / "nodes" / f"{INCIDENT_NODE}.json", {})
@@ -234,7 +234,7 @@ check("correction record replays the advanced reference it adopted",
       bool(rec3c.get("skey")) and t3c[1] == f"{rec3c['skey']}#a1", rec3c.get("skey"))
 # ---- run 4: zero-progress transport deaths — the transient ladder's FRESH
 # skey per respawn (fresh-nonce policy), all under one alias key family, all #a0
-run4 = mkrun("20990101-000002-ship20-poteto-runner-retr", graph3)
+run4 = mkrun("20990101-000002-ship20-sample-runner-retr", graph3)
 p4, t4 = drive(run4, extra_env={"FAKE_MODE": "transport", "FAKE_API_CALLS": "0"})
 uniq4 = sorted(set(t4))
 _bases4 = sorted({x.split("#a")[0].rsplit(":", 1)[0] for x in uniq4})

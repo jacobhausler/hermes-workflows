@@ -2,7 +2,7 @@
 """est-sy342.4 (#459 G3, PR #790 post-merge HOLD remediation): the rework loop's
 bound, namespace, and recovery law.
 
-The independent review of #790 (receipts/review-pr790.md) held on five faults.
+The independent review of #790 (a captured review) held on five faults.
 Each leg below reproduces one at base 9164556 and pins the fix; deleting the
 fix reddens its leg. Driven in-process like tests/test_rework_loop_459.py with
 the door validator unpatched; `python3 tests/fake` children only.

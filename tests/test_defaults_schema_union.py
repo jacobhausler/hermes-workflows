@@ -1,6 +1,6 @@
 """est-j14j3: a JSON-Schema union type ('type': ['integer', 'null']) in a graph's
 `defaults.schema` must be collected by the door, with boot's exact words, BEFORE
-any write or spawn — the exact defect that killed run 20261111-211056-wof-pr-forge
+any write or spawn — the exact defect that killed run 20990101-000041-fixturexxxxx
 (action=validate passed; the runner boot refused the baked node ~9 s later and
 every claim stamp was lost).
 

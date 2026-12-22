@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""5c37b19 — deleted-cwd runner killers (fb 5c37b19109179eab, run 20260926-061429).
+"""5c37b19 — deleted-cwd runner killers (fb 5c37b19109179eab, run 20990101-000110-fixture).
 
 One family: the runner must DEGRADE, not die ENOENT, when a directory it writes
 to is gone mid-flight.
@@ -18,7 +18,7 @@ to is gone mid-flight.
  3. __main__ startup self-recovery (guard 2): launched FROM a deleted dir, the
     runner chdirs to HERE (durable — the dir __init__.py pins as the spawn cwd)
     and reaches its normal verdict instead of dying with FileNotFoundError.
- 4. THE OBSERVED KILLER (run 20260926-061429 runner.log): the when-skip write
+ 4. THE OBSERVED KILLER (run 20990101-000110-fixture runner.log): the when-skip write
     into a gates/ subtree deleted mid-loop. Deterministic shape: a seeded-answer
     human gate short-circuits the hold, the loop reaches the when-false skip
     while a patched when_true rmtree's <run>/gates at the exact moment — pre-fix
@@ -174,7 +174,7 @@ check("3 recovered into the durable plugin dir (/proc/<pid>/cwd == HERE)",
 check("3 node reaches done", rec_of(r, "a")["status"] == "done", str(rec_of(r, "a"))[:160])
 
 # ---- 4: THE OBSERVED KILLER — when-skip write recreates a deleted gates/ -------
-# Deterministic shape of the run-20260926-061429 crash (verdict 'blocked', the
+# Deterministic shape of the run-20990101-000110-fixture crash (verdict 'blocked', the
 # go-gate's when wants 'ready'): a seeded answer short-circuits the human hold,
 # the loop reaches the when-false skip while a patched when_true rmtree's
 # <run>/gates at the exact moment BEFORE the skip write. In-process main() so

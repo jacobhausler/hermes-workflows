@@ -63,7 +63,7 @@ def mk(run_id, nodes):
 
 env = dict(os.environ, HERMES_HOME=str(HOME), FAKE_LOG=str(LOG),
            FAKE_MODE="quota", WF_QUOTA_CACHE=str(HOME / "quota-cache.json"))
-node = [{"id": "a", "type": "agent", "goal": "GO", "model": "sol", "require_route": False}]
+node = [{"id": "a", "type": "agent", "goal": "GO", "model": "sample", "require_route": False}]
 r = mk("fq-e2e", node)
 for line in open(FAKE): pass  # noop; fake reads env at spawn
 subprocess.run([sys.executable, str(BUILD.parent / "wf.py"), "run", str(r)],
@@ -75,14 +75,14 @@ check("e2e: ONE attempt (no ladder)", (rec.get("attempts_log") or [0]) and len(r
       and rec.get("attempts", 1) <= 1, f"attempts={rec.get('attempts')} log={len(rec.get('attempts_log') or [])}")
 spawns = LOG.read_text().count("GO") if LOG.exists() else 0
 check("e2e: exactly 1 spawn", spawns == 1, f"spawned {spawns}x")
-check("e2e: error names the model", "sol" in (rec.get("error") or ""), str(rec.get("error"))[:120])
+check("e2e: error names the model", "sample" in (rec.get("error") or ""), str(rec.get("error"))[:120])
 
 # ---------- (b) the seat-local cache got written ----------
 qc = HOME / "quota-cache.json"
 check("cache written", qc.exists())
 if qc.exists():
     cache = json.loads(qc.read_text())
-    hit = [k for k in cache if "sol" in k]
+    hit = [k for k in cache if "sample" in k]
     check("cache keys the resolved model", bool(hit), str(list(cache)))
     if hit:
         reset = cache[hit[0]].get("resets_epoch", 0)
@@ -108,29 +108,29 @@ _real_ping_route_once = door._ping_route_once
 _real_ping_reachable = door._ping_reachable
 door._ping_route_once = lambda p, m: {"liveness": "unknown"}
 door._ping_reachable = lambda m: False
-graph = {"name": "fq-refuse", "nodes": [{"id": "x", "type": "agent", "goal": "GO", "model": "sol"}]}
+graph = {"name": "fq-refuse", "nodes": [{"id": "x", "type": "agent", "goal": "GO", "model": "sample"}]}
 res = door._quota_refusal(graph, cache_path=qc)
-check("door refuses exhausted model before any write", res and "sol" in str(res), str(res))
+check("door refuses exhausted model before any write", res and "sample" in str(res), str(res))
 res2 = door._quota_refusal({"name": "n", "nodes": [{"id": "x", "type": "agent", "goal": "GO"}]},
                            cache_path=qc)
 check("door never refuses an unpinned node", res2 is None, str(res2))
 # A1 (deep review): a DONE node replay-skips and never spawns — its quota-marked
 # pin must not refuse the whole submit (the amend path passes the frozen set).
 graph_a1 = {"name": "fq-a1", "nodes": [
-    {"id": "done1", "type": "agent", "goal": "DONE", "model": "sol"},
+    {"id": "done1", "type": "agent", "goal": "DONE", "model": "sample"},
     {"id": "live1", "type": "agent", "goal": "GO", "model": "m-live"}]}
 res_a1 = door._quota_refusal(graph_a1, cache_path=qc, skip={"done1"})
 check("A1: frozen done node on a quota-marked model does not refuse the submit",
       res_a1 is None, str(res_a1))
 res_a1b = door._quota_refusal(graph_a1, cache_path=qc)   # no skip = still refuses
-check("A1 control: unskipped refusal intact", bool(res_a1b) and "sol" in str(res_a1b), str(res_a1b))
+check("A1 control: unskipped refusal intact", bool(res_a1b) and "sample" in str(res_a1b), str(res_a1b))
 
 # ---------- (d) A2: _seat_alias_map honours a FOREIGN home ----------
 import wf as wfmod2
 fh = HOME / "foreign-seat"
 fh.mkdir(exist_ok=True)
 (fh / "config.yaml").write_text(
-    "model:\n  default: qwen38-next\n  aliases:\n    zeta: anthropic/zeta-1\n")
+    "model:\n  default: fixture-worker\n  aliases:\n    zeta: anthropic/zeta-1\n")
 amap = wfmod2._seat_alias_map(fh)
 check("A2: a foreign home reads ITS config.yaml (target owns the aliases)",
       amap.get("zeta") == "anthropic/zeta-1", str(amap))
@@ -139,8 +139,8 @@ check("A2: a foreign home reads ITS config.yaml (target owns the aliases)",
 # paths (hermes_cli and the YAML-lite fallback) follow HERMES_HOME live, so stamping
 # HOME's config.yaml + env makes HOME the runner seat for this probe.
 (HOME / "config.yaml").write_text(
-    "model:\n  default: qwen38-next\n  aliases:\n    runneronly: openai/runner-1\n"
-    "    sol: openai-codex/gpt-6-sol\n")   # the (c)/(d2) quota model must resolve
+    "model:\n  default: fixture-worker\n  aliases:\n    runneronly: openai/runner-1\n"
+    "    sample: openai-codex/fixture-reasoning-v1\n")   # the (c)/(d2) quota model must resolve
 os.environ["HERMES_HOME"] = str(HOME)      # hermes_home() now == HOME
 os.environ["WF_RUNS_ROOT"] = str(Path(os.environ["HERMES_HOME"]) / "workflows")  # est-2ek.1.762 pin: HERMES_HOME alone is not a sandbox
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")  # #71 shelf pin
@@ -156,7 +156,7 @@ check("A2: foreign home never inherits the runner seat's aliases",
 # (Before the fix act_amend called _quota_refusal without skip=_frozen -> the whole
 # amend was refused `route_unavailable at submit — done_node pins ...`.)
 os.environ.pop("WF_QUOTA_CACHE", None)     # real cache path under HOME
-qc_src = qc if qc.exists() else None       # the (a)-(c) run stamped 'sol' there
+qc_src = qc if qc.exists() else None       # the (a)-(c) run stamped 'sample' there
 real_cache = HOME / "cache" / "workflow-quota-cache.json"
 real_cache.parent.mkdir(parents=True, exist_ok=True)
 if qc_src is not None:
@@ -166,7 +166,7 @@ import wfcommon as _wc
 rid = "amend-a1-probe"
 rd = HOME / "workflows" / rid
 (rd / "nodes").mkdir(parents=True, exist_ok=True)
-done_node = {"id": "done_node", "type": "agent", "goal": "DONE", "model": "sol"}
+done_node = {"id": "done_node", "type": "agent", "goal": "DONE", "model": "sample"}
 old_graph = {"name": "a1", "nodes": [dict(done_node)]}
 (rd / "graph.json").write_text(json.dumps(old_graph))
 (rd / "nodes" / "done_node.json").write_text(json.dumps(
@@ -185,7 +185,7 @@ edited["nodes"][0]["goal"] = "DONE EDITED"
 out_a1c = door.act_amend({"run_id": rid, "graph": edited, "dry_run": True})
 check("A1 e2e control: edited (re-running) done node on quota-marked model still refused",
       out_a1c.get("error") and "route_unavailable" in str(out_a1c.get("error"))
-      and "sol" in str(out_a1c.get("error")), str(out_a1c)[:200])
+      and "sample" in str(out_a1c.get("error")), str(out_a1c)[:200])
 
 # ---------- (e) minute horizons are minutes, not the 6h default ----------
 qc2 = HOME / "quota-cache-min.json"

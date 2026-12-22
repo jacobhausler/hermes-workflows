@@ -6,7 +6,7 @@ import wfcommon
 # read `done` — either the validate policy laundered a `partial` to done (the
 # `clamped` stamp names the verdict it replaced) or an efp-valid `failed` carries
 # a harvest answer that re-validates. Both stayed out of failed_nodes and let
-# completed=True mask the death (live mask: run 20261103-171453-b2p-sysizvfq9,
+# completed=True mask the death (live mask: run 20990101-000039-fixturexxxxxx,
 # node push-pr). Fix law: run_state derives completed_over_dead_node from the
 # SAME fold through the ONE predicate _died_but_harvested; a non-empty list
 # forces completed=False (fail-closed: it can refuse green, never grant it).

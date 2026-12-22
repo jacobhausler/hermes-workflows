@@ -223,7 +223,7 @@ try {
   const nodesCountSource = plugin.slice(nodesCountStart, plugin.indexOf('\n', nodesCountStart))
   const countCellSource = plugin.slice(plugin.indexOf('const countCell ='), plugin.indexOf('\n', plugin.indexOf('const countCell =')))
   const nodesCount = new Function(countCellSource + '\n' + nodesCountSource + ';\nreturn nodesCount')()
-  // 2.1 copy law (FINAL.md:365): the census word is 'ended nodes' — 'terminal'
+  // 2.1 copy law (2.1): the census word is 'ended nodes' — 'terminal'
   // reads like success while the source count includes failures/stops.
   assert.equal(nodesCount({ nodes_done: 3, nodes_total: 5 }), '3/5 ended nodes')
   assert.equal(nodesCount({ nodes_total: 5 }), '?/5 ended nodes', 'an absent done-count reads the sentinel, never a fabricated 0')

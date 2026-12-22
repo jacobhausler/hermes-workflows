@@ -4,7 +4,7 @@ its evidence, and a provider the seat cannot route dies at the door instead of i
 child.
 
 Plan v8 §9 test 12 vectors, verbatim: `astra/gpt-6-astra`, `litellm/foo`,
-`opnaic-codex/gpt-6.2-sol` → typed refusal, catalog on stderr, no truncated split. The
+`opnaic-codex/fixture-reasoning-v2` → typed refusal, catalog on stderr, no truncated split. The
 aggregator-slug vector (a `vendor/model` id whose prefix is a vendor namespace inside a
 routing aggregator's own catalog) PASSES the door and stays UNsplit — that is the
 est-2ek.1.46 exclusion, which survives here as data read from the credential source,
@@ -63,7 +63,7 @@ import wf_test_isolation as _iso71; _iso71.install(door)  # #71 r5: pin settings
 # The seat this lap: one configured provider (via the alias target's prefix), one
 # credentialed provider that is NOT seat-routed, and one routing aggregator whose own
 # catalog is `vendor/model` ids — so `anthropic` is a vendor namespace, not a provider.
-SEAT = {"default": "seat-default", "aliases": {"sol": "openai-codex/gpt-6-sol"}}
+SEAT = {"default": "seat-default", "aliases": {"sample": "openai-codex/fixture-reasoning-v1"}}
 CRED_IDS = {"openai-codex", "lite-llm"}
 AGG_VENDORS = {"anthropic"}
 PROV = {"source": "core list_authenticated_providers (fixture)", "as_of": "2026-12-08T00:00:00+00:00"}
@@ -163,7 +163,7 @@ class RouteDoorAv3oj(unittest.TestCase):
     def test_dead_pin_refusal_carries_evidence_asof_and_catalog(self):
         self.dead(401)
         out = door.act_run({"graph": {"name": "a-dead", "nodes": [
-            agent_node("a", model="sol")]}, "dry_run": True})
+            agent_node("a", model="sample")]}, "dry_run": True})
         err = out.get("error") or ""
         self.assertIn("route_unavailable at submit", err, out)
         self.assertIn("route DEAD at submit", err, out)
@@ -177,13 +177,13 @@ class RouteDoorAv3oj(unittest.TestCase):
 
     def test_quota_refusal_carries_evidence_asof_and_catalog(self):
         cache = self.home / "quota.json"
-        cache.write_text(json.dumps({"openai-codex/gpt-6-sol": {
+        cache.write_text(json.dumps({"openai-codex/fixture-reasoning-v1": {
             "resets_epoch": time.time() + 3600, "at": time.time(), "marker": "q"}}))
         p = patch.dict(os.environ, {"WF_QUOTA_CACHE": str(cache)})   # offline: no recovery ping
         p.start()
         self.addCleanup(p.stop)
         out = door.act_run({"graph": {"name": "a-quota", "nodes": [
-            agent_node("a", model="sol")]}, "dry_run": True})
+            agent_node("a", model="sample")]}, "dry_run": True})
         err = out.get("error") or ""
         self.assertIn("route_unavailable at submit", err, out)
         self.assertIn("quota-exhausted", err, out)
@@ -200,13 +200,13 @@ class RouteDoorAv3oj(unittest.TestCase):
         known past `at`, hours away from any submit, so the two renderings cannot agree."""
         cache = self.home / "quota.json"
         observed = time.time() - 2 * 3600 - 37          # two hours before this submit
-        cache.write_text(json.dumps({"openai-codex/gpt-6-sol": {
+        cache.write_text(json.dumps({"openai-codex/fixture-reasoning-v1": {
             "resets_epoch": time.time() + 3600, "at": observed, "marker": "q"}}))
         p = patch.dict(os.environ, {"WF_QUOTA_CACHE": str(cache)})   # offline: no recovery ping
         p.start()
         self.addCleanup(p.stop)
         out = door.act_run({"graph": {"name": "a-quota-at", "nodes": [
-            agent_node("a", model="sol")]}, "dry_run": True})
+            agent_node("a", model="sample")]}, "dry_run": True})
         err = out.get("error") or ""
         self.assertIn("route_unavailable at submit", err, out)
         self.assertIn("quota-exhausted", err, out)                   # the horizon note stays
@@ -217,13 +217,13 @@ class RouteDoorAv3oj(unittest.TestCase):
         """A stamp written before the `at` field existed carries no observation time.
         Saying so is honest degradation; printing the submit clock would fake freshness."""
         cache = self.home / "quota.json"
-        cache.write_text(json.dumps({"openai-codex/gpt-6-sol": {
+        cache.write_text(json.dumps({"openai-codex/fixture-reasoning-v1": {
             "resets_epoch": time.time() + 3600, "marker": "q"}}))
         p = patch.dict(os.environ, {"WF_QUOTA_CACHE": str(cache)})   # offline: no recovery ping
         p.start()
         self.addCleanup(p.stop)
         out = door.act_run({"graph": {"name": "a-quota-legacy", "nodes": [
-            agent_node("a", model="sol")]}, "dry_run": True})
+            agent_node("a", model="sample")]}, "dry_run": True})
         err = out.get("error") or ""
         self.assertIn("route_unavailable at submit", err, out)
         self.assertIn("as-of unknown", err, out)
@@ -233,7 +233,7 @@ class RouteDoorAv3oj(unittest.TestCase):
     def test_plan_test_12_vectors_are_refused_at_the_door(self):
         for model, prefix in (("astra/gpt-6-astra", "astra"),
                               ("litellm/foo", "litellm"),
-                              ("opnaic-codex/gpt-6.2-sol", "opnaic-codex")):
+                              ("opnaic-codex/fixture-reasoning-v2", "opnaic-codex")):
             self.dead(200)                              # never reached: the door refuses first
             self.pings.clear()
             out = door.act_run({"graph": {"name": "c-prime", "nodes": [
@@ -274,7 +274,7 @@ class RouteDoorAv3oj(unittest.TestCase):
         err_stream = io.StringIO()
         with redirect_stderr(err_stream):
             out = door.act_run({"graph": {"name": "e-pin", "nodes": [
-                agent_node("a", provider="opnaic-codex", model="gpt-6.2-sol")]}, "dry_run": True})
+                agent_node("a", provider="opnaic-codex", model="fixture-reasoning-v2")]}, "dry_run": True})
         err = out.get("error") or ""
         self.assertIn("provider_unrouted at submit", err, out)
         self.assertIn("'opnaic-codex'", err, out)
@@ -287,8 +287,8 @@ class RouteDoorAv3oj(unittest.TestCase):
     def test_credentialed_provider_pin_passes_the_door(self):
         """The pin that IS credentialed but is not seat-configured is accepted whole —
         core splits credential-prefixed names, so the door neither refuses nor rewrites."""
-        self.ping_behavior["default"] = {"record": {"provider": "lite-llm", "model": "qwen38-next"}}
-        n = agent_node("a", provider="lite-llm", model="qwen38-next")
+        self.ping_behavior["default"] = {"record": {"provider": "lite-llm", "model": "fixture-worker"}}
+        n = agent_node("a", provider="lite-llm", model="fixture-worker")
         out = door.act_run({"graph": {"name": "e-ok", "nodes": [n]}, "dry_run": True})
         self.assertIsNone(out.get("error"), out)
         self.assertEqual("lite-llm", n["provider"], n)
@@ -338,12 +338,12 @@ class RouteDoorAv3oj(unittest.TestCase):
     def test_429_with_retry_after_warns_once_and_launches(self):
         self.dead(429, "usage limit reached", retry_after=30)
         out = door.act_run({"graph": {"name": "g-429", "nodes": [
-            agent_node("a", model="sol", require_route=False)]}, "dry_run": True})
+            agent_node("a", model="sample", require_route=False)]}, "dry_run": True})
         self.assertIsNone(out.get("error"), out)
         self.assertEqual(1, len(self.pings), self.pings)            # one ping per distinct route
         self.assertIn("retry after 30s", out.get("hint", ""), out)  # the server's own horizon rides
         out2 = door.act_run({"graph": {"name": "g-429", "nodes": [
-            agent_node("a", model="sol", require_route=False)]}, "dry_run": True})
+            agent_node("a", model="sample", require_route=False)]}, "dry_run": True})
         self.assertIsNone(out2.get("error"), out2)
         self.assertEqual(2, len(self.pings), self.pings)            # a second submit: still one ping
 
@@ -392,7 +392,7 @@ class RawCatalogProviderPin(unittest.TestCase):
     HOLD 7538913019 (item 2b): the seat here is the reviewer's OWN seat, not a friendlier
     one — `providers:` = `yardlocal` only and NO `openrouter/` alias, so an
     `openrouter` pin can pass on exactly one thing: the authenticated row's own slug.
-    The previous fixture seat carried `worker: openrouter/qwen38-next`, which let the
+    The previous fixture seat carried `worker: openrouter/fixture-worker`, which let the
     leg pass off the seat-alias prefix and hid the regression. The default row is the
     shape the installed core actually answers with (46 `vendor/model` ids, one of them
     `openrouter/pareto-code`, i.e. the aggregator's own slug appears as a vendor
@@ -459,7 +459,7 @@ class RawCatalogProviderPin(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.pings = []
-        self.record = {"provider": "openrouter", "model": "qwen38-next"}
+        self.record = {"provider": "openrouter", "model": "fixture-worker"}
         _orig_call_llm = door._import_call_llm
         door._import_call_llm = lambda: self._call_llm
         self.addCleanup(setattr, door, "_import_call_llm", _orig_call_llm)
@@ -530,7 +530,7 @@ class RawCatalogProviderPin(unittest.TestCase):
         self.assertEqual(set(), vendors)  # the authenticated row is no longer all compound
 
     def _assert_stock_pin_passes(self):
-        n = agent_node("a", provider="openrouter", model="qwen38-next")
+        n = agent_node("a", provider="openrouter", model="fixture-worker")
         before = len(self.pings)
         out = door.act_run({"graph": {"name": "raw-ok", "nodes": [n]}, "dry_run": True})
         self.assertIsNone(out.get("error"), out)                  # the door did not refuse

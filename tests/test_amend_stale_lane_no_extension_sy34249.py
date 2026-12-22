@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-sy342.49 (option 2) — a live lane whose def an amend moved earns NO wall extension.
 
-Field (tracking item est-sy342.49, run 20261206-170731-lap-6): a node's goal was
+Field (tracking item est-sy342.49, run 20990101-000076-fixtu): a node's goal was
 amended while its child was live. The door said the node WILL be reset; the
 runner did nothing to the lane (correct for option 2 — the hot reload never
 stops a running child), and then granted the stale lane the one 50 %

@@ -53,13 +53,13 @@ class ProvenanceCounters(unittest.TestCase):
 
     def test_mixed_root_counts_both_counters(self):
         # (a) mixed census: stamped, absent key, null value, no run.json at all.
-        mk_run(self.root, "20260930-000001-stamped-a",
+        mk_run(self.root, "20990101-000006-fixturexx",
                {"hermes_bin": "hb", "dispatched_by": "qm-alpha"})
-        mk_run(self.root, "20260930-000002-stamped-b",
+        mk_run(self.root, "20990101-000010-fixturexx",
                {"hermes_bin": "hb", "dispatched_by": "qm-beta", "team": "qm"})
-        mk_run(self.root, "20260930-000003-absent", {"hermes_bin": "hb"})
-        mk_run(self.root, "20260930-000004-null", {"hermes_bin": "hb", "dispatched_by": None})
-        mk_run(self.root, "20260930-000005-norunjson", None)
+        mk_run(self.root, "20990101-000011-fixtur", {"hermes_bin": "hb"})
+        mk_run(self.root, "20990101-000012-fixt", {"hermes_bin": "hb", "dispatched_by": None})
+        mk_run(self.root, "20990101-000013-fixturexx", None)
         out = door.act_list({})
         self.assertEqual(out["provenance"], {"dispatched_by_set": 2, "total": 5}, out)
         # pinned vocab: exactly these two keys, ints, nothing renamed (#52 ruling)
@@ -73,8 +73,8 @@ class ProvenanceCounters(unittest.TestCase):
     def test_solo_root_key_set_unchanged(self):
         # (b) solo install: no run carries dispatched_by -> NO provenance key at all
         # (v1.0.15 key set; this is the law golden-solo freezes).
-        mk_run(self.root, "20260930-000001-solo-1", {"hermes_bin": "hb", "name": "solo-1"})
-        mk_run(self.root, "20260930-000002-solo-2", {"hermes_bin": "hb", "name": "solo-2"})
+        mk_run(self.root, "20990101-000004-fixtur", {"hermes_bin": "hb", "name": "solo-1"})
+        mk_run(self.root, "20990101-000009-fixtur", {"hermes_bin": "hb", "name": "solo-2"})
         out = door.act_list({})
         self.assertNotIn("provenance", out)
         self.assertEqual(sorted(out), ["counts", "runs", "total"])
@@ -89,8 +89,8 @@ class ProvenanceCounters(unittest.TestCase):
     def test_fold_is_free_no_extra_scans(self):
         # (c) the rollup is a fold over the run.jsons the loop ALREADY reads: exactly
         # one jload of run.json per enumerated run — the provenance fold adds none.
-        mk_run(self.root, "20260930-000001-stamped", {"hermes_bin": "hb", "dispatched_by": "qm"})
-        mk_run(self.root, "20260930-000002-absent", {"hermes_bin": "hb"})
+        mk_run(self.root, "20990101-000005-fixture", {"hermes_bin": "hb", "dispatched_by": "qm"})
+        mk_run(self.root, "20990101-000007-fixtur", {"hermes_bin": "hb"})
         calls = []
         real_jload = door.jload
 
@@ -106,8 +106,8 @@ class ProvenanceCounters(unittest.TestCase):
     def test_malformed_run_json_counts_total_only(self):
         # honest degradation: an unreadable run.json is a total-only run, never a crash
         # and never a fabricated dispatched_by.
-        mk_run(self.root, "20260930-000001-stamped", {"hermes_bin": "hb", "dispatched_by": "qm"})
-        mk_run(self.root, "20260930-000002-garbage", "{not json")
+        mk_run(self.root, "20990101-000005-fixture", {"hermes_bin": "hb", "dispatched_by": "qm"})
+        mk_run(self.root, "20990101-000008-fixture", "{not json")
         out = door.act_list({})
         self.assertEqual(out["provenance"], {"dispatched_by_set": 1, "total": 2}, out)
 

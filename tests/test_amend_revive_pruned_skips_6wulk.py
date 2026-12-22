@@ -2,7 +2,7 @@
 """est-6wulk — an amend that re-runs a pruned node revives its prune-skipped
 descendants.
 
-Measured shape (run 20261221-005443-estate-delivery): rej_p5b_ask and its
+Measured shape (run 20990101-000092-fixturexxxxxxxx): rej_p5b_ask and its
 siblings committed `skipped` (all deps pruned) at 04:49Z; an amend re-ran
 rej_p5b_prep, which finished `done` with `ask` set; the stale prune-skip
 receipts stayed on disk (only an efp recomputation refuted them) and every

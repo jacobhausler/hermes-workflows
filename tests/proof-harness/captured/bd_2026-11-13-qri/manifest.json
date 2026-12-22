@@ -14,8 +14,8 @@
     "merge_base_origin_main": "c94874af6863bad531ef97ed0b115aca7554e0da"
   },
   "app": {
-    "repo": "~/code/hermes-agent-proof-qri6",
-    "hermes_version": "Hermes Agent v0.23.3+984.g0f602c5 (2026.9.24) · stable · local 0f602c5f6f18\nInstall directory: ~/code/hermes-agent-proof-qri6\nInstall method: git\nPython: 3.14.9\nOpenAI SDK: 2.54.0\nUpdate available — run 'hermes update'",
+    "repo": "<isolated-checkout>/hermes-agent",
+    "hermes_version": "Hermes Agent v0.23.3+984.g0f602c5 (2026.9.24) · stable · local 0f602c5f6f18\nInstall directory: <isolated-checkout>/hermes-agent\nInstall method: git\nPython: 3.14.9\nOpenAI SDK: 2.54.0\nUpdate available — run 'hermes update'",
     "commit": "0f602c5f6f18615632535251d62a2db74ce93b69",
     "dirty_entries": 1,
     "package_version": "0.0.0",
@@ -25,7 +25,7 @@
   "seeds": {
     "held_gate_run": {
       "kind": "engine_seed",
-      "run_id": "20261124-110709-ui2-proof-gate",
+      "run_id": "20990101-000104-ui2-proof-gate",
       "graph_sha256": "325debf66509feaed3d73c05b4368ee471460af79a4b3f6bccb54418b0714c85"
     }
   },
@@ -34,8 +34,8 @@
       "surface": "pane_workflows",
       "state": "runs list, seeded held-gate run",
       "file": "captures/01-pane-runs.png",
-      "bytes": 294254,
-      "sha256": "becdf9f3deba1739b764923f36be5906cbcf64cadbe105a75d8551eaa63cb4ed",
+      "bytes": 275524,
+      "sha256": "cab8327495fd4403fb1a917269216b36681f2bda5d96ad525c6a446470406209",
       "clip": "viewport",
       "content_file": "contents/01-pane-runs.txt",
       "content_sha256": "4d326dc7ef98f83b31f4e7c9b2c4a671491f277f2f6f77e0f8b5bf76b19a5791",
@@ -45,8 +45,8 @@
       "surface": "pane_workflows",
       "state": "run detail, held gate question",
       "file": "captures/02-pane-run-detail.png",
-      "bytes": 269767,
-      "sha256": "d99be2c3d6600cd16e873fca3a95cb0e3b04b85436f3fb499c44d61f1c293f54",
+      "bytes": 244531,
+      "sha256": "78209d18db219730963b013e3d61d16e94635943c993317b20e397290a16ba91",
       "clip": "viewport",
       "content_file": "contents/02-pane-run-detail.txt",
       "content_sha256": "61bcd0f451ee1683cbe76739c5294b6c00bcbcc9d5b06f15958d3b282f19bc03",
@@ -87,10 +87,10 @@
     },
     {
       "surface": "gate_modal",
-      "state": "success toast: answer saved + exact answer + requester + run / gate + stamped time, action View exact gate",
+      "state": "success toast: answer saved + exact answer + requester + gate line (run id redacted) + stamped time, action View exact gate",
       "file": "captures/10-gate-toast.png",
-      "bytes": 26857,
-      "sha256": "34d8dae54942528397367cc32c87043d06d941518dd532044e524a8670ab1e9a",
+      "bytes": 22734,
+      "sha256": "3b96fc7d6392abb6b44fb194adb7e60600d33ed4dcd5afbfacbf69021be4326f",
       "clip": "element",
       "content_file": null,
       "content_sha256": null,

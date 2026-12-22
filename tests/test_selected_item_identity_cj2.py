@@ -1,9 +1,6 @@
 """bd_2026-11-13-cj2: selection identity determines the destination BEFORE metrics.
 
-The captain solo-to-fanout counterexample (receipts/ship20-recovery/
-cj2-solo-to-fan-92a38d4a.log; independent replay
-~/.hermes/workflows/20261124-232724-ship20-cj2-current-graph/work/
-verify_current_graph/panel_review.py --solo-to-fan, red at BOTH shipped heads):
+The captain solo-to-fan-out regression was independently reproduced on both shipped heads:
 a real act_amend turns a legacy solo agent into a fan-out; before the
 replacement spawns, the node reads pending and item_metrics is absent, while
 the solo history rides on. NodePanel's link then substituted the NODE's
@@ -17,7 +14,7 @@ selection) and named item/node positives stand unchanged.
 Deterministic read-boundary proof (no snapshot system added): session
 authority rides the EXACT committed revision the response publishes — one
 response, one revision. The mixed-revision counterexample
-(receipts/ship20-recovery/cj2-mixed-revision-4abf5a7c.log, red at 4abf5a7c)
+(a captured incident replay, red at 4abf5a7c)
 shows why the former (b)/(c) demote-only claim was misleading: with an
 independent second graph read inside run_child_metrics, an amend that
 re-orders a fan-out and lands its replacement record+row between the state
@@ -62,7 +59,7 @@ established `unknown` and every other fact (history, harvest, log paths,
 stale_because) rides verbatim as inspection; the settled re-certified era
 attests itself and still opens the exact ID. The chip-click mismatch itself
 was replayed red at db40b950 through the independent witness harness
-(receipts/ship20-recovery/cj2-late-boundary-db40b950/gap-replay.log).
+(a captured incident replay).
 """
 import importlib.util
 import inspect
@@ -349,7 +346,7 @@ try:
 
     # -- phase 6: one response, one revision — real _view interleaved at the ----
     # authority/read boundary. The mixed-revision counterexample
-    # (receipts/ship20-recovery/cj2-mixed-revision-4abf5a7c.log, red at 4abf5a7c):
+    # (a captured incident replay, red at 4abf5a7c):
     # a SECOND, later graph read inside run_child_metrics validated claims against
     # an amendment the response never published — a re-order that landed its
     # replacement record+row mid-read bound q's fresh chat to the superseded

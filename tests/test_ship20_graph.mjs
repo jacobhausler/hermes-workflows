@@ -9,7 +9,7 @@
 // incumbent bandRows router untouched, and the frozen historical shelf
 // fixture preserved byte-for-byte.
 //
-// THE REGRESSION this lane fixes (review 20261126-081956, graph_product HOLD):
+// THE REGRESSION this lane fixes (review 20990101-000123-fixture, graph_product HOLD):
 // the shared MiniGraph pill counted fan membership with its OWN pre-#733
 // derivation (all_results / legacy-items length) instead of the shared
 // fanItems law, so a running dynamic fan showed '×?' while the page canvas

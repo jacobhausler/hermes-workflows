@@ -111,18 +111,12 @@ door = load_door()
 
 # ---- (1) cue injected exactly once at the soft-cap, on the steer channel ----
 # (3) stays exactly one across the runner's respawn/re-drive (idempotence)  ----
-# est-jwhw0.1 re-budget (the "wall-timeout beats turn cap" red): the loaded box
-# grows the fake's per-turn cost (sleep + live state.db commit + runner poll) to
-# ~2.3 s/turn observed under 8-way suite contention, so a 30-turn walk under a
-# 60 s wall timed out around turn 26 — the wall beat the hard cap and every
-# cap-shaped check below went red together (green solo at ~0.3 s/turn). A
-# 12-turn walk under a 90 s wall reaches BOTH the soft-cap (turn 7) and the hard
-# cap with ~3x observed-load margin: the cue and the cap death become
-# load-deterministic, and the file stays well inside the suite's per-file wall.
+# Do not race the metrics poller: the fake reports the first cap only after
+# the cue reaches spawn 0 (or fails the fixture at a bounded deadline).
 CAP = 12
 r = mk("bbfy-lane", [{"id": "a", "type": "agent", "goal": "bbfy lane budget", "max_turns": CAP}])
 wf("bbfy-lane", {"FAKE_MODE": "budget_lane", "FAKE_BUDGET_TICK": "0.25",
-                 "FAKE_BUDGET_MT": str(CAP)})   # walk length == tested cap, loaded or not
+                 "FAKE_BUDGET_MT": str(CAP), "FAKE_BUDGET_LATCH_CUE": "1"})
 
 rows = cue_rows(r)
 check("(1) exactly ONE budget cue line was injected", len(rows) == 1,

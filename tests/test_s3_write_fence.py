@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""est-5k3dv.1.3 S3 — the canary write fence (METER-ROW.FENCE.md), report-only.
+"""est-5k3dv.1.3 S3 — the canary write fence, report-only.
 
 In this release the fence REPORTS and NEVER REFUSES. For every workflow child,
 when a file-writing tool call names an ABSOLUTE target outside the child's own
@@ -221,7 +221,7 @@ check("G3 the fence leg never blocks a write call (report-only)",
 
 # ---- H: every row written in this test validates ---------------------------
 allrows = rows() + rows("node.1")
-check("H1 every fence row validates against METER-ROW.FENCE.md",
+check("H1 every fence row validates against the fence row contract",
       all(valid_fence(r) is None for r in allrows),
       json.dumps([valid_fence(r) for r in allrows if valid_fence(r)]))
 check("H2 the node record files were never touched by the fence leg",

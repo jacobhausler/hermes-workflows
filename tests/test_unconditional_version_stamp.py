@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ra-plan#125-1 (est-0sj4, issue #125 slice 1): the plugin_version stamp is
+"""est-0sj4 (issue #125 slice 1): the plugin_version stamp is
 UNCONDITIONAL — every new run.json reports the arming door's own truth
 (plugin.yaml via wfcommon.plugin_version()), not only runs that declared
 requires_plugin (the est-2ek.1.166 carve-out removed; plan comment 6048098690).

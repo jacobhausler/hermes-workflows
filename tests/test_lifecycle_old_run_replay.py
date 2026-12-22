@@ -42,7 +42,7 @@ import wf  # noqa: E402
 import wfcommon  # noqa: E402
 
 
-def _run_dir(root, name="20261201-000000-legacy"):
+def _run_dir(root, name="20990101-000048-fixtur"):
     run = Path(root) / name
     (run / "nodes").mkdir(parents=True)
     (run / "gates").mkdir()
