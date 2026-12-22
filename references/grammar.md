@@ -109,6 +109,9 @@ A node id may never be `<another node id>.<decimal digits>`: a fan's item N is r
 same path that holds item N of node `X`, and the one filename carries no word about which
 fact it is — the validator refuses such a graph with one error naming both ids
 (est-sy342.40).
+Ids are compared with case folded, because a filesystem that ignores case stores `Build.json`
+and `build.json` as one file: two node ids that differ only in case are refused, and so is
+`x.N` beside node `X` (est-s93sn).
 
 ### Tools-free single-call mode (`mode: "single_call"`)
 
