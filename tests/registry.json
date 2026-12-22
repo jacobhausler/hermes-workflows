@@ -609,6 +609,13 @@
     "after": []
   },
   {
+    "case": "test_deep_chain_consumer_first_h80xw.py",
+    "tier": 1,
+    "burn": "est-h80xw",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_defaults_schema_union.py",
     "tier": 1,
     "burn": "est-j14j3",

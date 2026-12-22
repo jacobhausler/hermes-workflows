@@ -8510,17 +8510,51 @@ def dead_set(nodes, states):
     edge never kills: that is exactly what the splice removes."""
     byid = {n["id"]: n for n in nodes}
     memo = {}
-    def dead(nid):
-        if nid in memo:
-            return memo[nid]
-        memo[nid] = False                      # DAG is validated; guard anyway
-        st = states.get(nid)
-        if st == "failed":
-            memo[nid] = True
-        elif st == "pending" and nid in byid:
-            oo = set(byid[nid].get("order_only") or ())
-            memo[nid] = any(dead(a) for a in byid[nid].get("after", []) if a not in oo)
-        return memo[nid]
+    def dead(root):
+        """Iterative form of the recursive walk: the door accepts deep after
+        chains (thousands of nodes), so no Python stack recursion. The memo's
+        provisional False and the any() short-circuit keep every result —
+        cyclic malformed graphs included — identical to the recursive form."""
+        if root in memo:
+            return memo[root]
+        stack = []
+        def enter(nid):
+            if nid in memo:
+                return memo[nid]
+            memo[nid] = False                  # DAG is validated; guard anyway
+            st = states.get(nid)
+            if st == "failed":
+                memo[nid] = True
+                return True
+            if st == "pending" and nid in byid:
+                oo = set(byid[nid].get("order_only") or ())
+                deps = [a for a in byid[nid].get("after", []) if a not in oo]
+                stack.append([nid, deps, 0])
+                return None
+            return False
+        value = enter(root)
+        if value is not None:
+            return value
+        while True:
+            frame = stack[-1]
+            nid, deps, idx = frame
+            if idx >= len(deps):
+                memo[nid] = False
+                stack.pop()
+                value = False
+            else:
+                frame[2] = idx + 1
+                value = enter(deps[idx])
+                if value is None:
+                    continue
+            while stack:
+                if value:
+                    memo[stack[-1][0]] = True
+                    stack.pop()
+                    continue
+                break
+            if not stack:
+                return value
     return {n["id"] for n in nodes if dead(n["id"])}
 
 def release_law(nodes, states, released=()):
