@@ -1,6 +1,6 @@
 """hw-ced (plugin-side): every seat prompt states its run dir.
 
-Measured 2026-11-17 (runs 20261117-234621/234752/234908/235927-rdirprobe*):
+Measured 2026-11-17 (runs 20990101-000119-fixture/234752/234908/235927-rdirprobe*):
 a workflow seat whose session is served by a gateway DAEMON runs its terminal
 in the daemon's process — inside the unit's declared systemd env — so the
 runner's per-spawn HERMES_WF_* env pins never reach the seat shell (both

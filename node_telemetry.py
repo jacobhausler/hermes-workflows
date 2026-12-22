@@ -24,7 +24,7 @@ child reports for itself from inside its own process:
     path is guarded; absent, corrupt, or un-writable telemetry reads absent,
     never a fabricated zero (rule 8).
 
-The env var doubles as the join key on purpose (peer mechanism, SYNTHESIS #11):
+The env var doubles as the join key on purpose (peer mechanism):
 the runner names the key at spawn, the child writes where the pins point, the
 runner joins by the same key at settle. Stdlib only; no host imports.
 """

@@ -368,8 +368,8 @@ def _view(r, full=False, lock_state=None):
         # shipped layout (Case A: the visible new chip opened the OLD item's
         # chat), and a persistently stale aggregate kept being presented as
         # current beside the new binding (Case B: the visible old chip opened
-        # the replacement's chat) — receipts/ship20-recovery/cj2-late-
-        # boundary-db40b950/gap-replay.log, red at db40b950. With
+        # the replacement's chat) — in a captured
+        # incident replay, red at db40b950. With
         # the published revision handed in, `output` attests only a commit
         # the existing validity law honors; a demoted output rides the
         # established `unknown`, every other fact rides verbatim, history

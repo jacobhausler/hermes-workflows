@@ -10,7 +10,7 @@ tests/test_fan_refill_hold_scf34.py (the hold), tests/test_fan_storm_recovery_sc
 Field history. The #787 review (v2.4.0) made the class terminal at attempt 1
 because a lookup miss cannot prove absence of commit and a re-drive could mint
 a second title. The 2026-12-06 field incident (live 2.3.1, runs
-20261206-140624-gateway-gil-diet-r4 et al.) re-ground the trade: at a full
+20990101-000075-fixturexxxxxxxxxxxx et al.) re-ground the trade: at a full
 gateway, titled creates fail IN BURSTS and clear minutes later — 13 failed
 creates in 8 minutes across three runs, the door reading green the whole time,
 fans dead-lettering their rosters at one item per ~34 s because the instant

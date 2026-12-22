@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Wake-router class-coverage (est-jbcrw): no lifecycle event dies silent.
 
-The dead-landing census (run 20261016-172339-iron-gravity, bead est-jbcrw)
+The dead-landing census (run 20990101-000033-fixturexxxxx, bead est-jbcrw)
 attributed a dead-row class to `wake-scripted-class-that-skipped`: the runner's
 wake path let an event outside the finite template map return SILENTLY, so a
 scripted wake for an unmapped class cost nobody anything and the row rotted.

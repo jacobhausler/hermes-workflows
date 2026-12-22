@@ -200,7 +200,7 @@ const runningCount = data => data?.counts?.running ?? (data?.runs || []).filter(
 // every raw status keeps its exact word; only done is relabelled Finished.
 const statusLabel = s => !s ? '—' : s === 'done' ? 'Finished' : s
 // Census: an absent count keeps the '?' sentinel — painting absence as
-// zero is the bug class. Copy law (2.1 overhaul, FINAL.md:365 / G8-067): the
+// zero is the bug class. Copy law (2.1 overhaul): the
 // census word is 'ended nodes' — 'terminal' folds failures/stops into a word
 // that reads like success; only the fan-out badge keeps 'terminal', and it
 // explains itself adjacent to the count.
@@ -1143,7 +1143,7 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
 //   - honours the AbortSignal BETWEEN pages: a cancelled/invalidated query
 //     stops walking instead of continuing to hammer the route on a timer;
 //   - hard page cap — the walk is finite even against a server whose total is
-//     a lie, and the shortfall renders as a visible partial. ASTRA REVIEW-2 F1:
+//     a lie, and the shortfall renders as a visible partial. DESKTOP REVIEW F1:
 //     when the cap clips the walk the result carries `truncated: true` — an
 //     explicit incomplete fact INDEPENDENT of the total, so a census with no
 //     numeric total (or a lying one) still discloses the clip; the pane shows
@@ -1410,7 +1410,7 @@ const inlineHeader = (data, elapsed) => {
     if (m.tool_calls != null) second.push(`TOOL ${exactCount(m.tool_calls)}`)
     if (m.cost > 0) second.push(`COST ${usd(m.cost)}`)
     else if (m.cost === 0 && hasRecordedActivity(m)) second.push('COST included')
-    // P04 (absence law, FINAL.md:336/357): with metrics present the primary
+    // P04 (absence law): with metrics present the primary
     // COST cell ALWAYS reads — an unpriced run shows 'COST —', the absence is
     // the fact; omitting the cell let a zero-spend run and a metering gap
     // wear the same face.
@@ -1663,7 +1663,7 @@ function DirectiveBody({ id }) {
       line('note', note, 'wf-dcard-note'),
       nodes.length ? jsx('span', { className: 'wf-dcard-rule', 'aria-hidden': true }, 'rule') : null,
       nodes.length ? jsx(DirectiveStrip, { detail: data }, 'strip') : null,
-      // P04 (FINAL.md:363): the strip is VISIBLY labelled, and the caption
+      // P04: the strip is VISIBLY labelled, and the caption
       // says what holding means here — viewing changes no run state.
       nodes.length ? jsx('span', { className: 'wf-dcard-caption', children: `Dependency strip · ${gate
         ? `${gate.id} holds ${holds.length ? holds.join(', ') : 'the run'}; ` : ''}viewing changes no run state` }, 'cap') : null,
@@ -2181,7 +2181,7 @@ function sortByUpdatedDesc(rows) {
 // exact status word inside the bucket; the bucket never renames its rows.
 const INTERRUPTED_WORDS = new Set(['failed', 'stopped', 'cancelled', 'partial', 'interrupted'])
 
-/** THE collection table (N05, INCHAT.md §3): needs-you attention (held gates)
+/** THE collection table (N05): needs-you attention (held gates)
  *  first, failed work next, other active runs next, clean finished last.
  *  Failure is NEVER hidden by the clean fold or an active-item cap; clean
  *  membership is `done` alone. Every bucket is total-ordered within itself.
@@ -2860,8 +2860,8 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
 
 export function SessionStrip() {
   // KEY PAIRING (measured 2026-09-26 against this desktop): run.json.owner.session_id
-  // carries the GATEWAY runtime id (`20260923_143041_27e8d2` — state.db sessions.id),
-  // owner.ui_session_id carries the DESKTOP stored id (`3184ce5e`). The SDK names them
+  // carries the GATEWAY runtime id (`20990101_000101_a1b2c3` — state.db sessions.id),
+  // owner.ui_session_id carries the DESKTOP stored id (`00000000`). The SDK names them
   // inversely to intuition: host.state.focusedSessionId is $focusedRuntimeId (the runtime
   // id), host.state.focusedStoredSessionId is the desktop token — the SDK exposes both
   // ONLY under host.state (sdk/index.ts:665-697); reading them at the top level is what
@@ -3865,7 +3865,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   const motion = cardMotion(runId, def, status, st, liveGate)
   // (the Dot that consumed the activity pair is gone — S2's one glyph; the
   // card's live pulse rides cardMotion on the admitted glyph lane)
-  // Attempt scars (DESIGN.md:178, "attempt ticks on the card footer"): a
+  // Attempt scars ("attempt ticks on the card footer"): a
   // retry leaves up to three static 3px ticks PLUS the exact count — scars
   // persist after a successful retry; they never multiply the card.
   const scars = m && m.attempts > 1 ? Math.min(Math.max((m.attempts | 0) - 1, 0), 3) : 0
@@ -5217,7 +5217,7 @@ function useCardRects(canvasRef, deps, scaleRef) {
   return rects
 }
 
-/** N03 (NAVIGATION.md input contract): the graph camera. Plain wheel/two-finger
+/** N03 (input contract): the graph camera. Plain wheel/two-finger
  *  scroll PANS (never silently zooms); Ctrl/⌘-wheel and trackpad pinch ZOOM
  *  anchored at the pointer; keys 0/1/2/+/- scope to the canvas (no global
  *  keydown handlers — the ⌘K law holds); the camera persists to sessionStorage
@@ -6062,7 +6062,7 @@ export function GraphView({ detail }) {
         // surface, and the only 'instrument' in the product was on the wrong
         // page. The level control stays (it is an affordance: it CHANGES the
         // view); the numbers move to the debug footer below.
-        // est-9cgsg (R/REVISIONS.md:294-303): settled — the level chips are the
+        // est-9cgsg: settled — the level chips are the
         // camera AFFORDANCE (level 0/1/2 changes what is drawn) and stay on the
         // operator surface at every tier, always visible and keyboard-reachable;
         // only the TELEMETRY ('Frame · 75% · 11 active / 16 cap') is debug-only
@@ -6411,11 +6411,11 @@ export function ownerStoredSessionId(owner) {
 }
 
 /** ONE host call per user action, or zero — the fail-closed adapter.
- *  2.1 (N01, FINAL.md:237-241; review_fan.3 D4): the contract's shape is
+ *  2.1 (N01): the contract's shape is
  *  honored through the WIRED law, not the prototype's token — the intent
  *  rides the wire-inspected OpenSessionIntent union (pinned by
  *  tests/test_stored_session_nav.mjs / test_selected_final_cj2.mjs:
- *  in-place|main|stack|tab|window). The recorded route opens IN PLACE; FINAL.md's
+ *  in-place|main|stack|tab|window). The recorded route opens IN PLACE; the design's
  *  'plugin' token was the prototype adapter.js's contract-only spy word and is
  *  NOT a member of the inspected host union. The contract's second half ships
  *  verbatim: readOnly:true is RECORDED alongside the stored route (in the
@@ -6485,7 +6485,7 @@ export function SessionLink({ storedId, linkText = 'open recorded chat', note = 
     id != null ? idRow : null)
 }
 // -- 2.1 wave 4: the navigation layer (N01 trail/back, N03 handle/camera) ----
-// The designed surface (NAVIGATION.md): session › run › node ancestor crumbs,
+// The designed surface: session › run › node ancestor crumbs,
 // Back, a Trail disclosure, a copyable '#current=' handle, and sessionStorage
 // restore — IDs only, no execution. The trail is plugin state; the handle is
 // minted with the History API when the shell allows it (guarded — a refused
@@ -7856,7 +7856,7 @@ export function WorkflowsPage() {
 // count (the tab title); no statusbar chip, no second count anywhere.
 
 // ==== @scope fleet-census (2.1, replaces the window-ownership stub — D17) ====
-// The designed census row is Live/Done/Unowned/Asks (FINAL.md:66/117). The
+// The designed census row is Live/Done/Unowned/Asks. The
 // Desktop SDK still exposes NO window enumeration and NO close verb, so the
 // honest fallback ships as RUN-DERIVED counts, labelled for what they are:
 //   Live   = running + held (the attention+active set)
@@ -8596,7 +8596,7 @@ export function WorkflowsPane({ landing = false } = {}) {
         children: 'No categories shown. Turn a status pill back on.'
       }, 'categories-none')])
     : data
-      // F4 (ASTRA REVIEW-2): a TRUTHY payload is not an answered-empty census.
+      // F4 (DESKTOP REVIEW): a TRUTHY payload is not an answered-empty census.
       // A POSITIVE counted census with ZERO loaded rows renders an honest
       // PENDING frame with a real re-walk affordance; 'No runs' stays the only
       // answer for a census that measured zero (roots named when carried).

@@ -54,12 +54,12 @@ PERSONAL_PATH = re.compile(r"(?:/home|/Users)/(?:hermes|[A-Za-z0-9._-]{2,})/\.he
 # verbatim estate path here would make this test its own offender (the exact
 # category it audits). Assembly keeps the bytes neutral while the fixture
 # still leaks the real shape.
-_LEAK_USER = "hermes"
+_LEAK_USER = "alice"
 _LEAK_PATH = "/home/" + _LEAK_USER + "/" + ".hermes" + "/workflows"
 
 LEAKY_DOCSTRING = (
     '"""pin for 199.\n\n'
-    'Postmortem (incident 20260927-082306-fb-fix-cef3acf6): a door launched via an\n'
+    'Postmortem (incident 20990101-000011-fb-fix-example): a door launched via an\n'
     'importlib import returned a run_id whose dir never landed under the durable\n'
     f'root ({_LEAK_PATH}) — neighbours intact, cause unknown.\n"""\n'
     "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue(True)\n"
@@ -105,6 +105,13 @@ with tempfile.TemporaryDirectory(prefix="personal-scrub-867-") as td:
     check("the offender is reported as file:line of the leaky test",
           "test_incident_prose_199.py" in (r.stdout + r.stderr),
           (r.stdout + r.stderr)[:300])
+
+    # A path split into joined literals is the same leak (review 328).
+    leaky.write_text('P = "/home/al" + "ice/.her" \'mes/workflows\'\n', encoding="utf-8")
+    rj = run_make_public(src, base / "dst-joined")
+    check("audit catches a personal path split into joined literals",
+          rj.returncode != 0 and "test_incident_prose_199.py" in rj.stderr,
+          f"rc={rj.returncode} {rj.stderr[:200]}")
 
     # control: the same file with the narrative reduced to the neutral shape
     # (no personal home path) exports clean — the gate bites the prose, not

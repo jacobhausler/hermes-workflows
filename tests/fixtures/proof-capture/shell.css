@@ -10,7 +10,7 @@
  *      (plugin INERT border), danger #ff9997 (disclosed deck value),
  *      success #3fb97f (plugin fallback).
  *   2. the Tailwind-subset utilities plugin.js references by class name —
- *      ONLY the ones the file actually uses (see proof/capture SHOOT.md);
+ *      ONLY the ones the file actually uses;
  *      stock Tailwind measures.
  *   3. styling for the stub SDK kit (.wf-sdk-*), shaped like the app's own
  *      surfaces (outline r6-r8, hairline strokes, 11px micro caps).

@@ -273,7 +273,7 @@ check("H6 the foreign stem left no redrive residue: its bytes ended at the door 
       and not (R / "nodes" / "map.3.redrive-history.jsonl").exists())
 
 # ---------------- R: the rework-round repro, re-ruled — refused at admission ----------------
-# The third review's repro (verdict comment 7539021716, script force_rework_r68.py):
+# The third review's repro:
 # rev1 [fix, map.3] with nodes/map.3.json a FAILED aggregate -> amend [fix] -> amend
 # [fix, map (static two-item fan after fix), review (rework->fix, holds once),
 # report]. At the held head BOTH amends landed, the run drove done, the rework round

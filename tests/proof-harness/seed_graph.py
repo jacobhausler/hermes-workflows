@@ -3,8 +3,8 @@
 
 Three honest seeds, printed as one JSON line:
 
-  council  — HISTORICAL SNAPSHOT: the frozen wave6 shelf fixture
-             (ui2/synthesis/fixtures-real/20261122-121032-wave6-council.json,
+  council  — HISTORICAL SNAPSHOT: a pinned council snapshot fixture
+             (a same-shape synthetic fixture JSON passed via --fixture,
              sha256-pinned, refuses on mismatch) materialized read-only into
              the isolated runs root. The fixture FILE is never touched; the
              run is never relaunched.

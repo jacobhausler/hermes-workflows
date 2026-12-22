@@ -2,8 +2,8 @@
 """est-sy342.59 — the red admission door must not launder its own stale arm
 into a terminal death for every retried create.
 
-Defect shape (field runs 20261207-032010-hw-burndown-refix and
-20261207-025043-hw-burndown-door-b): three nodes of one run died
+Defect shape (field runs 20990101-000079-fixturexxxxxxxxxx and
+20990101-000078-fixturexxxxxxxxxxx): three nodes of one run died
 session_create_failed in the same second; each retry parked the full
 _ADMISSION_BROKER_PARK_MAX_S (120 s), re-read the door once, and died `door_wait` —
 because the park is shorter than ADMISSION_BROKER_STORM_WINDOW_S (180 s) and the rows

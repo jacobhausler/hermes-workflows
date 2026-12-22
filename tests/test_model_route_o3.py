@@ -2,7 +2,7 @@
 """RC11 O-3: the read model's per-attempt OBSERVED route (metrics.route).
 
 The desktop shows the model that RAN for a node's / fan arm's current or settled
-attempt. The demonstrated sources (receipt: hw-lanes/rc11done/t/r5-model):
+attempt. The demonstrated sources:
   live    = the live spawn's OWN state.db sessions row (title `<skey>#a<n>`)
   settled = the record's top-level served_model stamp (wf.py settle,
             state.db sessions.model / billing_provider)

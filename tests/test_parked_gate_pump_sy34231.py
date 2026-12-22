@@ -1,6 +1,6 @@
 """est-sy342.31: a parked wait gate must not freeze the pump's spawn stage.
 
-Field case (run 20261206-122549-lap-5, plugin origin/main d148d05c): a root
+Field case (run 20990101-000073-fixtu, plugin origin/main d148d05c): a root
 wait gate parked at run start and the scheduler recorded ZERO node.started
 for 184 s — every pump pass re-picked the still-pending parked gate and
 returned before the spawn stage, so the pump never pumped. The docs promise

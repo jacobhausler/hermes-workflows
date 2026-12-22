@@ -4,7 +4,7 @@ successful Popen, INCLUDING the meta['_procs'] registry insertion and the
 heartbeat-path setup, must sit inside the one cleanup owner: a fault there
 leaves NO orphan child and NO retained ticket.
 
-Failure (zap r2 probes-repo.json / registration-runtime + registration-oserror +
+Failure (zap r2 probe / registration-runtime + registration-oserror +
 heartbeat-setup): fault-injecting at the post-Popen registry insert or the
 heartbeat-sidecar setup escaped the kill/reap/release owner with a live
 immediate child AND a held seat ticket (the immediate-child gap also reproduces

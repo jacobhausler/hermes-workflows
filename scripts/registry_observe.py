@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Burn-token registry generator — P1 bootstrap (NEXTGEN-CI.md (c) registry law
+"""Burn-token registry generator — P1 bootstrap (registry law
 S3b: rows exist for every test carrying a burn token in PATH or HEADER,
 grep-derived, free — NOT for every test >= 20 s).
 

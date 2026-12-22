@@ -2,7 +2,7 @@
 """est-sy342.22 — the settlement contract: a miss is named by the retry
 obligation the machinery actually holds, not by the transport verdict.
 
-The measured field shape (live 2.3.1, canaries 20261206-005639 / 005735):
+The measured field shape (live 2.3.1, canaries 20990101-000106-fixture / 005735):
 every lifecycle notice sent while the owner session was mid-turn logged
 `notice.drop error_class=native_retry` next to run.done/run.failed —
 'drop' reads as lost while the exit ladder was still queueing re-drives, and

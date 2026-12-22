@@ -29,32 +29,32 @@ class Ctx:
     def __init__(self, tiers): self.t = tiers
     def get_config(self, k, d=None): return self.t if k == "models" else d
 
-door._CTX = Ctx({"worker": "qwen38-next"})
+door._CTX = Ctx({"worker": "fixture-worker"})
 # Same seat shape _seat_model_cfg returns: dead-alias keeps its (empty) target —
 # the alias declares itself but resolves to nothing.
 door._seat_model_cfg = lambda: {"default": "seat-default", "aliases": {
-    "sol": "anthropic/gpt-ish", "dead": "", "blank": "   "}}
+    "sample": "anthropic/gpt-ish", "dead": "", "blank": "   "}}
 
 # 1. pure function: dead alias rejected, sharing nodes listed; literal passes through
-err = door.model_preflight([("a", "dead", None), ("b", "dead", None), ("c", "sol", None)],
+err = door.model_preflight([("a", "dead", None), ("b", "dead", None), ("c", "sample", None)],
                            door._seat_model_cfg())
 check("pure fn rejects dead alias", err is not None and "'dead'" in err
-      and "nodes: a, b" in err and "sol" not in str(err).split(" —")[0], err)
+      and "nodes: a, b" in err and "sample" not in str(err).split(" —")[0], err)
 check("error says resolution-not-liveness", err is not None
       and "RESOLUTION, not liveness" in err and "reachability" in err, err)
 check("pure fn: literal id passes", door.model_preflight([("a", "some/literal-id", None),
       ("b", "bare-literal", None)], door._seat_model_cfg()) is None)
 check("pure fn: tier + known alias + unset pass", door.model_preflight(
-      [("a", "worker", None), ("b", "sol", None), ("c", None, None)],
+      [("a", "worker", None), ("b", "sample", None), ("c", None, None)],
       door._seat_model_cfg()) is None)
 check("pure fn: blank-target alias rejected", door.model_preflight(
       [("z", "blank", None)], door._seat_model_cfg()) is not None)
 
 # 2. known alias accepted (no spawn: _resolve_models directly)
-nodes = [{"id": "a", "type": "agent", "goal": "x", "model": "sol"}]
+nodes = [{"id": "a", "type": "agent", "goal": "x", "model": "sample"}]
 err, table, _ = door._resolve_models(nodes)
-check("known alias accepted", err is None and nodes[0]["model"] == "sol"
-      and table["a"] == "sol", err)
+check("known alias accepted", err is None and nodes[0]["model"] == "sample"
+      and table["a"] == "sample", err)
 
 # 3. literal id passes through untouched, no liveness claim
 nodes = [{"id": "a", "type": "agent", "goal": "x", "model": "totally-made-up/literal"}]

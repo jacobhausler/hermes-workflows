@@ -71,8 +71,8 @@ Legs:
       is still parked — the shipped sibling-progress contract
       (references/grammar.md, Gates and branches).
   (f)/(g) a ready HUMAN hold and a LATER-DECLARED machine gate share one
-      retired prerequisite (lap-6 must_fix shapes of review-pr811-lap5c and
-      review-pr811-lap6): the due hold must be served BEFORE the machine gate
+      retired prerequisite (the lap-6 must_fix shapes): the due hold must be
+      served BEFORE the machine gate
       parks (main's hold order), publish starts while that gate pumps, and the
       run closes `done`. Event order decides pass/fail; every latch is bounded
       at 60 s, no sleep decides anything, and the pass cap pins termination
@@ -116,7 +116,7 @@ Legs:
       (stuck-with-face-open vs converged-done); the leg asserts the
       disjunction plus the shared invariants, so no SLEEP order decides it.
   (l) the late window with an ALREADY-FAILED sibling (H1 of HOLD 7543967638,
-      port of `probe_fu2_failed_late.py`): X's child result is injected
+      port of the banked failed-late probe): X's child result is injected
       `failed`, `pre` SLEEPs 1 so X has failed and retired before `tail`
       launches, `tail` (after pre) commits-and-retires inside the terminal
       `_live()` of the pass past its ready computation (the banked r29
@@ -128,7 +128,7 @@ Legs:
       match the no-late-window run — `report` starts and the run closes
       `blocked by failed X` with `blocked: []`.
   (m) the deferred-hold re-entry on a stale quiescent pass (est-sy342.106
-      item 1, port of the banked `probe_fu_deferred_hold.py`): gate G (no
+      item 1, port of the banked deferred-hold probe): gate G (no
       deps) is ready on the pass that launches `pre`, so it announces and
       DEFERS (`_maybe` non-empty — oaro ruling 3); tail then commits-and-
       retires inside the terminal `_live()` of the pass past ready (the
@@ -224,7 +224,7 @@ Legs:
       one pump tick, the outer re-entry parks H synchronously to +8 s, and
       the anchored re-park reads `now >= deadline (+6.3 s)` before its first
       probe — `gate.wait_timeout(W1)`, run FAILED (the reviewer's
-      `r2/probe_r2.py SHAPE=indep` order). With the gated unwind the pump
+      independent-shape order). With the gated unwind the pump
       keeps polling, W1 releases by check MID-DWELL, the hold then serves on
       a quiescent outer pass, and the run closes `done` — the order on main
       and on the cured engine. The wall-clock drivers are only the declared
@@ -742,7 +742,7 @@ check("legE run closes done", o["status"] == "done", o["status"])
 shutil.rmtree(root, ignore_errors=True)
 
 # ------------------------------------------------ leg (f): retire-mid-pass hold
-# est-sy342.29 lap-6 must_fix (review-pr811-lap5c): a ready HUMAN hold and a
+# est-sy342.29 lap-6 must_fix: a ready HUMAN hold and a
 # LATER-DECLARED machine gate share one prerequisite whose commit+retire is
 # forced mid-pass, after the pass's liveness sample and before the record
 # read (before-read). Whatever the pass's own belief, the rule is behavior:
@@ -798,7 +798,7 @@ leg_deferred("receipt", lambda run: {
     "every_s": 1, "timeout_s": 9})
 
 # --------------------------------------------- leg (g): settle before machine park
-# est-sy342.29 lap-6 must_fix (a) (review-pr811-lap6): the port of the
+# est-sy342.29 lap-6 must_fix (a): the port of the
 # reviewer's forcing. A round-1 APPROVE carrier and an independent lead lane
 # retire DURING the pass that reads them (before-read on the re-driven
 # carrier). The pass whose liveness sample held those lanes must not carry any
@@ -963,8 +963,8 @@ check("legG honest totals: two fixer and two reviewer starts, one lead, one "
 shutil.rmtree(root, ignore_errors=True)
 
 # ---------------- legs (h)/(i): a FINAL record read after retirement is RUNNING
-# est-sy342.29 lap-6 review HOLDs (review-pr29-lap6 must_fix (a)×2), ports of
-# the reviewer's r29 forcings (`work/r29/retirement-windows.py`, modes
+# est-sy342.29 lap-6 review HOLDs (must_fix (a)×2), ports of
+# the reviewer's r29 forcings (a retirement-window probe, modes
 # `partial-gate` and `budget-metered`) in leg G's hook shape. A lane live at
 # its liveness sample that retires BEFORE its record is read has a FINAL
 # record in hand (the pop proves the commit landed) — a pin that outlives its
@@ -986,7 +986,7 @@ PG = [{"id": "tail", "type": "agent", "goal": "OK tail"},
 
 def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
                   drain_join=(), child_results=None, vacate_fn=None, late=False):
-    """Reviewer's r29/retirement-windows.py forcings in this file's harness.
+    """Reviewer's retirement-window forcings in this file's harness.
 
     Parked lanes block at their FIRST launch and are released only when the
     scheduler is mid-`_sched_tick` about to read the first victim's record;
@@ -1084,7 +1084,7 @@ def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
     late_fire = []
 
     def profile(frame, event, arg):
-        # Banked r29 `late` forcing (retirement-windows.py): the retire seam
+        # Banked r29 `late` forcing: the retire seam
         # sits INSIDE the terminal _live() call of the scheduler pass — the
         # caller frame has its `ready` list computed (the ready/re-pass check
         # is behind it) and its states still unsettled for the victim. The
@@ -1242,10 +1242,10 @@ check("legI the run still closes budget_exhausted",
 shutil.rmtree(root, ignore_errors=True)
 
 # ------------------------------------------- leg (j): the banked `late` window
-# est-sy342.57 (PR #827 review followups[0], receipts/review-pr29b-lap6.md
+# est-sy342.57 (PR #827 review followups[0], a captured review
 # table row `late`): the worker commits its done record and retires AFTER
 # the pass's ready/re-pass check but BEFORE the terminal `_live()` read.
-# Port of the banked retirement-windows.py forcing: the sys.setprofile seam
+# Port of the banked retirement-window forcing: the sys.setprofile seam
 # fires the commit-and-retire inside the terminal liveness call of the pass
 # whose ready list is already computed and whose states still hold the
 # victim's stale unsettled read. The complementary stale-window on the
@@ -1290,7 +1290,7 @@ shutil.rmtree(root, ignore_errors=True)
 # records (cone freeze, fixing-phase target holds) while a face is open; on an
 # un-advanceable face the broader predicate hot-spins the pump forever and the
 # #804 mf1 fall-through never lands. Port of the reviewer probe
-# (`probe_face_stuck.py`, nested review loops; the graph is validator-clean and
+# (nested review loops; the graph is validator-clean and
 # the runner is otherwise UNPATCHED): the only seam is a counting `node_rec`
 # wrapper that raises once `_sched_tick` itself has taken `read_cap` record
 # reads. A live pass re-reads every node at its head, so real progress adds
@@ -1525,7 +1525,7 @@ else:
     shutil.rmtree(root, ignore_errors=True)
 
 # --------------------------- leg (l): the late window with a failed sibling
-# H1 of HOLD 7543967638 (port of `probe_fu2_failed_late.py`): the staleness
+# H1 of HOLD 7543967638 (port of the banked failed-late probe): the staleness
 # gate must sit AHEAD OF EVERY terminal verdict, not only before the stuck
 # fall-through. With X durably failed and tail's commit-and-retire landing
 # inside the terminal `_live()` of the pass past its ready computation, a
@@ -1582,7 +1582,7 @@ shutil.rmtree(root, ignore_errors=True)
 
 # ----------------------- leg (m): the deferred-hold re-entry on a stale pass
 # est-sy342.106 item 1 (PR #902 follow-up; port of the banked
-# `probe_fu_deferred_hold.py`, hw-lanes/termpump/t/review/r3/): gate G is
+# deferred-hold probe): gate G is
 # announced while `tail` is live, so it DEFERS (est-sy342.31 — a hold defers
 # for the lane's sake and binds DESCENDANTS, never siblings). tail then
 # commits-and-retires inside the terminal `_live()` of the pass past ready
@@ -1714,8 +1714,8 @@ check("legN honest tail: publish started exactly once and the run closed "
 shutil.rmtree(root, ignore_errors=True)
 
 # ------------------- leg (o): a DEFERRED plain hold never binds a SIBLING gate
-# B2 of HOLD 7561446440 (port of the reviewer's banked `probe_shape.py
-# sibwait`/`sibwhen`). Ordinary unforced runs — no seam, no window. H (no
+# B2 of HOLD 7561446440 (port of the reviewer's banked shape probe
+# sibwait/sibwhen). Ordinary unforced runs — no seam, no window. H (no
 # deps) announces and DEFERS while `L` is live; L retires, and on that
 # quiescent pass the sibling gate W is ready: a machine wait in the first
 # shape, a `when`-false gate in the second. Neither has any relation to H, and
@@ -3045,7 +3045,7 @@ shutil.rmtree(root, ignore_errors=True)
 # window — no sibling gate anywhere (HOLD 25 B1: the review's literal D3 is
 # LIVE on this shape; the "inert behind the `_pick_gate` shield / a plain-hold
 # shape always has the sibling pickable" premise was false). The reviewer's
-# probe (t/review/probe_d3.py, logs probe-d3-*: head and forge/main exit
+# probe (head and forge/main exit
 # `held at H` with a pump-less first park; the literal single-site mutant
 # D3a crashes the runner; this file was 108/108 under D3a) is the before-face.
 # Leg X survives the same mutant only because its graph carries a sibling

@@ -116,7 +116,7 @@ def _route_home(result):
 
 # ---------- est-2ek.1.641: post-admission route substitution is refused BEFORE submit ----------
 # The #25 gate refuses at the admission PING and the commit hold fires AFTER the
-# billing (evidence runs 20261004-070649-zap-night-est-2ek1562 / 071125 / 072517:
+# billing (evidence runs 20990101-000021-fixturexxxxxxxxxxxxxx / 071125 / 072517:
 # a proved-alive pinned route whose later spawn billed claude-opus anyway). The
 # additive fail-closed half: the first spawn under a door-baked alive-proof
 # (`route_verified`) records a proved-alive RECEIPT for the lane (run dir
@@ -513,7 +513,7 @@ def _lane_gate(run, node, r):
 
 # ---------- ui2-round4: durable per-node metrics receipt ----------
 # The closed metrics column set committed into every nodes/<id>[.<i>].json
-# record (mesh fix; DESIGN.md (B) "Receipt metrics columns" is the read-side
+# record (mesh fix; "Receipt metrics columns" is the read-side
 # spec). A key is NEVER omitted at a commit site: where the child reported
 # nothing the value is an explicit null, so the dashboard's em-dash path is
 # driven by the committed receipt itself, not by a reader's guess.
@@ -2761,7 +2761,7 @@ def _effect_gate(run, node, rec):
     return rec
 
 # ---------- bead-close read-back gate (est-13z1) ----------
-# The incident (run 20261008-013428-ra-pr-deep-283, node reconcile): the child's
+# The incident (run 20990101-000025-fixturexxxxxxx, node reconcile): the child's
 # answer claimed "est-o90l closed"; the node committed done, run.done fired, and
 # the bd read-back right after said the bead was still in_progress — an open
 # tracker nobody owns, exactly the false-locator class est-ym08 AC-3 refuses for
@@ -3226,7 +3226,7 @@ def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, st
     wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=str))
 
 # ---------- est-2ek.1.765: the canonical per-item COMMIT (single writer) ----------
-# Defect (evidence run 20261006-191154-zap-priority-peer-queue): the fan-out
+# Defect (evidence run 20990101-000024-fixturexxxxxxxxxxxxxxxx): the fan-out
 # aggregate committed done with COMPLETE all_results while every canonical
 # per-item record `nodes/<node>.<i>.json` still carried the SPAWN-TIME record
 # (status=running, no output) — the happy path wrote that file exactly once
@@ -3680,7 +3680,7 @@ def _lane_hygiene_preamble(node):
     return "\n".join(LANE_HYGIENE_LINES) if _is_build_lane(node) else ""
 
 # est-imp1z (WF-GRAFT-2): the NODE-OUTCOME TOKEN contract — prompt-side, grammar
-# mirrored from the peer reference (iw-recon executor/outcome.py) so both estates
+# mirrored from a peer reference implementation so both estates
 # speak one token: `{"node_outcome": "success"|"failure"}` as the tail of the final
 # reply. It rides the SAME build-shape gate as lane hygiene (golden-solo prompt
 # bytes stay frozen); the PARSE side is universal — a token from any child is
@@ -3726,7 +3726,7 @@ def _is_rate_limited(raw):
     return bool(m) and m.group(1) == "429"
 
 # est-40zxg.22: the TRANSIENT rungs jitter too. Field 2026-12-07
-# (run 20261207-025043-hw-burndown-door-b): two siblings died on create
+# (run 20990101-000078-fixturexxxxxxxxxxx): two siblings died on create
 # together and re-drove in the same second — both drew the deterministic
 # 4.0 s rung, both re-collided on the gateway's titled-create lock, both then
 # died door_wait. A deterministic band has width zero, so siblings
@@ -4876,7 +4876,7 @@ def _schema_failed_answer(out, schema):
     return validate(parsed, schema) or None
 
 # est-c4wx4 (answer-first closing): the WORKDIR sibling of _harvest_death. The
-# ra-work/ra-pr corpus showed the same death shape four-plus-two times: the
+# lane corpus showed the same death shape four-plus-two times: the
 # lane's answer COMPLETE on disk in its durable work dir, zero stdout fence,
 # the runner dead-lettering it at the wall. The writer half rides the prompt
 # (CONTRACT + WORK_DIR_NOTE tell the child to write answer.json as soon as the
@@ -5093,7 +5093,7 @@ DEAD_SESSION_NOISE = "found but has no messages"
 
 # ---------- est-sy342.2 / est-sy342.34: titled-session create deaths are typed and TRANSIENT-UNDER-LADDER ----------
 # The CLI's own titled-create refusal, verbatim from the field capture (run
-# 20261205-115318-hw-w2-apply-rung20, width 20, live v2.3.1: 60 of 104 items
+# 20990101-000067-fixturexxxxxxxxxxx, width 20, live v2.3.1: 60 of 104 items
 # died in a create burst that passed minutes later — under launch load the
 # gateway answers session.create slower than the CLI's 30 s RPC budget):
 #   No session found matching 'wf:<run>:<node>:<item>:<nonce>#a<attempt>'
@@ -5171,7 +5171,7 @@ def _session_has_messages(skey, home=None):
 # overrides are unsupported on resume' — check_resume_policy +
 # exit_on_resume_refusal), and the transient ladder re-drives the same rc=2
 # to the cap on a deterministic death (field-proven 2026-12-01: run
-# 20261201-185103-oaro-continuous-schedule logs/review.a0..a5 — two generations
+# 20990101-000066-fixturexxxxxxxxxxxxxxxxx logs/review.a0..a5 — two generations
 # transport_exhausted at api_calls=0 — and campaign rev-wp-readme).
 _RESUME_STRIPPED_FLAGS = ("--max-turns", "--run-budget", "--reasoning",
                           "-t", "-m", "--provider")
@@ -5229,7 +5229,7 @@ def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
     state.db. The single-home probe turned a transient read failure into a wall:
     a lock-read answered None, the fail-open face rode the creation pair onto a
     re-entry whose route was already frozen, and the policy refusal burned all
-    three attempts identically (run 20261208-060751-zap-burn-w58). Estate
+    three attempts identically (run 20990101-000081-fixturexxxxx). Estate
     spawn-provenance law reads BOTH homes — a profile-routed node's rows live in
     the target profile's db, an unpinned node's in the runner's own, a
     delegation-route child's in the root db (wfcommon.node_child_home) — so every
@@ -5317,8 +5317,7 @@ def _work_files(run, node, index):
     directory-traversal luck. The path tie-break is arbitrary BY CHOICE and total
     BY LAW (relative paths are unique per walk, the key cannot tie): every
     consumer of this order sees the same head on the same bytes. Mirrors the
-    peer's SQL law `ORDER BY COALESCE(started_at,-1) DESC, id DESC`
-    (iw-recon runRepository.ts:143/:413)."""
+    peer SQL law `ORDER BY COALESCE(started_at,-1) DESC, id DESC`."""
     wd = child_work_dir(run, node, index)
     return wd, sorted((f for f in wd.rglob("*") if f.is_file()),
                       key=lambda f: (-f.stat().st_mtime,
@@ -5465,7 +5464,7 @@ def _resume_hint_block(run, node, index, attempts_log=None):
         # in-name discriminator (attempt DESC: the bigger spawn index is the later
         # attempt, the same time signal mtime carries; own.fullmatch guarantees a
         # parseable number, so the key cannot tie). Peer law is id DESC for
-        # exactly this shape (iw-recon runRepository.ts:143/:413).
+        # exactly this shape (the peer SQL law).
         logs = sorted((f for f in (run / "logs").glob(stem + ".a*.log") if own.fullmatch(f.name)),
                       key=lambda f: (f.stat().st_mtime,
                                      int(re.search(r"\.a(\d+)\.log$", f.name).group(1))),
@@ -6119,8 +6118,8 @@ def _spawn_space_gate(abort, rem):
 # ---------- est-5k3dv.1.3 S3: per-node meter and the report-only admission floor ----------
 # admit(subject) runs once per spawn at the ONE gate point (_admission_broker_gate_wait),
 # before the child process is started; record(workroot) runs once at the node's terminal
-# write. Rows go to <run>/nodes/<id>[.<i>].meter.jsonl (METER-ROW.md as corrected
-# by METER-ROW.CORRECTION-1.md, est-5k3dv.1.3).
+# write. Rows go to <run>/nodes/<id>[.<i>].meter.jsonl (the meter row
+# contract, est-5k3dv.1.3).
 # The floor and the mode are the two wfcommon code constants (no environment
 # variable, config key, command-line flag or graph key reads or overrides either
 # one); re-exported here for the runner's own readers and tests.
@@ -6197,7 +6196,7 @@ def _meter_admit(subject):
 
 
 def _meter_common_row(subject, kind, at, free_bytes):
-    """The keys every meter row carries (METER-ROW.md / METER-ROW.FENCE.md)."""
+    """The keys every meter row carries (meter and fence rows)."""
     run = subject["run"]
     idx = subject.get("index")
     att = subject.get("attempt")
@@ -7256,7 +7255,7 @@ def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
     """est-2lcp8: the end of a lane-killed node attempt ENDS the whole child
     tree. killpg reaches only the seat's own group — a setsid/detached
     grandchild escapes it and keeps acting after the node record is final
-    (run 20261116-131135: review.1 committed killed at 13:59:58Z, the leftover
+    (run 20990101-000116-fixture: review.1 committed killed at 13:59:58Z, the leftover
     writer posted marker 6919844319 and squash-merged #541 52 min later). The
     kill seam therefore gathers every NODE-attributable pid through the /proc
     channels (#61c machinery, node-scoped): the live subtree of the seat while
@@ -8267,7 +8266,7 @@ def _install_runner_term_cleanup(meta):
 # ---------- #61: process-tree accounting (the false-green-suite law) ----------
 # A spawn that BACKGROUNDS the real work (detached pytest) and returns progress
 # chatter must never be judged done, and its retry must never share a workdir
-# with its own still-live descendants (evidence 20260930-070100-fb-fix-3473882e:
+# with its own still-live descendants (evidence 20990101-000015-fixturexxxxxxxx:
 # suite a0 backgrounded, a1 blind-spawned into the same verify worktree).
 # The same /proc read the runner already uses for liveness (_proc_alive) is the
 # only source; nothing here trusts the child's prose.
@@ -8283,8 +8282,8 @@ PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL 
 # children multiply the identical fold, and the fold is the width-scaling
 # half of the field storm (est-40zxg.17: ~11 concurrent state.db handles,
 # 28/43 item turnovers session_create_failed under one window). Review #777
-# round 3 bounded the PEER WAIT to one watch tick and round 4 still held
-# (receipt review-pr777.md): ANY synchronous fold inside the monitor loop
+# round 3 bounded the PEER WAIT to one watch tick and round 4 still held:
+# ANY synchronous fold inside the monitor loop
 # delays the next fresh tree watch across a descendant-attach window and
 # answered false-clean `done` beside a live reparented survivor 3/3 (main
 # returned the correct partial verdict 3/3, and so did the reviewer's
@@ -8390,7 +8389,7 @@ def _tree_verdict_error(node_id, spawn_no, pid, live, out):
     """The exit-judged contract, spelled out in the failure itself (#61): a
     progress string is not an exit. Names what was measured (live pids), why the
     exit was not believed (no fenced answer + live tree), and the verdict law
-    (06f57ea9: a suite verdict comes from the run's exit code after the runner
+    (field case: a suite verdict comes from the run's exit code after the runner
     sees the tree empty — never from the child's prose)."""
     tail = (re.sub(r"\s+", " ", (out or "").strip())[-200:]) or "<empty log>"
     return (f"progress-not-result: node '{node_id}' spawn a{spawn_no} (pid={pid}) exited "
@@ -8455,7 +8454,7 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     (or the table was unreadable — #61b B2 fail-closed);
     ('partial', extras) when a valid fenced answer rode stdout while the real
     work outlived the turn; ('failed', extras) — progress-not-result, the
-    06f57ea9 suite-chatter shape — when no valid answer existed. `extras` is
+    detached suite-chatter shape — when no valid answer existed. `extras` is
     the tree evidence once PROVEN dead. The tracked set is persisted per
     (node, index) across the retry ladder (#61b B1) and re-adopts through each
     tracked pid's process group — an overlap retry never under-counts."""
@@ -9387,9 +9386,8 @@ def _register_survivor(sidecar_path, token, pid):
 
 
 # ---------- bd_2026-11-13-kwb: core-registry handoff for a no-procfs Stop ----------
-# The Darwin counterexample (Wave M receipt 20261125-172129,
-# evidence/teardown-recovery.log): a core-registered background job of a workflow
-# seat (its own session/PGID) survived a committed `run.stopped` and a runner
+# The Darwin counterexample (a field receipt): a core-registered background job
+# of a workflow seat (its own session/PGID) survived a committed `run.stopped` and a runner
 # exit 0 — it reparented to PID 1 and EVERY runner channel that could still find
 # it reads /proc, which macOS does not have (subreaper is prctl; the snapshot,
 # the boottime pin and the env-token join are all procfs; the classic sidecar
@@ -9739,7 +9737,7 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
     still alive, and re-walk /proc until every pid is dead. The killpg targets
     the spawn's group (the child is the group leader — start_new_session at
     spawn); known pids are killed INDIVIDUALLY because setsid detach escapees
-    sit OUTSIDE the group (the 06f57ea9 shape). Returns (proof, still_live):
+    sit OUTSIDE the group (the detached-suite shape). Returns (proof, still_live):
     ('', []) when there was nothing to account for — the dead-or-empty case the
     healthy retry path must not touch; ('settled', []) when every pid exited on
     its own inside the hold window and NO signal was ever sent — the same
@@ -10219,7 +10217,7 @@ def _final_quiesce(meta, r, ev, ev_kw):
     """#61 quarantine law at the COMMIT edge: after both retry ladders are
     spent, the LAST attempt's tree must be proven dead too — an abandoned
     backgrounded suite keeps corrupting the workdir downstream (the
-    20260930-070100 shape: a1 blind-spawned while a0's detached pytest ran,
+    20990101-000126-fixture shape: a1 blind-spawned while a0's detached pytest ran,
     then a stop left the stragglers free). Dead-or-empty returns r untouched
     (byte-identity); a provable kill stamps the evidence; an unprovable tree
     replaces the verdict with the typed fail-closed record — a node may never
@@ -11541,8 +11539,10 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
                 kind="max_provider_requests_unsupported",
                 detail="child CLI does not advertise --max-provider-requests; "
-                       "flag omitted; the runner-side telemetry ceiling still "
-                       "applies to the declared max_api_calls")
+                       "native cap flag omitted, so no hard request cap is "
+                       "enforced; the runner-side telemetry ceiling applies "
+                       "only when attempt telemetry (a sidecar) is available, "
+                       "and gateway-run stock children write none")
     if node.get("model"): cmd += ["-m", node["model"]]
     if node.get("provider"): cmd += ["--provider", node["provider"]]
     # est-3acn #483 (the est-yq2xq funnel strip is DELETED — the gateway ships
@@ -11576,7 +11576,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # without the attempt field proves nothing; re-drive, runner restart, redrive
     # and the client-gave-up convoy all leave a row for their own title; a
     # momentary db lock must not burn three identical attempts on the
-    # rc=2 landmine, field run 20261208-060751-zap-burn-w58). With NO prior
+    # rc=2 landmine, field run 20990101-000081-fixturexxxxx). With NO prior
     # dispatch of the exact title this is a first creation: the unreadable db
     # cannot prove the row absent and the pair DEFINES the route, so it rides
     # exactly as origin/main keeps it — absent evidence never silently
@@ -12095,7 +12095,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     # (same discipline as WF_TEST_KILL_ITEM_AT_FINALIZE).
                     # Never set outside tests.
                     os.kill(os.getpid(), signal.SIGKILL)
-                # est-ulwpg (witness 20261009-072611-fb-closeout-batch): the wd
+                # est-ulwpg (witness 20990101-000030-fixturexxxxxxxxxx): the wd
                 # snapshot above is captured BEFORE the seat wait; an external
                 # sweeper can prune <run>/work/<node> while this spawn sits on
                 # a contended seat, and Popen then dies ENOENT-on-cwd as a typed
@@ -12456,7 +12456,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # #61: the dead spawn's SURVIVING tree rides its record so a retry ladder
     # quarantines it BEFORE re-spawning (the pgid walk in _isolate_prior is the
     # primary reach; this ppid sample adds setsid escapees outside the group —
-    # the 06f57ea9 shape). Emitted only when something was actually alive at
+    # the detached-suite shape). Emitted only when something was actually alive at
     # the judgment instant: a healthy spawn's record stays byte-identical
     # (solo byte-identity law; honest absence, never a stub []).
     # #61b B1: persist the tracked set across the retry ladder (meta outlives
@@ -12858,7 +12858,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # #61 completeness gate — ABOVE every exit-0 verdict, done and correction-
     # retry alike: before an exit-0 spawn is believed at all, its own process
     # group must be empty. A child that backgrounded the real work and printed
-    # chatter has NOT finished (the 06f57ea9 shape: detached pytest + "Suite is
+    # chatter has NOT finished (the field shape: detached pytest + "Suite is
     # running ... Waiting"), and neither a `done` nor a blind correction retry
     # may fire while its tree is live. Hold, kill, PROVE dead by /proc re-walk;
     # an undrainable/unkillable tree fails typed left_live_descendants.
@@ -13542,7 +13542,7 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
     # the dead attempt's uncommitted TRACKED wreckage; the re-drive would execute
     # onto it and the commit-time `_lane_gate` would refuse the answer anyway —
     # so the one re-drive burns on a death the runner can PREDICT (field: run
-    # 20261003-031144-fb-fix-2dd8de73-r13, implB a0 wall-died mid-write, a1 died
+    # 20990101-000019-fixturexxxxxxxxxxxx, implB a0 wall-died mid-write, a1 died
     # 'lane dirty after commit-time review'). Probe the SAME scan the boot assert
     # uses — BEFORE the backoff wait, BEFORE the budget draw, BEFORE the spawn.
     # Dirty lane -> typed lane_wreckage naming the banking paths, the #131 corpse
@@ -14791,7 +14791,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # A DYNAMIC roster is NOT exempt from this scan (est-sy342.137): the
             # crash → `wait` → resume path relaunched and re-committed the DONE
             # legs of an `items_from` fan (field incident rc11-p1, run
-            # 20261210-035701-hw-rc11-p1 items 3–8), because the scan scoped its
+            # 20990101-000084-fixturexxx items 3–8), because the scan scoped its
             # claims to static defs. The claim gate is the dispatch-input
             # capture, not the def: a dynamic leg is seeded only where the scan
             # can bind its record to the captured bytes for the value this wave
@@ -15929,7 +15929,7 @@ def _gate_skip_commit(run, gate, byid):
 # whose name. Ambient identity is process residue: it may agree, it may not
 # vote. Both pins are ALWAYS baked — the empty string means the run claims
 # nobody, the consumer's refuse-unbound binding, never "inherit whatever the
-# env says" (incident run 20261031-002338-*: a fresh-state probe whose consumer
+# env says" (incident run 20990101-000112-fixture-*: a fresh-state probe whose consumer
 # refused `Missing actual requester binding` because no routing reached it).
 # HERMES_HOME is never overridden and KEEPER_INTERNAL is never set here: the
 # bake forwards routing, not privileges.
@@ -16905,7 +16905,7 @@ def main(run_id):
     # est-sy342.21 ask 2: skip_committed scopes the scan to the will-rerun set —
     # a node whose record is a CURRENT committed verdict is replay-skipped, its
     # lane is never re-executed, and its post-commit dirt must not hold the run
-    # hostage (field: run 20261205-160817-rc11-reskin-v2, offender `pen` already
+    # hostage (field: run 20990101-000070-fixturexxxxxxx, offender `pen` already
     # done, the whole re-drive refused). A stale verdict reads pending here and
     # stays scanned: that is exactly the lane this re-drive walks onto.
     _offenders = _boot_lane_assert(run, (jload(run / "graph.json") or {}).get("nodes") or [],

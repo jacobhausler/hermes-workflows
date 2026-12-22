@@ -3,7 +3,7 @@
 must honour quorum cancellation: once `quorum` items are done, an item still
 blocked in _seat_acquire must NEVER spawn.
 
-Base failure (zap quorum-control.json: cap=1, fanout_concurrency=2, quorum=1):
+Base failure (zap probe: cap=1, fanout_concurrency=2, quorum=1):
 the winner's child exited, quorum fired, _cancel_stragglers set fo_cancel — and
 the blocked straggler, whose acquire loop only checks meta['_stop'], took the
 just-freed ticket and spawned AFTER the winner committed done (its subprocess

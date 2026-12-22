@@ -2109,13 +2109,6 @@
     "after": []
   },
   {
-    "case": "test_park_watchdog.py",
-    "tier": 1,
-    "burn": "#23",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_parked_gate_pump_sy34231.py",
     "tier": 1,
     "burn": "est-sy342.31",
@@ -2328,7 +2321,7 @@
   {
     "case": "test_prompt_run_dir_ced.py",
     "tier": 1,
-    "burn": "20261117",
+    "burn": "20990101",
     "order_group": null,
     "after": []
   },
@@ -2342,7 +2335,7 @@
   {
     "case": "test_proof_harness_repro.mjs",
     "tier": 1,
-    "burn": "20261123",
+    "burn": "20990101",
     "order_group": null,
     "after": []
   },
@@ -3476,7 +3469,7 @@
   {
     "case": "test_stop_core_handoff_kwb.py",
     "tier": 1,
-    "burn": "20261125",
+    "burn": "20990101",
     "order_group": null,
     "after": []
   },

@@ -108,7 +108,7 @@ def rows(r):
 
 
 # ---- T1: a phantom row is COMPLETED before any read of the graph -------------
-r = seed("20261214-000001-phantom")
+r = seed("20990101-000085-fixture")
 (r / "amends.jsonl").write_text(json.dumps(phantom_row()) + "\n")
 g1 = landed(r)
 out = door.act_amend({"run_id": r.name, "graph": G2(), "dry_run": True})
@@ -148,7 +148,7 @@ check("T3 graph.json holds the RESOLVED bytes the row records, head reads 2:<sha
       str(out3.get("graph_revision")))
 
 # ---- T4: a TORN tail is never reconciled (forward-only, no rollback) --------
-rt = seed("20261214-000002-torn")
+rt = seed("20990101-000086-fixt")
 (rt / "amends.jsonl").write_text(
     json.dumps(phantom_row()) + "\n" + '{"at": "T2", "old": ')
 outt = door.act_amend({"run_id": rt.name, "graph": G2(), "dry_run": True})
@@ -174,7 +174,7 @@ check("T4 and the surviving row's `old` records what actually landed before it",
       (_parsed[2] or {}).get("old") == G0(), str((_parsed[2] or {}).get("old"))[:160])
 
 # ---- T5: the append primitive on its own -----------------------------------
-r5 = seed("20261214-000003-append")
+r5 = seed("20990101-000087-fixtur")
 (r5 / "amends.jsonl").write_bytes(b'{"half": tru')      # an unterminated row
 door._append_amend_row(r5, {"at": "T3", "new": G0()})
 _l5 = (r5 / "amends.jsonl").read_bytes().split(b"\n")
@@ -187,7 +187,7 @@ check("T5 the same primitive on a well-formed ledger adds exactly one line",
       (r5 / "amends.jsonl").read_text()[-120:])
 
 # ---- T6: no ledger / no graph = nothing to reconcile ------------------------
-r6 = seed("20261214-000004-clean")
+r6 = seed("20990101-000088-fixtu")
 check("T6 a run with no amends ledger is left untouched",
       door._amend_commit_repair(r6) is None
       and (r6 / "graph.json").read_bytes() == json.dumps(G0()).encode())

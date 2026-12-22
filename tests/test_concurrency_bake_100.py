@@ -65,7 +65,7 @@ class ConcurrencyBake100(unittest.TestCase):
 
     def test_absent_is_original_meta_shape(self):
         meta, _ = self.launch()
-        # ra-plan#125-1 (est-0sj4): EVERY run stamps plugin_version (derived from
+        # issue #125 (est-0sj4): EVERY run stamps plugin_version (derived from
         # plugin.yaml), so the stamp joins the base key set; the concurrency keys
         # stay absent, which is what this test pins. est-sy342.110 (#447): EVERY
         # run also stamps depth (the nesting level, 1 for a top-level launch), so

@@ -2,7 +2,7 @@
 """est-g255 r2 R1 (zap CHANGES at 1233d3fd, HIGH) — a quorum cancel that lands
 DURING pre-spawn survivor work must still prevent Popen.
 
-Failure (zap r2 probes-repo.json / quorum-during-sidecar): fo_cancel can be set
+Failure (zap r2 probe / quorum-during-sidecar): fo_cancel can be set
 AFTER the atomic pre-Popen _cancelled() check — e.g. during the survivor
 inspection/reaping window — yet Popen still launches a real child. The cancel
 setter is not coordinated with the admission/spawn critical section, so the

@@ -59,7 +59,7 @@ assert.ok(!/closeOwnedWindows/.test(src), 'the close verb that closed nothing is
 // The census also never fetches: /api calls go through ctxRest, whose default
 // throws, and nothing here re-registers it.
 
-// -- copy law: the labels are the study set (ui2 FINAL.md copy audit) ----------
+// -- copy law: the labels are the study set (copy audit) ----------
 // RC11 round 1 (REVISIONS item 9): the hygiene strip is DELETED, not layered,
 // and the run-derived census rides the FILTER CHIPS. The chip set is the study
 // row now — All/Held/Interrupted/Running/Finished, 1:1 with the list sections

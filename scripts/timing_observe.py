@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Timing-manifest generator, OBSERVE mode (NEXTGEN-CI.md (c) manifest split,
+"""Timing-manifest generator, OBSERVE mode (manifest split,
 S3a + S3 addendum; (e) P1; forge repoint est-mwm7b.5).
 
 Source law (est-mwm7b): the trunk's CI is the FORGE lane, so the forge is the

@@ -1,6 +1,6 @@
 """est-sy342.51 — the default amend/diff preview stays small.
 
-Field (run 20261206-170731-lap-6, measured): a dry_run amend adding three agent
+Field (run 20990101-000076-fixtu, measured): a dry_run amend adding three agent
 nodes printed graph_diff lines carrying each added node's baked defaults.context
 (~5 KB of shared law text, once per node) plus a routes row for every node in
 the graph, ~60 KB into the operator's context for a 3-node append.

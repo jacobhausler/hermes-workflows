@@ -380,10 +380,10 @@ DENIED_PATHS = frozenset({
 # review act: compare `--list-members` byte-for-byte against the previous ZIP
 # before touching this line.
 #
-# Composed candidate head (night/candidate): 718 members, re-derived on the
+# Composed candidate head: 718 members, re-derived on the
 # exact tree. Delta vs base 679/6cabbd50: 8 renames (tests/test_notice_* ->
 # tests/notice/), 2 denylist drops (.gitignore, scripts/pack.py), 7 builder-test
-# exclusions (night/digest-ruling.md §1), 48 genuine adds (wf_notice.py,
+# exclusions (digest ruling), 48 genuine adds (wf_notice.py,
 # scripts/liveness_shadow.py, 3 docs, tests/lib/plugin_harness.mjs, 40 .py
 # tests, 3 .mjs tests), 4 mode rows (LICENSE and two tests 755->644, wf.py
 # 644->755). ZIP 0755 set = 3 (tests/fake, tests/fake-b1, wf.py), index-derived.
