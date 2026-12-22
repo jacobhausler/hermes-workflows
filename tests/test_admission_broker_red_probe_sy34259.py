@@ -414,16 +414,26 @@ try:
     # ---- (R2) the spacing-slot and elapsed-wall legs (operator R2): a
     # probe that will not pass must not move the shared spacing slot, and
     # the "can this fit" check reads the wall ACTUALLY elapsed since this
-    # gate call began, not the scheduled park. REAL clock, injected short
+    # gate call began, not the scheduled park. VIRTUAL clock, injected short
     # parks, shipped spacing constant. RED at the held head: it stored the
     # slot before the fit check and cut the fit against the scheduled park.
+    # est-7ub5o: on the real clock R2a2 bet that L2 and L3 reach their
+    # decisions within 1.5 s of L1's pass. A loaded runner took longer, no gap
+    # was owed any more, and the leg had nothing left to measure. Only the
+    # door's own parks move this clock, so the gap owed is one exact number.
     wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
-    seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
-          line(t_now - 3, "create_failed")])
-    r_1 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 7, 1, 10, lambda: False)
-    slot_1 = wfmod._ADMISSION_BROKER_PROBE_PASS_S           # L1 passed with no gap owed
-    r_2 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 8, 1, 0.7, lambda: False)
+    seed([line(VT_EPOCH + 700 - k, "create_failed") for k in (5, 4, 3)])
+    sys.modules["time"] = wfmod.time = _VT(time, VT_EPOCH + 700.0)
+    try:
+        r_1 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 7, 1, 10, lambda: False)
+        slot_1 = wfmod._ADMISSION_BROKER_PROBE_PASS_S       # L1 passed with no gap owed
+        r_2 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 8, 1, 0.7, lambda: False)
+        slot_2 = wfmod._ADMISSION_BROKER_PROBE_PASS_S
+        RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
+        r_3 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 9, 1, 10, lambda: False)
+    finally:
+        sys.modules["time"], wfmod.time = _sm_time, _wf_time
     check("(R2a1) the first probe passes; the second, refused for lack of "
           "wall AFTER its park, does NOT move the shared spacing slot (the "
           "slot still marks L1's real pass). L2 err=%s"
@@ -431,18 +441,16 @@ try:
           r_1 is None and slot_1 is not None
           and r_2 is not None and r_2.get("error_class") == "door_wait"
           and "probe spacing" in r_2.get("error", "")
-          and wfmod._ADMISSION_BROKER_PROBE_PASS_S == slot_1,
-          f"slot_1={slot_1} now={wfmod._ADMISSION_BROKER_PROBE_PASS_S} r2={r_2}")
-    RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
-    r_3 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 9, 1, 10, lambda: False)
+          and slot_2 == slot_1,
+          f"slot_1={slot_1} slot_2={slot_2} r2={r_2}")
     spaced3 = [e for e in evs_of(RUN_DIR) if e.get("event") == "door.park"
                and e.get("signal") == "probe_spacing"]
     check("(R2a2) a probe with enough wall after a REFUSED probe waits only "
-          "the gap owed to the last REAL pass (spacing event park_s <= the "
-          "shipped 1.5 s, not 1.5 s behind a pass that never happened; "
-          "refusing at the fit gate must not invent debt)",
+          "the gap owed to the last REAL pass (the shipped 1.5 s less the "
+          "0.35 s and 0.5 s parked since then, not 1.5 s behind a pass that "
+          "never happened; refusing at the fit gate must not invent debt)",
           r_3 is None and len(spaced3) == 1
-          and spaced3[0]["park_s"] <= 1.55,
+          and abs(spaced3[0]["park_s"] - (1.5 - 0.35 - 0.5)) < 0.01,
           f"spaced={spaced3} r3={r_3}")
     wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
 
@@ -494,10 +502,20 @@ try:
     # instead of hoping for it: the module's probe lock is swapped for a
     # wrapper that yields at every RELEASE, and three red re-reads of THIS
     # process reach the spacing decision together over a start barrier. The
-    # measure is a fake child's OWN start (the O_EXCL claim the child draws at
-    # its birth, popped at the seam where the runner calls Popen), never the
-    # door.probe event's intent — the same reading ACCEPT(3) uses. RED at the
-    # held head: all three children start within milliseconds of each other.
+    # measure is a fake child's LAUNCH (popped at the seam where the runner
+    # calls Popen), never the door.probe event's intent — the same reading
+    # ACCEPT(3) uses. RED at the held head: all three children launch within
+    # milliseconds of each other.
+    #
+    # Time window (est-i1ztt): the leg sets its OWN spacing window to 4.0 s
+    # (and a 40 s wall to fit three slots plus the reserve) instead of betting
+    # that a loaded shard stays within the 0.5 s between the shipped 1.5 s and
+    # the unchanged >= 1.0 s threshold. est-7ub5o: the start used to be the
+    # mtime of the claim the child draws, which also carries that child's own
+    # interpreter start; two hosted children differed by more than 5 s there,
+    # which no spacing window outlasts. The launch instant does not carry it.
+    # The claims still prove that three children really ran.
+    wfmod._ADMISSION_BROKER_PROBE_SPACING_S = 4.0
     class _YieldReleaseLock:
         """Probe-lock wrapper: the inner lock is ALREADY free when release()
         sleeps, so a sibling gets the entire decision before the releasing
@@ -530,17 +548,19 @@ try:
     _lock0 = wfmod._ADMISSION_BROKER_PROBE_LOCK
     bar_r3 = threading.Barrier(3)
     refusal_r3 = {}
+    launched_r3 = {}
 
     def _r3_gate_then_spawn(k):
         bar_r3.wait()                   # all three reach the gate together
-        r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 20 + k, 1, 10,
+        r = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 20 + k, 1, 40,
                                   lambda: False)
         if r is not None:
             refusal_r3[k] = r
             return
         # the gate passed this spawn; the runner's next act is Popen. Pop the
-        # real fake child HERE so the assertion reads its birthtime, not an
+        # real fake child HERE so the assertion reads its launch, not an
         # event time. FAKE_CREATE_FAILS=0: it claims, answers, exits 0.
+        launched_r3[k] = time.time()
         subprocess.run([FAKE, "chat", "--query-file", str(q_r3), "--oneshot",
                         "-Q", "--source", "workflow"],
                        env=dict(os.environ, HERMES_HOME=str(HOME),
@@ -562,8 +582,7 @@ try:
         wfmod._ADMISSION_BROKER_PROBE_LOCK = _lock0
     claim_r3 = att_r3 / "claims" / "shared"
     missing_r3 = [n for n in (0, 1, 2) if not (claim_r3 / str(n)).is_file()]
-    starts_r3 = sorted((claim_r3 / str(n)).stat().st_mtime
-                       for n in (0, 1, 2)) if not missing_r3 else []
+    starts_r3 = sorted(launched_r3.values()) if not missing_r3 else []
     gaps_r3 = [round(b - a, 4) for a, b in zip(starts_r3, starts_r3[1:])]
     check("(R3) the whole spacing decision is ONE atomic lock hold: three red "
           "re-reads of one runner forced to reach it together (a probe lock "
@@ -581,6 +600,7 @@ try:
           "three children in one second logged none)",
           len(spaced_r3) == 2 and all(e["park_s"] >= 1.0 for e in spaced_r3),
           str([(e.get("park_s")) for e in spaced_r3])[:300])
+    wfmod._ADMISSION_BROKER_PROBE_SPACING_S = _saved[1]
     wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
 
     # ---- (R4) the spacing decision reads ONLY clocks sampled INSIDE the
@@ -656,11 +676,11 @@ def mk_run(name, nodes, seats_dir, **meta):
     (r / "run.json").write_text(json.dumps(m))
     return r
 
-def wf_run(name, extra_env, timeout):
+def wf_run(name, extra_env, timeout, launch=(str(BUILD / "wf.py"), "run")):
     env = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
                FAKE_LOG=str(HOME / "fake.log"), **extra_env)
     try:
-        subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", name],
+        subprocess.run([sys.executable, *launch, name],
                        env=env, capture_output=True, text=True, timeout=timeout)
         return True
     except subprocess.TimeoutExpired:
@@ -681,6 +701,14 @@ def spawns_of(r):
 # carries ONE third-party row (runner "prior"): a red at the gate instant
 # must not depend on which sibling death stamps first (a third-party row is
 # ordinary ledger life; the probe decision reads storm ts, never runner).
+# est-7ub5o: the leg owns its time window. With the shipped 1.5 s spacing and a
+# 12 s wall, the third probe had 1.2 s to spare before the door refused it, and
+# the start gaps had 0.5 s to spare. The real runner now runs with a 2 s park,
+# a 4 s spacing and a 60 s wall; the shipped constant keeps its own pin (B2).
+LAUNCH_F = ("-c", f"import sys; sys.path.insert(0, {str(BUILD)!r}); import wf; "
+                  "wf._ADMISSION_BROKER_PARK_MAX_S = 2.0; "
+                  "wf._ADMISSION_BROKER_PROBE_SPACING_S = 4.0; "
+                  "wf.main(sys.argv[1])")
 seats_f = HOME / "seats-f"
 shutil.rmtree(seats_f, ignore_errors=True)
 seats_f.mkdir(parents=True)
@@ -688,7 +716,7 @@ seats_f.mkdir(parents=True)
 (seats_f / wfc.ADMISSION_BROKER_FILE_NAME).write_text(line(t_now - 10, "create_failed",
                                                runner="prior") + "\n")
 r_f = mk_run("dp59-fan", [{
-    "id": "f", "type": "agent", "goal": "REVIEW dp59 base", "timeout": 12,
+    "id": "f", "type": "agent", "goal": "REVIEW dp59 base", "timeout": 60,
     "schema": SCHEMA,
     "fanout": {"items": [{"q": f"dp{i}"} for i in range(3)],
                "quorum": 3,
@@ -699,23 +727,27 @@ finished = wf_run("dp59-fan", {"WF_SEATS_DIR": str(seats_f),
                                "FAKE_CREATE_FAILS": "3",
                                "FAKE_CREATE_SHARED": "1",
                                "FAKE_ATTEMPT_DIR": str(HOME / "att-f")},
-                  timeout=120)
+                  timeout=240, launch=LAUNCH_F)
 rec_f = rec_of(r_f, "f")
 items_f = rec_f.get("output", {}).get("all_results") or []
 evs_f = evs_of(r_f)
 probe_ts = sorted(e["ts"] for e in evs_f if e.get("event") == "door.probe")
-# ACCEPT(3) measures SPACING at the children themselves: the fake's O_EXCL
-# claim files in claims/shared/N are born at the child's real start (N=0,1,2
-# are the dying burst; N=3,4,5 are the three retried creates). door.probe
-# event times are the gate's intent, not the spawn — the law is about starts.
+# ACCEPT(3) measures SPACING at the children themselves: the runner's spawn
+# ledger holds each child's launch instant (`started_ns`, taken as Popen
+# returns; the last three rows are the three retried creates). door.probe event
+# times are the gate's intent, not the spawn — the law is about starts. The
+# fake's O_EXCL claims (N=3,4,5) prove that the retried creates really ran;
+# their mtimes also carry the child's own interpreter start (est-7ub5o).
 claim_f = HOME / "att-f" / "claims" / "shared"
 # ITEM 2 (fixture): an absent claim file means that retried create never
 # started — that is a named RED, not a crash. The first hold died here with an
 # uncaught FileNotFoundError while COLLECTING timestamps, which reads as an
 # engine fault instead of the door refusing a child.
 missing_f = [n for n in (3, 4, 5) if not (claim_f / str(n)).is_file()]
-starts_f = sorted((claim_f / str(n)).stat().st_mtime for n in (3, 4, 5)) \
-    if not missing_f else []
+starts_f = [ns / 1e9 for ns in sorted(
+    row["started_ns"] for row in map(json.loads, (r_f / "spawn-ledger.jsonl")
+                                     .read_text().splitlines())
+    if row.get("role") == "child")[3:]]
 led_f = [json.loads(l) for l in
          (seats_f / wfc.ADMISSION_BROKER_FILE_NAME).read_text().splitlines()]
 own_f = [x for x in led_f if x.get("runner") == "dp59-fan"]
@@ -736,7 +768,7 @@ check("(F) ACCEPT(1)+(3): three simultaneous create deaths with DEFAULT retries 
                                 v.get("error_class")) for k, v in by_q.items()},
                   "spawns": spawns_of(r_f)})[:400])
 check("(F2) ACCEPT(3): the three probe passes exist and the three retried "
-      "creates' ACTUAL child starts (claim-file birthtimes, not door.probe "
+      "creates' ACTUAL child starts (Popen instants, not door.probe "
       "event times) are pairwise >= 1.0 s apart — the retried creates of one "
       "run start in different seconds",
       len(probe_ts) == 3 and not missing_f and len(starts_f) == 3

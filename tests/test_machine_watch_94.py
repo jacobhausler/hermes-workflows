@@ -132,7 +132,12 @@ print('```json\\n'+json.dumps(out)+'\\n```',flush=True)
     # and with it the 90s join and the 75s two-park loop — every assertion
     # still stands: a gate that never parks still dies on the same checks,
     # just later.
-    g['nodes'][1]['wait'].update(until_argv=argv(state), timeout_s=30)
+    # est-7ub5o: the cadence still doubled as the probe's kill budget, so a
+    # probe that needed more than 3 s to start was killed (last_exit=-9) before
+    # it could give its verdict. The gate has its own knob for that budget; the
+    # cadence stays the shipped one.
+    g['nodes'][1]['wait'].update(until_argv=argv(state), timeout_s=30,
+                                 check_timeout_s=30)
     args = {'graph':g, 'name':'native-machine-watch',
             'run_context':{'watch_name':'test-watch','check_cmd':'true'},
             'lane_key':'example/machine-watch-94'}
@@ -166,13 +171,14 @@ print('```json\\n'+json.dumps(out)+'\\n```',flush=True)
         deadline = time.monotonic() + 75  # est-jggzt (#592): two parks now cost up to 2x30s plus dispatch slack, see retime note above
         while time.monotonic() < deadline:
             parked = path3 / 'gates/watch.parked.json'
-            if parked.exists() and json.loads(parked.read_text()).get('attempt', 0) >= 2:
+            park = json.loads(parked.read_text()) if parked.exists() else {}
+            if park.get('attempt', 0) >= 2:
                 break
             time.sleep(.03)
         else:
             raise AssertionError('broken native probe did not park twice')
         assert (state / 'probe_broken').exists()
-        assert json.loads(parked.read_text())['last_exit'] == 2
+        assert park['last_exit'] == 2, park
         (state / 'check_cmd.txt').write_text('  ')
         assert finish(broken, path3)['reason'] != 'done'
         assert (state / 'probe_broken').exists()

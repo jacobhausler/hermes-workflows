@@ -350,6 +350,12 @@ with tempfile.TemporaryDirectory(prefix="params-bwv0h-") as td:
             door.handle({"action": "stop", "run_id": rid_a})
 
     finally:
+        # est-7ub5o: `stop` answers while the runner is still writing its last
+        # records. Leaving the block now removes the sandbox under it, and the
+        # removal dies on "Directory not empty". The runners leave first.
+        busy = _iso.runs_still_busy(door)
+        check("teardown: every launched runner left before its sandbox is removed",
+              not busy, str(busy))
         for k, v in saved_env.items():
             if v is None:
                 os.environ.pop(k, None)
