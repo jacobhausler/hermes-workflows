@@ -8487,22 +8487,32 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer,
     # double-fork+setsid escapee (reparents to PPid=1 before the first watch
     # sample, outside the pgid). A registered live pid is a descendant until
     # /proc says otherwise; unreadable registry fails closed (#61b B2 family).
-    reg = _sidecar_live_registered(run, list(_spawn_tokens(meta, node, index)))
+    # est-axg4s: the same walk reports positive served-session attribution
+    # (a live pid stamped for this review's session family), so the judgment
+    # fact survives a natural drain even when the earlier probe missed it.
+    served_hits = set()
+    reg = _sidecar_live_registered(run, list(_spawn_tokens(meta, node, index)),
+                                   served_hits=served_hits)
     if reg is None:
         return ("fail", _proc_unreadable_record(pid, node["id"], spawn_no))
     known |= reg
+    if served_hits:
+        served_live = True
     tracked |= known
     if not any(_proc_alive(p) for p in known):
         if served_live:
             return ("partial" if has_answer else "failed",
-                    {"tree_descendants": sorted(known), "tree_proof": "settled"})
+                    {"tree_descendants": sorted(known | served_hits),
+                     "tree_proof": "settled", "review_work_live": True})
         return None                              # dead-or-empty: verdict untouched
     # est-sy342.19: name the ghosts BEFORE quiesce — /proc/<pid>/cmdline reads
     # empty once a pid is reaping. The field incident's seven pids stayed
     # unattributable because the event carried numbers only.
-    argv = {p: _proc_cmdline(p) for p in sorted(known)}
+    argv = {p: _proc_cmdline(p) for p in sorted(known | served_hits)}
     proof, stuck = _quiesce_attributed(meta, {"pid": pid}, {"node": node["id"], "index": index},
-                                       known, {pid})
+                                       known, {pid}, served_hits=served_hits)
+    if served_hits:
+        served_live = True
     if proof == "" and served_live:
         proof = "settled"  # drained between the judgment sample and cleanup
     if proof == "settled":
@@ -8512,10 +8522,12 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer,
         # CLI's own exit helpers), but the drain gets its diagnostic event.
         log(run, ("item." if index is not None else "node.") + "tree_kill",
             **{"node": node["id"], "spawn": spawn_no, "pid": pid,
-               "index": index, "pids": sorted(known), "proof": proof, "argv": argv})
+               "index": index, "pids": sorted(known | served_hits), "proof": proof,
+               "argv": argv})
         if served_live:
             return ("partial" if has_answer else "failed",
-                    {"tree_descendants": sorted(known), "tree_proof": proof})
+                    {"tree_descendants": sorted(known | served_hits),
+                     "tree_proof": proof, "review_work_live": True})
         return None
     if proof == "":
         return None                              # drained naturally mid-check
@@ -8547,7 +8559,9 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer,
         _end_lane_turns(meta, node=node, index=index, why="tree_kill")
     except Exception:
         pass
-    extras = {"tree_descendants": sorted(known), "tree_proof": "dead"}
+    extras = {"tree_descendants": sorted(known | served_hits), "tree_proof": "dead"}
+    if served_live:
+        extras["review_work_live"] = True
     if has_answer:
         # the harvest law: the answer rode stdout while the real work outlived
         # the turn — commit it as partial, never a silent done.
@@ -9314,7 +9328,7 @@ def _sidecar_trusted_pids(run, tokens=None):
         # died with its registrant and nothing here may touch the stranger.
     return (set(), "unknown") if unknown else (trusted, "ok")
 
-def _sidecar_live_registered(run, tokens, meta=None, *, snapshot=None):
+def _sidecar_live_registered(run, tokens, meta=None, *, snapshot=None, served_hits=None):
     """Everything the #61c channels ATTRIBUTE to the spawns carrying one of
     `tokens` that /proc still shows ALIVE. Three channels, all judged by
     /proc — the registry file alone is never trusted for liveness, and after
@@ -9335,6 +9349,10 @@ def _sidecar_live_registered(run, tokens, meta=None, *, snapshot=None):
           the session store could not be read: unsafe, like an unreadable row.
     Attribution stays strictly token-keyed: rows/adoptees under a FOREIGN
     token (another node/item) are never returned, so no kill crosses spawns.
+    When `served_hits` is a set, every live pid positively matched on a
+    session token is recorded there — served-review attribution from the
+    actual liveness walk, never the spawn-token/registry channels (ordinary
+    CLI helpers), so a later match still carries the judgment fact.
     Returns None when a required read is UNREADABLE — the caller fails closed
     (unsafe, never 'clean'); returns set() when the registry is absent and
     nothing was adopted (the healthy-spawn fast path, zero side effects)."""
@@ -9360,6 +9378,8 @@ def _sidecar_live_registered(run, tokens, meta=None, *, snapshot=None):
                     known.add(pid)
             if sessions and _proc_envv(pid).get("HERMES_SESSION_ID") in sessions:
                 known.add(pid)
+                if served_hits is not None and pid != me:
+                    served_hits.add(pid)
     if sessions:
         # One census for the entire served family, not one /proc walk per case.
         children = {}
@@ -9908,7 +9928,7 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
             return "stuck", live
         time.sleep(0.1)
 
-def _tree_attribution(meta, r, ev_kw):
+def _tree_attribution(meta, r, ev_kw, served_hits=None):
     """The ONE #61 liveness re-walk shared by _isolate_prior (before any
     respawn) and _final_quiesce (at the commit edge): rebuild the known pid
     set from the dead attempt's record + the tracked set, re-walk the spawn's
@@ -9934,7 +9954,8 @@ def _tree_attribution(meta, r, ev_kw):
             return None
         groups = known | {pid}
         live = {p for p, (_, pg) in snap.items() if p in known or pg in groups}
-        reg = _sidecar_live_registered(meta["_run"], list(tokens), meta, snapshot=snap)
+        reg = _sidecar_live_registered(meta["_run"], list(tokens), meta, snapshot=snap,
+                                       served_hits=served_hits)
         if reg is None:
             return None
         live |= reg
@@ -9962,7 +9983,7 @@ def _tree_attribution(meta, r, ev_kw):
         tracked |= set(live)
     return known, live
 
-def _quiesce_attributed(meta, r, ev_kw, known, live):
+def _quiesce_attributed(meta, r, ev_kw, known, live, served_hits=None):
     """_tree_quiesce, plus what a lane with served sessions needs (est-axg4s).
     Its leftover is usually a test suite, which forks all the time: a child born
     between the look and the kill loses its parent, and with it the only link to
@@ -9977,7 +9998,8 @@ def _quiesce_attributed(meta, r, ev_kw, known, live):
         return "unknown", sorted(known)
 
     def look():
-        at = _tree_attribution(meta, {**r, "tree_pids": sorted(known)}, ev_kw)
+        at = _tree_attribution(meta, {**r, "tree_pids": sorted(known)}, ev_kw,
+                               served_hits=served_hits)
         known.update(at[1] if at else ())
         return None if at is None else set(at[1])
 
@@ -10422,20 +10444,37 @@ def _final_quiesce(meta, r, ev, ev_kw):
     pid = r.get("pid")
     if not isinstance(pid, int) or r.get("error_class") == "cancelled":
         return r
-    served_live = r.get("review_work_live") or _served_review_live(
-        meta, ev_kw.get("node"), ev_kw.get("index"))
+
+    def _served_judgment(rec):
+        rec = {**rec, "review_work_live": True}
+        if rec.get("status") == "done" and not rec.get("error_class"):
+            rec.update(status="partial", error_class="left_live_descendants",
+                       error="served review work was still running at judgment; its result was not read")
+        return rec
+
+    served_live = bool(r.get("review_work_live") or _served_review_live(
+        meta, ev_kw.get("node"), ev_kw.get("index")))
     if served_live:
-        r = {**r, "review_work_live": True}
-        if r.get("status") == "done" and not r.get("error_class"):
-            r.update(status="partial", error_class="left_live_descendants",
-                     error="served review work was still running at judgment; its result was not read")
-    at = _tree_attribution(meta, r, ev_kw)
+        r = _served_judgment(r)
+    # est-axg4s mf-2: a served-session command first positively identified
+    # during the liveness walk (a late env read, or a first-seen-late pid)
+    # is the same judgment fact as the earlier probe — carry it through
+    # cleanup, whichever way cleanup ends.
+    served_hits = set()
+    at = _tree_attribution(meta, r, ev_kw, served_hits=served_hits)
     if at is None:
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)  # #61b B2
     known, live = at
+    if served_hits and not served_live:
+        served_live = True
+        r = _served_judgment(r)
     if not live:
         return r
-    proof, stuck = _quiesce_attributed(meta, r, ev_kw, known, live)
+    proof, stuck = _quiesce_attributed(meta, r, ev_kw, known, live,
+                                       served_hits=served_hits)
+    if served_hits and not served_live:
+        served_live = True
+        r = _served_judgment(r)
     kw = dict(ev_kw); kw["pids"] = live; kw["proof"] = proof; kw["final"] = True
     log(run, f"{ev}.tree_kill", **kw)
     _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
@@ -10446,7 +10485,8 @@ def _final_quiesce(meta, r, ev, ev_kw):
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)
     if proof in ("", "settled"):
         if served_live:
-            return {**r, "tree_descendants": live, "tree_proof": "settled"}
+            return {**r, "tree_descendants": sorted(set(live) | served_hits),
+                    "tree_proof": "settled"}
         # #448: the tree drained between this guard's liveness sample and the
         # quiesce's first pass — REAPED, not live (the same dead-or-empty
         # contract _account_tree and _isolate_prior already honor). The record

@@ -23,6 +23,7 @@ stamp and a sessions row under the lane's launch title. `wf.py run` is real.
  E  session store unreadable: the review fails closed, a build lane does not care
  F  a command already finished at judgment does not taint the verdict
  F2 served work observed live stays disqualifying through a natural drain
+ F3 a served command first matched in the liveness walk still disqualifies
  K  a changing family cannot spend an unbounded freeze budget
  G  runner and CLI killed mid-lane: the next drive stops the old suite first
  H  runner killed, CLI alive: an adopted fan-out item meets the same rule as A
@@ -287,7 +288,7 @@ def judgment_fixtures():
     pid = 55001
     t = [0.0]
 
-    def census(*_):
+    def census(*_, **__):
         return (set(), [pid] if not t[0] else [])
 
     with patch.object(wf, "_tree_attribution", census), \
@@ -317,7 +318,7 @@ def judgment_fixtures():
         t[0] = 0
         calls, closed, signals = [], [], []
 
-        def scan(*_):
+        def scan(*_, **__):
             calls.append(len(calls) + 1)
             t[0] += 0.6 if shape == "growing" else 0.01
             if shape == "unreadable" and len(calls) > 1:
@@ -344,8 +345,164 @@ def judgment_fixtures():
                                                                else signal.SIGKILL)}, signals)
 
 
+def late_served_fixtures():
+    """F3 (mf-2): a served-session command first matched during the liveness
+    walk — a late env read or a first-seen-late pid — is still judgment
+    evidence after a natural drain, for clean and capped answers alike. An
+    ordinary CLI helper (spawn-token/registry attribution, no session stamp)
+    is never demoted."""
+    sys.path.insert(0, str(ROOT))
+    import wf
+
+    n = node("review", "ANSWER", shape="review", harvest_policy="validate")
+    run = RUNS / "unit-late"
+    run.mkdir(parents=True, exist_ok=True)
+    ident = {"node": n["id"], "index": None}
+    own, launcher, foreign, helper = 55001, 55000, 55002, 55003
+    OWN = {own: (999999, own)}
+    FOREIGN = {foreign: (999999, foreign)}
+    HELPER = {helper: (999999, helper)}
+
+    def new_meta():
+        return {"_run": run, "proctree_hold_s": 1, "proctree_kill_proof_s": 1,
+                "_procs_lock": threading.Lock(), "_procs": {}}
+
+    def envv_for(late_first_empty, counting):
+        def envv(pid):
+            ncall = counting[0] = counting[0] + 1
+            if pid == own:
+                if late_first_empty and ncall == 1:
+                    return {}
+                return {"HERMES_SESSION_ID": "fixture-lane"}
+            if pid == foreign:
+                return {"HERMES_SESSION_ID": "fixture-foreign"}
+            if pid == helper:
+                return {"HERMES_WF_PROCTREE_SPAWN": "spawn-helper"}
+            return {}
+        return envv
+
+    def alive(pid):
+        return pid in (own, foreign, helper)
+
+    def witnesses(rows, late_first_empty, trusted):
+        scans = iter(rows)
+        current = [{}]
+        t = [0.0]
+        counting = [0]
+
+        def census():
+            current[0] = next(scans, {})
+            return current[0]
+
+        def trust(_run, _tokens):
+            return trusted(current[0])
+
+        return {
+            "census": census, "envv": envv_for(late_first_empty, counting),
+            "trust": trust, "t": t,
+        }
+
+    def final_case(rows, status, late_first_empty=False, trusted=None):
+        m = new_meta()
+        wf._spawn_tokens(m, n, None).append(wf.SESSION_TOKEN + "fixture-lane")
+        if status == "cap":
+            r = {"status": "partial", "error_class": "cap_exhausted",
+                 "pid": launcher, "output": {"result": "ok"},
+                 "remaining": [], "harvest": {}}
+        else:
+            r = {"status": "done", "pid": launcher, "output": {"result": "ok"}}
+        w = witnesses(rows, late_first_empty,
+                      trusted or (lambda _snap: (set(), "ok")))
+        t = w["t"]
+        with patch.object(wf, "_proc_snapshot", side_effect=w["census"]), \
+             patch.object(wf, "_proc_envv", side_effect=w["envv"]), \
+             patch.object(wf, "_proc_alive", side_effect=alive), \
+             patch.object(wf, "_sidecar_trusted_pids", side_effect=w["trust"]), \
+             patch.object(wf, "_quarantine_row"), \
+             patch.object(wf, "log") as log, \
+             patch.object(wf.os, "kill", side_effect=AssertionError("unexpected signal")), \
+             patch.object(wf.os, "killpg", side_effect=AssertionError("unexpected group signal")), \
+             patch.object(wf.os, "pidfd_open", side_effect=AssertionError("unexpected process handle")), \
+             patch.object(wf.time, "monotonic", side_effect=lambda: t[0]), \
+             patch.object(wf.time, "sleep", side_effect=lambda s: t.__setitem__(0, t[0] + s)):
+            out = wf._final_quiesce(m, r, "node", ident)
+        proofs = [c.kwargs.get("proof") for c in log.call_args_list]
+        return out, r, proofs
+
+    def account_case(rows, late_first_empty=False, trusted=None):
+        m = new_meta()
+        wf._spawn_tokens(m, n, None).append(wf.SESSION_TOKEN + "fixture-lane")
+        w = witnesses(rows, late_first_empty,
+                      trusted or (lambda _snap: (set(), "ok")))
+        t = w["t"]
+        with patch.object(wf, "_proc_snapshot", side_effect=w["census"]), \
+             patch.object(wf, "_proc_envv", side_effect=w["envv"]), \
+             patch.object(wf, "_proc_alive", side_effect=alive), \
+             patch.object(wf, "_proc_pids_by_pgid", return_value=set()), \
+             patch.object(wf, "_proc_cmdline", return_value="fixture"), \
+             patch.object(wf, "_sidecar_trusted_pids", side_effect=w["trust"]), \
+             patch.object(wf, "log") as log, \
+             patch.object(wf.os, "kill", side_effect=AssertionError("unexpected signal")), \
+             patch.object(wf.os, "killpg", side_effect=AssertionError("unexpected group signal")), \
+             patch.object(wf.os, "pidfd_open", side_effect=AssertionError("unexpected process handle")), \
+             patch.object(wf.time, "monotonic", side_effect=lambda: t[0]), \
+             patch.object(wf.time, "sleep", side_effect=lambda s: t.__setitem__(0, t[0] + s)):
+            initial = wf._served_review_live(m, n["id"], None)
+            out = wf._account_tree(m, n, None, 0, launcher, set(), True,
+                                   served_live=initial)
+        proofs = [c.kwargs.get("proof") for c in log.call_args_list]
+        return out, initial, proofs
+
+    for label, rows, late in (("same-pid late match", [OWN, OWN, OWN, {}], True),
+                              ("first seen late", [{}, OWN, OWN, {}], False)):
+        out, _r, proofs = final_case(rows, "done", late)
+        check(f"F3 {label}: clean answer over a natural drain is not done",
+              out.get("status") == "partial"
+              and out.get("error_class") == "left_live_descendants"
+              and out.get("review_work_live") is True
+              and out.get("tree_proof") == "settled"
+              and own in (out.get("tree_descendants") or [])
+              and "settled" in proofs, out)
+        cap, _r, cproofs = final_case(rows, "cap", late)
+        check(f"F3 {label}: cap keeps cap_exhausted and the judgment fact",
+              cap.get("status") == "partial"
+              and cap.get("error_class") == "cap_exhausted"
+              and cap.get("review_work_live") is True
+              and cap.get("tree_proof") == "settled"
+              and "settled" in cproofs, cap)
+        check(f"F3 {label}: neither plain edge nor validate clamp accepts the cap partial",
+              not wf.wfcommon.released_partials([n], {"review": cap["status"]}, {"review": cap})
+              and wf._harvest_clamp(n, cap).get("status") == "partial", cap)
+        out, initial, proofs = account_case(rows, late)
+        check(f"F3 {label}: clean exit accounting rejects the answer",
+              initial is False and out and out[0] == "partial"
+              and out[1].get("tree_proof") == "settled"
+              and out[1].get("review_work_live") is True
+              and "settled" in proofs, (initial, out, proofs))
+
+    out, r, proofs = final_case([{}, {}], "done")
+    check("F3 control already quiet: done stays byte-identical",
+          out == r and not proofs, (out, proofs))
+    out, r, proofs = final_case([FOREIGN, FOREIGN], "done")
+    check("F3 control unrelated session: done untouched, no event",
+          out == r and not proofs, (out, proofs))
+    out, r, proofs = final_case(
+        [HELPER, HELPER, {}, {}], "done",
+        trusted=lambda snap: ({helper} if helper in snap else set(), "ok"))
+    check("F3 control CLI helper drains naturally: done stays done",
+          out.get("status") == "done" and not out.get("review_work_live")
+          and out.get("tree_proof") is None and "settled" in proofs, out)
+    out, initial, proofs = account_case(
+        [HELPER, HELPER, {}, {}],
+        trusted=lambda snap: ({helper} if helper in snap else set(), "ok"))
+    check("F3 control CLI helper exits cleanly: no served verdict",
+          initial is False and out is None and "settled" in proofs,
+          (initial, out, proofs))
+
+
 def main():
     judgment_fixtures()
+    late_served_fixtures()
     # ---- A + D: a verdict given while the suite still runs
     session("local-other", "wf:other-run:review:abc.1#a0")
     session("local-chat", "Survey")
