@@ -3398,8 +3398,8 @@ def _library_rows():
                                     or entry.get("invalid", "invalid: unreadable")})
                 continue
             graph = entry["graph"]
-            # est-2ek.1.828 (owner ruling 16, proposal
-            # work/clinker/proposals/est-2ek.1.828-discovery-validation.md):
+            # A library entry is checked when it is found, not only when it
+            # is saved or launched:
             # continuous discovery-time admission — the SAME installed structural
             # validator that guards save/run, applied AFTER envelope normalization
             # and defaults fill. A shelf entry whose graph fails the door lands in

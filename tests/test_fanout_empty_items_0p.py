@@ -12,10 +12,10 @@ Fix law: reject when isinstance(items, list) and len(items) == 0 with
 "fanout.items must be a non-empty literal or use items_from". items_from
 resolution stays untouched (dynamic count is unknown at admit).
 
-Regression fixtures mirror the d5e-s4s6 preimages
-(work/zap-build/wf-quartermaster/preimages/
- dual-adjudicator.json.d5e-s4s6-20261007T023830Z  -> node 'lanes' items:[]
- probe-verify-remediate.json.d5e-s4s6-20261007T023901Z -> probe/verify/remediate).
+Regression fixtures mirror two library graphs
+that were saved with empty item lists:
+ dual-adjudicator.json  -> node 'lanes' items:[]
+ probe-verify-remediate.json -> probe/verify/remediate.
 
 Runnable two ways (repo convention): `python3 tests/test_fanout_empty_items_0p.py`
 prints PASS/FAIL lines, exit 0 = green; pytest can also collect test_*.

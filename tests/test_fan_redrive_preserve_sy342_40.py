@@ -524,7 +524,7 @@ for _tag, _fo, _label in (("fx40-q4", {"quorum": 4}, "numeric quorum 4"),
 
 # ============ run 6: CRASH RECOVERY — a replayed leg cancels only a NEVER-STARTED
 # leg (cycle-3 hold) ============
-# The reviewer's width-3 forcing (review-fx40b-lap6.md; work/r40b/force-765-crash.py):
+# The reviewer's width-3 forcing (a crash forced between two commits):
 # a three-item racing fan at width 3, the runner SIGKILLed at item 2's finalize
 # instant. Items 0 and 1 are committed done; item 2's answer is already harvested
 # in its child log while its canonical record still sits at the spawn-time
@@ -577,8 +577,8 @@ check("C2 the recovery cost NOTHING to the preserved legs: item.started fired on
       str(sorted(started_indices_since(r6, mark))))
 
 # ============ run 7: the cutoff is judged by SOURCE, not by dispatch timing
-# (cycle-4 hold; the reviewer's width-1 boundary forcing — review-fx40c-lap6.md,
-# work/r40c/boundary.py) ============
+# (cycle-4 hold; the reviewer's width-1 boundary forcing
+# of the cutoff boundary) ============
 # Six-item static fan at width 1, explicit numeric quorum 3, quorum_drain_s 0.
 # The first pass leaves items 0,1 committed done and item 2 create-failed, and
 # dies mid item 3 — at the pre-Popen started marker (S-A: pid null, child log

@@ -964,7 +964,7 @@ shutil.rmtree(root, ignore_errors=True)
 
 # ---------------- legs (h)/(i): a FINAL record read after retirement is RUNNING
 # est-sy342.29 lap-6 review HOLDs (review-pr29-lap6 must_fix (a)×2), ports of
-# the reviewer's r29 forcings (`work/r29/retirement-windows.py`, modes
+# the reviewer's r29 forcings (a retirement-window probe, modes
 # `partial-gate` and `budget-metered`) in leg G's hook shape. A lane live at
 # its liveness sample that retires BEFORE its record is read has a FINAL
 # record in hand (the pop proves the commit landed) — a pin that outlives its

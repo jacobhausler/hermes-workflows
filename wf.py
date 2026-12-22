@@ -12860,7 +12860,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # #61 completeness gate — ABOVE every exit-0 verdict, done and correction-
     # retry alike: before an exit-0 spawn is believed at all, its own process
     # group must be empty. A child that backgrounded the real work and printed
-    # chatter has NOT finished (the 06f57ea9 shape: detached pytest + "Suite is
+    # chatter has NOT finished (the field shape: detached pytest + "Suite is
     # running ... Waiting"), and neither a `done` nor a blind correction retry
     # may fire while its tree is live. Hold, kill, PROVE dead by /proc re-walk;
     # an undrainable/unkillable tree fails typed left_live_descendants.

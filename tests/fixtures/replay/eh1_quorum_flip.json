@@ -72,8 +72,8 @@
       "completed_answers_dropped_by_shipped_default": 0,
       "would_drop_under_measured_clamped_drain": 6,
       "owner_comments": [
-        "01a210ec-a456-7877-a881-9a4e2a3cd807 (2026-11-25: zero-loss gate exited 1; keep eh1 open for the zero-loss default flip)",
-        "01a21110-3168-7dbf-862b-77ccb750bc1c (2026-11-25: the frozen replay dropped 6/81 completed answers; keep the default-change bead open)"
+        "00000000-0000-7000-8000-000000000001 (2026-11-25: zero-loss gate exited 1; keep eh1 open for the zero-loss default flip)",
+        "00000000-0000-7000-8000-000000000002 (2026-11-25: the frozen replay dropped 6/81 completed answers; keep the default-change bead open)"
       ]
     }
   }
