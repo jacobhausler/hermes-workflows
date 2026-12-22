@@ -874,7 +874,37 @@ def graph_fingerprint(graph, *, rule=FP_RULE_VERSION):
     try:
         byid = {n["id"]: n for n in nodes}
         fp_memo = {}   # same single-graph read as run_state: one shared memo
-        facts = {str(n["id"]): efp(byid, n, rule=rule, memo=fp_memo) for n in nodes}
+        # efp memoizes only the root of a walk, so a consumer-first list would
+        # re-walk each chain per node. Visit ancestors before consumers; an
+        # explicit stack keeps deep chains off Python's recursion limit, and a
+        # cycle guard (state 1 = visiting) leaves malformed cyclic byids as the
+        # same walk-path values efp always produced.
+        order, state = [], {}
+        for n in nodes:
+            root = n["id"]
+            if root in state:
+                continue
+            state[root] = 1
+            stack = [[root, None, 0]]
+            while stack:
+                frame = stack[-1]
+                nid = frame[0]
+                if frame[1] is None:
+                    frame[1] = [a for a in sorted(byid[nid].get("after", []))
+                                if a in byid]
+                if frame[2] < len(frame[1]):
+                    dep = frame[1][frame[2]]
+                    frame[2] += 1
+                    if dep in state:
+                        continue
+                    state[dep] = 1
+                    stack.append([dep, None, 0])
+                else:
+                    stack.pop()
+                    state[nid] = 2
+                    order.append(nid)
+        facts = {str(nid): efp(byid, byid[nid], rule=rule, memo=fp_memo)
+                 for nid in order}
         raw = json.dumps(facts, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         return hashlib.sha256(raw.encode()).hexdigest()[:16]
     except Exception:

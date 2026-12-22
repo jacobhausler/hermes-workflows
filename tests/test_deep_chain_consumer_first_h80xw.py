@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import random
 import atexit
+import hashlib
 import shutil
 import sys
 import tempfile
@@ -78,7 +79,7 @@ def random_graph(rng):
     nodes = []
     for nid in ids:
         after = rng.sample(ids, rng.randint(0, min(4, n)))
-        rec = {'id': nid}
+        rec = {'id': nid, 'type': 'agent', 'goal': f'g-{nid}'}
         if after:
             rec['after'] = after
             if rng.random() < 0.3:
@@ -88,6 +89,22 @@ def random_graph(rng):
     if rng.random() < 0.2:
         states.pop(rng.choice(ids))
     return nodes, states
+
+
+def ref_graph_fingerprint(graph, *, rule=wfcommon.FP_RULE_VERSION):
+    """The pre-fix graph_fingerprint order: nodes in list order sharing one memo."""
+    nodes = graph.get('nodes')
+    if not isinstance(nodes, list):
+        return None
+    try:
+        byid = {n['id']: n for n in nodes}
+        fp_memo = {}
+        facts = {str(n['id']): wfcommon.efp(byid, n, rule=rule, memo=fp_memo)
+                 for n in nodes}
+        raw = json.dumps(facts, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+        return hashlib.sha256(raw.encode()).hexdigest()[:16]
+    except Exception:
+        return None
 
 
 def put(path, value):
@@ -126,23 +143,49 @@ class DeepChainConsumerFirst(unittest.TestCase):
 
     def test_act_kill_on_deep_consumer_first_chain(self):
         nodes = chain_nodes(N_CHAIN)
-        with tempfile.TemporaryDirectory() as tmp:
-            with patch.dict(os.environ, {'WF_RUNS_ROOT': tmp}), \
-                 patch.object(door, '_gw_restart_window_match', return_value=False), \
-                 patch.object(door._orphan_watch, 'revoke_run'), \
-                 patch.object(door, '_stop_custody', return_value={}), \
-                 patch.object(door, '_gateway_cancel_suffix', return_value=''):
-                run = Path(tmp) / 'deep'
-                (run / 'nodes').mkdir(parents=True)
-                put(run / 'graph.json', {'name': 'deep', 'nodes': nodes})
-                put(run / 'run.json', {})
-                target = nodes[-1]['id']
-                reply = door.act_kill({'run_id': run.name, 'node': target})
-                self.assertTrue(reply.get('ok'), reply)
-                marker = json.loads((run / 'kill' / f'{target}.json').read_text())
-                self.assertEqual(marker.get('node'), target)
-                byid = {n['id']: n for n in nodes}
-                self.assertEqual(marker.get('efp'), wf.efp(byid, byid[target]))
+        byid = {n['id']: n for n in nodes}
+        for target in (nodes[0]['id'], nodes[-1]['id']):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                with patch.dict(os.environ, {'WF_RUNS_ROOT': tmp}), \
+                     patch.object(door, '_gw_restart_window_match', return_value=False), \
+                     patch.object(door._orphan_watch, 'revoke_run'), \
+                     patch.object(door, '_stop_custody', return_value={}), \
+                     patch.object(door, '_gateway_cancel_suffix', return_value=''):
+                    run = Path(tmp) / 'deep'
+                    (run / 'nodes').mkdir(parents=True)
+                    put(run / 'graph.json', {'name': 'deep', 'nodes': nodes})
+                    put(run / 'run.json', {})
+                    reply = door.act_kill({'run_id': run.name, 'node': target})
+                    self.assertTrue(reply.get('ok'), reply)
+                    marker = json.loads((run / 'kill' / f'{target}.json').read_text())
+                    self.assertEqual(marker.get('node'), target)
+                    self.assertEqual(marker.get('efp'), wf.efp(byid, byid[target]))
+
+    def test_graph_fingerprint_matches_pre_fix_order_on_random_graphs(self):
+        rng = random.Random(18081)
+        for case in range(3000):
+            nodes, _states = random_graph(rng)
+            graph = {'name': 'random', 'nodes': nodes}
+            self.assertEqual(
+                wfcommon.graph_fingerprint(graph), ref_graph_fingerprint(graph),
+                f'case {case}: {nodes}')
+
+    def test_graph_fingerprint_hashes_each_node_once_on_deep_consumer_first_chain(self):
+        nodes = chain_nodes(N_CHAIN)
+        graph = {'name': 'deep', 'nodes': nodes}
+        calls = [0]
+        real_def_hash = wfcommon.def_hash
+
+        def counting_def_hash(node, rule=wfcommon.FP_RULE_VERSION):
+            calls[0] += 1
+            return real_def_hash(node, rule)
+
+        with patch.object(wfcommon, 'def_hash', counting_def_hash):
+            fp = wfcommon.graph_fingerprint(graph)
+        self.assertIsNotNone(fp)
+        self.assertEqual(calls[0], N_CHAIN)
+        self.assertEqual(fp, wfcommon.graph_fingerprint(
+            {'name': 'deep', 'nodes': chain_nodes(N_CHAIN, False)}))
 
 
 if __name__ == '__main__':
