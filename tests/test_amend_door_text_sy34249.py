@@ -225,8 +225,19 @@ check("row 4 death-table timeout row keeps the adopted child's grace after a def
       "(`node.extended` with `adopted: true`) even after an amend of its definition" in _dtrow,
       _dtrow[:300])
 _OPS = (BUILD / "references" / "operations.md").read_text(encoding="utf-8")
-_opsrow = next((ln for ln in _OPS.splitlines()
-                if ln.startswith("On a live run, amendment admission")), "")
+_ops_lines = _OPS.splitlines()
+_ops_i = next((i for i, ln in enumerate(_ops_lines)
+               if ln.startswith("On a live run, amendment admission")), -1)
+# The paragraph is wrapped at sentence ends to stay under read_file's 2,000-char
+# line cap; match the words with whitespace normalised so wrapping is free.
+_opsrow = ""
+if _ops_i >= 0:
+    _ops_parts = []
+    for _ln in _ops_lines[_ops_i:]:
+        if not _ln.strip():
+            break
+        _ops_parts.append(_ln)
+    _opsrow = " ".join(" ".join(_ops_parts).split())
 check("row 5 operations.md reset paragraph scopes the rule to the normal spawn pump (full clause)",
       "on the normal spawn pump a moved def earns no `node.extended` grace" in _opsrow,
       _opsrow[:300])

@@ -52,6 +52,15 @@ assert re.search(r"on_skip[^.\n]{0,60}default[^.\n]{0,20}prune"
                  r"|default[^.\n]{0,30}on_skip[^.\n]{0,30}prune", _gd, re.I), \
     "tool description must name the on_skip default prune (engine default)"
 assert '"pass"' in _gd, "tool description must name on_skip pass as the keep-the-arm option"
+# read_file cuts every line after 2,000 characters and appends "... [truncated]",
+# so an agent following SKILL.md into references/ would silently lose the rest.
+# Hold the shipped guides under that limit: a long line must fail the build.
+_long = []
+for _path in [root / "SKILL.md", *sorted((root / "references").glob("*.md"))]:
+    for _i, _line in enumerate(_path.read_text(encoding="utf-8").splitlines(), 1):
+        if len(_line) > 2000:
+            _long.append(f"{_path.name}:{_i} ({len(_line)})")
+assert not _long, "lines over the 2,000-char read_file limit: " + ", ".join(_long[:10])
 _grammar = (root / "references/grammar.md").read_text(encoding="utf-8")
 assert 'defaults to `on_skip:"prune"`' in _grammar, \
     "grammar.md must keep documenting the prune default (engine parity)"
