@@ -532,8 +532,8 @@ check("S6 the hold-postponed admits book their waits loudly",
 # before both quick bookings, keeping the teeth), the straggler's window is
 # 5.0 s (outlasts a 2 s delay stacked on that quick lane's 1.5 s wait, and
 # lands after both bookings), and the interval is 8.0 s (the quick lanes spawn
-# at ~1.5 and ~9.5 s while the straggler's next slot is ~17.5 s, so quorum
-# cancels it during the spacing park, well before its slot).
+# at ~0 and ~8 s while the straggler's next slot is ~16 s, so quorum lands at
+# ~8.3 s and cancels it during the spacing park, well before its slot).
 # drain's SIGKILL scan finds no registered child: the cancel lands during the
 # spacing wait, before the spawn ever happened. Deterministic (the window is
 # the engine's own pre-spawn seam, est-9ceqc), and it is the exact incident

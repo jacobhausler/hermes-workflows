@@ -709,8 +709,8 @@ class Test10DirectDispatchGateLeg(_Env):
     def test_b_spacing_env_is_honoured_by_the_child(self):
         # The same request with the override blanked runs the gate's OWN
         # default spacing (1.5 s): the future stamp still reads 0 s elapsed,
-        # but after the ~0.7 s park the probe owes ~0.8 s plus the 0.15 wall
-        # reserve against the 1.4 s budget — refused on spacing. The park
+        # but after the ~0.7 s park the probe owes ~0.8 s plus the 0.25 s
+        # reserve floor against the 1.4 s budget — refused on spacing. The park
         # keeps 0.7 s of abort room; the 0.6 s budget left 0.3 s and turned
         # a late sleep into a cancelled park instead of the spacing refusal.
         # That refusal is proof the env was READ (mutant M4 collapsed both
