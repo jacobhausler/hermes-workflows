@@ -105,6 +105,11 @@ CASES = [
        "fanout": {"items": ["a", "b"], "goal": "member {item}"}},
       {"id": "x.0", "type": "agent", "goal": "GOAL-S93 lower"}],
      "x.0", "id", ("'X'", "'x.0'", "fan item 0", "nodes/x.0.json")),
+    ("Y.0 beside fan y",
+     [{"id": "y", "type": "agent", "goal": "GOAL-S93 fan",
+       "fanout": {"items": ["a", "b"], "goal": "member {item}"}},
+      {"id": "Y.0", "type": "agent", "goal": "GOAL-S93 upper"}],
+     "Y.0", "id", ("'y'", "'Y.0'", "fan item 0", "nodes/Y.0.json")),
 ]
 
 for n, (label, nodes, want_node, want_field, want_tokens) in enumerate(CASES):

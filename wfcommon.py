@@ -3114,8 +3114,8 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
     # layout cannot be authored, and the item-ledger enumeration stays the shape
     # scan (`fan_item_record_id`) it was. Zero of the 139 shelf/example graphs and
     # 280 run graphs scanned on this estate carry such a pair.
-    # est-s93sn: fold case on both sides through the one helper — the estate
-    # Mac's APFS treats nodes/X.0.json and nodes/x.0.json as one file.
+    # est-s93sn: fold case on both sides through the one helper — a case-ignoring
+    # filesystem treats nodes/X.0.json and nodes/x.0.json as one file.
     _ids_by_fold = {}
     for _i in ids:
         if isinstance(_i, str):
@@ -3137,7 +3137,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
     # Only gates write under gates/, so BOTH nodes must be gates; a dotted gate
     # id with no stem gate stays legal.
     # est-aszfy R-ASZFY-7: fold case on both sides, since a case-ignoring filesystem
-    # (the estate Mac's APFS) treats gates/A.Held.json and gates/A.held.json as one file.
+    # (the default APFS) treats gates/A.Held.json and gates/A.held.json as one file.
     _gate_ids = {n["id"] for n in nodes if n.get("type") == "gate"}
     _gate_ids_fold = {}
     for _n in nodes:
