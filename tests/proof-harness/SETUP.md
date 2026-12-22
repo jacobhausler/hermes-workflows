@@ -496,6 +496,9 @@ independent benches (own ports, own user-data, own seeds), so an equal
 combined content hash is reproducibility, not a re-read of one scratch dir.
 Committed copies of both sets ride at `captured/bd_2026-11-13-iqf/` and are
 re-verified from bytes by `tests/test_proof_harness_repro.mjs` (CI-safe).
+Before release, grey bars were drawn over the run, session and checkout names
+in these PNGs, and in `01`/`02` of `captured/bd_2026-11-13-qri/`. The manifests
+pin the edited bytes; the content layer and its combined hash did not change.
 
 On a loaded box (crew waves), first paint can outgrow the 60 s default and
 the run dies exit 5 while vite/CDP are healthy — pass

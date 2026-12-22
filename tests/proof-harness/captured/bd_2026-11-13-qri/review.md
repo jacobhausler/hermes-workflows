@@ -18,6 +18,9 @@ isolated run, never a historical seed re-answered. Capture head lineage:
 branch `fix/gate-receipt-timing-proof-qri`, exact pin in
 `identity.json.candidate_head`.
 
+The grey bars in `01-pane-runs.png` and `02-pane-run-detail.png` cover the bench
+session id. They were drawn after this review and hide nothing it relies on.
+
 | frame | state | review verdict |
 |---|---|---|
 | captures/01-pane-runs.png | pane column, seeded run row | PASS — WORKFLOWS tab active, `runs 1 · running 0 · held 0 · failed 0`, seeded `ui2-proof-gate` row rendered. |
