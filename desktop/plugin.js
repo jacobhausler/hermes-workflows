@@ -52,6 +52,24 @@ const LIVE = new Set(RUN_STATUS.live)
 const ENDED = new Set(RUN_STATUS.ended)
 export const runIsTerminal = r => typeof r?.terminal === 'boolean' ? r.terminal : TERMINAL_FALLBACK.has(r?.status)
 
+/** Translate the API's read-model status ONCE, at the two entry points where
+ *  run rows (runsIndexFetcher) and run detail (runQuery) enter from the API.
+ *  A run rolled up to `failed` while its runner is still working carries
+ *  terminal:false from the read model: it is live, so every surface below sees
+ *  it as `running` with the failed count beside it (nodes_failed). The node
+ *  rows are untouched — a failed node still shows failed inside the graph. A
+ *  failed run whose runner is gone, an aborted run, a stopping run and an
+ *  older server (terminal true or absent) are left byte-identical. */
+export const translateRun = run => {
+  if (!run || typeof run !== 'object' || run.status !== 'failed' || run.terminal !== false) return run
+  const failed = Number.isSafeInteger(run.nodes_failed) ? run.nodes_failed
+    : Array.isArray(run.failed_nodes) ? run.failed_nodes.length
+      : (run.nodes && typeof run.nodes === 'object')
+        ? Object.values(run.nodes).filter(n => n && n.status === 'failed').length
+        : 0
+  return { ...run, status: 'running', terminal: false, nodes_failed: failed, live_failed: true }
+}
+
 async function api(path, opts) {
   const res = await ctxRest(path, opts)
   // The backend answers semantic errors as plain objects; reject them so callers
@@ -494,11 +512,16 @@ const verdictWord = run => {
   }
   return cls
 }
+// A live failed rollup (translated once at the API entry) carries its failed
+// count beside the running word on every status-word surface.
+const liveFailedSuffix = run => run?.live_failed === true
+  && Number.isSafeInteger(run.nodes_failed) && run.nodes_failed > 0
+  ? ` · ${run.nodes_failed} failed` : ''
 // The run-scoped public state word: activity-qualified running, the class of a
 // terminal ending, the table's Finished, every other raw status its exact word.
 const runStatusLabel = (run, stale = false) => stale ? staleLabel(run?.status)
-  : run?.status === 'running' ? activityLabel(idleS(run?.metrics))
-  : verdictWord(run) || statusLabel(run?.status)
+  : (run?.status === 'running' ? activityLabel(idleS(run?.metrics))
+    : verdictWord(run) || statusLabel(run?.status)) + liveFailedSuffix(run)
 const countCell = (n, fallback) => Number.isSafeInteger(n) && n >= 0 ? String(n) : fallback
 const exactCount = n => countCell(n, '—')
 function tokenMag(n) {
@@ -1130,6 +1153,7 @@ export function runsIndexFetcher(request) {
     const seen = new Set()
     let offset = 0
     let pages = 0
+    let liveFailed = 0
     for (;;) {
       if (cancelled()) throw new Error('workflows census fetch cancelled')
       const page = await request(`/runs?offset=${offset}&limit=${RUNS_PAGE_SIZE}`)
@@ -1137,7 +1161,12 @@ export function runsIndexFetcher(request) {
       pages++
       const rows = Array.isArray(page?.runs) ? page.runs : []
       for (const r of rows)
-        if (r && typeof r.id === 'string' && !seen.has(r.id)) { seen.add(r.id); index.push(r) }
+        if (r && typeof r.id === 'string' && !seen.has(r.id)) {
+          seen.add(r.id)
+          const translated = translateRun(r)
+          if (translated !== r) liveFailed++
+          index.push(translated)
+        }
       if (!first) first = page
       const total = typeof first.total === 'number' ? first.total : null
       const covered = total != null ? offset + rows.length >= total : rows.length < RUNS_PAGE_SIZE
@@ -1151,8 +1180,15 @@ export function runsIndexFetcher(request) {
     }
     // The global summary (total/counts/roots) rides through UNTOUCHED from the
     // first page — it describes the whole census and stays distinct from the
-    // locally loaded rows; `loaded` makes the coverage honest.
-    return { ...first, runs: index, loaded: index.length }
+    // locally loaded rows; `loaded` makes the coverage honest. Only the
+    // translated live-failed rows move the summary's failed/running counts.
+    let counts = first?.counts
+    if (liveFailed && counts && typeof counts === 'object') {
+      counts = { ...counts }
+      if (Number.isSafeInteger(counts.failed)) counts.failed = Math.max(0, counts.failed - liveFailed)
+      counts.running = (Number.isSafeInteger(counts.running) ? counts.running : 0) + liveFailed
+    }
+    return { ...first, ...(liveFailed && counts ? { counts } : {}), runs: index, loaded: index.length }
   }
 }
 
@@ -1183,7 +1219,7 @@ export function listQuery() {
 function runQuery(id, enabled = true) {
   return {
     queryKey: [...Q, 'run', id],
-    queryFn: () => api(`/runs/${id}`),
+    queryFn: () => api(`/runs/${id}`).then(translateRun),
     enabled: enabled && !!id && ID_OK.test(String(id)),
     refetchInterval: q => (q.state.data && !runIsTerminal(q.state.data) ? 4000 : false)
   }
@@ -2701,7 +2737,7 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
           onClick: toggle, children: displayTitle(r)
         }, 'name'),
         jsx('span', { 'aria-hidden': true, className: 'wf-tray-glyph', style: { color: ink }, children: statusGlyph(st) }, 'glyph'),
-        jsx('span', { className: 'wf-tray-status', style: { color: ink }, children: statusLabel(r.status) }, 'chip'),
+        jsx('span', { className: 'wf-tray-status', style: { color: ink }, children: r.live_failed ? runStatusLabel(r) : statusLabel(r.status) }, 'chip'),
         facts.length ? jsx('span', { className: 'wf-tray-facts', children: facts.join(' · ') }, 'facts') : null,
         // The template word is secondary metadata — muted, after the facts;
         // the full lane_key chip stays so a team-prefixed key reads whole
@@ -7954,7 +7990,7 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
   // r4:tone (RC-06, 02 delta 2): the row speaks the REGISTERED run word —
   // the verdict classes included. A running row's word is the bare 'Running':
   // its liveness is the idle number above, not an adjective (item 18).
-  const word = run.status === 'running' ? 'Running' : runStatusLabel(run)
+  const word = run.status === 'running' && !run.live_failed ? 'Running' : runStatusLabel(run)
   // Item 19 names the fleet row as LINE-INITIAL status, so it is sentence-cased
   // (the after-glyph lowercase law is the card corner's, not the row's).
   // The frame paints the row status word sentence-cased ('◇ Held — awaiting

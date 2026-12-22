@@ -96,7 +96,7 @@ try {
   }
   const runQuerySource = plugin.slice(queryStart, qend + 1)
   let requestedPath
-  const runQuery = new Function('Q', 'ID_OK', 'api', `${runQuerySource}; return runQuery`)(['hermes-workflows'], /^[\w.-]+$/, async path => { requestedPath = path; return { id: 'wf-123' } })
+  const runQuery = new Function('Q', 'ID_OK', 'api', 'translateRun', `${runQuerySource}; return runQuery`)(['hermes-workflows'], /^[\w.-]+$/, async path => { requestedPath = path; return { id: 'wf-123' } }, r => r)
   assert.deepEqual(runQuery(card.props.id).queryKey, ['hermes-workflows', 'run', 'wf-123'])
   assert.deepEqual(await runQuery(card.props.id).queryFn(), { id: 'wf-123' })
   assert.equal(requestedPath, '/runs/wf-123')

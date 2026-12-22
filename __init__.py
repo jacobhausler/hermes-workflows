@@ -5866,7 +5866,8 @@ def act_status(args, _derived=None):
     # that run_state derived from — a fresh probe here can flip across a dying
     # runner's flock and make status vs runner_live disagree.
     out = {"run_id": st["run_id"], "name": st["name"], "status": st["status"],
-           "terminal": _common.run_is_terminal(st["status"]),
+           "terminal": (_common.run_is_terminal(st["status"])
+                        and not _common.failed_run_still_working(r, st)),
            "failed_nodes": st["failed_nodes"],   # sys-5lnm17: which nodes died, on every status/wait
            "runner_live": alive, "nodes": {k: {kk: v[kk] for kk in ("type", "status", "fanout",
                                                                      # #128: the artifact-mtime heartbeat rides
@@ -7185,8 +7186,7 @@ def act_steer(args):
         node_status = (st.get("nodes", {}).get(node["id"]) or {}).get("status")
     if kind(node).spawns is not True:
         return {"ok": False, "error": "gate nodes do not accept steering; use release for a held gate"}
-    live_failure = (run_status == "failed" and st.get("runner_live")
-                    and not (r / "stop.request").exists() and not _common.run_abort_flag(r))
+    live_failure = _common.failed_run_still_working(r, st)
     if _common.run_is_terminal(run_status) and not live_failure:
         # Feedback #68: a terminal run (including a RunBudget partial; the ledger
         # and harvest are its report) has NO runner that will spawn that node —
@@ -8043,9 +8043,7 @@ def act_stop(args):
     # boundary. Carve this out verbatim in the steer seam's shape (:6152): a
     # doomed-by-abort run and every other terminal status keep their current
     # answer; the rollup still answers stop once the runner is gone.
-    _live_failure = (st and st["status"] == "failed" and st.get("runner_live")
-                     and not (r / "stop.request").exists()
-                     and not _common.run_abort_flag(r))
+    _live_failure = _common.failed_run_still_working(r, st)
     if st and _common.run_is_terminal(st["status"]) and not _live_failure:
         return {"ok": True, "already": st["status"]}
     # est-orcj9.121: capture gateway custody at the stop seam, BEFORE the
@@ -8144,8 +8142,7 @@ def act_kill(args):
         return {"ok": True, "already": "stopping", "stop_pending": True,
                 "note": "a stop.request is already pending on this failed-rollup run; "
                         "the live runner will close it stopped — no kill marker written"}
-    _live_failure = (st and st["status"] == "failed" and st.get("runner_live")
-                     and not (r / "stop.request").exists())
+    _live_failure = _common.failed_run_still_working(r, st, honor_abort=False)
     if st and _common.run_is_terminal(st["status"]) and not _live_failure:
         return {"ok": True, "already": st["status"]}
     custody = _stop_custody(r, node=nid)   # est-orcj9.121: capture at the seam, before the marker
@@ -8826,11 +8823,14 @@ def act_list(_args):
         st = run_state(r, telemetry=False, lock_state=lock_state)
         if not st:
             return None
+        live_failed = _common.failed_run_still_working(r, st)
         row = {"run_id": st["run_id"], "name": st["name"], "status": st["status"],
-               "terminal": _common.run_is_terminal(st["status"]),
+               "terminal": _common.run_is_terminal(st["status"]) and not live_failed,
                "gate": (st["held_gate"] or {}).get("id"),
                "nodes_done": st["done"], "nodes_skipped": st["skipped"], "nodes_total": st["total"],
                "runner_live": st["runner_live"]}  # A2 one-read law
+        if live_failed:
+            row["nodes_failed"] = len(st["failed_nodes"])
         meta = jload(r / "run.json", {}) or {}
         # #57 census fold (QM digest, #52 pinned vocab — no renames): one field read
         # on the run.json this loop ALREADY loads (zero extra scans). Absent key or

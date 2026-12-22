@@ -9091,6 +9091,28 @@ def run_is_terminal(status):
     return status in RUN_TERMINAL
 
 
+def failed_run_still_working(r, st, *, honor_abort=True):
+    """True when a run reads `failed` but its runner is still working.
+
+    One failed node rolls run_state up to `failed` while its sibling lanes keep
+    running. The status word stays `failed` (wait/wakes/redrive and every
+    run_is_terminal reader keep main's vocabulary); only the API's `terminal`
+    stamp and the desktop's display translation consult this predicate, so
+    the run is not called closed while a verified runner is still working.
+    A `stop.request` or `abort.json` means the failure is already being closed
+    by the runner, so either one clears the predicate. The kill seam passes
+    honor_abort=False deliberately (est-sy342.175 FU1): an abort-flagged run
+    is doomed to `failed` but its live lanes still need the operator's only
+    remaining kill verb.
+    """
+    if not isinstance(st, dict) or st.get("status") != "failed" or not st.get("runner_live"):
+        return False
+    r = Path(r)
+    if (r / "stop.request").exists():
+        return False
+    return not (honor_abort and run_abort_flag(r))
+
+
 # ---------- T15 / w1-14: the liveness shadow (read-only, additive) ----------
 # The three stuck states the estate's watchers own today — a dead runner with
 # unfinished work (runner_watchdog.tick), an orphan-held gate (orphan_watch),

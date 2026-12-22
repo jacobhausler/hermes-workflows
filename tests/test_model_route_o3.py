@@ -214,6 +214,7 @@ class DashboardView(unittest.TestCase):
             tail_events=WFC.tail_events,
             steer_receipt_index=WFC.steer_receipt_index,
             run_is_terminal=WFC.run_is_terminal,
+            failed_run_still_working=WFC.failed_run_still_working,
             node_metrics_group=WFC.node_metrics_group,
             node_facts=lambda r, nid, index=None, **_: (dict(facts[(nid, index)])
                                                          if (nid, index) in facts else None),

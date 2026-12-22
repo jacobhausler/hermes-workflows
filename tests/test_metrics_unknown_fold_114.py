@@ -108,6 +108,7 @@ class MetricsUnknownFold114(unittest.TestCase):
             # ONE shared verdict — the stub rides the REAL predicate, never a
             # re-declared word set (dashboard/plugin_api.py:124).
             run_is_terminal=WFC.run_is_terminal,        # the REAL terminal law
+            failed_run_still_working=WFC.failed_run_still_working,  # the REAL live-failed carve-out (est-ivag0)
             node_metrics_group=WFC.node_metrics_group,  # the REAL grouping (WP-45)
             # bd_2026-11-13-cj2 late-boundary repair: _view also hands the
             # published graph to the facts join — the forged read accepts
