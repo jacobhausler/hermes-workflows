@@ -143,6 +143,63 @@ class KillMarkerIdentity(unittest.TestCase):
             self.assertTrue(wf._lane_killed(run, 'work'),
                             f'current-rule marker retired under unusable graph {bad}')
 
+    def test_deep_after_chain_keeps_identity_and_kills(self):
+        # est-9wml7: a stamped node whose on-disk after chain is deeper than the
+        # interpreter recursion limit must not raise out of identity evaluation;
+        # its stamped marker stays honored and the sweep still signals SIGKILL.
+        work = {'id': 'work', 'type': 'agent', 'goal': 'g'}
+        run = self.scene(work)
+        (run / 'kill').mkdir()
+        depth = sys.getrecursionlimit() + 250
+        nodes = [{'id': f'n{i}', 'type': 'echo', 'output': str(i)}
+                 for i in range(depth)]
+        nodes[0] = dict(work, after=['n1'])
+        for i in range(1, depth):
+            nodes[i]['after'] = [f'n{i + 1}'] if i + 1 < depth else []
+        byid = {n['id']: n for n in nodes}
+        put(run / 'graph.json', {'name': 'axiom', 'nodes': nodes})
+        put(run / 'kill/work.json',
+            {'node': 'work', 'efp': wf.efp(byid, byid['work']),
+             'fp_rule_version': common.FP_RULE_VERSION})
+        self.assertTrue(wf._lane_killed(run, 'work'),
+                        'deep after chain escaped or retired the stamped marker')
+        with _FixtureOwner() as owner:
+            proc = owner.spawn()
+            meta = {'_run': run, '_procs_lock': threading.Lock(),
+                    '_procs': {'work:0:fixture': proc}, '_proctree_tracked': {}}
+            wf._lane_kill_sweep(run, meta)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            self.assertEqual(proc.returncode, -signal.SIGKILL,
+                             'deep-chain stamped node escaped the sweep signal')
+
+    def test_string_after_does_not_retire_a_live_marker(self):
+        # est-9wml7: a string `after` iterates its characters in sorted() and
+        # yields a computable but different identity, so the live marker was
+        # retired as if the node had been amended. Malformed shape = no proof of
+        # staleness: the marker stands (fail-closed).
+        work = {'id': 'work', 'type': 'agent', 'goal': 'g'}
+        dep = {'id': 'dep', 'type': 'echo', 'output': 'x'}
+        cases = (
+            ('target', [dict(work, after='dep'), dep]),
+            ('ancestor', [dict(work, after=['dep']), dict(dep, after='zzz')]),
+        )
+        for label, nodes in cases:
+            with self.subTest(position=label):
+                run = self.root / f'string-after-{label}'
+                (run / 'nodes').mkdir(parents=True)
+                (run / 'kill').mkdir()
+                put(run / 'graph.json', {'name': 'axiom', 'nodes': [work]})
+                put(run / 'run.json', {})
+                put(run / 'kill/work.json',
+                    {'node': 'work', 'efp': wf.efp({'work': work}, work),
+                     'fp_rule_version': common.FP_RULE_VERSION})
+                put(run / 'graph.json', {'name': 'axiom', 'nodes': nodes})
+                self.assertTrue(wf._lane_killed(run, 'work'),
+                                f'{label} string after retired the live marker')
+
     def test_redrive_relaunches_a_killed_lane(self):
         # The redrive half (already landed): the retire happens under the same
         # lock, before the failed receipt is dropped.

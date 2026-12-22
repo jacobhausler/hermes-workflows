@@ -762,23 +762,56 @@ def _efp(byid, node, _seen, rule, memo):
     malformed cyclic byid), so the result is walk-path-dependent and NEVER
     enters the memo; an un-tainted value is a pure function of the node's
     acyclic closure and a memo hit is therefore byte-identical to recomputing
-    it. Values, cycle law included, are identical to the un-memoized walk."""
-    nid = node["id"]
-    if nid in _seen:
-        return "?", True  # unreachable for validated (acyclic) graphs
-    _seen = _seen | {nid}
-    if memo is not None:
-        hit = memo.get((nid, rule))
-        if hit is not None:
-            return hit, False
-    parts = [def_hash(node, rule)]
-    tainted = False
-    for a in sorted(node.get("after", [])):
-        if a in byid:
-            v, t = _efp(byid, byid[a], _seen, rule, memo)
-            parts.append(v)
-            tainted = tainted or t
-    return hashlib.sha256(_EFP_SEP.join(parts).encode()).hexdigest()[:16], tainted
+    it. Values, cycle law included, are identical to the un-memoized walk.
+
+    The walk uses an explicit stack instead of Python recursion: the door
+    accepts deep valid after chains (thousands of nodes), and identity is used
+    by trusted checks (kill markers, fingerprints) that must not raise
+    RecursionError on them. A malformed `after` shape is refused as TypeError so
+    callers with a fail-closed policy see "no identity" instead of a hash over
+    another shape (e.g. a string iterating its characters).
+    """
+    stack = []
+
+    def enter(n, seen):
+        nid = n["id"]
+        if nid in seen:
+            return "?", True  # unreachable for validated (acyclic) graphs
+        nseen = seen | {nid}
+        if memo is not None:
+            hit = memo.get((nid, rule))
+            if hit is not None:
+                return hit, False
+        after = n.get("after", [])
+        if not isinstance(after, list) or any(not isinstance(a, str) for a in after):
+            raise TypeError("malformed after edge list")
+        deps = [a for a in sorted(after) if a in byid]
+        stack.append([deps, 0, [def_hash(n, rule)], False, nseen])
+        return None
+
+    immediate = enter(node, _seen)
+    if immediate is not None:
+        return immediate
+    while stack:
+        frame = stack[-1]
+        deps, idx, parts, tainted, seen = frame
+        if idx < len(deps):
+            frame[1] = idx + 1
+            immediate = enter(byid[deps[idx]], seen)
+            if immediate is not None:
+                v, t = immediate
+                frame[2].append(v)
+                frame[3] = tainted or t
+            continue
+        stack.pop()
+        value = hashlib.sha256(_EFP_SEP.join(parts).encode()).hexdigest()[:16]
+        if stack:
+            parent = stack[-1]
+            parent[2].append(value)
+            parent[3] = parent[3] or tainted
+        else:
+            return value, tainted
+    return "?", True
 
 
 class MemoById(dict):
