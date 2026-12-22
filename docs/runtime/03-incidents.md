@@ -23,8 +23,8 @@ everything outside both tuples is terminal.
 | tool-progress bounded re-drive (default ONE; `retry.bounded` retunes) | `_BOUNDED_RETRY_CLASSES` | `cap_exhausted`, `early_death`, `lease_busy`, `malformed_turn`, `timeout`, `transport` |
 | terminal — no ladder walks over it | the complement | `answer_schema_invalid`, `bead_close`, `budget_exhausted`, `cancelled`¹, `ceiling_exceeded`, `config_input`, `crashed`, `declared_failure`, `door_wait`, `effect_receipt`, `fanout_empty`, `fatal_quota`, `forbidden_model`, `incomplete_work`, `inputs`, `item_record`, `killed`, `lane_wreckage`, `left_live_descendants`, `precondition`, `provider_400`, `quorum`, `quota_exhausted`, `ratelimit`², `route_inexpressible`, `route_substitution_denied`, `route_unavailable`, `schema`, `seat_cap`, `seat_unsupported`, `seat_wait`, `spawn`, `stale_graph`, `submit_outcome_unknown`, `transport_exhausted`, `unresolved_model` |
 
-¹ `cancelled` is not a death at all: the run reads `stopped` and a `wait`
-re-drives it. ² `ratelimit` is terminal only at give-up — its parked waits
+¹ `cancelled` is not a death at all: the run reads `stopped` and
+`python3 wf.py run <run_id>` resumes it. ² `ratelimit` is terminal only at give-up — its parked waits
 live inside one attempt (death-table row `ratelimit`).
 
 ## How a wall death is accounted (E24, merged #687)
