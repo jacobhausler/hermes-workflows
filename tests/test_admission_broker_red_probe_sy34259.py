@@ -502,14 +502,15 @@ try:
     # Time window (est-i1ztt): the claim mtime also carries that child's own
     # interpreter launch latency after the door's booked slot. The leg used to
     # run the shipped 1.5 s spacing and bet that launch jitter stayed under
-    # 0.5 s; on a loaded CI shard (run 986 shard 3) a 0.53 s skew between the
-    # three starts compressed the first slot gap to 0.969 s and reddened the
-    # unchanged >= 1.0 s threshold. The leg now sets its OWN spacing window to
-    # 4.0 s (and a 40 s wall to fit three slots plus the reserve), leaving
-    # 3.0 s of launch-jitter headroom; the assertion is unchanged, and the
-    # two-hold defect still books one shared slot and starts all three
-    # children within milliseconds.
-    wfmod._ADMISSION_BROKER_PROBE_SPACING_S = 4.0
+    # 0.5 s. Loaded CI shards lost that bet twice: a 0.53 s skew (run 986
+    # shard 3, first gap 0.969 s) and a second child about 5.0 s late (run
+    # 2789 attempt 2 shard 3, gaps 6.521 s and 0.231 s). The leg now sets its
+    # OWN spacing window to 8.0 s (and a 40 s wall to fit three slots plus the
+    # reserve). That leaves 7.0 s of headroom: one child's launch may take up
+    # to 7.0 s longer than the next one's before their gap falls under the
+    # unchanged 1.0 s threshold. The two-hold defect still books one shared
+    # slot and starts all three children within milliseconds.
+    wfmod._ADMISSION_BROKER_PROBE_SPACING_S = 8.0
     class _YieldReleaseLock:
         """Probe-lock wrapper: the inner lock is ALREADY free when release()
         sleeps, so a sibling gets the entire decision before the releasing
