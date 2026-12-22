@@ -5867,7 +5867,7 @@ def act_status(args, _derived=None):
     # runner's flock and make status vs runner_live disagree.
     out = {"run_id": st["run_id"], "name": st["name"], "status": st["status"],
            "terminal": (_common.run_is_terminal(st["status"])
-                        and not _common.failed_run_still_working(r, st)),
+                        and not _common.failed_run_still_working(r, st, require_running_steps=True)),
            "failed_nodes": st["failed_nodes"],   # sys-5lnm17: which nodes died, on every status/wait
            "runner_live": alive, "nodes": {k: {kk: v[kk] for kk in ("type", "status", "fanout",
                                                                      # #128: the artifact-mtime heartbeat rides
@@ -5885,6 +5885,8 @@ def act_status(args, _derived=None):
            # #19: the graph head rides EVERY status read (derived, never stored —
            # status is where a CAS caller reads the token before a guarded write).
            "graph_revision": _graph_revision(r)}
+    if _common.held_run_still_working(st):
+        out["nodes_running"] = _common.running_step_count(st)
     if not full:
         # est-sy342.20: the compact slice folds clock fields every clocked node
         # shares into one run-level `clocks_template` (detail="full" never folds;
@@ -8823,7 +8825,7 @@ def act_list(_args):
         st = run_state(r, telemetry=False, lock_state=lock_state)
         if not st:
             return None
-        live_failed = _common.failed_run_still_working(r, st)
+        live_failed = _common.failed_run_still_working(r, st, require_running_steps=True)
         row = {"run_id": st["run_id"], "name": st["name"], "status": st["status"],
                "terminal": _common.run_is_terminal(st["status"]) and not live_failed,
                "gate": (st["held_gate"] or {}).get("id"),
@@ -8831,6 +8833,8 @@ def act_list(_args):
                "runner_live": st["runner_live"]}  # A2 one-read law
         if live_failed:
             row["nodes_failed"] = len(st["failed_nodes"])
+        if _common.held_run_still_working(st):
+            row["nodes_running"] = _common.running_step_count(st)
         meta = jload(r / "run.json", {}) or {}
         # #57 census fold (QM digest, #52 pinned vocab — no renames): one field read
         # on the run.json this loop ALREADY loads (zero extra scans). Absent key or

@@ -16,6 +16,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -67,19 +68,43 @@ NODES = [
     {"id": "slow2", "type": "agent", "goal": "s2"},
 ]
 FDS = []
+PROCS = []
 
 
-def make_fixture(rid, *, live=True, stop=False, abort=False):
+def spawn_running_child(rid, nid, byid):
+    title = f"wf-ivag0-{rid}-{nid}-skey#a1"
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", title])
+    PROCS.append(proc)
+    rec = {"status": "running", "pid": proc.pid, "skey": title, "attempt": 1,
+           "spawn_cmd": f"python --continue {title}",
+           "efp": W.efp(byid, byid[nid]), "fp_rule_version": W.FP_RULE_VERSION,
+           "started": "2026-12-22T10:01:00+00:00"}
+    return rec
+
+
+def make_fixture(rid, *, live=True, stop=False, abort=False, working=True, exit_receipt=False):
     r = RUNS / rid
     (r / "nodes").mkdir(parents=True)
     (r / "gates").mkdir()
-    (r / "graph.json").write_text(json.dumps({"name": rid, "nodes": NODES}))
+    graph = {"name": rid, "nodes": NODES}
+    (r / "graph.json").write_text(json.dumps(graph))
     (r / "run.json").write_text(json.dumps({"name": rid, "started": "2026-12-22T10:00:00+00:00"}))
     byid = {n["id"]: n for n in NODES}
     for nid in ("dead1", "dead2", "dead3", "dead4"):
         (r / "nodes" / f"{nid}.json").write_text(json.dumps({
             "status": "failed", "error": "boom", "error_class": "provider_400",
             "efp": W.efp(byid, byid[nid])}))
+    if live and working:
+        (r / "nodes" / "slow1.json").write_text(json.dumps(spawn_running_child(rid, "slow1", byid)))
+    elif not working:
+        (r / "nodes" / "slow1.json").write_text(json.dumps({
+            "status": "done", "efp": W.efp(byid, byid["slow1"])}))
+    if exit_receipt:
+        (r / "runner_exit.json").write_text(json.dumps({
+            "reason": "blocked by failed bad", "outcome": "failed",
+            "at": "2026-12-22T10:06:00+00:00",
+            "graph_fingerprint": W.graph_fingerprint(graph),
+            "fp_rule_version": W.FP_RULE_VERSION}))
     if stop:
         (r / "stop.request").write_text("2026-12-22T10:05:00+00:00")
     if abort:
@@ -204,7 +229,46 @@ try:
     check("gone-runner failed run: status failed, terminal true",
           gone_st.get("status") == "failed" and gone_st.get("terminal") is True,
           json.dumps({k: gone_st.get(k) for k in ("status", "terminal")}))
+
+    # ---- a closing failure (lock held, no step working) stays terminal as on main
+    close_r = make_fixture("ivag0-closing", live=True, working=False)
+    close_st = W.run_state(close_r)
+    check("closing failure (live lock, all steps settled): stamp predicate false",
+          pred(close_r, close_st, require_running_steps=True) is False,
+          json.dumps({k: close_st.get(k) for k in ("status", "runner_live")}))
+    check("closing failure: door contract (steer/stop/kill) stays main's default",
+          pred(close_r, close_st) is True,
+          json.dumps({k: close_st.get(k) for k in ("status", "runner_live")}))
+    check("closing failure: no node is shown running",
+          W.running_step_count(close_st) == 0)
+    for label, payload in (
+            ("act_status", door.act_status({"run_id": close_r.name}) or {}),
+            ("act_list", next((x for x in (door.act_list({}) or {}).get("runs", [])
+                               if x.get("run_id") == close_r.name), {})),
+            ("dashboard view", api._view(close_r) or {})):
+        check(f"closing failure {label}: status failed, terminal true, no nodes_failed",
+              payload.get("status") == "failed" and payload.get("terminal") is True
+              and "nodes_failed" not in payload,
+              json.dumps({k: payload.get(k) for k in ("status", "terminal", "nodes_failed")}))
+    post_r = make_fixture("ivag0-postmortem", live=True, working=False, exit_receipt=True)
+    post_st = W.run_state(post_r)
+    check("terminal exit receipt with live on_exit lock: stamp predicate false",
+          pred(post_r, post_st, require_running_steps=True) is False,
+          json.dumps({k: post_st.get(k) for k in ("status", "runner_live")}))
+    post_payload = door.act_status({"run_id": post_r.name}) or {}
+    check("terminal exit receipt with live on_exit lock: terminal true",
+          post_payload.get("status") == "failed" and post_payload.get("terminal") is True,
+          json.dumps({k: post_payload.get(k) for k in ("status", "terminal")}))
 finally:
+    for proc in PROCS:
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
     for fd in FDS:
         try:
             fcntl.flock(fd, fcntl.LOCK_UN)

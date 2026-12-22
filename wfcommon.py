@@ -9091,26 +9091,59 @@ def run_is_terminal(status):
     return status in RUN_TERMINAL
 
 
-def failed_run_still_working(r, st, *, honor_abort=True):
+def running_step_count(st):
+    """How many ordinary nodes the read model currently shows as `running`.
+
+    `st["nodes"]` carries the derived per-node view (pending nodes with a
+    verified active spawn read `running`). A run whose runner still holds the
+    lock but has no step working is closing — terminal wake retries, an
+    on_exit postmortem after the exit receipt — and must not be painted live.
+    """
+    nodes = st.get("nodes") if isinstance(st, dict) else None
+    if not isinstance(nodes, dict):
+        return 0
+    return sum(1 for n in nodes.values()
+               if isinstance(n, dict) and n.get("status") == "running")
+
+
+def failed_run_still_working(r, st, *, honor_abort=True, require_running_steps=False):
     """True when a run reads `failed` but its runner is still working.
 
     One failed node rolls run_state up to `failed` while its sibling lanes keep
     running. The status word stays `failed` (wait/wakes/redrive and every
-    run_is_terminal reader keep main's vocabulary); only the API's `terminal`
-    stamp and the desktop's display translation consult this predicate, so
-    the run is not called closed while a verified runner is still working.
-    A `stop.request` or `abort.json` means the failure is already being closed
-    by the runner, so either one clears the predicate. The kill seam passes
-    honor_abort=False deliberately (est-sy342.175 FU1): an abort-flagged run
-    is doomed to `failed` but its live lanes still need the operator's only
-    remaining kill verb.
+    run_is_terminal reader keep main's vocabulary).
+
+    The door copies (steer/stop/kill) keep main's exact contract by default:
+    failed + runner live + no stop.request + no abort flag. They must not
+    change with the display fix. A `stop.request` means the failure is already
+    being closed; the kill seam passes honor_abort=False deliberately
+    (est-sy342.175 FU1): an abort-flagged run is doomed to `failed` but its
+    live lanes still need the operator's only remaining kill verb.
+
+    The API's `terminal` stamp passes require_running_steps=True: a live
+    runner with no step working is closing (terminal run.failed wake retries,
+    on_exit after the exit receipt), so the run stays terminal as on main and
+    the desktop renders Failed, never Running.
     """
     if not isinstance(st, dict) or st.get("status") != "failed" or not st.get("runner_live"):
+        return False
+    if require_running_steps and running_step_count(st) < 1:
         return False
     r = Path(r)
     if (r / "stop.request").exists():
         return False
     return not (honor_abort and run_abort_flag(r))
+
+
+def held_run_still_working(st):
+    """True when a run reads `held` while sibling steps are still running.
+
+    The status word stays `held` (the run belongs in the needs-you group with
+    its gate question); the API stamps nodes_running so the desktop can show
+    the live step count and keep the clock moving. A quiet held run has no
+    running step and stays byte-identical to main.
+    """
+    return isinstance(st, dict) and st.get("status") == "held" and running_step_count(st) > 0
 
 
 # ---------- T15 / w1-14: the liveness shadow (read-only, additive) ----------
@@ -11071,6 +11104,11 @@ def run_summary(runs, executed=None, live=None):
     counts = {"running": 0}
     for run in runs:
         status = run["status"]
+        # A live failed rollup is presented (and counted) as running: the
+        # terminal stamp is false for it across the whole census, so the
+        # summary is independent of which page a client happened to load.
+        if status == "failed" and run.get("terminal") is False:
+            status = "running"
         counts[status] = counts.get(status, 0) + 1
     if executed is not None:
         counts["executed"] = executed

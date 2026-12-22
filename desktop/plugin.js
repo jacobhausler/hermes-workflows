@@ -61,13 +61,22 @@ export const runIsTerminal = r => typeof r?.terminal === 'boolean' ? r.terminal 
  *  failed run whose runner is gone, an aborted run, a stopping run and an
  *  older server (terminal true or absent) are left byte-identical. */
 export const translateRun = run => {
-  if (!run || typeof run !== 'object' || run.status !== 'failed' || run.terminal !== false) return run
-  const failed = Number.isSafeInteger(run.nodes_failed) ? run.nodes_failed
-    : Array.isArray(run.failed_nodes) ? run.failed_nodes.length
-      : (run.nodes && typeof run.nodes === 'object')
-        ? Object.values(run.nodes).filter(n => n && n.status === 'failed').length
-        : 0
-  return { ...run, status: 'running', terminal: false, nodes_failed: failed, live_failed: true }
+  if (!run || typeof run !== 'object') return run
+  if (run.status === 'failed' && run.terminal === false) {
+    const failed = Number.isSafeInteger(run.nodes_failed) ? run.nodes_failed
+      : Array.isArray(run.failed_nodes) ? run.failed_nodes.length
+        : (run.nodes && typeof run.nodes === 'object')
+          ? Object.values(run.nodes).filter(n => n && n.status === 'failed').length
+          : 0
+    return { ...run, status: 'running', terminal: false, nodes_failed: failed, live_failed: true }
+  }
+  // Held stays `held` (needs-you group + gate question); a live held run with
+  // running steps carries the read model's nodes_running count so clocks and
+  // timeline advance while quiet held runs are untouched.
+  if (run.status === 'held' && Number.isSafeInteger(run.nodes_running) && run.nodes_running > 0) {
+    return { ...run, live_held: true }
+  }
+  return run
 }
 
 async function api(path, opts) {
@@ -512,16 +521,19 @@ const verdictWord = run => {
   }
   return cls
 }
-// A live failed rollup (translated once at the API entry) carries its failed
-// count beside the running word on every status-word surface.
-const liveFailedSuffix = run => run?.live_failed === true
+// A live failed rollup carries its failed count beside the running word; a
+// live held run carries its running-step count beside the held word. Both are
+// translated once at the API entry.
+const liveCountSuffix = run => run?.live_failed === true
   && Number.isSafeInteger(run.nodes_failed) && run.nodes_failed > 0
-  ? ` · ${run.nodes_failed} failed` : ''
+  ? ` · ${run.nodes_failed} failed`
+  : run?.live_held === true && Number.isSafeInteger(run.nodes_running) && run.nodes_running > 0
+    ? ` · ${run.nodes_running} running` : ''
 // The run-scoped public state word: activity-qualified running, the class of a
 // terminal ending, the table's Finished, every other raw status its exact word.
 const runStatusLabel = (run, stale = false) => stale ? staleLabel(run?.status)
   : (run?.status === 'running' ? activityLabel(idleS(run?.metrics))
-    : verdictWord(run) || statusLabel(run?.status)) + liveFailedSuffix(run)
+    : verdictWord(run) || statusLabel(run?.status)) + liveCountSuffix(run)
 const countCell = (n, fallback) => Number.isSafeInteger(n) && n >= 0 ? String(n) : fallback
 const exactCount = n => countCell(n, '—')
 function tokenMag(n) {
@@ -1153,7 +1165,6 @@ export function runsIndexFetcher(request) {
     const seen = new Set()
     let offset = 0
     let pages = 0
-    let liveFailed = 0
     for (;;) {
       if (cancelled()) throw new Error('workflows census fetch cancelled')
       const page = await request(`/runs?offset=${offset}&limit=${RUNS_PAGE_SIZE}`)
@@ -1163,9 +1174,7 @@ export function runsIndexFetcher(request) {
       for (const r of rows)
         if (r && typeof r.id === 'string' && !seen.has(r.id)) {
           seen.add(r.id)
-          const translated = translateRun(r)
-          if (translated !== r) liveFailed++
-          index.push(translated)
+          index.push(translateRun(r))
         }
       if (!first) first = page
       const total = typeof first.total === 'number' ? first.total : null
@@ -1180,15 +1189,10 @@ export function runsIndexFetcher(request) {
     }
     // The global summary (total/counts/roots) rides through UNTOUCHED from the
     // first page — it describes the whole census and stays distinct from the
-    // locally loaded rows; `loaded` makes the coverage honest. Only the
-    // translated live-failed rows move the summary's failed/running counts.
-    let counts = first?.counts
-    if (liveFailed && counts && typeof counts === 'object') {
-      counts = { ...counts }
-      if (Number.isSafeInteger(counts.failed)) counts.failed = Math.max(0, counts.failed - liveFailed)
-      counts.running = (Number.isSafeInteger(counts.running) ? counts.running : 0) + liveFailed
-    }
-    return { ...first, ...(liveFailed && counts ? { counts } : {}), runs: index, loaded: index.length }
+    // locally loaded rows; `loaded` makes the coverage honest. The server
+    // counts a live failed rollup as running over the complete census, so the
+    // global running total never depends on which pages this client loaded.
+    return { ...first, runs: index, loaded: index.length }
   }
 }
 
@@ -1455,7 +1459,8 @@ export function directivePhrase(run, stale = false) {
   if (run?.status === 'held') {
     const resolved = originLabel(run.owner, run.owner_profile)
     const owner = typeof resolved === 'string' && resolved.trim() ? resolved.trim() : 'unknown'
-    return { text: owner === 'unknown' ? 'Held — owner unknown' : `Held — awaiting @${owner}`, ink: DIRECTIVE_INK.held }
+    const base = owner === 'unknown' ? 'Held — owner unknown' : `Held — awaiting @${owner}`
+    return { text: base + liveCountSuffix(run), ink: DIRECTIVE_INK.held }
   }
   return { text: runStatusLabel(run), ink: DIRECTIVE_INK[run?.status] || 'var(--wf-status-neutral)' }
 }
@@ -1559,7 +1564,7 @@ function DirectiveBody({ id }) {
   const uid = useId()
   const bodyId = `wf-directive-body-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`
   // idle seconds on live chips / item vitals move between the 4 s refetches
-  useTick(!!data && data.status === 'running')
+  useTick(!!data && (data.status === 'running' || data.live_held === true))
   // data WINS over error. A refetch failure with a cached success keeps
   // showing the last good card (slightly stale beats dead text); the error
   // card only renders when NOTHING was ever fetched, and its Retry read is a
@@ -2304,6 +2309,8 @@ function pillFacts(run) {
   const bits = [pillProgress(run)]
   const f = Number.isSafeInteger(run?.nodes_failed) && run.nodes_failed > 0 ? run.nodes_failed : null
   if (f != null) bits.push(`${f} failed`)
+  if (run?.live_held === true && Number.isSafeInteger(run.nodes_running) && run.nodes_running > 0)
+    bits.push(`${run.nodes_running} running`)
   if (Number.isSafeInteger(run?.notices) && run.notices > 0) bits.push(`${run.notices} notices`)
   return { word, bits }
 }
@@ -2412,6 +2419,7 @@ export function pillFitName(el, label) {
  *  glyph beside it. P08/D3: pill-embedded GateActions stay DELETED — gate
  *  release lives on the expanded tray row (one release surface). */
 export function Pill({ run, sid, open, onToggle }) {
+  useTick(run?.live_held === true)
   const st = String(run?.status || '').toLowerCase()
   const tone = NODE_TONE[st] || NODE_TONE.pending
   const name = displayTitle(run)
@@ -2737,7 +2745,7 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
           onClick: toggle, children: displayTitle(r)
         }, 'name'),
         jsx('span', { 'aria-hidden': true, className: 'wf-tray-glyph', style: { color: ink }, children: statusGlyph(st) }, 'glyph'),
-        jsx('span', { className: 'wf-tray-status', style: { color: ink }, children: r.live_failed ? runStatusLabel(r) : statusLabel(r.status) }, 'chip'),
+        jsx('span', { className: 'wf-tray-status', style: { color: ink }, children: (r.live_failed || r.live_held) ? runStatusLabel(r) : statusLabel(r.status) }, 'chip'),
         facts.length ? jsx('span', { className: 'wf-tray-facts', children: facts.join(' · ') }, 'facts') : null,
         // The template word is secondary metadata — muted, after the facts;
         // the full lane_key chip stays so a team-prefixed key reads whole
@@ -6194,7 +6202,7 @@ function Timeline({ detail }) {
     // Tab scrolls to the compact button before its detail expands.
     if (focused != null) focusedClock.current?.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [focused])
-  useTick(detail.status === 'running') // only a verified runner advances the clock
+  useTick(detail.status === 'running' || detail.live_held === true) // only a verified runner advances the clock
   const ev = detail.events || []
   const t0 = ev.length ? parseTime(ev[0].ts) : null
   if (!t0) return null
@@ -6237,7 +6245,7 @@ function Timeline({ detail }) {
       spans.set(e.node, { id: e.node, start: ts, end: ts, kind: 'node', status: 'skipped', startEvent: e.event, endEvent: e.event })
     }
   }
-  const live = detail.status === 'running'
+  const live = detail.status === 'running' || detail.live_held === true
   const now = live ? Date.now() : last
   const endsAtNow = live && now >= last
   const total = Math.max(last, now) - t0
@@ -6605,6 +6613,7 @@ function copyNavHandle(setCopied, handle, which) {
  *  copying writes, and the receipt keeps main's wording. The Trail history is
  *  the menu's disclosure, not a bar of its own. */
 function RecordHeader({ detail }) {
+  useTick(detail.status === 'running' || detail.live_held === true)
   const selection = useValue($selNode)
   const sel = selection?.runId === detail.id ? selection : null
   const [menuOpen, setMenuOpen] = useState(false)
@@ -6955,7 +6964,7 @@ function IncidentBanner({ detail }) {
  *  every fact it summarises. Absent values print the word '—' rather than a
  *  zero — a run with no published cost is not a free run. */
 function RunSummary({ detail, variant = 'strip' }) {
-  useTick(String(detail.status || '') === 'running')
+  useTick(detail.status === 'running' || detail.live_held === true)
   const nodes = detail.nodes || {}
   const defs = detail.graph?.nodes || []
   // est-qi1sq (#39 zero state): a run whose graph published no nodes is its
@@ -8114,7 +8123,7 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
             thisChat ? jsx('span', { className: 'wf-fleet-chat-rail', children: '· this chat' }) : null,
             held && !hasReceipt ? jsx('span', {
               className: 'wf-fleet-held-status',
-              children: `${HELD_GLYPH} Held${dwell ? ` · ${dwell}` : ''}`
+              children: `${HELD_GLYPH} Held${dwell ? ` · ${dwell}` : ''}${run.live_held && Number.isSafeInteger(run.nodes_running) && run.nodes_running > 0 ? ` · ${run.nodes_running} running` : ''}`
             }, 'held-status') : null,
             rail || widthTier === 'compact' ? null : ask
           ]
@@ -8252,6 +8261,7 @@ export function WorkflowsPane({ landing = false } = {}) {
   const runtimeSid = useValue(focusAtom(host?.state?.focusedSessionId))
   const storedSid = useValue(focusAtom(host?.state?.focusedStoredSessionId))
   const runs = data?.runs || []
+  useTick(runs.some(r => r && r.live_held === true))
   // Fleet landing (2.1 consolidation): pills All/Held/Interrupted/Running/
   // Finished correspond 1:1 to identically named sections; All is their
   // union. Uncapped index; held-first attention ordering; every row keeps

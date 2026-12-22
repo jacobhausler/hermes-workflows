@@ -31,6 +31,7 @@ class GraphRevisionProjection(unittest.TestCase):
             run_state=lambda _run_dir, **_kwargs: state,
             run_is_terminal=lambda _status: False,
             failed_run_still_working=lambda *_a, **_k: False,
+            held_run_still_working=lambda *_a, **_k: False,
             graph_revision=wfcommon.graph_revision,
         )
         setattr(plugin_api, "_workflow_common", lambda: common)

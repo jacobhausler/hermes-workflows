@@ -82,16 +82,20 @@ assert.equal(detail.status, 'running', 'run detail is translated as running')
 assert.equal(detail.nodes.bad1.status, 'failed', 'a failed node still shows failed inside the graph')
 assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritten by the run translation')
 
-// Row entry: runsIndexFetcher translates rows and moves the census bucket.
+// Row entry: runsIndexFetcher translates rows and leaves the server's
+// complete-census summary untouched (run_summary already counts a live failed
+// rollup as running across the whole census).
 {
+  const serverCounts = { failed: 0, running: 1, live: 1 }
   const out = await mod.runsIndexFetcher(async () => ({
-    runs: [rawRow], total: 1, counts: { failed: 1, running: 0, live: 0 }
+    runs: [rawRow], total: 1, counts: serverCounts
   }))()
   assert.equal(out.runs[0].status, 'running', 'runsIndexFetcher translates list rows')
   assert.equal(out.runs[0].terminal, false)
   assert.equal(out.runs[0].nodes_failed, 4)
-  assert.equal(out.counts.failed, 0, 'census count moves out of failed')
+  assert.equal(out.counts.failed, 0, 'census count arrives from the server already moved')
   assert.equal(out.counts.running, 1, 'census count joins running')
+  assert.equal(out.counts, serverCounts, 'fetcher does not patch the whole-census summary')
 }
 // Detail entry: runQuery's real queryFn translates the API detail.
 {
@@ -177,13 +181,14 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
   ].join('\n')
   const Timeline = new Function(
     'useValue', 'useTick', 'cn', 'box', 'label', 'Vitals', 'jsx', 'jsxs',
-    '$selNode', '$fanItem', '$fanExpanded', 'ItemChips', 'Fragment',
+    '$selNode', '$fanItem', '$fanExpanded', 'ItemChips', 'Fragment', 'runIsLive',
     'function box(c,...k){return k.length===1?jsx("div",{className:c,children:k[0]}):jsxs("div",{className:c,children:k})} ' +
     'const useState = v => [v, () => {}], useRef = () => ({}), useId = () => "test", useEffect = () => {}, TimelineAxis = () => null; ' +
     code + '; return Timeline'
   )(() => null, () => {}, (a, ...k) => [a, ...k].filter(Boolean).join(' '),
     undefined, undefined, 'Vitals', jsx, jsxs,
-    { get: () => null, set() {} }, { get: () => null, set() {} }, { get: () => null, set() {} }, 'ItemChips', 'Fragment')
+    { get: () => null, set() {} }, { get: () => null, set() {} }, { get: () => null, set() {} }, 'ItemChips', 'Fragment',
+    mod.runIsLive || (r => r?.status === 'running'))
   const tones = new Function(`${constGrab('EDGE_TONE')}\n${constGrab('NODE_TONE')}; return NODE_TONE`)()
   const tree = Timeline({ detail })
   const titles = walk(tree).map(n => n.props?.title).filter(x => typeof x === 'string')
