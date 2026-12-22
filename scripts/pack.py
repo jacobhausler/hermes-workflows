@@ -346,6 +346,8 @@ DENIED_PATHS = frozenset({
     "tests/test_gate_lint_477.py",
     "tests/test_golden_seat_no_inherited_identity_862.py",
     "tests/test_harness_probe_and_park_races.py",
+    # est-h2pna: reads the denied fake bd store like its three bead-close siblings.
+    "tests/test_include_after_h2pna.py",
     "tests/test_lane_recover_8edcc9bf.py",
     "tests/test_mechanic_admission_gate_104.py",
     "tests/test_motion_record_binding.mjs",

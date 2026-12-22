@@ -2924,7 +2924,9 @@ def _unbound_include_refs(graph, provenance):
         nid = node.get("id", "")
         if not any(nid.startswith(a) for a in aliases):
             continue
-        for text in _common._include_texts(node):
+        for text in (_common._include_texts(node)
+                     + [_common._include_get(node, p)
+                        for _l, p in _common._include_bead_close_fields(node)]):
             m = _RUN_REF.search(text)
             if m:
                 return {"error": (
@@ -4181,6 +4183,37 @@ _RUN_REF = _common._INCLUDE_RUN_REF
 _RUN_KEY = _common._INCLUDE_RUN_KEY
 
 
+def _bc_rendered_check(node):
+    """est-h2pna: the door's existing bead_close checks applied to the RENDERED
+    value (run_context map mode renders after _validation_error). Same shapes:
+    plain store path, id non-empty with no whitespace, non-empty actor, and no
+    bare {FIELD} item token in id/actor on a non-fan-out node."""
+    bc = node.get("bead_close")
+    if not isinstance(bc, dict):
+        return
+    nid = node.get("id")
+    st_ = bc.get("store")
+    if isinstance(st_, str) and ("\x00" in st_ or "\n" in st_):
+        raise ValueError(f"node {nid!r} bead_close.store rendered to an invalid "
+                         "plain path (no NUL/newline)")
+    bi_ = bc.get("id")
+    if isinstance(bi_, str):
+        if not bi_.strip():
+            raise ValueError(f"node {nid!r} bead_close.id rendered empty")
+        if any(c.isspace() for c in bi_):
+            raise ValueError(f"node {nid!r} bead_close.id {bi_!r} contains "
+                             "whitespace after rendering (it rides the store "
+                             "read-back argv)")
+    if "actor" in bc and isinstance(bc.get("actor"), str) and not bc["actor"].strip():
+        raise ValueError(f"node {nid!r} bead_close.actor rendered empty")
+    if not node.get("fanout") and any(
+            _common._RE_BC_ITEM_TOKEN.search(str(bc.get(k) or ""))
+            for k in ("id", "actor") if isinstance(bc.get(k), str)):
+        raise ValueError(f"node {nid!r} bead_close id/actor carries a {{FIELD}} "
+                         "token after run_context rendering — nothing resolves "
+                         "the token on a solo/echo commit")
+
+
 def _bind_run_context(graph, binding, *, library_sourced=False):
     """Resolve a launch binding on a post-defaults copy, before persistence.
 
@@ -4208,6 +4241,8 @@ def _bind_run_context(graph, binding, *, library_sourced=False):
                 texts.append(("fanout.goal", fo.get("goal")))
                 texts += [("fanout.items[%d].goal" % i, it.get("goal"))
                           for i, it in enumerate(fo.get("items", [])) if isinstance(it, dict)]
+            texts += [(lbl, _common._include_get(node, p))
+                      for lbl, p in _common._include_bead_close_fields(node)]
             for label, text in texts:
                 if isinstance(text, str):
                     m = _RUN_REF.search(text)
@@ -4269,6 +4304,16 @@ def _bind_run_context(graph, binding, *, library_sourced=False):
                         f"run_context[{key!r}] must not contain braces when bound into a "
                         "fan-out goal — the runner re-interpolates fan-out goals per item")
         return out
+
+    def _render_bc(n):
+        # est-h2pna: bead_close store/id/actor join the run_context map surface;
+        # the rendered value carries the door's existing shape checks.
+        for _lbl, _p in _common._include_bead_close_fields(n):
+            n = _common._include_set(n, _p, render(_common._include_get(n, _p),
+                                                   fanout=False))
+        _bc_rendered_check(n)
+        return n
+
     if library_sourced:
         nodes = []
         for original in graph["nodes"]:
@@ -4278,6 +4323,7 @@ def _bind_run_context(graph, binding, *, library_sourced=False):
                 n = _common._include_set(n, path, render(
                     _common._include_get(original, path),
                     fanout=label.startswith("fanout.") or (label == "goal" and fan)))
+            n = _render_bc(n)
             nodes.append(n)
         return dict(graph, nodes=nodes)
     nodes = []
@@ -4308,6 +4354,7 @@ def _bind_run_context(graph, binding, *, library_sourced=False):
                                    if isinstance(item, dict) and isinstance(item.get("goal"), str)
                                    else item for item in fanout["items"]]
             n["fanout"] = fanout
+        n = _render_bc(n)
         nodes.append(n)
     return dict(graph, nodes=nodes)
 

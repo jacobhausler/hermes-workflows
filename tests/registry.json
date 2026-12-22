@@ -1416,6 +1416,13 @@
     "after": []
   },
   {
+    "case": "test_include_after_h2pna.py",
+    "tier": 1,
+    "burn": "est-h2pna",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_inputs_0923.py",
     "tier": 1,
     "burn": "est-2ek.1.762",

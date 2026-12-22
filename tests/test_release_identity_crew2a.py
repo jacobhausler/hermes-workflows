@@ -454,6 +454,10 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # 2.7.0 — new graph keys => feature floor per AGENTS 4d.
                        # Retires itself when the next cut folds the fragment.
                        "927": "minor",
+                       # est-h2pna: include[].after is a new authoring key on include
+                       # directives (plus seeded bead_close render and a new knob) =>
+                       # feature floor. Retires when the next cut folds the fragment.
+                       "100": "minor",
                        # est-d2gfl (#99): quorum_mode "settle" is new fan-out
                        # authoring surface (new accepted value + commit policy)
                        # => feature floor. Retires itself when the next cut
