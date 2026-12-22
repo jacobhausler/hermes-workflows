@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -25,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 import wf
 import wf_test_isolation
+import wf_caller_scrub as _scrub
+_scrub.scrub_caller_identity()
 
 spec = importlib.util.spec_from_file_location('stop_door', ROOT / '__init__.py')
 door = importlib.util.module_from_spec(spec)
@@ -110,6 +113,37 @@ class StopRequestGeneration(unittest.TestCase):
         self.assertTrue(reply.get('ok'), reply)
         self.assertFalse((run / 'stop.request.consumed').exists())
         self.assertEqual(seen, [False])
+
+    def test_amend_then_wait_restarts_a_stopped_run(self):
+        # est-rmatq: a real detached runner. `wait` alone leaves a stopped run
+        # stopped; after an amend the same `wait` starts it and keeps `a`.
+        def state(rid):
+            s = common.run_state(self.root / rid)
+            return s['status'], s['nodes']['a']['status']
+
+        def until(rid, want):
+            end = time.monotonic() + 20
+            while state(rid) != want and time.monotonic() < end:
+                time.sleep(0.05)
+            self.assertEqual(state(rid), want)
+
+        timer = {'id': 't', 'type': 'gate', 'after': ['a'], 'wait': {'wait_s': 600}}
+        rid = door.act_run({'graph': {'name': 'resume', 'nodes': [
+            {'id': 'a', 'type': 'echo', 'output': {'x': '1'}}, timer]}})['run_id']
+        self.addCleanup(door.act_stop, {'run_id': rid})
+        until(rid, ('running', 'done'))
+        first = (self.root / rid / 'nodes' / 'a.json').read_bytes()
+        door.act_stop({'run_id': rid})
+        until(rid, ('stopped', 'done'))
+        self.assertEqual(door.act_wait({'run_id': rid, 'timeout': 1})['status'], 'stopped')
+        reply = door.act_amend({'run_id': rid, 'patch': {'nodes': {'t': {'wait': {'wait_s': 601}}}}})
+        self.assertTrue(reply.get('ok'), reply)
+        self.assertIn('`wait`', reply['hint'])
+        self.assertEqual(state(rid)[0], 'stopped')
+        self.assertEqual(door.act_wait({'run_id': rid, 'timeout': 1})['status'], 'running')
+        self.assertEqual((self.root / rid / 'nodes' / 'a.json').read_bytes(), first)
+        door.act_stop({'run_id': rid})
+        until(rid, ('stopped', 'done'))
 
     def test_runner_unlinks_both_stop_slots_on_consume(self):
         # The consume boundary owns the marker: the amended generation deletes
