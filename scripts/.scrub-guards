@@ -109,7 +109,7 @@ regex:^\[CONTRIBUTING\.md\]\(https://github\.com/jacobhausler/hermes-workflows/b
 scripts/vendor/archify/renderers/shared/generated-brand-marks.mjs
 
 # ---- est-q2nwx: owner pr-compliance gate text (main tip 6ee8fba, CI run 37949429728) ----
-# The owner's own pr-compliance gate (haus-docs rules/pr-diagram-standard.md v0.2 C1/C2)
+# The shipped pr-compliance gate (.github/PULL_REQUEST_TEMPLATE.md v0.2 C1/C2)
 # SHIPS these two public repo artifacts; the flagged vocabulary is the gate's mandated
 # citation/exemption text, not a private string. Line-anchored (not file-guarded) so any
 # future stray hit elsewhere in these files still fires. GUARD, per AGENTS.md rule 4.
@@ -126,12 +126,10 @@ scripts/vendor/archify/renderers/shared/generated-brand-marks.mjs
 # hits were pinned by file:LINE and every later wf.py edit shifted them — the exact
 # rot est-o8c6o already diagnosed. Re-anchored by FEATURE TOKEN per the playbook
 # (a stray hit without a feature token still fires; the est-867 fixture proves it):
-# bead/bd = the shipped public bead_close grammar naming; haus-docs = the joint-eng
-# protocol citation surface (issue #174). GUARD, per AGENTS.md rule 4.
+# bead/bd = the shipped public bead_close grammar naming. GUARD, per AGENTS.md rule 4.
 regex:bead
 regex:\bbd\b
 regex:est-13z1
-regex:haus-docs
 tests/fake_bd_close_13z1.py
 tests/test_bead_close_claim_13z1.py
 # ---- est-ikeon (2026-10-21): the bead_close gate on the skip-pass + on_exit edges ----
@@ -143,14 +141,6 @@ tests/test_bead_close_claim_13z1.py
 # exactly like tests/test_bead_close_claim_13z1.py: the est-867 lesson is that file:LINE
 # anchors rot on the next edit of a test that is meant to be extended. GUARD, per AGENTS.md rule 4.
 tests/test_skip_pass_bead_close_ikeon.py
-# ---- est-o8c6o (2026-10-11): the diff-scoped gate re-worded the ::error:: line ----
-# est-q2nwx's line anchor (:32) went stale because the diff-scope re-word moved the
-# citation line and kept the same mandated standard citation. Anchored by the citation
-# phrase itself instead of a line number, so any future re-word that keeps the citation
-# stays guarded and any stray hit WITHOUT the citation still fires. GUARD, per AGENTS.md
-# rule 4 - same class as est-q2nwx.
-regex:haus-docs rules/pr-diagram-standard
-
 # ---- hw-83v (2026-10-21): amend-handoff truth test fixture ----
 # GUARD. tests/test_amend_handoff_truth_83v.py feeds a SYNTHETIC config (model
 # aliases + worker/manager/frontier mappings) purely to exercise the amend
@@ -204,13 +194,6 @@ tests/proof-harness/captured/bd_2026-11-13-iqf/set-2/manifest.json
 tests/proof-harness/captured/bd_2026-11-13-qri/contents/01-pane-runs.txt
 tests/proof-harness/captured/bd_2026-11-13-qri/identity.json
 tests/proof-harness/captured/bd_2026-11-13-qri/report.json
-# ---- bd_2026-11-13-33h: ui2-proof historical_snapshot fixture identity ----
-# The graph case's pinned-fixture row must name the estate fixture path
-# VERBATIM: the driver refuses the capture unless the on-disk bytes match the
-# sha256 pin, so placeholder-izing the path would make the real-app proof
-# point at nothing. One anchored row (the fixture line inside cases.json).
-regex:"fixture": "[^"]*ui2/synthesis/fixtures-real/
-
 # s20-native-composed (proof-harness cli-identity fixtures): verbatim public
 # `hermes --help` text, pinned byte-for-byte (sha256 rows in
 # tests/proof-harness/fixtures/cli-identity/manifest.json) and consumed by the

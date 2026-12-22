@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """bd_2026-11-13-kwb: the core-registry handoff for a no-procfs owned Stop.
 
-The Darwin counterexample (Wave M receipt 20990101-000124-fixture, evidence/
-teardown-recovery.log): a core-registered background job of a workflow seat
+The Darwin counterexample (a field receipt 20990101-000124-fixture): a
+core-registered background job of a workflow seat
 (its own session/PGID) survived a committed `run.stopped` and a runner exit 0
 — it reparented to PID 1 and every runner channel that could still find it
 reads /proc, which macOS does not have. These legs drive the ACTUAL new code

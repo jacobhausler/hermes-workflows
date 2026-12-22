@@ -1001,7 +1001,7 @@ check("13a FU8: an EMPTY hook platform falls back to the runner's stamp — the 
 # itself — with NO patching: the door callback IS the real registrant
 # (door._notice_tool_result), bound as ours through the production seam
 # (`register()`'s bind_own_registrant call site, invoked directly here). The
-# shapes are the review's probes (hw-lanes/spoolfu2/t/review/r2/probe_b1.py):
+# shapes are the review's probes:
 # single / comp_first / comp_after. FU-3: the re-offer keys on registrant
 # ORDER — a callback ordered AFTER ours can never swallow our placement, so
 # the after-ordered shape presents exactly once (the presence rule `len >= 2`
@@ -1010,7 +1010,7 @@ check("13a FU8: an EMPTY hook platform falls back to the runner's stamp — the 
 # unreadable registrant set) is pinned directly — the old battery never
 # reached the except arm (the zero case passes through the len arithmetic), so
 # the `except: return True` mutation MG survived the whole battery
-# (t/review/r2/probe_failtoward.py).
+# (the fail-toward-registrant case).
 door._notice_turn_start(session_id=OWNER)
 _ns13 = door._notice_spool
 _bind13 = getattr(_ns13, "bind_own_registrant", None)   # absent at origin/main:

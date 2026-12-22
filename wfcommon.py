@@ -2630,7 +2630,7 @@ def budget_shape_errors(b, where):
 
 
 # ---------- #475: hold-vs-wall invariant — a hold longer than every lane is a trap ----------
-# pstack-autopilot-stack receipt (2026-10-19): an owners lane with timeout 10800
+# Field receipt (2026-10-19): a lane with timeout 10800
 # serially shepherded sub-WOF runs whose operator gates could hold 86400 — mid-collection
 # lane death, discovered only at the wall. The collision is graph-statically decidable:
 # a `hold_timeout` is the ceiling of a gate's hold window, and every lane in the graph
@@ -8894,7 +8894,7 @@ def seat_wait_view(per_index, now_s=None):
     # the "oldest" wait were scan luck; str(idx) is unique within the node's view,
     # so the key cannot tie (string compare, not numeric — totalness is the law,
     # naturalness isn't). Peer law is the same shape: ORDER BY COALESCE(started_at,
-    # -1) DESC, id DESC (iw-recon runRepository.ts:143/:413).
+    # -1) DESC, id DESC (the peer SQL total-order law).
     oldest = min(per_index.items(),
                  key=lambda kv: (str(kv[1].get("since") or ""), str(kv[0])))[1]
     start = _iso_epoch(oldest.get("since"))

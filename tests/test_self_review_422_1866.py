@@ -4,8 +4,7 @@
 Field evidence: hermes-workflows#245 reconcile tried the formal REQUEST_CHANGES
 review as the shared credential WHO IS ALSO the PR author — the POST answered
 HTTP 422 with the verbatim errors text "Can not request changes on your own
-pull request" (receipt: the ra-pr-deep reconcile work dir, review-refused.json,
-PR at e08513f8a5ed2fd325f0d5c5afc9d18bf9d1bebf). The verified fallback that DID
+pull request" (receipt: PR at e08513f8a5ed2fd325f0d5c5afc9d18bf9d1bebf). The verified fallback that DID
 land the verdict on #245: the live marker comment 6019510641 PATCHed + the
 `changes-requested` label, both read back — and no merge happened.
 

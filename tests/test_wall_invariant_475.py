@@ -2,7 +2,7 @@
 """#475: hold_timeout vs lane-wall collision is graph-statically decidable — the
 admission refuses a gate that can outlive EVERY lane of its own graph (new surfaces
 only, R10), and the doors warn when a specific after-consumer's wall sits under a
-gate's hold. The receipt: an owners lane (timeout 10800) shepherding human gates
+gate's hold. A long-hold lane (timeout 10800) shepherding human gates
 that hold up to 86400 died mid-collection — structurally guaranteed, discovered
 only at the wall."""
 import copy

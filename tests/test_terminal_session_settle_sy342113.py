@@ -1172,7 +1172,7 @@ def leg_viii():
         # C' (est-sy342.125 review 1): the LOCK width, pinned. A first home
         # whose store sits under a live BEGIN EXCLUSIVE writer answers
         # `read_failed:OperationalError` (sqlite "database is locked" — the
-        # probe at lane t/probe/probe_shapes.py measured 5.01 s at timeout 5,
+        # probe measured 5.01 s at timeout 5,
         # instant at the settle's own bounded read). A lock is an ANSWER: the
         # walk MUST stop there, and the row MUST record it, never the next
         # home's. MB4 (walk also on read_failed:*) reddens exactly this check.

@@ -3,7 +3,7 @@
 idle_s=null for profile-routed fanout children, because the door's cumulative-metrics
 fold (act_status) read ONLY the caller's state.db. The children live in the TARGET
 profile's state.db (proven live case: run 20990101-000016-fixturexxxxxxxxxxxxxxxxx,
-4 zap-routed readers with 13/22/12/17 api calls, door showed zero).
+4 seat-a-routed readers with 13/22/12/17 api calls, door showed zero).
 
 S1  the fold seam run_child_metrics finds rows that live in a routed node's OWN
     profile home (pre-fix: child_metrics(run_id) alone returns {}).
@@ -80,13 +80,13 @@ with tempfile.TemporaryDirectory() as t1:
     launcher_home = base / "launcher"
     launcher_home.mkdir()
     seed_db(launcher_home, [])                     # launcher DB exists but holds NOTHING
-    zap_home = base / "profiles" / "zap"
-    seed_db(zap_home, [(f"wf:{RUN}:readers:0:abcd.1111#a0", 13, 27),
+    seat_a_home = base / "profiles" / "seat-a"
+    seed_db(seat_a_home, [(f"wf:{RUN}:readers:0:abcd.1111#a0", 13, 27),
                        (f"wf:{RUN}:readers:1:abcd.2222#a0", 22, 35)])
     run_home = launcher_home / "workflows" / RUN
     make_run(run_home, {
-        "readers.0": {"status": "done", "profile": "zap", "profile_home": str(zap_home)},
-        "readers.1": {"status": "done", "profile": "zap", "profile_home": str(zap_home)},
+        "readers.0": {"status": "done", "profile": "seat-a", "profile_home": str(seat_a_home)},
+        "readers.1": {"status": "done", "profile": "seat-a", "profile_home": str(seat_a_home)},
     })
     # Pre-fix behavior, pinned honestly: the naive fold over the launcher DB sees nothing.
     import wfcommon

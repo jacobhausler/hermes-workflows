@@ -97,9 +97,9 @@ check(
 check(
     "meter_owner: owner.profile, owner.seat, top-level profile and top-level seat all answer",
     W.meter_owner(mkrun("op", {"owner": {"profile": "hermes"}})) == "hermes"
-    and W.meter_owner(mkrun("os", {"owner": {"seat": "zap"}})) == "zap"
+    and W.meter_owner(mkrun("os", {"owner": {"seat": "seat-a"}})) == "seat-a"
     and W.meter_owner(mkrun("p", {"profile": "hermes"})) == "hermes"
-    and W.meter_owner(mkrun("s", {"seat": "zap"})) == "zap",
+    and W.meter_owner(mkrun("s", {"seat": "seat-a"})) == "seat-a",
 )
 check(
     "meter_owner: precedence is owner.profile > owner.seat > profile > seat",

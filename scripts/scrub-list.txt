@@ -15,6 +15,11 @@
 # --- Discord snowflake ids (18-19 digits starting 15) ---
 \b15\d{16,17}\b
 # --- estate / internal vocabulary ---
+# private lane/receipt subpaths and seat-as-fixture shapes (review 328)
+\b(?:hw-lanes|iw-recon|ra-work|ui2/synthesis|haus-docs)\b
+/private/tmp/[A-Za-z0-9_.-]{3,}
+(?:/home/hermes|/Users/home)(?:/|\b)
+["'](?:profile|seat)["']\s*:\s*["'](?:zap|clinker|gh-dispatch|haus-keeper|beadguy)["']
 \bbd\b|\bbeads?\b
 \bsops\b
 \nomad\b|NOMAD_[A-Z_]+

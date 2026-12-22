@@ -828,8 +828,8 @@ def _notice_spool():
         return _NOTICE_SPOOL
 
 # ---------- wake-burst coalescer with trailing re-check (est-zmizd) ----------
-# Ported shape: atbrace:hjs-epl / iw-recon hermes_workflows/hooks.py:50-179
-# (SYNTHESIS.md #12): a cross-process mtime-style debounce so a fan-out /
+# Ported shape (peer reference): a cross-process mtime-style debounce so a
+# fan-out /
 # straggler wake burst costs the owner a bounded number of turns. The audited
 # shape DROPS every suppressed event; a dropped tail is a lost transition, so
 # this port never drops: a suppressed wake records a PENDING TRAILING RE-CHECK

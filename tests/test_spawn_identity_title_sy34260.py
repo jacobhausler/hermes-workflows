@@ -426,7 +426,7 @@ check("(g2) a FRESH runner ADOPTS the re-fired live child instead of re-launchin
 def lock_holder(run_dir):
     """est-sy342.79 item 1: the cross-namespace twin needs a live pid holding the run's
     flock — but NOT behind a `flock <lock> sleep 120` wrapper: this seat's flock(1) FORKS
-    (red proof in the PR receipt: the child pid is in
+    (red proof: the child pid is in
     /proc/<flock-pid>/task/<flock-pid>/children, and it was still holding the lock after
     the wrapper was terminated and the run dir deleted). The fixture holds with a direct
     fcntl.flock in ONE child it owns, so terminate is sufficient and the holder is

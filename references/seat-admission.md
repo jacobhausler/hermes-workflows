@@ -46,7 +46,7 @@ incidents that bought each rule.
   deadline/abort between tries, and abort is rechecked under BOTH locks
   atomically with ticket creation — a cancel landing at any earlier moment is
   decided at the creation instant; r3 extended the same poll contract to the
-  parent's admit mutex (probe `parent-admit-lock-probes.json`).
+  parent's admit mutex (the reviewer's probe).
 - **est-2ek.1.856 — the band.** Cap resolution bounds the knob to [4, 128] (or the `0`
   off-sentinel) through the ONE validator (`wfcommon.seat_max_seats`); an
   invalid value raises typed `seat_cap` before any ticket is written — a

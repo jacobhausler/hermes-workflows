@@ -54,7 +54,7 @@ PERSONAL_PATH = re.compile(r"(?:/home|/Users)/(?:hermes|[A-Za-z0-9._-]{2,})/\.he
 # verbatim estate path here would make this test its own offender (the exact
 # category it audits). Assembly keeps the bytes neutral while the fixture
 # still leaks the real shape.
-_LEAK_USER = "hermes"
+_LEAK_USER = "alice"
 _LEAK_PATH = "/home/" + _LEAK_USER + "/" + ".hermes" + "/workflows"
 
 LEAKY_DOCSTRING = (

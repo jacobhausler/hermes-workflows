@@ -3680,7 +3680,7 @@ def _lane_hygiene_preamble(node):
     return "\n".join(LANE_HYGIENE_LINES) if _is_build_lane(node) else ""
 
 # est-imp1z (WF-GRAFT-2): the NODE-OUTCOME TOKEN contract — prompt-side, grammar
-# mirrored from the peer reference (iw-recon executor/outcome.py) so both estates
+# mirrored from a peer reference implementation so both estates
 # speak one token: `{"node_outcome": "success"|"failure"}` as the tail of the final
 # reply. It rides the SAME build-shape gate as lane hygiene (golden-solo prompt
 # bytes stay frozen); the PARSE side is universal — a token from any child is
@@ -4876,7 +4876,7 @@ def _schema_failed_answer(out, schema):
     return validate(parsed, schema) or None
 
 # est-c4wx4 (answer-first closing): the WORKDIR sibling of _harvest_death. The
-# ra-work/ra-pr corpus showed the same death shape four-plus-two times: the
+# lane corpus showed the same death shape four-plus-two times: the
 # lane's answer COMPLETE on disk in its durable work dir, zero stdout fence,
 # the runner dead-lettering it at the wall. The writer half rides the prompt
 # (CONTRACT + WORK_DIR_NOTE tell the child to write answer.json as soon as the
@@ -5317,8 +5317,7 @@ def _work_files(run, node, index):
     directory-traversal luck. The path tie-break is arbitrary BY CHOICE and total
     BY LAW (relative paths are unique per walk, the key cannot tie): every
     consumer of this order sees the same head on the same bytes. Mirrors the
-    peer's SQL law `ORDER BY COALESCE(started_at,-1) DESC, id DESC`
-    (iw-recon runRepository.ts:143/:413)."""
+    peer SQL law `ORDER BY COALESCE(started_at,-1) DESC, id DESC`."""
     wd = child_work_dir(run, node, index)
     return wd, sorted((f for f in wd.rglob("*") if f.is_file()),
                       key=lambda f: (-f.stat().st_mtime,
@@ -5465,7 +5464,7 @@ def _resume_hint_block(run, node, index, attempts_log=None):
         # in-name discriminator (attempt DESC: the bigger spawn index is the later
         # attempt, the same time signal mtime carries; own.fullmatch guarantees a
         # parseable number, so the key cannot tie). Peer law is id DESC for
-        # exactly this shape (iw-recon runRepository.ts:143/:413).
+        # exactly this shape (the peer SQL law).
         logs = sorted((f for f in (run / "logs").glob(stem + ".a*.log") if own.fullmatch(f.name)),
                       key=lambda f: (f.stat().st_mtime,
                                      int(re.search(r"\.a(\d+)\.log$", f.name).group(1))),
@@ -8283,8 +8282,8 @@ PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL 
 # children multiply the identical fold, and the fold is the width-scaling
 # half of the field storm (est-40zxg.17: ~11 concurrent state.db handles,
 # 28/43 item turnovers session_create_failed under one window). Review #777
-# round 3 bounded the PEER WAIT to one watch tick and round 4 still held
-# (receipt review-pr777.md): ANY synchronous fold inside the monitor loop
+# round 3 bounded the PEER WAIT to one watch tick and round 4 still held:
+# ANY synchronous fold inside the monitor loop
 # delays the next fresh tree watch across a descendant-attach window and
 # answered false-clean `done` beside a live reparented survivor 3/3 (main
 # returned the correct partial verdict 3/3, and so did the reviewer's
@@ -9387,9 +9386,8 @@ def _register_survivor(sidecar_path, token, pid):
 
 
 # ---------- bd_2026-11-13-kwb: core-registry handoff for a no-procfs Stop ----------
-# The Darwin counterexample (Wave M receipt 20990101-000124-fixture,
-# evidence/teardown-recovery.log): a core-registered background job of a workflow
-# seat (its own session/PGID) survived a committed `run.stopped` and a runner
+# The Darwin counterexample (a field receipt): a core-registered background job
+# of a workflow seat (its own session/PGID) survived a committed `run.stopped` and a runner
 # exit 0 — it reparented to PID 1 and EVERY runner channel that could still find
 # it reads /proc, which macOS does not have (subreaper is prctl; the snapshot,
 # the boottime pin and the env-token join are all procfs; the classic sidecar

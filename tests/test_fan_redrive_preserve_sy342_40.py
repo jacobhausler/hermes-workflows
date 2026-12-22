@@ -734,8 +734,8 @@ check("S-C2 the recovery lands the third output: item 2 done with its answer, th
                   "n_items": len(_items(rec(r7c, "f"))) }))
 
 # ============ run 8: MIXED cutoff — both vote orderings, order-free source ============
-# (exact-head hold on #820; the reviewer's forcing mixed-cutoff.py with the
-# mixed-{head,old,main}.jsonl observations) A six-item static fan at width 1,
+# (exact-head hold on #820; the reviewer's mixed-cutoff forcing with the
+# head/old/main observations) A six-item static fan at width 1,
 # explicit quorum 3, quorum_drain_s 0. The first pass commits two DONE legs,
 # dies one leg at create, and HARVESTS a third leg's answer while an injected
 # terminal commit fault leaves that record at the started marker; item 3's

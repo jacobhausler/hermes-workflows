@@ -8,7 +8,7 @@
  * injected clock, so admissions are functions of the supplied schedule, never
  * wall time or timers ("timers cannot evade this limit").
  *
- * Pinned laws under test (ui2/synthesis/DESIGN.md, "Phase, liveness and hard
+ * Pinned laws under test (the shipped motion contract, "Phase, liveness and hard
  * budget" + the 32i original order):
  *  - ONE global pool for graph AND collection; active+reserved <= 12, always.
  *  - Priority transition > attention > glyph (RC11: edge rank deleted); ties by event timestamp,

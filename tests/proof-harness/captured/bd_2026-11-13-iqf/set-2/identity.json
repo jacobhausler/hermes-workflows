@@ -54,7 +54,7 @@
   },
   "config_touched": {
     "plugins.entries.hermes-workflows.settings.runs_root": {
-      "before": "<bench>/runs/20990101-000103-w12-review/work/review2/baseline/bench/runs",
+      "before": "<bench>/runs/example/baseline/bench/runs",
       "after": "<bench>/tests/proof-harness/captured/bd_2026-11-13-iqf/set-2/bench/runs",
       "scope": "bench profile ui2bench (isolated — shared config untouched)"
     },

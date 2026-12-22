@@ -165,15 +165,20 @@ check("agent downstream of echo consumes its output", out.startswith("WORKFLOW_D
 
 # ---------- #11 extend-not-kill ----------
 # active at the wall (early flushed log write, then still cooking) -> ONE extension, node.extended logged
-r = mk("c1-extend", [{"id": "a", "type": "agent", "goal": "SLOW", "timeout": 2}],
+r = mk("c1-extend", [{"id": "a", "type": "agent", "goal": "SLOW", "timeout": 6}],
        name="extend")
-env_ext = dict(env, FAKE_MODE="early", FAKE_EARLY_SLEEP="2.5")
+env_ext = dict(env, FAKE_MODE="early", FAKE_EARLY_SLEEP="7.5")
 p = subprocess.run([sys.executable, str(BUILD.parent / "wf.py"), "run", "c1-extend"],
                    env=env_ext, capture_output=True, text=True, timeout=120)
 out = p.stdout.strip()
 ev = (r / "events.jsonl").read_text()
-check("active child extended past the wall and finished done", out.startswith("WORKFLOW_DONE c1-extend"), out)
-check("node.extended logged with extra_s", '"event": "node.extended"' in ev and '"extra_s": 1' in ev, ev[-400:])
+try:
+    rec_ext = json.loads((r / "nodes/a.json").read_text())
+except Exception as _exc:
+    rec_ext = {"error_class": f"<unreadable: {_exc}>"}
+check("active child extended past the wall and finished done", out.startswith("WORKFLOW_DONE c1-extend"),
+      f"out={out!r} error_class={rec_ext.get('error_class')!r} last_events={ev.splitlines()[-8:]}")
+check("node.extended logged with extra_s", '"event": "node.extended"' in ev and '"extra_s": 3' in ev, ev[-400:])
 check("extension is ONE 50% grant", ev.count('"node.extended"') == 1, ev[-400:])
 
 # silent hang at the wall (no log activity after spawn) -> NO extension, killed at the wall

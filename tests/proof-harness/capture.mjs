@@ -2,7 +2,7 @@
 // Real-app proof driver for the hermes-workflows desktop UI (source-only helper).
 //
 // Captures the ACTUAL React/SDK renderer — not CHATFRAME, not a file-openable
-// RC, not a JSX-to-DOM fake, and NEVER synthesis/index.html as production proof.
+// RC, not a JSX-to-DOM fake, and NEVER a static HTML mock as production proof.
 // Bench shape (proven by the hermes-workflows-ui-qa skill and the 2026-11-22
 // lookbook wave): an owned dev Hermes app instance from the hermes-agent
 // checkout, fresh Electron user-data, an isolated bench HERMES_HOME with the
@@ -2191,7 +2191,7 @@ function treeScan(dir, depth = 0) {
 // index says so); 'unproven' = the git query itself failed (no git binary,
 // not a repo, index lock, …) or the named repoRoot is not a git root at
 // all. A failed query is NEVER read as "no tracked bytes" — that fail-open
-// leg is exactly what the wave-B review reproduced (retention-probe.mjs: a
+// leg is exactly what the wave-B review reproduced (a
 // one-second-old tree reclaimed with an unproved Git state).
 function gitTrackedFiles(repoRoot, dir) {
   const rel = path.relative(repoRoot, dir);

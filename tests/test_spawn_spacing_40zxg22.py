@@ -469,7 +469,7 @@ os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
 # ---------------- S6 the create hold must not re-converge spaced spawns ------
 # B2: _CREATE_HOLD parks every spawn of a run on ONE shared monotonic
 # deadline, so spacing paid BEFORE the parks collapses: measured at
-# 38fe49dc (t/probe/hold_probe.py), four same-pass spawns behind a 3 s hold
+# 38fe49dc, four same-pass spawns behind a 3 s hold
 # paid three door.spacing waits and admitted at 3.001/3.001/3.001/3.002 s —
 # gaps 0.000 s, inside the interval the stamp exists to enforce. The
 # reservation is now the LAST act before admit, so behind the hold the

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """est-wqml6 (WF-GRAFT-12): per-node telemetry for CLI-spawned children.
 
-The peer mechanism (atbrace:hw-y2l; iw-recon observer.py/telemetry.py/engine.py
-fold; SYNTHESIS.md #11) grafted onto this repo's skey machinery. Closed loop:
+The peer mechanism (observer/telemetry/engine fold) grafted onto this repo's
+skey machinery. Closed loop:
 
   1. GATE  the child-side observer registration exists ONLY where the runner's
      spawn env pins HERMES_WF_TELEMETRY (the join key: the session-key prefix,
