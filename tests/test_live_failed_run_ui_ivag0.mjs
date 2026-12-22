@@ -1,0 +1,197 @@
+// est-ivag0 acceptance 2: the desktop shows a live failed rollup as RUNNING.
+//
+// The read model stamps status=failed with terminal=false while the runner is
+// still working (one failed node, live siblings). desktop/plugin.js translates
+// that once where run rows and run detail enter from the API: shown status
+// running, failed count beside it ("4 failed"). The node that failed keeps its
+// failed status inside the graph; the clock moves; the retry line is not
+// "unavailable" for a live run.
+//
+// RED on main: no translation exists, failed rows sort into the failed group,
+// the clock freezes at `updated`, and the retry line reads unavailable.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { loadPlugin, readPluginSource } from './lib/plugin_harness.mjs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const src = readPluginSource()
+const mod = await loadPlugin()
+
+const walk = node => Array.isArray(node)
+  ? node.flatMap(walk)
+  : node && typeof node === 'object' ? [node, ...Object.values(node.props || {}).flatMap(walk)]
+    : node == null || node === false ? [] : [node]
+const texts = node => walk(node).flatMap(n =>
+  typeof n === 'string' || typeof n === 'number' ? [String(n)] : typeof n?.props?.children === 'string' ? [n.props.children] : [])
+const said = node => texts(node).join(' | ')
+
+const now = Date.now()
+const started = new Date(now - 10 * 3600e3 - 5000).toISOString()
+const updated = new Date(now - 2 * 3600e3).toISOString()
+
+const rawRow = {
+  id: '20261222-120000-ivag0-fixture',
+  name: 'synthetic-live-failed',
+  lane_key: 'team/synthetic-live-failed',
+  status: 'failed',
+  terminal: false,
+  runner_live: true,
+  nodes_done: 2,
+  nodes_skipped: 0,
+  nodes_total: 6,
+  nodes_failed: 4,
+  started,
+  updated: new Date(now - 10).toISOString(),
+  owner: { session_id: 'S-ivag0' },
+  metrics: { last_activity: Math.floor((now - 30000) / 1000), live: 2, api_calls: 7 }
+}
+const rawDetail = {
+  ...rawRow,
+  graph: { nodes: [
+    { id: 'bad1', type: 'agent' }, { id: 'bad2', type: 'agent' },
+    { id: 'bad3', type: 'agent' }, { id: 'bad4', type: 'agent' },
+    { id: 'slow1', type: 'agent' }, { id: 'slow2', type: 'agent' }
+  ] },
+  nodes: {
+    bad1: { status: 'failed' }, bad2: { status: 'failed', error_class: 'provider_400' },
+    bad3: { status: 'failed' }, bad4: { status: 'failed' },
+    slow1: { status: 'running' }, slow2: { status: 'pending' }
+  },
+  events: [
+    { event: 'run.started', ts: new Date(now - 120000).toISOString() },
+    { event: 'node.started', node: 'bad1', ts: new Date(now - 110000).toISOString() },
+    { event: 'node.failed', node: 'bad1', error_class: 'provider_400', ts: new Date(now - 100000).toISOString() },
+    { event: 'node.started', node: 'slow1', ts: new Date(now - 90000).toISOString() }
+  ]
+}
+
+// Translation exists and is the single entry transform. The identity fallback
+// lets the RED-on-main run reach the behavioral assertions below instead of
+// dying on the export name.
+const translate = mod.translateRun || (r => r)
+const row = translate(rawRow)
+const detail = translate(rawDetail)
+
+assert.equal(row.status, 'running', 'failed + terminal false is shown as running')
+assert.equal(row.terminal, false, 'the translated row stays live')
+assert.equal(row.nodes_failed, 4, 'the failed count rides the translated row')
+assert.equal(rawRow.status, 'failed', 'translation does not mutate the API row')
+assert.equal(detail.status, 'running', 'run detail is translated as running')
+assert.equal(detail.nodes.bad1.status, 'failed', 'a failed node still shows failed inside the graph')
+assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritten by the run translation')
+
+// Row entry: runsIndexFetcher translates rows and moves the census bucket.
+{
+  const out = await mod.runsIndexFetcher(async () => ({
+    runs: [rawRow], total: 1, counts: { failed: 1, running: 0, live: 0 }
+  }))()
+  assert.equal(out.runs[0].status, 'running', 'runsIndexFetcher translates list rows')
+  assert.equal(out.runs[0].terminal, false)
+  assert.equal(out.runs[0].nodes_failed, 4)
+  assert.equal(out.counts.failed, 0, 'census count moves out of failed')
+  assert.equal(out.counts.running, 1, 'census count joins running')
+}
+// Detail entry: runQuery's real queryFn translates the API detail.
+{
+  const queryStart = src.indexOf('function runQuery(')
+  assert.ok(queryStart >= 0, 'runQuery exists')
+  let brace = src.indexOf('{', queryStart), depth = 0, end = brace
+  for (; end < src.length; end++) {
+    if (src[end] === '{') depth++
+    else if (src[end] === '}' && --depth === 0) { end++; break }
+  }
+  const runQuerySource = src.slice(queryStart, end)
+  const rq = new Function('Q', 'ID_OK', 'api', 'translateRun', 'runIsTerminal',
+    `${runQuerySource}; return runQuery`)(['hermes-workflows'], /^[\w.-]+$/, async () => rawDetail,
+    mod.translateRun || (r => r), mod.runIsTerminal)
+  const got = await rq(rawDetail.id).queryFn()
+  assert.equal(got.status, 'running', 'runQuery detail entry is translated once')
+  assert.equal(got.terminal, false)
+}
+
+// "with the failed count beside it" across the surfaces that read the row.
+{
+  const pill = mod.pillModel(row)
+  assert.ok(/Running/.test(pill.collapsedLine), `pill status word is running: ${pill.collapsedLine}`)
+  assert.ok(/4 failed/.test(pill.collapsedLine), `pill shows the failed count beside it: ${pill.collapsedLine}`)
+  assert.ok(/run 10h/.test(pill.collapsedLine), `the clock moves past updated: ${pill.collapsedLine}`)
+  assert.ok(!/run 8h/.test(pill.collapsedLine), `clock is not frozen at updated-started: ${pill.collapsedLine}`)
+
+  const phrase = mod.directivePhrase(row)
+  assert.ok(/Running/.test(phrase.text), `card phrase reads running: ${phrase.text}`)
+  assert.ok(/4 failed/.test(phrase.text), `card phrase carries the failed count: ${phrase.text}`)
+
+  const rail = mod.railModel([row])
+  assert.equal(rail.pills.length, 1)
+  assert.ok(/Running/.test(rail.pills[0].status), `rail pill status reads running: ${rail.pills[0].status}`)
+  assert.ok(/4 failed/.test(rail.pills[0].status), `rail pill carries the failed count: ${rail.pills[0].status}`)
+
+  const fleet = mod.fleetModel([row], {})
+  assert.deepEqual(fleet.running.map(r => r.id), [row.id], 'row lands in the fleet running group')
+  assert.deepEqual(fleet.interrupted, [], 'row is not in the interrupted/failed group')
+  const fleetRow = mod.PaneRow({ run: row, thisChat: false })
+  assert.ok(/Running/.test(said(fleetRow)), `fleet row word is Running: ${said(fleetRow)}`)
+  assert.ok(/4 failed/.test(said(fleetRow)), `fleet row shows 4 failed: ${said(fleetRow)}`)
+
+  const collection = mod.collectionModel([row])
+  assert.deepEqual(collection.running.map(r => r.id), [row.id], 'collection running bucket holds the row')
+  assert.deepEqual(collection.failed, [], 'collection failed bucket is empty')
+  assert.equal(mod.trayRunningLabel([row]).line, '1 active run', 'tray caption counts it active, not needing you')
+
+  const trayRow = mod.RunTrayRunRow({ run: row, open: false, onToggleRow: () => {}, onOpenPane: () => {} })
+  assert.ok(/Running/.test(said(trayRow)), `tray row reads running: ${said(trayRow)}`)
+  assert.ok(/4 failed/.test(said(trayRow)), `tray row shows the failed count: ${said(trayRow)}`)
+
+  const card = mod.NodeCard({ runId: row.id, def: { id: 'bad1', type: 'agent' },
+    st: detail.nodes.bad1, gate: null, selected: false, owner: null, events: detail.events })
+  assert.ok(/failed/.test(said(card).toLowerCase()), `a failed node card still says failed: ${said(card)}`)
+
+  const retry = mod.retryAvailability(detail)
+  assert.equal(retry.state, 'unknown', 'a live failed run is not listed as retry-ineligible: ' + JSON.stringify(retry))
+  assert.ok(/Retry availability unknown/.test(retry.label))
+}
+
+// Timeline: the live run's clock moves to now and the failed row keeps its red.
+{
+  const grab = name => {
+    const i = src.indexOf(`function ${name}(`)
+    assert.ok(i >= 0, `plugin must define ${name}`)
+    let depth = 0, j = src.indexOf(') {', i) + 2
+    for (; j < src.length; j++) if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break
+    return src.slice(i, j + 1)
+  }
+  const constGrab = name => {
+    const i = src.indexOf(`const ${name} =`)
+    assert.ok(i >= 0, `plugin must define const ${name}`)
+    const rest = src.slice(i + 1)
+    const nx = Math.min(...['\nconst ', '\nfunction ', '\n\n'].map(p => { const j = rest.indexOf(p); return j < 0 ? rest.length : j }))
+    return src.slice(i, i + 1 + nx)
+  }
+  const jsx = (type, props) => ({ type, props })
+  const jsxs = jsx
+  const code = [
+    constGrab('EDGE_TONE'), constGrab('NODE_TONE'), constGrab('timelineTone'),
+    grab('fmtDur'), grab('parseTime'), grab('formatTimelineOffset'), grab('Timeline')
+  ].join('\n')
+  const Timeline = new Function(
+    'useValue', 'useTick', 'cn', 'box', 'label', 'Vitals', 'jsx', 'jsxs',
+    '$selNode', '$fanItem', '$fanExpanded', 'ItemChips', 'Fragment',
+    'function box(c,...k){return k.length===1?jsx("div",{className:c,children:k[0]}):jsxs("div",{className:c,children:k})} ' +
+    'const useState = v => [v, () => {}], useRef = () => ({}), useId = () => "test", useEffect = () => {}, TimelineAxis = () => null; ' +
+    code + '; return Timeline'
+  )(() => null, () => {}, (a, ...k) => [a, ...k].filter(Boolean).join(' '),
+    undefined, undefined, 'Vitals', jsx, jsxs,
+    { get: () => null, set() {} }, { get: () => null, set() {} }, { get: () => null, set() {} }, 'ItemChips', 'Fragment')
+  const tones = new Function(`${constGrab('EDGE_TONE')}\n${constGrab('NODE_TONE')}; return NODE_TONE`)()
+  const tree = Timeline({ detail })
+  const titles = walk(tree).map(n => n.props?.title).filter(x => typeof x === 'string')
+  const colors = walk(tree).flatMap(n => Object.values(n.props?.style || {}))
+    .filter(v => typeof v === 'string' && Object.values(tones).some(x => x.color === v))
+  assert.ok(titles.some(t => t.startsWith('run wall span (first event') && /now/.test(t)),
+    `live timeline axis moves to now: ${titles.join(' ; ')}`)
+  assert.ok(colors.includes(tones.failed.color), 'failed node span keeps the failed tone')
+}
+
+console.log('ALL PASS test_live_failed_run_ui_ivag0')

@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""est-ivag0 acceptance 1: one live-failed predicate, false terminal stamp.
+
+A run with one failed node and live siblings rolls run_state up to `failed`.
+The runner is still working, so the read model's `terminal` stamp must be
+false while the status word stays `failed` (wait/wakes/redrive/steer/stop/kill
+keep their main behaviour). One predicate in wfcommon owns the question:
+status failed + runner live + no stop.request + no abort flag; the kill seam
+deliberately passes honor_abort=False (the #977 abort-flagged guarantee).
+
+RED on main: wfcommon has no predicate, and act_status, act_list and the
+dashboard view all stamp terminal=true on this shape.
+"""
+import fcntl
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
+
+BASE = Path(tempfile.mkdtemp(prefix="wf-ivag0-pred-"))
+HOME = BASE / "home"
+RUNS = HOME / "workflows"
+RUNS.mkdir(parents=True)
+os.environ["HERMES_HOME"] = str(HOME)
+os.environ["WF_RUNS_ROOT"] = str(RUNS)
+os.environ.pop("HERMES_WRITE_SAFE_ROOT", None)
+os.environ.pop("HERMES_WF_RUN_DIR", None)
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+door = load("ivag0_door", ROOT / "__init__.py")
+import wf_test_isolation as _iso71  # noqa: E402
+
+_iso71.install(door)
+api = load("ivag0_api", ROOT / "dashboard" / "plugin_api.py")
+api._workflow_common().set_owner_setting_reader(
+    lambda key: str(RUNS) if key == "runs_root" else None)
+W = door._common
+
+fails = 0
+def check(label, cond, detail=""):
+    global fails
+    print(("PASS " if cond else "FAIL ") + label + (f"  [{detail}]" if detail and not cond else ""))
+    fails += 0 if cond else 1
+
+NODES = [
+    {"id": "dead1", "type": "agent", "goal": "d1"},
+    {"id": "dead2", "type": "agent", "goal": "d2"},
+    {"id": "dead3", "type": "agent", "goal": "d3"},
+    {"id": "dead4", "type": "agent", "goal": "d4"},
+    {"id": "slow1", "type": "agent", "goal": "s1"},
+    {"id": "slow2", "type": "agent", "goal": "s2"},
+]
+FDS = []
+
+
+def make_fixture(rid, *, live=True, stop=False, abort=False):
+    r = RUNS / rid
+    (r / "nodes").mkdir(parents=True)
+    (r / "gates").mkdir()
+    (r / "graph.json").write_text(json.dumps({"name": rid, "nodes": NODES}))
+    (r / "run.json").write_text(json.dumps({"name": rid, "started": "2026-12-22T10:00:00+00:00"}))
+    byid = {n["id"]: n for n in NODES}
+    for nid in ("dead1", "dead2", "dead3", "dead4"):
+        (r / "nodes" / f"{nid}.json").write_text(json.dumps({
+            "status": "failed", "error": "boom", "error_class": "provider_400",
+            "efp": W.efp(byid, byid[nid])}))
+    if stop:
+        (r / "stop.request").write_text("2026-12-22T10:05:00+00:00")
+    if abort:
+        (r / "abort.json").write_text(json.dumps({
+            "node": "dead1", "source": "on_fail", "reason": "doomed",
+            "at": "2026-12-22T10:04:00+00:00"}))
+    if live:
+        fd = os.open(r / "runner.lock", os.O_RDWR | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        FDS.append(fd)
+    return r
+
+
+try:
+    # ---- the ONE predicate exists and answers all four terms -----------------
+    pred = getattr(W, "failed_run_still_working", None)
+    check("predicate exists in wfcommon", callable(pred))
+    pred = pred or (lambda *a, **k: False)
+
+    live_r = make_fixture("ivag0-live")
+    abort_r = make_fixture("ivag0-abort", abort=True)
+    stop_r = make_fixture("ivag0-stop", stop=True)
+    gone_r = make_fixture("ivag0-gone", live=False)
+
+    st_live = W.run_state(live_r)
+    check("predicate true on failed + runner live + no stop/abort",
+          pred(live_r, st_live) is True, json.dumps({k: st_live.get(k) for k in ("status", "runner_live")}))
+    check("predicate false when runner is gone",
+          pred(gone_r, W.run_state(gone_r)) is False)
+    check("predicate false when stop.request is present",
+          pred(stop_r, W.run_state(stop_r)) is False)
+    check("predicate false when abort.json is present (honor_abort default)",
+          pred(abort_r, W.run_state(abort_r)) is False)
+    check("kill seam's honor_abort=False keeps the #977 abort-flagged guarantee",
+          pred(abort_r, W.run_state(abort_r), honor_abort=False) is True)
+
+    # ---- terminal stamp false everywhere, status word stays failed -----------
+    st = door.act_status({"run_id": live_r.name}) or {}
+    check("act_status: status stays failed, runner_live true, terminal false",
+          st.get("status") == "failed" and st.get("runner_live") is True and st.get("terminal") is False,
+          json.dumps({k: st.get(k) for k in ("status", "runner_live", "terminal")}))
+    check("act_status publishes the four failed nodes (failed count source)",
+          len(st.get("failed_nodes") or []) == 4, json.dumps(st.get("failed_nodes")))
+
+    row = next((x for x in (door.act_list({}) or {}).get("runs", []) if x.get("run_id") == live_r.name), {})
+    check("door act_list row: status failed, terminal false, nodes_failed 4",
+          row.get("status") == "failed" and row.get("terminal") is False
+          and row.get("nodes_failed") == 4,
+          json.dumps({k: row.get(k) for k in ("status", "terminal", "nodes_failed")}))
+
+    short = api._view(live_r) or {}
+    full = api._view(live_r, full=True) or {}
+    check("dashboard _view short: status failed, terminal false, nodes_failed 4",
+          short.get("status") == "failed" and short.get("terminal") is False
+          and short.get("nodes_failed") == 4,
+          json.dumps({k: short.get(k) for k in ("status", "terminal", "nodes_failed")}))
+    check("dashboard _view full: status failed, terminal false, nodes_failed 4",
+          full.get("status") == "failed" and full.get("terminal") is False
+          and full.get("nodes_failed") == 4,
+          json.dumps({k: full.get(k) for k in ("status", "terminal", "nodes_failed", "failed_nodes")}))
+
+    # ---- status word and its terminal vocabulary are unchanged ---------------
+    check("run_is_terminal('failed') stays true: wakes/redrive vocabulary unchanged",
+          W.run_is_terminal("failed") is True)
+    check("run.failed keeps its terminal event class",
+          W.event_has_class("run.failed", "terminal") is True)
+
+    # ---- wait behaves as on main (no respawn on a failed rollup) -------------
+    with patch.object(door, "_spawn_runner") as spawn:
+        waited = door.act_wait({"run_id": live_r.name, "timeout": 0}) or {}
+    check("wait returns the failed rollup immediately and spawns nothing (main behaviour)",
+          waited.get("status") == "failed" and spawn.call_count == 0
+          and waited.get("terminal") is False,
+          json.dumps({k: waited.get(k) for k in ("status", "terminal")}))
+
+    # ---- steer accepts a live sibling on the failed rollup -------------------
+    st_res = door.act_steer({"run_id": live_r.name, "node": "slow1", "text": "ivag0 steer"}) or {}
+    check("steer accepts a live sibling on the failed rollup (behaves as on main)",
+          st_res.get("ok") is True and (live_r / "inbox.jsonl").exists(),
+          json.dumps(st_res)[:240])
+
+    # ---- stop writes stop.request (no already: failed) -----------------------
+    stop_live_r = make_fixture("ivag0-stop-live")
+    with patch.object(door, "_resume_after_action", lambda *a, **k: "live"):
+        stop_res = door.act_stop({"run_id": stop_live_r.name}) or {}
+    check("stop accepts the live failed rollup and writes stop.request",
+          stop_res.get("ok") is True and "already" not in stop_res
+          and (stop_live_r / "stop.request").exists(), json.dumps(stop_res)[:240])
+
+    # ---- kill accepts a live sibling (both doors) ----------------------------
+    kill_live_r = make_fixture("ivag0-kill-live")
+    kill_res = door.act_kill({"run_id": kill_live_r.name, "node": "slow1"}) or {}
+    check("kill accepts a live sibling on the failed rollup and writes its marker",
+          kill_res.get("ok") is True and "already" not in kill_res
+          and (kill_live_r / "kill" / "slow1.json").exists(), json.dumps(kill_res)[:240])
+
+    # ---- an aborted run: terminal true, stop refuses (as now), kill still accepted
+    ab_st = door.act_status({"run_id": abort_r.name}) or {}
+    check("aborted live run: status failed, terminal true (no new-stamp carve-out)",
+          ab_st.get("status") == "failed" and ab_st.get("terminal") is True,
+          json.dumps({k: ab_st.get(k) for k in ("status", "terminal")}))
+    ab_stop = door.act_stop({"run_id": abort_r.name}) or {}
+    check("aborted run: stop answers already failed and writes no stop.request",
+          ab_stop.get("ok") is True and ab_stop.get("already") == "failed"
+          and not (abort_r / "stop.request").exists(), json.dumps(ab_stop))
+    ab_kill = door.act_kill({"run_id": abort_r.name, "node": "slow1"}) or {}
+    check("aborted run: kill is still accepted with its marker (kill's omitted abort check)",
+          ab_kill.get("ok") is True and "already" not in ab_kill
+          and (abort_r / "kill" / "slow1.json").exists(), json.dumps(ab_kill)[:240])
+
+    # ---- a stopping run / a gone runner are terminal as now ------------------
+    sp_st = door.act_status({"run_id": stop_r.name}) or {}
+    check("stopping live run: status failed, terminal true",
+          sp_st.get("status") == "failed" and sp_st.get("terminal") is True,
+          json.dumps({k: sp_st.get(k) for k in ("status", "terminal")}))
+    sp_kill = door.act_kill({"run_id": stop_r.name, "node": "slow1"}) or {}
+    check("stopping run: kill answers already stopping and writes no marker",
+          sp_kill.get("ok") is True and sp_kill.get("already") == "stopping"
+          and not (stop_r / "kill" / "slow1.json").exists(), json.dumps(sp_kill))
+
+    gone_st = door.act_status({"run_id": gone_r.name}) or {}
+    check("gone-runner failed run: status failed, terminal true",
+          gone_st.get("status") == "failed" and gone_st.get("terminal") is True,
+          json.dumps({k: gone_st.get(k) for k in ("status", "terminal")}))
+finally:
+    for fd in FDS:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    shutil.rmtree(BASE, ignore_errors=True)
+
+print("ALL PASS" if fails == 0 else f"FAILURES {fails}")
+sys.exit(0 if fails == 0 else 1)
