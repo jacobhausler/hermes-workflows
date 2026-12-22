@@ -3098,6 +3098,18 @@ _STR_WHEN_PRESENT = {"gate": ("question", "context"), "agent": ("context",)}
 OF_ALLOWED = ("skip", "abort")
 
 
+def _fold_id(node_id):
+    """The ONE case-fold key for node ids (est-s93sn).
+
+    A case-ignoring filesystem (the default APFS) treats `Build.json` and
+    `build.json` as one file, so the three one-path rules in
+    validate_graph_errors — duplicate node ids, fan item `<X>.<N>` beside node
+    `<X>`, and gate face `<X>.{held,parked,machine}` beside gate `<X>` — compare
+    ids through this helper instead of byte-exact or ad-hoc `.lower()` calls.
+    """
+    return node_id.casefold()
+
+
 def validate_graph_errors(nodes, *, admission=False, defaults=None):
     """Return a LIST of {node, field, msg[, example]} — EVERY defect, not the first. Strict ids:
     node ids double as filenames.
@@ -3133,6 +3145,18 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
     if len(set(ids)) != len(ids):
         dupes = sorted({i for i in ids if ids.count(i) > 1}, key=str)
         E(None, "nodes", f"duplicate node ids: {dupes}")
+    # est-s93sn: ids equal with case folded share one record file on a
+    # case-ignoring filesystem, so the pair is refused at the door. Reported on
+    # the same `nodes` slot as exact duplicates, naming every colliding id.
+    _folded_groups = {}
+    for _i in ids:
+        if isinstance(_i, str):
+            _folded_groups.setdefault(_fold_id(_i), []).append(_i)
+    for _fk in sorted(_folded_groups):
+        _grp = _folded_groups[_fk]
+        if len(_grp) > 1 and len(set(_grp)) > 1:
+            E(None, "nodes", f"node ids differ only in case: {sorted(_grp, key=str)} "
+                             f"— one file on a filesystem that ignores case")
     if not all(ids):
         return errs  # per-node checks below need real ids
     for i in ids:
@@ -3151,12 +3175,19 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
     # layout cannot be authored, and the item-ledger enumeration stays the shape
     # scan (`fan_item_record_id`) it was. Zero of the 139 shelf/example graphs and
     # 280 run graphs scanned on this estate carry such a pair.
+    # est-s93sn: fold case on both sides through the one helper — a case-ignoring
+    # filesystem treats nodes/X.0.json and nodes/x.0.json as one file.
+    _ids_by_fold = {}
+    for _i in ids:
+        if isinstance(_i, str):
+            _ids_by_fold.setdefault(_fold_id(_i), _i)
     for _sid in ids:
         if isinstance(_sid, str):
             _m = re.fullmatch(r"(.+)\.([0-9]+)", _sid)
-            if _m and _m.group(1) in idset:
-                E(_sid, "id", f"node id {_sid!r} collides with node {_m.group(1)!r}: "
-                              f"fan item {_m.group(2)} of {_m.group(1)!r} is named "
+            _stem = _ids_by_fold.get(_fold_id(_m.group(1))) if _m else None
+            if _stem:
+                E(_sid, "id", f"node id {_sid!r} collides with node {_stem!r}: "
+                              f"fan item {_m.group(2)} of {_stem!r} is named "
                               f"{_sid!r} — the two would share one record path "
                               f"nodes/{_sid}.json")
     # est-aszfy R-ASZFY-6 (PR #107 r6, review 254 B6): the same one-path rule for
@@ -3167,16 +3198,19 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
     # Only gates write under gates/, so BOTH nodes must be gates; a dotted gate
     # id with no stem gate stays legal.
     # est-aszfy R-ASZFY-7: fold case on both sides, since a case-ignoring filesystem
-    # (the estate Mac's APFS) treats gates/A.Held.json and gates/A.held.json as one file.
+    # (the default APFS) treats gates/A.Held.json and gates/A.held.json as one file.
     _gate_ids = {n["id"] for n in nodes if n.get("type") == "gate"}
-    _gate_ids_ci = {g.lower(): g for g in _gate_ids}
+    _gate_ids_fold = {}
+    for _n in nodes:
+        if _n.get("type") == "gate" and isinstance(_n.get("id"), str):
+            _gate_ids_fold.setdefault(_fold_id(_n["id"]), _n["id"])
     for _sid in ids:
         _m = (re.fullmatch(r"(.+)\.(held|parked|machine)", _sid, re.IGNORECASE)
               if _sid in _gate_ids else None)
-        _stem = _gate_ids_ci.get(_m.group(1).lower()) if _m else None
+        _stem = _gate_ids_fold.get(_fold_id(_m.group(1))) if _m else None
         if _stem:
             E(_sid, "id", f"gate id {_sid!r} collides with gate {_stem!r}: "
-                          f"gates/{_sid}.json and gates/{_stem}.{_m.group(2).lower()}.json "
+                          f"gates/{_sid}.json and gates/{_stem}.{_fold_id(_m.group(2))}.json "
                           f"are one file on a filesystem that ignores case")
     parents = {n["id"]: [a for a in n.get("after", []) if a in idset] for n in nodes}
     byid_of = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}   # jam-h23: on_fail target lookup
