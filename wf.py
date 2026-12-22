@@ -7308,10 +7308,15 @@ def _lane_kill_sweep(run, meta):
         return
     seats = []
     for kf in kd.glob("*.json"):
-        if not _lane_killed(run, kf.stem):
-            continue
         pre = kf.stem + ":"
         with meta["_procs_lock"]:
+            # est-v6sfn r2: the identity policy and the registry snapshot are
+            # ONE critical section. run_child revalidates a (possibly amended)
+            # definition and registers the replacement under this same lock;
+            # reading _lane_killed before acquiring it can see the old graph,
+            # then snapshot and SIGKILL the validly admitted replacement.
+            if not _lane_killed(run, kf.stem):
+                continue
             for key, p in list(meta["_procs"].items()):
                 if str(key).startswith(pre):
                     sub = _proc_children_of(p.pid)

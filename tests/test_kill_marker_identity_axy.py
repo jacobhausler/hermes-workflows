@@ -162,6 +162,28 @@ def _reap(proc):
         pass
 
 
+class _SweeperGate:
+    """Pause only the sweeper thread just before it acquires the real registry
+    mutex, then let the test amend the definition and register the replacement
+    inside that exact pre-snapshot window. Deterministic: no sleeps."""
+
+    def __init__(self):
+        self.mutex = threading.Lock()
+        self.at_lock = threading.Event()
+        self.resume = threading.Event()
+        self.sweeper = None
+
+    def __enter__(self):
+        if threading.current_thread() is self.sweeper:
+            self.at_lock.set()
+            if not self.resume.wait(10):
+                raise TimeoutError('no fixture replacement registration')
+        return self.mutex.__enter__()
+
+    def __exit__(self, *args):
+        return self.mutex.__exit__(*args)
+
+
 class KillSweepHonorsMarkerIdentity(unittest.TestCase):
     # est-v6sfn: the sweep re-killed an amended node's restarted child because
     # it SIGKILLed every registry key under a marker without asking the policy
@@ -227,6 +249,90 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
             self.assertEqual(proc.returncode, -signal.SIGKILL)
         finally:
             _reap(proc)
+
+
+    def test_sweep_spares_replacement_registered_before_registry_snapshot(self):
+        # est-v6sfn r2: _lane_killed and the registry snapshot must be ONE
+        # critical section. The gate pauses the sweeper just before it takes
+        # the real registry mutex; in that window the test amends the graph
+        # and registers the replacement, mirroring run_child's revalidate +
+        # register under the same lock.
+        old = {'id': 'lane', 'type': 'agent', 'goal': 'old work'}
+        new = dict(old, goal='new work')
+        run = self.scene(old)
+        marker = run / 'kill/lane.json'
+        put(marker, {'node': 'lane', 'efp': wf.efp({'lane': old}, old),
+                     'fp_rule_version': common.FP_RULE_VERSION})
+        original_marker = marker.read_bytes()
+
+        prior = _spawn_fixture()
+        replacement = None
+        allowed = {prior.pid}
+        signalled = []
+        real_killpg = os.killpg
+
+        def trace_killpg(group, signum):
+            if group not in allowed:
+                raise AssertionError(f'refusing to signal non-fixture group {group}')
+            real_killpg(group, signum)
+            signalled.append(group)
+
+        gate = _SweeperGate()
+        meta = {'_run': run, '_procs_lock': gate,
+                '_procs': {'lane:0:prior': prior}, '_proctree_tracked': {}}
+        try:
+            with patch.object(wf.os, 'killpg', trace_killpg):
+                # The old generation is genuinely killed by a real sweep.
+                wf._lane_kill_sweep(run, meta)
+                try:
+                    prior.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                self.assertEqual(prior.returncode, -signal.SIGKILL)
+                meta['_procs'].clear()
+
+                errors = []
+
+                def sweep():
+                    try:
+                        wf._lane_kill_sweep(run, meta)
+                    except BaseException as exc:
+                        errors.append(exc)
+
+                gate.sweeper = threading.Thread(
+                    target=sweep, name='fixture-sweep', daemon=True)
+                gate.sweeper.start()
+                try:
+                    self.assertTrue(
+                        gate.at_lock.wait(5),
+                        'sweeper never reached the registry lock')
+                    put(run / 'graph.json', {'name': 'axiom', 'nodes': [new]})
+                    with gate:
+                        # run_child's policy check under the same lock.
+                        self.assertFalse(wf._lane_killed(run, 'lane'))
+                        replacement = _spawn_fixture()
+                        meta['_procs']['lane:0:replacement'] = replacement
+                        allowed.add(replacement.pid)
+                finally:
+                    gate.resume.set()
+                    gate.sweeper.join(timeout=5)
+                self.assertFalse(gate.sweeper.is_alive())
+                if errors:
+                    raise errors[0]
+
+                wf._lane_kill_sweep(run, meta)
+                time.sleep(0.2)
+                self.assertIsNone(
+                    replacement.poll(),
+                    'a replacement admitted under the amended definition was '
+                    're-killed by the sweep')
+                self.assertEqual(signalled, [prior.pid])
+                self.assertEqual(marker.read_bytes(), original_marker,
+                                 'the sweep consumed or rewrote a marker it did not honor')
+        finally:
+            _reap(prior)
+            if replacement is not None:
+                _reap(replacement)
 
 
 if __name__ == '__main__':
