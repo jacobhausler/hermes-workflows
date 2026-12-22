@@ -21,7 +21,9 @@ stamp and a sessions row under the lane's launch title. `wf.py run` is real.
  C  turn cap, then a retry: the suite is dead before the second attempt starts
  D  other sessions' commands (a sibling lane, a chat) are never touched
  E  session store unreadable: the review fails closed, a build lane does not care
- F  a command that ends by itself inside the hold window costs nothing
+ F  a command already finished at judgment does not taint the verdict
+ F2 served work observed live stays disqualifying through a natural drain
+ K  a changing family cannot spend an unbounded freeze budget
  G  runner and CLI killed mid-lane: the next drive stops the old suite first
  H  runner killed, CLI alive: an adopted fan-out item meets the same rule as A
  I  a fan-out item's end never touches its sibling's running command
@@ -40,6 +42,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(os.environ.get("WF_TEST_BUILD") or Path(__file__).resolve().parents[1])
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -175,6 +178,8 @@ def gateway():
                     sid = "sub-" + sid
             proc = start(sid, COMMANDS[d["kind"]])
             STARTED.append(proc)
+            if d["kind"] == "short":
+                proc.wait(timeout=5)  # finish before the fake CLI may answer
             (TMP / "last.pid").write_text(str(proc.pid))
             p.rename(p.with_suffix(".ack"))
         for proc in STARTED:
@@ -269,7 +274,78 @@ def brief(r):
     return {k: r.get(k) for k in ("status", "error_class", "error", "tree_proof", "tree_descendants")}
 
 
+def judgment_fixtures():
+    sys.path.insert(0, str(ROOT))
+    import wf
+
+    n = node("review", "ANSWER", shape="review", harvest_policy="validate")
+    run = RUNS / "unit"
+    run.mkdir()
+    ident = {"node": n["id"], "index": None}
+    meta = {"_run": run, "proctree_hold_s": 1, "proctree_kill_proof_s": 1}
+    wf._spawn_tokens(meta, n, None).append(wf.SESSION_TOKEN + "fixture")
+    pid = 55001
+    t = [0.0]
+
+    def census(*_):
+        return (set(), [pid] if not t[0] else [])
+
+    with patch.object(wf, "_tree_attribution", census), \
+         patch.object(wf, "_served_review_live", return_value=True), \
+         patch.object(wf, "_proc_alive", side_effect=lambda _: not t[0]), \
+         patch.object(wf, "_proc_pids_by_pgid", return_value=set()), \
+         patch.object(wf, "_sidecar_live_registered", return_value={pid}), \
+         patch.object(wf, "_proc_cmdline", return_value="fixture"), \
+         patch.object(wf.time, "monotonic", side_effect=lambda: t[0]), \
+         patch.object(wf.time, "sleep", side_effect=lambda s: t.__setitem__(0, t[0] + s)):
+        over = wf._account_tree(meta, n, None, 0, pid - 1, set(), True, served_live=True)
+        check("F2 clean exit over a natural drain is not done",
+              over and over[0] == "partial" and over[1]["tree_proof"] == "settled", over)
+        t[0] = 0
+        cap = wf._final_quiesce(meta, {"status": "partial", "pid": pid - 1,
+                                "error_class": "cap_exhausted", "remaining": [],
+                                "harvest": {}, "output": {"result": "ok"}}, "node", ident)
+        check("F2 cap keeps its class and the judgment fact after drain",
+              cap.get("tree_proof") == "settled" and cap.get("review_work_live") is True
+              and cap.get("error_class") == "cap_exhausted", cap)
+        check("F2 neither the plain edge nor the clamp accepts the cap partial",
+              not wf.wfcommon.released_partials([n], {"review": "partial"}, {"review": cap})
+              and wf._harvest_clamp(n, cap).get("status") == "partial", cap)
+
+    meta["proctree_hold_s"] = 0
+    for shape in ("growing", "finite", "unreadable"):
+        t[0] = 0
+        calls, closed, signals = [], [], []
+
+        def scan(*_):
+            calls.append(len(calls) + 1)
+            t[0] += 0.6 if shape == "growing" else 0.01
+            if shape == "unreadable" and len(calls) > 1:
+                return None
+            if shape == "finite" and len(calls) > 2:
+                return set(), []
+            return set(), [pid + len(calls) - 1] if shape == "growing" else [pid]
+
+        with patch.object(wf, "_tree_attribution", scan), \
+             patch.object(wf.time, "monotonic", side_effect=lambda: t[0]), \
+             patch.object(wf.os, "pidfd_open", side_effect=lambda p: p), \
+             patch.object(wf.os, "close", side_effect=closed.append), \
+             patch.object(wf.signal, "pidfd_send_signal", side_effect=lambda p, s: signals.append((p, s))), \
+             patch.object(wf, "_tree_quiesce", return_value=("dead", [])):
+            got = wf._quiesce_attributed(meta, {"pid": pid - 1}, ident, {pid}, [pid])
+        stopped = {p for p, s in signals if s == signal.SIGSTOP}
+        expected = {"growing": "stuck", "finite": "dead", "unreadable": "unknown"}[shape]
+        check(f"K {shape} census stays bounded and reports {expected}",
+              got[0] == expected and len(calls) <= 3, (got, calls))
+        check(f"K {shape} releases every frozen identity and closes the handles",
+              bool(stopped) and set(closed) == stopped
+              and stopped == {p for p, s in signals if s == signal.SIGCONT}
+              and stopped == {p for p, s in signals if s == (signal.SIGTERM if shape == "finite"
+                                                               else signal.SIGKILL)}, signals)
+
+
 def main():
+    judgment_fixtures()
     # ---- A + D: a verdict given while the suite still runs
     session("local-other", "wf:other-run:review:abc.1#a0")
     session("local-chat", "Survey")
@@ -339,11 +415,11 @@ def main():
           and not marked(), (brief(rec(run, "review")), marked()))
     sweep()
 
-    # ---- F: a command that finishes by itself
+    # ---- F: a command already finished before the fake CLI answers
     run = drive("f", [node("review", "START=short ANSWER", shape="review")])
     r = rec(run, "review")
-    check("F done, no tree keys on the record", r.get("status") == "done"
-          and not [k for k in r if k.startswith("tree_")], brief(r))
+    check("F completed before judgment: done, no tree keys", r.get("status") == "done"
+          and not r.get("review_work_live") and not [k for k in r if k.startswith("tree_")], brief(r))
 
     # ---- G: runner and CLI die, the run is resumed
     for kind, role in (("suite", "suite"), ("burst", "forks")):

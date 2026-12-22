@@ -8425,10 +8425,11 @@ def gate_question(node, nodes):
 def work_outlived_answer(node, rec):
     """#61: the attempt's own work was still running when it answered, so the
     answer is never released or clamped to done. A review lane that DIED with
-    its commands running keeps its death class (cap_exhausted, timeout), so
-    there the killed tree on the record is the evidence (est-axg4s)."""
+    its commands running keeps its death class (cap_exhausted, timeout).
+    A natural drain does not undo the judgment sample (est-axg4s)."""
     return (rec.get("error_class") == "left_live_descendants"
-            or node.get("shape") == "review" and bool(rec.get("tree_descendants")))
+            or node.get("shape") == "review"
+            and bool(rec.get("review_work_live") or rec.get("tree_descendants")))
 
 def released_partials(nodes, states, recs):
     """hw-sq1 (joint peer-estate ruling 2): the PRODUCER
@@ -11963,6 +11964,33 @@ def skey_node_prefixes(run_id, node_id):
     upgrade mid-life), and a single-form prefix silently drops the node's
     other half (the fold lies low, never loud)."""
     return tuple(base + ":" for base in skey_bases(run_id, node_id))
+
+
+def workflow_session_identity(title):
+    """A persisted launch title -> (run, node segment, item index)."""
+    m = re.fullmatch(r"wf:([A-Za-z0-9_.-]+):([A-Za-z0-9_~.-]+):(?:(\d+):)?[^:#]+#a\d+",
+                     title or "")
+    if not m:
+        return None
+    run, node, item = m.groups()
+    return run, node, int(item) if item is not None else None
+
+
+def workflow_session_family(conn, run_id, node_id, index=None):
+    """All attempts of this node/item and their delegated sessions, not siblings."""
+    prefixes = skey_node_prefixes(run_id, node_id)
+    if node_id.startswith("~"):  # session title already contains the aliased segment
+        prefixes = (f"wf:{run_id}:{node_id}:",)
+    seg = "" if index is None else f"{index}:"
+    ids = set()
+    for base in prefixes:
+        pre = base + seg
+        ids.update(row[0] for row in conn.execute(
+            "with recursive lane(id) as (select id from sessions where title >= ? and title < ?"
+            " and instr(substr(title, ?), ':') = 0 union select s.id from sessions s join lane"
+            " on s.parent_session_id = lane.id) select id from lane",
+            (pre, pre[:-1] + ";", len(pre) + 1)))
+    return ids
 
 
 # ---------- state.db: the ONE door onto the host's sessions table ----------

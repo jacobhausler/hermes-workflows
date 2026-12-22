@@ -8453,7 +8453,8 @@ def _left_live_record(pid, stuck, note, r=None):
             rec[k] = r[k]
     return rec
 
-def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
+def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer,
+                  served_live=False):
     """#61 completeness gate, run at every exit-0 verdict of run_child, done and
     correction-retry alike: an exit-0 spawn is believed only when its process
     tree is empty. Returns None when there was nothing to account for
@@ -8492,6 +8493,9 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     known |= reg
     tracked |= known
     if not any(_proc_alive(p) for p in known):
+        if served_live:
+            return ("partial" if has_answer else "failed",
+                    {"tree_descendants": sorted(known), "tree_proof": "settled"})
         return None                              # dead-or-empty: verdict untouched
     # est-sy342.19: name the ghosts BEFORE quiesce — /proc/<pid>/cmdline reads
     # empty once a pid is reaping. The field incident's seven pids stayed
@@ -8499,6 +8503,8 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     argv = {p: _proc_cmdline(p) for p in sorted(known)}
     proof, stuck = _quiesce_attributed(meta, {"pid": pid}, {"node": node["id"], "index": index},
                                        known, {pid})
+    if proof == "" and served_live:
+        proof = "settled"  # drained between the judgment sample and cleanup
     if proof == "settled":
         # est-sy342.19: the tree drained on its own inside the hold window — no
         # signal was ever sent. Same no-judgment contract as the mid-check '':
@@ -8507,6 +8513,9 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
         log(run, ("item." if index is not None else "node.") + "tree_kill",
             **{"node": node["id"], "spawn": spawn_no, "pid": pid,
                "index": index, "pids": sorted(known), "proof": proof, "argv": argv})
+        if served_live:
+            return ("partial" if has_answer else "failed",
+                    {"tree_descendants": sorted(known), "tree_proof": proof})
         return None
     if proof == "":
         return None                              # drained naturally mid-check
@@ -9305,7 +9314,7 @@ def _sidecar_trusted_pids(run, tokens=None):
         # died with its registrant and nothing here may touch the stranger.
     return (set(), "unknown") if unknown else (trusted, "ok")
 
-def _sidecar_live_registered(run, tokens, meta=None):
+def _sidecar_live_registered(run, tokens, meta=None, *, snapshot=None):
     """Everything the #61c channels ATTRIBUTE to the spawns carrying one of
     `tokens` that /proc still shows ALIVE. Three channels, all judged by
     /proc — the registry file alone is never trusted for liveness, and after
@@ -9338,7 +9347,7 @@ def _sidecar_live_registered(run, tokens, meta=None):
         return None                                  # unsafe: fail closed upstream
     known = set(trusted)
     if wanted:
-        snap = _proc_snapshot()
+        snap = snapshot if snapshot is not None else _proc_snapshot()
         if snap is None:
             return None                              # #61b B2: unreadable
         me = os.getpid()
@@ -9351,11 +9360,23 @@ def _sidecar_live_registered(run, tokens, meta=None):
                     known.add(pid)
             if sessions and _proc_envv(pid).get("HERMES_SESSION_ID") in sessions:
                 known.add(pid)
-    for seed in list(known):                     # seeded families (token-matched only)
-        sub = _subtree_of(seed)
-        if sub is None:
-            return None                            # unreadable: fail closed
-        known |= sub
+    if sessions:
+        # One census for the entire served family, not one /proc walk per case.
+        children = {}
+        for p, (ppid, _pg) in snap.items():
+            children.setdefault(ppid, []).append(p)
+        stack = list(known)
+        while stack:
+            for child in children.get(stack.pop(), ()):
+                if child not in known:
+                    known.add(child)
+                    stack.append(child)
+    else:
+        for seed in list(known):
+            sub = _subtree_of(seed)
+            if sub is None:
+                return None
+            known |= sub
     known.discard(os.getpid())
     return {p for p in known if _proc_alive(p)}
 
@@ -9378,6 +9399,15 @@ def _spawn_tokens(meta, node, index):
     return toks.setdefault(key, [])
 
 SESSION_TOKEN = "session:"
+
+def _served_review_live(meta, nid, index):
+    """Judgment evidence, not cleanup evidence: a result was still outstanding."""
+    sessions = {t[len(SESSION_TOKEN):] for t in
+                _spawn_tokens(meta, {"id": nid}, index) if t and t.startswith(SESSION_TOKEN)}
+    return bool(sessions) and any(
+        _proc_envv(pid).get("HERMES_SESSION_ID") in sessions
+        for pid in (_proc_snapshot() or ()))
+
 
 def _note_served_sessions(meta, node, index):
     """est-axg4s (hermes-workflows#829): make a review lane's terminal commands
@@ -9402,18 +9432,12 @@ def _note_served_sessions(meta, node, index):
     db = wfcommon.state_db(_node_route_home(node))
     if not db.exists():
         return                               # no gateway store: nothing was served
-    seg = "" if index is None else f"{index}:"
     ids = None
     for _try in range(12):                   # same ladder as _lane_turn_rows
         try:
             c = wfcommon.state_db_ro(db)
             try:
-                ids = [r[0] for pre in wfcommon.skey_node_prefixes(meta["_run"].name, node["id"])
-                       for r in c.execute(
-                           "with recursive lane(id) as (select id from sessions where title >= ?"
-                           " and title < ? union select s.id from sessions s join lane"
-                           " on s.parent_session_id = lane.id) select id from lane",
-                           (pre + seg, (pre + seg)[:-1] + ";"))]
+                ids = wfcommon.workflow_session_family(c, meta["_run"].name, node["id"], index)
             finally:
                 c.close()
             break
@@ -9846,8 +9870,9 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
         for p in live:
             try: os.kill(p, signal.SIGTERM)
             except OSError: pass
-        try: os.killpg(pgid, signal.SIGTERM)
-        except OSError: pass
+        if isinstance(pgid, int) and pgid > 1:
+            try: os.killpg(pgid, signal.SIGTERM)
+            except OSError: pass
         grace = PROCREE_TERM_GRACE_S if term_grace_s is None else float(term_grace_s)
         gdeadline = time.time() + grace
         while live and time.time() < gdeadline:     # grace: let SIGTERM land
@@ -9856,10 +9881,11 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
             if live is None:
                 return "unknown", sorted(known)
     if live:
-        try:
-            os.killpg(pgid, signal.SIGKILL)         # dead group raises ESRCH — fine
-        except OSError:
-            pass
+        if isinstance(pgid, int) and pgid > 1:
+            try:
+                os.killpg(pgid, signal.SIGKILL)     # dead group raises ESRCH — fine
+            except OSError:
+                pass
         for p in live:
             try: os.kill(p, signal.SIGKILL)
             except OSError: pass
@@ -9901,6 +9927,20 @@ def _tree_attribution(meta, r, ev_kw):
     tracked = _proctree_tracked(meta).get((ev_kw.get("node"), ev_kw.get("index")))
     if tracked:
         known |= set(tracked)
+    tokens = _spawn_tokens(meta, {"id": ev_kw.get("node")}, ev_kw.get("index"))
+    if any(t and t.startswith(SESSION_TOKEN) for t in tokens):
+        snap = _proc_snapshot()
+        if snap is None:
+            return None
+        groups = known | {pid}
+        live = {p for p, (_, pg) in snap.items() if p in known or pg in groups}
+        reg = _sidecar_live_registered(meta["_run"], list(tokens), meta, snapshot=snap)
+        if reg is None:
+            return None
+        live |= reg
+        if live and tracked is not None:
+            tracked.update(live)
+        return known, sorted(live)
     members = _proc_pids_by_pgid(pid)
     if members is None:
         return None                                                   # #61b B2
@@ -9933,38 +9973,71 @@ def _quiesce_attributed(meta, r, ev_kw, known, live):
     if not any(t and t.startswith(SESSION_TOKEN) for t in
                _spawn_tokens(meta, {"id": ev_kw.get("node")}, ev_kw.get("index"))):
         return _tree_quiesce(known, pid, _proctree_hold_s(meta), proof_s)
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        return "unknown", sorted(known)
 
     def look():
         at = _tree_attribution(meta, {**r, "tree_pids": sorted(known)}, ev_kw)
         known.update(at[1] if at else ())
         return None if at is None else set(at[1])
 
-    def send(pids, *sigs):
-        for sig in sigs:
-            for p in pids:
-                try: os.kill(p, sig)
-                except OSError: pass
-
-    deadline, proof = time.time() + _proctree_hold_s(meta), "settled"
+    deadline = time.monotonic() + _proctree_hold_s(meta)
     live = look()
-    while live and time.time() < deadline:
-        time.sleep(0.25)
+    while live and time.monotonic() < deadline:
+        time.sleep(min(0.25, max(0, deadline - time.monotonic())))
         live = look()
+    deadline, proof = time.monotonic() + proof_s, "settled"
     for _ in range(5):
-        stopped = set()
-        while live and live - stopped:
-            send(live - stopped, signal.SIGSTOP)
-            stopped |= live
-            live = look()
-        send(stopped, signal.SIGTERM, signal.SIGCONT)   # TERM lands before any more of their code
         if live is None:
             return "unknown", sorted(known)
         if not live:
             return proof, []
-        proof, stuck = _tree_quiesce(known, pid, 0.0, proof_s)
+        stopped = {}
+        abort = True
+        try:
+            while live and live - stopped.keys():
+                for p in sorted(live - stopped.keys()):
+                    if time.monotonic() >= deadline:
+                        return "stuck", sorted(live)
+                    try:
+                        fd = os.pidfd_open(p)
+                    except ProcessLookupError:
+                        continue
+                    except OSError:
+                        return "unknown", sorted(known)
+                    stopped[p] = fd
+                    try:
+                        signal.pidfd_send_signal(fd, signal.SIGSTOP)
+                    except ProcessLookupError:
+                        continue
+                    except OSError:
+                        return "unknown", sorted(known)
+                live = look()
+                if live is None:
+                    return "unknown", sorted(known)
+                if time.monotonic() >= deadline:
+                    return "stuck", sorted(live or known)
+            abort = False
+        finally:
+            # Use the same process identity, even if the numeric PID was reused.
+            # Do not leave a process frozen on a failed read or an expired sweep.
+            for fd in stopped.values():
+                for sig in (signal.SIGKILL if abort else signal.SIGTERM, signal.SIGCONT):
+                    try:
+                        signal.pidfd_send_signal(fd, sig)
+                    except OSError:
+                        pass
+                os.close(fd)
+        if not live:
+            return ("dead" if stopped else proof), []
+        left = max(0, deadline - time.monotonic())
+        proof, stuck = _tree_quiesce(known, pid, 0.0, left,
+                                     term_grace_s=min(left, PROCREE_TERM_GRACE_S))
         if proof in ("stuck", "unknown"):
             return proof, stuck
         proof, live = "dead", look()
+        if time.monotonic() >= deadline:
+            return "stuck", sorted(live or known)
     return ("dead", []) if live is not None and not live else ("stuck", sorted(live or known))
 
 def _isolate_prior(meta, r, ev, ev_kw):
@@ -10349,6 +10422,13 @@ def _final_quiesce(meta, r, ev, ev_kw):
     pid = r.get("pid")
     if not isinstance(pid, int) or r.get("error_class") == "cancelled":
         return r
+    served_live = r.get("review_work_live") or _served_review_live(
+        meta, ev_kw.get("node"), ev_kw.get("index"))
+    if served_live:
+        r = {**r, "review_work_live": True}
+        if r.get("status") == "done" and not r.get("error_class"):
+            r.update(status="partial", error_class="left_live_descendants",
+                     error="served review work was still running at judgment; its result was not read")
     at = _tree_attribution(meta, r, ev_kw)
     if at is None:
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)  # #61b B2
@@ -10365,6 +10445,8 @@ def _final_quiesce(meta, r, ev, ev_kw):
                         f"{ev}.unprovable", live, "unreadable")
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)
     if proof in ("", "settled"):
+        if served_live:
+            return {**r, "tree_descendants": live, "tree_proof": "settled"}
         # #448: the tree drained between this guard's liveness sample and the
         # quiesce's first pass — REAPED, not live (the same dead-or-empty
         # contract _account_tree and _isolate_prior already honor). The record
@@ -10642,6 +10724,9 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     evd = {"log_path": str(lp), "pid": pid, "started": child.get("started"),
            "spawn": child.get("attempt"), "skey": skey_base, "adopted": True,
            "attempts": (child.get("attempt") or 0) + 1}
+    _note_served_sessions(meta, node, index)
+    if node.get("shape") == "review" and _served_review_live(meta, nid, index):
+        evd["review_work_live"] = True
     if cancelled and _lane_killed(run, nid) and not meta["_stop"].is_set():
         # est-2lcp8: the adoption seam ends the whole child tree too —
         # _kill_adopted's killpg cannot reach setsid escapees; quiesce the
@@ -12577,6 +12662,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # every attempt): a later judgment or quarantine re-adopts what an earlier
     # attempt already witnessed, so an overlap retry never under-counts.
     _note_served_sessions(meta, node, index)
+    if node.get("shape") == "review" and _served_review_live(meta, node["id"], index):
+        evd["review_work_live"] = True
     if tree_seen:
         _proctree_tracked(meta).setdefault((node["id"], index), set()).update(
             p for p in tree_seen if p != proc.pid)
@@ -12990,7 +13077,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # work dir; with it the gate routes to `partial` exactly as #61 intends.
     hv = _harvest_on_death(run, node, index, _hv_schema, t0_ns, out)
     tree_note = _account_tree(meta, node, index, spawn_no, proc.pid,
-                              tree_seen, bool(hv))
+                              tree_seen, bool(hv), served_live=evd.get("review_work_live", False))
     if tree_note is not None:
         kind, extra = tree_note
         if kind == "fail":
@@ -13015,8 +13102,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             # byte-identical, a workdir adoption renames only the provenance.
             return {"status": "partial",
                     "error": f"answer harvested from {_harvest_source(hv)} while the spawn's process tree "
-                             "outlived the turn; tree killed and proven dead — never a "
-                             "silent done (#61)",
+                             "outlived the turn; cleanup proof=" + extra["tree_proof"] +
+                             " — never a silent done (#61)",
                     "error_class": "left_live_descendants", "ms": ms,
                     "final": final_reply, **(hv or {}), **extra, **sk, **evd}
     if detached is not None:
