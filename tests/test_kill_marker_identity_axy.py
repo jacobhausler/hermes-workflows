@@ -335,5 +335,122 @@ class KillSweepHonorsMarkerIdentity(unittest.TestCase):
                 _reap(replacement)
 
 
+    def test_sweep_keeps_old_tree_only_after_replacement_is_admitted(self):
+        # est-v6sfn r2 B2: the sweep kills the old group, then runs
+        # _lane_kill_endtree OUTSIDE the lock. If endtree re-reads the node's
+        # live _spawn_tokens / _proctree_tracked there, it adopts a replacement
+        # generation admitted in that gap and SIGTERMs its helper (exit -15),
+        # making the replacement exit 1. The attribution snapshot must travel
+        # with the selected generation; old-generation survivors (tracked and
+        # token-registered) must still be quiesced.
+        old = {'id': 'lane', 'type': 'agent', 'goal': 'old work'}
+        new = dict(old, goal='new work')
+        run = self.scene(old)
+        marker = run / 'kill/lane.json'
+        put(marker, {'node': 'lane', 'efp': wf.efp({'lane': old}, old),
+                     'fp_rule_version': common.FP_RULE_VERSION})
+        old_token = 'lane:0:old:fixture'
+        new_token = 'lane:0:new:fixture'
+
+        prior = _spawn_fixture()                  # the killed seat (own group)
+        old_tracked = _spawn_fixture()            # old tree, tracked channel
+        old_token_helper = _spawn_fixture()       # old tree, token channel
+        replacement = None
+        new_tracked = None
+        new_helper_pid = None
+
+        allowed = {prior.pid}
+        signalled = []
+        admitted = []
+        real_killpg = os.killpg
+
+        def admit_replacement():
+            """The replacement generation admitted after the group kill."""
+            put(run / 'graph.json', {'name': 'axiom', 'nodes': [new]})
+            pid_file = run / 'replacement_helper.pid'
+            script = (
+                "import subprocess, sys, time, signal\n"
+                "h = subprocess.Popen([sys.executable, '-c', "
+                "'import time; time.sleep(60)'])\n"
+                "open(sys.argv[1], 'w').write(str(h.pid))\n"
+                "signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))\n"
+                "while True:\n"
+                "    rc = h.poll()\n"
+                "    if rc is not None:\n"
+                "        sys.exit(1 if rc != 0 else 0)\n"
+                "    time.sleep(0.02)\n")
+            repl = subprocess.Popen(
+                [sys.executable, '-c', script, str(pid_file)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True)
+            deadline = time.time() + 5
+            while not pid_file.exists() and time.time() < deadline:
+                time.sleep(0.02)
+            helper_pid = int(pid_file.read_text())
+            meta['_spawn_tokens'].setdefault('lane:0', []).append(new_token)
+            wf._register_survivor(wf._sidecar_path(run), new_token, helper_pid)
+            track = _spawn_fixture()
+            meta['_proctree_tracked'].setdefault(('lane', 0), set()).add(track.pid)
+            return repl, helper_pid, track
+
+        def trace_killpg(group, signum):
+            if group == -1:                       # _lane_kill_endtree's pgid=-1
+                real_killpg(group, signum)        # raises EINVAL, caught there
+                return
+            if group not in allowed:
+                raise AssertionError(f'refusing to signal non-fixture group {group}')
+            real_killpg(group, signum)
+            signalled.append(group)
+            if not admitted:
+                admitted.append(True)
+                r, hp, nt = admit_replacement()
+                results['repl'], results['hp'], results['nt'] = r, hp, nt
+
+        results = {'repl': None, 'hp': None, 'nt': None}
+        meta = {'_run': run, '_procs_lock': threading.Lock(),
+                '_procs': {'lane:0:prior': prior},
+                '_spawn_tokens': {'lane:0': [old_token]},
+                '_proctree_tracked': {('lane', 0): {old_tracked.pid}}}
+        try:
+            wf._register_survivor(wf._sidecar_path(run), old_token, old_token_helper.pid)
+            with patch.object(wf.os, 'killpg', trace_killpg):
+                wf._lane_kill_sweep(run, meta)
+            replacement, new_helper_pid, new_tracked = (
+                results['repl'], results['hp'], results['nt'])
+            try:
+                prior.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            self.assertEqual(prior.returncode, -signal.SIGKILL)
+            self.assertEqual(signalled, [prior.pid])
+            # Old-tree cleanup is preserved through the snapshot.
+            for name, proc in (('tracked', old_tracked), ('token', old_token_helper)):
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                self.assertIsNotNone(
+                    proc.poll(), f'old-generation {name} survivor was not quiesced')
+            # The admitted replacement generation stays untouched.
+            time.sleep(0.5)
+            self.assertIsNotNone(new_tracked, 'fixture never admitted a replacement')
+            self.assertIsNone(
+                replacement.poll(),
+                'the sweep SIGTERMed the replacement helper (exit -15 -> exit 1)')
+            self.assertIsNone(
+                new_tracked.poll(),
+                'the sweep adopted the replacement generation via live tracked pids')
+        finally:
+            if new_helper_pid:
+                try:
+                    os.kill(new_helper_pid, signal.SIGKILL)
+                except Exception:
+                    pass
+            for proc in (prior, old_tracked, old_token_helper,
+                         results['nt'], results['repl']):
+                if proc is not None:
+                    _reap(proc)
+
+
 if __name__ == '__main__':
     unittest.main()

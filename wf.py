@@ -7252,7 +7252,8 @@ def _lane_killed(run, nid):
         return True                      # dropped by an amendment: the SPAWN was the target
     return wfcommon.efp(byid, node, memo=memo) == stamped
 
-def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
+def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None,
+                       tracked=None, tokens=None):
     """est-2lcp8: the end of a lane-killed node attempt ENDS the whole child
     tree. killpg reaches only the seat's own group — a setsid/detached
     grandchild escapes it and keeps acting after the node record is final
@@ -7269,14 +7270,26 @@ def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
     Popen owner is waiting on that status. Returns the record evidence:
     tree_descendants counts what was attributed, tree_proof says dead/stuck/
     unknown; {} when nothing was ever attributed, so a killed lane without
-    descendants keeps its exact prior record bytes (honest absence)."""
+    descendants keeps its exact prior record bytes (honest absence).
+
+    `tracked`/`tokens` (est-v6sfn r2 B2): the caller may pass the attribution
+    snapshot of the generation it selected, taken with the kill decision.
+    None keeps the live read (the other callers decide and act in one pass);
+    a passed value is used AS-IS so a replacement generation admitted after
+    the sweep's selection can never be adopted as the old tree."""
     run = meta["_run"]
     known = {p for p in (seen or ()) if isinstance(p, int)}
-    for (nid, _idx), tset in list(_proctree_tracked(meta).items()):
-        if nid == node_id:
-            known |= {p for p in tset if isinstance(p, int)}
-    toks = [t for k, vs in (meta.get("_spawn_tokens") or {}).items()
-            if str(k).split(":", 1)[0] == node_id for t in vs]
+    if tracked is None:
+        for (nid, _idx), tset in list(_proctree_tracked(meta).items()):
+            if nid == node_id:
+                known |= {p for p in tset if isinstance(p, int)}
+    else:
+        known |= {p for p in tracked if isinstance(p, int)}
+    if tokens is None:
+        toks = [t for k, vs in (meta.get("_spawn_tokens") or {}).items()
+                if str(k).split(":", 1)[0] == node_id for t in vs]
+    else:
+        toks = [t for t in tokens if t]
     if toks:
         surv = _sidecar_live_registered(run, toks, meta)
         if surv:
@@ -7317,17 +7330,31 @@ def _lane_kill_sweep(run, meta):
             # then snapshot and SIGKILL the validly admitted replacement.
             if not _lane_killed(run, kf.stem):
                 continue
+            # est-v6sfn r2 B2: snapshot the selected generation's attribution
+            # (tracked pids + spawn tokens) HERE, with the kill decision. The
+            # endtree cleanup runs after the group kill, outside the lock;
+            # rereading the node's live _proctree_tracked / _spawn_tokens
+            # there adopts a replacement generation admitted in that gap and
+            # SIGTERMs its helper. Old-tree cleanup keeps this snapshot.
+            toks = [t for k, vs in (meta.get("_spawn_tokens") or {}).items()
+                    if str(k).split(":", 1)[0] == kf.stem for t in vs]
+            trk = set()
+            for (nid, _idx), tset in list(_proctree_tracked(meta).items()):
+                if nid == kf.stem:
+                    trk |= {p for p in tset if isinstance(p, int)}
             for key, p in list(meta["_procs"].items()):
                 if str(key).startswith(pre):
                     sub = _proc_children_of(p.pid)
-                    seats.append((kf.stem, p, set() if sub is None else set(sub)))
-    for nid, p, sub in seats:
+                    seats.append((kf.stem, p, set() if sub is None else set(sub),
+                                  set(trk), list(toks)))
+    for nid, p, sub, trk, toks in seats:
         try:
             os.killpg(os.getpgid(p.pid), signal.SIGKILL)
         except Exception:
             try: p.kill()
             except Exception: pass
-        _lane_kill_endtree(meta, nid, pid=p.pid, seen=sub)
+        _lane_kill_endtree(meta, nid, pid=p.pid, seen=sub,
+                           tracked=trk, tokens=toks)
 
 # ---------------------------------------------------------------- est-sy342.5
 # The OWNER-SIDE half of a killed attempt. When a node is routed to a gateway,
