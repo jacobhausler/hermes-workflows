@@ -14,8 +14,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -137,6 +141,92 @@ class KillMarkerIdentity(unittest.TestCase):
             reply = door.act_redrive({'run_id': run.name})
         self.assertTrue(reply.get('ok'), reply)
         self.assertEqual(seen, [False], 'the relaunched lane is still marked killed')
+
+
+def _spawn_fixture():
+    """An isolated fixture child in its own session — never a real worker/run."""
+    return subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def _reap(proc):
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+
+
+class KillSweepHonorsMarkerIdentity(unittest.TestCase):
+    # est-v6sfn: the sweep re-killed an amended node's restarted child because
+    # it SIGKILLed every registry key under a marker without asking the policy
+    # that owns the marker (`_lane_killed`). Both legs drive the sweep itself
+    # against hermetic fixture children in a tempfile run dir.
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {'WF_RUNS_ROOT': str(self.root)}))
+
+    def scene(self, *nodes):
+        run = self.root / 'sweep-axiom'
+        (run / 'nodes').mkdir(parents=True)
+        (run / 'kill').mkdir()
+        put(run / 'graph.json', {'name': 'axiom', 'nodes': list(nodes)})
+        put(run / 'run.json', {})
+        return run
+
+    def sweep_meta(self, run, nid, proc):
+        return {'_run': run, '_procs_lock': threading.Lock(),
+                '_procs': {f'{nid}:0:fixture': proc},
+                '_proctree_tracked': {}}
+
+    def test_sweep_spares_an_amended_definition(self):
+        old = {'id': 'amended', 'type': 'agent', 'goal': 'old work'}
+        new = dict(old, goal='new work')
+        run = self.scene(old)
+        put(run / 'kill/amended.json',
+            {'node': 'amended', 'efp': wf.efp({'amended': old}, old),
+             'fp_rule_version': common.FP_RULE_VERSION})
+        put(run / 'graph.json', {'name': 'axiom', 'nodes': [new]})
+        proc = _spawn_fixture()
+        try:
+            meta = self.sweep_meta(run, 'amended', proc)
+            for _ in range(2):
+                wf._lane_kill_sweep(run, meta)
+                time.sleep(0.2)
+            self.assertIsNone(
+                proc.poll(),
+                'an amended definition\'s restarted child was re-killed by the sweep')
+            self.assertTrue((run / 'kill/amended.json').exists(),
+                            'the sweep consumed a marker it did not honor')
+        finally:
+            _reap(proc)
+
+    def test_sweep_kills_an_unchanged_definition(self):
+        stable = {'id': 'stable', 'type': 'agent', 'goal': 'same work'}
+        run = self.scene(stable)
+        put(run / 'kill/stable.json',
+            {'node': 'stable', 'efp': wf.efp({'stable': stable}, stable),
+             'fp_rule_version': common.FP_RULE_VERSION})
+        proc = _spawn_fixture()
+        try:
+            meta = self.sweep_meta(run, 'stable', proc)
+            wf._lane_kill_sweep(run, meta)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            self.assertIsNotNone(
+                proc.poll(),
+                'a killed node with an unchanged definition survived the sweep')
+            self.assertEqual(proc.returncode, -signal.SIGKILL)
+        finally:
+            _reap(proc)
 
 
 if __name__ == '__main__':

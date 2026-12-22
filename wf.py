@@ -7308,6 +7308,8 @@ def _lane_kill_sweep(run, meta):
         return
     seats = []
     for kf in kd.glob("*.json"):
+        if not _lane_killed(run, kf.stem):
+            continue
         pre = kf.stem + ":"
         with meta["_procs_lock"]:
             for key, p in list(meta["_procs"].items()):
