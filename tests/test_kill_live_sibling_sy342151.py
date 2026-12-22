@@ -5,7 +5,7 @@ One failed node + live siblings rolls run_state up to `failed` (terminal)
 while the sibling lanes are RUNNING. Before the fix, act_kill and act_stop
 short-circuited on that rollup: they answered {already: failed} and wrote
 nothing, so the operator's only sanctioned way to end a hung child was
-disabled for the rest of the run (issue #849, run 20261210-091809 lane
+disabled for the rest of the run (issue #849, run 20990101-000115-fixture lane
 fix_notefu2). After the fix:
 
   RUN 1 (rollup + live siblings):

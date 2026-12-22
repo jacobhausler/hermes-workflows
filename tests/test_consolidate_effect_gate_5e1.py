@@ -112,7 +112,7 @@ check("b2 the record carries the runner-measured row",
       and all(x["ok"] for x in rec_b["effect_receipts"]), rec_b.get("effect_receipts"))
 check("b3 WORKFLOW_DONE fires over the proven lane", "WORKFLOW_DONE" in out_b, out_b.strip()[:200])
 
-# ---- (c) the fourth-path gap (ra-pr R8): a partner DECLARING bead_close is a
+# ---- (c) the fourth-path gap (review R8): a partner DECLARING bead_close is a
 #          commit edge too — with no readable store the close claim cannot be
 #          proven, so the boundary done must DEMOTE, class bead_close.
 rc_cell = cell("cge-c", "ITEM {index} {item}",

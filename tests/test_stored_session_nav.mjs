@@ -98,7 +98,7 @@ export const Fragment = 'Fragment'
   const A = 'local-' + 'a'.repeat(64)
   const B = 'local-' + 'b'.repeat(64)
   const C = 'local-' + 'c'.repeat(64)
-  const RUNTIME = '20260923_143041_27e8d2'
+  const RUNTIME = '20990101_000101_a1b2c3'
 
   const render = props => {
     globalThis.__effects = []
@@ -249,7 +249,7 @@ export const Fragment = 'Fragment'
 
   // Route round trips preserve the complete run + node identity and never open a session.
   {
-    const run = '20261201-174544-est-qzw4q-overhaul-integ'
+    const run = '20990101-000065-fixturexxxxxxxxxxxxxxxxx'
     const node = 'review_fan.3'
     const before = openCalls().length
     assert.deepEqual(parseNavHandle(navHandleForState('node', run, node)), { v: 1, view: 'node', run, node })

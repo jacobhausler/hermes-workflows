@@ -1424,7 +1424,7 @@
         }
       ],
       "graph.json": {
-        "name": "ra-review-golden",
+        "name": "replay-golden",
         "nodes": [
           {
             "goal": "Review this change and report the findings.",
@@ -1473,13 +1473,13 @@
       "run.json": {
         "fp_rule_version": 2,
         "graph_source": {
-          "name": "ra-review-golden",
+          "name": "replay-golden",
           "owner": "default",
           "source": null,
           "source_digest": "c5416644d6902b7fb4bba97843113931d81a393ac0ceea26cb3e0d609903b8dd"
         },
         "hermes_bin": "<REPO>/tests/fixtures/11-golden-fake.py",
-        "name": "ra-review-golden",
+        "name": "replay-golden",
         "owner": {
           "platform": null
         }
@@ -1492,7 +1492,7 @@
           "description": null,
           "fanouts": 0,
           "gates": 0,
-          "name": "ra-review-golden",
+          "name": "replay-golden",
           "nodes": 1,
           "owner": "default",
           "source": null,
@@ -1539,7 +1539,7 @@
         },
         {
           "gate": null,
-          "name": "ra-review-golden",
+          "name": "replay-golden",
           "nodes_done": 1,
           "nodes_skipped": 0,
           "nodes_total": 1,
@@ -1615,7 +1615,7 @@
       "done": 1,
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
-      "name": "ra-review-golden",
+      "name": "replay-golden",
       "next": [],
       "nodes": {
         "review": {
@@ -1648,7 +1648,7 @@
       "done": 1,
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
-      "name": "ra-review-golden",
+      "name": "replay-golden",
       "next": [],
       "nodes": {
         "review": {

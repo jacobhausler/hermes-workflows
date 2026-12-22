@@ -2,7 +2,7 @@
 """est-g255 r3 (zap CHANGES at 81826493, HIGH) — the seat-admission loop must
 be bounded THROUGH admit_lock contention, not just through the .lock flock.
 
-Failure (zap probes: stamp-queue-r3/parent-admit-lock-probes.json): the
+Failure (zap probes): the
 admit_lock acquisition in _seat_acquire is a bare `with al_cm:` — a plain
 Lock.acquire() with NO deadline/abort checks. A contended admit_lock (the
 fan-out's results lock, held by sibling threads throughout survivor book-

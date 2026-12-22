@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-imp1z (WF-GRAFT-2) — exit-0-is-not-success: the PURE output classifier.
 
-Evidence (bead + audit est-ll0nn, iw-recon hermes_workflows/executor/outcome.py:33-131):
+Evidence (bead + audit est-ll0nn, peer reference implementation):
 the agent CLI exits 0 even when its LLM call exhausted retries on a transient
 provider error — it prints `API call failed after N retries: HTTP 429 …` as its
 final message and returns cleanly. wf.py's harvest-once coercion

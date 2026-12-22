@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """pr_formal_review.py — the AUTHOR-AWARE formal-review step (est-2ek.1.866).
 
-The ra-pr-deep reconcile lane must post a formal REQUEST_CHANGES review, but the
+The reconcile lane must post a formal REQUEST_CHANGES review, but the
 shared GitHub credential is the PR author for the estate's own PRs:
 `POST /repos/{repo}/pulls/{n}/reviews` with event=REQUEST_CHANGES then answers
 HTTP 422 ("Can not request changes on your own pull request" — field receipt:
-hermes-workflows#245 @ e08513f8, the reconcile node's review-refused.json).
+hermes-workflows#245 @ e08513f8).
 
 The verified fallback (proven live on #245: live marker comment 6019510641 +
 the `changes-requested` label, both read back):

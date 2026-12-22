@@ -2,7 +2,7 @@
 """bd_2026-11-13-eh1 — the 8gx replay as a pinned regression fixture.
 
 The flip ships a LAW measured on production shelf ledgers (bd_2026-11-13-8gx,
-W3, independently re-emitted byte-identical by ASTRA REVIEW 2), under the
+W3, independently re-emitted byte-identical by DESKTOP REVIEW), under the
 owner's ZERO-LOSS gate recorded on this bead (2026-11-25): the replay's clamped
 median drain would drop 6/81 COMPLETED answers, so the shipped default keeps
 the race but omits the in-flight deadline — un-started lanes cancel at the

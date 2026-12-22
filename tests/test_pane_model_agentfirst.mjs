@@ -60,7 +60,7 @@ assert.equal(originLabel({ session_id: '20260101_000000_fa11e1' }, 'alpha-bot'),
   'resolved profile wins')
 assert.equal(originLabel({ session_id: '20260101_000000_fa11e1' }, null), '20260101_000000_fa11e1',
   'session id fallback')
-assert.equal(originLabel({ session_id: 'cron_95bb2ef2ef4d_20261002_191640' }, null), 'cron',
+assert.equal(originLabel({ session_id: 'cron_000000000000_20260101_000000' }, null), 'cron',
   'cron-shaped session')
 assert.equal(originLabel({ platform: 'discord' }, null), 'discord',
   'platform run')

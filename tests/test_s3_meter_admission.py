@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-5k3dv.1.3 S3 — the per-node meter and the report-only admission floor.
 
-Contract (METER-ROW.md, plan-v8 S3/E4, lane brief s3.brief.md):
+Contract (the meter rows):
 
   * admit(subject) runs ONCE PER SPAWN at the ONE gate point
     (_admission_broker_gate_wait) before the child process is started: one
@@ -86,7 +86,7 @@ def rows_for(run, stem):
 
 
 def valid_row(row):
-    """Every row validates against METER-ROW.md: required keys, types, values."""
+    """Every row validates against the meter row contract: required keys, types, values."""
     if not isinstance(row, dict):
         return "not an object"
     kind = row.get("kind")
@@ -409,7 +409,7 @@ recs = [x for x in rows if x["kind"] == "record"]
 check("B1 one record row with integer allocated_bytes (the node's own work dir)",
       len(recs) == 1 and type(recs[0]["allocated_bytes"]) is int
       and recs[0]["allocated_bytes"] >= 0 and valid_row(recs[0]) is None, json.dumps(recs))
-check("B1 every row in the file validates against METER-ROW.md",
+check("B1 every row in the file validates against the meter row contract",
       all(valid_row(x) is None for x in rows), json.dumps([valid_row(x) for x in rows]))
 
 key_b1 = set(json.loads((r / "nodes" / "a.json").read_text()))

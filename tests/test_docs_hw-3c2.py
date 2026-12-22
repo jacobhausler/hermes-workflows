@@ -3,7 +3,7 @@
 per already-typed error_class — signature -> where it surfaces -> the one
 documented repair — and is reachable from the operator docs.
 
-The council's gap (cross-estate consolidation run 20261111-162224, cross-estate
+The council's gap (cross-estate consolidation run 20990101-000111-fixture, cross-estate
 study thread, 2026-11-11): every typed class was documented, nowhere indexable
 — the closed-set prose lives scattered across AGENTS.md §3d, operations.md and
 the playbook, so an operator holding one error_class had no single row to read.

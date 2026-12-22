@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tests/md_inputs.txt generator — the admission deny-list's consumer input
-(NEXTGEN-CI.md (d), red-team patch S4b/S4a): a .md path that test sources
+(red-team patch S4b/S4a): a .md path that test sources
 reference as an INPUT forces FULL gates regardless of extension, because this
 estate ships .md as runtime behavior (skills, rule files).
 

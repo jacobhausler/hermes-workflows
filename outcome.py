@@ -1,7 +1,7 @@
 """Pure output classifier — exit 0 is not success (est-imp1z / WF-GRAFT-2).
 
 Semantics ported from the peer reference implementation
-(iw-recon hermes_workflows/executor/outcome.py:33-131; their 2026-06 incident:
+(a peer reference implementation; their 2026-06 incident:
 the agent CLI exits 0 after exhausted provider retries, printing
 `API call failed after N retries: HTTP 429 …` as its final message). In THIS
 repo the same lie reaches a verdict through extract_json's harvest-once

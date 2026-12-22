@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """est-2ek.1.599 regression pin: lanes must not materialize run graphs onto the
-SHARED shelf (waves 26/27/28/29/31 all re-published ra-pr-deep committee graphs
+SHARED shelf (waves 26/27/28/29/31 all re-published deep-review committee graphs
 into <runs>/library — bare form, empty description, hardcoded PR#/scratch paths).
 
 Machine law: a process that CARRIES its lane identity (HERMES_WF_RUN_DIR, baked by
@@ -35,7 +35,7 @@ spec.loader.exec_module(door)
 import wf_test_isolation as _iso  # noqa: E402
 _iso.install(door)
 
-G = {"name": "ra-pr-deep-committee-probe", "nodes": [{"id": "a", "type": "agent", "goal": "go"}]}
+G = {"name": "deep-review-committee-probe", "nodes": [{"id": "a", "type": "agent", "goal": "go"}]}
 LANE_ENV_KEYS = ("WF_RUNS_ROOT", "HERMES_WF_RUN_ID", "HERMES_WF_RUN_DIR")
 
 with tempfile.TemporaryDirectory(prefix="shelf1599-") as td:
@@ -46,12 +46,12 @@ with tempfile.TemporaryDirectory(prefix="shelf1599-") as td:
         os.environ["WF_RUNS_ROOT"] = str(sandbox / "runs")
         runs = sandbox / "runs"
         (runs / "library").mkdir(parents=True)
-        lane_run = runs / "20261003-131900-ra-pr-deep-wf156c"   # the wave-26 shape
+        lane_run = runs / "20990101-000020-fixturexxxxxxxxxx"   # the wave-26 shape
         lane_run.mkdir()
         os.environ["HERMES_WF_RUN_ID"] = lane_run.name
         os.environ["HERMES_WF_RUN_DIR"] = str(lane_run)
-        r = json.loads(door.handle({"action": "save", "graph": G, "name": "ra-pr-deep-wf156c"}))
-        landed = (runs / "library" / "ra-pr-deep-wf156c.json")
+        r = json.loads(door.handle({"action": "save", "graph": G, "name": "deep-review-wf156c"}))
+        landed = (runs / "library" / "deep-review-wf156c.json")
         check("T1a lane-child save is refused", "error" in r and "saved" not in r, json.dumps(r)[:300])
         check("T1b refusal is typed lane_shelf_write",
               r.get("error_class") == "lane_shelf_write", json.dumps(r)[:300])
@@ -60,10 +60,10 @@ with tempfile.TemporaryDirectory(prefix="shelf1599-") as td:
 
         # ---- T2: run-local graph copies stay allowed (pin resolves shelf under own run dir) ----
         os.environ["WF_RUNS_ROOT"] = str(lane_run)
-        r = json.loads(door.handle({"action": "save", "graph": G, "name": "ra-pr-deep-wf156c"}))
-        local = lane_run / "library" / "ra-pr-deep-wf156c.json"
+        r = json.loads(door.handle({"action": "save", "graph": G, "name": "deep-review-wf156c"}))
+        local = lane_run / "library" / "deep-review-wf156c.json"
         check("T2 run-local save (child) still succeeds",
-              r.get("saved") == "ra-pr-deep-wf156c" and local.exists(), json.dumps(r)[:300])
+              r.get("saved") == "deep-review-wf156c" and local.exists(), json.dumps(r)[:300])
 
         # ---- T4: symlink run-dir evasion is refused (recon ask 1, marker 5980069065) ----
         # The legit T2 shape (WF_RUNS_ROOT pinned AT the run dir) with <run>/library
@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix="shelf1599-") as td:
         check("T4c shared shelf gained NOTHING", not esc.exists(),
               f"{esc} exists — saved={r.get('saved')!r}: the symlink escape landed")
 
-        # ---- T5: ancestor-swapped run dir (S3, deep lane 20261004-131221,
+        # ---- T5: ancestor-swapped run dir (S3, deep lane 20990101-000117-fixture,
         # recon #179 marker 5980900759). <run> is REPLACED by a symlink to an
         # ANCESTOR (here: the runs root itself) with the runner-stamped env
         # UNTOUCHED (WF_RUNS_ROOT=runs, HERMES_WF_RUN_DIR=runs/<lane>). At r4

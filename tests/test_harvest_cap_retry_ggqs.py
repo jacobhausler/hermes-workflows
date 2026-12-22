@@ -3,7 +3,7 @@
 #5 bounded (layer-2) re-drive, and a per-node clamp policy decides what a
 schema-valid harvest commits.
 
-Confirmed shape (triage run 20261008-112019-ra-issue-256-nightly, main@0d91f80):
+Confirmed shape (triage run 20990101-000029-fixturexxxxxxxxxxxxx, main@0d91f80):
 a child that dies rc!=0 AFTER printing a schema-valid fenced answer is committed
 `partial` by _harvest_death (error_class = the death class, e.g. cap_exhausted),
 and _bounded_retry early-returned on it (`status != "failed" or harvest`), so a

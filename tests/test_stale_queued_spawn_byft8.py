@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-byft8 — a queued spawn must never launch a stale definition.
 
-The incident (estate nightly run 20261008-043243-windows-protocol-*; the full
+The incident (estate nightly run 20990101-000026-fixturexxxxxxxxx-*; the full
 run id lives in the tracking issue): a node sat queued on
 the global agent-seat semaphore while the wave was in flight; an amend baked at
 05:55:25Z was STILL dispatched at 05:57:46Z after the 05:57:34Z amendment —

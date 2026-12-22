@@ -91,13 +91,13 @@ check("T2 the unscoped 'dedupe-safe' claim is deleted from the module",
       "dedupe-safe" not in SRC, "still present")
 
 # ---- T3: the read model states what the hints now claim ---------------------
-done = run_dir("20261201-000011-done", exit_reason="done")
+done = run_dir("20990101-000060-fixt", exit_reason="done")
 st_done = door._lane_state("k-done", {"lane_key": "k-done", "run_id": done.name})
 check("T3 a TERMINAL incumbent reads finished => a re-dispatch re-admits",
       st_done.get("state") == "done" and st_done.get("unfinished") is False,
       str(st_done))
 
-live = run_dir("20261201-000012-live")
+live = run_dir("20990101-000061-fixt")
 # a HELD admission flock IS the liveness proof (91b9a3de) — hold it for real
 _lh = (live / "runner.lock").open("a+b")
 fcntl.flock(_lh, fcntl.LOCK_EX)
@@ -108,7 +108,7 @@ check("T3 an in-flight incumbent reads unfinished => the retry dedupes",
       st_live.get("state") == "running" and st_live.get("unfinished") is True,
       str(st_live))
 
-pend = run_dir("20261201-000013-pending")
+pend = run_dir("20990101-000062-fixture")
 st_pend = door._lane_state("k-pend", {"lane_key": "k-pend", "run_id": pend.name})
 check("T3 a pending incumbent is unfinished too (the scope is the lane entry)",
       st_pend.get("unfinished") is True, str(st_pend))

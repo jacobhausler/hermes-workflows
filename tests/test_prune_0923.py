@@ -5,7 +5,7 @@ validator grammar, read-model counts, blocked_by vocabulary, amend preview, and 
 door's version-skew guard (runner_exit.reason == 'done' is terminal even if the door's
 read model predates a status).
 
-Real runner + tests/fake. Proof-of-behaviour run: 20260923-035502-prune-proof."""
+Real runner + tests/fake. Proof-of-behaviour run: 20990101-000001-fixturexxxx."""
 import json, os, subprocess, sys, time
 from pathlib import Path
 

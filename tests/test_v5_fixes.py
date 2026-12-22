@@ -131,7 +131,7 @@ spawned = (BUILD / "fake5.log").read_text().count("SLEEP 2")
 check("S3b fanout queued items die unlaunched after stop",
       "WORKFLOW_STOPPED" in out and spawned <= 1, f"spawned={spawned} out={out[:60]}")
 
-# S3c: THE interleave astra's probe demonstrated (v5.0 bug): watcher must never be
+# S3c: THE interleave review probe demonstrated (v5.0 bug): watcher must never be
 # able to set _stop while a spawn section holds the lock. Hook Popen.__init__ entry
 # (line-number independent): drop stop.request at that instant; _stop must NOT become
 # settable while our section still holds the lock. v5.0: True. v5.1 (set-under-lock): False.
@@ -168,7 +168,7 @@ finally:
     if wf5._LOCK_FD is not None:
         os.close(wf5._LOCK_FD); wf5._LOCK_FD = None
 term = json.loads((r / "events.jsonl").read_text().splitlines()[-1])["event"]
-check("S3c watcher cannot set _stop mid-spawn-section (astra probe, closed)",
+check("S3c watcher cannot set _stop mid-spawn-section (review probe, closed)",
       obs["hit"] and obs["set_during_section"] is False,
       f"hit={obs['hit']} set={obs['set_during_section']} term={term}")
 check("S3c cancellation still terminates honestly", term == "run.stopped", term)

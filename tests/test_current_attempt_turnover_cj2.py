@@ -1,8 +1,7 @@
 """bd_2026-11-25-cj2: a late execution turnover rebinds the recorded chat to the
 attempt the PUBLISHED aggregate names — never to another generation's binding.
 
-The exact-head challenge replay (receipts/ship20-recovery/
-cj2-execution-be5576e0.uPnDNZ/case.log, red at be5576e08c5b2559dd7121ab7e44dc8aad0ac672)
+The exact-head challenge replay (a captured incident replay, red at be5576e08c5b2559dd7121ab7e44dc8aad0ac672)
 witnessed two NodePanel paths where layout+outcome rode one execution while the
 chat claim rode another, both invisible to the era law: efp fingerprints
 definitions, not executions, so a restored ABA graph and a same-fingerprint

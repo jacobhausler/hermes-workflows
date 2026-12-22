@@ -179,12 +179,12 @@ try:
 
     # ---- (b) settings.runs_root -> door, act_list, run_state agree ---------
     shared = TMP / "shared-runs"
-    rid = "20260929-000000-tb"
+    rid = "20990101-000002-fi"
     fake_run(shared, rid)
     for mode in ("ctx", "raw"):
         home_b = TMP / f"b-home-{mode}"; home_b.mkdir()
         (home_b / "workflows").mkdir()
-        fake_run(home_b / "workflows", "20260929-000000-wrongroot")   # must NOT be listed
+        fake_run(home_b / "workflows", "20990101-000003-fixturexx")   # must NOT be listed
         got = probe(home_b, {"runs_root": str(shared)}, mode=mode)
         check(f"(b/{mode}) runs_root() == settings.runs_root", got["runs_root"] == str(shared), got["runs_root"])
         check(f"(b/{mode}) wfcommon.runs_root agrees with door.runs_root", got["common_runs_root"] == got["runs_root"])
@@ -192,7 +192,7 @@ try:
         check(f"(b/{mode}) handle('list') lists the run under settings.runs_root (resolver root first)",
               listed and listed[0] == rid, listed)
         check(f"(b/{mode}) legacy launch-root run stays listed (F1 #14 merge law unchanged)",
-              "20260929-000000-wrongroot" in listed, listed)
+              "20990101-000003-fixturexx" in listed, listed)
         check(f"(b/{mode}) run_state read the run (status derived, not None)",
               got["list"]["runs"][0].get("status") in ("pending", "interrupted", "done", "running", "held"), got["list"])
     # no restart: same process, setting appears mid-life -> resolver follows at call time

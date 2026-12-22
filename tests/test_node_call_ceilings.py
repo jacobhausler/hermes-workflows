@@ -333,8 +333,21 @@ if run_dir:
     check("S2 the omitted flag is MEASURED on the row (dispatch.plan omitted + dispatch.warn)",
           "max_provider_requests" in ev and "omitted" in ev
           and "max_provider_requests_unsupported" in ev, ev[-300:])
+    _rows = [json.loads(x) for x in ev.splitlines() if x.strip()]
+    _plan = next((r for r in _rows if r.get("event") == "dispatch.plan"
+                  and r.get("node") == "a"), None)
+    _warn = next((r for r in _rows if r.get("event") == "dispatch.warn"
+                  and r.get("kind") == "max_provider_requests_unsupported"), None)
+    _wd = str((_warn or {}).get("detail") or "")
+    check("S2b no-sidecar stock launch: omitted-flag warning never implies a hard request cap",
+          _plan is not None and _plan.get("max_provider_requests") == "omitted"
+          and _warn is not None and "omitted" in _wd and "sidecar" in _wd
+          and "still applies" not in _wd and rec.get("telemetry") is None,
+          f"plan={_plan!r} warn={_wd!r} telemetry={rec.get('telemetry')!r}")
 else:
     check("S2 the omitted flag is MEASURED on the row (dispatch.plan omitted + dispatch.warn)",
+          False, "no run")
+    check("S2b no-sidecar stock launch: omitted-flag warning never implies a hard request cap",
           False, "no run")
 
 resp, run_dir, rec, pids = drive("STOCK-CEILING", {"max_api_calls": 3}, stock_launcher)

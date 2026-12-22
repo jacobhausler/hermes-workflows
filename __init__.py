@@ -2724,7 +2724,7 @@ def _lib_path(name):
         raise ValueError(f"invalid library name {name!r} (lowercase alnum, [-_.], <=64)")
     return library_root() / f"{n}.json"
 
-# est-2ek.1.599 (waves 26-31): ra-pr-deep committee LANES re-materialized their run
+# est-2ek.1.599 (waves 26-31): deep-review committee LANES re-materialized their run
 # graphs onto the SHARED shelf — the runner bakes HERMES_WF_RUN_DIR into every agent
 # spawn (wf.py), so a process carrying it is a spawned child: it may only publish
 # RUN-LOCAL copies (under its own run dir), never onto the shared library.
@@ -3398,8 +3398,8 @@ def _library_rows():
                                     or entry.get("invalid", "invalid: unreadable")})
                 continue
             graph = entry["graph"]
-            # est-2ek.1.828 (owner ruling 16, proposal
-            # work/clinker/proposals/est-2ek.1.828-discovery-validation.md):
+            # A library entry is checked when it is found, not only when it
+            # is saved or launched:
             # continuous discovery-time admission — the SAME installed structural
             # validator that guards save/run, applied AFTER envelope normalization
             # and defaults fill. A shelf entry whose graph fails the door lands in
@@ -5483,7 +5483,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
             and graph["budget"]["tokens"] > 0:
         meta["budget"] = {"tokens": graph["budget"]["tokens"]}
     meta.update(_identity_stamps(args, graph, lib_name))   # 1.1: only derivable keys land
-    # est-2ek.1.166 → ra-plan#125-1 (issue #125): EVERY run reports the arming
+    # est-2ek.1.166 (issue #125): EVERY run reports the arming
     # door's own truth (plugin.yaml via wfcommon.plugin_version), not only runs
     # that declared requires_plugin — a stale seat is visible from status for
     # plain runs too, without opening a run dir. The stamp stays DERIVED, never
@@ -7959,7 +7959,7 @@ def act_amend(args):
     # A respawn started by this handoff dies at the boot clean-lane assert when a
     # re-run node's lane still carries the dead attempt's TRACKED wreckage; before
     # this, the response promised "runner respawned / continuation is automatic"
-    # while that refusal was already certain (field: run 20261205-160817-rc11-
+    # while that refusal was already certain (field: run 20990101-000069-fixt-
     # reskin-v2). The door calls the boot's OWN predicate (wfcommon.lane_wreckage_scan
     # with the same will-rerun scope) over the NEW graph, so this list and the boot
     # refusal are the same truth read at the same bytes — never a second opinion.
@@ -8103,7 +8103,7 @@ def act_kill(args):
         # runner's _lane_kill_sweep matches registry keys and the spawn's own
         # driver commits the killed record; a door that validates only against
         # the NEW graph strands a live child the kill could still reach (run
-        # 20261201-174544: an amend stranded 25 minutes behind exactly such an
+        # 20990101-000104-fixture: an amend stranded 25 minutes behind exactly such an
         # unkillable sibling).
         if not _common.spawn_record_live(r, nid):
             return {"error": f"unknown node {nid!r} in run {run_id}"}
@@ -10173,7 +10173,7 @@ def _read_only_fence_verdict(tool_name=None, args=None, session_id=None, **_):
         return None
 
 
-# ---------- est-5k3dv.1.3 S3: the canary write fence (METER-ROW.FENCE.md) ----------
+# ---------- est-5k3dv.1.3 S3: the canary write fence ----------
 # A report-only leg BESIDE the delete fence, always on for workflow children: when a
 # file-writing tool call names an ABSOLUTE target outside the child's own node
 # directory <run>/work/<node>[.<i>], one `fence` row is appended to that node's meter
@@ -10240,7 +10240,7 @@ def _fence_meter_context(session_id):
 
 
 def _fence_meter_class(target, node_root, run):
-    """Where an ABSOLUTE target lies, as METER-ROW.FENCE.md names the classes:
+    """Where an ABSOLUTE target lies, as the fence row contract names the classes:
     numbered_root | work_other | run_other | runs_other | scratch | home_other |
     outside. None = inside the node's own directory (no row)."""
     t = os.path.normpath(target)

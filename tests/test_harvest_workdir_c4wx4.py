@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """est-c4wx4 — answer-first closing: adopt <child_work_dir>/answer.json at death.
 
-The disease (ra-work 20261023-142210 fix node 4x, ra-pr 20261023-202025 review
-node 2x): a suite-bearing lane commits all its work, has its complete answer
+The disease (two field shapes: a fix node 4x, a review node 2x): a
+suite-bearing lane commits all its work, has its complete answer
 on disk, and dies at the wall before emitting the fenced block — the runner
 dead-lettered an answer that was already written. The cure: at the deaths that
 consult _harvest_death (wall / cap_exhausted / rc!=0, spawn AND adopted paths;

@@ -16,7 +16,7 @@
 //  (5) the walk is BOUNDED: a server whose answer never covers stops at the
 //      hard page cap instead of hammering forever — and the clip is recorded
 //      as an explicit `truncated` fact on the result, independent of any
-//      total (ASTRA REVIEW-2 F1), pinned MOUNTED: the pane shows the cap
+//      total (DESKTOP REVIEW F1), pinned MOUNTED: the pane shows the cap
 //      disclosure for an unknown-total capped census and a lying-total one.
 //  (6) cancellation: an aborted signal (react-query cancels on invalidate /
 //      unmount / key change) stops the walk — no further requests, and the
@@ -28,7 +28,7 @@
 //      scanned). Retry REALLY invalidates: the click calls
 //      invalidateQueries on ['hermes-workflows','runs'] — the queryFn re-
 //      walks from offset 0 (no client-side memo exists to defeat it).
-//  (7h) F4 (ASTRA REVIEW-2): a POSITIVE counted census with ZERO loaded rows
+//  (7h) F4 (DESKTOP REVIEW): a POSITIVE counted census with ZERO loaded rows
 //      wears an honest PENDING state with a working re-walk — never the
 //      'No runs' costume; only an ANSWERED-empty census (measured zero, or a
 //      legacy empty first page) may say 'No runs'.
@@ -184,7 +184,7 @@ let CAPPED, CAPPED_TOTAL
   const out = await mod.runsIndexFetcher(srv.request)()
   assert.equal(srv.calls.length, 30, 'hard page cap 30 — the walk is finite')
   assert.equal(out.runs.length, 3000, 'what loaded stays visible (rendered as a partial)')
-  // F1 (ASTRA REVIEW-2): the clip is a MEASURED FACT on the result, not a
+  // F1 (DESKTOP REVIEW): the clip is a MEASURED FACT on the result, not a
   // reading the pane must infer — this payload has no total at all.
   assert.equal(out.truncated, true, 'the capped walk records truncated:true without any total')
   CAPPED = out
@@ -356,7 +356,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   assert.deepEqual(emptyStates(tree), ['No runs'], 'no-counts empty first page still owns the empty costume')
 }
 
-// (7g) ASTRA REVIEW-2 F1, MOUNTED: the capped no-total census — the ACTUAL
+// (7g) DESKTOP REVIEW F1, MOUNTED: the capped no-total census — the ACTUAL
 // fetcher output from (5) (3000 rows, truncated:true, no numeric total) must
 // disclose the clip on the pane, not hide behind 'runs unknown'. The reviewer
 // probe recorded the faulty render as `runs unknown | THE REST · 3000` with
@@ -379,7 +379,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   assert.doesNotMatch(texts(tree), /page cap/, 'no double disclosure when loaded-of-total already says it')
 }
 
-// (7h) ASTRA REVIEW-2 F4, MOUNTED: a POSITIVE counted census with ZERO loaded
+// (7h) DESKTOP REVIEW F4, MOUNTED: a POSITIVE counted census with ZERO loaded
 // rows wears the honest PENDING state — never the 'No runs' costume.
 {
   const tree = mount({ data: { runs: [], total: 237, loaded: 0, counts: { running: 0 } } })
