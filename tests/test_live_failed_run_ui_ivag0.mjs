@@ -148,6 +148,18 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
       'shipped CSS pins the live count as a non-shrinking nowrap span')
     assert.ok(mod.MOTION_CSS.includes('.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }'),
       'shipped CSS gives the live-count row the narrow floor that keeps 220 px legible')
+    assert.ok(/\.wf-pill-btn\.has-live \.wf-pill-word \{[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/.test(mod.MOTION_CSS),
+      'the pill status word yields before the non-shrinking live count')
+  }
+  // Two-digit live count: the pill live span carries it whole (painted bounds
+  // measured in Chromium at 220 px by the lane evidence).
+  {
+    const held12 = mod.translateRun({ ...rawRow, status: 'held', terminal: false,
+      nodes_running: 12, nodes_failed: undefined })
+    const two = mod.Pill({ run: held12, sid: 'S2', open: false, onToggle: () => {} })
+    const live = walk(two).find(n => n.props && n.props.className === 'wf-pill-live')
+    assert.ok(live && live.props.children === '· 12 running', 'pill live span carries a two-digit running count whole')
+    assert.ok(held12.status === 'held' && held12.live_held === true, 'control: held two-digit translation')
   }
 
   const fleet = mod.fleetModel([row], {})
@@ -163,8 +175,38 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
   assert.equal(mod.trayRunningLabel([row]).line, '1 active run', 'tray caption counts it active, not needing you')
 
   const trayRow = mod.RunTrayRunRow({ run: row, open: false, onToggleRow: () => {}, onOpenPane: () => {} })
-  assert.ok(/Running/.test(said(trayRow)), `tray row reads running: ${said(trayRow)}`)
+  assert.ok(/running/i.test(said(trayRow)), `tray row reads running: ${said(trayRow)}`)
   assert.ok(/4 failed/.test(said(trayRow)), `tray row shows the failed count: ${said(trayRow)}`)
+
+  // Narrow dock and tray (review 379): the count rides its own non-shrinking
+  // span beside a shrinkable word so no narrow width ellipsizes the count,
+  // and the tray's fixed Open control keeps its own width. Real paint bounds
+  // are measured in Chromium by the lane screenshots; these pin the markup
+  // and the shipped CSS rules that produce them.
+  {
+    const dock = mod.PaneRow({ run: row, thisChat: false, widthTier: 'narrow' })
+    const prefix = walk(dock).find(n => n.props && n.props.className === 'wf-fleet-prefix')
+    const pword = walk(dock).find(n => n.props && n.props.className === 'wf-fleet-prefix-word')
+    const live = walk(dock).find(n => n.props && n.props.className === 'wf-fleet-live')
+    assert.ok(prefix && pword && live, 'dock prefix separates the shrinkable word from the live count')
+    assert.equal(live.props.children, ' · 4 failed', 'dock live span carries the exact failed count')
+    assert.ok(mod.MOTION_CSS.includes('.wf-fleet-live {') && /\.wf-fleet-live \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
+      'shipped CSS pins the dock count non-shrinking and nowrap')
+    assert.ok(/\.wf-fleet-prefix-word \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/.test(mod.MOTION_CSS),
+      'the shrinkable dock word carries the ellipsis')
+
+    const trayTree = mod.RunTrayRunRow({ run: row, open: false, onToggleRow: () => {}, onOpenPane: () => {} })
+    const chip = walk(trayTree).find(n => n.props && typeof n.props.className === 'string' && n.props.className.includes('wf-tray-status'))
+    const tlive = walk(trayTree).find(n => n.props && n.props.className === 'wf-tray-live')
+    const openBtn = walk(trayTree).find(n => n.props && n.props.className === 'wf-tray-open')
+    assert.ok(chip && chip.props.className.includes('has-live'), 'tray status chip uses the has-live arm')
+    assert.ok(tlive && tlive.props.children === ' · 4 failed', 'tray live span carries the exact failed count')
+    assert.ok(openBtn, 'tray Open control is rendered')
+    assert.ok(/\.wf-tray-status\.has-live \{[^}]*flex: 0 1 auto;/.test(mod.MOTION_CSS),
+      'the tray status chip can yield its word while the count stays fixed')
+    assert.ok(/\.wf-tray-live \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
+      'shipped CSS pins the tray count non-shrinking and nowrap')
+  }
 
   const card = mod.NodeCard({ runId: row.id, def: { id: 'bad1', type: 'agent' },
     st: detail.nodes.bad1, gate: null, selected: false, owner: null, events: detail.events })

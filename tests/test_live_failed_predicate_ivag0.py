@@ -275,6 +275,123 @@ try:
           post_payload.get("status") == "failed" and post_payload.get("terminal") is True,
           json.dumps({k: post_payload.get(k) for k in ("status", "terminal")}))
 
+    # ---- review 379 finding 1: a human gate declared BEFORE an independent
+    # armed timer. A failed rollup skips the gate arm above; the read model
+    # must surface EVERY ready armed wait gate, not just the first ready gate
+    # (the human gate has no `wait` and must not hide the armed timer).
+    def make_timer_gate_fixture(rid, *, human_first=True, stop=False, abort=False):
+        r = RUNS / rid
+        (r / "nodes").mkdir(parents=True)
+        (r / "gates").mkdir()
+        nodes = []
+        if human_first:
+            nodes.append({"id": "human", "type": "gate",
+                          "question": "Still waiting?", "options": ["go", "hold"]})
+        nodes += [
+            {"id": "bad", "type": "agent", "goal": "fail"},
+            {"id": "timer", "type": "gate", "wait": {"wait_s": 5}},
+            {"id": "next", "type": "agent", "goal": "ok", "after": ["timer"]},
+        ]
+        graph = {"name": rid, "nodes": nodes}
+        (r / "graph.json").write_text(json.dumps(graph))
+        (r / "run.json").write_text(json.dumps({
+            "name": rid, "started": "2026-12-22T10:00:00+00:00"}))
+        byid = {n["id"]: n for n in nodes}
+        (r / "nodes" / "bad.json").write_text(json.dumps({
+            "status": "failed", "error": "boom", "error_class": "provider_400",
+            "efp": W.efp(byid, byid["bad"])}))
+        (r / "gates" / "timer.parked.json").write_text(json.dumps({
+            "_def": W.efp(byid, byid["timer"]), "fp_rule_version": W.FP_RULE_VERSION,
+            "kind": "timer", "attempt": 0, "started": 1000.0,
+            "deadline": 9999999999.0, "next_at": None}))
+        if stop:
+            (r / "stop.request").write_text("2026-12-22T10:05:00+00:00")
+        if abort:
+            (r / "abort.json").write_text(json.dumps({
+                "node": "bad", "source": "on_fail", "reason": "doomed",
+                "at": "2026-12-22T10:04:00+00:00"}))
+        fd = os.open(r / "runner.lock", os.O_RDWR | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        FDS.append(fd)
+        return r
+
+    h_r = make_timer_gate_fixture("ivag0-human-before-timer")
+    h_st = W.run_state(h_r)
+    check("human-first failed timer: timer node reads parked, predicate true",
+          isinstance(h_st["nodes"]["timer"].get("parked"), dict)
+          and pred(h_r, h_st, require_running_steps=True) is True
+          and getattr(W, "live_work_step_count", lambda s: 0)(h_st) >= 1,
+          json.dumps(h_st["nodes"]["timer"]))
+    h_status = door.act_status({"run_id": h_r.name}) or {}
+    h_row = next((x for x in (door.act_list({}) or {}).get("runs", [])
+                  if x.get("run_id") == h_r.name), {})
+    h_short = api._view(h_r) or {}
+    h_full = api._view(h_r, full=True) or {}
+    for label, payload in (("act_status", h_status), ("act_list", h_row),
+                           ("dashboard short", h_short), ("dashboard full", h_full)):
+        count_ok = (len(payload.get("failed_nodes") or []) == 1 if label == "act_status"
+                    else payload.get("nodes_failed") == 1)
+        check(f"human-first armed timer {label}: status failed, terminal false, failed count 1",
+              payload.get("status") == "failed" and payload.get("terminal") is False and count_ok,
+              json.dumps({k: payload.get(k) for k in ("status", "terminal", "nodes_failed", "failed_nodes")})[:300])
+
+    # ---- review 379 finding 2: a pending dependency-ready successor the
+    # scheduler refused to launch (RunBudget skip-debt terminal wake) is not
+    # evidence of live work; main stays terminal.
+    bud_r = RUNS / "ivag0-never-launched-pending"
+    (bud_r / "nodes").mkdir(parents=True)
+    (bud_r / "gates").mkdir()
+    bnodes = [
+        {"id": "bad", "type": "agent", "goal": "fail"},
+        {"id": "fo", "type": "agent", "goal": "fan", "budget": {"tokens": 1000}},
+        {"id": "late", "type": "agent", "goal": "ok", "after": ["fo"],
+         "after_partial": True},
+    ]
+    bgraph = {"name": bud_r.name, "nodes": bnodes}
+    (bud_r / "graph.json").write_text(json.dumps(bgraph))
+    (bud_r / "run.json").write_text(json.dumps({
+        "name": bud_r.name, "started": "2026-12-22T10:00:00+00:00"}))
+    bbyid = {n["id"]: n for n in bnodes}
+    (bud_r / "nodes" / "bad.json").write_text(json.dumps({
+        "status": "failed", "error": "boom", "error_class": "provider_400",
+        "efp": W.efp(bbyid, bbyid["bad"])}))
+    (bud_r / "nodes" / "fo.json").write_text(json.dumps({
+        "status": "partial", "efp": W.efp(bbyid, bbyid["fo"])}))
+    bfd = os.open(bud_r / "runner.lock", os.O_RDWR | os.O_CREAT)
+    fcntl.flock(bfd, fcntl.LOCK_EX)
+    FDS.append(bfd)
+    b_st = W.run_state(bud_r)
+    check("never-launched pending successor is derived pending and not live work",
+          b_st["nodes"]["late"]["status"] == "pending"
+          and getattr(W, "live_work_step_count", lambda s: -1)(b_st) == 0
+          and pred(bud_r, b_st, require_running_steps=True) is False,
+          json.dumps(b_st["nodes"]["late"]))
+    b_status = door.act_status({"run_id": bud_r.name}) or {}
+    b_row = next((x for x in (door.act_list({}) or {}).get("runs", [])
+                  if x.get("run_id") == bud_r.name), {})
+    b_view = api._view(bud_r) or {}
+    for label, payload in (("act_status", b_status), ("act_list", b_row),
+                           ("dashboard view", b_view)):
+        check(f"RunBudget terminal-wake {label}: status failed, terminal true, no nodes_failed",
+              payload.get("status") == "failed" and payload.get("terminal") is True
+              and "nodes_failed" not in payload,
+              json.dumps({k: payload.get(k) for k in ("status", "terminal", "nodes_failed")}))
+
+    # ---- review 379 finding 3: aborted and stopping failed timer graphs keep
+    # main's pending node detail and blocked_by (no parked stamp on a doomed run)
+    for tag, kw in (("stop", {"stop": True, "human_first": False}),
+                    ("abort", {"abort": True, "human_first": False})):
+        d_r = make_timer_gate_fixture(f"ivag0-doomed-timer-{tag}", **kw)
+        d_st = W.run_state(d_r)
+        d_status = door.act_status({"run_id": d_r.name}) or {}
+        d_full = api._view(d_r, full=True) or {}
+        check(f"doomed ({tag}) failed timer: terminal true, no parked face, blocker stays pending",
+              d_status.get("status") == "failed" and d_status.get("terminal") is True
+              and "parked" not in d_st["nodes"]["timer"]
+              and "parked" not in (d_full.get("nodes") or {}).get("timer", {})
+              and d_st["nodes"]["next"].get("blocked_by") == ["timer: pending"],
+              json.dumps({"timer": d_st["nodes"]["timer"], "next": d_st["nodes"]["next"]})[:300])
+
     # ---- armed timer gate: a REAL runner keeps executing after a peer fails.
     # bad fails while timer is parked; the runner owns the timer deadline and
     # releases it to run aftertimer. The read model must call that live work,
@@ -325,7 +442,8 @@ try:
             st_t = W.run_state(tr)
             ev_text = (tr / "events.jsonl").read_text() if (tr / "events.jsonl").exists() else ""
             if (st_t and st_t.get("status") == "failed" and st_t.get("runner_live")
-                    and "gate.parked" in ev_text):
+                    and "gate.parked" in ev_text
+                    and (tr / "gates" / "timer.parked.json").is_file()):
                 armed = True
                 break
             if tproc.poll() is not None:

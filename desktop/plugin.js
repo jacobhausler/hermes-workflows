@@ -2738,11 +2738,12 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
     clock ? `run ${clock}` : null
   ].filter(Boolean)
   const toggle = e => { e?.stopPropagation?.(); onToggleRow?.(r.id) }
+  const liveCount = liveCountText(r)
   // div (never <button>): GateActions carries SDK Buttons (F6 law).
   // Key 'rr-<id>' rides the ROOT div (the RunTray call-site keys the
   // component element 'rrc-<id>').
   return jsxs('div', {
-    className: 'wf-tray-row', 'data-tray-row': r.id || '',
+    className: 'wf-tray-row' + (liveCount ? ' is-live' : ''), 'data-tray-row': r.id || '',
     onClick: toggle,
     children: [
       jsxs('div', { className: 'wf-tray-line', children: [
@@ -2752,7 +2753,10 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
           onClick: toggle, children: displayTitle(r)
         }, 'name'),
         jsx('span', { 'aria-hidden': true, className: 'wf-tray-glyph', style: { color: ink }, children: statusGlyph(st) }, 'glyph'),
-        jsx('span', { className: 'wf-tray-status', style: { color: ink }, children: (r.live_failed || r.live_held) ? runStatusLabel(r) : statusLabel(r.status) }, 'chip'),
+        jsxs('span', { className: 'wf-tray-status' + (liveCount ? ' has-live' : ''), style: { color: ink }, children: liveCount ? [
+          jsx('span', { className: 'wf-tray-word', children: statusLabel(r.status) }, 'word'),
+          jsx('span', { className: 'wf-tray-live', children: ` · ${liveCount}` }, 'live')
+        ] : statusLabel(r.status) }, 'chip'),
         facts.length ? jsx('span', { className: 'wf-tray-facts', children: facts.join(' · ') }, 'facts') : null,
         // The template word is secondary metadata — muted, after the facts;
         // the full lane_key chip stays so a team-prefixed key reads whole
@@ -4334,6 +4338,11 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-tray-name { font: inherit; font-weight: 600; color: var(--ui-text-primary); background: none; border: none; padding: 0; cursor: pointer;\n` +
   `  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 5ch; flex: 0 10 auto; text-align: left; }\n` +
   `.wf-tray-glyph, .wf-tray-status, .wf-tray-meta { white-space: nowrap; flex: 0 0 auto; }\n` +
+  `.wf-tray-status.has-live { display: inline-flex; align-items: baseline; flex: 0 1 auto; min-width: 0; }\n` +
+  `.wf-tray-status.has-live .wf-tray-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
+  `.wf-tray-live { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
+  `.wf-tray-row.is-live .wf-tray-facts { min-width: 0; flex: 0 1 auto; }\n` +
+  `.wf-tray-row.is-live .wf-tray-name { min-width: 3ch; }\n` +
   `.wf-tray-glyph { margin-right: -4px; }\n` +
   `.wf-tray-facts { color: var(--ui-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 3 auto; font-variant-numeric: tabular-nums; }\n` +
   `.wf-tray-meta { color: var(--ui-text-tertiary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 2 auto; }\n` +
@@ -4362,7 +4371,8 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // has-live arm gives the name/count row a tighter floor and gap so the
   // count stays whole down to a 220px rail.
   `.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }\n` +
-  `.wf-pill-btn.has-live .wf-pill-name { min-width: 3ch; }\n` +
+  `.wf-pill-btn.has-live .wf-pill-name { min-width: 2ch; }\n` +
+  `.wf-pill-btn.has-live .wf-pill-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
   `.wf-pill-live { color: var(--ui-text-secondary); flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
   `.wf-pill-facts { color: var(--ui-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
   `.wf-pill-more { min-height: var(--wf-touch); padding: 0 8px; background: none; border: none; font: inherit; font-size: var(--wf-body-text);\n` +
@@ -4449,7 +4459,10 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // rendered as 'H…' at 1440), so the clamp lives on the TEXT RUN inside a
   // plain flex line and the prefix keeps its own width.
   `.wf-fleet-fact { display: flex; align-items: flex-start; gap: 4px; min-width: 0; overflow: hidden; }\n` +
-  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 0 auto; white-space: nowrap; }\n` +
+  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; white-space: nowrap; }\n` +
+  `.wf-fleet-prefix-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }\n` +
+  `.wf-fleet-live { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
+  `.wf-fleet-prefix-tail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }\n` +
   `.wf-fleet-fact > .wf-fleet-run { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; flex: 1 1 auto; text-overflow: ellipsis; }\n` +
   // ROUND-2 R-3: a clamped fact must CUT WITH A MARK. The rail's red status
   // lines ended mid-word with nothing at the end ('…blocked by fai',
@@ -4649,7 +4662,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-rc11-root[data-wf-width="narrow"]:not(.wf-rc11-root .wf-rc11-root) .wf-fleet-band, .wf-rec-rail > .wf-rc11-root .wf-fleet-band { background: transparent; }\n` +
   // Rail identity is ONE 13px line; the fact line owns the second baseline.
   `[data-wf-width="narrow"] .wf-fleet-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; line-clamp: unset; overflow-wrap: normal; }\n` +
-  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n` +
+  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; }\n` +
   // The fact takes only what the status word leaves (basis 0): the word keeps
   // its full width, and gives ground only when it alone overflows the row.
   `.wf-fleet-fact > .wf-fleet-run { flex: 1 1 0; }\n` +
@@ -8013,8 +8026,11 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
   } else fact = ago(run.updated) || ''
   // r4:tone (RC-06, 02 delta 2): the row speaks the REGISTERED run word —
   // the verdict classes included. A running row's word is the bare 'Running':
-  // its liveness is the idle number above, not an adjective (item 18).
-  const word = run.status === 'running' && !run.live_failed ? 'Running' : runStatusLabel(run)
+  // its liveness is the idle number above, not an adjective (item 18). The
+  // live failed/held count rides its own non-shrinking span beside the word.
+  const word = run.status === 'running' ? 'Running'
+    : (verdictWord(run) || statusLabel(run?.status))
+  const liveCount = liveCountText(run)
   // Item 19 names the fleet row as LINE-INITIAL status, so it is sentence-cased
   // (the after-glyph lowercase law is the card corner's, not the row's).
   // The frame paints the row status word sentence-cased ('◇ Held — awaiting
@@ -8162,7 +8178,11 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
               style: { whiteSpace: 'normal', fontSize: 'var(--wf-body-text)', lineHeight: 1.35 },
               children: [
                 jsxs('span', { className: 'wf-fleet-prefix', style: { color: tone.color, fontWeight: 600 },
-                  children: idleFact ? [glyph, ` ${shownWord} · `, idleFact, ' ·'] : [glyph, ` ${shownWord}`] }),
+                  children: [
+                    jsx('span', { className: 'wf-fleet-prefix-word', children: [glyph, ` ${shownWord}`] }, 'pword'),
+                    liveCount ? jsx('span', { className: 'wf-fleet-live', children: ` · ${liveCount}` }, 'live') : null,
+                    idleFact ? jsx('span', { className: 'wf-fleet-prefix-tail', children: [' · ', idleFact, ' ·'] }, 'ptail') : null
+                  ] }),
                 executionChip,
                 shownFact ? jsx('span', { className: 'wf-fleet-run' + (quietFact ? ' is-quiet' : ''), style: { color: 'var(--ui-text-secondary)' }, children: fact }) : null
               ]

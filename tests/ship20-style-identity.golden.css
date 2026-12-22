@@ -177,6 +177,11 @@
 .wf-tray-name { font: inherit; font-weight: 600; color: var(--ui-text-primary); background: none; border: none; padding: 0; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 5ch; flex: 0 10 auto; text-align: left; }
 .wf-tray-glyph, .wf-tray-status, .wf-tray-meta { white-space: nowrap; flex: 0 0 auto; }
+.wf-tray-status.has-live { display: inline-flex; align-items: baseline; flex: 0 1 auto; min-width: 0; }
+.wf-tray-status.has-live .wf-tray-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.wf-tray-live { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wf-tray-row.is-live .wf-tray-facts { min-width: 0; flex: 0 1 auto; }
+.wf-tray-row.is-live .wf-tray-name { min-width: 3ch; }
 .wf-tray-glyph { margin-right: -4px; }
 .wf-tray-facts { color: var(--ui-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 3 auto; font-variant-numeric: tabular-nums; }
 .wf-tray-meta { color: var(--ui-text-tertiary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 2 auto; }
@@ -197,7 +202,8 @@
   font-variant-numeric: tabular-nums; }
 .wf-pill-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 10 auto; }
 .wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }
-.wf-pill-btn.has-live .wf-pill-name { min-width: 3ch; }
+.wf-pill-btn.has-live .wf-pill-name { min-width: 2ch; }
+.wf-pill-btn.has-live .wf-pill-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .wf-pill-live { color: var(--ui-text-secondary); flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .wf-pill-facts { color: var(--ui-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .wf-pill-more { min-height: var(--wf-touch); padding: 0 8px; background: none; border: none; font: inherit; font-size: var(--wf-body-text);
@@ -250,7 +256,10 @@
 }
 .wf-fleet-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0; }
 .wf-fleet-fact { display: flex; align-items: flex-start; gap: 4px; min-width: 0; overflow: hidden; }
-.wf-fleet-fact > .wf-fleet-prefix { flex: 0 0 auto; white-space: nowrap; }
+.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; white-space: nowrap; }
+.wf-fleet-prefix-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.wf-fleet-live { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wf-fleet-prefix-tail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .wf-fleet-fact > .wf-fleet-run { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; flex: 1 1 auto; text-overflow: ellipsis; }
 .wf-fleet-fact > .wf-fleet-run.is-quiet { -webkit-line-clamp: 1; line-clamp: 1; }
 [data-wf-width="narrow"] .wf-fleet-fact > .wf-fleet-run { display: block; -webkit-line-clamp: unset; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -342,7 +351,7 @@
 .wf-rc11-root[data-wf-width="narrow"]:not(.wf-rc11-root .wf-rc11-root), .wf-rec-rail > .wf-rc11-root { background: var(--wf-recessed); }
 .wf-rc11-root[data-wf-width="narrow"]:not(.wf-rc11-root .wf-rc11-root) .wf-fleet-band, .wf-rec-rail > .wf-rc11-root .wf-fleet-band { background: transparent; }
 [data-wf-width="narrow"] .wf-fleet-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; line-clamp: unset; overflow-wrap: normal; }
-.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; }
 .wf-fleet-fact > .wf-fleet-run { flex: 1 1 0; }
 [data-wf-width="compact"] .wf-fleet-grid { grid-template-columns: auto; column-gap: 0; }
 .wf-fleet-search::placeholder { color: var(--ui-text-tertiary); opacity: 1; }

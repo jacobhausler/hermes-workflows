@@ -9150,15 +9150,16 @@ def park_mirror_ended(pm):
 
 
 def live_work_step_count(st):
-    """Nodes the runner still owns as live workflow work.
+    """Nodes that prove the runner still owns live workflow work.
 
-    Running rows (verified active spawns / draining fanouts) PLUS ready
-    pending nodes the runner will schedule on its next pass. A pending gate
-    counts only when the read model stamped it `parked` — an armed machine
-    wait gate the runner is polling; an operator hold waits on a human and is
-    not runner work. A closing runner (terminal wake retries, an on_exit
-    postmortem after the exit receipt) has every workflow node settled, so
-    this reads 0 and the run stays terminal as on main.
+    Only verified active work counts: rows derived `running` (verified active
+    spawns / draining fanouts) PLUS armed machine wait gates the read model
+    stamped `parked` from a valid, non-ended park mirror. A pending node whose
+    dependencies merely look ready is NOT evidence: the scheduler may have
+    refused to launch it (a RunBudget skip-debt refusal retrying its terminal
+    failure wake leaves an after_partial successor pending and runnable). A
+    closing runner has every workflow node settled and no armed gate, so this
+    reads 0 and the run stays terminal as on main.
     """
     nodes = st.get("nodes") if isinstance(st, dict) else None
     if not isinstance(nodes, dict):
@@ -9170,9 +9171,9 @@ def live_work_step_count(st):
         s = n.get("status")
         if s == "running":
             live += 1
-        elif s == "pending" and not n.get("blocked_by"):
-            if n.get("type") != "gate" or isinstance(n.get("parked"), dict):
-                live += 1
+        elif (s == "pending" and n.get("type") == "gate"
+              and isinstance(n.get("parked"), dict)):
+            live += 1
     return live
 
 
@@ -9699,24 +9700,25 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                 held = None
         elif not (r / "events.jsonl").exists() and not (r / "wf.pid").exists():
             status = "pending"
-    if status == "failed" and live:
+    if (status == "failed" and live
+            and not (r / "stop.request").exists() and not run_abort_flag(r)):
         # A failed rollup (one node failed, siblings still owned by the runner)
         # skips the gate arm above, so an armed machine wait gate would look
         # like a plain pending node. Surface the SAME parked face the held/
-        # running arm stamps: the runner is polling this gate, and its release
-        # will run descendants. An ended mirror anchors nothing (the runner's
-        # re-park law); an operator hold has no `wait` and is not stamped.
-        _fg = next((n for n in graph["nodes"] if kind(n).spawns is False
-                    and states[n["id"]] == "pending" and deps_ok(n)), None)
-        if _fg and _fg.get("wait") and gate_answer_valid(r, _fg, byid, fp_memo, legacy_memo) is None:
+        # running arm stamps for EVERY ready armed wait gate — a human gate
+        # declared first must not hide an independent timer. Only a valid,
+        # non-ended parked mirror proves the runner armed the gate; an
+        # operator hold has no `wait` and is not stamped. A doomed run
+        # (stop.request, abort flag) keeps main's pending detail and blocker.
+        for _fg in graph["nodes"]:
+            if (kind(_fg).spawns is not False or states[_fg["id"]] != "pending"
+                    or not deps_ok(_fg) or not _fg.get("wait")
+                    or gate_answer_valid(r, _fg, byid, fp_memo, legacy_memo) is not None):
+                continue
             _pk = jload(r / "gates" / f"{_fg['id']}.parked.json", {}) or {}
             if (record_efp_valid(_pk, byid, _fg, "_def", memo=fp_memo)
                     and not park_mirror_ended(_pk)):
                 nodes[_fg["id"]]["parked"] = {k: v for k, v in _pk.items() if k != "_def"}
-            else:
-                nodes[_fg["id"]]["parked"] = {
-                    "kind": "timer" if not _fg["wait"].get("until_argv") else "check",
-                    "attempt": 0}
     # P1: nearest unfinished ancestors with their state, derived here, never stored.
     meta = {}
     for n in graph["nodes"]:

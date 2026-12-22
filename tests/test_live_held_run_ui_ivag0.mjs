@@ -211,6 +211,12 @@ try {
       'shipped CSS pins the live count as a non-shrinking nowrap span')
     assert.ok(mod.MOTION_CSS.includes('.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }'),
       'shipped CSS gives the live-count row the narrow floor that keeps 220 px legible')
+    assert.ok(/\.wf-pill-btn\.has-live \.wf-pill-word \{[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/.test(mod.MOTION_CSS),
+      'the pill status word yields before the non-shrinking live count')
+    const wide = mod.translateRun({ ...heldFixture({ running: true }).row, nodes_running: 12 })
+    const wideTree = mod.Pill({ run: wide, sid: 'S2', open: false, onToggle: () => {} })
+    const wideLive = findEl(wideTree, p => p.className === 'wf-pill-live')
+    assert.equal(wideLive?.children, '· 12 running', 'a two-digit running count rides the non-yielding span whole')
   }
   // A held row carrying a pending stop.request is stopped/closed by main's
   // rules even if a caller hands the translator the live count: no marker.
