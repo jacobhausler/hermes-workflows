@@ -164,10 +164,10 @@
     },
     {
       "surface": "gate_modal",
-      "state": "success toast: answer saved + exact answer + requester + run / gate + stamped time, action View exact gate",
+      "state": "success toast: answer saved + exact answer + requester + gate line (run id redacted) + stamped time, action View exact gate",
       "file": "captures/10-gate-toast.png",
-      "bytes": 26857,
-      "sha256": "34d8dae54942528397367cc32c87043d06d941518dd532044e524a8670ab1e9a",
+      "bytes": 22734,
+      "sha256": "3b96fc7d6392abb6b44fb194adb7e60600d33ed4dcd5afbfacbf69021be4326f",
       "clip": "element",
       "reviewed": false
     },

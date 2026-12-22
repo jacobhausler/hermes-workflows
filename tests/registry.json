@@ -2307,7 +2307,7 @@
   {
     "case": "test_proof_harness_repro.mjs",
     "tier": 1,
-    "burn": "20261123",
+    "burn": "20990101",
     "order_group": null,
     "after": []
   },
