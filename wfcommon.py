@@ -8422,6 +8422,14 @@ def gate_question(node, nodes):
         return f"Release {gid}? downstream: {', '.join(down)} to run"
     return f"Release {gid}?"
 
+def work_outlived_answer(node, rec):
+    """#61: the attempt's own work was still running when it answered, so the
+    answer is never released or clamped to done. A review lane that DIED with
+    its commands running keeps its death class (cap_exhausted, timeout), so
+    there the killed tree on the record is the evidence (est-axg4s)."""
+    return (rec.get("error_class") == "left_live_descendants"
+            or node.get("shape") == "review" and bool(rec.get("tree_descendants")))
+
 def released_partials(nodes, states, recs):
     """hw-sq1 (joint peer-estate ruling 2): the PRODUCER
     declares what its answer is; release follows the declaration. A partial
@@ -8444,8 +8452,8 @@ def released_partials(nodes, states, recs):
             continue
         if rec.get("remaining") != []:
             continue
-        if rec.get("error_class") == "left_live_descendants":
-            continue  # #61: work provably outlived the answer — never release over a live tree (same read law as the validate clamp)
+        if work_outlived_answer(n, rec):
+            continue  # same read law as the validate clamp
         ds = (rec.get("harvest") or {}).get("declared_status")
         if isinstance(ds, str) and not declared_status_is_done(ds):
             continue
