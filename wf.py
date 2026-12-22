@@ -2620,6 +2620,8 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             log(run, "node.rework_aborted", node=nid, to=tgt,
                 round=face["round"], why="carrier skipped")
             continue
+        if _st == "pending":                 # est-klztj: no live lane and no commit —
+            continue                         # the marker of a killed re-review: re-drive
         if _st not in ("done", "partial"):
             states[nid] = "running"          # mid-ladder provisional: hold position
             continue
