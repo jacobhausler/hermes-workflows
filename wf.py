@@ -3665,6 +3665,13 @@ def _bead_law_preamble(node):
     is neutral; the enforcement is the commit-edge read-back, not these bytes."""
     return "\n".join(BEAD_LAW_LINES) if isinstance(node.get("bead_close"), dict) else ""
 
+def _review_leftover_note(node):
+    """est-axg4s: tell a review lane the law _note_served_sessions enforces."""
+    return ("Before you answer, wait for or stop every command you started, background ones "
+            "included, and read its result. The runner kills whatever is still running when you "
+            "answer and does not accept that answer as done."
+            if node.get("shape") == "review" else "")
+
 def _is_build_lane(node):
     """The build shape: `shape: "build"` declared, or a `repo:` lane declared (the
     64c6772b lane-gate surface). DEFAULT_SHAPE fills budgets, never this law:
@@ -7202,7 +7209,16 @@ def _kill_defs(run):
         g = json.loads(raw)
     except ValueError:
         return None
-    byid = {n.get("id"): n for n in (g.get("nodes") or []) if isinstance(n, dict)}
+    # est-v6sfn r3 B1: a graph whose top level or `nodes` is not the expected
+    # shape is as unusable as unparseable JSON — there is no definition table,
+    # so `_lane_killed`'s fail-closed branch stands the marker instead of the
+    # parse exception aborting the whole sweep before any signal.
+    if not isinstance(g, dict) or not isinstance(g.get("nodes"), list):
+        return None
+    try:
+        byid = {n.get("id"): n for n in g["nodes"] if isinstance(n, dict)}
+    except TypeError:
+        return None                       # e.g. a node id that cannot be a key
     if len(_KILL_DEF_CACHE) > 32:
         _KILL_DEF_CACHE.clear()
     memo = {}
@@ -7249,9 +7265,20 @@ def _lane_killed(run, nid):
     node = byid.get(nid)
     if node is None:
         return True                      # dropped by an amendment: the SPAWN was the target
-    return wfcommon.efp(byid, node, memo=memo) == stamped
+    # est-v6sfn r4: definition identity must be TOTAL over malformed on-disk
+    # graph data. A node whose shape defeats the identity walk (e.g. `after:
+    # true` -> TypeError in sorted()) yields no positive mismatch, so there is
+    # no evidence the marker is stale: stand the marker and keep sweeping the
+    # other markers instead of letting the exception abort the sweep. Narrow
+    # catch: an unrelated internal failure still surfaces.
+    try:
+        current = wfcommon.efp(byid, node, memo=memo)
+    except (TypeError, ValueError, KeyError):
+        return True
+    return current == stamped
 
-def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
+def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None,
+                       tracked=None, tokens=None):
     """est-2lcp8: the end of a lane-killed node attempt ENDS the whole child
     tree. killpg reaches only the seat's own group — a setsid/detached
     grandchild escapes it and keeps acting after the node record is final
@@ -7268,14 +7295,26 @@ def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
     Popen owner is waiting on that status. Returns the record evidence:
     tree_descendants counts what was attributed, tree_proof says dead/stuck/
     unknown; {} when nothing was ever attributed, so a killed lane without
-    descendants keeps its exact prior record bytes (honest absence)."""
+    descendants keeps its exact prior record bytes (honest absence).
+
+    `tracked`/`tokens` (est-v6sfn r2 B2): the caller may pass the attribution
+    snapshot of the generation it selected, taken with the kill decision.
+    None keeps the live read (the other callers decide and act in one pass);
+    a passed value is used AS-IS so a replacement generation admitted after
+    the sweep's selection can never be adopted as the old tree."""
     run = meta["_run"]
     known = {p for p in (seen or ()) if isinstance(p, int)}
-    for (nid, _idx), tset in list(_proctree_tracked(meta).items()):
-        if nid == node_id:
-            known |= {p for p in tset if isinstance(p, int)}
-    toks = [t for k, vs in (meta.get("_spawn_tokens") or {}).items()
-            if str(k).split(":", 1)[0] == node_id for t in vs]
+    if tracked is None:
+        for (nid, _idx), tset in list(_proctree_tracked(meta).items()):
+            if nid == node_id:
+                known |= {p for p in tset if isinstance(p, int)}
+    else:
+        known |= {p for p in tracked if isinstance(p, int)}
+    if tokens is None:
+        toks = [t for k, vs in (meta.get("_spawn_tokens") or {}).items()
+                if str(k).split(":", 1)[0] == node_id for t in vs]
+    else:
+        toks = [t for t in tokens if t]
     if toks:
         surv = _sidecar_live_registered(run, toks, meta)
         if surv:
@@ -7309,17 +7348,38 @@ def _lane_kill_sweep(run, meta):
     for kf in kd.glob("*.json"):
         pre = kf.stem + ":"
         with meta["_procs_lock"]:
+            # est-v6sfn r2: the identity policy and the registry snapshot are
+            # ONE critical section. run_child revalidates a (possibly amended)
+            # definition and registers the replacement under this same lock;
+            # reading _lane_killed before acquiring it can see the old graph,
+            # then snapshot and SIGKILL the validly admitted replacement.
+            if not _lane_killed(run, kf.stem):
+                continue
+            # est-v6sfn r2 B2: snapshot the selected generation's attribution
+            # (tracked pids + spawn tokens) HERE, with the kill decision. The
+            # endtree cleanup runs after the group kill, outside the lock;
+            # rereading the node's live _proctree_tracked / _spawn_tokens
+            # there adopts a replacement generation admitted in that gap and
+            # SIGTERMs its helper. Old-tree cleanup keeps this snapshot.
+            toks = [t for k, vs in (meta.get("_spawn_tokens") or {}).items()
+                    if str(k).split(":", 1)[0] == kf.stem for t in vs]
+            trk = set()
+            for (nid, _idx), tset in list(_proctree_tracked(meta).items()):
+                if nid == kf.stem:
+                    trk |= {p for p in tset if isinstance(p, int)}
             for key, p in list(meta["_procs"].items()):
                 if str(key).startswith(pre):
                     sub = _proc_children_of(p.pid)
-                    seats.append((kf.stem, p, set() if sub is None else set(sub)))
-    for nid, p, sub in seats:
+                    seats.append((kf.stem, p, set() if sub is None else set(sub),
+                                  set(trk), list(toks)))
+    for nid, p, sub, trk, toks in seats:
         try:
             os.killpg(os.getpgid(p.pid), signal.SIGKILL)
         except Exception:
             try: p.kill()
             except Exception: pass
-        _lane_kill_endtree(meta, nid, pid=p.pid, seen=sub)
+        _lane_kill_endtree(meta, nid, pid=p.pid, seen=sub,
+                           tracked=trk, tokens=toks)
 
 # ---------------------------------------------------------------- est-sy342.5
 # The OWNER-SIDE half of a killed attempt. When a node is routed to a gateway,
@@ -8445,7 +8505,8 @@ def _left_live_record(pid, stuck, note, r=None):
             rec[k] = r[k]
     return rec
 
-def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
+def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer,
+                  served_live=False):
     """#61 completeness gate, run at every exit-0 verdict of run_child, done and
     correction-retry alike: an exit-0 spawn is believed only when its process
     tree is empty. Returns None when there was nothing to account for
@@ -8478,19 +8539,34 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     # double-fork+setsid escapee (reparents to PPid=1 before the first watch
     # sample, outside the pgid). A registered live pid is a descendant until
     # /proc says otherwise; unreadable registry fails closed (#61b B2 family).
-    reg = _sidecar_live_registered(run, list(_spawn_tokens(meta, node, index)))
+    # est-axg4s: the same walk reports positive served-session attribution
+    # (a live pid stamped for this review's session family), so the judgment
+    # fact survives a natural drain even when the earlier probe missed it.
+    served_hits = set()
+    reg = _sidecar_live_registered(run, list(_spawn_tokens(meta, node, index)),
+                                   served_hits=served_hits)
     if reg is None:
         return ("fail", _proc_unreadable_record(pid, node["id"], spawn_no))
     known |= reg
+    if served_hits:
+        served_live = True
     tracked |= known
     if not any(_proc_alive(p) for p in known):
+        if served_live:
+            return ("partial" if has_answer else "failed",
+                    {"tree_descendants": sorted(known | served_hits),
+                     "tree_proof": "settled", "review_work_live": True})
         return None                              # dead-or-empty: verdict untouched
     # est-sy342.19: name the ghosts BEFORE quiesce — /proc/<pid>/cmdline reads
     # empty once a pid is reaping. The field incident's seven pids stayed
     # unattributable because the event carried numbers only.
-    argv = {p: _proc_cmdline(p) for p in sorted(known)}
-    proof, stuck = _tree_quiesce(known | {pid}, pid,
-                                 _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
+    argv = {p: _proc_cmdline(p) for p in sorted(known | served_hits)}
+    proof, stuck = _quiesce_attributed(meta, {"pid": pid}, {"node": node["id"], "index": index},
+                                       known, {pid}, served_hits=served_hits)
+    if served_hits:
+        served_live = True
+    if proof == "" and served_live:
+        proof = "settled"  # drained between the judgment sample and cleanup
     if proof == "settled":
         # est-sy342.19: the tree drained on its own inside the hold window — no
         # signal was ever sent. Same no-judgment contract as the mid-check '':
@@ -8498,7 +8574,12 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
         # CLI's own exit helpers), but the drain gets its diagnostic event.
         log(run, ("item." if index is not None else "node.") + "tree_kill",
             **{"node": node["id"], "spawn": spawn_no, "pid": pid,
-               "index": index, "pids": sorted(known), "proof": proof, "argv": argv})
+               "index": index, "pids": sorted(known | served_hits), "proof": proof,
+               "argv": argv})
+        if served_live:
+            return ("partial" if has_answer else "failed",
+                    {"tree_descendants": sorted(known | served_hits),
+                     "tree_proof": proof, "review_work_live": True})
         return None
     if proof == "":
         return None                              # drained naturally mid-check
@@ -8530,7 +8611,9 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
         _end_lane_turns(meta, node=node, index=index, why="tree_kill")
     except Exception:
         pass
-    extras = {"tree_descendants": sorted(known), "tree_proof": "dead"}
+    extras = {"tree_descendants": sorted(known | served_hits), "tree_proof": "dead"}
+    if served_live:
+        extras["review_work_live"] = True
     if has_answer:
         # the harvest law: the answer rode stdout while the real work outlived
         # the turn — commit it as partial, never a silent done.
@@ -9297,7 +9380,7 @@ def _sidecar_trusted_pids(run, tokens=None):
         # died with its registrant and nothing here may touch the stranger.
     return (set(), "unknown") if unknown else (trusted, "ok")
 
-def _sidecar_live_registered(run, tokens, meta=None):
+def _sidecar_live_registered(run, tokens, meta=None, *, snapshot=None, served_hits=None):
     """Everything the #61c channels ATTRIBUTE to the spawns carrying one of
     `tokens` that /proc still shows ALIVE. Three channels, all judged by
     /proc — the registry file alone is never trusted for liveness, and after
@@ -9312,19 +9395,29 @@ def _sidecar_live_registered(run, tokens, meta=None):
           double-fork+setsid escapee lands HERE even if it never wrote a row
           (reviewer B2: PPid=1/dead-PGID is invisible to watch AND pgid walk);
       (3) the live subtree of every trusted token-matched leader — one
-          registration SEEDS a whole detached family, not only its leader.
+          registration SEEDS a whole detached family, not only its leader;
+      (4) commands a gateway ran for a review lane's own session (est-axg4s:
+          `session:<id>` tokens, _note_served_sessions). A None token means
+          the session store could not be read: unsafe, like an unreadable row.
     Attribution stays strictly token-keyed: rows/adoptees under a FOREIGN
     token (another node/item) are never returned, so no kill crosses spawns.
+    When `served_hits` is a set, every live pid positively matched on a
+    session token is recorded there — served-review attribution from the
+    actual liveness walk, never the spawn-token/registry channels (ordinary
+    CLI helpers), so a later match still carries the judgment fact.
     Returns None when a required read is UNREADABLE — the caller fails closed
     (unsafe, never 'clean'); returns set() when the registry is absent and
     nothing was adopted (the healthy-spawn fast path, zero side effects)."""
+    if None in tokens:
+        return None
     wanted = {t for t in tokens if isinstance(t, str) and t}
+    sessions = {t[len(SESSION_TOKEN):] for t in wanted if t.startswith(SESSION_TOKEN)}
     trusted, verdict = _sidecar_trusted_pids(run, tokens)
     if verdict == "unknown":
         return None                                  # unsafe: fail closed upstream
     known = set(trusted)
     if wanted:
-        snap = _proc_snapshot()
+        snap = snapshot if snapshot is not None else _proc_snapshot()
         if snap is None:
             return None                              # #61b B2: unreadable
         me = os.getpid()
@@ -9335,11 +9428,27 @@ def _sidecar_live_registered(run, tokens, meta=None):
             if ppid == me and pid not in mine and pid not in aux:
                 if _proc_envv(pid).get(SIDECAR_ENV_SPAWN) in wanted:
                     known.add(pid)
-    for seed in list(known):                     # seeded families (token-matched only)
-        sub = _subtree_of(seed)
-        if sub is None:
-            return None                            # unreadable: fail closed
-        known |= sub
+            if sessions and _proc_envv(pid).get("HERMES_SESSION_ID") in sessions:
+                known.add(pid)
+                if served_hits is not None and pid != me:
+                    served_hits.add(pid)
+    if sessions:
+        # One census for the entire served family, not one /proc walk per case.
+        children = {}
+        for p, (ppid, _pg) in snap.items():
+            children.setdefault(ppid, []).append(p)
+        stack = list(known)
+        while stack:
+            for child in children.get(stack.pop(), ()):
+                if child not in known:
+                    known.add(child)
+                    stack.append(child)
+    else:
+        for seed in list(known):
+            sub = _subtree_of(seed)
+            if sub is None:
+                return None
+            known |= sub
     known.discard(os.getpid())
     return {p for p in known if _proc_alive(p)}
 
@@ -9360,6 +9469,57 @@ def _spawn_tokens(meta, node, index):
     if toks is None:
         toks = meta["_spawn_tokens"] = {}
     return toks.setdefault(key, [])
+
+SESSION_TOKEN = "session:"
+
+def _served_review_live(meta, nid, index):
+    """Judgment evidence, not cleanup evidence: a result was still outstanding."""
+    sessions = {t[len(SESSION_TOKEN):] for t in
+                _spawn_tokens(meta, {"id": nid}, index) if t and t.startswith(SESSION_TOKEN)}
+    return bool(sessions) and any(
+        _proc_envv(pid).get("HERMES_SESSION_ID") in sessions
+        for pid in (_proc_snapshot() or ()))
+
+
+def _note_served_sessions(meta, node, index):
+    """est-axg4s (hermes-workflows#829): make a review lane's terminal commands
+    attributable. A gateway-served turn runs them under the GATEWAY, so no
+    ancestry, process group or spawn token leads here: on 2026-12-06 a review
+    hit its turn cap and its full test suite ran on for an hour with no owner.
+    Core stamps each command's environment with HERMES_SESSION_ID, and the
+    sessions row carries the lane's launch title, so the join is exact. The
+    ids (every attempt of this node/item, and subagents) join its spawn tokens,
+    and every seam that asks _sidecar_live_registered then covers them: the
+    exit-0 gate, the re-drive quarantine, the spawn guard, the commit edge.
+
+    `shape: review` only. A verdict owes nothing after it is given; a build
+    lane may leave a server or a long job running on purpose.
+
+    Limit: a background command that is itself `env -u HERMES_SESSION_ID ...`
+    replaces its only stamped process and cannot be found.
+    """
+    if (node or {}).get("shape") != "review":
+        return
+    import sqlite3
+    db = wfcommon.state_db(_node_route_home(node))
+    if not db.exists():
+        return                               # no gateway store: nothing was served
+    ids = None
+    for _try in range(12):                   # same ladder as _lane_turn_rows
+        try:
+            c = wfcommon.state_db_ro(db)
+            try:
+                ids = wfcommon.workflow_session_family(c, meta["_run"].name, node["id"], index)
+            finally:
+                c.close()
+            break
+        except sqlite3.Error as e:
+            if _sqlite_error_is_final(e):
+                break
+            time.sleep(0.05)
+    toks = _spawn_tokens(meta, node, index)  # in front: toks[-1] stays the spawn's own token
+    toks[:] = ([None] if ids is None else [SESSION_TOKEN + i for i in ids]) \
+        + [t for t in toks if t and not t.startswith(SESSION_TOKEN)]
 
 def _register_survivor(sidecar_path, token, pid):
     """Append one fsync'd registry row — the documented CHILD-side contract,
@@ -9711,7 +9871,7 @@ def _proc_unreadable_record(pid, node_id, spawn_no, r=None):
     respawn, is issued over a tree whose death cannot be checked."""
     r = r or {}
     rec = {"status": "failed",
-           "error": f"proc-unreadable: /proc exists but could not be read while judging "
+           "error": f"proc-unreadable: /proc (or a review lane's session store) could not be read while judging "
                     f"node '{node_id}' spawn a{spawn_no} (pid={pid}) — process-tree death "
                     "cannot be PROVEN, so the verdict is unknown and the node fails closed "
                     "instead of trusting an empty read (#61b B2).",
@@ -9781,8 +9941,9 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
         for p in live:
             try: os.kill(p, signal.SIGTERM)
             except OSError: pass
-        try: os.killpg(pgid, signal.SIGTERM)
-        except OSError: pass
+        if isinstance(pgid, int) and pgid > 1:
+            try: os.killpg(pgid, signal.SIGTERM)
+            except OSError: pass
         grace = PROCREE_TERM_GRACE_S if term_grace_s is None else float(term_grace_s)
         gdeadline = time.time() + grace
         while live and time.time() < gdeadline:     # grace: let SIGTERM land
@@ -9791,10 +9952,11 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
             if live is None:
                 return "unknown", sorted(known)
     if live:
-        try:
-            os.killpg(pgid, signal.SIGKILL)         # dead group raises ESRCH — fine
-        except OSError:
-            pass
+        if isinstance(pgid, int) and pgid > 1:
+            try:
+                os.killpg(pgid, signal.SIGKILL)     # dead group raises ESRCH — fine
+            except OSError:
+                pass
         for p in live:
             try: os.kill(p, signal.SIGKILL)
             except OSError: pass
@@ -9817,7 +9979,7 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
             return "stuck", live
         time.sleep(0.1)
 
-def _tree_attribution(meta, r, ev_kw):
+def _tree_attribution(meta, r, ev_kw, served_hits=None):
     """The ONE #61 liveness re-walk shared by _isolate_prior (before any
     respawn) and _final_quiesce (at the commit edge): rebuild the known pid
     set from the dead attempt's record + the tracked set, re-walk the spawn's
@@ -9836,6 +9998,21 @@ def _tree_attribution(meta, r, ev_kw):
     tracked = _proctree_tracked(meta).get((ev_kw.get("node"), ev_kw.get("index")))
     if tracked:
         known |= set(tracked)
+    tokens = _spawn_tokens(meta, {"id": ev_kw.get("node")}, ev_kw.get("index"))
+    if any(t and t.startswith(SESSION_TOKEN) for t in tokens):
+        snap = _proc_snapshot()
+        if snap is None:
+            return None
+        groups = known | {pid}
+        live = {p for p, (_, pg) in snap.items() if p in known or pg in groups}
+        reg = _sidecar_live_registered(meta["_run"], list(tokens), meta, snapshot=snap,
+                                       served_hits=served_hits)
+        if reg is None:
+            return None
+        live |= reg
+        if live and tracked is not None:
+            tracked.update(live)
+        return known, sorted(live)
     members = _proc_pids_by_pgid(pid)
     if members is None:
         return None                                                   # #61b B2
@@ -9857,6 +10034,85 @@ def _tree_attribution(meta, r, ev_kw):
         tracked |= set(live)
     return known, live
 
+def _quiesce_attributed(meta, r, ev_kw, known, live, served_hits=None):
+    """_tree_quiesce, plus what a lane with served sessions needs (est-axg4s).
+    Its leftover is usually a test suite, which forks all the time: a child born
+    between the look and the kill loses its parent, and with it the only link to
+    this lane. So look again until the hold is over, stop (SIGSTOP) everything
+    found until a look finds nothing new, and only then end it. Same returns."""
+    pid, proof_s = r.get("pid"), _proctree_kill_proof_s(meta)
+    known = known | set(live)
+    if not any(t and t.startswith(SESSION_TOKEN) for t in
+               _spawn_tokens(meta, {"id": ev_kw.get("node")}, ev_kw.get("index"))):
+        return _tree_quiesce(known, pid, _proctree_hold_s(meta), proof_s)
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        return "unknown", sorted(known)
+
+    def look():
+        at = _tree_attribution(meta, {**r, "tree_pids": sorted(known)}, ev_kw,
+                               served_hits=served_hits)
+        known.update(at[1] if at else ())
+        return None if at is None else set(at[1])
+
+    deadline = time.monotonic() + _proctree_hold_s(meta)
+    live = look()
+    while live and time.monotonic() < deadline:
+        time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+        live = look()
+    deadline, proof = time.monotonic() + proof_s, "settled"
+    for _ in range(5):
+        if live is None:
+            return "unknown", sorted(known)
+        if not live:
+            return proof, []
+        stopped = {}
+        abort = True
+        try:
+            while live and live - stopped.keys():
+                for p in sorted(live - stopped.keys()):
+                    if time.monotonic() >= deadline:
+                        return "stuck", sorted(live)
+                    try:
+                        fd = os.pidfd_open(p)
+                    except ProcessLookupError:
+                        continue
+                    except OSError:
+                        return "unknown", sorted(known)
+                    stopped[p] = fd
+                    try:
+                        signal.pidfd_send_signal(fd, signal.SIGSTOP)
+                    except ProcessLookupError:
+                        continue
+                    except OSError:
+                        return "unknown", sorted(known)
+                live = look()
+                if live is None:
+                    return "unknown", sorted(known)
+                if time.monotonic() >= deadline:
+                    return "stuck", sorted(live or known)
+            abort = False
+        finally:
+            # Use the same process identity, even if the numeric PID was reused.
+            # Do not leave a process frozen on a failed read or an expired sweep.
+            for fd in stopped.values():
+                for sig in (signal.SIGKILL if abort else signal.SIGTERM, signal.SIGCONT):
+                    try:
+                        signal.pidfd_send_signal(fd, sig)
+                    except OSError:
+                        pass
+                os.close(fd)
+        if not live:
+            return ("dead" if stopped else proof), []
+        left = max(0, deadline - time.monotonic())
+        proof, stuck = _tree_quiesce(known, pid, 0.0, left,
+                                     term_grace_s=min(left, PROCREE_TERM_GRACE_S))
+        if proof in ("stuck", "unknown"):
+            return proof, stuck
+        proof, live = "dead", look()
+        if time.monotonic() >= deadline:
+            return "stuck", sorted(live or known)
+    return ("dead", []) if live is not None and not live else ("stuck", sorted(live or known))
+
 def _isolate_prior(meta, r, ev, ev_kw):
     """#61 quarantine law, run INSIDE both retry ladders before any respawn:
     attempt N+1 must NEVER share a worktree/workdir with still-live descendants
@@ -9874,14 +10130,24 @@ def _isolate_prior(meta, r, ev, ev_kw):
     pid = r.get("pid")
     if not isinstance(pid, int):
         return None
-    at = _tree_attribution(meta, r, ev_kw)
+    # est-axg4s mf-2: a served-session command of the prior attempt positively
+    # identified during quarantine (a late env stamp or a pid first seen in
+    # this walk) is the same judgment fact as the earlier probe. Carry it on
+    # the prior record before any respawn: a retained harvest keeps its death
+    # class, but can no longer release an edge or be promoted to done.
+    served_hits = set()
+    at = _tree_attribution(meta, r, ev_kw, served_hits=served_hits)
     if at is None:
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)  # #61b B2
     known, live = at
+    if served_hits:
+        r["review_work_live"] = True
     if not live:
         return None
-    proof, stuck = _tree_quiesce(known | set(live), pid,
-                                 _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
+    proof, stuck = _quiesce_attributed(meta, r, ev_kw, known, live,
+                                       served_hits=served_hits)
+    if served_hits:
+        r["review_work_live"] = True
     if proof in ("", "settled"):
         return None                    # drained naturally (mid-check or in-hold)
     kw = dict(ev_kw); kw["pids"] = live; kw["proof"] = proof
@@ -10240,14 +10506,37 @@ def _final_quiesce(meta, r, ev, ev_kw):
     pid = r.get("pid")
     if not isinstance(pid, int) or r.get("error_class") == "cancelled":
         return r
-    at = _tree_attribution(meta, r, ev_kw)
+
+    def _served_judgment(rec):
+        rec = {**rec, "review_work_live": True}
+        if rec.get("status") == "done" and not rec.get("error_class"):
+            rec.update(status="partial", error_class="left_live_descendants",
+                       error="served review work was still running at judgment; its result was not read")
+        return rec
+
+    served_live = bool(r.get("review_work_live") or _served_review_live(
+        meta, ev_kw.get("node"), ev_kw.get("index")))
+    if served_live:
+        r = _served_judgment(r)
+    # est-axg4s mf-2: a served-session command first positively identified
+    # during the liveness walk (a late env read, or a first-seen-late pid)
+    # is the same judgment fact as the earlier probe — carry it through
+    # cleanup, whichever way cleanup ends.
+    served_hits = set()
+    at = _tree_attribution(meta, r, ev_kw, served_hits=served_hits)
     if at is None:
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)  # #61b B2
     known, live = at
+    if served_hits and not served_live:
+        served_live = True
+        r = _served_judgment(r)
     if not live:
         return r
-    proof, stuck = _tree_quiesce(known | set(live), pid,
-                                 _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
+    proof, stuck = _quiesce_attributed(meta, r, ev_kw, known, live,
+                                       served_hits=served_hits)
+    if served_hits and not served_live:
+        served_live = True
+        r = _served_judgment(r)
     kw = dict(ev_kw); kw["pids"] = live; kw["proof"] = proof; kw["final"] = True
     log(run, f"{ev}.tree_kill", **kw)
     _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
@@ -10257,6 +10546,9 @@ def _final_quiesce(meta, r, ev, ev_kw):
                         f"{ev}.unprovable", live, "unreadable")
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)
     if proof in ("", "settled"):
+        if served_live:
+            return {**r, "tree_descendants": sorted(set(live) | served_hits),
+                    "tree_proof": "settled"}
         # #448: the tree drained between this guard's liveness sample and the
         # quiesce's first pass — REAPED, not live (the same dead-or-empty
         # contract _account_tree and _isolate_prior already honor). The record
@@ -10534,6 +10826,9 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     evd = {"log_path": str(lp), "pid": pid, "started": child.get("started"),
            "spawn": child.get("attempt"), "skey": skey_base, "adopted": True,
            "attempts": (child.get("attempt") or 0) + 1}
+    _note_served_sessions(meta, node, index)
+    if node.get("shape") == "review" and _served_review_live(meta, nid, index):
+        evd["review_work_live"] = True
     if cancelled and _lane_killed(run, nid) and not meta["_stop"].is_set():
         # est-2lcp8: the adoption seam ends the whole child tree too —
         # _kill_adopted's killpg cannot reach setsid escapees; quiesce the
@@ -11398,6 +11693,14 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # attribute registered pids through it. The token list is this
     # (node,index)'s registry attribution key set across the whole ladder.
     tokens = _spawn_tokens(meta, node, index)
+    if any(t is None or t.startswith(SESSION_TOKEN) for t in tokens):
+        # est-axg4s: what a dead runner's attempt left (_redrive_front_gate noted it).
+        # The spawn guard below takes one look, and a forking suite outruns that.
+        # -1: no process group, that attempt's pid is stale.
+        stale = _isolate_prior(meta, {"pid": -1, "spawn": spawn_no}, "item" if index is not None
+                               else "node", {"node": node["id"], "index": index})
+        if stale is not None:
+            return stale
     token = f"{node['id']}:{index}:{spawn_no}:{uuid.uuid4().hex[:8]}"
     # #37: the machine preambles compose at the ONE spawn seam every path shares
     # (solo, fan-out item, transient retry, bounded resume): lane hygiene first
@@ -11413,7 +11716,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # keeps line 1 (spawn-counting/first-line tools and item identity rely on
     # the goal's own opening), and everything from '## Inputs' onward stays
     # byte-identical across fan-out items, same law as WORK_DIR_NOTE.
-    _bl = _bead_law_preamble(node)
+    _bl = "\n\n".join(p for p in (_bead_law_preamble(node), _review_leftover_note(node)) if p)
     prompt = ((preamble + "\n\n" + goal) if preamble else goal) \
         + (("\n\n" + _bl) if _bl else "") \
         + ("\n\n" + context if context else "")
@@ -12462,6 +12765,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # #61b B1: persist the tracked set across the retry ladder (meta outlives
     # every attempt): a later judgment or quarantine re-adopts what an earlier
     # attempt already witnessed, so an overlap retry never under-counts.
+    _note_served_sessions(meta, node, index)
+    if node.get("shape") == "review" and _served_review_live(meta, node["id"], index):
+        evd["review_work_live"] = True
     if tree_seen:
         _proctree_tracked(meta).setdefault((node["id"], index), set()).update(
             p for p in tree_seen if p != proc.pid)
@@ -12875,7 +13181,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # work dir; with it the gate routes to `partial` exactly as #61 intends.
     hv = _harvest_on_death(run, node, index, _hv_schema, t0_ns, out)
     tree_note = _account_tree(meta, node, index, spawn_no, proc.pid,
-                              tree_seen, bool(hv))
+                              tree_seen, bool(hv), served_live=evd.get("review_work_live", False))
     if tree_note is not None:
         kind, extra = tree_note
         if kind == "fail":
@@ -12900,8 +13206,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             # byte-identical, a workdir adoption renames only the provenance.
             return {"status": "partial",
                     "error": f"answer harvested from {_harvest_source(hv)} while the spawn's process tree "
-                             "outlived the turn; tree killed and proven dead — never a "
-                             "silent done (#61)",
+                             "outlived the turn; cleanup proof=" + extra["tree_proof"] +
+                             " — never a silent done (#61)",
                     "error_class": "left_live_descendants", "ms": ms,
                     "final": final_reply, **(hv or {}), **extra, **sk, **evd}
     if detached is not None:
@@ -13861,6 +14167,7 @@ def _redrive_front_gate(meta, kind, ident, node):
     # no ro open, no 12 x 50 ms lock-retry ladder, no sleep.
     if not _front_gate_prior_attempt(run, nid, index):
         return None
+    _note_served_sessions(meta, node, index)   # run_child ends what they left, if it respawns
     home = Path(_node_route_home(node))
     for prefix in wfcommon.skey_node_prefixes(Path(run).name, nid):
         fam = prefix + (f"{index}:" if index is not None else "")
@@ -13947,7 +14254,7 @@ def _harvest_clamp(node, r):
         return r
     hv = r.get("harvest")
     schema = (node or {}).get("schema")
-    if not isinstance(hv, dict) or not schema or r.get("error_class") == "left_live_descendants":
+    if not isinstance(hv, dict) or not schema or wfcommon.work_outlived_answer(node, r):
         return r
     declared = hv.get("declared_status")
     if isinstance(declared, str) and not wfcommon.declared_status_is_done(declared):
