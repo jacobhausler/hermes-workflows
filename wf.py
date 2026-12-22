@@ -7219,6 +7219,17 @@ def _kill_defs(run):
         byid = {n.get("id"): n for n in g["nodes"] if isinstance(n, dict)}
     except TypeError:
         return None                       # e.g. a node id that cannot be a key
+    # est-9wml7: an `after` that is not a list of node id strings is no usable
+    # definition table for the kill check — a string iterates its characters
+    # and yields a computable but different identity, and a mixed list raises
+    # out of the kill verb / status read. Return None so `_lane_killed` takes
+    # its fail-closed "unreadable graph" branch and keeps the marker.
+    for n in g["nodes"]:
+        if not isinstance(n, dict):
+            continue
+        after = n.get("after", [])
+        if not isinstance(after, list) or any(not isinstance(a, str) for a in after):
+            return None
     if len(_KILL_DEF_CACHE) > 32:
         _KILL_DEF_CACHE.clear()
     memo = {}
