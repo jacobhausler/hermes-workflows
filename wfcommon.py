@@ -11103,9 +11103,61 @@ def _author_view(n, defaults):
     return out
 
 
+def is_prune_skip(rec):
+    """True when `rec` is a committed PRUNE-SKIP receipt: status `skipped` from
+    the prune law, not from an on_fail catch. The three prune shapes are the
+    cascade (`output.skipped == "all deps pruned"`), the gate `when`-false skip
+    (`output.gate == "skipped"`, gate_skip_output) and the agent `when`-false
+    skip (no output). An `on_fail: "skip"` catch carries
+    `output.skipped == "on_fail"` — failure recovery, not pruning — and never
+    matches."""
+    if not isinstance(rec, dict) or rec.get("status") != "skipped":
+        return False
+    out = rec.get("output")
+    if out is None:
+        return True                       # agent when:false skip (ms 0, no output)
+    if not isinstance(out, dict):
+        return False
+    if out.get("gate") == "skipped":
+        return True                       # gate when:false skip (on_skip: prune)
+    return out.get("skipped") == "all deps pruned"
+
+
+def revive_prune_skips(r, nodes, byid, memo=None):
+    """est-6wulk: reset to PENDING every node whose committed receipt is a
+    prune-skip and whose efp is stale under `byid` (the amend re-run that
+    caused it). Removing the receipt IS the pending fact (`node_rec`'s
+    stale == pending model) — a raw-record reader no longer sees a stale
+    `skipped: all deps pruned` fact that only an efp recomputation can refute,
+    and a later amend back to the old def (ABA) cannot resurrect the old skip.
+    Valid (current-efp) skip receipts are untouched. Returns the revived ids in
+    graph order."""
+    r = Path(r)
+    out = []
+    for n in nodes:
+        nid = n.get("id") if isinstance(n, dict) else None
+        if not isinstance(nid, str) or not nid:
+            continue
+        p = r / "nodes" / f"{nid}.json"
+        # ONE validity rule: node_rec's stale == pending (it also honors the
+        # legacy no-efp chain law); a current receipt of any other status stays.
+        if node_rec(r, n, byid, memo=memo)[0] != "pending":
+            continue
+        rec = jload(p)
+        if not is_prune_skip(rec):
+            continue
+        try:
+            p.unlink()
+        except OSError:
+            continue
+        out.append(nid)
+    return out
+
+
 def amend_preview(r, new_nodes, new_defaults=None):
-    """{added, removed, changed, changed_fields, will_rerun, unchanged, will_reset_running,
-    will_keep_running, runner_live?, invalidate_committed} for a proposed graph
+    """{added, removed, changed, changed_fields, will_rerun, revive_skipped, unchanged,
+    will_reset_running, will_keep_running, runner_live?, invalidate_committed} for a
+    proposed graph
     against the run dir's committed
     graph and node records. `new_nodes` are the BAKED replacement defs and
     `new_defaults` the replacement graph's defaults block (both from the door's
@@ -11115,6 +11167,12 @@ def amend_preview(r, new_nodes, new_defaults=None):
     Unchanged done records replay-skip. Other never-committed nodes stay out unless
     they descend from added/changed work. Read-only (the runner liveness probe is a
     non-blocking flock read; no files are written).
+
+    `revive_skipped` (est-6wulk): the prune-skipped descendants this amend's
+    re-run revives — committed receipts that are prune-skips (`skipped: all deps
+    pruned`, gate/agent `when` false) and stale under the new graph. Apply
+    resets them to pending (removes the receipt) so the next runner tick
+    re-evaluates them; on_fail skip catches are not prune-skips.
 
     `will_reset_running` (#366, certained by est-sy342.38): every node whose
     on-disk record is a LIVE SPAWN record (status="running") that this applied
@@ -11164,6 +11222,7 @@ def amend_preview(r, new_nodes, new_defaults=None):
                and n["id"] not in new_ids]
     kids = _downstream(byid)
     status, committed_mismatch, def_drift, live_reset, live_keep = {}, set(), set(), set(), set()
+    prune_skip_stale = set()   # est-6wulk: stale prune-skip receipts this amend revives
     # est-sy342.38: ONE liveness observation per preview (same call the door's
     # status read uses), taken lazily only if a live record shows up below.
     _live_seen = []          # running records observed; truthy => probe once
@@ -11177,6 +11236,8 @@ def amend_preview(r, new_nodes, new_defaults=None):
             receipt[n["id"]] = rec
         if st == "pending" and _is_committed_status((rec or {}).get("status")):
             committed_mismatch.add(n["id"])  # committed but efp-stale
+            if is_prune_skip(rec):
+                prune_skip_stale.add(n["id"])   # est-6wulk: revived, not a work receipt
         elif st == "pending" and (rec is None or rec.get("status") == "running"):
             # never committed (pending, or RUNNING with only the spawn-time record):
             # the reset class is named below regardless of def drift; the def compare
@@ -11210,6 +11271,11 @@ def amend_preview(r, new_nodes, new_defaults=None):
         will.add(x)
         stack.extend(kids.get(x, []))
     will_rerun = [n["id"] for n in new_nodes if n["id"] in will]
+    # est-6wulk: the prune-skipped descendants this amend's re-run revives —
+    # stale prune-skip receipts reset to pending at apply so the next tick
+    # re-evaluates them (the amend preview names them for the operator).
+    revive_skipped = [n["id"] for n in new_nodes
+                      if n["id"] in will and n["id"] in prune_skip_stale]
     unchanged = [n["id"] for n in new_nodes
                  if status[n["id"]] in ("done", "skipped", "partial") and n["id"] not in will]
     will_reset_running = [n["id"] for n in new_nodes if n["id"] in live_reset]
@@ -11314,7 +11380,8 @@ def amend_preview(r, new_nodes, new_defaults=None):
         changed_fields.append({"node": _nid, "fields": _flds})
     return {"added": added, "removed": removed, "changed": changed,
             "changed_fields": changed_fields,
-            "will_rerun": will_rerun, "unchanged": unchanged,
+            "will_rerun": will_rerun, "revive_skipped": revive_skipped,
+            "unchanged": unchanged,
             "will_reset_running": will_reset_running,
             "will_keep_running": will_keep_running,
             # est-sy342.38: the certainty split is self-describing — the two

@@ -224,6 +224,13 @@
     "after": []
   },
   {
+    "case": "test_amend_revive_pruned_skips_6wulk.py",
+    "tier": 1,
+    "burn": "est-6wulk",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_amend_stale_lane_no_extension_sy34249.py",
     "tier": 1,
     "burn": "est-sy342.49",
