@@ -25,12 +25,14 @@ stamp and a sessions row under the lane's launch title. `wf.py run` is real.
  F2 served work observed live stays disqualifying through a natural drain
  F3 a served command first matched in the liveness walk still disqualifies
  K  a changing family cannot spend an unbounded freeze budget
+ F4 a served command first seen by retry quarantine taints the retained cap harvest
  G  runner and CLI killed mid-lane: the next drive stops the old suite first
  H  runner killed, CLI alive: an adopted fan-out item meets the same rule as A
  I  a fan-out item's end never touches its sibling's running command
  J  a command that keeps forking while it is being stopped leaves nothing behind,
     nor does one that starts a cleanup command when it is told to stop
 """
+import contextlib
 import json
 import os
 import shutil
@@ -500,9 +502,122 @@ def late_served_fixtures():
           (initial, out, proofs))
 
 
+def retry_served_fixtures():
+    """F4 (mf-2 retry): a served-session command of the capped attempt first
+    identified during pre-retry quarantine stays judgment evidence when the
+    bounded retry returns no answer and the original cap harvest is kept.
+    It blocks plain release and validate promotion while keeping cap_exhausted;
+    a quiet cap still releases and a fresh completed retry answer stands."""
+    sys.path.insert(0, str(ROOT))
+    import wf
+
+    n = node("review", "ANSWER", shape="review", harvest_policy="validate")
+    run = RUNS / "unit-retry"
+    run.mkdir(parents=True, exist_ok=True)
+    ident = {"node": n["id"], "index": None}
+    own, launcher = 55001, 55000
+    OWN = {own: (999999, own)}
+    DONE = {"status": "done", "pid": launcher, "output": {"result": "fixture"}}
+    CAP = {**DONE, "status": "partial", "error_class": "cap_exhausted", "remaining": [],
+           "harvest": {}, "skey": "wf:fixture-run:review:abcd.1234", "spawn": 0}
+
+    def probe(rows, stamp_at, retry_result):
+        seq, samples, phases, clock = iter(rows), [], [], [0.0]
+
+        def census():
+            row = next(seq, {})
+            samples.append(sorted(row))
+            return row
+
+        def envv(pid):
+            if pid == own and len(samples) >= stamp_at:
+                return {"HERMES_SESSION_ID": "fixture-lane"}
+            return {}
+
+        with contextlib.ExitStack() as stack:
+            meta = {"_run": run, "_stop": threading.Event(), "_procs_lock": threading.Lock(),
+                    "_procs": {}, "proctree_hold_s": 1, "proctree_kill_proof_s": 1}
+            wf._spawn_tokens(meta, n, None).append(wf.SESSION_TOKEN + "fixture-lane")
+            r = dict(CAP)
+            r.pop("review_work_live", None)
+            quiesce = wf._quiesce_attributed
+
+            def observed_quiesce(*args, **kwargs):
+                result = quiesce(*args, **kwargs)
+                phases.append(result[0])
+                return result
+
+            def fake_spawn(*args, **kwargs):
+                if not kwargs:
+                    if wf._served_review_live(meta, n["id"], None):
+                        r["review_work_live"] = True
+                    return r
+                return dict(retry_result)
+
+            stack.enter_context(patch.object(wf, "_BOUNDED_RETRY_BACKOFF", 0))
+            for key, value in (("_tool_progress", lambda *_: True),
+                               ("_owner_turn_gate", lambda *_: {"pass": True}),
+                               ("_claim_retry_budget", lambda *_: True),
+                               ("_session_has_messages", lambda *_: True),
+                               ("_attempt_counts", lambda *_: {}),
+                               ("_resume_hint_block", lambda *_: ""),
+                               ("_proc_snapshot", census),
+                               ("_proc_envv", envv),
+                               ("_proc_alive",
+                                lambda pid: bool(samples) and pid in samples[-1]),
+                               ("_proc_pids_by_pgid", lambda _pgid: set()),
+                               ("_proc_cmdline", lambda _p: "fixture"),
+                               ("_sidecar_trusted_pids", lambda *_a: (set(), "ok")),
+                               ("_quarantine_row", lambda *_a: None),
+                               ("_quiesce_attributed", observed_quiesce),
+                               ("log", lambda *_a, **_k: None)):
+                stack.enter_context(patch.object(wf, key, side_effect=value))
+            spawns = stack.enter_context(patch.object(wf, "run_child", side_effect=fake_spawn))
+            for owner, name in ((wf.os, "kill"), (wf.os, "killpg"), (wf.os, "pidfd_open"),
+                                (wf.signal, "pidfd_send_signal")):
+                stack.enter_context(patch.object(owner, name,
+                                                 side_effect=AssertionError(name)))
+            stack.enter_context(patch.object(wf.time, "monotonic", side_effect=lambda: clock[0]))
+            stack.enter_context(patch.object(
+                wf.time, "sleep", side_effect=lambda s: clock.__setitem__(0, clock[0] + s)))
+            out = wf._drive_retry_ladders(meta, spawns, "node", ident, n)
+            calls = spawns.call_count
+        return out, phases, calls
+
+    answerless = {"status": "failed", "error_class": "final_empty", "pid": launcher + 6,
+                  "spawn": 1}
+    for label, rows, stamp in (("same-pid late stamp", [OWN, OWN, OWN, {}, {}, {}], 2),
+                               ("first seen late pid", [{}, OWN, OWN, {}, {}, {}], 2)):
+        out, phases, calls = probe(rows, stamp, answerless)
+        check(f"F4 {label}: answerless retry keeps cap_exhausted and the judgment fact",
+              calls == 2 and out.get("status") == "partial"
+              and out.get("error_class") == "cap_exhausted"
+              and out.get("review_work_live") is True and phases == ["settled"],
+              (out, phases, calls))
+        check(f"F4 {label}: neither plain edge nor validate clamp accepts the cap partial",
+              not wf.wfcommon.released_partials([n], {"review": out["status"]},
+                                                {"review": out})
+              and wf._harvest_clamp(n, out).get("status") == "partial", out)
+
+    out, phases, calls = probe([{}, {}, {}, {}], 99, answerless)
+    check("F4 control quiet cap: releases and clamps as before",
+          calls == 2 and out.get("status") == "partial"
+          and out.get("error_class") == "cap_exhausted"
+          and not out.get("review_work_live") and phases == []
+          and bool(wf.wfcommon.released_partials([n], {"review": "partial"}, {"review": out}))
+          and wf._harvest_clamp(n, out).get("status") == "done", (out, phases))
+
+    out, phases, calls = probe([OWN, OWN, OWN, {}, {}, {}, {}, {}], 2, DONE)
+    check("F4 control fresh retry answer stands",
+          calls == 2 and out.get("status") == "done"
+          and not out.get("review_work_live") and phases == ["settled"]
+          and wf._harvest_clamp(n, out).get("status") == "done", (out, phases))
+
+
 def main():
     judgment_fixtures()
     late_served_fixtures()
+    retry_served_fixtures()
     # ---- A + D: a verdict given while the suite still runs
     session("local-other", "wf:other-run:review:abc.1#a0")
     session("local-chat", "Survey")

@@ -10079,13 +10079,24 @@ def _isolate_prior(meta, r, ev, ev_kw):
     pid = r.get("pid")
     if not isinstance(pid, int):
         return None
-    at = _tree_attribution(meta, r, ev_kw)
+    # est-axg4s mf-2: a served-session command of the prior attempt positively
+    # identified during quarantine (a late env stamp or a pid first seen in
+    # this walk) is the same judgment fact as the earlier probe. Carry it on
+    # the prior record before any respawn: a retained harvest keeps its death
+    # class, but can no longer release an edge or be promoted to done.
+    served_hits = set()
+    at = _tree_attribution(meta, r, ev_kw, served_hits=served_hits)
     if at is None:
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)  # #61b B2
     known, live = at
+    if served_hits:
+        r["review_work_live"] = True
     if not live:
         return None
-    proof, stuck = _quiesce_attributed(meta, r, ev_kw, known, live)
+    proof, stuck = _quiesce_attributed(meta, r, ev_kw, known, live,
+                                       served_hits=served_hits)
+    if served_hits:
+        r["review_work_live"] = True
     if proof in ("", "settled"):
         return None                    # drained naturally (mid-check or in-hold)
     kw = dict(ev_kw); kw["pids"] = live; kw["proof"] = proof
