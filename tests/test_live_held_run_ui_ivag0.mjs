@@ -217,6 +217,23 @@ try {
     const wideTree = mod.Pill({ run: wide, sid: 'S2', open: false, onToggle: () => {} })
     const wideLive = findEl(wideTree, p => p.className === 'wf-pill-live')
     assert.equal(wideLive?.children, '· 12 running', 'a two-digit running count rides the non-yielding span whole')
+    // Review 382: the tray and dock keep the status word (Held / Running), its
+    // count and the tray's Open control legible together at every compact
+    // width; a retained/compact row must never ellipsize the word or let the
+    // count overlap the progress facts (real Chromium bounds in lane evidence).
+    const trayHeld = findEl(mod.RunTrayRunRow({ run: held.row, open: false,
+      onToggleRow: () => {}, onOpenPane: () => {} }), p => typeof p.className === 'string' && p.className.includes('wf-tray-status'))
+    assert.ok(trayHeld && trayHeld.className.includes('has-live'),
+      'held tray row renders the status chip with the live count arm')
+    assert.ok(mod.MOTION_CSS.includes('.wf-tray-status.has-live { display: inline-flex; align-items: baseline; flex: 0 0 auto; min-width: 0; }'),
+      'review 382: the held tray status chip does not shrink its Held word')
+    assert.ok(/\.wf-tray-status\.has-live \.wf-tray-word \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
+      'review 382: the tray Held/Running word keeps its full painted width')
+    assert.ok(/@container \(max-width: 250px\) \{ \.wf-tray-line \{ display: grid;/.test(mod.MOTION_CSS),
+      'review 382: the compact tray folds to two grid lines instead of hiding the word or overlapping the count')
+    assert.ok(/\.wf-fleet-prefix-word \{[^}]*flex: 0 0 auto;/.test(mod.MOTION_CSS)
+      && /\.wf-fleet-fact > \.wf-fleet-prefix \{[^}]*min-width: auto;/.test(mod.MOTION_CSS),
+      'review 382: the dock prefix floors at the word+count min-content')
   }
   // A held row carrying a pending stop.request is stopped/closed by main's
   // rules even if a caller hands the translator the live count: no marker.

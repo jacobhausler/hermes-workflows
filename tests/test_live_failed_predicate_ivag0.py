@@ -377,6 +377,82 @@ try:
               and "nodes_failed" not in payload,
               json.dumps({k: payload.get(k) for k in ("status", "terminal", "nodes_failed")}))
 
+    # ---- review 382: a retained park mirror does not prove the scheduler is
+    # still working it. A RunBudget skip-debt refusal retries its terminal
+    # failure wake with the sibling timer's valid, non-ended mirror still on
+    # disk; the current execution has already published run.blocked (no newer
+    # exec boundary), so the failed parked arm must not stamp the gate and the
+    # run stays terminal as on main. A newer run.resumed boundary ends that
+    # close and restores the live armed gate.
+    def make_parked_close_fixture(rid, events):
+        r = RUNS / rid
+        (r / "nodes").mkdir(parents=True)
+        (r / "gates").mkdir()
+        nodes = [
+            {"id": "bad", "type": "agent", "goal": "fail"},
+            {"id": "timer", "type": "gate", "wait": {"wait_s": 5}},
+            {"id": "late", "type": "agent", "goal": "ok", "after": ["bad"]},
+        ]
+        graph = {"name": rid, "nodes": nodes}
+        (r / "graph.json").write_text(json.dumps(graph))
+        (r / "run.json").write_text(json.dumps({
+            "name": rid, "started": "2026-12-22T10:00:00+00:00"}))
+        byid = {n["id"]: n for n in nodes}
+        (r / "nodes" / "bad.json").write_text(json.dumps({
+            "status": "failed", "error": "boom", "error_class": "provider_400",
+            "efp": W.efp(byid, byid["bad"])}))
+        (r / "gates" / "timer.parked.json").write_text(json.dumps({
+            "_def": W.efp(byid, byid["timer"]), "fp_rule_version": W.FP_RULE_VERSION,
+            "kind": "timer", "attempt": 0, "started": 1000.0,
+            "deadline": 9999999999.0, "next_at": None}))
+        rows = [
+            {"event": "run.started", "ts": "2026-12-22T10:00:00+00:00"},
+            {"event": "gate.parked", "node": "timer", "kind": "timer"},
+            {"event": "node.failed", "node": "bad", "error_class": "provider_400"},
+        ]
+        if events in ("blocked", "resumed"):
+            rows.append({"event": "run.blocked", "failed": ["bad"], "blocked": ["late"]})
+        if events == "resumed":
+            rows.append({"event": "run.resumed", "reason": "terminal_handoff"})
+        (r / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows))
+        fd = os.open(r / "runner.lock", os.O_RDWR | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        FDS.append(fd)
+        return r
+
+    pc_r = make_parked_close_fixture("ivag0-parked-close", "blocked")
+    pc_st = W.run_state(pc_r)
+    check("terminal close: retained park mirror is not stamped and is not live work",
+          "parked" not in pc_st["nodes"]["timer"]
+          and getattr(W, "live_work_step_count", lambda s: -1)(pc_st) == 0
+          and stamp_pred(pc_r, pc_st) is False,
+          json.dumps({"timer": pc_st["nodes"]["timer"],
+                      "count": getattr(W, "live_work_step_count", lambda s: -1)(pc_st)}))
+    pc_status = door.act_status({"run_id": pc_r.name}) or {}
+    pc_row = next((x for x in (door.act_list({}) or {}).get("runs", [])
+                   if x.get("run_id") == pc_r.name), {})
+    pc_view = api._view(pc_r) or {}
+    pc_full = api._view(pc_r, full=True) or {}
+    for label, payload in (("act_status", pc_status), ("act_list", pc_row),
+                           ("dashboard view", pc_view), ("dashboard full", pc_full)):
+        check(f"parked terminal wake {label}: status failed, terminal true, no nodes_failed",
+              payload.get("status") == "failed" and payload.get("terminal") is True
+              and "nodes_failed" not in payload,
+              json.dumps({k: payload.get(k) for k in ("status", "terminal", "nodes_failed")}))
+    for label, evs in (("no-close", "open"), ("resumed-boundary", "resumed")):
+        lv_r = make_parked_close_fixture(f"ivag0-parked-{label}", evs)
+        lv_st = W.run_state(lv_r)
+        lv_row = next((x for x in (door.act_list({}) or {}).get("runs", [])
+                       if x.get("run_id") == lv_r.name), {})
+        check(f"parked {label}: armed timer still reads live work and terminal false",
+              isinstance(lv_st["nodes"]["timer"].get("parked"), dict)
+              and getattr(W, "live_work_step_count", lambda s: 0)(lv_st) >= 1
+              and stamp_pred(lv_r, lv_st) is True
+              and lv_row.get("terminal") is False and lv_row.get("nodes_failed") == 1,
+              json.dumps({"timer": lv_st["nodes"]["timer"],
+                          "terminal": lv_row.get("terminal"),
+                          "nodes_failed": lv_row.get("nodes_failed")})[:300])
+
     # ---- review 379 finding 3: aborted and stopping failed timer graphs keep
     # main's pending node detail and blocked_by (no parked stamp on a doomed run)
     for tag, kw in (("stop", {"stop": True, "human_first": False}),

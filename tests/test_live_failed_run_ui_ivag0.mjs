@@ -188,12 +188,14 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
     const prefix = walk(dock).find(n => n.props && n.props.className === 'wf-fleet-prefix')
     const pword = walk(dock).find(n => n.props && n.props.className === 'wf-fleet-prefix-word')
     const live = walk(dock).find(n => n.props && n.props.className === 'wf-fleet-live')
-    assert.ok(prefix && pword && live, 'dock prefix separates the shrinkable word from the live count')
+    assert.ok(prefix && pword && live, 'dock prefix separates the status word from the live count')
     assert.equal(live.props.children, ' · 4 failed', 'dock live span carries the exact failed count')
     assert.ok(mod.MOTION_CSS.includes('.wf-fleet-live {') && /\.wf-fleet-live \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
       'shipped CSS pins the dock count non-shrinking and nowrap')
-    assert.ok(/\.wf-fleet-prefix-word \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/.test(mod.MOTION_CSS),
-      'the shrinkable dock word carries the ellipsis')
+    assert.ok(/\.wf-fleet-prefix-word \{[^}]*text-overflow: ellipsis;[^}]*flex: 0 0 auto;/.test(mod.MOTION_CSS),
+      'review 382: the dock status word never shrinks below its own width')
+    assert.ok(/\.wf-fleet-fact > \.wf-fleet-prefix \{[^}]*min-width: auto;/.test(mod.MOTION_CSS),
+      'review 382: the dock prefix floors at the word+count min-content instead of shrinking the word')
 
     const trayTree = mod.RunTrayRunRow({ run: row, open: false, onToggleRow: () => {}, onOpenPane: () => {} })
     const chip = walk(trayTree).find(n => n.props && typeof n.props.className === 'string' && n.props.className.includes('wf-tray-status'))
@@ -202,10 +204,18 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
     assert.ok(chip && chip.props.className.includes('has-live'), 'tray status chip uses the has-live arm')
     assert.ok(tlive && tlive.props.children === ' · 4 failed', 'tray live span carries the exact failed count')
     assert.ok(openBtn, 'tray Open control is rendered')
-    assert.ok(/\.wf-tray-status\.has-live \{[^}]*flex: 0 1 auto;/.test(mod.MOTION_CSS),
-      'the tray status chip can yield its word while the count stays fixed')
+    assert.ok(/\.wf-tray-status\.has-live \{[^}]*flex: 0 0 auto;/.test(mod.MOTION_CSS),
+      'review 382: the tray status chip (word + count) never shrinks')
+    assert.ok(/\.wf-tray-status\.has-live \.wf-tray-word \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
+      'review 382: the tray status word keeps its full painted width beside the count')
     assert.ok(/\.wf-tray-live \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
       'shipped CSS pins the tray count non-shrinking and nowrap')
+    assert.ok(/\.wf-tray-row \{[^}]*container-type: inline-size;/.test(mod.MOTION_CSS),
+      'review 382: the tray row is a size container so the compact paint is width-driven')
+    assert.ok(/@container \(max-width: 250px\) \{ \.wf-tray-line \{ display: grid; grid-template-columns: auto auto minmax\(0, 1fr\) minmax\(0, 1fr\) auto; grid-template-areas: "name name name name open" "glyph status facts meta \.";/.test(mod.MOTION_CSS),
+      'review 382: below 250 px the tray folds to two grid lines so status, count and Open stay legible together')
+    assert.ok(/@container \(max-width: 250px\) \{.*\.wf-tray-open \{ grid-area: open; margin-left: 0; justify-self: end; padding: 0 12px; \}/.test(mod.MOTION_CSS),
+      'review 382: the compact tray keeps Open inside the box on its own line')
   }
 
   const card = mod.NodeCard({ runId: row.id, def: { id: 'bad1', type: 'agent' },

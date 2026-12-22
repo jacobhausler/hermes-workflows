@@ -4333,17 +4333,16 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-tray-head:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; }\n` +
   `.wf-tray-chev { color: var(--ui-text-tertiary); }\n` +
   `.wf-tray-list { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; padding-bottom: 6px; }\n` +
-  `.wf-tray-row { display: flex; flex-direction: column; gap: 4px; margin: 0 14px; padding: 4px 0; border-top: 1px solid var(--wf-row-rule); cursor: pointer; min-width: 0; }\n` +
+  `.wf-tray-row { display: flex; flex-direction: column; gap: 4px; margin: 0 14px; padding: 4px 0; border-top: 1px solid var(--wf-row-rule); cursor: pointer; min-width: 0; container-type: inline-size; }\n` +
   `.wf-tray-line { display: flex; align-items: center; gap: 8px; min-height: var(--wf-touch); min-width: 0; }\n` +
   `.wf-tray-name { font: inherit; font-weight: 600; color: var(--ui-text-primary); background: none; border: none; padding: 0; cursor: pointer;\n` +
   `  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 5ch; flex: 0 10 auto; text-align: left; }\n` +
   `.wf-tray-glyph, .wf-tray-status, .wf-tray-meta { white-space: nowrap; flex: 0 0 auto; }\n` +
-  `.wf-tray-status.has-live { display: inline-flex; align-items: baseline; flex: 0 1 auto; min-width: 0; }\n` +
-  `.wf-tray-status.has-live .wf-tray-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
+  `.wf-tray-status.has-live { display: inline-flex; align-items: baseline; flex: 0 0 auto; min-width: 0; }\n` +
+  `.wf-tray-status.has-live .wf-tray-word { flex: 0 0 auto; white-space: nowrap; }\n` +
   `.wf-tray-live { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
   `.wf-tray-row.is-live .wf-tray-facts { min-width: 0; flex: 0 1 auto; }\n` +
-  `.wf-tray-row.is-live .wf-tray-name { min-width: 3ch; }\n` +
-  `.wf-tray-glyph { margin-right: -4px; }\n` +
+  `.wf-tray-row.is-live .wf-tray-line { gap: 6px; } .wf-tray-row.is-live .wf-tray-name { min-width: 2ch; } @container (max-width: 250px) { .wf-tray-line { display: grid; grid-template-columns: auto auto minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: "name name name name open" "glyph status facts meta ."; gap: 0 6px; align-items: center; } .wf-tray-name { grid-area: name; min-width: 0; } .wf-tray-glyph { grid-area: glyph; } .wf-tray-status, .wf-tray-status.has-live { grid-area: status; flex: 0 0 auto; min-width: 0; } .wf-tray-facts { grid-area: facts; min-width: 0; flex: 0 0 auto; } .wf-tray-meta { grid-area: meta; min-width: 0; } .wf-tray-open { grid-area: open; margin-left: 0; justify-self: end; padding: 0 12px; } } .wf-tray-glyph { margin-right: -4px; }\n` +
   `.wf-tray-facts { color: var(--ui-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 3 auto; font-variant-numeric: tabular-nums; }\n` +
   `.wf-tray-meta { color: var(--ui-text-tertiary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 2 auto; }\n` +
   `.wf-tray-open { margin-left: auto; height: var(--wf-touch); padding: 0 16px; border-radius: var(--wf-radius-control); border: 1px solid var(--wf-hairline);\n` +
@@ -4459,8 +4458,8 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // rendered as 'H…' at 1440), so the clamp lives on the TEXT RUN inside a
   // plain flex line and the prefix keeps its own width.
   `.wf-fleet-fact { display: flex; align-items: flex-start; gap: 4px; min-width: 0; overflow: hidden; }\n` +
-  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; white-space: nowrap; }\n` +
-  `.wf-fleet-prefix-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }\n` +
+  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: auto; display: inline-flex; align-items: center; white-space: nowrap; }\n` +
+  `.wf-fleet-prefix-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 0 auto; }\n` +
   `.wf-fleet-live { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
   `.wf-fleet-prefix-tail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }\n` +
   `.wf-fleet-fact > .wf-fleet-run { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; flex: 1 1 auto; text-overflow: ellipsis; }\n` +
@@ -4662,7 +4661,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-rc11-root[data-wf-width="narrow"]:not(.wf-rc11-root .wf-rc11-root) .wf-fleet-band, .wf-rec-rail > .wf-rc11-root .wf-fleet-band { background: transparent; }\n` +
   // Rail identity is ONE 13px line; the fact line owns the second baseline.
   `[data-wf-width="narrow"] .wf-fleet-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; line-clamp: unset; overflow-wrap: normal; }\n` +
-  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; }\n` +
+  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: auto; }\n` +
   // The fact takes only what the status word leaves (basis 0): the word keeps
   // its full width, and gives ground only when it alone overflows the row.
   `.wf-fleet-fact > .wf-fleet-run { flex: 1 1 0; }\n` +

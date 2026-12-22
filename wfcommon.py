@@ -502,9 +502,17 @@ def event_has_class(event, category):
     return isinstance(event, str) and category in EVENT_CLASSES.get(event, ())
 
 
-def latest_gate_close_event(run):
-    """A close is history only until a newer start/resume/release boundary."""
-    for row in reversed(tail_events(run)):
+def latest_gate_close_event(run, events_bytes=None):
+    """A close is history only until a newer start/resume/release boundary.
+
+    `events_bytes`: the caller's OWN snapshot of <run>/events.jsonl, same
+    bounded tail window as tail_events (wsr C5 / latest_stop_event). run_state
+    hands its one snapshot in so the read never opens the file twice."""
+    if events_bytes is None:
+        rows = tail_events(run)
+    else:
+        rows = _tail_rows(events_bytes[-_EVENTS_TAIL_WINDOW:])
+    for row in reversed(rows):
         event = row.get("event")
         if event_has_class(event, "terminal"):
             return row
@@ -9154,12 +9162,14 @@ def live_work_step_count(st):
 
     Only verified active work counts: rows derived `running` (verified active
     spawns / draining fanouts) PLUS armed machine wait gates the read model
-    stamped `parked` from a valid, non-ended park mirror. A pending node whose
-    dependencies merely look ready is NOT evidence: the scheduler may have
-    refused to launch it (a RunBudget skip-debt refusal retrying its terminal
-    failure wake leaves an after_partial successor pending and runnable). A
-    closing runner has every workflow node settled and no armed gate, so this
-    reads 0 and the run stays terminal as on main.
+    stamped `parked` from a valid, non-ended park mirror **only while the
+    run has no current terminal close event** (a retained mirror from an
+    earlier park is not proof the scheduler is still working it — a RunBudget
+    skip-debt refusal retrying its terminal failure wake keeps the mirror on
+    disk while the runner is closing). A pending node whose dependencies
+    merely look ready is NOT evidence either: the scheduler may have refused
+    to launch it. A closing runner has every workflow node settled and no
+    live armed gate, so this reads 0 and the run stays terminal as on main.
     """
     nodes = st.get("nodes") if isinstance(st, dict) else None
     if not isinstance(nodes, dict):
@@ -9700,7 +9710,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                 held = None
         elif not (r / "events.jsonl").exists() and not (r / "wf.pid").exists():
             status = "pending"
-    if (status == "failed" and live
+    _gate_close_ev = latest_gate_close_event(r, events_bytes=events_bytes)
+    if (status == "failed" and live and _gate_close_ev is None
             and not (r / "stop.request").exists() and not run_abort_flag(r)):
         # A failed rollup (one node failed, siblings still owned by the runner)
         # skips the gate arm above, so an armed machine wait gate would look
@@ -9708,8 +9719,13 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         # running arm stamps for EVERY ready armed wait gate — an operator
         # gate declared first must not hide an independent timer. Only a valid,
         # non-ended parked mirror proves the runner armed the gate; an
-        # operator hold has no `wait` and is not stamped. A doomed run
-        # (stop.request, abort flag) keeps main's pending detail and blocker.
+        # operator hold has no `wait` and is not stamped. Once the current
+        # execution has published a terminal close (run.blocked and friends,
+        # ended by run.resumed / gate.released / graph.reloaded), the runner
+        # is in its terminal handoff (wake ladder, finalize), not scheduling
+        # gates: a retained mirror proves nothing there and main keeps the
+        # plain pending face. A doomed run (stop.request, abort flag) keeps
+        # main's pending detail and blocker.
         for _fg in graph["nodes"]:
             if (kind(_fg).spawns is not False or states[_fg["id"]] != "pending"
                     or not deps_ok(_fg) or not _fg.get("wait")
