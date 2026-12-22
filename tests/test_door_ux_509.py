@@ -61,6 +61,21 @@ check("D3 registry rows are dot-integer versions",
       all(re.fullmatch(r"\d+(\.\d+){1,3}", v) for v in wfcommon.GRAPH_KEY_MIN_VERSION.values()),
       str({k: v for k, v in wfcommon.GRAPH_KEY_MIN_VERSION.items()
            if not re.fullmatch(r"\d+(\.\d+){1,3}", v)}))
+check("D4 nested grammar floors are dot-integer versions",
+      bool(wfcommon.NESTED_GRAMMAR_MIN_VERSION)
+      and all(re.fullmatch(r"\d+(\.\d+){1,3}", v)
+              for v in wfcommon.NESTED_GRAMMAR_MIN_VERSION.values()),
+      str(wfcommon.NESTED_GRAMMAR_MIN_VERSION))
+check("D5 nested grammar floors never enter top-level admission",
+      not (set(wfcommon.NESTED_GRAMMAR_MIN_VERSION)
+           & wfcommon.STRUCTURAL_GRAPH_KEYS)
+      and "mode" not in wfcommon.STRUCTURAL_GRAPH_KEYS
+      and "argv" not in wfcommon.STRUCTURAL_GRAPH_KEYS)
+_nested_root = wfcommon.structural_graph_errors(
+    {"name": "x", "nodes": [], "mode": "single_call", "argv": ["x"]})
+check("D6 mode/argv stay unknown graph keys at graph root",
+      {e["field"] for e in _nested_root if "unknown graph key" in e.get("msg", "")}
+      >= {"mode", "argv"}, str(_nested_root))
 
 # --- (c) nearest-key hint ----------------------------------------------------
 msg = wfcommon.unknown_graph_key_msg("parmas", wfcommon.STRUCTURAL_GRAPH_KEYS)

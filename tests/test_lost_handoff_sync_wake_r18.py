@@ -7,7 +7,7 @@ stop — "the run resumes on its own", "Do not poll or wait: the next transition
 including completion — wakes this session."
 
 Failure mode pinned (dossier pr97-r18-council-dossier.md; rig runs
-20261002-201713-p97-smoke-gate-smoke-r17 / 20261002-201949-p97-smoke-failonce-smoke;
+20990101-000017-fixturexxxxxxxxxxxxxxxxx / 20990101-000018-fixturexxxxxxxxxxxxxxxxx;
 independent review repro reproduced BOTH legs deterministically at 55eb8fee — pinned in
 red.json). api_server holds the wake POST open for the whole owner turn, so the
 runner is blocked inside notify() and STILL HOLDS the flock when the owner calls

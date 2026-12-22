@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix="shelf1599-") as td:
         os.environ["WF_RUNS_ROOT"] = str(sandbox / "runs")
         runs = sandbox / "runs"
         (runs / "library").mkdir(parents=True)
-        lane_run = runs / "20261003-131900-ra-pr-deep-wf156c"   # the wave-26 shape
+        lane_run = runs / "20990101-000020-fixturexxxxxxxxxx"   # the wave-26 shape
         lane_run.mkdir()
         os.environ["HERMES_WF_RUN_ID"] = lane_run.name
         os.environ["HERMES_WF_RUN_DIR"] = str(lane_run)
@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix="shelf1599-") as td:
         check("T4c shared shelf gained NOTHING", not esc.exists(),
               f"{esc} exists — saved={r.get('saved')!r}: the symlink escape landed")
 
-        # ---- T5: ancestor-swapped run dir (S3, deep lane 20261004-131221,
+        # ---- T5: ancestor-swapped run dir (S3, deep lane 20990101-000117-fixture,
         # recon #179 marker 5980900759). <run> is REPLACED by a symlink to an
         # ANCESTOR (here: the runs root itself) with the runner-stamped env
         # UNTOUCHED (WF_RUNS_ROOT=runs, HERMES_WF_RUN_DIR=runs/<lane>). At r4

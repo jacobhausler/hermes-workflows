@@ -2,7 +2,7 @@
   "_comment": [
     "bd_2026-11-13-8gx pinned replay, transcribed into the repo for the eh1 flip's",
     "regression fixture. Rows are the AGGREGATE the replay emitted (W3, independently",
-    "re-emitted by ASTRA REVIEW 2, exit-0 double replay byte-identical). The per-wave",
+    "re-emitted by DESKTOP REVIEW, exit-0 double replay byte-identical). The per-wave",
     "raw rows live in the research artifact results.json (SHA-256 below) under",
     "phase-s2/quorum-replay/ on the research host; re-pin by pulling that file and",
     "diffing waves[] against this aggregate. This fixture pins the LAW the flip ships",

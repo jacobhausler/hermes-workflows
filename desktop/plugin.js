@@ -1108,7 +1108,7 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
 //   - honours the AbortSignal BETWEEN pages: a cancelled/invalidated query
 //     stops walking instead of continuing to hammer the route on a timer;
 //   - hard page cap — the walk is finite even against a server whose total is
-//     a lie, and the shortfall renders as a visible partial. ASTRA REVIEW-2 F1:
+//     a lie, and the shortfall renders as a visible partial. DESKTOP REVIEW F1:
 //     when the cap clips the walk the result carries `truncated: true` — an
 //     explicit incomplete fact INDEPENDENT of the total, so a census with no
 //     numeric total (or a lying one) still discloses the clip; the pane shows
@@ -8550,7 +8550,7 @@ export function WorkflowsPane({ landing = false } = {}) {
         children: 'No categories shown. Turn a status pill back on.'
       }, 'categories-none')])
     : data
-      // F4 (ASTRA REVIEW-2): a TRUTHY payload is not an answered-empty census.
+      // F4 (DESKTOP REVIEW): a TRUTHY payload is not an answered-empty census.
       // A POSITIVE counted census with ZERO loaded rows renders an honest
       // PENDING frame with a real re-walk affordance; 'No runs' stays the only
       // answer for a census that measured zero (roots named when carried).

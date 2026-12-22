@@ -7959,7 +7959,7 @@ def act_amend(args):
     # A respawn started by this handoff dies at the boot clean-lane assert when a
     # re-run node's lane still carries the dead attempt's TRACKED wreckage; before
     # this, the response promised "runner respawned / continuation is automatic"
-    # while that refusal was already certain (field: run 20261205-160817-rc11-
+    # while that refusal was already certain (field: run 20990101-000069-fixt-
     # reskin-v2). The door calls the boot's OWN predicate (wfcommon.lane_wreckage_scan
     # with the same will-rerun scope) over the NEW graph, so this list and the boot
     # refusal are the same truth read at the same bytes — never a second opinion.
@@ -8103,7 +8103,7 @@ def act_kill(args):
         # runner's _lane_kill_sweep matches registry keys and the spawn's own
         # driver commits the killed record; a door that validates only against
         # the NEW graph strands a live child the kill could still reach (run
-        # 20261201-174544: an amend stranded 25 minutes behind exactly such an
+        # 20990101-000104-fixture: an amend stranded 25 minutes behind exactly such an
         # unkillable sibling).
         if not _common.spawn_record_live(r, nid):
             return {"error": f"unknown node {nid!r} in run {run_id}"}

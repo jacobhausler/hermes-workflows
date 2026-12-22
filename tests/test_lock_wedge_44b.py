@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """#44 (fix/lock-heal-44b) — the stranded runner.lock wedge and its safe heal.
 
-The field shape (2026-09-29, two runs 20260929-223432-*): the runner died, children
+The field shape (2026-09-29, two runs 20990101-000118-fixture-*): the runner died, children
 gone, yet a fresh LOCK_EX|LOCK_NB on <run>/runner.lock returns Errno 11 forever,
 while flock on a NEW file in the same dir succeeds. /proc/locks has NO row for the
 lock's inode and no visible fd scan finds a holder: the holder is a kernel-side

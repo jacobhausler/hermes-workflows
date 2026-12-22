@@ -770,7 +770,7 @@ if _FAKE_MODE == "create_fail":
         print("```json\n" + json.dumps({"result": "created-on-redrive",
                                         "goal": q.splitlines()[0][:80]}) + "\n```", flush=True)
         sys.exit(0)
-    # est-sy342.2 / est-orcj9.110 (field shape, run 20261205-115318 width 20):
+    # est-sy342.2 / est-orcj9.110 (field shape, run 20990101-000105-fixture width 20):
     # the titled-session create times out at the gateway — the CLI prints its
     # refusal verbatim and exits rc=1 with an EMPTY session behind it. First K
     # spawns fail (FAKE_CREATE_FAILS, default always), later spawns answer.

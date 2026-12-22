@@ -1,6 +1,6 @@
 """est-qohvi: {run.KEY} refs bound at launch were NEVER re-bound at amend — a wake
 recovery re-submitting RAW binder output committed literal tokens into a bound
-run's live graph (wake-31 lived it: ra-pr deep run 20261027-072003, review.a1 and
+run's live graph (wake-31 lived it: ra-pr deep run 20990101-000108-fixture, review.a1 and
 reconcile.a0 rendered {run.ITEM} after the 07:41:10 amend, bead= suffix stripped,
 BEAD LAW file-one-first fallback fired, nodes re-paid via fresh GET).
 

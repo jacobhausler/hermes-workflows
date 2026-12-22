@@ -126,7 +126,7 @@ _WAKE_TEMPLATES = {
 
 # CLOSED registry of lifecycle events a call site may pass to notify()
 # (est-jbcrw wake-router class-coverage law, from the dead-landing census
-# run 20261016-172339-iron-gravity). Drift — a call site waking an event not
+# run 20990101-000033-fixturexxxxx). Drift — a call site waking an event not
 # listed here — is a CLASS GAP: it still wakes on the fixed catch-all body
 # below and prints WORKFLOW_WAKE_UNMAPPED_EVENT; it never goes silent again.
 _WAKE_EVENTS = frozenset(_WAKE_TEMPLATES)
@@ -1901,7 +1901,7 @@ def _gate_hold_staleness(run, key, node, graph):
     """est-sy342.11: re-read the gate and the run state AT THE RENDER POINT.
     A gate.held wake worded as a live hold that arrives after the answer or
     after the terminal verdict is the stale-hold incident class (run
-    20261205-182321-poteto-takeover: hold 18:23:26Z, released 18:23:50Z,
+    20990101-000071-fixturexxxxxxxx: hold 18:23:26Z, released 18:23:50Z,
     run.done 19:12:25Z, wake delivered at ~20:43Z still reading "The workflow
     is HELD" with dwell 0 — and two more instances logged 2026-12-06/07).
     Returns a reason string when the hold is provably history, None when it

@@ -4504,7 +4504,7 @@ async function main() {
         shots.push({ surface: 'pane_workflows', state: 'page-2 flake: loaded < total shown honestly',
                      ...(await shoot(cdp, A.outDir, '08-coverage-partial-fetch.png', null, await stableColumnText(paneRegion))) });
 
-        // 09 CAP TRUNCATION (carries the #726 ASTRA REVIEW-2 F1 frame onto the
+        // 09 CAP TRUNCATION (carries the #726 DESKTOP REVIEW F1 frame onto the
         // marker edge — its era's Fetch fulfill wiring cannot lay this edge:
         // plugin REST rides the IPC bridge). The staged bench fixture answers
         // EVERY /runs page with one full synthetic window and NO total, so the

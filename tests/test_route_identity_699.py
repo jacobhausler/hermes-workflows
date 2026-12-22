@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-2ek.1.699 — route IDENTITY: dotted vs hyphenated model aliases.
 
-Field evidence run 20261005-030530-zap-banked-findings-squa: nodes pinned a
+Field evidence run 20990101-000022-fixturexxxxxxxxxxxxxxxxx: nodes pinned a
 dotted Anthropic id (5.1); the door's submit ping PROVED it alive on anthropic
 (route_verified baked, liveness alive) and the items completed — yet the commit
 hold marked them route_unavailable because core normalizes/bills the model id

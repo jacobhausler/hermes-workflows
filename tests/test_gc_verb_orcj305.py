@@ -127,45 +127,45 @@ ROOT.mkdir()
 # scenario dirs: in-grace terminal, past-grace terminal (stopped reason = the
 # folded class), past-age terminal, over-cap terminal, live (no exit file),
 # landmines, owner-held, protected-by-name
-mk_run(ROOT, "20261201-000000-grace", age_days=1, exit_reason="done")
-past = mk_run(ROOT, "20261201-000001-stopped", age_days=5, exit_reason="stopped")
-old = mk_run(ROOT, "20261201-000002-old", age_days=30)
-fat = mk_run(ROOT, "20261201-000003-fat", age_days=5, root_payload_mb=1)
-live = mk_run(ROOT, "20261201-000004-live", exit_reason=None)
-mk_run(ROOT, "20261201-000005-held", age_days=30, marker="OWNER_HELD")
-mk_run(ROOT, "20261201-000006-pin", age_days=30)
+mk_run(ROOT, "20990101-000047-fixtu", age_days=1, exit_reason="done")
+past = mk_run(ROOT, "20990101-000050-fixture", age_days=5, exit_reason="stopped")
+old = mk_run(ROOT, "20990101-000052-fix", age_days=30)
+fat = mk_run(ROOT, "20990101-000053-fix", age_days=5, root_payload_mb=1)
+live = mk_run(ROOT, "20990101-000056-fixt", exit_reason=None)
+mk_run(ROOT, "20990101-000057-fixt", age_days=30, marker="OWNER_HELD")
+mk_run(ROOT, "20990101-000059-fix", age_days=30)
 mines = [ROOT / "library", ROOT / ".seats", ROOT / "2026-11-26-091055-dash",
          ROOT / "261014-092028-peer-opinion"]
 for m in mines:
     m.mkdir(); (m / "keep.txt").write_text("keep\n")
 
 dry = gc(runs_roots=[str(ROOT)], grace_days=2, age_days=14,
-         cap_bytes=512 * 1024, protect=["20261201-000006-pin"])
+         cap_bytes=512 * 1024, protect=["20990101-000059-fix"])
 # ---- 2. dry-run default deletes nothing but reports the plan ----------------
 present = all(m.is_dir() for m in mines) and (past / "work").is_dir() and (old).is_dir()
 check("2 dry-run default cuts nothing", present and not dry.get("applied"))
 check("3 stopped/blocked fold into terminal (reason recorded)",
-      any(c["run_id"] == "20261201-000001-stopped" and c.get("exit_reason") == "stopped"
+      any(c["run_id"] == "20990101-000050-fixture" and c.get("exit_reason") == "stopped"
           for c in dry.get("cuts", [])), json.dumps(dry.get("cuts", []))[:300])
 check("4 whole-cut planned past age_days; in-grace and live only reported",
-      any(c["run_id"] == "20261201-000002-old" and c["cut"] == "whole"
+      any(c["run_id"] == "20990101-000052-fix" and c["cut"] == "whole"
           for c in dry.get("cuts", []))
       and dry.get("counts", {}).get("in_grace", 0) >= 1
-      and any(x.get("run_id") == "20261201-000004-live" for x in dry.get("report", {}).get("live_or_husk", []))
-      and "20261201-000005-held" not in json.dumps(dry.get("cuts", [])))
+      and any(x.get("run_id") == "20990101-000056-fixt" for x in dry.get("report", {}).get("live_or_husk", []))
+      and "20990101-000057-fixt" not in json.dumps(dry.get("cuts", [])))
 check("5 landmines are reported, never cut (regex gate)",
       not any(c["run_id"].startswith(("library", "2026-11", "2610", "."))
               for c in dry.get("cuts", []))
       and {"library", ".seats", "2026-11-26-091055-dash",
            "261014-092028-peer-opinion"} <= set(dry.get("report", {}).get("non_run_id", [])))
 check("6 protect pin skips whole",
-      "20261201-000006-pin" not in json.dumps(dry.get("cuts", [])))
+      "20990101-000059-fix" not in json.dumps(dry.get("cuts", [])))
 
 # ---- 7. apply: cut, tar, verified hash ---------------------------------------
 ap = gc(runs_roots=[str(ROOT)], grace_days=2, age_days=14,
-        cap_bytes=512 * 1024, apply=True, protect=["20261201-000006-pin"])
+        cap_bytes=512 * 1024, apply=True, protect=["20990101-000059-fix"])
 row = {c["run_id"]: c for c in ap.get("cuts", [])}
-cut = row.get("20261201-000001-stopped", {})
+cut = row.get("20990101-000050-fixture", {})
 arch = Path(cut.get("archive") or "")
 sha_ok = False
 tar_ok = False
@@ -182,22 +182,22 @@ check("7 work-cut lands: work/ gone, transcripts live, archive verified",
       and (past / "runner_exit.json").is_file() and sha_ok and tar_ok,
       json.dumps({"archive": str(arch), "sha_ok": sha_ok, "tar_ok": locals().get("tar_ok")}))
 check("8 whole-cut lands past age_days; archive exists",
-      not old.exists() and Path(row["20261201-000002-old"]["archive"]).is_file())
-fatrow = row.get("20261201-000003-fat", {})
+      not old.exists() and Path(row["20990101-000052-fix"]["archive"]).is_file())
+fatrow = row.get("20990101-000053-fix", {})
 check("9 size-cap law: over-cap dir loses payloads, keeps transcripts",
       not (fat / "dump.tar").exists() and (fat / "events.jsonl").is_file()
       and not (fat / "work").exists(), json.dumps(fatrow)[:200])
 check("10 live dir and landmines and held/pinned dirs untouched by apply",
       live.is_dir() and (live / "work").is_dir()
       and all(m.is_dir() for m in mines)
-      and (ROOT / "20261201-000005-held" / "work").is_dir()
-      and (ROOT / "20261201-000006-pin" / "work").is_dir())
+      and (ROOT / "20990101-000057-fixt" / "work").is_dir()
+      and (ROOT / "20990101-000059-fix" / "work").is_dir())
 check("11 grace window measured on the package anchor, dir mtime irrelevant",
-      (ROOT / "20261201-000000-grace" / "work").is_dir())
+      (ROOT / "20990101-000047-fixtu" / "work").is_dir())
 
 # ---- 12. idempotent second pass ----------------------------------------------
 again = gc(runs_roots=[str(ROOT)], grace_days=2, age_days=14,
-           cap_bytes=512 * 1024, apply=True, protect=["20261201-000006-pin"])
+           cap_bytes=512 * 1024, apply=True, protect=["20990101-000059-fix"])
 check("12 second pass is a zero cut (self-cleaning)",
       not again.get("cuts") and again.get("counts", {}).get("work_cut", 0) == 0
       and again.get("counts", {}).get("whole_cut", 0) == 0,
@@ -216,7 +216,7 @@ _git(LR, "worktree", "add", "-q", "-b", "lane-u", str(WT_U), "main")
 (WT_U / "u.txt").write_text("u\n"); _git(WT_U, "add", "."), _git(WT_U, "commit", "-qm", "u")
 _git(LR, "merge", "-q", "--no-edit", "lane-m")
 ROOT2 = RUNS / "t3"; ROOT2.mkdir()
-mk_run(ROOT2, "20261201-100000-lanes", age_days=5,
+mk_run(ROOT2, "20990101-000064-fixtu", age_days=5,
        graph_repos=[str(WT_M), str(WT_D), str(WT_U)])
 lanes_dry = gc(runs_roots=[str(ROOT2)], grace_days=2, age_days=14, apply=False)
 dry_verdicts = {Path(x["path"]).name: x["verdict"] for x in lanes_dry.get("lanes", [])}
@@ -269,7 +269,7 @@ for i, (label, value) in enumerate(invalid_apply):
 # Literal booleans retain their established dry/apply behavior.
 false_root = RUNS / "literal-false"
 false_root.mkdir()
-false_run = mk_run(false_root, "20261214-170000-false", age_days=30,
+false_run = mk_run(false_root, "20990101-000089-fixtu", age_days=30,
                    extra_root=("sentinel.txt",))
 false_sentinel = false_run / "sentinel.txt"
 false_before = false_sentinel.read_text()
@@ -282,7 +282,7 @@ check("18 literal false stays dry and preserves sentinel",
 
 true_root = RUNS / "literal-true"
 true_root.mkdir()
-true_run = mk_run(true_root, "20261214-170001-true", age_days=30,
+true_run = mk_run(true_root, "20990101-000090-fixt", age_days=30,
                   extra_root=("sentinel.txt",))
 true_result = gc(runs_roots=[str(true_root)], grace_days=2, age_days=14,
                  apply=True)

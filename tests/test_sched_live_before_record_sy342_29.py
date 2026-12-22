@@ -1242,7 +1242,7 @@ check("legI the run still closes budget_exhausted",
 shutil.rmtree(root, ignore_errors=True)
 
 # ------------------------------------------- leg (j): the banked `late` window
-# est-sy342.57 (PR #827 review followups[0], receipts/review-pr29b-lap6.md
+# est-sy342.57 (PR #827 review followups[0], a captured review
 # table row `late`): the worker commits its done record and retires AFTER
 # the pass's ready/re-pass check but BEFORE the terminal `_live()` read.
 # Port of the banked retirement-windows.py forcing: the sys.setprofile seam

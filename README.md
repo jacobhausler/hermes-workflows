@@ -39,7 +39,9 @@ Fan-out resolution is a policy, not only quorum. Waves of three or more default
 to an implicit majority race: un-started lanes cancel at quorum, while running
 lanes finish; waves of one or two wait for every item. Set `quorum_mode: "all"`
 to wait for every item and need a majority, `quorum_mode: "settle"` to wait for
-every item and need only one, or `quorum: N` to race at an explicit threshold;
+the whole wave and need one committed `done` or `partial` item (zero qualifying
+items fails quorum; failed items remain in `all_results`), or `quorum: N` to race
+at an explicit threshold;
 `quorum_drain_s` bounds a race's drain.
 
 ## Gates hold the run; nothing spends while it waits

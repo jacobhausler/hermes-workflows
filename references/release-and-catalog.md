@@ -7,7 +7,7 @@ The catalog entry pins a full 40-character commit SHA. Read the source-only
 `docs/catalog/entry.yaml` in the checkout, then update
 `plugin-catalog/hermes-workflows.yaml` in a PR to `NousResearch/hermes-agent`.
 
-Cross-estate joint eng protocol v1 is the SSOT mirrored publicly at [issue #174](https://github.com/jacobhausler/hermes-workflows/issues/174), sha256 `a7f424c5be3f5d6d1cbeb590f6cd02b6699a60090a3a45646853c67b2360345b` (of the issue body including its trailing newline). A private working copy of the protocol lives in the joint-eng repository, file `docs/specs/hermes-workflows-joint-eng-protocol-v1.md`.
+Cross-estate joint eng protocol v1 is the SSOT mirrored publicly at [issue #174](https://github.com/jacobhausler/hermes-workflows/issues/174), sha256 `a7f424c5be3f5d6d1cbeb590f6cd02b6699a60090a3a45646853c67b2360345b` (of the issue body including its trailing newline).
 
 ## Cut-lap checklist
 

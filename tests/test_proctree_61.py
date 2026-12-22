@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """#61 — the runner is process-tree aware before it judges an attempt.
 
-Evidence run 20260930-070100-fb-fix-3473882e (logs/suite.a0.log + suite.a1.log):
+Evidence run 20990101-000015-fixturexxxxxxxx (logs/suite.a0.log + suite.a1.log):
 the child backgrounded the REAL work (detached pytest), printed progress chatter
 ("Suite is running ... Waiting for the actual exit."), exited 0; the runner judged
 it no-result and BLIND-RETRIED attempt a1 into the SAME worktree while a0's

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-sy342.40 — a same-fingerprint fan redrive preserves DONE legs byte-exact.
 
-Field incident (live v2.3.1, run 20261206-133910-routing-plan-v4-gauntlet,
+Field incident (live v2.3.1, run 20990101-000074-fixturexxxxxxxxxxxxxxxxx,
 14:56:16Z): a 6-item fan left items 0,1,3 done and 2,4,5 failed at session
 create. The `redrive` verb (default mode same-fingerprint-resume) answered and
 logged `run.redriven` naming wave_2.0/.1/.3 as PRESERVED; the scheduler then
@@ -84,7 +84,7 @@ mirrored rules):
     (#692-F) and may not be claimed. Run 9 pins the bound shape (door reply,
     run.redriven event, child ledger, spawn trace and canonical bytes ALL
     agree); run 14 pins the crash → `wait` → resume face — the field incident
-    (rc11-p1, plugin 2.7.0, run 20261210-035701-hw-rc11-p1) relaunched six DONE
+    (rc11-p1, plugin 2.7.0, run 20990101-000084-fixturexxx) relaunched six DONE
     dynamic legs over a gateway restart and rewrote their receipts, and freed
     slots went to committed work while the INTERRUPTED legs waited; run 15
     drifts ONE producer value and shows the precision: exactly that leg
@@ -1258,7 +1258,7 @@ check("W3 (teeth: the resume that rewrites the committed record) the committed i
 
 # ============ run 14: V — the bead's face: a crashed DYNAMIC wave resumed by ===
 # `wait` must not re-launch its committed legs -------------------------------
-# Field incident (plugin 2.7.0, run 20261210-035701-hw-rc11-p1, fan `score`,
+# Field incident (plugin 2.7.0, run 20990101-000084-fixturexxx, fan `score`,
 # fanout.items_from: capture.frames, width 9): the gateway restarted at 05:25Z,
 # the runner was reaped `crashed (no exit record)`, and `workflow action=wait`
 # resumed the run at 05:33:16Z. item.started then fired for items 3,4,5,6,7 and

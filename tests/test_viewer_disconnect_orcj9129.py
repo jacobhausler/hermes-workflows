@@ -101,9 +101,8 @@ DISCONNECTED = ("Gateway disconnected; turn outcome is unknown. Resume the print
                 "resend the work.")
 NOT_SENT = ("Gateway disconnected before the request was sent; nothing was sent.")
 # The core's REAL death bytes (gateway_chat.py failed() -> "Error: " + message,
-# stderr, rc=1). FIELD_CAPTURE is verbatim this seat's
-# workflows/20261201-002638-zap-restart-20261201-rec/logs/verify.a1.log (the
-# sibling VER.a0.log differs only in the session id).
+# stderr, rc=1). FIELD_CAPTURE is verbatim the captured workflow child stderr
+# (the sibling VER.a0.log differs only in the session id).
 DISC_ERR = "Error: " + DISCONNECTED
 NOTS_ERR = "Error: " + NOT_SENT
 FIELD_CAPTURE = ("Session local-0555923f44af795e1d4ef069788079657671b7a776a653cb"

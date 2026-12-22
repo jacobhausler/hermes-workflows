@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """#59 — string-type holes in the submit validator (fb-fix ledger 97e90c2205f17fb0).
 
-Repro (run 20260930-051209-fb-fix-436f89c3-rem): agent `context` authored as a LIST
+Repro (run 20990101-000014-fixturexxxxxxxxxxxx): agent `context` authored as a LIST
 passed validate_graph_errors, then the FIRST spawn crashed in wf.py run_child:
     prompt = goal + ("\\n\\n" + context ...)
     -> node crashed: TypeError: can only concatenate str (not "list") to str

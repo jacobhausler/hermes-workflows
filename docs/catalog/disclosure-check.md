@@ -56,8 +56,11 @@ The catalog PR body must quote the corrected text below.
   is not in that child registry: it ends on its own or at its `timeout`
   (300 s at most).
 - Qualification kept honest: host shutdown or a process supervisor can still
-  kill the detached runner; interrupted runs resume via an explicit `wait`
-  (respawn), not an external scheduler.
+  kill the detached runner. Where core cron is available, the accepted-launch
+  watchdog (`hermes-workflows-tick`) is armed best-effort and idempotently and
+  can automatically revive eligible interrupted runners (unfinished runs with
+  no verified live runner); explicit `wait` remains the fallback, not an
+  external scheduler.
 
 ## 2. Agent-child argv and environment
 
@@ -71,10 +74,13 @@ The catalog PR body must quote the corrected text below.
   `--continue/--create-if-missing` at `wf.py:11497` and `-m`/`--provider` at
   `wf.py:11546-11547`. A `mode: "single_call"` node adds `-t ,`, the CLI's empty
   toolset selection (`wf.py:11488-11489`, `wfcommon.py:2423`).
-- Four flags ride only when the child CLI's `chat --help` lists them:
-  `--display-title` (`wf.py:11521`), `--max-provider-requests`
-  (`wf.py:11527-11545`), `--managed` (`wf.py:11668-11670`) and `--in <node work
-  dir>` (`wf.py:11684-11686`).
+- Four flags ride only when the child CLI's `chat --help` probe succeeds and
+  its exact help table lists them: `--display-title` (`wf.py:11521`),
+  `--max-provider-requests` (`wf.py:11527-11545`), `--managed`
+  (`wf.py:11668-11670`) and `--in <node work dir>` (`wf.py:11684-11686`).
+  `--managed` and `--in` are also gated off when `WORKFLOW_CHILD_MANAGED` is
+  `0` (that off-switch skips the probe and keeps the pre-managed argv
+  byte-identical).
 - The creation flags `-m`, `--provider` and `-t` are dropped from the argv when
   this spawn resumes a titled session the runner already created, because that
   session has already fixed them (`wf.py:11592-11633`, `wf.py:5177`).
@@ -132,22 +138,28 @@ The catalog PR body must quote the corrected text below.
 ## 5. Network, cron, credentials — the corrected clause
 
 > "The plugin arms exactly one self-terminating core cron watchdog
-> (`hermes-workflows-tick`, `no_agent` — armed idempotently by every accepted
-> launch, deleted by the tick itself once no run stays active). Wakes, steers
-> and stops go to the local Hermes gateway through core's own gateway client; if
-> that is unavailable, a wake is one POST to core's configured api_server
-> (loopback by default). The plugin opens no other network connection of its
-> own. Submitting a graph may ping each explicitly routed model through Hermes'
-> core auxiliary client, and may ask core's own auth readers which providers
-> have a credential; it keeps provider names only. Child agents may make
-> provider/tool calls with the inherited environment, Desktop uses the Hermes
-> plugin REST API, and gate and `exec` commands inherit the runner environment."
+> (`hermes-workflows-tick`, `no_agent` — armed best-effort and idempotently on
+> accepted launches where core cron is available, deleted by the tick itself
+> once no run stays active). It can automatically revive eligible interrupted
+> runners, with explicit `wait` as the fallback. Wakes, steers and stops use the
+> native local gateway paths (core's gateway client or the gateway's local
+> control socket); if native admission is unavailable, the one outbound HTTP
+> request the plugin builds itself is a wake fallback POST to core's configured
+> api_server (loopback by default). Provider liveness pings and catalog reads go
+> through Hermes' core auxiliary client's own network path, not a plugin-built
+> request. The plugin opens no other network connection of its own. Submitting a
+> graph may ping each explicitly routed model through Hermes' core auxiliary
+> client, and may ask core's own auth readers which providers have a credential;
+> it keeps provider names only. Child agents may make provider/tool calls with
+> the inherited environment, Desktop uses the Hermes plugin REST API, and gate
+> and `exec` commands inherit the runner environment."
 
-- Wakes, steers and stops: the native path is core's own client,
+- Wakes, steers and stops: the native local gateway path is core's own client,
   `hermes_cli.gateway_client.connect_gateway` (`wake_native.py:96-100`). Ending a
   finished run's leftover child turn may also use the gateway's local control
-  socket (`wf.py:10114-10123`). The only
-  HTTP request the plugin builds itself is the fallback wake POST to core's
+  socket (`wf.py:10114-10123`). The only HTTP request the plugin builds itself —
+  distinct from the provider ping/catalog reads that ride the core auxiliary
+  client's network path below — is the fallback wake POST to core's
   api_server at its configured host — loopback is the default, not a destination
   restriction: `wfcommon.py:1080-1109` (`wake_http_endpoint`) reads
   `platforms.api_server.host` / `API_SERVER_HOST` and its key, and only
@@ -183,20 +195,24 @@ The catalog PR body must quote the corrected text below.
   error notes are key-redacted (`__init__.py:1575`, used at `1612` and `1762`).
 - Watchdog tick cron: ONE core cron job keyed by name (`cron_bridge.py:49`
   `TICK_NAME`), `no_agent=True`, `prompt=None` — the job's stdout is its result;
-  it wakes no agent. Arming is find-then-create at the accepted-launch tail
-  (`__init__.py:4889-4910` `_arm_from_launch`, called at `5322` and `5329` →
-  `runner_watchdog.py:110-117` → `cron_bridge.py:185-204` `ensure_tick`),
-  idempotent by name. The job runs an
+  it wakes no agent. Arming is best-effort and idempotent, find-then-create at
+  the accepted-launch tail (`__init__.py:4889-4910` `_arm_from_launch`, called
+  at `5322` and `5329` → `runner_watchdog.py:110-117` →
+  `cron_bridge.py:185-204` `ensure_tick`), and runs only where core cron is
+  importable: a failed arm never fails a launch, and a core-less host degrades
+  to `armed:false` so explicit `wait` remains the revival fallback. The job runs an
   argument-free bash shim under `$HERMES_HOME/scripts/` that execs
   `wf.py tick` (`cron_bridge.py:147` `write_shim`, `wf.py:18994-18999`). Cadence
   `every 2m` by default (`cron_bridge.py:50`), overridable by
   `WF_TICK_SCHEDULE` env or config `workflows.tick_schedule`
-  (`cron_bridge.py:100-137`). The tick body revives dead-runner runs, re-arms
-  while any run stays active, and deletes the job itself at drain — deletion,
-  never disable (`runner_watchdog.py:508`, `cron_bridge.py:207-218`
-  `teardown_tick`). Between runs there is no job row to fire: zero idle wakes
-  is structural, not a polling promise. A host without core cron degrades
-  silently (`cron_bridge.py:76-90`).
+  (`cron_bridge.py:100-137`). The tick body automatically revives eligible
+  interrupted runs (pending or interrupted with no verified live runner; a red
+  admission door defers the respawn to the next tick), re-arms while any run
+  stays active, and deletes the job itself at drain — deletion, never disable
+  (`runner_watchdog.py:508`, `cron_bridge.py:207-218` `teardown_tick`). Between
+  runs there is no job row to fire: zero idle wakes is structural, not a polling
+  promise. A host without core cron degrades to `armed:false`
+  (`cron_bridge.py:76-90`) and explicit `wait` remains the fallback.
 - Desktop talks only to the plugin's own dashboard API through the SDK
   (`desktop/plugin.js:8689` — `ctx.rest`); no direct HTTP.
 

@@ -2,7 +2,7 @@
 """release_merge_gate.py — the peer-receipt-before-merge predicate for the
 ra-release lane (est-clrlx, hermes-workflows#545 class).
 
-Incident: run 20261025-193537-ra-release prepare issued
+Incident: run 20990101-000034-fixturexxx prepare issued
 `PUT /pulls/545/merge` on gates-green + mergeable ALONE, while the independent
 deep peer lane was still in flight; the PR carried comments=[] reviews=[] at
 merge time. The merge authority lived only as prose (repo-admin SKILL.md

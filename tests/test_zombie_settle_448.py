@@ -2,7 +2,7 @@
 """#448 regression: zombie/empty-tree processes count as REAPED before the
 #61 guard fail-closes with left_live_descendants.
 
-Repro (run 20261016-112721-ra-issue-427-nightly, events.jsonl 14:22:50-
+Repro (run 20990101-000031-fixturexxxxxxxxxxxxx, events.jsonl 14:22:50-
 14:23:54Z): the triage answer was banked (node.banked, 3015 files), the tree
 died naturally between the commit-edge guard's liveness sample and
 _tree_quiesce's first pass. _tree_quiesce returned ('', []) — dead-or-empty by

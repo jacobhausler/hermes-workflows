@@ -83,7 +83,7 @@ Consequences at the cap, all machine-visible:
   `queued 1 · baked 1` although the OWNER never steered — `queued >= 1` does
   not imply owner steering. The tell is the `budget_cue: true` flag on the
   inbox line itself (one per (node,index) generation, claim-file idempotent);
-  see QA WF-08, seed run 20261027-143703-wf-qa-quorum (race.0/1/2).
+  see QA WF-08, seed run 20990101-000038-fixturexxxxx (race.0/1/2).
 
 To land the final answer inside the cap, shrink the work per node instead of
 reserve turns inside one: raise the cap with the answer-writing calls counted

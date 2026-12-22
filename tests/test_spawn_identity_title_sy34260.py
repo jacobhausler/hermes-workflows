@@ -2,7 +2,7 @@
 """est-sy342.60 — the spawn-record verification law searches for the title the
 child was LAUNCHED WITH, never a title re-derived from the record's `attempt`.
 
-THE DEFECT (dogfood, run 20261206-225715-hw-burndown-003 node fix_f). The runner
+THE DEFECT (dogfood, run 20990101-000077-fixturexxxxxxxx node fix_f). The runner
 launches a child with `--continue <skey>#a<N>`, where N is `run_child`'s attempt
 PARAMETER — and a re-drive that mints a FRESH session key (the transient ladder,
 the #5 bounded re-drive, an amend re-fire) restarts that parameter at 0. The

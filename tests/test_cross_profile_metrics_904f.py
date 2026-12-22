@@ -2,7 +2,7 @@
 """Regression pin fb 904f5101496be8c1: status/wait showed zero api/tool/tokens and
 idle_s=null for profile-routed fanout children, because the door's cumulative-metrics
 fold (act_status) read ONLY the caller's state.db. The children live in the TARGET
-profile's state.db (proven live case: run 20260930-145454-wofs-w1c-coldread-5a160d,
+profile's state.db (proven live case: run 20990101-000016-fixturexxxxxxxxxxxxxxxxx,
 4 zap-routed readers with 13/22/12/17 api calls, door showed zero).
 
 S1  the fold seam run_child_metrics finds rows that live in a routed node's OWN

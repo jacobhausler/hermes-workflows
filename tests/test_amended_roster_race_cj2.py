@@ -48,8 +48,7 @@ without the substituted transport) and the harness re-drives the exact
 entrypoint that hop execs (wf.main on the same run), so the re-drive stays
 the product's.
 
-Expectation at 05ff750e (test-first, red pinned by receipts/ship20-recovery/
-cj2-parent-roster-race-05ff750e.hbo_ikq3): the race case is the ONLY red —
+Expectation at 05ff750e (test-first, red pinned by a captured replay): the race case is the ONLY red —
 the panel paints the newer roster's label ('Quartz' / 'review Quartz') while
 the click opens the old item's exact chat, which the observer's allowed set
 forbids. Both coherent shapes are accepted and NO particular implementation

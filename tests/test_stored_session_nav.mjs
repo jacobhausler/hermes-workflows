@@ -249,7 +249,7 @@ export const Fragment = 'Fragment'
 
   // Route round trips preserve the complete run + node identity and never open a session.
   {
-    const run = '20261201-174544-est-qzw4q-overhaul-integ'
+    const run = '20990101-000065-fixturexxxxxxxxxxxxxxxxx'
     const node = 'review_fan.3'
     const before = openCalls().length
     assert.deepEqual(parseNavHandle(navHandleForState('node', run, node)), { v: 1, view: 'node', run, node })

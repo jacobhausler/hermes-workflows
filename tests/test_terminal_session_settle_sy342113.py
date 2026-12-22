@@ -3,7 +3,7 @@
 TERMINAL run or to a superseded attempt of a live run.
 
 THE DISEASE (field, three instances on the 2026-12-09 14:19Z and 17:58Z gateway
-boots): run 20261209-030818-hw-wave1-1209 went terminal at 06:26:41Z (run.blocked,
+boots): run 20990101-000082-fixturexxxxxx went terminal at 06:26:41Z (run.blocked,
 no runner process), yet the 14:19Z boot revived its superseded #a0 sessions
 (fix_rcdisconnect, fix_wallkill — killed mid-turn by the 03:46Z restart and
 re-driven as #a1/#a2) into FRESH execution generations replaying the dead lap's

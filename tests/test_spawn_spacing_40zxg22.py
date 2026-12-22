@@ -7,7 +7,7 @@ RED at origin/main 3cbc7bb4: no spacing code exists (`git grep
 wfcommon.py` answers nothing) and `_retry_sleep`'s transient branches are
 deterministic — same args, same delay. Siblings that die together therefore
 re-drive in lockstep and re-collide on the gateway's titled-create lock
-(field 2026-12-07, run 20261207-025043-hw-burndown-door-b: two siblings died
+(field 2026-12-07, run 20990101-000078-fixturexxxxxxxxxxx: two siblings died
 on create together, retried in the same second — backoff 4.0 s, zero jitter —
 collided both times, then both died `door_wait` on a 120 s red park).
 

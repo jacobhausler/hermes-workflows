@@ -5,9 +5,9 @@ lane can merge on green CI alone, which is exactly what shipped #545).
 
 Field evidence (read from run dirs + state.db session transcripts, 2026-10-25):
 hermes-workflows#545 was merged 20:02:01Z by the prepare node of
-20261025-193537-ra-release via an inline `gh.call("PUT", .../merge)` whose
+20990101-000034-fixturexxx via an inline `gh.call("PUT", .../merge)` whose
 preconditions were state/head/mergeable + green shards ONLY. The independent
-deep peer lane 20261025-194341-ra-pr was still running; the PR carried
+deep peer lane 20990101-000035-fixtu was still running; the PR carried
 comments=[] reviews=[] (fresh GET). The zap verdict arrived 20:36:55Z — after
 the merge — explicitly retrospective.
 

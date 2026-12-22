@@ -2797,7 +2797,7 @@ def _schema_check(schema, field, report):
     sitting in defaults.schema sailed through action=validate, was baked into every
     agent node by apply_graph_defaults, and the runner boot refused it AFTER the run
     dir existed — the run died at boot in ~9 s and every claim stamp was lost
-    (receipt: runner_exit.json of run 20261111-211056-wof-pr-forge). One helper, one
+    (receipt: runner_exit.json of run 20990101-000041-fixturexxxxx). One helper, one
     fault line per occurrence, pointing at the schema path: what boot refuses can
     never reach spawn. The boot-side refusal words come from this same line, so they
     cannot drift (pinned by tests/test_defaults_schema_union.py).
@@ -4182,9 +4182,32 @@ GRAPH_KEY_MIN_VERSION = {
     "read_only": "2.9.0",
 }
 
+# Scoped grammar-layer floors for NESTED authoring surfaces (2.9.0). These are
+# NOT graph-root keys: `agent.mode` and `exec.argv` live inside a node, and
+# `fanout.quorum_mode=settle` is a nested value. They are deliberately kept OUT
+# of GRAPH_KEY_MIN_VERSION / STRUCTURAL_GRAPH_KEYS so a graph-root `mode`,
+# `argv` or other nested field stays an unknown graph key; this table books the
+# release that first accepts each nested field/type/value and pairs with the
+# `requires_plugin: "2.9.0"` handshake documented in references/grammar.md.
+NESTED_GRAMMAR_MIN_VERSION = {
+    "agent.mode": "2.9.0",
+    "agent.mode=single_call": "2.9.0",
+    "node.type=exec": "2.9.0",
+    "exec.argv": "2.9.0",
+    "exec.cwd": "2.9.0",
+    "exec.timeout": "2.9.0",
+    "exec.stdin": "2.9.0",
+    "exec.parse": "2.9.0",
+    "exec.read_file": "2.9.0",
+    "exec.expect_exit": "2.9.0",
+    "include[].after": "2.9.0",
+    "fanout.quorum_mode=settle": "2.9.0",
+}
+
 # THE single structural enumeration (one table, no drift possible): the closed
 # top-level graph-key set IS the registry's key set. The door's accepted set is
-# this ∪ its own extra_keys (structural_graph_errors).
+# this ∪ its own extra_keys (structural_graph_errors). NESTED_GRAMMAR_MIN_VERSION
+# is scoped separately and MUST NOT enter this set.
 STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 
 # The truth of THIS module — what this process loaded. plugin_version() above
@@ -7958,7 +7981,7 @@ def agent_goal_placeholder_warnings(nodes):
     goal carrying a literal {NAME}/{item} token ships it to the prompt
     verbatim (only the fan-out render runs fmt_goal), and the scan had no
     non-fan-out caller, so the victim goal rode a live prompt
-    (20261016-113029-ra-pr-light). The door calls this SAME warn-only scan at
+    (20990101-000032-fixturexxxx). The door calls this SAME warn-only scan at
     validate/run; the fan-out path keeps its per-item item.goal_dangling
     event as the spawn-time channel, so FAN-OUT nodes are skipped here — the
     wave already self-diagnoses. Warn, never refuse: intentional literal
@@ -8617,7 +8640,7 @@ def spawn_record_live(r, nid):
     may drop a node's graph entry while its child is still running; the
     runner's _lane_kill_sweep already matches registry keys ("<node_id>:...")
     and the spawn's own driver commits the killed record, so the door must not
-    refuse a handle the runner can still act on (run 20261201-174544 stranded
+    refuse a handle the runner can still act on (run 20990101-000104-fixture stranded
     an amend 25 minutes behind exactly such an unkillable sibling). Returns the
     live identities (possibly empty): every nodes/<id>[.<i>].json with
     status=running and a live child identity. NO efp law here — a removed node
@@ -9668,7 +9691,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # sys-wt3cck: WHICH nodes died-but-were-harvested — the honest fold lets a
     # validate-clamped or harvest-validated death READ done, so it is absent from
     # failed_nodes and used to let completed launder it too (run
-    # 20261103-171453-b2p-sysizvfq9: push-pr died, the run reported done). Derived
+    # 20990101-000039-fixturexxxxxx: push-pr died, the run reported done). Derived
     # here from the SAME states/recs fold through the ONE predicate (sys-5lnm17
     # derive-not-stored law): masked runs on disk flip with no migration.
     completed_over_dead_node = [
@@ -9931,7 +9954,7 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None, records=Non
     never collide because a title embeds the run id and the item index.
 
     bd_2026-11-13-cj2 (revision repair, mixed-revision counterexample
-    receipts/ship20-recovery/cj2-mixed-revision-4abf5a7c.log): callers that already
+    from a captured incident replay): callers that already
     hold the committed revision their response publishes (dashboard._view) pass it
     as `graph` — the claim pass then validates session authority against THAT
     snapshot and reads no graph file, so one response carries one revision. An
@@ -10046,7 +10069,7 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None, records=Non
     # attempt-suffix stamp (historical/id-less schemas) gain NO key: the
     # documented last-entry fallback stands byte-identical there.
     # bd_2026-11-13-cj2 (Wave G, captain pending-amend counterexample,
-    # receipts/ship20-recovery/cj2-pending-amend-review.py red at 559ae1fe): a raw
+    # replayed red at 559ae1fe): a raw
     # record skey names only the generation the record was written against. A
     # fingerprint-changing amend re-queues the node (pending, stale_of_amend) while
     # the OLD record survives byte-identical — the pane still offered the superseded
@@ -10524,7 +10547,7 @@ def resolve_item_chat(r, nid, published_output, items, groups, graph=None, byid=
     explicit absence) together. The dashboard calls this AFTER the response's
     events read, so a correction or commit that landed mid-view cannot ship a
     paint riding one generation while the chat rides another (the paired
-    schedules at receipts/ship20-recovery/cj2-inverse-b6abba5f: fold-then-events
+    schedules in a captured incident replay: fold-then-events
     answers the done chip with the superseded `#a0`; a rebind without a repaint
     answers the running chip with the later `#a1` — read order alone never
     reconciles two decisions).
