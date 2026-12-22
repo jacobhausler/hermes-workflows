@@ -459,14 +459,16 @@ DENIED_PATHS = frozenset({
 # tests/test_wfcommon_contract_pins_batch14.py; no removals or mode changes; 749 members.
 # est-6wulk: one added member tests/test_amend_revive_pruned_skips_6wulk.py; no
 # removals or mode changes; 750 members.
+# est-axg4s: one added member tests/test_review_leftovers_axg4s.py; no removals
+# or mode changes.
 # Sweep-c advisory/wait/refusal helper pins (est-oe7dy): one added source member
 # tests/test_wfcommon_contract_pins_batch15.py; no removals or mode changes; 751 members.
 # est-ivag0 live-failed rollup: three added source members
 # tests/test_live_failed_predicate_ivag0.py, tests/test_live_failed_run_ui_ivag0.mjs,
 # tests/test_live_failed_unchanged_ivag0.mjs; plus two held-run members
 # tests/test_live_held_run_ivag0.py, tests/test_live_held_run_ui_ivag0.mjs;
-# no removals or mode changes; 756 members.
-APPROVED_MEMBERS_SHA256 = "d39f20fef134eab25d0bfdd0973b068168bc242baf2b3130c6c8da7aa8ab28ad"
+# no removals or mode changes; 757 members.
+APPROVED_MEMBERS_SHA256 = "f752cf99d0312bdc24d710d983f3d2ba4fd435890dff936a70fa6a911a43adbf"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
