@@ -239,7 +239,7 @@ Read the class, not the prose.
 | `answer_schema_invalid` | Fenced answer PARSED but failed the schema; terminal, outside both ladders | Fix prompt/schema — the answer's own defect (`validate()` misses quoted) |
 | `bead_close` | The runner's own store read-back shows the claimed close did not happen | Read the receipt row on the record; close for real, then re-drive — never retried |
 | `budget_exhausted` | A RunBudget cap refused the spawn BEFORE submit, billed nothing | Raise the run budget or shrink the wave (operations.md) |
-| `cancelled` | A `stop`, or a fan-out straggler at quorum; the run reads `stopped` | Never a failure. `python3 wf.py run <run_id>` resumes a stopped run; `wait`, `amend` and `redrive` do not |
+| `cancelled` | A `stop` (the run reads `stopped`), or a fan-out straggler at quorum (the run goes on) | Never a failure. Straggler: nothing to do. Stopped run: `amend`, then `wait` |
 | `cap_exhausted` | The core's own `max_iterations_reached(n/m)` stamp | Raise the cap with answer-writing calls counted, or split the node (budgets.md) |
 | `ceiling_exceeded` | A telemetry sample observed the node over its declared `max_api_calls`/`max_input_tokens`; the child tree is killed and the error names ceiling and observed value | Amend the declared ceiling, or tighten the node's work so it fits — terminal, neither ladder touches it (grammar.md) |
 | `config_input` | rc!=0 within ~8 s of spawn (WF_CONFIG_INPUT_WINDOW_MS retimes) + `Unknown provider '<alias>' …` marker | Fix the provider pin or seat config; a re-run dies identically |
