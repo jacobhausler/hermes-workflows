@@ -7203,7 +7203,16 @@ def _kill_defs(run):
         g = json.loads(raw)
     except ValueError:
         return None
-    byid = {n.get("id"): n for n in (g.get("nodes") or []) if isinstance(n, dict)}
+    # est-v6sfn r3 B1: a graph whose top level or `nodes` is not the expected
+    # shape is as unusable as unparseable JSON — there is no definition table,
+    # so `_lane_killed`'s fail-closed branch stands the marker instead of the
+    # parse exception aborting the whole sweep before any signal.
+    if not isinstance(g, dict) or not isinstance(g.get("nodes"), list):
+        return None
+    try:
+        byid = {n.get("id"): n for n in g["nodes"] if isinstance(n, dict)}
+    except TypeError:
+        return None                       # e.g. a node id that cannot be a key
     if len(_KILL_DEF_CACHE) > 32:
         _KILL_DEF_CACHE.clear()
     memo = {}
