@@ -7245,8 +7245,8 @@ def explain_stale(r, nid, index=None):
 def _machine_answer_paths(r, gate_id):
     """The machine default's OWN slots (w2-33): the primary
     `gates/<id>.machine.json`, and the non-colliding `gates/machine/<id>.json`
-    a legal dotted id forces — for a gate actually named `review.machine` that
-    first name is its OPERATOR file, so the runner routes around it."""
+    the runner writes instead when a NON-machine record already occupies the
+    primary, e.g. the answer left behind by a gate that was amended away."""
     return (r / "gates" / f"{gate_id}.machine.json",
             r / "gates" / "machine" / f"{gate_id}.json")
 
