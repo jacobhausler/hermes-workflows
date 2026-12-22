@@ -9705,8 +9705,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         # A failed rollup (one node failed, siblings still owned by the runner)
         # skips the gate arm above, so an armed machine wait gate would look
         # like a plain pending node. Surface the SAME parked face the held/
-        # running arm stamps for EVERY ready armed wait gate — a human gate
-        # declared first must not hide an independent timer. Only a valid,
+        # running arm stamps for EVERY ready armed wait gate — an operator
+        # gate declared first must not hide an independent timer. Only a valid,
         # non-ended parked mirror proves the runner armed the gate; an
         # operator hold has no `wait` and is not stamped. A doomed run
         # (stop.request, abort flag) keeps main's pending detail and blocker.
