@@ -8,10 +8,12 @@ replaced by `default_option` and the gate committed the default.
 
 Split, not lock (R2-16): the door writes only `gates/<id>.json`; the machine
 default writes `gates/<id>.machine.json`. The commit read resolves both for the
-same efp and prefers the operator file. A legal dotted gate id (`review.machine`)
-owns the `gates/<id>.machine.json` name for its OPERATOR answer, so an occupied
-operator record routes the default to the non-colliding `gates/machine/<id>.json`
-slot instead of clobbering it.
+same efp and prefers the operator file. A gate literally named `<id>.machine`
+beside `<id>` is refused at the door (R-ASZFY-6), so the routing now serves the
+legal leftover case: an occupied non-machine record at `gates/<id>.machine.json`
+(the answer a gate amended away left behind) routes the default to the
+non-colliding `gates/machine/<id>.json` slot instead of clobbering it, and a
+dotted gate id with no stem gate keeps its own operator answer.
 """
 import importlib.util
 import json
@@ -115,17 +117,29 @@ class MachineGateAnswer(unittest.TestCase):
         self.assertFalse((run / 'gates' / 'review.json').exists())
 
     def test_dotted_gate_id_keeps_its_own_operator_answer(self):
-        gate = {'id': 'review', 'type': 'gate', 'question': 'Which?',
-                'options': ['default'], 'hold_timeout': 60, 'default_option': 'default'}
+        # R-ASZFY-6: `review.machine` BESIDE gate `review` is refused at the
+        # door, so this leg runs the dotted gate alone; the leftover-occupant
+        # routing is pinned in test_occupied_primary_machine_slot_routes_the_default.
         other = {'id': 'review.machine', 'type': 'gate', 'question': 'Free text?'}
-        run = self.scene(gate, other)
-        byid = {n['id']: n for n in (gate, other)}
-        self.assertEqual(self.park(run, gate, byid), 'released')
+        run = self.scene(other)
+        byid = {n['id']: n for n in (other,)}
         reply = door._release_core(run, 'review.machine', 'arbitrary words')
         self.assertTrue(reply.get('ok'), reply)
-        self.assertEqual((wf.wfcommon.gate_answer_valid(run, gate, byid) or {}).get('answer'), 'default')
         self.assertEqual((wf.wfcommon.gate_answer_valid(run, other, byid) or {}).get('answer'),
                          'arbitrary words')
+
+    def test_occupied_primary_machine_slot_routes_the_default(self):
+        gate = {'id': 'review', 'type': 'gate', 'question': 'Which?',
+                'options': ['default'], 'hold_timeout': 60, 'default_option': 'default'}
+        run = self.scene(gate)
+        byid = {gate['id']: gate}
+        leftover = {'answer': 'operator-leftover'}
+        put(run / 'gates/review.machine.json', leftover)
+        self.assertEqual(self.park(run, gate, byid), 'released')
+        self.assertEqual(json.loads((run / 'gates/review.machine.json').read_text()), leftover)
+        self.assertEqual((wf.wfcommon.gate_answer_valid(run, gate, byid) or {}).get('answer'), 'default')
+        nested = json.loads((run / 'gates/machine/review.json').read_text())
+        self.assertEqual(nested.get('_machine'), 'auto_release')
 
     def test_stale_machine_answer_is_not_an_answer(self):
         gate = {'id': 'review', 'type': 'gate', 'question': 'Q?',
