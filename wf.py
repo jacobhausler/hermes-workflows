@@ -16337,14 +16337,16 @@ def _write_gate_machine_answer(run, gate, byid, rec, *, kind, routing_face, atte
     rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
            "owner_routing": dict(routing_face, via=_via), **rec,
            "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
-    # A legal dotted gate id ("review.machine") owns `gates/<id>.machine.json`
-    # for its OPERATOR answer, so the default routes around it. GRAPH
-    # membership decides, not write order: an occupied-operator check alone
-    # was defeated by an operator answer landing AFTER the park.
+    # A gate literally named `<id>.machine` beside `<id>` is refused at the
+    # door by the gate-face rule (R-ASZFY-6/7), so graph membership can no
+    # longer put another gate's operator answer on this path. The routing
+    # that remains serves the legal leftover case: an occupied NON-machine
+    # record at `gates/<id>.machine.json` (an answer a gate amended away left
+    # behind) moves the default to the non-colliding
+    # `gates/machine/<id>.json` slot instead of clobbering it.
     p = run / "gates" / f"{gate['id']}.machine.json"
     _occ = jload(p)
-    if (f"{gate['id']}.machine" in byid
-            or (_occ is not None and not (isinstance(_occ, dict) and _occ.get("_machine")))):
+    if _occ is not None and not (isinstance(_occ, dict) and _occ.get("_machine")):
         p = run / "gates" / "machine" / f"{gate['id']}.json"
     p.parent.mkdir(exist_ok=True)
     wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False))

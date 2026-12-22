@@ -287,20 +287,36 @@ with tempfile.TemporaryDirectory(prefix="reaper8-", dir=HERE,
     check("purity: status on an untouched run appends nothing", not ev4, json.dumps(ev4)[:200])
     st4 = door.run_state(r4)
     check("purity: run_state is never a writer", not ev_lines(r4))
+    # Restore the hang the fresh-run check above cleared. The r5 child must stay
+    # alive until the sweep kills it: with FAKE_MODE unset it can finish first,
+    # the run legitimately completes `done`, and the status read below turns
+    # into a sweep-versus-completion race instead of the silent-death law.
+    os.environ["FAKE_MODE"] = "hang"
     # a run with a dead pid + running claim: status must STILL not write the reap
     # (the reaper fires on the respawn path only; reads stay pure).
     r5 = mk_run(runs, "r5-readonly", "hang a while")
     door._spawn_runner(r5)
     sp5 = wait_for(lambda: (lambda rec: rec if rec and rec.get("pid") else None)(
         (lambda p: json.loads(p.read_text()) if p.exists() else None)(r5 / "nodes" / "work.json")))
-    runner5 = int((r5 / "wf.pid").read_text())
-    os.kill(runner5, signal.SIGKILL)
-    wait_for(lambda: not alive(runner5))
-    try:
-        os.kill(sp5["pid"], signal.SIGKILL)
-    except ProcessLookupError:
-        pass   # the fake child already died with its runner — nothing to sweep
-    wait_for(lambda: not alive(sp5["pid"]))
+    runner5 = int((r5 / "wf.pid").read_text()) if (r5 / "wf.pid").exists() else None
+    check("setup D: the target child is spawned, claims running and is still alive before the sweep",
+          bool(sp5) and sp5.get("status") == "running"
+          and alive(sp5.get("pid", -1))
+          and runner5 is not None and alive(runner5),
+          json.dumps(sp5)[:200] if sp5 else "no spawn record")
+    if runner5 is not None:
+        os.kill(runner5, signal.SIGKILL)
+        wait_for(lambda: not alive(runner5))
+    if sp5 and sp5.get("pid"):
+        try:
+            os.kill(sp5["pid"], signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        wait_for(lambda: not alive(sp5["pid"]))
+    check("setup D: the run is silently dead (no exit record, record still claims running)",
+          bool(sp5) and not (r5 / "runner_exit.json").exists()
+          and json.loads((r5 / "nodes" / "work.json").read_text()).get("status") == "running",
+          json.dumps({"spawn": sp5, "exit": (r5 / "runner_exit.json").exists()})[:200])
     mid = len(ev_lines(r5))
     st5 = door.act_status({"run_id": r5.name})
     check("purity: act_status on a silently-dead run reports interrupted and writes nothing",
