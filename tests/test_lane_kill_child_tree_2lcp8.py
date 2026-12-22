@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-2lcp8: a lane kill must END the whole child tree of the killed attempt.
 
-Reproduces run 20261116-131135's escape: the review.1 item record was final
+Reproduces run 20990101-000116-fixture's escape: the review.1 item record was final
 killed at 13:59:58Z, yet the lane's detached (setsid) leftover writer posted
 marker 6919844319 at 14:52:08Z and squash-merged #541 at 14:52:33Z. killpg on
 the seat's own group cannot reach a setsid grandchild, so every kill seam must

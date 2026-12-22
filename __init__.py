@@ -1102,7 +1102,7 @@ WORKFLOW_PARAMS = {
         "node": {"type": "string", "description": "steer/kill: target node id (steer: a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary; otherwise it is queued and baked into the node's next spawn — the prompt is never rewritten. kill: see action=kill)."},
         "text": {"type": "string", "description": "steer: the steering message."},
         "cmd": {"type": "string", "enum": ["kill"], "description": "steer: cmd=kill = node-targeted lane kill (node required): that lane's in-flight children are SIGKILLed and the node finishes failed with error_class=killed; sibling nodes and the run keep going. Never queues steering text."},
-        "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, changed_fields (per-node changed FIELD names with value sizes), will_rerun, unchanged, invalidate_committed} ONLY — nothing is written, the runner is not touched; the models/routes echoes and the unified graph_diff are the detail:'full' surface (est-sy342.51: the default rows cover changed/added nodes only, so a preview scales with the amendment, not the graph). Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
+        "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, changed_fields (per-node changed FIELD names with value sizes), will_rerun, revive_skipped (stale prune-skip receipts this amend resets to pending), unchanged, invalidate_committed} ONLY — nothing is written, the runner is not touched; the models/routes echoes and the unified graph_diff are the detail:'full' surface (est-sy342.51: the default rows cover changed/added nodes only, so a preview scales with the amendment, not the graph). Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
         "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
         "accept_invalidate": {"type": ["boolean", "array"], "items": {"type": "string"}, "description": "amend: acknowledge the COLLATERAL receipts the write would newly invalidate — committed done/partial records whose own def the amendment does NOT edit but which get re-driven anyway (ancestor drift, re-pointing). Receipts on nodes the amendment's own def edits cover are AUTO-ACKED (the edit is the expressed intent; rows come classified `ack:\"def-edit\"`), and defaults-only amends gate on NOTHING (the blast radius compares author bytes, not post-bake churn — see references/operations.md §Amend for the efp consequence of churned defaults). Uncowered collateral refuses before graph.json/amends.jsonl/restart.request (error_type amend_invalidate_needs_ack) naming every receipt, unless this names them: true acks the whole set; a list of node ids must name every un-acked id. Records already stale under the current graph head (aftermath of an earlier acked amend) never re-gate. dry_run/diff previews the classified set as invalidate_committed; append-only amends need none."},
         "timeout": {"type": "number", "description": f"wait: max seconds to block while a runner is live (default {_common.WAIT_BLOCK_DEFAULT_S}, capped {_common.WAIT_BLOCK_CAP_S}). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
@@ -2724,7 +2724,7 @@ def _lib_path(name):
         raise ValueError(f"invalid library name {name!r} (lowercase alnum, [-_.], <=64)")
     return library_root() / f"{n}.json"
 
-# est-2ek.1.599 (waves 26-31): ra-pr-deep committee LANES re-materialized their run
+# est-2ek.1.599 (waves 26-31): deep-review committee LANES re-materialized their run
 # graphs onto the SHARED shelf — the runner bakes HERMES_WF_RUN_DIR into every agent
 # spawn (wf.py), so a process carrying it is a spawned child: it may only publish
 # RUN-LOCAL copies (under its own run dir), never onto the shared library.
@@ -3398,8 +3398,8 @@ def _library_rows():
                                     or entry.get("invalid", "invalid: unreadable")})
                 continue
             graph = entry["graph"]
-            # est-2ek.1.828 (owner ruling 16, proposal
-            # work/clinker/proposals/est-2ek.1.828-discovery-validation.md):
+            # A library entry is checked when it is found, not only when it
+            # is saved or launched:
             # continuous discovery-time admission — the SAME installed structural
             # validator that guards save/run, applied AFTER envelope normalization
             # and defaults fill. A shelf entry whose graph fails the door lands in
@@ -4492,6 +4492,8 @@ def _profile_error(graph):
     Same error shape as _validation_error."""
     errs = _common.profile_errors(graph["nodes"], launcher=_common.launcher_profile(),
                                   profiles_dir=_common.profiles_root())
+    errs = errs + _common.read_only_profile_errors(graph["nodes"],
+                                                   profiles_dir=_common.profiles_root())
     if not errs:
         return None
     _common.stamp_error_examples(errs)   # z79: rejection rows carry `example`
@@ -5481,7 +5483,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
             and graph["budget"]["tokens"] > 0:
         meta["budget"] = {"tokens": graph["budget"]["tokens"]}
     meta.update(_identity_stamps(args, graph, lib_name))   # 1.1: only derivable keys land
-    # est-2ek.1.166 → ra-plan#125-1 (issue #125): EVERY run reports the arming
+    # est-2ek.1.166 (issue #125): EVERY run reports the arming
     # door's own truth (plugin.yaml via wfcommon.plugin_version), not only runs
     # that declared requires_plugin — a stale seat is visible from status for
     # plain runs too, without opening a run dir. The stamp stays DERIVED, never
@@ -7876,6 +7878,17 @@ def act_amend(args):
         # identical bytes under a newer sequence).
         _new_sha = _new_rev.split(":", 1)[1] if _new_rev else None
         _common.append_event(r, "graph.amended")
+        # est-6wulk: reset to pending every node whose committed receipt is a
+        # prune-skip and whose efp the new graph makes stale (the amend re-runs
+        # it or an ancestor) — the receipt is removed BEFORE restart.request
+        # exists, so the next runner tick re-evaluates it instead of trusting a
+        # stale `skipped: all deps pruned` fact. The preview named the set.
+        _revived = _common.revive_prune_skips(
+            r, new["nodes"], {n["id"]: n for n in new["nodes"]})
+        for _nid in _revived:
+            _common.append_event(r, "node.revived", node=_nid,
+                                 reason="prune-skip", rev=_new_rev)
+        preview["revive_skipped"] = _revived
         # Keep door-owned metadata in the same critical section as the graph swap.
         meta = jload(r / "run.json", {}) or {}
         # knobs_frozen (law narrated once in the _knob_bake docstring): an amend
@@ -7946,7 +7959,7 @@ def act_amend(args):
     # A respawn started by this handoff dies at the boot clean-lane assert when a
     # re-run node's lane still carries the dead attempt's TRACKED wreckage; before
     # this, the response promised "runner respawned / continuation is automatic"
-    # while that refusal was already certain (field: run 20261205-160817-rc11-
+    # while that refusal was already certain (field: run 20990101-000069-fixt-
     # reskin-v2). The door calls the boot's OWN predicate (wfcommon.lane_wreckage_scan
     # with the same will-rerun scope) over the NEW graph, so this list and the boot
     # refusal are the same truth read at the same bytes — never a second opinion.
@@ -8090,7 +8103,7 @@ def act_kill(args):
         # runner's _lane_kill_sweep matches registry keys and the spawn's own
         # driver commits the killed record; a door that validates only against
         # the NEW graph strands a live child the kill could still reach (run
-        # 20261201-174544: an amend stranded 25 minutes behind exactly such an
+        # 20990101-000104-fixture: an amend stranded 25 minutes behind exactly such an
         # unkillable sibling).
         if not _common.spawn_record_live(r, nid):
             return {"error": f"unknown node {nid!r} in run {run_id}"}
@@ -10099,7 +10112,68 @@ def _lane_delete_fence_verdict(tool_name=None, args=None, session_id=None, **_):
         return None
 
 
-# ---------- est-5k3dv.1.3 S3: the canary write fence (METER-ROW.FENCE.md) ----------
+# ---------- est-o6h56: read-only node surface (core pre_tool_call veto) ----------
+# An agent node declaring `read_only: true` spawns with the read/search surface
+# ONLY (wfcommon.READ_ONLY_TOOLS — one definition, stated to the child in its
+# prompt too). Enforcement rides the same pre_tool_call hook as the delete fence
+# and resolves the node the same way: a gateway-served child by its sessions-row
+# title (wf:<run>:<node>...), a CLI-spawned child by the runner's own
+# HERMES_WF_RUN_DIR + HERMES_WF_STEER_NODE pins. The node's committed definition
+# is read from <run>/graph.json; a tool call whose name is not in the frozen
+# read/search set is refused with a typed block message instead of running.
+# Non-workflow sessions and nodes without the flag are untouched; an
+# unresolvable session rides (the operator is never fenced) and an unreadable
+# graph rides (the same fail-open doubt law as the delete fence — the door
+# refuses a profile-delegated read_only node whose target cannot load this
+# plugin, wfcommon.read_only_profile_errors). IT IS A GUARD AT THE TOOL LAYER,
+# not a sandbox: a tool that is absent/denied in core never reaches here, and
+# anything this plugin does not see (a second plugin's hook, an in-process
+# caller) is outside it.
+def _read_only_node_flag(run, node_id):
+    """True/False when the committed graph names the node; None when unreadable."""
+    try:
+        g = json.loads((Path(run) / "graph.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    for n in g.get("nodes") or []:
+        if isinstance(n, dict) and n.get("id") == node_id:
+            return n.get("read_only") is True
+    return None
+
+
+def _read_only_fence_verdict(tool_name=None, args=None, session_id=None, **_):
+    """Core `pre_tool_call` veto for read_only nodes: {"action":"block", ...} or None."""
+    try:
+        if not isinstance(tool_name, str) or not tool_name:
+            return None
+        root = _fence_session_root(session_id)
+        if root is None:
+            # second source: a CLI-spawned (non-gateway) child carries the pins
+            rd = os.environ.get("HERMES_WF_RUN_DIR")
+            nid = os.environ.get("HERMES_WF_STEER_NODE")
+            if not rd or not nid:
+                return None
+            run, node_id = Path(rd), str(nid)
+        else:
+            ctx = _fence_meter_context(session_id)
+            if ctx is None:
+                return None
+            run, _stem, node_id, _index, _attempt = ctx
+        if _read_only_node_flag(run, node_id) is not True:
+            return None
+        if tool_name in _common.READ_ONLY_TOOLS:
+            return None
+        return {"action": "block",
+                "message": ("read-only node: refused — tool " + repr(tool_name)
+                            + " is not on the read-only surface (read_only: true on node "
+                            + repr(str(node_id)) + "). Allowed tools: "
+                            + ", ".join(sorted(_common.READ_ONLY_TOOLS))
+                            + ". Report findings; make no edits and run no mutating commands.")}
+    except Exception:
+        return None
+
+
+# ---------- est-5k3dv.1.3 S3: the canary write fence ----------
 # A report-only leg BESIDE the delete fence, always on for workflow children: when a
 # file-writing tool call names an ABSOLUTE target outside the child's own node
 # directory <run>/work/<node>[.<i>], one `fence` row is appended to that node's meter
@@ -10166,7 +10240,7 @@ def _fence_meter_context(session_id):
 
 
 def _fence_meter_class(target, node_root, run):
-    """Where an ABSOLUTE target lies, as METER-ROW.FENCE.md names the classes:
+    """Where an ABSOLUTE target lies, as the fence row contract names the classes:
     numbered_root | work_other | run_other | runs_other | scratch | home_other |
     outside. None = inside the node's own directory (no row)."""
     t = os.path.normpath(target)
@@ -10226,9 +10300,13 @@ def _lane_meter_write_fence(tool_name, args, session_id):
 
 
 def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
-    """Core `pre_tool_call` hook: the delete-fence verdict FIRST and unchanged, then
-    the report-only write fence leg BESIDE it (est-5k3dv.1.3). The fence leg is
-    wrapped: an exception inside it changes nothing about the call or the verdict."""
+    """Core `pre_tool_call` hook: the read-only veto FIRST (a read_only node's tool
+    surface), then the delete-fence verdict, then the report-only write fence leg
+    BESIDE it (est-5k3dv.1.3). The fence leg is wrapped: an exception inside it
+    changes nothing about the call or the verdict."""
+    ro = _read_only_fence_verdict(tool_name=tool_name, args=args, session_id=session_id)
+    if ro is not None:
+        return ro
     verdict = _lane_delete_fence_verdict(tool_name=tool_name, args=args, session_id=session_id)
     try:
         _lane_meter_write_fence(tool_name, args, session_id)
@@ -10246,7 +10324,8 @@ def _hook_surface():
     allow-list intersection is name-based, so both ride the same gate. The
     `pre_tool_call` pair is the est-sy342.74 lane delete-fence (bypass
     classes closed at est-sy342.103: cd-tracked frames, find -exec rm,
-    rsync --delete, execute_code): it self-gates on
+    rsync --delete, execute_code) plus the est-o6h56 read-only node veto
+    (a node with read_only:true may call only wfcommon.READ_ONLY_TOOLS): it self-gates on
     the session's workflow identity (the state.db title join; the runner's spawn
     pins ride as a second source), so non-workflow processes pay one cached dict
     read."""

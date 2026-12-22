@@ -380,10 +380,10 @@ DENIED_PATHS = frozenset({
 # review act: compare `--list-members` byte-for-byte against the previous ZIP
 # before touching this line.
 #
-# Composed candidate head (night/candidate): 718 members, re-derived on the
+# Composed candidate head: 718 members, re-derived on the
 # exact tree. Delta vs base 679/6cabbd50: 8 renames (tests/test_notice_* ->
 # tests/notice/), 2 denylist drops (.gitignore, scripts/pack.py), 7 builder-test
-# exclusions (night/digest-ruling.md §1), 48 genuine adds (wf_notice.py,
+# exclusions (digest ruling), 48 genuine adds (wf_notice.py,
 # scripts/liveness_shadow.py, 3 docs, tests/lib/plugin_harness.mjs, 40 .py
 # tests, 3 .mjs tests), 4 mode rows (LICENSE and two tests 755->644, wf.py
 # 644->755). ZIP 0755 set = 3 (tests/fake, tests/fake-b1, wf.py), index-derived.
@@ -455,11 +455,15 @@ DENIED_PATHS = frozenset({
 # tests/test_single_call_mode_ei6zk.py, tests/test_child_in_dir_est_nay3w.py;
 # est-c91ss: one added member tests/test_exec_node_c91ss.py; no removals
 # or mode changes.
-# est-aszfy: one added member tests/test_deferred_hold_pick_aszfy.py; no
-# removals or mode changes.
 # Sweep-c meter-helper pins (est-9gsem): one added source member
-# tests/test_wfcommon_contract_pins_batch14.py; no removals or mode changes; 750 members.
-APPROVED_MEMBERS_SHA256 = "6ad88b56f241914589291e8f0c5a1c96182269b88807e54e029cd2fab7a8a04e"
+# tests/test_wfcommon_contract_pins_batch14.py; no removals or mode changes; 749 members.
+# est-6wulk: one added member tests/test_amend_revive_pruned_skips_6wulk.py; no
+# removals or mode changes; 750 members.
+# est-aszfy: one added member tests/test_deferred_hold_pick_aszfy.py; no
+# removals or mode changes; 751 members.
+# Sweep-c advisory/wait/refusal helper pins (est-oe7dy): one added source member
+# tests/test_wfcommon_contract_pins_batch15.py; no removals or mode changes; 752 members.
+APPROVED_MEMBERS_SHA256 = "240306ebc6d2d780ea6d1699b828ff46ad8d503578d5d222cb3759f88e841a13"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

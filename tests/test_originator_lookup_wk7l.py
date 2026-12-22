@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-wk7l — the originating-agent lookup must be root-normalized, root-scoped,
 and never substitute another root's answer (independent-review findings at PR #156
-head 992416a; runtime-proven by the committee's probe_originator.py).
+head 992416a; runtime-proven by the committee's probe).
 
 Findings pinned here, one check each:
   B1  a NAMED-profile home (…/profiles/<name>) must resolve through the repo's own

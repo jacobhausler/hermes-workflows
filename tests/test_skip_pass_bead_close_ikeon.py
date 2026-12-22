@@ -155,7 +155,7 @@ class SkipPassBeadClose(unittest.TestCase):
     # ---- (a) THE DEFECT: bead_close + false when + on_skip:pass must NOT
     #         book a zero-read-back done. Store says in_progress.
     def test_a_skip_pass_with_bead_close_demotes_to_typed_failed(self):
-        self.set_store(**{"est-ikeon1": {"status": "in_progress", "assignee": "gh-dispatch"}})
+        self.set_store(**{"est-ikeon1": {"status": "in_progress", "assignee": "other-seat"}})
         r = self.mk("bc-sp-a", self.skip_graph(True))
         out = self.wf("bc-sp-a")
         self.assertNotIn("WORKFLOW_DONE", out,
@@ -171,7 +171,7 @@ class SkipPassBeadClose(unittest.TestCase):
         row = rec.get("bead_close_receipt")
         self.assertIsInstance(row, dict, "measured read-back must ride the FAILED record")
         self.assertEqual(row.get("observed_status"), "in_progress")
-        self.assertEqual(row.get("assignee"), "gh-dispatch")
+        self.assertEqual(row.get("assignee"), "other-seat")
         self.assertTrue(row.get("ok") is False)
         self.assertTrue(any(a.startswith("-C ") and a.endswith("show est-ikeon1 --json")
                             for a in self.probes()),
@@ -203,7 +203,7 @@ class SkipPassBeadClose(unittest.TestCase):
     # ---- (c) honest degradation control: NO bead_close declared => today's
     #         behavior byte-identical, and NOT ONE probe argv is spent.
     def test_c_skip_pass_without_bead_close_unchanged(self):
-        self.set_store(**{"est-ikeon1": {"status": "in_progress", "assignee": "gh-dispatch"}})
+        self.set_store(**{"est-ikeon1": {"status": "in_progress", "assignee": "other-seat"}})
         r = self.mk("bc-sp-c", self.skip_graph(False))
         out = self.wf("bc-sp-c")
         self.assertIn("WORKFLOW_DONE", out)
@@ -225,7 +225,7 @@ class SkipPassBeadClose(unittest.TestCase):
     #         the store says otherwise => the NODE record demotes, the verdict
     #         it was written under does not move (#129 law).
     def test_d_on_exit_bead_close_unproven_demotes_the_node(self):
-        self.set_store(**{"est-ikeon2": {"status": "in_progress", "assignee": "gh-dispatch"}})
+        self.set_store(**{"est-ikeon2": {"status": "in_progress", "assignee": "other-seat"}})
         r = self.mk("bc-ex-d", self.exit_graph(True))
         self.wf("bc-ex-d")
         rec = self.rec(r, "post")
@@ -256,7 +256,7 @@ class SkipPassBeadClose(unittest.TestCase):
 
     # ---- (e) store says closed => the terminal commit stands, receipted.
     def test_e_on_exit_bead_close_proven_commits_done(self):
-        self.set_store(**{"est-ikeon2": {"status": "closed", "assignee": "gh-dispatch"}})
+        self.set_store(**{"est-ikeon2": {"status": "closed", "assignee": "other-seat"}})
         r = self.mk("bc-ex-e", self.exit_graph(True))
         self.wf("bc-ex-e")
         rec = self.rec(r, "post")
@@ -271,7 +271,7 @@ class SkipPassBeadClose(unittest.TestCase):
     # ---- (f) honest degradation at the terminal edge too: no declaration,
     #         no probe, the postmortem commits exactly as #129 shipped it.
     def test_f_on_exit_without_bead_close_unchanged(self):
-        self.set_store(**{"est-ikeon2": {"status": "in_progress", "assignee": "gh-dispatch"}})
+        self.set_store(**{"est-ikeon2": {"status": "in_progress", "assignee": "other-seat"}})
         r = self.mk("bc-ex-f", self.exit_graph(False))
         self.wf("bc-ex-f")
         rec = self.rec(r, "post")

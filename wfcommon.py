@@ -1616,6 +1616,63 @@ def profile_errors(nodes, launcher=None, profiles_dir=None):
     return errs
 
 
+# ---------- est-o6h56: the read-only node tool surface (ONE definition) ----------
+# A node declaring `read_only: true` may call ONLY these tools; the plugin's
+# pre_tool_call veto (__init__._read_only_fence_verdict) refuses every other tool
+# name at the tool layer, and wf.py states the same set to the child in its prompt.
+# Read/search only: no write/edit/delete tools, no shell, no code execution, no
+# delegation, no browser or desktop control, no memory/board/cron mutations.
+READ_ONLY_TOOLS = frozenset({
+    "read_file", "search_files",
+    "web_search", "web_extract",
+    "skills_list", "skill_view",
+    "session_search", "vision_analyze",
+    "lcm_grep", "lcm_recall", "lcm_load_session", "lcm_describe", "lcm_expand",
+    "lcm_expand_query", "lcm_status", "lcm_inspect", "lcm_doctor", "lcm_recent",
+    "lcm_retrieve", "lcm_compute", "lcm_compile_evidence", "lcm_evidence_pack",
+})
+
+
+def read_only_profile_errors(nodes, profiles_dir=None):
+    """est-o6h56: door-level capability gate for profile-delegated read_only nodes.
+    The read_only veto executes inside the PROCESS whose tool layer runs the child —
+    the target profile's gateway/CLI — so that profile must load this plugin
+    (plugins.enabled carries `hermes-workflows`, and no plugins.entries override
+    disables it). A target whose config cannot honour the restriction is refused
+    pre-spawn with a typed row (field `read_only`); nodes without a profile are
+    enforced by the launcher's own loaded plugin and need no check here."""
+    profiles_dir = Path(profiles_dir) if profiles_dir is not None else profiles_root()
+    errs = []
+    for n in nodes or []:
+        if not isinstance(n, dict) or n.get("type", "agent") != "agent":
+            continue
+        if n.get("read_only") is not True:
+            continue
+        prof = n.get("profile")
+        if not isinstance(prof, str) or not prof.strip() or _PROFILE_NAME_BAD.search(prof):
+            continue                       # profile_errors owns the malformed/missing row
+        cfg_path = profiles_dir / prof / "config.yaml"
+        if not cfg_path.is_file():
+            continue                       # profile_errors owns the missing-profile row
+        try:
+            cfg = _yaml_load(cfg_path.read_text(encoding="utf-8"))
+        except Exception:
+            cfg = None
+        plugins = cfg.get("plugins") if isinstance(cfg, dict) else None
+        enabled = plugins.get("enabled") if isinstance(plugins, dict) else None
+        entries = plugins.get("entries") if isinstance(plugins, dict) else None
+        entry = entries.get("hermes-workflows") if isinstance(entries, dict) else None
+        disabled = isinstance(entry, dict) and entry.get("enabled") is False
+        if not (isinstance(enabled, list) and "hermes-workflows" in enabled) or disabled:
+            errs.append({"node": n.get("id"), "field": "read_only",
+                         "msg": f"node {n.get('id')!r} declares read_only:true under profile "
+                                f"{prof!r}, but that profile's config.yaml does not enable the "
+                                "hermes-workflows plugin — the profile's tool layer cannot "
+                                "enforce the read-only surface (read_only_unsupported); "
+                                "refused pre-spawn"})
+    return errs
+
+
 def _ancestor_closure(nid, seed_after, parents, idset):
     """Transitive ancestor set of `nid` over `parents` ({id: [direct parent ids]}),
     seeded with the node's direct-parent list (`seed_after`; None rides parents[nid]).
@@ -1761,6 +1818,12 @@ AGENT_KEYS = _NODE_SHARED_KEYS | {"goal", "context", "schema", "model", "provide
               # harvest-on-death `partial` ancestor — a plain after-edge blocks on one
               # (typed fail at the wave boundary, never a silent release, never a spawn).
               "profile", "requires", "after_partial",
+              # est-o6h56: `read_only` (bool, agent only) — the node spawns under the
+              # plugin's pre_tool_call enforcement with ONLY the read/search surface
+              # (READ_ONLY_TOOLS below). Not an argv flag: the hook refuses every other
+              # tool call at the tool layer, and a profile-delegated read_only node whose
+              # target profile cannot load the plugin fails closed at the door.
+              "read_only",
               # #130: `resume_hint` (bool; absent = auto when the durable work dir holds a
               # prior attempt's artifacts) — prompt-side dead-attempt inventory on re-runs.
               "resume_hint",
@@ -2567,7 +2630,7 @@ def budget_shape_errors(b, where):
 
 
 # ---------- #475: hold-vs-wall invariant — a hold longer than every lane is a trap ----------
-# pstack-autopilot-stack receipt (2026-10-19): an owners lane with timeout 10800
+# Field receipt (2026-10-19): a lane with timeout 10800
 # serially shepherded sub-WOF runs whose operator gates could hold 86400 — mid-collection
 # lane death, discovered only at the wall. The collision is graph-statically decidable:
 # a `hold_timeout` is the ceiling of a gate's hold window, and every lane in the graph
@@ -2734,7 +2797,7 @@ def _schema_check(schema, field, report):
     sitting in defaults.schema sailed through action=validate, was baked into every
     agent node by apply_graph_defaults, and the runner boot refused it AFTER the run
     dir existed — the run died at boot in ~9 s and every claim stamp was lost
-    (receipt: runner_exit.json of run 20261111-211056-wof-pr-forge). One helper, one
+    (receipt: runner_exit.json of run 20990101-000041-fixturexxxxx). One helper, one
     fault line per occurrence, pointing at the schema path: what boot refuses can
     never reach spawn. The boot-side refusal words come from this same line, so they
     cannot drift (pinned by tests/test_defaults_schema_union.py).
@@ -2964,7 +3027,7 @@ def stamp_error_examples(errs):
 
 # #59 (fb-fix ledger 97e90c2205f17fb0) string-when-present law as ONE table
 # (WP-20/A6): a PRESENT string-typed key listed here must be a str (explicit
-# null counts as present non-str, ra-59 finding 2). The goal keys keep a
+# null counts as present non-str, #59 finding 2). The goal keys keep a
 # bespoke arm: they add an emptiness law on top of the type law.
 _STR_WHEN_PRESENT = {"gate": ("question", "context"), "agent": ("context",)}
 
@@ -3074,7 +3137,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             # double-report); after_partial/order_only: the dedicated blocks
             # below name the key (echo-meaningless / type). The skip set is the
             # old in-loop continue, hoisted.
-            _owned = {"after_partial", "order_only"}
+            _owned = {"after_partial", "order_only", "read_only"}
             if t == "agent":
                 _owned.add("wait")
             elif t == "gate":
@@ -3117,6 +3180,16 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             elif not isinstance(n["after_partial"], bool):
                 E(nid, "after_partial", "after_partial must be a boolean "
                                         "(true = this node consumes a partial ancestor's harvest)")
+        if "read_only" in n:
+            # est-o6h56: agent-only bool — a non-boolean truthy is never enough to
+            # arm a tool-layer veto. Gate/echo are refused by name, not left to the
+            # closed-key message alone.
+            if t != "agent":
+                E(nid, "read_only", "read_only is agent-only (it restricts a spawned "
+                                    "child's tool surface; gate/echo/join spawn nothing)")
+            elif not isinstance(n["read_only"], bool):
+                E(nid, "read_only", "read_only must be a boolean "
+                                    "(true = spawn this node with the read-only tool surface)")
         if "wake_tier" in n:
             # WF-GRAFT-1 (est-1f7cn): closed value set (agent/gate only — an echo
             # carries no node-subject notice, so the closed key set already refuses it
@@ -3376,7 +3449,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "hold_timeout", "hold_timeout must be a positive number of seconds")
         if t == "agent":
             # #59: non-str PRESENT goal rejected independently of truthiness
-            # (ra-59: first cut let falsy goals through); ABSENT/'' goal keeps
+            # (first cut let falsy goals through); ABSENT/'' goal keeps
             # the legacy message (test_validate_0923's pin). Context rode the
             # table pass above with the gate's question.
             if "goal" in n:
@@ -4120,11 +4193,40 @@ GRAPH_KEY_MIN_VERSION = {
     # nobody. Enforcement: wfcommon.skip_ledger at wf.py run.finalize;
     # references/grammar.md §The when-predicate carries the contract.
     "alternate_validation": "2.7.0", "skip_ok": "2.7.0",
+    # est-o6h56: `read_only` — an AGENT node key (bool; enforced by the plugin's
+    # pre_tool_call veto, wfcommon.READ_ONLY_TOOLS). Same node-key precedent as the
+    # skip-ledger pair above: the row books the grammar's floor honestly (a 2.8.x
+    # door refuses the key at every level) and costs top-level acceptance, which
+    # stays inert (a top-level `read_only` is read by nobody). Floor = next feature.
+    "read_only": "2.9.0",
+}
+
+# Scoped grammar-layer floors for NESTED authoring surfaces (2.9.0). These are
+# NOT graph-root keys: `agent.mode` and `exec.argv` live inside a node, and
+# `fanout.quorum_mode=settle` is a nested value. They are deliberately kept OUT
+# of GRAPH_KEY_MIN_VERSION / STRUCTURAL_GRAPH_KEYS so a graph-root `mode`,
+# `argv` or other nested field stays an unknown graph key; this table books the
+# release that first accepts each nested field/type/value and pairs with the
+# `requires_plugin: "2.9.0"` handshake documented in references/grammar.md.
+NESTED_GRAMMAR_MIN_VERSION = {
+    "agent.mode": "2.9.0",
+    "agent.mode=single_call": "2.9.0",
+    "node.type=exec": "2.9.0",
+    "exec.argv": "2.9.0",
+    "exec.cwd": "2.9.0",
+    "exec.timeout": "2.9.0",
+    "exec.stdin": "2.9.0",
+    "exec.parse": "2.9.0",
+    "exec.read_file": "2.9.0",
+    "exec.expect_exit": "2.9.0",
+    "include[].after": "2.9.0",
+    "fanout.quorum_mode=settle": "2.9.0",
 }
 
 # THE single structural enumeration (one table, no drift possible): the closed
 # top-level graph-key set IS the registry's key set. The door's accepted set is
-# this ∪ its own extra_keys (structural_graph_errors).
+# this ∪ its own extra_keys (structural_graph_errors). NESTED_GRAMMAR_MIN_VERSION
+# is scoped separately and MUST NOT enter this set.
 STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 
 # The truth of THIS module — what this process loaded. plugin_version() above
@@ -4132,7 +4234,7 @@ STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 # (newer files, older process) and the door must not silently pass file-truth
 # off as its own. Re-pinned at release in the SAME commit as plugin.yaml
 # (AGENTS 4d; a test gate compares them at HEAD).
-CODE_VERSION = "2.8.3"
+CODE_VERSION = "2.9.0"
 
 def _padded_eq_len(a, b):
     if a is None or b is None:
@@ -7898,7 +8000,7 @@ def agent_goal_placeholder_warnings(nodes):
     goal carrying a literal {NAME}/{item} token ships it to the prompt
     verbatim (only the fan-out render runs fmt_goal), and the scan had no
     non-fan-out caller, so the victim goal rode a live prompt
-    (20261016-113029-ra-pr-light). The door calls this SAME warn-only scan at
+    (20990101-000032-fixturexxxx). The door calls this SAME warn-only scan at
     validate/run; the fan-out path keeps its per-item item.goal_dangling
     event as the spawn-time channel, so FAN-OUT nodes are skipped here — the
     wave already self-diagnoses. Warn, never refuse: intentional literal
@@ -8557,7 +8659,7 @@ def spawn_record_live(r, nid):
     may drop a node's graph entry while its child is still running; the
     runner's _lane_kill_sweep already matches registry keys ("<node_id>:...")
     and the spawn's own driver commits the killed record, so the door must not
-    refuse a handle the runner can still act on (run 20261201-174544 stranded
+    refuse a handle the runner can still act on (run 20990101-000104-fixture stranded
     an amend 25 minutes behind exactly such an unkillable sibling). Returns the
     live identities (possibly empty): every nodes/<id>[.<i>].json with
     status=running and a live child identity. NO efp law here — a removed node
@@ -8811,7 +8913,7 @@ def seat_wait_view(per_index, now_s=None):
     # the "oldest" wait were scan luck; str(idx) is unique within the node's view,
     # so the key cannot tie (string compare, not numeric — totalness is the law,
     # naturalness isn't). Peer law is the same shape: ORDER BY COALESCE(started_at,
-    # -1) DESC, id DESC (iw-recon runRepository.ts:143/:413).
+    # -1) DESC, id DESC (the peer SQL total-order law).
     oldest = min(per_index.items(),
                  key=lambda kv: (str(kv[1].get("since") or ""), str(kv[0])))[1]
     start = _iso_epoch(oldest.get("since"))
@@ -9608,7 +9710,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # sys-wt3cck: WHICH nodes died-but-were-harvested — the honest fold lets a
     # validate-clamped or harvest-validated death READ done, so it is absent from
     # failed_nodes and used to let completed launder it too (run
-    # 20261103-171453-b2p-sysizvfq9: push-pr died, the run reported done). Derived
+    # 20990101-000039-fixturexxxxxx: push-pr died, the run reported done). Derived
     # here from the SAME states/recs fold through the ONE predicate (sys-5lnm17
     # derive-not-stored law): masked runs on disk flip with no migration.
     completed_over_dead_node = [
@@ -9871,7 +9973,7 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None, records=Non
     never collide because a title embeds the run id and the item index.
 
     bd_2026-11-13-cj2 (revision repair, mixed-revision counterexample
-    receipts/ship20-recovery/cj2-mixed-revision-4abf5a7c.log): callers that already
+    from a captured incident replay): callers that already
     hold the committed revision their response publishes (dashboard._view) pass it
     as `graph` — the claim pass then validates session authority against THAT
     snapshot and reads no graph file, so one response carries one revision. An
@@ -9986,7 +10088,7 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None, records=Non
     # attempt-suffix stamp (historical/id-less schemas) gain NO key: the
     # documented last-entry fallback stands byte-identical there.
     # bd_2026-11-13-cj2 (Wave G, captain pending-amend counterexample,
-    # receipts/ship20-recovery/cj2-pending-amend-review.py red at 559ae1fe): a raw
+    # replayed red at 559ae1fe): a raw
     # record skey names only the generation the record was written against. A
     # fingerprint-changing amend re-queues the node (pending, stale_of_amend) while
     # the OLD record survives byte-identical — the pane still offered the superseded
@@ -10464,7 +10566,7 @@ def resolve_item_chat(r, nid, published_output, items, groups, graph=None, byid=
     explicit absence) together. The dashboard calls this AFTER the response's
     events read, so a correction or commit that landed mid-view cannot ship a
     paint riding one generation while the chat rides another (the paired
-    schedules at receipts/ship20-recovery/cj2-inverse-b6abba5f: fold-then-events
+    schedules in a captured incident replay: fold-then-events
     answers the done chip with the superseded `#a0`; a rebind without a repaint
     answers the running chip with the later `#a1` — read order alone never
     reconciles two decisions).
@@ -11122,9 +11224,61 @@ def _author_view(n, defaults):
     return out
 
 
+def is_prune_skip(rec):
+    """True when `rec` is a committed PRUNE-SKIP receipt: status `skipped` from
+    the prune law, not from an on_fail catch. The three prune shapes are the
+    cascade (`output.skipped == "all deps pruned"`), the gate `when`-false skip
+    (`output.gate == "skipped"`, gate_skip_output) and the agent `when`-false
+    skip (no output). An `on_fail: "skip"` catch carries
+    `output.skipped == "on_fail"` — failure recovery, not pruning — and never
+    matches."""
+    if not isinstance(rec, dict) or rec.get("status") != "skipped":
+        return False
+    out = rec.get("output")
+    if out is None:
+        return True                       # agent when:false skip (ms 0, no output)
+    if not isinstance(out, dict):
+        return False
+    if out.get("gate") == "skipped":
+        return True                       # gate when:false skip (on_skip: prune)
+    return out.get("skipped") == "all deps pruned"
+
+
+def revive_prune_skips(r, nodes, byid, memo=None):
+    """est-6wulk: reset to PENDING every node whose committed receipt is a
+    prune-skip and whose efp is stale under `byid` (the amend re-run that
+    caused it). Removing the receipt IS the pending fact (`node_rec`'s
+    stale == pending model) — a raw-record reader no longer sees a stale
+    `skipped: all deps pruned` fact that only an efp recomputation can refute,
+    and a later amend back to the old def (ABA) cannot resurrect the old skip.
+    Valid (current-efp) skip receipts are untouched. Returns the revived ids in
+    graph order."""
+    r = Path(r)
+    out = []
+    for n in nodes:
+        nid = n.get("id") if isinstance(n, dict) else None
+        if not isinstance(nid, str) or not nid:
+            continue
+        p = r / "nodes" / f"{nid}.json"
+        # ONE validity rule: node_rec's stale == pending (it also honors the
+        # legacy no-efp chain law); a current receipt of any other status stays.
+        if node_rec(r, n, byid, memo=memo)[0] != "pending":
+            continue
+        rec = jload(p)
+        if not is_prune_skip(rec):
+            continue
+        try:
+            p.unlink()
+        except OSError:
+            continue
+        out.append(nid)
+    return out
+
+
 def amend_preview(r, new_nodes, new_defaults=None):
-    """{added, removed, changed, changed_fields, will_rerun, unchanged, will_reset_running,
-    will_keep_running, runner_live?, invalidate_committed} for a proposed graph
+    """{added, removed, changed, changed_fields, will_rerun, revive_skipped, unchanged,
+    will_reset_running, will_keep_running, runner_live?, invalidate_committed} for a
+    proposed graph
     against the run dir's committed
     graph and node records. `new_nodes` are the BAKED replacement defs and
     `new_defaults` the replacement graph's defaults block (both from the door's
@@ -11134,6 +11288,12 @@ def amend_preview(r, new_nodes, new_defaults=None):
     Unchanged done records replay-skip. Other never-committed nodes stay out unless
     they descend from added/changed work. Read-only (the runner liveness probe is a
     non-blocking flock read; no files are written).
+
+    `revive_skipped` (est-6wulk): the prune-skipped descendants this amend's
+    re-run revives — committed receipts that are prune-skips (`skipped: all deps
+    pruned`, gate/agent `when` false) and stale under the new graph. Apply
+    resets them to pending (removes the receipt) so the next runner tick
+    re-evaluates them; on_fail skip catches are not prune-skips.
 
     `will_reset_running` (#366, certained by est-sy342.38): every node whose
     on-disk record is a LIVE SPAWN record (status="running") that this applied
@@ -11183,6 +11343,7 @@ def amend_preview(r, new_nodes, new_defaults=None):
                and n["id"] not in new_ids]
     kids = _downstream(byid)
     status, committed_mismatch, def_drift, live_reset, live_keep = {}, set(), set(), set(), set()
+    prune_skip_stale = set()   # est-6wulk: stale prune-skip receipts this amend revives
     # est-sy342.38: ONE liveness observation per preview (same call the door's
     # status read uses), taken lazily only if a live record shows up below.
     _live_seen = []          # running records observed; truthy => probe once
@@ -11196,6 +11357,8 @@ def amend_preview(r, new_nodes, new_defaults=None):
             receipt[n["id"]] = rec
         if st == "pending" and _is_committed_status((rec or {}).get("status")):
             committed_mismatch.add(n["id"])  # committed but efp-stale
+            if is_prune_skip(rec):
+                prune_skip_stale.add(n["id"])   # est-6wulk: revived, not a work receipt
         elif st == "pending" and (rec is None or rec.get("status") == "running"):
             # never committed (pending, or RUNNING with only the spawn-time record):
             # the reset class is named below regardless of def drift; the def compare
@@ -11229,6 +11392,11 @@ def amend_preview(r, new_nodes, new_defaults=None):
         will.add(x)
         stack.extend(kids.get(x, []))
     will_rerun = [n["id"] for n in new_nodes if n["id"] in will]
+    # est-6wulk: the prune-skipped descendants this amend's re-run revives —
+    # stale prune-skip receipts reset to pending at apply so the next tick
+    # re-evaluates them (the amend preview names them for the operator).
+    revive_skipped = [n["id"] for n in new_nodes
+                      if n["id"] in will and n["id"] in prune_skip_stale]
     unchanged = [n["id"] for n in new_nodes
                  if status[n["id"]] in ("done", "skipped", "partial") and n["id"] not in will]
     will_reset_running = [n["id"] for n in new_nodes if n["id"] in live_reset]
@@ -11333,7 +11501,8 @@ def amend_preview(r, new_nodes, new_defaults=None):
         changed_fields.append({"node": _nid, "fields": _flds})
     return {"added": added, "removed": removed, "changed": changed,
             "changed_fields": changed_fields,
-            "will_rerun": will_rerun, "unchanged": unchanged,
+            "will_rerun": will_rerun, "revive_skipped": revive_skipped,
+            "unchanged": unchanged,
             "will_reset_running": will_reset_running,
             "will_keep_running": will_keep_running,
             # est-sy342.38: the certainty split is self-describing — the two
@@ -12968,7 +13137,7 @@ def admission_broker_stamp(path, runner, outcome, ms=None, now=None):
 
 
 # ---------- est-5k3dv.1.3 S3 meter rows: ONE append law for runner and hook ----------
-# METER-ROW.md fixes the file name and the row shape; the runner writes `admit` and
+# The meter row contract fixes the file name and the row shape; the runner writes `admit` and
 # `record` rows, the door's pre_tool_call fence leg writes `fence` rows. Both go
 # through meter_append so the ONE line-atomic append (O_APPEND, one os.write) and
 # the fail-open contract live in one place. Nothing on the spawn path READS these

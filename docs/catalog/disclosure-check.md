@@ -2,21 +2,23 @@
 
 Verification of the catalog submission disclosure for `hermes-workflows`
 (fix for NousResearch/hermes-agent#122099). Every clause below is checked
-against the source at this commit; `file:line` cites are exact at audit
-time; the cites below were re-pinned and re-read against the v2.8.0 tree
-(the 2.8.0 release adds starter graphs and documentation only; core code lines are
-unchanged from v2.7.3), and the last full re-pin before that was the v2.1.1
-cut. The 2.8.3 patch release adds bug fixes and documentation; its line cites were
-not re-pinned, so trust the clause, not the line number (AGENTS.md 4d requires
-re-pinning at every release cut).
+against the source at this commit. Every `file:line` cite below was re-read and
+re-pinned for the 2.9.0 release; AGENTS.md 4d requires that at each release cut.
 
-**Verdict: verified — with one correction.** An earlier draft disclosure said
-the plugin makes "no network calls of its own". Unqualified, that is
-misleading: the run/amend submit path issues one provider liveness ping per
-distinct explicitly-pinned route through Hermes' core auxiliary client, and
-child agents make provider calls with the inherited environment. The
-corrected disclosure text (below) is what the catalog PR body must quote.
-No other clause needed correction.
+**Verdict: verified — with three corrections to earlier text.**
+
+1. An early draft said the plugin makes "no network calls of its own". That is
+   misleading: the run/amend submit path pings each distinct explicitly pinned
+   route through Hermes' core auxiliary client, and child agents make provider
+   calls (section 5).
+2. The text up to 2.8.3 said the plugin does no credential-store reads. That has
+   been wrong since 2.7.3: when a seat names providers, the submit path asks
+   core's own auth readers which providers have a credential. It keeps provider
+   names only (section 5).
+3. 2.9.0 adds the `exec` node type, a second way for a graph author to run a
+   fixed command outside Hermes tool approval (section 3).
+
+The catalog PR body must quote the corrected text below.
 
 ## 1. Detached runner
 
@@ -33,7 +35,8 @@ No other clause needed correction.
   its own `wf.pid` at flock admission (`wf.py ready_stamp`) and announces it on
   the door's ready pipe; the door never writes `wf.pid` (it may return the
   observed pid). No plugin-disable kill hook exists: `register()` registers
-  the skill, the tool, the `/wf` command and ADVISORY hooks — none of them a
+  the skill, the tool, the `/wf` command and hooks — advisory, except
+  `pre_tool_call`, which can refuse a workflow child's tool call — none of them a
   plugin-disable kill hook; `plugin.yaml` `provides_tools` lists only
   `workflow`.
 - Claim boundary (verified limitation): double-fork + `setsid` changes parenting
@@ -44,14 +47,20 @@ No other clause needed correction.
   restart) still reaches caller, runner and children alike. Surviving an
   enclosing service/cgroup cleanup is out of scope for this claim.
 - A run ends at a graph boundary (`held`/`done`/`failed`/`stopped`) or on
-  `workflow stop`: the door writes `stop.request` (`__init__.py:7457-7481`,
-  write at 7477), the runner's stop watcher consumes it and killpgs every
-  registered child group (`wf.py:16382-16430`, killpg at 16419-16423), and
-  the stop Event is re-checked at every boundary and before every spawn
-  (`wf.py:10178`, `wf.py:11386-11405`).
+  `workflow stop`: the door writes `stop.request` (`act_stop`,
+  `__init__.py:8035-8062`, write at 8056), the runner's stop watcher sees it and
+  killpgs every registered child group (`wf.py:16971-17014`, killpg at
+  17001-17006), and the stop Event is re-checked at every boundary
+  (`wf.py:17108-17122`) and at the launch instant of every agent spawn
+  (`wf.py:11816-11817`, `wf.py:12058-12065`). An `exec` command already running
+  is not in that child registry: it ends on its own or at its `timeout`
+  (300 s at most).
 - Qualification kept honest: host shutdown or a process supervisor can still
-  kill the detached runner; interrupted runs resume via an explicit `wait`
-  (respawn), not an external scheduler.
+  kill the detached runner. Where core cron is available, the accepted-launch
+  watchdog (`hermes-workflows-tick`) is armed best-effort and idempotently and
+  can automatically revive eligible interrupted runners (unfinished runs with
+  no verified live runner); explicit `wait` remains the fallback, not an
+  external scheduler.
 
 ## 2. Agent-child argv and environment
 
@@ -60,37 +69,62 @@ No other clause needed correction.
 > the runner environment plus workflow IPC variables."
 
 - Verified: base argv `[…, "chat", "--query-file", <prompt>, "--oneshot",
-  "-Q", "--source", "workflow"]` at `wf.py:11111` (with a leading `-p <profile>`
+  "-Q", "--source", "workflow"]` at `wf.py:11483` (with a leading `-p <profile>`
   when the node names a teammate); conditional
-  `--continue/--create-if-missing` at `wf.py:11117`, `--display-title` at
-  `wf.py:11141`, `-m`/`--provider` at `wf.py:11149-11150`. Since the est-2fdpl
-  port (v2.1.1) the creation pairs are NEVER stripped on the resume shape;
-  `--max-turns`/`--reasoning` are never built (runner-side caps, SLIM-30 WP-10);
-  the retired `run_budget`/`toolsets` keys have no argv face at all.
+  `--continue/--create-if-missing` at `wf.py:11497` and `-m`/`--provider` at
+  `wf.py:11548-11549`. A `mode: "single_call"` node adds `-t ,`, the CLI's empty
+  toolset selection (`wf.py:11488-11489`, `wfcommon.py:2423`).
+- Four flags ride only when the child CLI's `chat --help` probe succeeds and
+  its exact help table lists them: `--display-title` (`wf.py:11521`),
+  `--max-provider-requests` (`wf.py:11527-11547`), `--managed`
+  (`wf.py:11670-11672`) and `--in <node work dir>` (`wf.py:11686-11688`).
+  `--managed` and `--in` are also gated off when `WORKFLOW_CHILD_MANAGED` is
+  `0` (that off-switch skips the probe and keeps the pre-managed argv
+  byte-identical).
+- The creation flags `-m`, `--provider` and `-t` are dropped from the argv when
+  this spawn resumes a titled session the runner already created, because that
+  session has already fixed them (`wf.py:11594-11635`, `wf.py:5177`).
+- `--max-turns`/`--reasoning` are never built. An authored `max_turns` is an
+  advisory cue: the runner sends the child one "budget left" line shortly before
+  the cap (`_budget_cue_inject`, `wf.py:4456`, called at `12321-12326`); the core
+  session policy owns its own turn cap. `timeout` bounds the runner's wait on the
+  child, not gateway-side requests. The retired `run_budget`/`toolsets` graph keys
+  have no argv face at all.
 - Environment: `dict(os.environ, HERMES_HOME=…, HERMES_QUIET_TURN_REPORT_FILE=…,
-  HERMES_WF_STEER_* IPC, HERMES_WF_RUN_ID)` at `wf.py:11288-11321`; optional
-  `HERMES_WRITE_SAFE_ROOT` extension at `wf.py:11326-11337`; spawn with
-  `env=env, cwd=<child work dir>, start_new_session=True` at `wf.py:11683-11687`.
+  HERMES_WF_STEER_* IPC, HERMES_WF_RUN_ID, …)` at `wf.py:11712-11745`; optional
+  `HERMES_WRITE_SAFE_ROOT` extension at `wf.py:11756-11766`; spawn with
+  `env=env, cwd=<child work dir>, start_new_session=True` at `wf.py:12113-12117`.
+  A node that names a `profile` gets a short allow-list instead of the full
+  copy, so the launcher's provider keys are not forwarded (`wf.py:11800-11810`).
 - The launcher comes ONLY from operator-controlled sources — owner setting
   `hermes_bin`, env `HERMES_WF_HERMES_BIN`, PATH resolution and
-  install-location candidates (`wfcommon.py:1014-1053`) — never from tool
+  install-location candidates (`wfcommon.py:1186-1224`) — never from tool
   arguments: the tool schema has no
   `hermes_bin`, and a caller that still passes it is dropped in silence as one of
   the retired-and-inert keys (`__init__.py` `_ACTION_INERT_KEYS`) exactly as 2.7.x
   dropped it — the value is unreachable from the launch path, covered by
   `tests/test_launcher_config.py`.
 
-## 3. Machine gate `wait.until_argv`
+## 3. Machine gate `wait.until_argv` and `exec` nodes
 
-> "A graph-authored gate `wait.until_argv` executes a fixed argv command
-> without a shell directly in the runner, outside Hermes tool approval."
+> "A graph-authored gate `wait.until_argv`, and a graph-authored `exec` node,
+> each execute a fixed argv command without a shell directly in the runner,
+> outside Hermes tool approval."
 
-- Verified: validation requires a non-empty argv LIST, never a shell string
-  (`wfcommon.py:7251-7286` `wait_spec_ok`); execution is
+- Gate, verified: validation requires a non-empty argv LIST, never a shell string
+  (`wfcommon.py:7825-7859` `wait_spec_ok`); execution is
   `_aux_run(w["until_argv"], timeout=budget, cwd=str(run), env=<probe env>)`
-  in-process at `wf.py:15819-15822` — a `subprocess.run`-shaped helper that
-  opens no shell and runs the probe in its own group (`wf.py:8552-8570`). It
-  does not pass through Hermes tool approval; the graph author
+  in-process at `wf.py:16414-16416` — a `subprocess.run`-shaped helper that
+  opens no shell and runs the probe in its own group (`wf.py:8856-8875`).
+- `exec` node, verified (new in 2.9.0): the same argv-list rule and the same
+  check that the program lives under a stable install root
+  (`wfcommon.py:3673-3714`, `argv_residency` at `wfcommon.py:7750`); `cwd` and
+  `read_file` must stay inside the run directory (`wfcommon.py:7813-7822`,
+  re-checked at run time at `wf.py:15557-15563` and `wf.py:15607-15622`). The
+  command is a plain `Popen(argv, …)` in its own process group with the runner's
+  environment (`wf.py:15568-15570`), bounded by `timeout` (default 60 s, at most
+  300 s, `wfcommon.py:2054-2055`).
+- Neither passes through Hermes tool approval; the graph author
   is the trust boundary — flagged explicitly for reviewers.
 
 ## 4. State location
@@ -98,64 +132,90 @@ No other clause needed correction.
 > "Run state is stored under `$HERMES_HOME/workflows/`."
 
 - Verified: `runs_root()` resolves owner `settings.runs_root` > `WF_RUNS_ROOT`
-  > `$HERMES_HOME/workflows` (`wfcommon.py:1303-1309`; the same resolver serves
+  > `$HERMES_HOME/workflows` (`wfcommon.py:1475-1480`; the same resolver serves
   the runner and the dashboard read model, `dashboard/plugin_api.py:37-40`);
   the clause names the default location.
 
 ## 5. Network, cron, credentials — the corrected clause
 
 > "The plugin arms exactly one self-terminating core cron watchdog
-> (`hermes-workflows-tick`, `no_agent` — armed idempotently by every accepted
-> launch, deleted by the tick itself once no run stays active) and opens no
-> sockets or credential store reads of its own beyond a wake POST to core's
-> configured api_server (loopback by default); however,
-> run/amend may issue one provider liveness request per distinct explicitly
-> routed model through Hermes' core auxiliary client, child agents may make
-> provider/tool calls with inherited environment, Desktop uses the Hermes
-> plugin REST API, and gate commands inherit the runner environment."
+> (`hermes-workflows-tick`, `no_agent` — armed best-effort and idempotently on
+> accepted launches where core cron is available, deleted by the tick itself
+> once no run stays active). It can automatically revive eligible interrupted
+> runners, with explicit `wait` as the fallback. Wakes, steers and stops use the
+> native local gateway paths (core's gateway client or the gateway's local
+> control socket); if native admission is unavailable, the one outbound HTTP
+> request the plugin builds itself is a wake fallback POST to core's configured
+> api_server (loopback by default). Provider liveness pings and catalog reads go
+> through Hermes' core auxiliary client's own network path, not a plugin-built
+> request. The plugin opens no other network connection of its own. Submitting a
+> graph may ping each explicitly routed model through Hermes' core auxiliary
+> client, and may ask core's own auth readers which providers have a credential;
+> it keeps provider names only. Child agents may make provider/tool calls with
+> the inherited environment, Desktop uses the Hermes plugin REST API, and gate
+> and `exec` commands inherit the runner environment."
 
-- No provider sockets of its own: the only DIRECT outbound request is the
-  wake POST to core's own api_server at its configured host — loopback is
-  the default, not a destination restriction: `wfcommon.py:908-937`
-  (`wake_http_endpoint`) reads `platforms.api_server.host` / `API_SERVER_HOST`
-  and only normalizes wildcard binds (`urllib.request` imports `wf.py:30-31`,
-  no-redirect opener `wf_notice.py:415-421` used at `wf.py:1444`, POST
-  `wf.py:1437-1444`). It fires when native wake admission is unavailable and
-  for owner platforms that never enter
-  native admission (`wf.py:1428-1430`); provider traffic rides the
-  core auxiliary client (next bullet). Zero `fetch(` in
+- Wakes, steers and stops: the native local gateway path is core's own client,
+  `hermes_cli.gateway_client.connect_gateway` (`wake_native.py:96-100`). Ending a
+  finished run's leftover child turn may also use the gateway's local control
+  socket (`wf.py:10114-10123`). The only HTTP request the plugin builds itself —
+  distinct from the provider ping/catalog reads that ride the core auxiliary
+  client's network path below — is the fallback wake POST to core's
+  api_server at its configured host — loopback is the default, not a destination
+  restriction: `wfcommon.py:1080-1109` (`wake_http_endpoint`) reads
+  `platforms.api_server.host` / `API_SERVER_HOST` and its key, and only
+  normalizes wildcard binds. The runner sends it at `wf.py:1429-1444` with a
+  no-redirect opener (`wf_notice.py:415-420`); the busy-owner notice spool sends
+  the same POST at `notice_spool.py:697-713`. It fires when native admission is
+  unavailable and for owner platforms that never enter native admission
+  (`wf.py:1389-1428`). Zero `fetch(` in
   `desktop/plugin.js`/`dashboard/plugin_api.py`, zero `requests` imports —
   verified by grep at audit time.
 - Auxiliary liveness ping: soft-imported `agent.auxiliary_client.call_llm`
-  (`__init__.py:1529-1533` `_import_call_llm`) with `max_tokens=1` per distinct
-  explicit (provider, model) route (`__init__.py:1801-1812` dedupes by route,
-  `__init__.py:1724-1736` is the one call), invoked from the shared
-  run/amend submit tail (`__init__.py:1795-1812`, call sites `__init__.py:1808`
-  and `__init__.py:1984`). This uses the core client,
-  i.e. core's network path and seat configuration — the qualification the
-  original draft omitted.
+  (`__init__.py:1577-1581` `_import_call_llm`) with `max_tokens=1`
+  (`__init__.py:1772-1784` is the one in-process call; `__init__.py:1675-1702`
+  and `1727-1770` are the same call in the Hermes venv's Python when the serving
+  process has no core). `_route_liveness_ping` (`__init__.py:1832-1865`) sends
+  one per distinct explicit (provider, model) route and runs on the shared
+  run/amend submit tail (`__init__.py:5246`, `__init__.py:7733`). A ping that
+  answers also reads that provider's model list through core
+  (`__init__.py:1635-1646`). Two more cases ping: checking whether a model marked
+  out of quota has recovered (`__init__.py:2205-2206`) and trying the operator's
+  configured substitute routes when a pinned route is dead
+  (`__init__.py:2029-2036`). All of it uses the core client, i.e. core's network
+  path and seat configuration.
+- Credential evidence: when the seat's config names providers, the submit path
+  checks an author's `provider` claim against the providers core can use
+  (`_provider_unrouted_claims`, `__init__.py:2481-2541`). It gets that list from
+  core's own auth readers, without a refresh or a network call
+  (`_offline_core_provider_ids`, `__init__.py:2292-2363`; credential pool read at
+  2303). Only the provider names leave that function
+  (`_credentialed_provider_catalog`, `__init__.py:2366-2440`); no key or token is
+  returned, logged, or written. Children inherit the runner's environment
+  (`wf.py:11712`; the shorter list for `profile` nodes is in section 2), and ping
+  error notes are key-redacted (`__init__.py:1575`, used at `1612` and `1762`).
 - Watchdog tick cron: ONE core cron job keyed by name (`cron_bridge.py:49`
   `TICK_NAME`), `no_agent=True`, `prompt=None` — the job's stdout is its result;
-  it wakes no agent. Arming is find-then-create at the accepted-launch tail
-  (`__init__.py:4462` `_arm_from_launch`, called at `4883-4890` →
-  `runner_watchdog.py:106-110` → `cron_bridge.py:164-179` `ensure_tick`),
-  idempotent by name. The job runs an
+  it wakes no agent. Arming is best-effort and idempotent, find-then-create at
+  the accepted-launch tail (`__init__.py:4889-4910` `_arm_from_launch`, called
+  at `5322` and `5329` → `runner_watchdog.py:110-117` →
+  `cron_bridge.py:185-204` `ensure_tick`), and runs only where core cron is
+  importable: a failed arm never fails a launch, and a core-less host degrades
+  to `armed:false` so explicit `wait` remains the revival fallback. The job runs an
   argument-free bash shim under `$HERMES_HOME/scripts/` that execs
-  `wf.py tick` (`cron_bridge.py:129` `write_shim`, `wf.py:18212`). Cadence
+  `wf.py tick` (`cron_bridge.py:147` `write_shim`, `wf.py:18996-19001`). Cadence
   `every 2m` by default (`cron_bridge.py:50`), overridable by
   `WF_TICK_SCHEDULE` env or config `workflows.tick_schedule`
-  (`cron_bridge.py:81-119`). The tick body revives dead-runner runs, re-arms
-  while any run stays active, and deletes the job itself at drain — deletion,
-  never disable (`runner_watchdog.py:498`, `cron_bridge.py:183-193`
-  `teardown_tick`). Between runs there is no job row to fire: zero idle wakes
-  is structural, not a polling promise. A host without core cron degrades
-  silently (`cron_bridge.py:56-71`).
-- No credential-store access: the plugin never reads a secret store or
-  credential file; children merely inherit the runner's environment
-  (`wf.py:11288`), and ping error notes are key-redacted
-  (`__init__.py:1564`, `__init__.py:1714`).
+  (`cron_bridge.py:100-137`). The tick body automatically revives eligible
+  interrupted runs (pending or interrupted with no verified live runner; a red
+  admission door defers the respawn to the next tick), re-arms while any run
+  stays active, and deletes the job itself at drain — deletion, never disable
+  (`runner_watchdog.py:508`, `cron_bridge.py:207-218` `teardown_tick`). Between
+  runs there is no job row to fire: zero idle wakes is structural, not a polling
+  promise. A host without core cron degrades to `armed:false`
+  (`cron_bridge.py:76-90`) and explicit `wait` remains the fallback.
 - Desktop talks only to the plugin's own dashboard API through the SDK
-  (`desktop/plugin.js:8654` — `ctx.rest`); no direct HTTP.
+  (`desktop/plugin.js:8689` — `ctx.rest`); no direct HTTP.
 
 ## 6. Desktop gate answer (maintainer ask #122099, teknium1)
 
@@ -171,8 +231,8 @@ No other clause needed correction.
   record (no hydration, no submit, no resume). The audit above stands as the
   historical record of the shipped-then-retired contract.
 - Grep-verified at audit time (historical): zero `document.`, zero
-  `querySelectorAll` outside the component's own `el` subtree
-  (`desktop/plugin.js:914,925` at audit time), zero `window.dispatchEvent`,
+  `querySelectorAll` outside the component's own `el` subtree, zero
+  `window.dispatchEvent`,
   zero `hermes:composer-submit`, zero `localStorage` writes, in the gate
   path.
 - Behavior test (current): `tests/test_composer_owner.mjs` — the host spy

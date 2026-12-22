@@ -35,11 +35,11 @@ class Ctx:
     def get_config(self, k, d=None): return self.t if k == "models" else d
 
 SEAT = {"default": "seat-default", "aliases": {
-    "sol": "openai-codex/gpt-5.3-codex",          # provider-qualified alias
-    "plain": "qwen38-next",                        # bare alias — no provider to inherit
+    "sample": "openai-codex/gpt-5.3-codex",          # provider-qualified alias
+    "plain": "fixture-worker",                        # bare alias — no provider to inherit
     "codexmax": "openai-codex/gpt-5.6",            # codex gpt-5.6 family
 }}
-door._CTX = Ctx({"worker": "qwen38-next", "codex-tier": "openai-codex/gpt-5.3-codex"})
+door._CTX = Ctx({"worker": "fixture-worker", "codex-tier": "openai-codex/gpt-5.3-codex"})
 door._seat_model_cfg = lambda: SEAT
 
 V = lambda nodes: wfcommon.validate_graph_errors(nodes)
@@ -48,7 +48,7 @@ V = lambda nodes: wfcommon.validate_graph_errors(nodes)
 # 'minimal' is in the GLOBAL set (so the old global check passed) but codex legacy
 # routes reject it → the door must reject with the supported list + nearest suggestion.
 err, table, routes = door._resolve_models([
-    {"id": "a", "type": "agent", "goal": "x", "model": "sol", "reasoning": "minimal"}])
+    {"id": "a", "type": "agent", "goal": "x", "model": "sample", "reasoning": "minimal"}])
 check("door rejects 'minimal' on a codex route", err is not None and "minimal" in str(err)
       and "supported:" in str(err), err)
 check("per-route error carries the supported list", err is not None
@@ -58,14 +58,14 @@ check("per-route error suggests the nearest level (no silent downgrade)",
 
 # a valid level for the resolved route passes at the door
 err, table, routes = door._resolve_models([
-    {"id": "a", "type": "agent", "goal": "x", "model": "sol", "reasoning": "high"}])
+    {"id": "a", "type": "agent", "goal": "x", "model": "sample", "reasoning": "high"}])
 check("door accepts a route-supported level", err is None, err)
 # 'max' exists globally; gpt-5.6 codex supports it, legacy codex does not
 err, _, _ = door._resolve_models([
     {"id": "a", "type": "agent", "goal": "x", "model": "codexmax", "reasoning": "max"}])
 check("gpt-5.6 codex route accepts 'max'", err is None, err)
 err, _, _ = door._resolve_models([
-    {"id": "a", "type": "agent", "goal": "x", "model": "sol", "reasoning": "max"}])
+    {"id": "a", "type": "agent", "goal": "x", "model": "sample", "reasoning": "max"}])
 check("legacy codex route rejects 'max' with suggestion", err is not None and "xhigh" in str(err), err)
 # no model at all → seat default route unknown to the door → global-set fallback
 err, _, _ = door._resolve_models([
@@ -78,11 +78,11 @@ err, _, _ = door._resolve_models([
 check("explicit provider + model validated per route", err is not None and "minimal" in str(err), err)
 # 'none' is supported everywhere on these routes
 err, _, _ = door._resolve_models([
-    {"id": "a", "type": "agent", "goal": "x", "model": "sol", "reasoning": "none"}])
+    {"id": "a", "type": "agent", "goal": "x", "model": "sample", "reasoning": "none"}])
 check("'none' passes on codex legacy route", err is None, err)
 
 # ---------- #1a provider INHERITED from the alias ----------
-n = {"id": "a", "type": "agent", "goal": "x", "model": "sol"}
+n = {"id": "a", "type": "agent", "goal": "x", "model": "sample"}
 err, table, routes = door._resolve_models([n])
 check("provider inherited: node def carries it", err is None and n.get("provider") == "openai-codex", (err, n))
 check("routes show the resolved provider", routes and routes["a"]["resolved"]["provider"] == "openai-codex"
@@ -106,9 +106,9 @@ err, _, _ = door._resolve_models([n4])
 check("explicit provider never overridden", err is None and n4["provider"] == "groq", (err, n4))
 
 # ---------- #1c unknown alias → near-miss suggestions ----------
-err, _, _ = door._resolve_models([{"id": "a", "type": "agent", "goal": "x", "model": "sol1"}])
+err, _, _ = door._resolve_models([{"id": "a", "type": "agent", "goal": "x", "model": "sample1"}])
 check("unknown alias suggests a near-miss", err is not None and "did you mean" in err
-      and "sol" in err, err)
+      and "sample" in err, err)
 err, _, _ = door._resolve_models([{"id": "a", "type": "agent", "goal": "x", "model": "workr"}])
 check("unknown tier suggests a near-miss", err is not None and "worker" in err, err)
 err, _, _ = door._resolve_models([{"id": "a", "type": "agent", "goal": "x", "model": "zzz-qqq-xxx"}])
@@ -189,7 +189,7 @@ check("act_run: graph invalid → errors[{node,field,msg}] list",
       "error" in out and any(set(e0) >= {"node", "field", "msg"} for e0 in out.get("errors", [])), out)
 check("act_run fail-closed, no run dir", before == after, (before, after))
 out = door.act_run({"graph": {"name": "rsn", "nodes": [
-    {"id": "a", "type": "agent", "goal": "x", "model": "sol", "reasoning": "minimal"}]}})
+    {"id": "a", "type": "agent", "goal": "x", "model": "sample", "reasoning": "minimal"}]}})
 check("act_run rejects per-route reasoning before spawn",
       "error" in out and "not supported by route" in out.get("error", ""), out)
 after2 = set(p.name for p in root.glob("*")) if root.exists() else set()

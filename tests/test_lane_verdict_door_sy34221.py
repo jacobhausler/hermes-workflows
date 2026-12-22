@@ -2,7 +2,7 @@
 """est-sy342.21 — the clean-lane verdict reaches the DOOR, and the boot scan is
 scoped to the lanes that will actually re-run.
 
-Field shape (live 2.3.1, run 20261205-160817-rc11-reskin-v2): `workflow amend` on
+Field shape (live 2.3.1, run 20990101-000070-fixturexxxxxxx): `workflow amend` on
 an INTERRUPTED run answered `applies: runner respawned` and nothing else; the
 respawned boot then refused with lane_wreckage (offender `pen` already `done` and
 replay-skipped), the run kept reading interrupted, `redrive` answered "not failed",

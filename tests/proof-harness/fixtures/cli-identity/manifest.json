@@ -1,7 +1,7 @@
 {
   "schema": "ui2-proof-harness/cli-identity-fixtures/1",
   "captured_at": "2026-11-26",
-  "captured_by": "run 20261126-044925 driver_preflight (sandbox-exec network-denied, disposable HOME/HERMES_HOME)",
+  "captured_by": "run 20990101-000099-review-control driver_preflight (sandbox-exec network-denied, disposable HOME/HERMES_HOME)",
   "app_commit": "3412e646313a41a1a2378cd8267bac1f985feb4b",
   "launcher_bin_sha256": "24b375b4c16cf6af8fa6643588ada573d01149e0c85cfd443593ab083b5b2bf5",
   "python": "3.14.9 (native_cli env-venv, reused read-only)",
@@ -28,9 +28,9 @@
     "gateway ensure --help": 0
   },
   "files": {
-    "help.txt": "609f268e319e9c9b21115089b6b3c704f351a5bfe8a120b0a6599fa0244ce904",
+    "help.txt": "c14326f100191d3fb025d65b11a9866ccd35095eb524c216ffbfab4915c64a6f",
     "gateway-help.txt": "b6f3ed65415f5d5860969c93b249e043e7f6ff0e307346ca28e419b6149a0a5d",
     "ensure-help.txt": "372f3c72bf7ef9ebb08f5e5ba3a0aa2b7a48c76de5a1b7699f634a65dedf3839"
   },
-  "hermes_home_used_for_capture": "/private/tmp/s20dp-a0r4Hj/fresh (the top-level help embeds the live HERMES_HOME in the --ignore-user-config line; the group and leaf outputs are byte-identical to the review-banked cli-gateway-help-r.out / cli-gateway-ensure-help-r.out)"
+  "hermes_home_used_for_capture": "/home/user/hermes-home (the top-level help embeds the live HERMES_HOME in the --ignore-user-config line; the group and leaf outputs are byte-identical across capture runs)"
 }

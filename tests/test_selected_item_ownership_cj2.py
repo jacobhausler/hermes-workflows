@@ -12,14 +12,14 @@ evidence the run already records: the head's committed roster joined at the
 record's canonical index. While the sibling parks and NO aggregate exists,
 the actual panel paints its real label and goal tooltip with
 the exact chat — Amber's committed chat exposed under '#0' is the HOLD at
-receipts/ship20-recovery/cj2-sourced-row-9c42abae (dynamic witness). An
+a captured dynamic-run witness. An
 unstarted/running dynamic membership stays a placeholder live chip.
 
 LEG A2 (real runner, LIST-ROOT items_from): the SAME expansion where the
 head's committed output IS a list and the ref indexes it ('prep.0' over
 '[["Amber","Quartz"]]') — exactly the shape the runner's resolve_ref walked
 at expansion time (the two walkers must agree: the red at
-receipts/ship20-recovery/cj2-list-root-77a146fd painted '#0' / 'review '
+a captured list-root replay painted '#0' / 'review '
 pre-aggregate on a valid list root). The archival A2c control keeps an
 ABSENT path an honest absence: no roster, no guessed name — never a default.
 

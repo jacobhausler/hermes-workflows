@@ -8,7 +8,7 @@ draws the graph while it runs.
 
 Stock Hermes Agent 1.0.4 · Desktop + CLI · No core patch required · MIT
 
-![Workflows run list in Hermes Desktop](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.3/assets/workflows-list.png)
+![Workflows run list in Hermes Desktop](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.9.0/assets/workflows-list.png)
 
 *Hermes Desktop, Workflows 2.7 on stock Hermes Agent 1.0.4. Held gates stay at
 the top; completed runs keep wall-clock and token accounting.*
@@ -29,7 +29,7 @@ the top; completed runs keep wall-clock and token accounting.*
 
 ## Fan-out, and the details behind it
 
-![Expanded fan-out in a finished workflow](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.3/assets/fanout.png)
+![Expanded fan-out in a finished workflow](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.9.0/assets/fanout.png)
 
 *The `design-review` run: `scope → review ×3 → summary`, with three parallel
 lanes expanded. The run is 58k input tokens, 2.8k output, 16 API calls, and 23
@@ -38,17 +38,21 @@ tool calls in 23s wall.*
 Fan-out resolution is a policy, not only quorum. Waves of three or more default
 to an implicit majority race: un-started lanes cancel at quorum, while running
 lanes finish; waves of one or two wait for every item. Set `quorum_mode: "all"`
-to wait for every item, or `quorum: N` to race at an explicit threshold;
+to wait for every item and need a majority, `quorum_mode: "settle"` to wait for
+the whole wave and need one committed `done` or `partial` item for quorum (zero
+qualifying items fails quorum; stop, budget, policy and commit-gate outcomes
+still apply; failed items remain in `all_results`), or `quorum: N` to race
+at an explicit threshold;
 `quorum_drain_s` bounds a race's drain.
 
 ## Gates hold the run; nothing spends while it waits
 
-![A held release gate in a workflow graph](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.8.3/assets/branch-gate.png)
+![A held release gate in a workflow graph](https://raw.githubusercontent.com/jacobhausler/hermes-workflows/v2.9.0/assets/branch-gate.png)
 
 *`release-gate` stops at `approve` with the question and options in the graph.
 The answer is durable, one-shot, and recorded on the run.*
 
-Version 2.8.3. The plugin runs on stock Hermes Agent. No patched core is required
+Version 2.9.0. The plugin runs on stock Hermes Agent. No patched core is required
 for graphs, fan-out, gates, or routing through the active profile or a node's
 `profile:`. Two optional core patches add per-node explicit `model`/`provider`
 pins and typed turn-cap deaths; see
@@ -78,7 +82,7 @@ Check it before you install:
 hermes plugins info hermes-workflows
 ```
 
-When the pin is older than 2.8.3, use the release ZIP or a Git commit.
+When the pin is older than 2.9.0, use the release ZIP or a Git commit.
 
 From a Git address:
 
@@ -255,14 +259,18 @@ workflows:
 
 ## Stock Hermes, profiles, and the optional core patches
 
-Everything in the graph engine runs on stock Hermes. Two capabilities are
-optional and each has an unpatched alternative:
+The graph engine runs on stock Hermes. These node settings behave differently
+without the optional patches:
 
 | | Stock Hermes 1.0.4 | With the optional core patch |
 |---|---|---|
 | Graphs, fan-outs, gates, steer, resume, desktop view, cards | Works | Works |
 | A node that names its own `model` and `provider` | Refused at child resume (`route_inexpressible`); use a `profile:` node per route | Works with the create-policy patch |
-| A child that dies on its `max_turns` cap | `error_class: unknown`, with partial output and the child log preserved | `error_class: cap_exhausted`, with the loop's reason |
+| `mode: "single_call"` (one tools-free model response per attempt, with one possible schema correction) | Refused at child resume (`route_inexpressible`); use an ordinary agent node | Works with the create-policy patch |
+| `max_api_calls` on a node | The node runs, but the limit is not enforced; `timeout` bounds the runner's wait on the node, not provider requests | Same; neither patch adds the limit |
+| A child that dies on its core session turn cap | `error_class: unknown`, with partial output and the child log preserved | `error_class: cap_exhausted`, with the loop's reason |
+
+An authored `max_turns` is an advisory cue; the core session policy owns the actual turn cap.
 
 **Per-node model/provider pins** need a core that carries the gateway
 create-policy fix (`workflow-create-policy`, P07). Without it, choose a route by

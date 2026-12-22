@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-sy342.19 — a tool-free answer must not demote over its CLI's exit helpers.
 
-Field (run 20261206-005639-door-canary-1206): a one-node tool-free canary
+Field (run 20990101-000072-fixturexxxxxxxxx): a one-node tool-free canary
 answered correctly in 7.6 s, yet the node committed PARTIAL
 (error_class=left_live_descendants). node.tree_kill fired at child_end+3 s with
 seven pids and proof=dead — but nothing was ever KILLED: the pids were the

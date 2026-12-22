@@ -27,6 +27,13 @@ the same refusal shape — section E: cd-tracked frames (`cd .. && rm x`),
 the classes that cannot be closed soundly in the section comment beside the
 fence, never papers them over.
 
+est-o6h56 (section F) pins the read-only node veto: a node declaring
+`read_only: true` may call only `wfcommon.READ_ONLY_TOOLS` (read/search), every
+other tool name is refused at the tool layer, an ordinary node and the operator
+session are untouched, the validator admits only a boolean on an agent node,
+and a profile-delegated read_only node whose target profile cannot load this
+plugin is refused at the door (`read_only_unsupported`).
+
 Run: python3 tests/test_lane_delete_fence_sy342_74.py
 """
 import importlib.util, json, os, re, shutil, sqlite3, sys
@@ -312,6 +319,99 @@ try:
     check("E5 the bypass-class refusal carries the same shape and names the root",
           (fence("cd .. && rm -rf secrets") or {}).get("action") == "block"
           and str(WD) in (fence("cd .. && rm -rf secrets") or {}).get("message", ""))
+
+    # ---- F: est-o6h56 read_only node surface (pre_tool_call veto) -------------
+    # A node declaring read_only:true spawns with the frozen read/search surface
+    # (wfcommon.READ_ONLY_TOOLS); the same pre_tool_call hook refuses every other
+    # tool name. Ordinary nodes and non-workflow sessions are untouched.
+    (SRUN / "graph.json").write_text(json.dumps({"nodes": [
+        {"id": "node", "type": "agent", "goal": "g", "read_only": True},
+        {"id": "aliasnode", "type": "agent", "goal": "g"},
+    ]}) + "\n")
+    def hook(tool, sid=None, **args):
+        return door._lane_delete_fence(tool_name=tool, args=args, session_id=sid)
+    def blocked(r):
+        return isinstance(r, dict) and r.get("action") == "block" and bool(r.get("message"))
+    check("F1 served read_only child: write_file refuses at the tool layer",
+          blocked(hook("write_file", "local-child", path="x.py", content="x")))
+    check("F1b patch refused", blocked(hook("patch", "local-child", path="a.py",
+                                            old_string="a", new_string="b")))
+    check("F1c terminal refused", blocked(hook("terminal", "local-child", command="echo hi")))
+    check("F1d execute_code refused", blocked(hook("execute_code", "local-child", code="print(1)")))
+    check("F1e delegate_task refused (no subagent bypass)",
+          blocked(hook("delegate_task", "local-child", goal="x")))
+    check("F1f mutation-adjacent tools refused (memory, cronjob_manage, skill_manage)",
+          all(blocked(hook(t, "local-child")) for t in ("memory", "cronjob_manage", "skill_manage")))
+    check("F2 read/search tools still work (read_file/search_files/web_search/web_extract/lcm_grep)",
+          all(hook(t, "local-child", path="x") is None
+              for t in ("read_file", "search_files", "web_search", "web_extract", "lcm_grep")))
+    _m = (hook("write_file", "local-child", path="x") or {}).get("message", "")
+    check("F3 refusal names the node and the surface",
+          "read-only" in _m and "node" in _m and "read_file" in _m)
+    check("F6 unknown tool name is refused on a read_only node (allowlist, not a denylist)",
+          blocked(hook("some_future_tool", "local-child")))
+    check("F4 ordinary node (no read_only flag) untouched: write_file rides",
+          hook("write_file", "local-alias", path="x.py", content="x") is None)
+    check("F5 operator session untouched",
+          hook("write_file", "local-op", path="x.py", content="x") is None)
+    # CLI-spawned (non-gateway) child: the runner pins RUN_DIR + STEER_NODE.
+    (RUN / "graph.json").write_text(json.dumps({"nodes": [
+        {"id": "node", "type": "agent", "goal": "g", "read_only": True},
+        {"id": "plain", "type": "agent", "goal": "g"},
+    ]}) + "\n")
+    _old_sn = os.environ.get("HERMES_WF_STEER_NODE")
+    try:
+        os.environ["HERMES_WF_STEER_NODE"] = "node"
+        check("F7 CLI-spawned read_only child (env pins) refuses write_file",
+              blocked(door._lane_delete_fence(tool_name="write_file", args={"path": "x.py"})))
+        os.environ["HERMES_WF_STEER_NODE"] = "plain"
+        check("F7b CLI-spawned ordinary node rides",
+              door._lane_delete_fence(tool_name="write_file", args={"path": "x.py"}) is None)
+    finally:
+        if _old_sn is None:
+            os.environ.pop("HERMES_WF_STEER_NODE", None)
+        else:
+            os.environ["HERMES_WF_STEER_NODE"] = _old_sn
+    # grammar: read_only is an agent-only boolean; joins the node fingerprint
+    wfc = door._common
+    check("F8 validator accepts read_only:true on an agent",
+          wfc.validate_graph_errors([{"id": "a", "type": "agent", "goal": "g",
+                                      "read_only": True}]) == [])
+    _errs = wfc.validate_graph_errors([{"id": "a", "type": "agent", "goal": "g",
+                                        "read_only": "yes"}])
+    check("F8b non-boolean read_only refused",
+          any(e["field"] == "read_only" and "boolean" in e["msg"] for e in _errs))
+    _errs = wfc.validate_graph_errors([{"id": "g", "type": "gate", "question": "ok?",
+                                        "read_only": True}])
+    check("F8c gate refuses read_only by name",
+          any(e["field"] == "read_only" and "agent-only" in e["msg"] for e in _errs))
+    _errs = wfc.validate_graph_errors([{"id": "e", "type": "echo", "after": [],
+                                        "output": "x", "read_only": True}])
+    check("F8d echo refuses read_only by name", any(e["field"] == "read_only" for e in _errs))
+    check("F8e read_only participates in the node fingerprint",
+          wfc.def_hash({"id": "a", "goal": "g"})
+          != wfc.def_hash({"id": "a", "goal": "g", "read_only": True}))
+    # profile-delegated read_only: target must load the plugin, else typed refusal
+    _launcher = wfc.launcher_profile()
+    _prof = HOME / "profiles"
+    for _name, _plugs in (("offseat", "    - hermes-beads\n"),
+                          ("onseat", "    - hermes-workflows\n")):
+        (_prof / _name).mkdir(parents=True, exist_ok=True)
+        (_prof / _name / "workflow_team.json").write_text(
+            json.dumps({"accept_from": [_launcher]}) + "\n")
+        (_prof / _name / "config.yaml").write_text(
+            "plugins:\n  enabled:\n" + _plugs
+            + "model:\n  default: m\n  provider: p\n")
+    _r = door._profile_error({"nodes": [{"id": "a", "type": "agent", "goal": "g",
+                                         "profile": "offseat", "read_only": True}]})
+    check("F9 profile target without the plugin fails closed typed (read_only_unsupported)",
+          isinstance(_r, dict)
+          and any(e.get("field") == "read_only"
+                  and "read_only_unsupported" in e.get("msg", "")
+                  for e in _r.get("errors", [])))
+    check("F9b profile target that loads the plugin passes the profile gate",
+          door._profile_error({"nodes": [{"id": "a", "type": "agent", "goal": "g",
+                                          "profile": "onseat", "read_only": True}]}) is None)
 finally:
     for k, v in _SAVED.items():
         if v is None: os.environ.pop(k, None)

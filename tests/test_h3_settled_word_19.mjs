@@ -1,7 +1,7 @@
 // H3 (frame 19, 19-lifecycle-gallery) — the settled status word must clear the
 // sheet's ~7:1 status target ON THE PLATE IT ACTUALLY SITS ON.
 //
-// The verdict (VERDICT.md, H3): on intake the brightest core of `finished` is
+// The verdict (H3): on intake the brightest core of `finished` is
 // #709b88 and the modal background of the word crop is #181b25 (the lifted
 // --wf-verdict-lift plate), i.e. 5.51:1 — under the sheet's ≈7:1 status
 // target. The same word measured 6.15:1 on #0e0f12 in h49. The lift is wanted;

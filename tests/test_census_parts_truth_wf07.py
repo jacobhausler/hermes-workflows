@@ -157,7 +157,7 @@ check("(B2) counts match the seeded census key-for-key",
 
 # ------------------------------------------------- (C) page-capped full census
 for i in range(101):                                          # 4 + 101 == 105 rows
-    seed_run(RESOLVED, f"20981231-235900-pad{i:03d}", "pending")
+    seed_run(RESOLVED, f"20990101-235900-pad{i:03d}", "pending")
 p = fresh_dashboard()._list_runs()
 check("(C1) capped page is exactly 100 rows while the census keeps its full total",
       len(p["runs"]) == 100 and p["total"] == 105, f"page={len(p['runs'])} total={p['total']}")

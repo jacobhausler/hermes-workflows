@@ -2,8 +2,8 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "iron-merge-1 — four merge lanes drain the PR queue (2026-10-17)",
-    "subtitle": "Run 20261017-032920-iron-merge-1: 40 PRs touched across 3 repos, 20 squash-merged, 13 carrier rows closed with the merge sha",
+    "title": "iron-merge wave — four merge lanes drain the PR queue (synthetic example)",
+    "subtitle": "Synthetic example: 40 PRs touched across 3 repos, 20 squash-merged, 13 carrier rows closed with the merge sha",
     "locale": "en",
     "visual_preset": "signal-flow",
     "quality_profile": "standard",
