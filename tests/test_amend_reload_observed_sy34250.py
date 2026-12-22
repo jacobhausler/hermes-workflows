@@ -192,8 +192,10 @@ r3, g3 = base_run("run-inert")
 os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "5"   # would bite if the wait ran
 # est-7ub5o: this leg used to time the whole reply (< 3.0 s) and so also billed
 # the machine: on a loaded runner the door's own work took 5.9 s with no watch
-# at all. The watch call itself is the law; the sleep the reply ASKED for pins
-# the rest of the sentence (the 0.75 s grace, nothing else).
+# at all (red run 2789 attempt 2 shard 15: 5.91 s against 3.0 s). The watch
+# call itself is the law; the sleep the reply ASKED for pins the rest of the
+# sentence (the 0.75 s grace, nothing else). Forced with a 5 s commit stall on
+# this run: base 10.8 s RED, this leg green.
 watched3 = []
 _real_watch = door._await_graph_reloaded
 door._await_graph_reloaded = lambda *a, **kw: watched3.append(kw) or _real_watch(*a, **kw)

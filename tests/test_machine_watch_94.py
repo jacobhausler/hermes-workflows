@@ -135,7 +135,11 @@ print('```json\\n'+json.dumps(out)+'\\n```',flush=True)
     # est-7ub5o: the cadence still doubled as the probe's kill budget, so a
     # probe that needed more than 3 s to start was killed (last_exit=-9) before
     # it could give its verdict. The gate has its own knob for that budget; the
-    # cadence stays the shipped one.
+    # cadence stays the shipped one. Red run 2789 attempt 1 shard 10 read
+    # last_exit != 2 after two parks. Measurements: a 5 s probe start stays
+    # inside the 30 s budget (25 s room) and the leg is green; two attempts of
+    # at most 30 s each plus one 3 s cadence = 63 s inside the 75 s loop
+    # (12 s room).
     g['nodes'][1]['wait'].update(until_argv=argv(state), timeout_s=30,
                                  check_timeout_s=30)
     args = {'graph':g, 'name':'native-machine-watch',

@@ -92,8 +92,13 @@ att = HOME / "att-w1"; shutil.rmtree(att, ignore_errors=True)
 # est-7ub5o, for every real-runner leg of this file: the node wall is also the
 # time a child has to start and answer. Walls of 2 s bet that a python child
 # starts within 1-2 s; a loaded runner needed more, and the child was killed
-# before its first line. The legs now own walls that no child start fills and
-# keep each proportion between interval, window and wall.
+# before its first line (red runs: 2775 shard 9 M3 spawns=1 parks=1; 2789
+# attempt 2 shard 9 W4 spawns=2 status=partial). The legs now own walls that no
+# child start fills and keep each proportion between interval, window and wall.
+# Measurements: with a 5 s child-start stall the fixed file is green (92.9 s
+# whole file); W1 must end before its 39 s park and B3 must beat its 60 s park,
+# both with every child starting 5 s late; M3's 12 s wall / 2 s park leaves
+# 10 s for the two starts and the answer; W4's 40 s wall is 80x its 0.5 s park.
 r = mk("w1-fit", [{"id": "a", "type": "agent", "goal": "GO w1-fit", "timeout": 40}],
        ratelimit_interval=39.0, ratelimit_jitter=0.0, retry_budget=6, node_timeout=40)
 env = {"FAKE_MODE": "ratelimit", "FAKE_RL_FAILS": "1", "FAKE_ATTEMPT_DIR": str(att)}

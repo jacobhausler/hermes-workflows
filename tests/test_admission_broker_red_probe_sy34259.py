@@ -419,8 +419,11 @@ try:
     # slot before the fit check and cut the fit against the scheduled park.
     # est-7ub5o: on the real clock R2a2 bet that L2 and L3 reach their
     # decisions within 1.5 s of L1's pass. A loaded runner took longer, no gap
-    # was owed any more, and the leg had nothing left to measure. Only the
-    # door's own parks move this clock, so the gap owed is one exact number.
+    # was owed any more, and the leg had nothing left to measure (run 2789
+    # attempt 2 shard 3: spaced=[] r3=None). Only the door's own parks move
+    # this clock, so the gap owed is one exact number. Forced with a 5 s reply
+    # stall at the refused probe's finish: the base reads 5 s elapsed and
+    # goes red with that same shape; the virtual clock stays at 0.65 s.
     wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
     seed([line(VT_EPOCH + 700 - k, "create_failed") for k in (5, 4, 3)])
@@ -706,10 +709,14 @@ def spawns_of(r):
 # est-7ub5o: the leg owns its time window. With the shipped 1.5 s spacing and a
 # 12 s wall, the third probe had 1.2 s to spare before the door refused it, and
 # the start gaps had 0.5 s to spare. The real runner now runs with a 2 s park,
-# a 4 s spacing and a 60 s wall; the shipped constant keeps its own pin (B2).
+# an 8 s spacing and a 60 s wall; the shipped constant keeps its own pin (B2).
+# Measurements: the red claim-file gaps were 0.884 s (run 2789 attempt 2, shard
+# 3) and 0.808 s (run 2794, shard 3). An 8 s spacing gives 7.0 s of room above
+# the 1.0 s bar: with a 5.6 s / 5.0 s child-start stall the base claim gap is
+# 0.89 s (RED) while the fixed Popen gaps stay 8 s (GREEN).
 LAUNCH_F = ("-c", f"import sys; sys.path.insert(0, {str(BUILD)!r}); import wf; "
                   "wf._ADMISSION_BROKER_PARK_MAX_S = 2.0; "
-                  "wf._ADMISSION_BROKER_PROBE_SPACING_S = 4.0; "
+                  "wf._ADMISSION_BROKER_PROBE_SPACING_S = 8.0; "
                   "wf.main(sys.argv[1])")
 seats_f = HOME / "seats-f"
 shutil.rmtree(seats_f, ignore_errors=True)

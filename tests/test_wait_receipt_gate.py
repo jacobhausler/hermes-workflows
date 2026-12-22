@@ -122,11 +122,13 @@ check("setup: the finish child is blocked and the run is running",
       st and held.is_file(), json.dumps(st or {})[:200])
 
 # est-7ub5o: this leg used to release the child 0.25 s into the wait and bet that
-# the runner finalizes within 1.2 s; a loaded runner took 6.3 s. The order is now
-# the leg's own: the wait's FIRST full read answers "running", and before the loop
-# sees that answer the child is released and the exit receipt lands. That read
-# provably cannot have seen the finish, and everything after it is the polling
-# path only, at one fixed phase of the 2 s cadence on any machine.
+# the runner finalizes within 1.2 s; a loaded runner took 6.3 s (red run 2790
+# shard 2: C-T=6.50 s against the 1.45 s window, R-T=6.92 s against 1.75 s).
+# The order is now the leg's own: the wait's FIRST full read answers "running",
+# and before the loop sees that answer the child is released and the exit
+# receipt lands. That read provably cannot have seen the finish, and everything
+# after it is the polling path only, at one fixed phase of the 2 s cadence on
+# any machine. Forced with a 5 s finalize stall: base red, this leg green.
 after_receipt = []   # sleeps already asked for when the receipt landed
 real_run_state = door.run_state
 def finish_behind_first_read(r, *a, **k):
