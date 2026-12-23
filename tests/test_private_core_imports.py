@@ -98,27 +98,14 @@ ALLOW_LIST = {
     ("__init__.py", "hermes_cli.models.cached_provider_model_ids"):
         "_provider_listing and the ping child's catalog leg: except Exception -> "
         "None -> _alive_after_echo degrades to liveness: unknown, never dead/block",
-    # est-av3oj W3-S1: no public plugin API exposes refresh-free provider status.
-    # These lazy imports share the _CRED_CATALOG_UNAVAILABLE fallback, exercised
-    # with missing and renamed core modules in test_route_door_av3oj.py.
-    ("__init__.py", "hermes_cli.auth"):
-        "offline provider registry, credential-store and refresh-free status readers; never get_auth_status",
-    ("__init__.py", "hermes_cli.models"):
-        "static_catalog and OpenRouter snapshot only, never the network-backed provider list",
-    ("__init__.py", "hermes_cli.model_switch._scoped_key_env"):
-        "only the calling profile's key evidence may credit a provider",
-    ("__init__.py", "hermes_cli.model_switch._declared_model_ids"):
-        "core's config model shapes feed offline aggregator namespace classification",
-    ("__init__.py", "hermes_cli.model_switch_providers._has_fast_aws_sdk_signal"):
-        "structural AWS credential evidence, without SDK instance metadata probes",
-    ("__init__.py", "hermes_cli.model_switch_providers._free_tier_nous_row"):
-        "a guest's welcome row must not expand into the full Portal catalog",
-    ("__init__.py", "agent.anthropic_credentials.read_claude_code_credentials"):
-        "honors core's external-credential adoption law without refreshing",
-    ("__init__.py", "agent.anthropic_credentials.read_hermes_oauth_credentials"):
-        "local Anthropic OAuth file instead of provider status that can refresh",
-    ("__init__.py", "agent.vertex_adapter.has_vertex_credentials"):
-        "local ADC/config evidence, without retrieving a token",
+    # est-av3oj W3-S1 (c′): the door asks Hermes for authenticated provider names
+    # instead of reading credential stores itself (plugin-catalog rule 11). The
+    # call is time-bounded and runs at most once per launch; missing, renamed,
+    # raising or slow core yields _CRED_CATALOG_UNAVAILABLE fail-open provenance.
+    ("__init__.py", "hermes_cli.model_switch_providers.list_authenticated_providers"):
+        "_credentialed_provider_catalog: timeout/exception -> _CRED_CATALOG_UNAVAILABLE "
+        "provenance -> _provider_unrouted_claims returns None (unknown never refuses a "
+        "launch), pinned by test_credential_store_unread.py and test_route_door_av3oj.py",
     # --- hermes_cli.process_identity: the Darwin-side identity probe for the
     # bd_2026-11-13-kwb core-registry handoff (process_birth: the kernel start
     # psutil reports identically in every process, #140580). No public surface
@@ -168,120 +155,60 @@ def _load_door():
 
 
 def leg_catalog_isolation():
-    """Two workflow reads can overlap, with an unrelated core reader in flight."""
+    """Concurrent catalog reads use Hermes's names-only call without replacing readers."""
     door = _load_door()
-    entered = Queue()
-    release = threading.Event()
+    calls = []
 
-    def parked():
-        entered.put(None)
-        if not release.wait(15):
-            raise TimeoutError("unrelated reader never finished")
-
-    def old_picker(**_):
-        parked()
+    def fake_list(*, user_providers=None, **kwargs):
+        calls.append(dict(kwargs))
         return [{"slug": "router", "models": ["vendor/model"]}]
-
-    def new_status(*_):
-        parked()
-        return {"router"}
-
-    def registry(force_refresh=False, *, allow_network=True):
-        return {"network_allowed": allow_network}
-
-    def manifest():
-        return {"original": True}
 
     agent = types.ModuleType("agent")
     cli = types.ModuleType("hermes_cli")
-    agent.models_dev = types.SimpleNamespace(fetch_models_dev=registry)
-    cli.model_catalog = types.SimpleNamespace(get_catalog=manifest, _read_disk_cache=lambda: (None, 0))
-    cli.model_switch_providers = types.SimpleNamespace(list_authenticated_providers=old_picker)
-    cli.model_switch = types.SimpleNamespace(_declared_model_ids=lambda value: list(value or []))
-    cli.config = types.SimpleNamespace(load_config_readonly=lambda: {}, is_provider_enabled=lambda _: True)
-    cli.models = types.SimpleNamespace(static_catalog=lambda _: ["vendor/model"])
-    modules = {"agent": agent, "agent.models_dev": agent.models_dev, "hermes_cli": cli}
-    modules.update({f"hermes_cli.{name}": getattr(cli, name) for name in
-                    ("model_catalog", "model_switch_providers", "model_switch", "config", "models")})
-
-    def unrelated_read():
-        try:
-            entered.get(timeout=5)
-            # These are ordinary core reads, not participants in the workflow's policy.
-            reader = (agent.models_dev.fetch_models_dev, cli.model_catalog.get_catalog)
-            observed = (reader[0] is registry, reader[1] is manifest, reader[0](), reader[1]())
-            try:
-                entered.get(timeout=5)
-                return observed, True
-            except Empty:
-                return observed, False
-        finally:
-            release.set()
-
-    with patch.dict(sys.modules, modules), patch.object(door, "_offline_core_provider_ids", new_status, create=True):
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            workers = [pool.submit(door._credentialed_provider_catalog) for _ in range(2)]
-            reader = pool.submit(unrelated_read)
-            observed, overlapped = reader.result(timeout=12)
-            results = [worker.result(timeout=12)[:2] for worker in workers]
-        expected = (True, True, {"network_allowed": True}, {"original": True})
-        if observed != expected or not overlapped or results != [({"router"}, {"vendor"})] * 2:
-            print(f"FAIL: unrelated catalog reader={observed!r}, overlapped={overlapped}, reads={results!r}")
+    providers = types.ModuleType("hermes_cli.model_switch_providers")
+    providers.list_authenticated_providers = fake_list
+    config = types.ModuleType("hermes_cli.config")
+    config.load_config_readonly = lambda: {}
+    registry = lambda force_refresh=False, *, allow_network=True: {"network_allowed": allow_network}
+    cli.model_switch_providers = providers
+    cli.config = config
+    modules = {"hermes_cli": cli, "hermes_cli.model_switch_providers": providers,
+               "hermes_cli.config": config}
+    with patch.dict(sys.modules, modules):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [f.result(timeout=10)
+                       for f in [pool.submit(door._credentialed_provider_catalog) for _ in range(2)]]
+        if results != [({"router"}, {"vendor"}, results[0][2])] * 2:
+            print(f"FAIL: concurrent catalog results {results!r}")
             return False
-        if (agent.models_dev.fetch_models_dev, cli.model_catalog.get_catalog) != (registry, manifest):
-            print("FAIL: catalog function replacement outlived workflow reads")
+        if len(calls) != 2 or any(call != {"non_blocking_catalogs": True,
+                                           "probe_custom_providers": False} for call in calls):
+            print(f"FAIL: catalog calls {calls!r}")
             return False
-    print("PASS: concurrent catalog reads overlap without changing an unrelated core reader")
+        if (cli.model_switch_providers.list_authenticated_providers is not fake_list
+                or config.load_config_readonly is not config.load_config_readonly):
+            print("FAIL: catalog call replaced a core reader")
+            return False
+    print("PASS: concurrent catalog reads use one names-only Hermes call, no reader replacement")
     return True
 
 
 def leg_null_provider_slice_isolated():
-    """A malformed provider slice cannot erase a different provider or open a pin."""
+    """A malformed Hermes row cannot erase a different provider or open a pin."""
     door = _load_door()
-    rows = {"openrouter": None, "anthropic": [{"access_token": "fixture-only"}]}
+    rows = [None, {"slug": "anthropic", "models": ["fixture-model"]},
+            {"slug": "openrouter", "models": None},
+            {"slug": "badmodels", "models": 17}, 42]
     core = types.ModuleType("hermes_cli")
     core.__path__ = []
-    auth = types.ModuleType("hermes_cli.auth")
-    auth.PROVIDER_REGISTRY = {
-        "anthropic": types.SimpleNamespace(api_key_env_vars=(), auth_type="api_key")
-    }
-    auth.read_credential_pool = lambda: rows
-    auth.has_usable_secret = lambda _name: False
-    auth.AuthError = type("AuthError", (Exception,), {})
-    auth.resolve_qwen_runtime_credentials = lambda **_kwargs: {}
-    auth.get_provider_auth_state = lambda _slug: {}
-    auth.get_external_process_provider_status = lambda _slug: {"configured": False}
-
     config = types.ModuleType("hermes_cli.config")
     config.load_config_readonly = lambda: {"providers": {"yardlocal": {}}}
-    config.is_provider_enabled = lambda _row: True
-    models = types.ModuleType("hermes_cli.models")
-    models.static_catalog = lambda slug: ["fixture-model"] if slug == "anthropic" else []
-    models.fetch_openrouter_models = lambda **_kwargs: []
-    model_switch = types.ModuleType("hermes_cli.model_switch")
-    model_switch._scoped_key_env = lambda name: name
-    model_switch._declared_model_ids = lambda value: [value] if isinstance(value, str) else list(value or [])
     providers = types.ModuleType("hermes_cli.model_switch_providers")
-    providers._has_fast_aws_sdk_signal = lambda: False
-    agent = types.ModuleType("agent")
-    agent.__path__ = []
-    anthropic_credentials = types.ModuleType("agent.anthropic_credentials")
-    anthropic_credentials.read_claude_code_credentials = lambda: None
-    anthropic_credentials.read_hermes_oauth_credentials = lambda: None
-    vertex = types.ModuleType("agent.vertex_adapter")
-    vertex.has_vertex_credentials = lambda: False
-
-    core.auth, core.config, core.models = auth, config, models
-    core.model_switch, core.model_switch_providers = model_switch, providers
+    providers.list_authenticated_providers = lambda **_: list(rows)
+    core.config, core.model_switch_providers = config, providers
     modules = {
-        "agent": agent,
-        "agent.anthropic_credentials": anthropic_credentials,
-        "agent.vertex_adapter": vertex,
         "hermes_cli": core,
-        "hermes_cli.auth": auth,
         "hermes_cli.config": config,
-        "hermes_cli.models": models,
-        "hermes_cli.model_switch": model_switch,
         "hermes_cli.model_switch_providers": providers,
     }
     graph = {"nodes": [{"id": "fixture", "type": "agent", "model": "opaque-model",
@@ -290,18 +217,16 @@ def leg_null_provider_slice_isolated():
     with patch.dict(sys.modules, modules):
         with patch.object(door, "model_tiers", lambda: {}):
             with patch.object(door, "_seat_model_cfg", lambda: {"default": "seat-default", "aliases": {}}):
-                for malformed in (None, 17):
-                    rows["openrouter"] = malformed
-                    credentialed, _vendors, provenance = door._credentialed_provider_catalog()
-                    refused = door._provider_unrouted_claims(graph, pins_only=True)
-                    if "anthropic" not in credentialed or provenance.get("source") == door._CRED_CATALOG_UNAVAILABLE:
-                        failures.append(f"slice={type(malformed).__name__}: Anthropic credential lost or catalog unavailable")
-                    if not refused or "truly-missing-provider" not in " ".join(refused.get("bad", [])):
-                        failures.append(f"slice={type(malformed).__name__}: unknown pin admitted")
+                credentialed, _vendors, provenance = door._credentialed_provider_catalog()
+                refused = door._provider_unrouted_claims(graph, pins_only=True)
+                if "anthropic" not in credentialed or provenance.get("source") == door._CRED_CATALOG_UNAVAILABLE:
+                    failures.append(f"Anthropic credential lost or catalog unavailable: {credentialed!r} {provenance!r}")
+                if not refused or "truly-missing-provider" not in " ".join(refused.get("bad", [])):
+                    failures.append(f"unknown pin admitted: {refused!r}")
     if failures:
         print("FAIL: " + "; ".join(failures))
         return False
-    print("PASS: null and scalar provider slices preserve Anthropic evidence and refuse unknown pins")
+    print("PASS: malformed rows preserve provider names and refuse unknown pins")
     return True
 
 

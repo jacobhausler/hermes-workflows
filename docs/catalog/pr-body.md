@@ -48,6 +48,7 @@ to the Workflows pane; no mock computer UI.
 | 7 — install scanner | `hermes plugins validate .` → `Validation passed.` (exit 0), **not** a clean `safe` scan: `security scan — caution` plus private-core-import warnings, left visible here for the maintainer review rule 7 requires. Scanner findings: `destructive_home_rm` (`tests/test_lane_delete_fence_sy342_74.py:244`), `destructive_root_rm` (`tests/test_lane_delete_fence_sy342_74.py:168`, `:233`, `tests/test_s3_write_fence.py:215`), `proc_access` (`wf.py:8779`, `:8784`), `python_os_environ` (`report-and-verify.json:43`), `python_os_popen` (`bench_census_latency.py:122`). Also: 22 private-core-import warnings (`__init__.py:1164` … `notice_spool.py:952`, full list in the validate output) and one `provides_hooks declares post_api_request, post_tool_call but register() did not register them` warning (spawn-env-gated by design, rule 6) |
 | 8 — desktop surface | `desktop/plugin.js` imports only `@hermes/plugin-sdk` / `react`; gate answers are recorded through the plugin's own REST API via the SDK (`ctx.rest`, `desktop/plugin.js:8771`) and surface as a durable receipt with a View-exact-gate action; no composer submit/insertText (retired, #716), no app DOM reach, no private composer events |
 | 9 — dependencies | None. Stdlib-only Python; no `python_dependencies`, no `pyproject.toml` |
+| 11 — no stored sign-in reads | The plugin never reads `auth.json`, the credential pool, OAuth state or a vendor CLI login itself. Provider claims are checked from Hermes's names-only `list_authenticated_providers` call, time-bounded (2 s) and at most once per launch; an unknown answer never refuses a launch |
 
 ## Disclosure (what the plugin actually does at runtime)
 
@@ -76,8 +77,11 @@ core's configured api_server (loopback by default). Provider liveness pings and
 catalog reads go through Hermes' core auxiliary client's own network path, not a
 plugin-built request. The plugin opens no other
 network connection of its own. Submitting a graph may ping each explicitly routed
-model through Hermes' core auxiliary client, and may ask core's own auth readers
-which providers have a credential; it keeps provider names only. Child agents may
+model through Hermes' core auxiliary client, and may ask Hermes'
+`list_authenticated_providers` call which providers are signed in; that call is
+time-bounded, runs at most once per launch, and an unknown answer never refuses
+a launch. The plugin reads no credential file, credential pool or auth state
+itself and keeps provider names only. Child agents may
 make provider/tool calls with the inherited environment, the Desktop half uses the
 Hermes plugin REST API, and gate and `exec` commands inherit the runner environment.
 Stop live runs before disabling. Clause-by-clause `file:line` evidence:
