@@ -57,11 +57,11 @@ The catalog PR body must quote the corrected text below.
   enclosing service/cgroup cleanup is out of scope for this claim.
 - A run ends at a graph boundary (`held`/`done`/`failed`/`stopped`) or on
   `workflow stop`: the door writes `stop.request` (`act_stop`,
-  `__init__.py:8243-8291`, write at 8262), the runner's stop watcher sees it and
-  killpgs every registered child group (`wf.py:17347-17393`, killpg at
-  17379), and the stop Event is re-checked at every boundary
-  (`wf.py:17432-17562`, stop branch at `17496-17561`, killpg at 17507) and at the launch instant of every agent spawn
-  (`wf.py:12356-12360`, `wf.py:12407-12414`). An `exec` command already running
+  `__init__.py:8262-8310`, write at 8281), the runner's stop watcher sees it and
+  killpgs every registered child group (`wf.py:17409-17455`, killpg at
+  17441), and the stop Event is re-checked at every boundary
+  (`wf.py:17494-17624`, stop branch at `17558-17623`, killpg at 17569) and at the launch instant of every agent spawn
+  (`wf.py:12418-12422`, `wf.py:12469-12476`). An `exec` command already running
   is not in that child registry: it ends on its own or at its `timeout`
   (300 s at most).
 - Qualification kept honest: host shutdown or a process supervisor can still
@@ -78,33 +78,34 @@ The catalog PR body must quote the corrected text below.
 > the runner environment plus workflow IPC variables."
 
 - Verified: base argv `[…, "chat", "--query-file", <prompt>, "--oneshot",
-  "-Q", "--source", "workflow"]` at `wf.py:11832` (with a leading `-p <profile>`
+  "-Q", "--source", "workflow"]` at `wf.py:11894` (with a leading `-p <profile>`
   when the node names a teammate); conditional
-  `--continue/--create-if-missing` at `wf.py:11845-11846` and `-m`/`--provider` at
-  `wf.py:11897-11898`. A `mode: "single_call"` node adds `-t ,`, the CLI's empty
-  toolset selection (`wf.py:11837-11838`, `wfcommon.py:2510`).
+  `--continue/--create-if-missing` at `wf.py:11907-11908` and `-m`/`--provider` at
+  `wf.py:11959-11960`. A `mode: "single_call"` node adds `-t ,`, the CLI's empty
+  toolset selection (`wf.py:11899-11900`, `wfcommon.py:2510`).
 - Four flags ride only when the child CLI's `chat --help` probe succeeds and
-  its exact help table lists them: `--display-title` (`wf.py:11870`),
-  `--max-provider-requests` (`wf.py:11876-11894`), `--managed`
-  (`wf.py:12019-12021`) and `--in <node work dir>` (`wf.py:12035-12037`).
-  `--managed` and `--in` are also gated off when `WORKFLOW_CHILD_MANAGED` is
-  `0` (that off-switch skips the probe and keeps the pre-managed argv
-  byte-identical).
+  its exact help table lists them: `--display-title` (`wf.py:11932`),
+  `--max-provider-requests` (`wf.py:11938-11956`), `--managed`
+  (`wf.py:12081-12083`) and `--in <node work dir>` (`wf.py:12097-12099`).
+  `--managed` and `--in` are the default when the CLI advertises them;
+  `WORKFLOW_CHILD_MANAGED=0` is the only off value (that off-switch skips the
+  probe and keeps the pre-managed argv byte-identical), and probe death fails
+  open to the in-process argv.
 - The creation flags `-m`, `--provider` and `-t` are dropped from the argv when
   this spawn resumes a titled session the runner already created, because that
-  session has already fixed them (`wf.py:11943-11986`, `wf.py:5194-5195`).
+  session has already fixed them (`wf.py:12005-12048`, `wf.py:5194-5195`).
 - `--max-turns`/`--reasoning` are never built. An authored `max_turns` is an
   advisory cue: the runner sends the child one "budget left" line shortly before
-  the cap (`_budget_cue_inject`, `wf.py:4474`, called at `12672-12674`); the core
+  the cap (`_budget_cue_inject`, `wf.py:4474`, called at `12734-12736`); the core
   session policy owns its own turn cap. `timeout` bounds the runner's wait on the
   child, not gateway-side requests. The retired `run_budget`/`toolsets` graph keys
   have no argv face at all.
 - Environment: `dict(os.environ, HERMES_HOME=…, HERMES_QUIET_TURN_REPORT_FILE=…,
-  HERMES_WF_STEER_* IPC, HERMES_WF_RUN_ID, …)` at `wf.py:12061-12094`; optional
-  `HERMES_WRITE_SAFE_ROOT` extension at `wf.py:12105-12115`; spawn with
-  `env=env, cwd=<child work dir>, start_new_session=True` at `wf.py:12463-12466`.
+  HERMES_WF_STEER_* IPC, HERMES_WF_RUN_ID, …)` at `wf.py:12123-12156`; optional
+  `HERMES_WRITE_SAFE_ROOT` extension at `wf.py:12167-12177`; spawn with
+  `env=env, cwd=<child work dir>, start_new_session=True` at `wf.py:12525-12528`.
   A node that names a `profile` gets a short allow-list instead of the full
-  copy, so the launcher's provider keys are not forwarded (`wf.py:12149-12159`).
+  copy, so the launcher's provider keys are not forwarded (`wf.py:12211-12221`).
 - The launcher comes ONLY from operator-controlled sources — owner setting
   `hermes_bin`, env `HERMES_WF_HERMES_BIN`, PATH resolution and
   install-location candidates (`wfcommon.py:1262-1300`) — never from tool
@@ -130,22 +131,22 @@ The catalog PR body must quote the corrected text below.
 > forge the approval record, as with Hermes' own terminal approval."
 
 - Gate, verified: validation requires a non-empty argv LIST, never a shell string
-  (`wfcommon.py:8148-8194` `wait_spec_ok`); execution is
+  (`wfcommon.py:8149-8195` `wait_spec_ok`); execution is
   `_aux_run(w["until_argv"], timeout=budget, cwd=str(run), env=<probe env>)`
-  in-process at `wf.py:16790-16792` — a `subprocess.run`-shaped helper that
-  opens no shell and runs the probe in its own group (`wf.py:8968-9015`).
+  in-process at `wf.py:16852-16854` — a `subprocess.run`-shaped helper that
+  opens no shell and runs the probe in its own group (`wf.py:9025-9072`).
 - `exec` node, verified (new in 2.9.0; approval added in 2.9.2): the same
   argv-list rule and the same check that the program lives under a stable
   install root (`wfcommon.py:3821-3830`, `argv_residency` at
-  `wfcommon.py:7925`); `cwd` and `read_file` must stay inside the run directory
-  (`wfcommon.py:7988`, validated at `wfcommon.py:3813-3863`, re-checked at run
-  time at `wf.py:15933-15938` and `wf.py:15986-15995`). The command is a plain
+  `wfcommon.py:7926`); `cwd` and `read_file` must stay inside the run directory
+  (`wfcommon.py:7989`, validated at `wfcommon.py:3813-3863`, re-checked at run
+  time at `wf.py:15995-16000` and `wf.py:16048-16057`). The command is a plain
   `Popen(argv, …)` in its own process group with `env=child_env`
-  (`wf.py:15945-15948`), bounded by `timeout` (default 60 s, at most 300 s,
+  (`wf.py:16007-16010`), bounded by `timeout` (default 60 s, at most 300 s,
   `wfcommon.py:2141-2142`).
 - Exec approval, verified (new in 2.9.2): the door gate `_gate_exec_approvals`
   (`__init__.py:5221-5318`) builds a descriptor per exec node (kind, exact
-  argv, cwd, sorted env NAMES, stdin sha256 — `wfcommon.py:8018-8040`) and asks
+  argv, cwd, sorted env NAMES, stdin sha256 — `wfcommon.py:8019-8041`) and asks
   once per distinct hash through `approval.gate.request_tool_approval`
   (fallback `tools.approval`, both lazily guarded at
   `__init__.py:5154-5199`; an unavailable/raising gate fails closed). The
@@ -154,20 +155,20 @@ The catalog PR body must quote the corrected text below.
   auto-approves a plain non-interactive process: `tests/test_exec_approval_core_contract.py`
   pins manual-no-context blocked vs. check-dangerous approved). Approved rows
   land in `<run>/approvals.json` before `graph.json`
-  (`__init__.py:5717`; atomic helper `wfcommon.py:8102-8107`, fsynced in the
+  (`__init__.py:5717`; atomic helper `wfcommon.py:8103-8108`, fsynced in the
   durability proof at `__init__.py:5573-5576`); `act_run` calls the gate
   (`__init__.py:5458`), `act_amend` asks only the delta before its write
-  lock (`__init__.py:8039-8044`, rows written before `graph.json` at
-  `__init__.py:8069`), and `dispatch` shares one approval across its items
-  (`__init__.py:8936`).
-- Runner enforcement: `_exec_run` (`wf.py:15891`) calls
-  `wfcommon.exec_approval_ok` before any Popen (`wf.py:15909-15945`); a missing
+  lock (`__init__.py:8058-8063`, rows written before `graph.json` at
+  `__init__.py:8088`), and `dispatch` shares one approval across its items
+  (`__init__.py:8955`).
+- Runner enforcement: `_exec_run` (`wf.py:15953`) calls
+  `wfcommon.exec_approval_ok` before any Popen (`wf.py:15971-16007`); a missing
   or non-matching row commits `failed` `precondition` naming the command and
   the amend/relaunch path, with no spawn and no side effects. That covers a run
   admitted before this gate existed, a resumed run whose rows are gone, and a
   `graph.json` edited on disk after approval (`tests/test_exec_approval_runner.py`).
 - Child environment, verified (new in 2.9.2): `exec_child_env`
-  (`wfcommon.py:8057-8079`) returns ONLY the fixed list `PATH, HOME, TMPDIR,
+  (`wfcommon.py:8058-8080`) returns ONLY the fixed list `PATH, HOME, TMPDIR,
   LANG, LC_ALL, TZ, HERMES_HOME, HERMES_WF_RUN_DIR, HERMES_WF_RUN_ID`
   (`wfcommon.py:2132-2133`, the two run pins always set to this run) plus the
   node's declared `env` names (`exec.env` nested floor `2.9.2`,
@@ -232,7 +233,7 @@ The catalog PR body must quote the corrected text below.
 - Wakes, steers and stops: the native local gateway path is core's own client,
   `hermes_cli.gateway_client.connect_gateway` (`wake_native.py:95-101`). Ending a
   finished run's leftover child turn may also use the gateway's local control
-  socket (`wf.py:10421-10455`). The only HTTP request the plugin builds itself —
+  socket (`wf.py:10478-10512`). The only HTTP request the plugin builds itself —
   distinct from the provider ping/catalog reads that ride the core auxiliary
   client's network path below — is the fallback wake POST to core's
   api_server at its configured host — loopback is the default, not a destination
@@ -251,7 +252,7 @@ The catalog PR body must quote the corrected text below.
   and `1717-1760` are the same call in the Hermes venv's Python when the serving
   process has no core). `_route_liveness_ping` (`__init__.py:1822-1855`) sends
   one per distinct explicit (provider, model) route and runs on the shared
-  run/amend submit tail (`__init__.py:5415`, `__init__.py:7928`). A ping that
+  run/amend submit tail (`__init__.py:5415`, `__init__.py:7947`). A ping that
   answers also reads that provider's model list through core
   (`__init__.py:1625-1645`). Two more cases ping: checking whether a model marked
   out of quota has recovered (`__init__.py:2195-2196`) and trying the operator's
@@ -274,10 +275,10 @@ The catalog PR body must quote the corrected text below.
   not refused. Only provider slugs and each row's model-id shape leave that
   function; no key or token is read, returned, logged, or written, and no
   credential file, credential pool or auth state is opened by the plugin. Children inherit the runner's environment
-  (`wf.py:12061`; the shorter list for `profile` nodes is in section 2), and ping
+  (`wf.py:12123`; the shorter list for `profile` nodes is in section 2), and ping
   error notes are key-redacted (`_PING_KEYISH`, `__init__.py:1565`; `_ping_note` at `1594-1603`, used at `1796`; subprocess note redaction at `1752`).
   `exec` commands do NOT inherit it: 2.9.2 passes only the fixed env list plus
-  node-declared names (`wfcommon.py:8057-8079`), and env values never enter
+  node-declared names (`wfcommon.py:8058-8080`), and env values never enter
   `graph.json`, the approval row or the prompt (section 3).
 - Watchdog tick cron: ONE core cron job keyed by name (`cron_bridge.py:49`
   `TICK_NAME`), `no_agent=True`, `prompt=None` — the job's stdout is its result;
@@ -288,7 +289,7 @@ The catalog PR body must quote the corrected text below.
   importable: a failed arm never fails a launch, and a core-less host degrades
   to `armed:false` so explicit `wait` remains the revival fallback. The job runs an
   argument-free bash shim under `$HERMES_HOME/scripts/` that execs
-  `wf.py tick` (`cron_bridge.py:147` `write_shim`, `wf.py:19854-19859`). Cadence
+  `wf.py tick` (`cron_bridge.py:147` `write_shim`, `wf.py:19926-19931`). Cadence
   `every 2m` by default (`cron_bridge.py:50`), overridable by
   `WF_TICK_SCHEDULE` env or config `workflows.tick_schedule`
   (`cron_bridge.py:100-137`). The tick body automatically revives eligible

@@ -11600,15 +11600,15 @@ _MANAGED_EVENT_KEY = "_managed_event_stamped"   # est-sy342.127 (FU-4): per-run 
 
 
 def _child_managed_requested(meta):
-    # est-pz7hm: managed children are OPT-IN only (WORKFLOW_CHILD_MANAGED=1).
-    # A managed worker's turn runs out of process and Hermes core gives it no
-    # steer seam (gateway/session_busy_controls.py refuses session.steer with
-    # `unsupported_control`; agent/managed_worker.py reads only stop/finish/
-    # approval/clarify controls), so a default-on managed spawn makes `steer`
-    # undeliverable for every running child. Unset, "0" or any value other than
-    # "1" keeps the in-process child shape (steer joins the running turn);
-    # "1" runs the bounded `chat --help` capability probe and rides --managed
-    # only on a positive measurement. The off value also skips the probe.
+    # WORKFLOW_CHILD_MANAGED=0 is the operator off-switch (the ONLY off value):
+    # it turns the feature off WITHOUT spawning the probe subprocess — an operator
+    # disabling the feature must not keep paying for its measurement. Unset or
+    # any other value means auto: the measured capability decides. Managed
+    # children are the default because out-of-process turns held owner control
+    # latency at 42 ms against 3.7 s in process at 24 children (est-sy342.127).
+    # Hermes core gives a managed worker no steer seam (session.steer answers
+    # `unsupported_control`), so a steer to a managed child queues in the run
+    # inbox instead of joining its running turn; wake_native names that refusal.
     #
     # FU-4: whichever way the question is answered, the runner says so ONCE in
     # events.jsonl. The latch rides the run's own meta (not a process global): a
@@ -11619,7 +11619,7 @@ def _child_managed_requested(meta):
     if _MANAGED_EVENT_KEY not in meta:
         with _CLI_HELP_LOCK:
             if _MANAGED_EVENT_KEY not in meta:
-                if os.environ.get("WORKFLOW_CHILD_MANAGED", "") != "1":
+                if os.environ.get("WORKFLOW_CHILD_MANAGED", "") == "0":
                     outcome = "off"
                 else:
                     outcome = _cli_child_managed_outcome(meta)
@@ -12075,9 +12075,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # at 24 lanes) when, and only when, the configured CLI advertises the option
     # (measured probe, cached once per runner). Any probe death means NO flag —
     # the spawn rides today's in-process argv (fail open, never a refused
-    # spawn). WORKFLOW_CHILD_MANAGED=1 is the opt-in; unset/0 keeps the
-    # in-process child (steerable) and skips the probe. The decision is stamped
-    # on the spawn records below so forensics can tell which
+    # spawn). WORKFLOW_CHILD_MANAGED=0 turns it off without probing. The
+    # decision is stamped on the spawn records below so forensics can tell which
     # execution this spawn asked for; nothing else in argv moves.
     _managed = _child_managed_requested(meta)
     if _managed:
@@ -12092,9 +12091,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # on a local seat 2026-12-21: a managed child's `pwd` read the seat work dir
     # with no --in, and its own <run>/work/<node> with it. Rides the SAME shared
     # `chat --help` read as --managed (one read per runner): a CLI without `--in`
-    # exits 2 at argparse, so only a positive exact token carries the flag;
-    # WORKFLOW_CHILD_MANAGED=0 stays the legacy-argv escape hatch (no probe, no
-    # flag) while unset/other values keep probing --in for in-process children.
+    # exits 2 at argparse, so only a positive exact token carries the flag, and
+    # the WORKFLOW_CHILD_MANAGED=0 off-switch (the legacy-argv escape hatch) keeps
+    # the pre-managed argv byte-identical — no probe, no flag.
     _in_outcome = _cli_in_dir_outcome(meta)
     if _in_outcome == "capable":
         cmd += ["--in", wd]
