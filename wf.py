@@ -7722,7 +7722,9 @@ def _owner_turn_gate(meta, r):
         # billing (nobody answers, nothing writes): a fossil, no second-
         # writer race possible, and the default 60 s bound proves nothing
         # (hold 7542353791 F4: the no-skip wait drove 150 s / 78 s walls).
-        age = _turn_last_activity_age(rows)
+        # est-vah8c: read the rows AFTER the dial. Ageing the pre-dial rows
+        # read a row that kept billing during a slow dial as a fossil.
+        age = _turn_last_activity_age(_lane_turn_rows(skey, home)[0] or rows)
         if age is not None and age >= _owner_turn_proof_s(meta):
             # est-sy342.154 FU-D: `gateway_absent` names THIS proof alone —
             # absent endpoint AND a stale row. The lane-kill record's weaker
