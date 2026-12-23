@@ -6076,7 +6076,10 @@ def _act_status_core(args, _derived=None):
            "card": _card(st["run_id"]),
            # #19: the graph head rides EVERY status read (derived, never stored —
            # status is where a CAS caller reads the token before a guarded write).
-           "graph_revision": _graph_revision(r)}
+           # Filled in after the node loop (see below) so the ledger scan the
+           # stale-reason walk already paid for answers the row count too; the
+           # key keeps this position in the payload.
+           "graph_revision": None}
     if _common.held_run_still_working(r, st):
         out["nodes_running"] = _common.running_step_count(st)
     if not full:
@@ -6315,6 +6318,10 @@ def _act_status_core(args, _derived=None):
             sb = _common.explain_stale(r, nid)
             if sb:
                 out["nodes"][nid]["stale_because"] = sb
+    # est-043wk: the revision token last — its ledger row count comes from the
+    # scan the stale-reason walk just made (one 221 MB pass for the response,
+    # not two). The value is a read of the same two files as before.
+    out["graph_revision"] = _graph_revision(r)
     # Cumulative spend is independent of heartbeat. Only a live spawn's (verified, or ledger-marked foreign-ns) exact
     # session title can supply current activity; historical unended rows are not live.
     try:
