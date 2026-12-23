@@ -92,7 +92,10 @@ script.write_text(f"#!/bin/sh\nn=$(cat {counter} 2>/dev/null || echo 0); n=$((n+
 script.chmod(0o755)
 g = {"name": "check", "nodes": [
     {"id": "a", "type": "agent", "goal": "OK"},
-    {"id": "ready", "type": "gate", "after": ["a"], "wait": {"until_argv": [str(script)], "every_s": 0.5, "timeout_s": 30}},
+    # check_timeout_s names the per-attempt probe budget; without it every_s
+    # (0.5 s) IS the budget, so a starved probe is killed at 0.5 s after the
+    # counter moved and this leg's "released on attempt 3" pin reads 5
+    {"id": "ready", "type": "gate", "after": ["a"], "wait": {"until_argv": [str(script)], "every_s": 0.5, "check_timeout_s": 10, "timeout_s": 30}},
     {"id": "b", "type": "agent", "after": ["ready"], "goal": "OK", "inputs": ["ready"]}]}
 run = mkrun("check", g)
 p = runner(run)

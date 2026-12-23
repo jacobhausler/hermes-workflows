@@ -8209,6 +8209,8 @@ def _runner_term_cleanup(meta, reason="exit"):
     run = meta["_run"]
     try: _kill_registered_children(meta, reason)
     except Exception: pass
+    try: _kill_check_probes()          # est-l2ngj: async check probes die too
+    except Exception: pass
     try: _sweep_orphans(meta, f"term:{reason}")
     except Exception: pass
 
@@ -8955,11 +8957,15 @@ def _set_subreaper():
 _aux_lock = threading.Lock()
 _aux_pids = set()          # pids the RUNNER itself launched (git garnish, gate
                           # checks): never escapees, never sweep targets.
+_check_probe_procs = set()  # live Popen handles of the async check-gate probes
+                            # (est-l2ngj): each one is its own group leader, so a
+                            # stop, release, timeout, amend reload or runner exit
+                            # killpg's the whole probe tree through _kill_aux_tree
 
 AUX_KILL_GRACE_S = 2.0   # #80 R3: bounded window after the timeout kill in
                          # which communicate() must return before we cut losses
 
-def _aux_run(cmd, timeout=None, **kw):
+def _aux_run(cmd, timeout=None, _spawn_cb=None, **kw):
     """subprocess.run-shaped helper for the runner's OWN auxiliary probes,
     registered in _aux_pids while live so the orphan pool can tell a runner-
     launched helper apart from an adopted escapee. Timeout semantics match
@@ -8970,7 +8976,11 @@ def _aux_run(cmd, timeout=None, **kw):
     pipe ends are closed (nothing more can arrive for US) and the parent is
     waited with its own bound. The deadline law: _aux_run returns within
     timeout + 2*kill-grace, always — an unbounded communicate() here parked
-    the runner's machine-gate deadline in review (#80 finding 3)."""
+    the runner's machine-gate deadline in review (#80 finding 3).
+    `_spawn_cb`: optional one-arg hook called with the Popen right after the
+    spawn+registration section (est-l2ngj: an async check probe registers its
+    child handle there so a stop/release/timeout can killpg it before the
+    budget does)."""
     kw.pop("start_new_session", None)              # ours is non-negotiable
     with _aux_lock:
         # #283 review B1(b).3: spawn+registration ATOMIC under _aux_lock — the
@@ -8979,6 +8989,9 @@ def _aux_run(cmd, timeout=None, **kw):
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, start_new_session=True, **kw)
         _aux_pids.add(p.pid)
+    if _spawn_cb is not None:
+        try: _spawn_cb(p)
+        except Exception: pass
     try:
         try:
             out, err = p.communicate(timeout=timeout)
@@ -9015,6 +9028,17 @@ def _kill_aux_tree(p):
     except OSError: pass
     try: p.kill()
     except OSError: pass
+
+def _kill_check_probes():
+    """est-l2ngj: SIGKILL every live concurrent check-gate probe child and its
+    group. Called from the term cleanup (SIGTERM/atexit), the stop marker
+    branch, the amend reload and the runner-exit finally — a probe the runner
+    launched must never outlive the runner's reason to wait for it."""
+    with _aux_lock:
+        procs = list(_check_probe_procs)
+    for p in procs:
+        _kill_aux_tree(p)
+    return len(procs)
 
 def _proc_envv(pid):
     """/proc/PID/environ as a dict; {} when unreadable (absence loses only the
@@ -17443,6 +17467,17 @@ def main(run_id):
                 _gate_phase.clear()
                 _gate_announced.clear()
                 _armed_waits.clear()
+                # est-l2ngj rework: a reload forgets every check arm and kills
+                # its in-flight probe first — the old thread must not keep a
+                # child alive or overwrite the re-armed state (the new arm
+                # re-reads the persisted mirror, so attempt/window/evidence
+                # carry over exactly like a re-park).
+                try:
+                    for _cst in list(_armed_checks.values()):
+                        _armed_check_end(_cst)
+                except Exception:
+                    pass
+                _armed_checks.clear()
                 # E18: the amendment just consumed at this scheduler pass ships
                 # its promised nodes/<id>/amendment-applied.json + boundary.log
                 # evidence (idempotent per amends revision). bd_2026-11-13-oaro:
@@ -17478,6 +17513,15 @@ def main(run_id):
             # under the subreaper it is OURS (PPid=runner), so the orphan pool
             # is the only net. An adopted orphan dies at stop, never into the
             # next generation.
+            # est-l2ngj: a live check-probe child is its own group too; stop
+            # kills it here so the stop verdict lands without waiting out its
+            # probe budget.
+            try:
+                for _cst in list(_armed_checks.values()):
+                    _armed_check_end(_cst)
+                _kill_check_probes()
+            except Exception:
+                pass
             try: _sweep_orphans(meta, "stop")
             except Exception: pass      # never mask the stop verdict
             # bd_2026-11-13-oaro: COMMIT-EDGE QUIESCE OF STOP. The wave-era
@@ -17562,6 +17606,8 @@ def main(run_id):
     _gate_phase = {}           # (gate id, fingerprint) -> announced/deferred/parked
     _gate_announced = set()    # (gate id, fingerprint) already announced this runner
     _armed_waits = {}          # (gate id, efp) -> concurrent timer-wait park (est-m4ep3)
+    _armed_checks = {}         # (gate id, efp) -> concurrent check-wait park (est-l2ngj)
+    _check_probe_wake = threading.Event()   # a check probe finished (est-l2ngj rework)
 
     def _gate_transition(key, phase):
         if phase is None:
@@ -17638,6 +17684,180 @@ def main(run_id):
         _gate_transition(key, "armed")
         _armed_wait_mirror(st)
 
+    def _armed_check_mirror(st, **extra):
+        """The parked mirror park_gate writes for a check gate: the same keys
+        and the same next_at semantics — null at entry, on release, on timeout
+        and on watchdog settlement; numeric only after a probe that did not
+        release. The persisted attempt count, window, deadline, probe
+        evidence, warn-once stamps and park-watchdog clock ride along.
+        One named addition: `probing_since` (epoch the in-flight probe child
+        started) is present ONLY while a probe is live, so a reader can tell a
+        poll in flight from a stale poll clock (status skips its overdue note
+        while it is set)."""
+        rec = {"_def": st["def"], "fp_rule_version": FP_RULE_VERSION,
+               "kind": "check", "attempt": st["attempt"], "started": st["t0"],
+               "deadline": st["deadline"], "next_at": st.get("mnext"),
+               "owner_routing": st["routing_face"], **st["last"], **extra}
+        if st["res_warned"]:
+            rec["residency_warned"] = True
+        if st["own_warned"]:
+            rec["owner_warned"] = True
+        if st["watch"]:
+            rec["watch"] = dict(st["watch"])
+        if st.get("probing_since") is not None:
+            rec["probing_since"] = st["probing_since"]
+        wfcommon.record_io.write(st["pk_path"], json.dumps(rec))
+
+    def _armed_check_kill(st):
+        """Stop this arm's in-flight probe child and its process group, and
+        make the probe thread discard whatever it returns. Under the arm's
+        lock the cancel flag and the Popen handle are one decision: a kill
+        that lands before the spawn hook sees `cancelled` and the hook kills
+        the child it was just handed; a kill after it finds the handle."""
+        with st["lock"]:
+            st["cancelled"] = True
+            _p = st.get("probe_proc")
+        if _p is not None:
+            _kill_aux_tree(_p)
+
+    def _armed_check_killed_last(st, why="at the park deadline"):
+        """est-l2ngj rework round 2 (MF1): the evidence record for a probe
+        child the runner killed while it was in flight — the park deadline
+        landed, the operator answered, the run stopped, an amend removed or
+        changed the gate, a reload replaced the arm, or the runner exited.
+        The killed probe IS the current attempt's evidence: main's park_gate
+        clamps its synchronous probe to the remaining deadline, so its kill
+        lands on the per-attempt budget and records -9 plus the killed line;
+        this records the same shape for the probe the concurrent arm kills.
+        Never an earlier attempt's exit, never a blank when a probe ran."""
+        _cur = st.get("probe_cur") or {}
+        _cb = _cur.get("budget")
+        _src = _cur.get("src") or "the per-attempt budget"
+        if isinstance(_cb, (int, float)):
+            _tail = (f"probe killed by signal 9 {why} "
+                     f"(per-attempt budget {_cb:.3g}s; {_src})")
+            rec = {"last_exit": -9, "check_budget_s": _cb,
+                   "stdout_tail": "", "stderr_tail": _tail[-400:]}
+        else:
+            rec = {"last_exit": -9, "stdout_tail": "",
+                   "stderr_tail": f"probe killed by signal 9 {why}"}
+        return rec
+
+    def _armed_check_end(st):
+        """est-l2ngj rework round 2 (MF2): end an arm that is leaving
+        `_armed_checks` — kill its in-flight probe child, then stop the
+        persisted mirror claiming a live poll. `probing_since` is present ONLY
+        while a probe child is live (see _armed_check_mirror), so every exit
+        that kills an in-flight probe — operator release, stop, amend removal
+        or change, reload, runner exit — clears the stamp and rewrites the
+        mirror beside the kill, the same way timeout, watchdog and
+        check-success already do. The killed probe's own evidence lands in
+        `last` first, so the mirror never pairs an earlier attempt's exit with
+        this attempt's number."""
+        _armed_check_kill(st)
+        _inflight = bool(st.get("probing"))   # a probe that never stored
+        if _inflight:
+            st["last"] = _armed_check_killed_last(st, why="when the park ended")
+        st["probing"] = False
+        st["probe_proc"] = None
+        st["probing_since"] = None
+        try:
+            _armed_check_mirror(st)
+        except Exception:
+            pass
+
+    def _armed_check_settle(st, gate, reason):
+        """est-l2ngj: the park watchdog's settlement for a concurrent check
+        arm — same failed node, event and ended-park mirror stamp as
+        park_gate's settle_watchdog."""
+        out = {"answer": None, "wait": "watchdog", "reason": reason,
+               "kind": "check", "attempt": st["attempt"],
+               "owner_routing": st["routing_face"], **st["last"]}
+        err = (f"park-watchdog: gate {gate['id']} parked (check) for "
+               f"{int(time.time() - st['watch']['blocked_since'])}s"
+               + (f" with {st['watch'].get('strikes')} consecutive dispatcher failures"
+                  if reason == "strikes" else "")
+               + "; settling the gate failed instead of polling forever")
+        save_node(run, gate, rs.byid, {"status": "failed", "error": err, "output": out})
+        log(run, "gate.watchdog_settled", node=gate["id"], reason=reason,
+            kind="check", attempt=st["attempt"],
+            strikes=int(st["watch"].get("strikes", 0) or 0),
+            blocked_s=int(time.time() - st["watch"]["blocked_since"]))
+        st["mnext"] = None
+        st["probing_since"] = None
+        _armed_check_mirror(st, state="watchdog_settled")
+
+    def _armed_check_arm(gate, key):
+        """est-l2ngj: arm an until_argv check gate as a CONCURRENT park,
+        alongside _armed_waits. The gate keeps park_gate's persisted mirror,
+        re-park anchor (window/deadline/attempt/evidence/watchdog), one
+        gate.parked row, and is serviced at the pass head on every later pass
+        with its probe on a daemon thread so a slow check never blocks the
+        scheduler."""
+        w = gate.get("wait") or {}
+        every = float(w.get("every_s", wfcommon.GATE_WAIT_DEFAULTS["every_s"]))
+        now = time.time()
+        t0 = now
+        deadline = t0 + wfcommon.gate_wait_timeout_s(w)
+        next_check = t0 + float(w.get("wait_s", 0))
+        (run / "gates").mkdir(exist_ok=True)
+        pk_path = run / "gates" / f"{gate['id']}.parked.json"
+        _routing = gate_owner_routing(run)
+        _routing_face = {k: _routing[k] for k in ("owner", "dispatched_by", "conflicts")}
+        _pm = jload(pk_path, {}) or {}
+        attempt, last, watch = 0, {}, {}
+        res_warned, own_warned = False, False
+        _repark = bool(record_efp_valid(_pm, rs.byid, gate, "_def")
+                       and _pm.get("kind") == "check"
+                       and isinstance(_pm.get("started"), (int, float))
+                       and not _mirror_park_ended(_pm))
+        if _repark:
+            t0 = min(t0, float(_pm["started"]))
+            attempt = int(_pm.get("attempt") or 0)
+            res_warned = bool(_pm.get("residency_warned"))
+            own_warned = bool(_pm.get("owner_warned"))
+            if isinstance(_pm.get("deadline"), (int, float)):
+                deadline = float(_pm["deadline"])
+            if isinstance(_pm.get("next_at"), (int, float)):
+                next_check = float(_pm["next_at"])
+            else:
+                next_check = t0 + float(w.get("wait_s", 0))
+            last = {k: _pm[k] for k in ("last_exit", "check_budget_s",
+                                        "stdout_tail", "stderr_tail") if k in _pm}
+            if isinstance(_pm.get("watch"), dict):
+                watch = {k: v for k, v in _pm["watch"].items()
+                         if k in ("blocked_since", "strikes")}
+        else:
+            next_check = t0 + float(w.get("wait_s", 0))
+            log(run, "gate.parked", node=gate["id"], kind="check",
+                wait_s=w.get("wait_s"), every_s=every, timeout_s=deadline - t0)
+        pw_cfg = park_watch.config(wfcommon)
+        if not isinstance(watch.get("blocked_since"), (int, float)):
+            watch = {"blocked_since": t0, "strikes": 0}
+        st = {"gate": gate, "def": efp(rs.byid, gate), "t0": t0,
+              "deadline": deadline, "next_check": next_check, "attempt": attempt,
+              "last": last, "watch": watch, "every": every,
+              "res_warned": res_warned, "own_warned": own_warned,
+              "routing": _routing, "routing_face": _routing_face,
+              "pk_path": pk_path, "probing": False, "probe_thread": None,
+              "probe_proc": None, "probing_since": None, "cancelled": False,
+              "probe_cur": None,
+              "lock": threading.Lock(), "mnext": None, "pw_cfg": pw_cfg}
+        _armed_checks[key] = st
+        if res_warned or own_warned:
+            _armed_check_mirror(st)
+        if pw_cfg is not None:
+            _r = park_watch.tick(watch, time.time(), dispatch_failed=False,
+                                 timeout_s=pw_cfg[0], strikes_max=pw_cfg[1])
+            _armed_check_mirror(st)
+            if _r:
+                _armed_checks.pop(key, None)
+                _armed_check_settle(st, gate, _r)
+                _gate_transition(key, None)
+                return "failed"
+        _gate_transition(key, "armed")
+        _armed_check_mirror(st)
+
     _face_pumps = [0]          # #804 mf1: bounded terminal-pass pumps over an open face
     _POLL_S = 0.25
 
@@ -17658,14 +17878,33 @@ def main(run_id):
         if _live_futs:
             _cf_wait(list(_live_futs), timeout=_POLL_S, return_when=FIRST_COMPLETED)
             _retire()
-        elif _armed_waits:
-            # est-m4ep3: no lane is live but armed timer waits poll on their
-            # own deadlines — sleep to the nearest one, bounded by the poll
-            # slice, so the loop neither hot-spins nor overshoots a timer.
+        elif _armed_waits or _armed_checks:
+            # est-m4ep3 / est-l2ngj: no lane is live but armed timer/check
+            # waits poll on their own deadlines — sleep to the nearest one,
+            # bounded by the poll slice, so the loop neither hot-spins nor
+            # overshoots a timer. A check arm whose probe is in flight has a
+            # due time already spent; its wake is the probe's finish (signalled
+            # by the probe thread — a finished poll is serviced at once, so the
+            # every_s cadence is not stretched by the slice) or its deadline,
+            # so the slice is the bound — not a 0.02 s spin against a stale
+            # next_check (est-l2ngj rework).
             _now = time.time()
-            _due = min(min(st.get("next_check", st["deadline"]), st["deadline"])
-                       for st in list(_armed_waits.values()))
-            time.sleep(max(0.02, min(_POLL_S, _due - _now)))
+            _due = [min(st.get("next_check", st["deadline"]), st["deadline"])
+                    for st in list(_armed_waits.values())]
+            _due += [st["deadline"]
+                     if (st.get("probing") or st.get("probe_thread") is not None)
+                     else min(st["next_check"], st["deadline"])
+                     for st in list(_armed_checks.values())]
+            _wait = max(0.02, min(_POLL_S, min(_due) - _now))
+            _arms = [st for st in list(_armed_checks.values())
+                     if st.get("probing") or st.get("probe_thread") is not None]
+            if _arms:
+                _check_probe_wake.clear()
+                if all(st.get("probing") and st.get("probe_thread") is not None
+                       and st["probe_thread"].is_alive() for st in _arms):
+                    _check_probe_wake.wait(_wait)
+            else:
+                time.sleep(_wait)
 
     def _rank(nid):
         _ready_rank.setdefault(nid, (_pass_no[0], nid))
@@ -18196,6 +18435,222 @@ def main(run_id):
                 states[_wk[0]] = "done"
                 _armed_did = True
                 break
+        # est-l2ngj: concurrent CHECK-gate service. Every armed until_argv gate
+        # is polled at its own every_s — a probe runs on a daemon thread so a
+        # slow check (up to check_timeout_s) never delays the other gates or a
+        # ready agent. Operator answers pre-empt, the deadline and watchdog
+        # settle fail, re-park state lives in the same mirror as park_gate.
+        # Every exit from an arm — operator release, check-success release,
+        # timeout, watchdog settlement, amend removal/change — cancels and
+        # kills its in-flight probe child first (est-l2ngj rework).
+        for _ck in list(_armed_checks):
+            _cst = _armed_checks.get(_ck)
+            if _cst is None:
+                continue
+            _cg = rs.byid.get(_ck[0])
+            if (_cg is None or states.get(_ck[0]) != "pending"
+                    or not (_cg.get("wait") or {}).get("until_argv")
+                    or _gate_key(_cg, fp_memo) != _ck):
+                _armed_check_end(_cst)
+                _armed_checks.pop(_ck, None)
+                _gate_transition(_ck, None)
+                continue
+            _cst["gate"] = _cg
+            _cans = wfcommon.gate_answer_valid(run, _cg, rs.byid)
+            if _cans is not None:
+                _armed_check_end(_cst)
+                _armed_checks.pop(_ck, None)
+                _gate_transition(_ck, None)
+                _gate_release_commit(run, _cg, rs.byid, _cans)
+                states[_ck[0]] = "done"
+                _armed_did = True
+                break
+            _cnow = time.time()
+            _cpt = _cst.get("probe_thread")
+            # finished = the result is stored (`probing` cleared under the arm's
+            # lock), not "the thread has ended": a thread descheduled between the
+            # two would let the deadline below time out a check that exited 0
+            if _cpt is not None and not (_cst["probing"] and _cpt.is_alive()):
+                _cst["probing"] = False
+                _cst["probe_thread"] = None
+                _cst["probe_proc"] = None
+                _cst["probing_since"] = None
+                _clast = _cst["last"]
+                if _clast.get("last_exit") == 0:
+                    _cst["watch"].clear()
+                    _armed_check_kill(_cst)      # no-op on the finished child; keeps one rule
+                    _cwrec = _write_gate_machine_answer(
+                        run, _cg, rs.byid,
+                        {"answer": "check", "attempt": _cst["attempt"],
+                         "waited_s": int(time.time() - _cst["t0"]), **_clast},
+                        kind="check", routing_face=_cst["routing_face"],
+                        attempt=_cst["attempt"])
+                    log(run, "gate.released", node=_cg["id"], by="check",
+                        attempt=_cst["attempt"])
+                    _cst["mnext"] = None
+                    _armed_check_mirror(_cst, state="released")
+                    _armed_checks.pop(_ck, None)
+                    _gate_transition(_ck, None)
+                    _gate_release_commit(run, _cg, rs.byid, _cwrec)
+                    states[_ck[0]] = "done"
+                    _armed_did = True
+                    break
+                # park_gate's cadence: every_s counts from the probe's START, so
+                # a check that takes d seconds is asked every max(d, every_s),
+                # never every d + every_s
+                _cst["next_check"] = _cst["probe_cur"]["t0"] + _cst["every"]
+                _cst["mnext"] = _cst["next_check"]
+                _pwc = _cst["pw_cfg"]
+                _cr = None
+                if _pwc is not None:
+                    _cr = park_watch.tick(
+                        _cst["watch"], time.time(),
+                        dispatch_failed=(_clast.get("last_exit") is None),
+                        timeout_s=_pwc[0], strikes_max=_pwc[1])
+                _armed_check_mirror(_cst)
+                if _cr:
+                    _armed_check_kill(_cst)
+                    _armed_checks.pop(_ck, None)
+                    _gate_transition(_ck, None)
+                    _armed_check_settle(_cst, _cg, _cr)
+                    states[_ck[0]] = "failed"
+                    _armed_did = True
+                    break
+            _cnow = time.time()
+            if _cnow >= _cst["deadline"]:
+                # the deadline ends the park now, probe or not: kill a probe
+                # still in flight before the failed record lands
+                _armed_check_kill(_cst)
+                _cdead = bool(_cst.get("probing"))   # a probe that never stored
+                if not _cdead and _cst["probe_thread"] is not None:
+                    continue     # stored since the read above: next pass serves it
+                _cst["probing"] = False
+                _cst["probing_since"] = None
+                if _cdead:
+                    # est-l2ngj rework round 2 (MF1): the probe killed at the
+                    # deadline IS this attempt's evidence. Stamp it into `last`
+                    # BEFORE save_node/mirror/gate.wait_timeout so the timed-out
+                    # attempt never carries an earlier attempt's exit — or
+                    # nothing — where park_gate records the killed probe's -9
+                    # and its killed line.
+                    _cst["last"] = _armed_check_killed_last(_cst)
+                _cout = {"answer": None, "wait": "timeout", "kind": "check",
+                         "attempt": _cst["attempt"],
+                         "owner_routing": _cst["routing_face"], **_cst["last"]}
+                _cerr = (f"wait: timed out after {int(_cnow - _cst['t0'])}s "
+                         f"(check, attempt {_cst['attempt']})")
+                _lp = _cst["last"].get("last_exit")
+                if isinstance(_lp, int):
+                    if (_tail := _probe_line_for_operator(_cst["last"].get("stderr_tail"))):
+                        _cerr += f"; last probe exit {_lp}: {_tail}"
+                    else:
+                        _cerr += f"; last probe exit {_lp}"
+                save_node(run, _cg, rs.byid, {"status": "failed", "error": _cerr,
+                                              "output": _cout})
+                log(run, "gate.wait_timeout", node=_cg["id"],
+                    attempt=_cst["attempt"],
+                    **{k: v for k, v in _cst["last"].items() if k != "stderr_tail"})
+                _cst["mnext"] = None
+                _armed_check_mirror(_cst, state="timeout")
+                _armed_checks.pop(_ck, None)
+                _gate_transition(_ck, None)
+                states[_ck[0]] = "failed"
+                _armed_did = True
+                break
+            if (_cst.get("probe_thread") is None and not _cst.get("probing")
+                    and _cnow >= _cst["next_check"]):
+                _cw = _cg.get("wait") or {}
+                _cst["attempt"] += 1
+                _cfindings = wfcommon.argv_residency(_cw["until_argv"], allow_templates=True)
+                if _cfindings and not _cst["res_warned"]:
+                    _cst["res_warned"] = True
+                    log(run, "gate.wait_residency_warned", node=_cg["id"],
+                        findings=_cfindings,
+                        stable_roots=[str(r) for r in wfcommon.stable_argv_roots()],
+                        hint="residency is a submit-time law; park kept. If the probe path "
+                             "is gone for good, move it under a stable install root "
+                             "(WF_ARGV_STABLE_ROOTS declares additional roots)")
+                    _armed_check_mirror(_cst)
+                if _cst["routing"]["conflicts"] and not _cst["own_warned"]:
+                    _cst["own_warned"] = True
+                    log(run, "gate.wait_owner_conflict", node=_cg["id"],
+                        conflicts=_cst["routing"]["conflicts"],
+                        hint=f"the probe env pins {WF_OWNER_PIN}/{WF_DISPATCHED_BY_PIN} to this "
+                             "run's run.json routing; the ambient identities above are inherited "
+                             "process residue — bind to the pins, not the ambient")
+                    _armed_check_mirror(_cst)
+                _cbc = _cw.get("check_timeout_s")
+                _cexplicit = (isinstance(_cbc, (int, float))
+                              and not isinstance(_cbc, bool) and _cbc > 0)
+                _cbudget = float(_cbc) if _cexplicit else min(_cst["every"], 300)
+                _cbudget = min(_cbudget, max(_cst["deadline"] - time.time(), 0.001))
+                _csrc = ("wait.check_timeout_s" if _cexplicit
+                         else "cadence cap min(every_s,300) — set wait.check_timeout_s to raise the probe budget")
+                _cpt0 = time.time()
+
+                def _cprobe(_cst=_cst, _cg=_cg, _cw=_cw, _cbudget=_cbudget,
+                            _csrc=_csrc, _cpt0=_cpt0):
+                    _spawned = []
+
+                    def _hook(_p, _cst=_cst, _spawned=_spawned):
+                        # register the child handle under the arm's lock so a
+                        # cancel that beat the spawn still kills it
+                        with _cst["lock"]:
+                            _cst["probe_proc"] = _p
+                            _cancel = _cst.get("cancelled")
+                        _spawned.append(_p)
+                        with _aux_lock:
+                            _check_probe_procs.add(_p)
+                        if _cancel:
+                            _kill_aux_tree(_p)
+                        return _p
+
+                    try:
+                        _penv = {k: v for k, v in os.environ.items()
+                                 if k != "HERMES_SESSION_ID"}
+                        _cp = _aux_run(_cw["until_argv"], timeout=_cbudget,
+                                       cwd=str(run), _spawn_cb=_hook,
+                                       env={**_penv, "HERMES_WF_RUN_DIR": str(run),
+                                            "HERMES_WF_RUN_ID": run.name,
+                                            **_cst["routing"]["env"]})
+                        _res = {"last_exit": _cp.returncode,
+                                "check_budget_s": _cbudget,
+                                "stdout_tail": _cp.stdout[-400:],
+                                "stderr_tail": _cp.stderr[-400:]}
+                        if _cp.returncode is not None and _cp.returncode < 0 \
+                                and time.time() - _cpt0 >= _cbudget * 0.9:
+                            _res["stderr_tail"] = (
+                                _res["stderr_tail"]
+                                + f"\nprobe killed by signal {-_cp.returncode} at the "
+                                  f"per-attempt budget {_cbudget:.3g}s ({_csrc})")[-400:]
+                    except subprocess.TimeoutExpired:
+                        _res = {"last_exit": None, "check_budget_s": _cbudget,
+                                "stdout_tail": "",
+                                "stderr_tail": f"check timed out after {_cbudget}s ({_csrc})"}
+                    except Exception as _ce:
+                        _res = {"last_exit": None, "stdout_tail": "",
+                                "stderr_tail": f"{type(_ce).__name__}: {_ce}"}
+                    finally:
+                        for _p in _spawned:
+                            with _aux_lock:
+                                _check_probe_procs.discard(_p)
+                    with _cst["lock"]:
+                        if not _cst.get("cancelled"):
+                            _cst["last"] = _res
+                            _cst["probing"] = False
+                    # wake the scheduler at once: a finished poll is serviced on
+                    # the next pass head, so the every_s cadence holds (a
+                    # cancelled arm is already gone; the wake is harmless)
+                    _check_probe_wake.set()
+
+                _cst["probing"] = True
+                _cst["probing_since"] = time.time()
+                _cst["probe_cur"] = {"budget": _cbudget, "src": _csrc,
+                                     "attempt": _cst["attempt"], "t0": _cnow}
+                _cst["probe_proc"] = None
+                _armed_check_mirror(_cst)      # probing_since: poll in flight
+                _cst["probe_thread"] = threading.Thread(target=_cprobe, daemon=True)
+                _cst["probe_thread"].start()
         if _armed_did:
             continue
 
@@ -18393,7 +18848,7 @@ def main(run_id):
                     # only — _park passes no text (notify() re-reads the
                     # question AT THE NOTIFY POINT from the committed graph).
                     _r = _park(_dhkey, _dh, kind="hold",
-                               pump=(_pump if (_live() or _armed_waits) else None))
+                               pump=(_pump if (_live() or _armed_waits or _armed_checks) else None))
                     if _r == "stopped": return "stopped"
                     if _r == "held": return f"held at {_dhid}"
                     continue
@@ -18479,18 +18934,13 @@ def main(run_id):
                     # Check gates never reach here inside a pump pass (the
                     # pick skips them); kept fail-safe, never a bare freeze.
                     return "pass"
-                # est-sy342.31: register the park BEFORE the first poll — the
-                # pump runs inside park_gate synchronously and every pass must
-                # already look past this gate. finally-discarded: once the park
-                # unwinds (release, failure, marker), the gate re-enters the
-                # pump pick exactly like any other pending gate.
-                _maybe_wait_other = [n for n in _maybe_wait if n["id"] != gate["id"]]
-                res = _park(_gate_key(gate, fp_memo), gate,
-                            pump=(_pump if (_live() or _maybe or _armed_waits
-                                            or _maybe_wait_other) else None))
-                if res == "stopped": return "stopped"
-                if res == "budget_exhausted": return res
-                continue   # released/failed/reloaded: top of loop recomputes states
+                # est-l2ngj: CHECK wait gates ALSO arm CONCURRENTLY — one
+                # _armed_checks row per (id, efp), serviced at the pass head
+                # with a threaded probe. No synchronous park_gate loop, so a
+                # second check gate or a graph reload can never strand the
+                # first one unpolled.
+                _armed_check_arm(gate, _gate_key(gate, fp_memo))
+                continue
             # bd_2026-11-13-oaro ruling 3: a hold binds its DESCENDANTS, never
             # a sibling. Announce the hold the moment it is ready — once per
             # (id, efp): log, emit, seed the held read-face (dwell reader),
@@ -18513,7 +18963,7 @@ def main(run_id):
             # launch, an armed timer wait (a hold binds its DESCENDANTS, never
             # a sibling lane or clock) — or inside a pump pass; otherwise the
             # pass re-derives and the re-entry above is the one park.
-            if not (_live() or _maybe or _armed_waits):
+            if not (_live() or _maybe or _armed_waits or _armed_checks):
                 continue
 
         # bd_2026-11-13-oaro: the live-lane exclusion is the continuous
@@ -18635,10 +19085,11 @@ def main(run_id):
             # frees the slot re-enters this pass and the verdict is taken
             # with the fuller picture.
             return "pass"
-        if _armed_waits:
-            # est-m4ep3: concurrent armed timer wait gates own the run's clock
-            # exactly like a live park — the pass never takes a terminal
-            # verdict around them; the next pass services their deadlines.
+        if _armed_waits or _armed_checks:
+            # est-m4ep3 / est-l2ngj: concurrent armed timer and check wait
+            # gates own the run's clock exactly like a live park — the pass
+            # never takes a terminal verdict around them; the next pass
+            # services their deadlines and probes.
             return "pass"
         if pump_mode:
             # est-sy342.31: the pump never takes a QUIESCENT verdict. Reached
@@ -18973,6 +19424,15 @@ def main(run_id):
         # orphan dies with its runner — done, blocked, stuck, crashed — never
         # into the next generation, where the next boot sweep would pay for
         # it. /proc-proven; the sweep logs runner.orphan_sweep when it kills.
+        # est-l2ngj rework: a live check-probe child is killed here too — the
+        # verdict that ends the run also ends every probe it was still polling.
+        try:
+            for _cst in list(_armed_checks.values()):
+                _armed_check_end(_cst)
+            _armed_checks.clear()
+            _kill_check_probes()
+        except Exception:
+            pass
         try: _sweep_orphans(meta, "runner_exit")
         except Exception: pass
         # bd_2026-11-13-oaro: join the continuous-scheduler pump AFTER the orphan
