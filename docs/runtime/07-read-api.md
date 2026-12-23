@@ -26,7 +26,8 @@ The same three builders are plain functions in the read model:
 `runner.lock`, `runner.lease`, `wf.pid`, `stop.request`, `abort.json`,
 `spawn-ledger.jsonl`, `budget_ledger.json` and every `*.json` under `nodes/`,
 `gates/`, `interruptions/` and `rework/`, PLUS the liveness inputs (the kernel
-flock rows for `runner.lock`, the lease verdict, the `wf.pid` identity answer).
+flock rows for `runner.lock`, or the lock probe's word when the kernel shows no
+row for it, the lease verdict, the `wf.pid` identity answer).
 Liveness has no file witness: a released flock or a dead pid moves no stat, so
 it is part of the token.
 
@@ -127,6 +128,11 @@ derived pieces between requests keyed by file stamp. An amend appended from now
 on is a `delta-v1` row in `amends.jsonl` — what changed, not two whole graphs —
 and the reader resolves both row forms to the same graphs. Old logs are never
 rewritten.
+
+The graph states keep each distinct node definition once. All cached states of
+the process share one byte budget (`wfcommon.READ_TIMELINE_BUDGET_BYTES`); the
+least recently used run's go first. Requests that arrive together for the same
+run build them once.
 
 ## Citations
 
