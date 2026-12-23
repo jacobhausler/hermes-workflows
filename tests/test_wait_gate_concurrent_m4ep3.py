@@ -259,6 +259,8 @@ def parent_main():
         if cp.returncode != 0:
             print("CHILD_RC", cp.returncode, "STDOUT", cp.stdout[-2000:],
                   "STDERR", cp.stderr[-2000:])
+        check(cp.returncode == 0,
+              f"{run.name}: runner subprocess exited 0 (rc={cp.returncode})")
         data = load_json(marks_path) or {}
         return cp, data.get("marks") or []
 
