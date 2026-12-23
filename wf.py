@@ -17582,6 +17582,7 @@ def main(run_id):
     _gate_announced = set()    # (gate id, fingerprint) already announced this runner
     _armed_waits = {}          # (gate id, efp) -> concurrent timer-wait park (est-m4ep3)
     _armed_checks = {}         # (gate id, efp) -> concurrent check-wait park (est-l2ngj)
+    _check_probe_wake = threading.Event()   # a check probe finished (est-l2ngj rework)
 
     def _gate_transition(key, phase):
         if phase is None:
@@ -17810,16 +17811,28 @@ def main(run_id):
             # waits poll on their own deadlines — sleep to the nearest one,
             # bounded by the poll slice, so the loop neither hot-spins nor
             # overshoots a timer. A check arm whose probe is in flight has a
-            # due time already spent; its wake is the probe's finish (noticed
-            # on the poll slice) or its deadline, so the slice is the bound —
-            # not a 0.02 s spin against a stale next_check (est-l2ngj rework).
+            # due time already spent; its wake is the probe's finish (signalled
+            # by the probe thread — a finished poll is serviced at once, so the
+            # every_s cadence is not stretched by the slice) or its deadline,
+            # so the slice is the bound — not a 0.02 s spin against a stale
+            # next_check (est-l2ngj rework).
             _now = time.time()
             _due = [min(st.get("next_check", st["deadline"]), st["deadline"])
                     for st in list(_armed_waits.values())]
-            _due += [st["deadline"] if st.get("probing")
+            _due += [st["deadline"]
+                     if (st.get("probing") or st.get("probe_thread") is not None)
                      else min(st["next_check"], st["deadline"])
                      for st in list(_armed_checks.values())]
-            time.sleep(max(0.02, min(_POLL_S, min(_due) - _now)))
+            _wait = max(0.02, min(_POLL_S, min(_due) - _now))
+            _arms = [st for st in list(_armed_checks.values())
+                     if st.get("probing") or st.get("probe_thread") is not None]
+            if _arms:
+                _check_probe_wake.clear()
+                if all(st.get("probe_thread") is not None
+                       and st["probe_thread"].is_alive() for st in _arms):
+                    _check_probe_wake.wait(_wait)
+            else:
+                time.sleep(_wait)
 
     def _rank(nid):
         _ready_rank.setdefault(nid, (_pass_no[0], nid))
@@ -18533,10 +18546,13 @@ def main(run_id):
                             with _aux_lock:
                                 _check_probe_procs.discard(_p)
                     with _cst["lock"]:
-                        if _cst.get("cancelled"):
-                            return        # cancelled: the arm is gone; no result
-                        _cst["last"] = _res
-                        _cst["probing"] = False
+                        if not _cst.get("cancelled"):
+                            _cst["last"] = _res
+                            _cst["probing"] = False
+                    # wake the scheduler at once: a finished poll is serviced on
+                    # the next pass head, so the every_s cadence holds (a
+                    # cancelled arm is already gone; the wake is harmless)
+                    _check_probe_wake.set()
 
                 _cst["probing"] = True
                 _cst["probing_since"] = time.time()
