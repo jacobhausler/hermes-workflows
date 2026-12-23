@@ -125,42 +125,42 @@ The catalog PR body must quote the corrected text below.
 - Gate, verified: validation requires a non-empty argv LIST, never a shell string
   (`wfcommon.py:8148-8194` `wait_spec_ok`); execution is
   `_aux_run(w["until_argv"], timeout=budget, cwd=str(run), env=<probe env>)`
-  in-process at `wf.py:16764-16766` — a `subprocess.run`-shaped helper that
-  opens no shell and runs the probe in its own group (`wf.py:8960-9005`).
+  in-process at `wf.py:16766-16768` — a `subprocess.run`-shaped helper that
+  opens no shell and runs the probe in its own group (`wf.py:8962-9005`).
 - `exec` node, verified (new in 2.9.0; approval added in 2.9.2): the same
   argv-list rule and the same check that the program lives under a stable
   install root (`wfcommon.py:3821-3830`, `argv_residency` at
   `wfcommon.py:7925`); `cwd` and `read_file` must stay inside the run directory
   (`wfcommon.py:7988`, validated at `wfcommon.py:3813-3863`, re-checked at run
-  time at `wf.py:15905-15914` and `wf.py:15963-15970`). The command is a plain
+  time at `wf.py:15909-15914` and `wf.py:15962-15971`). The command is a plain
   `Popen(argv, …)` in its own process group with `env=child_env`
-  (`wf.py:15918-15923`), bounded by `timeout` (default 60 s, at most 300 s,
+  (`wf.py:15921-15924`), bounded by `timeout` (default 60 s, at most 300 s,
   `wfcommon.py:2141-2142`).
 - Exec approval, verified (new in 2.9.2): the door gate `_gate_exec_approvals`
-  (`__init__.py:5216-5314`) builds a descriptor per exec node (kind, exact
+  (`__init__.py:5221-5318`) builds a descriptor per exec node (kind, exact
   argv, cwd, sorted env NAMES, stdin sha256 — `wfcommon.py:8008-8040`) and asks
   once per distinct hash through `approval.gate.request_tool_approval`
   (fallback `tools.approval`, both lazily guarded at
-  `__init__.py:5149-5196`; an unavailable/raising gate fails closed). The
+  `__init__.py:5154-5199`; an unavailable/raising gate fails closed). The
   reason text shows argv, cwd, env NAMES and the approval hash — never env
   values; no `check_dangerous_command` call is used (that entry point
   auto-approves a plain non-interactive process: `tests/test_exec_approval_core_contract.py`
   pins manual-no-context blocked vs. check-dangerous approved). Approved rows
   land in `<run>/approvals.json` before `graph.json`
-  (`__init__.py:5711`; atomic helper `wfcommon.py:8082-8138`, fsynced in the
-  durability proof at `__init__.py:5567-5570`); `act_run` calls the gate
-  (`__init__.py:5452-5454`), `act_amend` asks only the delta before its write
-  lock (`__init__.py:8036-8039`, rows written before `graph.json` at
-  `__init__.py:8061-8062`), and `dispatch` shares one approval across its items
-  (`__init__.py:8929`).
-- Runner enforcement: `_exec_run` (`wf.py:15865`) calls
-  `wfcommon.exec_approval_ok` before any Popen (`wf.py:15881-15905`); a missing
+  (`__init__.py:5717`; atomic helper `wfcommon.py:8082-8138`, fsynced in the
+  durability proof at `__init__.py:5573-5576`); `act_run` calls the gate
+  (`__init__.py:5458`), `act_amend` asks only the delta before its write
+  lock (`__init__.py:8040-8043`, rows written before `graph.json` at
+  `__init__.py:8069`), and `dispatch` shares one approval across its items
+  (`__init__.py:8936`).
+- Runner enforcement: `_exec_run` (`wf.py:15867`) calls
+  `wfcommon.exec_approval_ok` before any Popen (`wf.py:15885-15921`); a missing
   or non-matching row commits `failed` `precondition` naming the command and
   the amend/relaunch path, with no spawn and no side effects. That covers a run
   admitted before this gate existed, a resumed run whose rows are gone, and a
   `graph.json` edited on disk after approval (`tests/test_exec_approval_runner.py`).
 - Child environment, verified (new in 2.9.2): `exec_child_env`
-  (`wfcommon.py:8057-8080`) returns ONLY the fixed list `PATH, HOME, TMPDIR,
+  (`wfcommon.py:8057-8079`) returns ONLY the fixed list `PATH, HOME, TMPDIR,
   LANG, LC_ALL, TZ, HERMES_HOME, HERMES_WF_RUN_DIR, HERMES_WF_RUN_ID`
   (`wfcommon.py:2132-2133`, the two run pins always set to this run) plus the
   node's declared `env` names (`exec.env` nested floor `2.9.2`,
