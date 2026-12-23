@@ -3883,7 +3883,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 if w not in ("terminal", "any"):
                     E(nid, "wait", f"join wait {w!r} invalid; allowed: ['terminal', 'any']")
             elif t == "gate":
-                for e in wait_spec_ok(w):
+                for e in wait_spec_ok(w, admission=admission):
                     field = "wait" if e["field"] is None else f"wait.{e['field']}"
                     E(nid, field, f"gate node wait: {e['msg']}")
             else:
@@ -7809,6 +7809,31 @@ def skip_ledger(nodes, states, rec_of=None, *, row_cap=SKIP_LEDGER_ROW_CAP,
 
 WAIT_KEYS = {"wait_s", "until_argv", "every_s", "timeout_s", "check_timeout_s"}
 GATE_WAIT_DEFAULTS = {"every_s": 60, "timeout_s": 3600}
+
+
+def gate_wait_timeout_s(w):
+    """The ONE default deadline for a gate wait block (seconds).
+
+    An explicit timeout_s is used verbatim. Without one, an until_argv check
+    keeps GATE_WAIT_DEFAULTS["timeout_s"]; a plain timer gets that base or its
+    own wait_s plus one default cadence, whichever is larger, so a timer longer
+    than the base finishes at wait_s instead of timing out under it (the park
+    loop checks the deadline before the timer release, so the default deadline
+    must sit strictly after wait_s).
+    """
+    if not isinstance(w, dict):
+        return float(GATE_WAIT_DEFAULTS["timeout_s"])
+    ts = w.get("timeout_s")
+    if ts is not None:
+        return float(ts)
+    base = float(GATE_WAIT_DEFAULTS["timeout_s"])
+    if not w.get("until_argv"):
+        ws = w.get("wait_s")
+        if isinstance(ws, (int, float)) and not isinstance(ws, bool) and ws > 0:
+            return max(base, float(ws) + float(GATE_WAIT_DEFAULTS["every_s"]))
+    return base
+
+
 WAIT_BLOCK_DEFAULT_S = 600
 WAIT_BLOCK_CAP_S = 1800
 
@@ -7944,11 +7969,15 @@ def _exec_relpath_ok(v):
     return ".." not in Path(v).parts
 
 
-def wait_spec_ok(w):
+def wait_spec_ok(w, *, admission=True):
     """gate.wait = {wait_s?, until_argv?, every_s?, timeout_s?, check_timeout_s?}:
     a machine-answered gate. wait_s alone = timer. until_argv = a fixed argv list
     (never a shell string) re-run every every_s until exit 0. At least one of
-    wait_s/until_argv. timeout_s bounds the whole park (default 3600, max 86400).
+    wait_s/until_argv. timeout_s bounds the whole park (default 3600, max 86400;
+    a plain timer's default deadline is never earlier than wait_s, while
+    until_argv keeps the 3600 default, and an explicit timeout_s at or below
+    wait_s is refused at admission — validate/run/amend — while persisted-graph
+    re-validation passes admission=False and is never stranded, R10).
     check_timeout_s bounds ONE until_argv attempt (est-orcj9.214): without it the
     per-attempt kill stays the legacy cadence cap min(every_s, 300), so a fast
     cadence silently starves a slow probe. Returns a LIST of {field, msg} dicts
@@ -7962,11 +7991,19 @@ def wait_spec_ok(w):
         E(k, f"unknown key {k!r}; allowed: {sorted(WAIT_KEYS)}")
     if w.get("wait_s") is None and not w.get("until_argv"):
         E(None, "needs wait_s and/or until_argv")
+    out_of_range = set()
     for k, hi in (("wait_s", 86400), ("every_s", 3600), ("timeout_s", 86400),
                   ("check_timeout_s", 86400)):
         v = w.get(k)
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0 or v > hi):
             E(k, f"{k} must be a number in (0, {hi}]")
+            out_of_range.add(k)
+    ws, ts = w.get("wait_s"), w.get("timeout_s")
+    if (admission and ws is not None and ts is not None
+            and "wait_s" not in out_of_range and "timeout_s" not in out_of_range
+            and ts <= ws):
+        E("timeout_s", f"timeout_s ({ts}) must be greater than wait_s ({ws}) — "
+                       f"a deadline at or before the wait can never finish")
     if w.get("check_timeout_s") is not None and not w.get("until_argv"):
         E("check_timeout_s", "check_timeout_s bounds an until_argv attempt; this wait has no until_argv")
     argv = w.get("until_argv")

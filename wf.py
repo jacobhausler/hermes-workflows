@@ -16391,7 +16391,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     kind = kind or ("check" if w.get("until_argv") else "timer")
     every = float(w.get("every_s", wfcommon.GATE_WAIT_DEFAULTS["every_s"]))
     t0 = time.time()
-    deadline = None if hold else t0 + float(w.get("timeout_s", wfcommon.GATE_WAIT_DEFAULTS["timeout_s"]))
+    deadline = None if hold else t0 + wfcommon.gate_wait_timeout_s(w)
     wait_until = t0 + float(w.get("wait_s", 0))
     attempt, last, _wv = 0, {}, None
     _res_warned = False   # est-orcj9.233: warn-once stamp, persisted in the park mirror
@@ -17579,7 +17579,7 @@ def main(run_id):
         (or starving) behind whichever one the pick met first."""
         w = gate.get("wait") or {}
         wait_s = float(w.get("wait_s", 0))
-        timeout_s = float(w.get("timeout_s", wfcommon.GATE_WAIT_DEFAULTS["timeout_s"]))
+        timeout_s = wfcommon.gate_wait_timeout_s(w)
         now = time.time()
         t0 = now
         deadline = t0 + timeout_s
