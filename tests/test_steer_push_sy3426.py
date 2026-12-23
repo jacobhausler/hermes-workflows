@@ -457,7 +457,8 @@ out, gw, r2 = under_gateway("sy3426-raises", [("sess-sy3426-e", 9, None)],
                             RuntimeError("boom in the transport — never rides out"))
 check("b/a raising client never escapes: queued with a bounded reason (R4, secret-leak law)",
       len(gw.calls) == 1 and "queued" in out.get("delivery", "")
-      and any(e["event"] == "steer.queued" and e.get("push_reason") == "transport_error"
+      and any(e["event"] == "steer.queued"
+              and e.get("push_reason") == "transport_error:RuntimeError"
               for e in steer_events(r2)), json.dumps(steer_events(r2)))
 
 # est-sy342.81 item 4: the operator's live proof (wrong generation ->
@@ -486,11 +487,21 @@ check("b/the stale-generation reason reaches the caller's reply, not only "
       json.dumps(out))
 out, gw, r2 = under_gateway("sy3426-rpc-unlisted", [("sess-sy3426-ru", 9, None)],
                             GatewayRPCError("rq9XpatShaped7token"))
-check("b/an RPC refusal carrying an UNLISTED code stays transport_error — "
+check("b/an RPC refusal carrying an UNLISTED code stays the class bucket — "
       "membership, not shape (closed-allowlist law, steer face)",
       len(gw.calls) == 1
-      and any(e["event"] == "steer.queued" and e.get("push_reason") == "transport_error"
+      and any(e["event"] == "steer.queued"
+              and e.get("push_reason") == "transport_error:GatewayRPCError"
               for e in steer_events(r2)),
+      json.dumps([out, steer_events(r2)]))
+
+out, gw, r2 = under_gateway("sy3426-unsupported", [("sess-sy3426-uc", 9, None)],
+                            GatewayRPCError("unsupported_control"))
+check("b/a managed-worker steer refusal arrives named, never transport_error", 
+      len(gw.calls) == 1 and out.get("ok") is True
+      and any(e["event"] == "steer.queued" and e.get("push_reason") == "unsupported_control"
+              for e in steer_events(r2))
+      and "push_reason: unsupported_control" in out.get("delivery", ""),
       json.dumps([out, steer_events(r2)]))
 
 out, gw, r2 = under_gateway("sy3426-timeout", [("sess-sy3426-t", 9, None)],

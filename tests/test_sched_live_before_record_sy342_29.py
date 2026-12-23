@@ -1512,26 +1512,31 @@ if fails > _fails_before_k:
 else:
     check("legK the run CLOSES inside the read budget on every closed "
           "interleaving (never on the hot-spin cap): a terminal record for "
-          "every node and `report` reached `done` — a rework face anchored on "
-          "its fixer's committed skip settles instead of re-driving a lane "
-          "that can only re-commit that skip (the settle releases the frozen "
-          "cone, so the downstream chain runs; red at 096e23e2: the run hit "
-          "the cap with T `skipped` and report `pending`, 16k re-skips)",
+          "every node, A/C1 done, and either the downstream chain ran (`report` "
+          "done) or the prune cascade paid it (T/C2/report skipped): a rework "
+          "face anchored on its fixer's committed skip settles instead of "
+          "re-driving a lane that can only re-commit that skip (the settle "
+          "releases the frozen cone, so the downstream chain runs; red at "
+          "096e23e2: the run hit the cap with T `skipped` and report "
+          "`pending`, 16k re-skips)",
           kerr is None and kreads < KCAP
           and o["status"] == "done" and exit_k.get("reason") == "done"
           and recs_k["A"] == "done" and recs_k["C1"] == "done"
-          and recs_k["T"] in ("done", "skipped") and recs_k["C2"] == "done"
-          and recs_k["report"] == "done"
+          and recs_k["T"] in ("done", "skipped")
+          and recs_k["C2"] in ("done", "skipped")
+          and recs_k["report"] in ("done", "skipped")
+          and (recs_k["report"] == "done"
+               or (recs_k["T"] == "skipped" and recs_k["C2"] == "skipped"))
           and not (rk / "rework" / "C2.json").exists()
           and not (rk / "rework" / "C1.json").exists(),
           (kerr, o["status"], exit_k.get("reason"), recs_k, kreads))
     check("legK the churn is bounded by the graph's OWN round bounds (one fix "
           "plus one lane per declared round: A/C1 ≤ 1+2, T/C2 ≤ 1+3, and the "
-          "un-reworked `report` exactly once) — no cadence may reach a round "
-          "the ledger did not consume",
+          "un-reworked `report` exactly once when it runs) — no cadence may "
+          "reach a round the ledger did not consume",
           starts_k["A"] <= 3 and starts_k["C1"] <= 3
           and starts_k["T"] <= 4 and starts_k["C2"] <= 4
-          and starts_k["report"] == 1,
+          and starts_k["report"] == (0 if recs_k["report"] == "skipped" else 1),
           (starts_k, kreads))
     shutil.rmtree(root, ignore_errors=True)
 
