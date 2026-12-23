@@ -6497,6 +6497,7 @@ RUN_ARTIFACTS = {
     "on_exit_receipt.md":        (("wf.py",),                   ()),
     "summary.md":                (("wf.py",),                   ()),
     "turn_report.tier":          (("wf.py",),                   ()),
+    "turn_cancel.json":          (("wfcommon.py",),             ()),
     "crash_gen":                 (("wf_notice.py",),             ()),
     "side_effects.reconcile.json": (("wf.py",),                  ()),
     "runner.log":                (("__init__.py",),             ()),
@@ -12615,9 +12616,8 @@ def record_turn_cancel(run, why, reports):
         payload = {"why": str(why or ""), "at": now_iso(),
                    "endpoint": bool((reports or {}).get("endpoint")),
                    "sessions": sess[:64]}
-        tmp = run / "turn_cancel.json.tmp"
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, default=str), encoding="utf-8")
-        os.replace(tmp, run / "turn_cancel.json")
+        record_io.write(run / "turn_cancel.json",
+                        json.dumps(payload, ensure_ascii=False, default=str))
     except Exception:
         pass
 
