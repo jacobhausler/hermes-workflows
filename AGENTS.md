@@ -369,8 +369,8 @@ Optional AST-only exploration aid, folded to [references/graphify-navigation.md]
 # vs refs/tags+origin (peeled), floor from changelog.d/. Bump to ITS number;
 # never re-issue/force-move a published identity. Bump plugin.yaml / SKILL.md /
 # references/grammar.md; re-pin CODE_VERSION in the SAME commit (#509; tests
-# refuse drift); new graph keys: GRAPH_KEY_MIN_VERSION row +
-# bump: minor fragment; re-pin README.md badge + install fallback ref, and
+# refuse drift); new graph keys: GRAPH_KEY_MIN_VERSION row naming the
+# release that ships them; re-pin README.md badge + install fallback ref, and
 # docs/catalog/disclosure-check.md cites.
 python3 scripts/changelog_assemble.py fold
 python3 scripts/suite.py . ci-out && hermes plugins validate . && python3 scripts/make_public.py "$(mktemp -d)/pub"

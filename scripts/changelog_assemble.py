@@ -69,17 +69,18 @@ conflict markers. `check` enforces exactly that and nothing more, and `fold` run
 the same refusals before inserting or consuming anything.
 
 BUMP LAW (the machine-checkable versioning law; gauntlet-2 w2N-01/-03). A
-fragment's FIRST line may be `bump: patch|minor|major`. The body supplies a
-minimum class; an explicit label can raise it but cannot lower it.
+fragment's FIRST line may be `bump: patch|minor|major`. The label decides
+between patch and minor; without one the body's claim does. A breaking claim in
+the body is major whatever the label says.
 A line that IS exactly that header shape but sits below line 1 is REFUSED by
 `check`/`fold` (est-sy342.97): the class is read from line 1 only, so a header
 under the title would fold into the entry as literal prose (`bump: patch` in
 the bullet) with its class silently read as patch. Prose that merely mentions a
 bump — any line with more text than the bare header — stays legal.
-Declare minor for any new feature — a new top-level graph key MUST be minor, per
-the GRAPH_KEY_MIN_VERSION floor precedent ("never earlier than proven") — and
-major for removal or rename of a published contract (references/operations.md
-lanes law). `plan` computes the minimum next version from the pending classes
+Small features, a new graph key included, ship as patch: its
+GRAPH_KEY_MIN_VERSION row names the release that first carries it. Declare minor
+only for work the owner has opened the next minor for, and major for removal or
+rename of a published contract that has users (references/operations.md lanes law). `plan` computes the minimum next version from the pending classes
 (highest wins) and refuses a cut whose tag already exists, so the release number
 is a fold output, not an unfalsifiable opinion; the owner gate stays on the
 release ACT (never self-grant a major), not on the arithmetic. The bump line is
@@ -117,7 +118,7 @@ HEADING = re.compile(r"^##\s")
 NESTED_LIST = re.compile(r"^\s+[-*+](?:\s|$)")
 BUMP_HEADER = re.compile(r"^bump:[ \t]*([A-Za-z]+)[ \t]*$")
 BUMP_RANK = {"patch": 0, "minor": 1, "major": 2}
-# Explicit claims only: this is a body floor, not a semantic classifier for prose.
+# Explicit claims only: the default for an unlabelled fragment, not a classifier for prose.
 FEATURE_CLAIM = re.compile(
     r"^feat(?:\([^\n)]+\))?:|\bnew (?:top-level )?graph keys?\b|"
     r"\b(?:are|is) (?:now )?(?:an? )?(?:independent )?toggles?: (?:clicking|tapping)\b",
@@ -257,11 +258,12 @@ def fragment_bump(body: str) -> str:
 
 
 def pending_bumps(dirn: Path) -> dict[str, str]:
-    """Fragment key -> effective floor (body evidence plus any higher label)."""
+    """Fragment key -> effective class: the label, else the body's claim; breaking wins."""
     out: dict[str, str] = {}
     for stem, p in fragments(dirn):
         cls, body, _bad = split_bump(p.read_text(encoding="utf-8"))
-        out[stem] = max(fragment_bump(body), cls or "patch", key=BUMP_RANK.__getitem__)
+        claimed = fragment_bump(body)
+        out[stem] = claimed if claimed == "major" else cls or claimed
     return out
 
 
@@ -293,9 +295,8 @@ def violations(dirn: Path) -> list[str]:
         cls, body, bad_cls = split_bump(raw)
         if bad_cls is not None:
             bad.append(f"{path.name}: unknown bump class '{bad_cls}' (use bump: patch|minor|major)")
-        floor = fragment_bump(body)
-        if cls is not None and BUMP_RANK[cls] < BUMP_RANK[floor]:
-            bad.append(f"{path.name}: bump: {cls} is below the fragment body's {floor} floor")
+        if cls in ("patch", "minor") and fragment_bump(body) == "major":
+            bad.append(f"{path.name}: bump: {cls} is below the fragment body's major floor")
         # est-sy342.97: a line that is EXACTLY the header shape below line 1 is a
         # misplaced header, not prose — split_bump would read the class as patch and
         # render the literal line into the bullet (nine leaked lines in the v2.5.1

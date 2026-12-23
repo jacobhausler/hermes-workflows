@@ -355,16 +355,17 @@ led.mkdir(parents=True)
     "- [x] L-2 Second, closed by its checkbox\n", encoding="utf-8")
 (empty_ledger := led / "empty.md").write_text(
     "# ledger\n\nno rows at this shape\n", encoding="utf-8")
-# A claimed new graph key sets a body floor even when the header tries to lower it.
+# The label decides between patch and minor; a breaking claim is major whatever it says.
 feature = "Adds a new top-level graph key `handoff_mode`.\n"
-for header, status in (("", 0), ("bump: patch\n", 1), ("bump: minor\n", 0)):
-    fp = fdir({"keys.md": header + feature})
+breaking = "BREAKING CHANGE: drops the `handoff_mode` key.\n"
+for header, text, bump, status in (("", feature, "minor", 0), ("bump: patch\n", feature, "patch", 0),
+                                   ("bump: minor\n", feature, "minor", 0), ("bump: minor\n", breaking, "major", 1)):
+    fp = fdir({"keys.md": header + text})
     r = cli("plan", "--dir", str(fp), "--repo", str(g), "--json")
     rep = json.loads(r.stdout)
-    check(f"plan reads minor from a new graph key ({header.strip() or 'no label'})",
-          r.returncode == status and rep["bumps"] == {"keys": "minor"}
-          and rep["bump"] == "minor" and (status == 0 or any(
-              "keys.md" in why and "patch" in why and "minor" in why for why in rep["refusals"])), r)
+    check(f"plan reads {bump} from {text.split()[0]} with {header.strip() or 'no label'}",
+          r.returncode == status and rep["bumps"] == {"keys": bump} and rep["bump"] == bump
+          and (status == 0 or any("keys.md" in why and "major" in why for why in rep["refusals"])), r)
 
 green_dir = fdir({"pn.md": "bump: patch\nfix: next\n"})
 r = cli("plan", "--dir", str(green_dir), "--repo", str(g), "--current", CUR,
