@@ -917,6 +917,27 @@
     "after": []
   },
   {
+    "case": "test_exec_approval.py",
+    "tier": 1,
+    "burn": "est-kd6xb",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_exec_approval_core_contract.py",
+    "tier": 1,
+    "burn": "est-kd6xb",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_exec_approval_runner.py",
+    "tier": 1,
+    "burn": "est-kd6xb",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_exec_node_c91ss.py",
     "tier": 1,
     "burn": "est-c91ss",

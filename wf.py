@@ -15875,6 +15875,30 @@ def _exec_run(run, node, byid):
     run = Path(run)
     run_res = run.resolve()
     argv = list(node["argv"])
+    # Approval gate (maintainer point 2, 2.9.2): every exec spawn requires a
+    # per-run approval row matching this exact argv, cwd, env-names and stdin.
+    # No row (including a run admitted before the gate existed, or a graph.json
+    # edited on disk after approval) fails closed with a message naming the
+    # command and how to allow it — never a silent run, never a silent hang.
+    if not wfcommon.exec_approval_ok(run, node):
+        _desc = wfcommon.exec_approval_descriptor(node)
+        _h = wfcommon.exec_approval_hash(_desc)
+        _cmd = wfcommon.shlex.join([str(a)[:200] for a in argv])
+        if len(_cmd) > 400:
+            _cmd = _cmd[:399] + "…"
+        return {"status": "failed", "error_class": "precondition", "ms": 0,
+                "error": (f"exec node {node.get('id')!r} has no matching approval for "
+                          f"command {_cmd} (cwd {node.get('cwd') or '.'}, approval {_h[:12]}). "
+                          "To allow it, amend this run with the current graph from an "
+                          "interactive session that can answer the approval prompt "
+                          "(workflow amend), or relaunch the graph from one; nothing was run."),
+                "approval_hash": _h}
+    try:
+        child_env = wfcommon.exec_child_env(node, run, os.environ)
+    except ValueError as exc:
+        return {"status": "failed", "error_class": "precondition", "ms": 0,
+                "error": (f"exec node {node.get('id')!r}: {exc}; command "
+                          f"{wfcommon.shlex.join([str(a)[:200] for a in argv])[:300]}; nothing was run")}
     timeout = float(node.get("timeout", wfcommon.EXEC_TIMEOUT_DEFAULT_S))
     expect = node.get("expect_exit") or [0]
     parse = node.get("parse") or "text"
@@ -15894,6 +15918,7 @@ def _exec_run(run, node, byid):
         try:
             proc = subprocess.Popen(argv, cwd=str(cwd_res), stdin=subprocess.PIPE,
                                     stdout=so, stderr=se, close_fds=True,
+                                    env=child_env,
                                     start_new_session=True)
         except OSError as exc:
             return {"status": "failed", "error_class": "spawn", "ms": 0,

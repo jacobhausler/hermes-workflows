@@ -64,13 +64,26 @@ def err_fields(node):
     return {(e.get("field"), e.get("msg", "")[:40]) for e in errs_for(node)}
 
 
-def mk(run_id, nodes, setup=None):
+def mk(run_id, nodes, setup=None, approvals=True):
     r = RUNS / run_id
     (r / "nodes").mkdir(parents=True, exist_ok=True)
     (r / "gates").mkdir(exist_ok=True)
     (r / "graph.json").write_text(json.dumps({"name": run_id, "nodes": nodes}))
     (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "node_timeout": 30,
                                             "concurrency": 4}))
+    if approvals:
+        rows = []
+        for n in nodes:
+            if n.get("type") == "exec":
+                d = wfcommon.exec_approval_descriptor(n)
+                h = wfcommon.exec_approval_hash(d)
+                rows.append({"node_id": n["id"], "hash": h, "argv": d["argv"],
+                             "cwd": d["cwd"], "env": d["env"],
+                             "stdin_sha256": d["stdin_sha256"],
+                             "approved_at": "2026-01-01T00:00:00+00:00",
+                             "rule_key": "exec_node:" + h, "decision": "approved"})
+        if rows:
+            wfcommon.approvals_write(r, rows)
     if setup:
         setup(r)
     return r
@@ -238,6 +251,21 @@ check("oversized stdout is bounded with a truncation marker",
       and "truncated" in rb.get("stdout", "") and "\u2026[truncated" in rb.get("stdout", "")
       and len(rb.get("stdout", "")) < 40000, (rb.get("truncated"), rb.get("stdout_bytes"),
                                               len(rb.get("stdout", ""))))
+
+# ---------- E. approval gate (est-kd6xb, 2.9.2) ----------
+before = fake_lines()
+r = mk("noapproval", [{"id": "x", "type": "exec",
+                       "argv": PY + ["import pathlib;pathlib.Path('marker.txt').write_text('ran');print(42)"]}],
+       approvals=False)
+out, err = run_wf("noapproval")
+rx = rec(r, "x")
+check("unapproved exec (incl. pre-change run) fails precondition naming command + how to allow",
+      rx["status"] == "failed" and rx.get("error_class") == "precondition"
+      and "no matching approval" in rx.get("error", "")
+      and "pathlib.Path" in rx.get("error", "")
+      and "amend" in rx.get("error", "") and "relaunch" in rx.get("error", "")
+      and not (r / "marker.txt").exists(), rx)
+check("unapproved exec spawns nothing", fake_lines() - before == 0, fake_lines() - before)
 
 print("OVERALL", "PASS" if not FAILED else f"FAIL {FAILED}")
 sys.exit(0 if not FAILED else 1)

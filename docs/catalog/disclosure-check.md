@@ -15,8 +15,8 @@ re-pinned for the 2.9.1 release; AGENTS.md 4d requires that at each release cut.
    been wrong since 2.7.3: when a seat names providers, the submit path asks
    core's own auth readers which providers have a credential. It keeps provider
    names only (section 5).
-3. 2.9.0 adds the `exec` node type, a second way for a graph author to run a
-   fixed command outside Hermes tool approval (section 3).
+3. 2.9.0 added the `exec` node type; 2.9.2 routes every exec command through
+   Hermes' human approval gate at launch and restricts its environment (section 3).
 
 The catalog PR body must quote the corrected text below.
 
@@ -107,26 +107,68 @@ The catalog PR body must quote the corrected text below.
 
 ## 3. Machine gate `wait.until_argv` and `exec` nodes
 
-> "A graph-authored gate `wait.until_argv`, and a graph-authored `exec` node,
-> each execute a fixed argv command without a shell directly in the runner,
-> outside Hermes tool approval."
+> "A graph-authored gate `wait.until_argv` executes a fixed argv command
+> without a shell directly in the runner, outside Hermes tool approval. A
+> graph-authored `exec` node runs a fixed argv command without a shell only
+> after the door recorded a human approval bound to that exact argv, cwd,
+> environment variable names and stdin; the runner re-verifies the approval
+> and fails the node closed otherwise."
 
 - Gate, verified: validation requires a non-empty argv LIST, never a shell string
-  (`wfcommon.py:7972-8018` `wait_spec_ok`); execution is
+  (`wfcommon.py:8145-8191` `wait_spec_ok`); execution is
   `_aux_run(w["until_argv"], timeout=budget, cwd=str(run), env=<probe env>)`
-  in-process at `wf.py:16739-16741` — a `subprocess.run`-shaped helper that
+  in-process at `wf.py:16764-16766` — a `subprocess.run`-shaped helper that
   opens no shell and runs the probe in its own group (`wf.py:8960-9005`).
-- `exec` node, verified (new in 2.9.0): the same argv-list rule and the same
-  check that the program lives under a stable install root
-  (`wfcommon.py:3795-3835`, `argv_residency` at `wfcommon.py:7897`); `cwd` and
-  `read_file` must stay inside the run directory (`wfcommon.py:7960-7969`, validated at
-  `wfcommon.py:3819-3830`, re-checked at run time at `wf.py:15883-15890` and
-  `wf.py:15934-15949`). The
-  command is a plain `Popen(argv, …)` in its own process group with the runner's
-  environment (`wf.py:15895-15897`), bounded by `timeout` (default 60 s, at most
-  300 s, `wfcommon.py:2123-2124`).
-- Neither passes through Hermes tool approval; the graph author
-  is the trust boundary — flagged explicitly for reviewers.
+- `exec` node, verified (new in 2.9.0; approval added in 2.9.2): the same
+  argv-list rule and the same check that the program lives under a stable
+  install root (`wfcommon.py:3821-3830`, `argv_residency` at
+  `wfcommon.py:7925`); `cwd` and `read_file` must stay inside the run directory
+  (`wfcommon.py:7988`, validated at `wfcommon.py:3813-3863`, re-checked at run
+  time at `wf.py:15905-15914` and `wf.py:15963-15970`). The command is a plain
+  `Popen(argv, …)` in its own process group with `env=child_env`
+  (`wf.py:15918-15923`), bounded by `timeout` (default 60 s, at most 300 s,
+  `wfcommon.py:2140-2142`).
+- Exec approval, verified (new in 2.9.2): the door gate `_gate_exec_approvals`
+  (`__init__.py:5216-5308`) builds a descriptor per exec node (kind, exact
+  argv, cwd, sorted env NAMES, stdin sha256 — `wfcommon.py:8008-8040`) and asks
+  once per distinct hash through `approval.gate.request_tool_approval`
+  (fallback `tools.approval`, both lazily guarded at
+  `__init__.py:5149-5196`; an unavailable/raising gate fails closed). The
+  reason text shows argv, cwd, env NAMES and the approval hash — never env
+  values; no `check_dangerous_command` call is used (that entry point
+  auto-approves a plain non-interactive process: `tests/test_exec_approval_core_contract.py`
+  pins manual-no-context blocked vs. check-dangerous approved). Approved rows
+  land in `<run>/approvals.json` before `graph.json`
+  (`__init__.py:5705`; atomic helper `wfcommon.py:8082-8130`, fsynced in the
+  durability proof at `__init__.py:5561-5564`); `act_run` calls the gate
+  (`__init__.py:5446-5448`), `act_amend` asks only the delta before its write
+  lock (`__init__.py:8030-8033`, rows written before `graph.json` at
+  `__init__.py:8055-8056`), and `dispatch` shares one approval across its items
+  (`__init__.py:8923`).
+- Runner enforcement: `_exec_run` (`wf.py:15865`) calls
+  `wfcommon.exec_approval_ok` before any Popen (`wf.py:15881-15905`); a missing
+  or non-matching row commits `failed` `precondition` naming the command and
+  the amend/relaunch path, with no spawn and no side effects. That covers a run
+  admitted before this gate existed, a resumed run whose rows are gone, and a
+  `graph.json` edited on disk after approval (`tests/test_exec_approval_runner.py`).
+- Child environment, verified (new in 2.9.2): `exec_child_env`
+  (`wfcommon.py:8057-8080`) returns ONLY the fixed list `PATH, HOME, TMPDIR,
+  LANG, LC_ALL, TZ, HERMES_HOME, HERMES_WF_RUN_DIR, HERMES_WF_RUN_ID`
+  (`wfcommon.py:2132-2133`, the two run pins always set to this run) plus the
+  node's declared `env` names (`exec.env` nested floor `2.9.2`,
+  `wfcommon.py:4352`; validated at `wfcommon.py:3855-3863`). A declared name
+  absent at the door refuses launch (`exec_env_missing`); absent at the runner
+  fails the node `precondition`. Runner-environment secrets never reach the
+  command (pinned by the `/usr/bin/env` leg in `tests/test_exec_approval_runner.py`).
+  This is a variable policy plus an approval gate over the sanctioned door
+  paths, not a sandbox: `approvals.mode: off` bypasses the prompt (the row then
+  records policy approval), and same-UID forgery of `approvals.json` is not blocked.
+- `wait.until_argv` is NOT gated in 2.9.2: the descriptor helper is
+  kind-generic, but enforcing until_argv needs a migration of live run graphs,
+  direct-run tests and the external re-executors (deferred; section 5 caveat).
+- Neither gate nor exec passes through the terminal tool's command guard; exec
+  passes Hermes' human approval gate as described above, while the graph author
+  remains the trust boundary for `until_argv` — flagged explicitly for reviewers.
 
 ## 4. State location
 
@@ -153,8 +195,10 @@ The catalog PR body must quote the corrected text below.
 > graph may ping each explicitly routed model through Hermes' core auxiliary
 > client, and may ask core's own auth readers which providers have a credential;
 > it keeps provider names only. Child agents may make provider/tool calls with
-> the inherited environment, Desktop uses the Hermes plugin REST API, and gate
-> and `exec` commands inherit the runner environment."
+> the inherited environment, Desktop uses the Hermes plugin REST API, gate
+> commands inherit the runner environment (until_argv), and `exec` commands
+> receive only a fixed short environment list plus names the node declares,
+> after human approval."
 
 - Wakes, steers and stops: the native local gateway path is core's own client,
   `hermes_cli.gateway_client.connect_gateway` (`wake_native.py:95-101`). Ending a
@@ -195,6 +239,9 @@ The catalog PR body must quote the corrected text below.
   returned, logged, or written. Children inherit the runner's environment
   (`wf.py:12035`; the shorter list for `profile` nodes is in section 2), and ping
   error notes are key-redacted (`_PING_KEYISH`, `__init__.py:1565`; `_ping_note` at `1594-1603`, used at `1796`; subprocess note redaction at `1752`).
+  `exec` commands do NOT inherit it: 2.9.2 passes only the fixed env list plus
+  node-declared names (`wfcommon.py:8057-8079`), and env values never enter
+  `graph.json`, the approval row or the prompt (section 3).
 - Watchdog tick cron: ONE core cron job keyed by name (`cron_bridge.py:49`
   `TICK_NAME`), `no_agent=True`, `prompt=None` — the job's stdout is its result;
   it wakes no agent. Arming is best-effort and idempotent, find-then-create at

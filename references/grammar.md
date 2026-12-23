@@ -41,14 +41,16 @@ not assumed new enough; with NO declared floor an unknown version never blocks. 
 no check, byte-identical old behavior.
 
 A graph that uses any 2.9.0 authoring feature — an agent node's `read_only` or `mode`
-(including `mode: "single_call"`), the `exec` node type or any of its fields (`argv`, `cwd`,
+(including `mode: "single_call"`), the `exec` node type or any of its 2.9.0 fields (`argv`, `cwd`,
 `timeout`, `stdin`, `parse`, `read_file`, `expect_exit`), `include[].after`, or
 `fanout.quorum_mode: "settle"` — should declare `requires_plugin: "2.9.0"` so an older door
 fails fast and names the floor instead of refusing a nested key as unknown. The nested
 fields' scoped floors live in `wfcommon.NESTED_GRAMMAR_MIN_VERSION` (the `read_only` floor
 stays its existing `GRAPH_KEY_MIN_VERSION` row), separate from top-level admission: `mode`,
 `argv` and the other nested fields are NOT legal at graph root (they stay unknown graph keys
-there), and graph-root admission is unchanged.
+there), and graph-root admission is unchanged. The exec node's `env` list is the 2.9.2
+addition (`exec.env` in `NESTED_GRAMMAR_MIN_VERSION`, `requires_plugin: "2.9.2"`); exec
+approval itself adds no author key.
 
 ## Wake noise: tiers, and the `[SILENT]` verdict (optional)
 
@@ -128,7 +130,7 @@ A node that wants no model pin needs none — an unset `model`/`provider` uses t
 
 ### Deterministic command node (`type: "exec"`)
 
-`exec` nodes run a FIXED argv array at the scheduler pass head with zero model spawn and zero child session: the deterministic gather/data step that otherwise pays an agent spawn (git probes, bd/file reads, a tiny JSON transform). Fields: `{id, type:"exec", after?, argv, cwd?, timeout?, stdin?, parse?, read_file?, expect_exit?}` — the closed key set refuses anything else (`goal`, `inputs`, `when`, `on_skip`, `publishes`, `bead_close`, `after_partial` included: an exec node runs a command, never a model).
+`exec` nodes run a FIXED argv array at the scheduler pass head with zero model spawn and zero child session: the deterministic gather/data step that otherwise pays an agent spawn (git probes, bd/file reads, a tiny JSON transform). Fields: `{id, type:"exec", after?, argv, cwd?, timeout?, stdin?, parse?, read_file?, expect_exit?, env?}` — the closed key set refuses anything else (`goal`, `inputs`, `when`, `on_skip`, `publishes`, `bead_close`, `after_partial` included: an exec node runs a command, never a model). Every exec node is approved at the door before the run is written (see "Exec approval" below); a run without a matching approval row fails the node `precondition`.
 
 - `argv` (required): a non-empty list of non-empty strings, execve'd RAW — no shell, no env expansion, no `~`/`$VAR`/`{run.KEY}` binding. The door applies the machine-gate argv-residency/stable-root law to it (`argv_residency`, same roots as `gate.wait.until_argv`), so the entrypoint must be a literal resident path or PATH name under a stable install root.
 - `cwd` (optional): run-dir-relative directory (no absolute path, `~`, `$`, `{}` or `..`); defaults to the run directory. The runner resolves it and refuses anything outside the run directory.
@@ -137,6 +139,11 @@ A node that wants no model pin needs none — an unset `model`/`provider` uses t
 - `parse` (optional): `"text"` (default) or `"json"`. With `"json"` the stdout (or `read_file`) is parsed and the PARSED value is committed as the node's `output`, so downstream `inputs:` and fan-out `items_from` consume it like any agent output; a parse failure commits `failed` `error_class:"schema"` (never green on empty/garbage).
 - `read_file` (optional): run-dir-relative path; when set the committed value is the parsed content of that file instead of stdout. A missing target commits `failed` `error_class:"inputs"`; a path resolving outside the run directory refuses `precondition`.
 - `expect_exit` (optional): list of acceptable exit codes (ints 0..255), default `[0]`. Any other exit commits `failed` `error_class:"precondition"` with the exit code and bounded streams on the record. A spawn failure commits `spawn`.
+- `env` (optional, new in 2.9.2): list of 1..16 unique environment variable NAMES (`[A-Za-z_][A-Za-z0-9_]*`) the command may receive from the runner environment, in addition to the fixed short list `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `TZ`, `HERMES_HOME`, `HERMES_WF_RUN_DIR`, `HERMES_WF_RUN_ID` (the two run pins are always set to this run). Only names are declared and stored; values never enter the graph, the approval row or the prompt. Nothing else from the runner environment reaches the child (no session vars, no provider keys). A declared name absent at the door refuses the launch (`exec_env_missing`); absent at the runner fails the node `precondition` naming the variable.
+
+#### Exec approval (2.9.2)
+
+Exec commands are approved BEFORE anything is written, inside the agent's door turn, once per distinct command identity (exact argv order, `cwd`, environment variable names, stdin digest): the door calls `approval.gate.request_tool_approval` (fallback `tools.approval`; missing/raising gate = fail closed), stores one approved row per node id under `<run>/approvals.json` before `graph.json`, and the runner re-verifies the hash + fields right before `Popen`. A refusal, a timeout, a cron/single-query/unattended context that cannot answer a person, or a missing gate returns typed `error_type:"exec_approval_required"` naming the command and how to allow it (run or amend from an interactive CLI/gateway session), writing nothing. The prompt shows argv, cwd, env NAMES and the approval hash — never env values. Same argv in two nodes is one prompt and two rows; `amend` asks only for hashes absent from the run's `approvals.json` (unchanged graph = no prompt; changed argv re-asks and a denial leaves `graph.json` byte-identical); `dispatch` asks once for the whole batch and every run dir carries the rows; `include` is expanded before approval (rows key on `alias__id`); `run_context` never renders exec argv. The runner refuses an unapproved node as `failed` `precondition` with the command and the amend/relaunch advice — including a run admitted before this gate existed, a resumed run whose rows are gone, and a `graph.json` edited on disk after approval. `approvals.mode: off` (or yolo) bypasses the prompt: the row then records policy approval, not a person's click. This is a policy gate over the sanctioned door paths with an audit record, not a sandbox (same-UID forgery of `approvals.json` is not blocked). `wait.until_argv` uses the same descriptor helper for a planned follow-up patch but is not gated in 2.9.2.
 
 The committed record carries the exec evidence on both done and failed commits: `exit_code`, `duration_ms`, `stdout_bytes`, `stderr_bytes`, `truncated`, bounded `stdout`/`stderr` (32 KiB per stream: head+tail with an explicit `…[truncated N bytes]…` marker when oversized), and `stdout_tail`/`stderr_tail` (last 2048 chars). Replay-skip is the ordinary efp law (a re-run of an unchanged exec node commits nothing new); downstream `when` predicates cannot branch on an exec node (`when` is agent/gate-only). Exact same commit gates as echo (`_boundary_commit`).
 
