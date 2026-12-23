@@ -5145,8 +5145,181 @@ def _launch_depth_echo(out, depth, parent, knob_invalid, cap, baked_nodes=None):
     return out
 
 
+def _exec_command_text(desc, limit=400):
+    argv = [str(a)[:200] for a in (desc.get("argv") or [])]
+    text = _common.shlex.join(argv)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _approval_gate_callable():
+    """Resolve stock Hermes' plugin approval gate lazily and guarded.
+
+    Returns (callable, None) on success, (None, reason) on any failure. Never
+    raises: an exec node never runs without a live gate answer (fail closed).
+    The private imports are allow-listed in tests/test_private_core_imports.py.
+    """
+    errs = []
+    try:
+        from approval.gate import request_tool_approval
+        if callable(request_tool_approval):
+            return request_tool_approval, None
+        errs.append("approval.gate.request_tool_approval is not callable")
+    except Exception as exc:
+        errs.append(f"approval.gate: {type(exc).__name__}: {exc}")
+    try:
+        from tools.approval import request_tool_approval
+        if callable(request_tool_approval):
+            return request_tool_approval, None
+        errs.append("tools.approval.request_tool_approval is not callable")
+    except Exception as exc:
+        errs.append(f"tools.approval: {type(exc).__name__}: {exc}")
+    return None, "; ".join(errs) or "approval gate unavailable"
+
+
+def _request_exec_approval(reason, rule_key):
+    """Ask the human approval gate for one exec command identity.
+
+    Returns (approved: bool, message: str). Anything other than an explicit
+    approved=True dict answer fails closed (no silent fallback).
+    """
+    fn, err = _approval_gate_callable()
+    if fn is None:
+        return False, f"approval gate unavailable: {err}"
+    try:
+        res = fn("workflow", reason, rule_key=rule_key)
+    except Exception as exc:
+        return False, f"approval gate raised {type(exc).__name__}: {exc}"
+    if isinstance(res, dict) and res.get("approved") is True:
+        return True, ""
+    if isinstance(res, dict):
+        msg = res.get("message") or res.get("user_summary") or ""
+        if not msg:
+            msg = f"approval refused (outcome={res.get('outcome') or 'unknown'})"
+        return False, str(msg)
+    return False, "approval gate returned an unrecognized answer (fail closed)"
+
+
+def _exec_refusal(graph_name, nid, desc, hash_, why):
+    why = str(why or "approval refused").strip()
+    if len(why) > 500:
+        why = why[:499] + "…"
+    return {
+        "error": (f"exec approval required for node {nid!r} in graph {graph_name!r}: {why} — "
+                  f"command: {_exec_command_text(desc)} "
+                  f"(cwd {desc.get('cwd') or '.'}, approval {hash_[:12]}). "
+                  "To allow it, approve the workflow approval prompt from an interactive "
+                  "session that can answer (CLI or gateway chat), or amend the run from one; "
+                  "nothing was written or run."),
+        "error_type": "exec_approval_required",
+        "node": nid, "argv_hash": hash_, "argv": list(desc.get("argv") or []),
+        "hint": ("cron, single-query and unattended contexts cannot answer an approval "
+                 "prompt; launch or amend the workflow from a session where a person can "
+                 "approve it"),
+    }
+
+
+def _gate_exec_approvals(graph, *, existing_rows=None, gate_state=None):
+    """Door-side exec approval gate (maintainer point 2, 2.9.2).
+
+    Returns (refusal_or_None, rows_or_None). Every exec node in the effective
+    graph gets an approved row bound to its exact descriptor hash. Distinct
+    hashes are asked once; identical argv in several nodes shares one prompt
+    and gets one row per node id. Existing per-run rows (amend) or shared
+    grants (dispatch's gate_state) are reused without re-asking. Nothing is
+    written here: the caller persists the rows before graph.json, or refuses
+    before writing anything. A refused, unanswerable or unavailable gate fails
+    closed with error_type exec_approval_required.
+    """
+    entries = []
+    for n in graph.get("nodes") or []:
+        if isinstance(n, dict) and n.get("type") == "exec":
+            desc = _common.exec_approval_descriptor(n)
+            entries.append({"node": n, "node_id": n.get("id"), "desc": desc,
+                            "hash": _common.exec_approval_hash(desc),
+                            "stdin_len": len((n.get("stdin") or "").encode("utf-8"))})
+    if not entries:
+        return None, None
+    gname = graph.get("name") or "workflow"
+    for e in entries:
+        missing = _common.exec_env_missing_names(e["node"], os.environ)
+        if missing:
+            return {"error": (f"exec node {e['node_id']!r} declares environment "
+                              f"variable(s) not set in this seat: {', '.join(missing)} — "
+                              "set them and relaunch; nothing was written"),
+                    "error_type": "exec_env_missing", "node": e["node_id"],
+                    "missing": missing}, None
+    if gate_state is not None:
+        if gate_state.get("refusal"):
+            return gate_state["refusal"], None
+        existing_rows = gate_state.get("rows") or []
+    entries_by_key = {(e["node_id"], e["hash"]): e for e in entries}
+    merged = {}
+    for r in (existing_rows or []):
+        if not isinstance(r, dict) or r.get("decision") != "approved":
+            continue
+        key = (r.get("node_id"), r.get("hash"))
+        e = entries_by_key.get(key)
+        if e is not None and not _common.approval_row_matches(r, e["desc"]):
+            continue          # forged/mismatched row is never reused: ask again
+        merged[key] = dict(r)
+    hash_rows = {}
+    for r in merged.values():
+        hash_rows.setdefault(r.get("hash"), r)
+    by_hash = {}
+    for e in entries:
+        by_hash.setdefault(e["hash"], []).append(e)
+
+    def _row_for(e, rule_key, approved_at):
+        return {"node_id": e["node_id"], "hash": e["hash"],
+                "argv": list(e["desc"]["argv"]), "cwd": e["desc"]["cwd"],
+                "env": list(e["desc"]["env"]),
+                "stdin_sha256": e["desc"]["stdin_sha256"],
+                "approved_at": approved_at, "rule_key": rule_key, "decision": "approved"}
+
+    out_rows = list(merged.values())
+    for h, group in by_hash.items():
+        missing = [e for e in group if (e["node_id"], h) not in merged]
+        if not missing:
+            continue
+        if h in hash_rows and _common.approval_row_matches(hash_rows[h], group[0]["desc"]):
+            src = hash_rows[h]
+            for e in missing:
+                row = _row_for(e, src.get("rule_key") or f"exec_node:{h}",
+                               src.get("approved_at") or datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                merged[(e["node_id"], h)] = row
+                out_rows.append(row)
+            continue
+        ids = [e["node_id"] for e in group]
+        desc = group[0]["desc"]
+        who = ", ".join(repr(i) for i in ids)
+        reason = (f"exec node{'s' if len(ids) != 1 else ''} {who} in graph {gname!r}: "
+                  f"{_exec_command_text(desc)} | cwd={desc['cwd'] or '.'} | "
+                  f"env: {', '.join(desc['env'])} | stdin={group[0]['stdin_len']} bytes "
+                  f"sha={desc['stdin_sha256'][:12] or '-'} (approval {h[:12]})")
+        approved, msg = _request_exec_approval(reason, f"exec_node:{h}")
+        if not approved:
+            bad = _exec_refusal(gname, ids[0], desc, h, msg)
+            if gate_state is not None:
+                gate_state["refusal"] = bad
+            return bad, None
+        at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        for e in group:
+            row = _row_for(e, f"exec_node:{h}", at)
+            merged[(e["node_id"], h)] = row
+            out_rows.append(row)
+        hash_rows[h] = next(r for r in out_rows if r.get("hash") == h)
+    final = {}
+    for r in out_rows:
+        final[(r.get("node_id"), r.get("hash"))] = r
+    rows = sorted(final.values(),
+                  key=lambda r: (str(r.get("node_id", "")), str(r.get("hash", ""))))
+    if gate_state is not None:
+        gate_state["rows"] = rows
+    return None, rows
+
+
 @_credential_launch_scope
-def act_run(args, *, _start_echo=False):
+def act_run(args, *, _start_echo=False, _exec_gate=None):
     """`_start_echo` is the `start` verb's private hand-off (w3-32): the reply
     carries the baked node budgets of the graph THIS call wrote. Never a
     second defaulting pass, never a key about a run this request did not
@@ -5281,6 +5454,10 @@ def act_run(args, *, _start_echo=False):
     _df_ref = _launch_disk_floor_refusal(name)
     if _df_ref is not None:
         return _df_ref
+    # Exec nodes require human approval before anything is written (2.9.2).
+    _exec_bad, _exec_rows = _gate_exec_approvals(graph, gate_state=_exec_gate)
+    if _exec_bad:
+        return _exec_bad
     key = args.get("lane_key")
     if key is not None:
         path, lock_path = _lane_paths(key)
@@ -5312,7 +5489,8 @@ def act_run(args, *, _start_echo=False):
             out = _create_run(args, graph, lib_name, models, routes, _liveness_notes, path,
                               includes=_includes, include_notes=_include_notes,
                               knob_meta=knob_meta, binding=_binding,
-                              depth=_new_depth, parent_run_id=_parent_run)
+                              depth=_new_depth, parent_run_id=_parent_run,
+                              exec_approvals=_exec_rows)
             if superseded_orphan:
                 out["superseded_orphan"] = superseded_orphan
         _arm_from_launch(out)   # OUTSIDE the flock — see _arm_from_launch's law
@@ -5321,7 +5499,8 @@ def act_run(args, *, _start_echo=False):
     out = _create_run(args, graph, lib_name, models, routes, _liveness_notes,
                       includes=_includes, include_notes=_include_notes,
                       knob_meta=knob_meta, binding=_binding,
-                      depth=_new_depth, parent_run_id=_parent_run)
+                      depth=_new_depth, parent_run_id=_parent_run,
+                      exec_approvals=_exec_rows)
     _arm_from_launch(out)
     return _launch_depth_echo(out, _new_depth, _parent_run, _knob_invalid, _depth_cap,
                               graph["nodes"] if _start_echo else None)
@@ -5391,6 +5570,10 @@ def _prove_run_dir(r, extra_dirs=()):
                     "do not resume by id")
             with open(f, "rb") as fh:
                 os.fsync(fh.fileno())
+        _approvals = r / _common.APPROVALS_FILE
+        if _approvals.is_file():
+            with open(_approvals, "rb") as fh:      # present only for exec graphs
+                os.fsync(fh.fileno())
         for d in (r, root, *extra_dirs):
             dfd = os.open(d, getattr(os, "O_DIRECTORY", 0))
             try:
@@ -5406,7 +5589,7 @@ def _prove_run_dir(r, extra_dirs=()):
 
 def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_path=None,
                 *, knob_meta=None, includes=None, include_notes=None, binding=None,
-                depth=None, parent_run_id=None):
+                depth=None, parent_run_id=None, exec_approvals=None):
     """Under the lane flock: complete run dir, atomic registry entry, then spawn.
 
     est-sy342.110 (#447): `depth` is the level THIS run sits at (act_run's depth
@@ -5528,6 +5711,10 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     if parent_run_id:
         meta["parent_run_id"] = str(parent_run_id)
     _common.record_io.write(r / "run.json", json.dumps(meta))
+    # Exec approval rows land BEFORE graph.json: a crash between the two leaves
+    # harmless extra rows, never an unapproved runnable definition.
+    if exec_approvals:
+        _common.approvals_write(r, exec_approvals)
     _common.record_io.write(r / "graph.json", _graph_json_bytes(graph))
     # AUTHORITY LAW (owner ruling, PR#97 review): every owner-facing automatic wake
     # is RUNNER-AUTHORED protocol text; graph-authored prose (gate questions etc.)
@@ -7849,6 +8036,14 @@ def act_amend(args):
                         "collateral receipts by re-submitting with accept_invalidate:true or "
                         + json.dumps(sorted(e["node"] for e in _un))}
     preview["invalidate_committed"] = _inv   # the applied echo carries the ack classification
+    # Exec nodes require human approval before any write (2.9.2): ask only for
+    # hashes absent from THIS run's approvals.json (the delta), BEFORE taking the
+    # graph lock so a person is never waited on under it. A denial leaves
+    # graph.json byte-identical; rows are written inside the lock before graph.json.
+    _exec_bad, _exec_rows = _gate_exec_approvals(
+        new, existing_rows=_common.approvals_read(r))
+    if _exec_bad:
+        return _exec_bad
     # #19 (est-19k9w): the write site holds the per-run door lock across the
     # whole read-modify-write (the 09-27 alternating-writers shape: two amends
     # each read the old graph, the later replace silently loses the earlier).
@@ -7870,6 +8065,8 @@ def act_amend(args):
         # its own graph.amended row) therefore costs nothing: the watch
         # reads from byte zero and only rows naming THIS request can credit.
         _effect_arm()
+        if _exec_rows:
+            _common.approvals_write(r, _exec_rows)   # rows before graph.json (crash-safe)
         _append_amend_row(r, {
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "old": jload(r / "graph.json"), "new": new,
@@ -8736,6 +8933,7 @@ def act_dispatch(args):
     # list order is the contract, pinned by test_dispatch_verb.py T5) --------
     rows = []
     counts = {"admitted": 0, "held": 0, "refused": 0}
+    _exec_gate = {}   # one approval per distinct exec argv across all items
     for item in items:
         key = _dispatch_key(item)
         row = {"item": key}
@@ -8790,7 +8988,7 @@ def act_dispatch(args):
             run_args["run_context"] = ctx
         if isinstance(item, dict) and item.get("name") is not None:
             run_args["name"] = item["name"]
-        out = act_run(run_args)
+        out = act_run(run_args, _exec_gate=_exec_gate)
         if out.get("deduped"):
             row.update(run_id=out.get("run_id"), state="held", reason="dedup",
                        incumbent=out.get("run_id"),

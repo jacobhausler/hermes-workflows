@@ -482,11 +482,15 @@ DENIED_PATHS = frozenset({
 # no removals or mode changes; 760 members (recomputed on the merged tree).
 # est-kd6xb: one added member tests/test_credential_store_unread.py (credential-store
 # read regression) and one added member cred_probe_child.py (killable probe child for
-# Hermes's names-only authenticated-provider call); no removals or mode changes;
-# 762 members (recomputed on the merged tree).
+# Hermes's names-only authenticated-provider call); plus three exec-approval members
+# (tests/test_exec_approval.py, tests/test_exec_approval_core_contract.py,
+# tests/test_exec_approval_runner.py); no removals or mode changes; 765 members
+# (recomputed on the merged tree).
+# Sweep-c inbox/retry/error/park/session helper pins (est-z6v9d): one added source member
+# tests/test_wfcommon_contract_pins_batch16.py; no removals or mode changes; 766 members.
 # est-l2ngj: one added member tests/test_wait_checks_concurrent_l2ngj.py (parked
-# until_argv check gates poll concurrently); no removals or mode changes; 763 members.
-APPROVED_MEMBERS_SHA256 = "31aaa4c6106d3e674547344c8719a8c6eeaf9ffbbb815b94920cccd5b652c6ff"
+# until_argv check gates poll concurrently); no removals or mode changes; 767 members.
+APPROVED_MEMBERS_SHA256 = "b0c9c7cdd4fd3c3c4645d1c0e7db9eee6da33bc9ed2aaf2b66286885f2d16e45"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
