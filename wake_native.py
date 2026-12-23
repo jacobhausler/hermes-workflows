@@ -139,7 +139,18 @@ RPC_REASON_CODES = (REFUSAL_REASONS | TRANSIENT_REFUSALS
                                  # ANY control verb carrying a stale generation
                                  # — the cancel pass must be able to echo it
                                  # (est-orcj9.121).
-                                 "stale_generation"}))
+                                 "stale_generation",
+                                 # Canonical session-control refusals (the
+                                 # gateway's own bounded AuthorityRefusal
+                                 # vocabulary; a managed worker has no steer
+                                 # seam and answers `unsupported_control`).
+                                 "unsupported_control", "execution_not_ready",
+                                 "session_idle", "steer_unavailable",
+                                 "admission_started", "admission_conflict",
+                                 "queue_full", "runtime_draining",
+                                 "worker_control_backpressure",
+                                 "managed_worker_lost",
+                                 "managed_worker_stopped"}))
 
 
 def _reason(exc):
@@ -184,6 +195,16 @@ def _reason(exc):
                                       or head in TRANSIENT_REFUSALS):
         return head
     return ""
+
+
+def _unclassified_reason(exc):
+    """Transport bucket that KEEPS the real exception class (never prose).
+
+    The class name is an identifier, so it cannot carry a credential or remote
+    diagnostic prose; an unknown failure still reads as a transport error while
+    an operator can tell RuntimeError from ImportError (est-pz7hm)."""
+    name = type(exc).__name__
+    return f"transport_error:{name}" if _BOUNDED_CODE.match(name) else "transport_error:Exception"
 
 
 async def _admit(client, sid, text, input_id):
@@ -238,7 +259,7 @@ def deliver(sid, text, tid, home):
             # guessed transport verdict where the gateway had actually
             # answered (bd_2026-11-13-efps).
             return {"outcome": "retry", "reason": code}
-        return {"outcome": "retry", "reason": "transport_error"}
+        return {"outcome": "retry", "reason": _unclassified_reason(exc)}
     if result.get("status") in ACCEPTED_STATES:
         return {"outcome": "delivered", "schema": SCHEMA, **result}
     return {"outcome": "retry", "reason": "receipt_not_accepted"}
@@ -296,7 +317,8 @@ def steer_push(session_id, text, execution_generation, home, timeout=STEER_TIMEO
         return {"delivered": False, "reason": exc.reason}
     except Exception as exc:
         code = _reason(exc)
-        return {"delivered": False, "reason": code or "transport_error"}
+        return {"delivered": False,
+                "reason": code or _unclassified_reason(exc)}
     if not isinstance(ack, dict):
         return {"delivered": False, "reason": "unknown_ack"}
     status = ack.get("status")
@@ -527,7 +549,8 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                 # can live under an authority that never heard of it.
                 rep.update(outcome="settled", reason="unknown_to_gateway")
                 return
-            rep.update(outcome="unresolved", reason=code or "transport_error")
+            rep.update(outcome="unresolved",
+                       reason=code or _unclassified_reason(exc))
             return
 
     async def _pass(endpoint):
@@ -548,7 +571,7 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             if rep.get("reason") == "not_dialled":
                 rep["reason"] = "budget_exhausted"
     except Exception as exc:
-        code = _reason(exc) or "transport_error"
+        code = _reason(exc) or _unclassified_reason(exc)
         for rep in reports:
             if rep.get("reason") == "not_dialled":
                 rep["reason"] = code

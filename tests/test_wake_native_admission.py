@@ -323,9 +323,9 @@ try:
     rP = mk_run("nv-17-prose", "local")
     out = wf.notify(rP, "gate.held", key="g1")
     rows = ledger(rP)
-    check("efps fidelity: prose exception stays native retry: transport_error",
+    check("efps fidelity: prose exception stays native retry, keeping its exception class",
           out == "undelivered"
-          and rows[0].get("error") == "native retry: transport_error"
+          and rows[0].get("error") == "native retry: transport_error:GatewayRPCError"
           and rows[0].get("error_class") == "native_retry", str(rows))
     os.environ.pop("WF_WAKE_NATIVE_ATTEMPTS", None)
 

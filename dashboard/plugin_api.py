@@ -290,8 +290,13 @@ def _view(r, full=False, lock_state=None):
     common = _workflow_common()
     # est-043wk: one read scope per request — run_state, the claims pass, the
     # facts join and every explain_stale share ONE loaded graph, ONE set of
-    # graph states and their memos (kept across requests by file stamp).
-    with common.read_scope():
+    # graph states and their memos (kept across requests by file stamp). A
+    # stubbed common (older test doubles) carries no read_scope/read_ctx: fall
+    # through to the same call with an empty memo pair and no shared context.
+    scope = getattr(common, "read_scope", None)
+    if scope is None or getattr(common, "read_ctx", None) is None:
+        return _view_scoped(r, common, full=full, lock_state=lock_state)
+    with scope():
         return _view_scoped(r, common, full=full, lock_state=lock_state)
 
 
@@ -300,12 +305,14 @@ def _view_scoped(r, common, full=False, lock_state=None):
     # run_state, the claims pass, the facts join and the turnover adjudication
     # all walk this single stored revision (wfcommon.efp's documented sharing
     # law: memo values are pure functions of one byid table).
-    ctx = common.read_ctx(r)
-    fp_memo, legacy_memo = ctx.memo(), ctx.legacy_memo
-    st = (common.run_state(r, lock_state=lock_state, fp_memo=fp_memo, legacy_memo=legacy_memo, ctx=ctx)
+    read_ctx = getattr(common, "read_ctx", None)
+    ctx = read_ctx(r) if callable(read_ctx) else None
+    fp_memo, legacy_memo = (ctx.memo(), ctx.legacy_memo) if ctx is not None else ({}, {})
+    ctx_kw = {"ctx": ctx} if ctx is not None else {}
+    st = (common.run_state(r, lock_state=lock_state, fp_memo=fp_memo, legacy_memo=legacy_memo, **ctx_kw)
           if full
           else common.run_state(r, telemetry=False, lock_state=lock_state,
-                                fp_memo=fp_memo, legacy_memo=legacy_memo, ctx=ctx))
+                                fp_memo=fp_memo, legacy_memo=legacy_memo, **ctx_kw))
     if not st:
         return None
     live_failed = common.failed_run_still_working(r, st, require_running_steps=True)
@@ -472,7 +479,7 @@ def _view_scoped(r, common, full=False, lock_state=None):
             # though the read model treats partial as output, wfcommon.run_state).
             facts = common.node_facts(r, nid, graph=st["graph"], byid=byid_pub,
                                       fp_memo=fp_memo, legacy_memo=legacy_memo,
-                                      steer_receipts=steer_receipts, ctx=ctx)
+                                      steer_receipts=steer_receipts, **ctx_kw)
             if facts is not None:
                 facts = {k: x for k, x in facts.items() if k != "status"}
                 nodes[nid].update({k: x for k, x in facts.items() if k not in route_sources})
@@ -491,7 +498,7 @@ def _view_scoped(r, common, full=False, lock_state=None):
                         if idx.isdecimal():
                             ifr = common.node_facts(r, nid, index=int(idx), graph=st["graph"],
                                                     byid=byid_pub, fp_memo=fp_memo,
-                                                    legacy_memo=legacy_memo, ctx=ctx)
+                                                    legacy_memo=legacy_memo, **ctx_kw)
                             if isinstance(ifr, dict):
                                 irec[int(idx)] = ifr
                 except OSError:

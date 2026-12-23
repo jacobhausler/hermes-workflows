@@ -25,12 +25,17 @@ What is pinned here:
      reason), carries shared graph keys ONCE, bounds the reason, and answers a
      matching `since` token with the tiny unchanged reply; the detail answer
      carries goal/context/schema, outputs and metrics of one node.
-  F. The door's act_status takes the same path: one amend-ledger parse for the
-     whole request (two calls -> one parse), answers identical to a cold walk.
+  F. The door's act_status takes the same path: one amend-timeline build for the
+     whole request (two calls -> one build), answers identical to a cold walk.
+  G/H. The revision token moves when a runner's lock is released, also when the
+     kernel ledger shows no row for it and only the probe knows.
+  I. The ledger row reader equals json.loads on every spelling and shares equal
+     node definitions.
+  J. Cached timelines share one byte budget; concurrent cold requests build once.
 
 Standalone, stdlib only: python3 tests/test_read_side_043wk.py
 """
-import importlib, json, os, sys, tempfile
+import importlib, json, os, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -174,11 +179,11 @@ def t_one_request():
     clear_read_cache()
     jload = c.jload
     counts = {"graph": 0, "amends": 0}
-    orig_amend_rows = c._amend_rows
+    orig_build = c._AmendTimeline._build
 
-    def counting_amend_rows(r):
+    def counting_build(self, run_dir):
         counts["amends"] += 1
-        return orig_amend_rows(r)
+        return orig_build(self, run_dir)
 
     def counting_jload(p, *a, **k):
         p = str(p)
@@ -187,7 +192,7 @@ def t_one_request():
         return jload(p, *a, **k)
 
     c.jload = counting_jload
-    c._amend_rows = counting_amend_rows
+    c._AmendTimeline._build = counting_build
     try:
         with c.read_scope():
             st = c.run_state(d)
@@ -197,7 +202,7 @@ def t_one_request():
             efp2 = [c.efp(ctx.byid(), ctx.byid()[n], memo=ctx.memo()) for n in ("n0", "n2", "n3")]
         check("B1 one graph.json load for run_state + facts + stale reasons",
               counts["graph"] == 1, str(counts))
-        check("B2 one amend-ledger parse for the same request",
+        check("B2 one amend-timeline build for the same request",
               counts["amends"] == 1, str(counts))
         check("B3 the stale reasons are the shared answer (n2 stale, n0/n3 current)",
               reasons[0] is None and reasons[2] is None and reasons[1] == reasons[3]
@@ -219,7 +224,7 @@ def t_one_request():
               and ctx2.byid() is c.read_ctx(d).byid())
     finally:
         c.jload = jload
-        c._amend_rows = orig_amend_rows
+        c._AmendTimeline._build = orig_build
 
 
 # ------------------------------------------------- C. bounded cache between requests
@@ -263,6 +268,199 @@ def t_between_requests():
               "nodes" in c.run_overview(d, since="0000000000000000"))
     finally:
         c.jload = jload
+
+
+def t_same_size_rewrite():
+    """est-043wk rework: a same-size rewrite that restores mtime is STILL a
+    change. ext4 timestamps advance in 1 ms steps, so (size, mtime) repeats
+    inside one tick; the witness digest catches it, the stamp carries
+    ctime/ino too, and every cache and the revision token move."""
+    g = graph_of([mk_node("n0"), mk_node("n1", after=["n0"])], defaults={"timeout": 600})
+    d = write_run("20990101-000112-samesize", g,
+                  records={"n0": rec_for(g, "n0", output={"v": "AAAA"})})
+    clear_read_cache()
+    ov1 = c.run_overview(d)
+    det1 = c.node_detail(d, "n0")
+    check("C7b the fixture starts with the old output",
+          det1.get("facts", {}).get("output") == {"v": "AAAA"})
+    p = d / "nodes" / "n0.json"
+    st0 = os.stat(p)
+    old = p.read_text()
+    new = old.replace('"AAAA"', '"BBBB"')
+    p.write_text(new)
+    os.utime(p, ns=(st0.st_atime_ns, st0.st_mtime_ns))   # same size AND same mtime
+    ov2 = c.run_overview(d)
+    det2 = c.node_detail(d, "n0")
+    check("C8a a same-size same-mtime rewrite moves the revision token",
+          ov2["revision"] != ov1["revision"], str(ov1["revision"]))
+    check("C8b the cached detail shows the new output, never the old",
+          det2.get("facts", {}).get("output") == {"v": "BBBB"},
+          str(det2.get("facts", {}).get("output")))
+    check("C8c a since token from before the rewrite answers the full overview",
+          "nodes" in c.run_overview(d, since=ov1["revision"]))
+    clear_read_cache()
+    fresh_ov = c.run_overview(d)
+    fresh_det = c.node_detail(d, "n0")
+    check("C8d cached overview and detail equal a fresh read after the rewrite",
+          ov2 == fresh_ov and det2 == fresh_det
+          and fresh_det["facts"]["output"] == {"v": "BBBB"})
+    # the atomic-replace writer shape: same size, same mtime, NEW inode
+    st1 = os.stat(p)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(old)
+    os.replace(tmp, p)
+    os.utime(p, ns=(st1.st_atime_ns, st1.st_mtime_ns))
+    ov4 = c.run_overview(d)
+    det4 = c.node_detail(d, "n0")
+    check("C9 a same-size same-mtime atomic replace is seen (no old output)",
+          ov4["revision"] != ov2["revision"]
+          and det4.get("facts", {}).get("output") == {"v": "AAAA"},
+          str(det4.get("facts", {}).get("output")))
+    # natural same-tick flips: every rewrite must move the token
+    seen = {ov4["revision"]}
+    for i in range(6):
+        cur = p.read_text()
+        nxt = cur.replace('"AAAA"', '"BBBB"') if '"AAAA"' in cur else cur.replace('"BBBB"', '"AAAA"')
+        stx = os.stat(p)
+        p.write_text(nxt)
+        os.utime(p, ns=(stx.st_atime_ns, stx.st_mtime_ns))
+        seen.add(c.run_overview(d)["revision"])
+    check("C10 every same-tick same-size rewrite moves the revision token",
+          len(seen) == 7, str(len(seen)))
+
+
+def t_cold_witness_same_tick():
+    """est-043wk rework 3: a witness observed INSIDE the hot window must not be
+    frozen and reused if a same-tick same-size in-place rewrite landed after
+    it. Fill the cache while hot; rewrite AAAA->BBBB in place inside ONE
+    filesystem tick with IDENTICAL raw stat (size, mtime_ns, ctime_ns, ino);
+    sleep past FS_STAMP_GRANULARITY_NS; the first cold read must recompute the
+    witness: overview, detail, revision and `since` equal a fresh computation
+    over the new bytes (and the token moved off the pre-rewrite one)."""
+    g = graph_of([mk_node("n0"), mk_node("n1", after=["n0"])], defaults={"timeout": 600})
+    d = write_run("20990101-000114-coldsame", g,
+                  records={"n0": rec_for(g, "n0", output={"v": "AAAA"})})
+    p = d / "nodes" / "n0.json"
+    old_stubs = c._lock_probe_child, c._proc_locks_index, c._liveness_inputs
+    c._lock_probe_child = lambda *a, **k: "free"
+    c._proc_locks_index = lambda *a, **k: {}
+    c._liveness_inputs = lambda r: ("const",)
+    try:
+        rec_a = p.read_text()
+        rec_b = rec_a.replace('"AAAA"', '"BBBB"')
+        done = None
+        for attempt in range(200):
+            # tight window: write A, fill the cache while HOT, rewrite B in
+            # place keeping size + mtime; the ctime/ino must still be
+            # identical (same filesystem tick) for the bug shape
+            p.write_text(rec_a)
+            c._READ_CACHE.clear()
+            ctx = c.read_ctx(d)
+            ctx.record("n0")                 # fills the record cache while HOT
+            stamp_a = c._run_read_cache(d).records["n0"][0]
+            st0 = os.stat(p)
+            p.write_text(rec_b)
+            os.utime(p, ns=(st0.st_atime_ns, st0.st_mtime_ns))
+            st1 = os.stat(p)
+            raw0 = (st0.st_size, st0.st_mtime_ns, st0.st_ctime_ns, st0.st_ino)
+            raw1 = (st1.st_size, st1.st_mtime_ns, st1.st_ctime_ns, st1.st_ino)
+            if stamp_a is not None and raw0 == raw1 and raw1 == tuple(stamp_a[:4]):
+                done = stamp_a
+                break
+            time.sleep(0.002)
+        check("C11a same-size in-place rewrite inside one tick kept the identical raw stat",
+              done is not None,
+              "no raw-equal rewrite in 200 tries (size/mtime_ns/ctime_ns/ino)")
+        if done is None:
+            return
+        stamp_a = done
+        time.sleep((c.FS_STAMP_GRANULARITY_NS / 1e9) + 0.25)
+        # cached read after the hot window closed
+        cached_ov = c.run_overview(d)
+        cached_det = c.node_detail(d, "n0")
+        cached_rev = c.read_revision(d)
+        # the pre-rewrite token: same current stamps for every other file, the
+        # saved pre-rewrite stamp (witness of AAAA) for the rewritten record
+        pkey = str(p)
+        real_stamp = c._fs_stamp
+
+        def _pre_stamp(path):
+            if str(path) == pkey:
+                return stamp_a
+            return real_stamp(path)
+
+        c._fs_stamp = _pre_stamp
+        try:
+            old_token = c.read_revision(d)
+        finally:
+            c._fs_stamp = real_stamp
+        cached_since = c.run_overview(d, since=old_token)
+        # fresh computation over the new bytes: no record cache, no frozen
+        # witness (equal to a fresh process's main computation)
+        c._READ_CACHE.clear()
+        c._FS_STAMP_WITNESS.clear()
+        fresh_ov = c.run_overview(d)
+        fresh_det = c.node_detail(d, "n0")
+        fresh_rev = c.read_revision(d)
+        fresh_since = c.run_overview(d, since=old_token)
+        check("C11b the cached detail shows the new content after the tick closed",
+              cached_det.get("facts", {}).get("output") == {"v": "BBBB"},
+              str(cached_det.get("facts", {}).get("output")))
+        check("C11c cached overview, detail and revision equal a fresh computation",
+              cached_ov == fresh_ov and cached_det == fresh_det
+              and cached_rev == fresh_rev)
+        check("C11d the revision token moved off the pre-rewrite token",
+              cached_rev != old_token and fresh_rev != old_token,
+              "%s == %s" % (cached_rev, old_token))
+        check("C11e `since` on the pre-rewrite token answers the full overview",
+              "nodes" in cached_since and cached_since == fresh_since
+              and cached_since == fresh_ov)
+    finally:
+        c._lock_probe_child, c._proc_locks_index, c._liveness_inputs = old_stubs
+        c._FS_STAMP_WITNESS.clear()
+
+
+def t_liveness_revision():
+    """est-043wk rework: liveness has no file witness. A held flock reads
+    live/running; after its holder dies the SAME file stamps must NOT answer
+    {'unchanged': true} over the live -> interrupted flip."""
+    import fcntl
+    g = graph_of([mk_node("a"), mk_node("b", after=["a"])], defaults={"timeout": 600})
+    d = write_run("20990101-000113-live-token", g)
+    lock = d / "runner.lock"
+    fd = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        clear_read_cache()
+        ov_live = c.run_overview(d)
+        check("G1 a held runner.lock reads running/live",
+              ov_live["status"] == "running" and ov_live["runner_live"] is True,
+              str((ov_live["status"], ov_live["runner_live"])))
+        t_live = ov_live["revision"]
+        check("G2 a matching since token is unchanged while the lock is held",
+              c.run_overview(d, since=t_live)
+              == {"id": d.name, "revision": t_live, "unchanged": True})
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    ov_after = c.run_overview(d, since=t_live)
+    fresh = c.run_overview(d)
+    check("G3 releasing the lock moves the token (no unchanged on a liveness flip)",
+          isinstance(ov_after, dict) and "nodes" in ov_after
+          and ov_after["revision"] != t_live, str(ov_after)[:120])
+    check("G4 the post-release answer is the fresh interrupted overview",
+          ov_after == fresh and fresh["status"] == "interrupted"
+          and fresh["runner_live"] is False,
+          str((ov_after.get("status"), fresh.get("status"))))
+    t0 = fresh["revision"]
+    (d / "stop.request").write_text("stop\n")
+    t1 = c.read_revision(d)
+    check("G5 stop.request moves the revision token", t1 != t0)
+    (d / "stop.request").unlink()
+    (d / "interruptions").mkdir(exist_ok=True)
+    (d / "interruptions" / "a.json").write_text("{}")
+    t2 = c.read_revision(d)
+    check("G6 interruptions/ moves the revision token", t2 != t1)
 
 
 # ------------------------------------------------- D. delta amend rows
@@ -454,23 +652,23 @@ def t_door_act_status():
     d, _ = two_state_run("20990101-000111-door-status")
     clear_read_cache()
     dc = door._common            # the door loads its OWN copy of wfcommon by path
-    orig = dc._amend_rows
+    orig = dc._AmendTimeline._build
     calls = []
 
-    def counting(r):
-        calls.append(str(r))
-        return orig(r)
+    def counting(self, run_dir):
+        calls.append(str(run_dir))
+        return orig(self, run_dir)
 
-    dc._amend_rows = counting
+    dc._AmendTimeline._build = counting
     try:
         # warm the record cache first so the count is the ledger read only
         c.run_state(d)
         a1 = door.act_status({"run_id": d.name})
         first = len(calls)
         a2 = door.act_status({"run_id": d.name})
-        check("F1 act_status parses the amend ledger once for a cold request",
+        check("F1 act_status builds the amend timeline once for a cold request",
               first == 1, str(first))
-        check("F2 a second act_status parses nothing (cached by stamp)",
+        check("F2 a second act_status builds nothing (cached by stamp)",
               len(calls) == first, str(calls))
         check("F3 act_status carries the same stale reason as explain_stale",
               a1["nodes"]["n2"].get("stale_because") == c.explain_stale(d, "n2")
@@ -480,13 +678,195 @@ def t_door_act_status():
         a2.pop("observed_at", None)
         check("F4 two act_status answers agree (same revision)", a1 == a2)
     finally:
-        dc._amend_rows = orig
+        dc._AmendTimeline._build = orig
+
+
+# ------------------------------------------------- H. the liveness token's zero-row probe shape
+def t_zero_row_probe():
+    """est-043wk rework (review hold 1): a readable kernel ledger with ZERO rows
+    for runner.lock is the ambiguous cross-namespace shape — _classify_lock_word
+    resolves it with the probe word (busy + zero rows + live/absent lease =
+    held). The revision witness must carry that word too, or a dead holder's
+    release moves no input and `since` answers unchanged over a live ->
+    interrupted flip. WF_PROC_LOCKS_PATH empty + a real held flock."""
+    import fcntl
+    g = graph_of([mk_node("a"), mk_node("b", after=["a"])], defaults={"timeout": 600})
+    d = write_run("20990101-000114-zero-row", g)
+    empty = HOME / "empty_proc_locks"
+    empty.write_text("")
+    lock = d / "runner.lock"
+    fd = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+    prev = os.environ.get("WF_PROC_LOCKS_PATH")
+    os.environ["WF_PROC_LOCKS_PATH"] = str(empty)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        clear_read_cache()
+        st, detail = c.runner_lock_state(d)
+        check("H1 the lock state is busy from the probe alone (zero ledger rows)",
+              st == "busy" and detail.get("ledger") == "zero", str((st, detail)))
+        ov_live = c.run_overview(d)
+        check("H2 a held flock with zero ledger rows reads running/live",
+              ov_live["status"] == "running" and ov_live["runner_live"] is True,
+              str((ov_live["status"], ov_live["runner_live"])))
+        t_live = ov_live["revision"]
+        check("H3 the token is stable while the holder lives",
+              c.run_overview(d, since=t_live)
+              == {"id": d.name, "revision": t_live, "unchanged": True})
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    after = c.run_overview(d, since=t_live)
+    fresh = c.run_overview(d)
+    try:
+        check("H4 releasing the holder moves the token in the zero-row shape",
+              isinstance(after, dict) and "nodes" in after
+              and after["revision"] != t_live, str(after)[:140])
+        check("H5 `since` answers the full fresh overview after the release",
+              after == fresh and fresh["status"] == "interrupted"
+              and fresh["runner_live"] is False,
+              str((after.get("status"), fresh.get("status"))))
+    finally:
+        if prev is None:
+            os.environ.pop("WF_PROC_LOCKS_PATH", None)
+        else:
+            os.environ["WF_PROC_LOCKS_PATH"] = prev
+
+
+# ------------------------------------------------- I. the ledger row reader
+def read_rows(d):
+    """(rows through _LedgerRows, rows through json.loads, reader)."""
+    import mmap
+    _n, _last, bounds = c._ledger_tail_cached(d)
+    with (d / "amends.jsonl").open("rb") as fh:
+        mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+    reader = c._LedgerRows(mm)
+    got = [reader.row(a, b) for a, b in bounds]
+    want = []
+    for a, b in bounds:
+        try:
+            v = json.loads(mm[a:b])
+        except ValueError:
+            v = None
+        want.append(v if isinstance(v, dict) else None)
+    return got, want, reader
+
+
+def t_ledger_rows():
+    """_LedgerRows gives exactly json.loads' value for every spelling, shares
+    equal definitions, and never takes a nested object for a node."""
+    import random
+    rnd = random.Random(43)
+    tricky = ['q"uote', "back\\slash", "br}ace{", '{"id": "n1"}', '"nodes": [', "uml\u00e4ut", "a" * 9000]
+
+    def rnd_node(k):
+        n = mk_node(f"n{k}", goal=rnd.choice(tricky), after=[f"n{x}" for x in range(k) if rnd.random() < .3])
+        if rnd.random() < .3:
+            n["fanout"] = {"items": [{"id": f"n{rnd.randrange(9)}", "type": "agent", "v": rnd.choice([1, 1.5e9, None])}]}
+        if rnd.random() < .1:
+            n = {k2: n[k2] for k2 in reversed(list(n))}          # "id" not first
+        return n
+
+    bad = []
+    for case in range(150):
+        g = graph_of([rnd_node(k) for k in range(rnd.randrange(0, 9))], description=rnd.choice(tricky))
+        lines = []
+        for a in range(rnd.randrange(1, 6)):
+            new = json.loads(json.dumps(g))
+            for k in range(len(new["nodes"])):
+                if rnd.random() < .3:
+                    new["nodes"][k] = rnd_node(k)
+            if rnd.random() < .3:
+                new = {k2: new[k2] for k2 in reversed(list(new))}  # keys after "nodes"
+            row = {"at": f"T{a}", "old": g, "new": new, "cas": False}
+            if a and rnd.random() < .4:
+                row = {"at": f"T{a}", **c.amend_row_body(g, new, anchor="anchor")}
+            style = rnd.random()
+            line = (json.dumps(row, separators=(",", ":")) if style < .1 else
+                    json.dumps(row, ensure_ascii=False) if style < .2 else json.dumps(row))
+            lines.append(line[:-7] if rnd.random() < .05 else line)
+            g = new
+        d = RUNS / f"20990101-0002{case:02d}-rows"
+        d.mkdir()
+        (d / "amends.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        got, want, reader = read_rows(d)
+        if json.dumps(got) != json.dumps(want):
+            bad.append(case)
+    check("I1 150 random logs read exactly as json.loads reads them", not bad, str(bad))
+
+    g0 = graph_of([mk_node("p"), mk_node("x"), mk_node("z", after=["x"])])
+    g1 = graph_of([mk_node("p", fanout={"items": [{"id": "x", "type": "agent"}]}), mk_node("z")])
+    d = write_run("20990101-000115-nested", g1,
+                  [{"at": "T1", "old": g0, "new": g1}], {"z": rec_for(g0, "z")})
+    states = c.read_ctx(d).timeline()
+    check("I2 a removed node is absent although a fan item carries its id",
+          "x" in states[0].nodes and "x" not in states[1].nodes)
+    check("I3 the walk names the changed node", c.explain_stale(d, "z") == "stale because z: after changed at T1",
+          str(c.explain_stale(d, "z")))
+    d2, _ = two_state_run("20990101-000116-shared")
+    st = c.read_ctx(d2).timeline()
+    check("I4 an unchanged definition is one object in both states",
+          st[0].nodes["n0"] is st[1].nodes["n0"] and st[0].nodes["n1"] is not st[1].nodes["n1"])
+
+
+# ------------------------------------------------- J. byte budget + single flight
+def t_budget_and_flight():
+    """All cached timelines share one byte budget, oldest run dropped first; a
+    run over the budget alone is answered but not kept. Two concurrent cold
+    requests build once."""
+    import threading, time
+    a, _ = two_state_run("20990101-000117-budget-a")
+    b, _ = two_state_run("20990101-000118-budget-b")
+    clear_read_cache()
+    cached = lambda d: c._run_read_cache(d)._timeline
+    want = c.explain_stale(a, "n2")
+    size = cached(a).bytes
+    saved = c.READ_TIMELINE_BUDGET_BYTES
+    try:
+        c.READ_TIMELINE_BUDGET_BYTES = size + size // 2
+        c.explain_stale(b, "n2")
+        check("J1 the second run evicts the first run's timeline, not its own",
+              cached(a) is None and cached(b) is not None)
+        check("J2 the evicted run still answers the same",
+              len(c.read_ctx(a).timeline()) == 3 and c.explain_stale(a, "n2") == want)
+        c.READ_TIMELINE_BUDGET_BYTES = 1
+        clear_read_cache()
+        check("J3 a timeline over the budget alone answers and is not kept",
+              c.explain_stale(a, "n2") == want and cached(a) is None)
+    finally:
+        c.READ_TIMELINE_BUDGET_BYTES = saved
+    clear_read_cache()
+    orig, builds, out = c._AmendTimeline._build, [], []
+
+    def slow(self, run_dir):
+        builds.append(1)
+        time.sleep(0.3)
+        return orig(self, run_dir)
+
+    c._AmendTimeline._build = slow
+    try:
+        ts = [threading.Thread(target=lambda: out.append(c.explain_stale(a, "n2"))) for _ in range(4)]
+        [t.start() for t in ts]
+        [t.join(10) for t in ts]
+    finally:
+        c._AmendTimeline._build = orig
+    check("J4 four concurrent cold requests build the timeline once", len(builds) == 1, str(len(builds)))
+    check("J5 and all four give the same answer", out == [want] * 4, str(out))
 
 
 t_memo()
 t_tainted()
 t_one_request()
 t_between_requests()
+t_same_size_rewrite()
+t_cold_witness_same_tick()
+t_liveness_revision()
+t_zero_row_probe()
+t_ledger_rows()
+t_budget_and_flight()
+t_one_request()
+t_between_requests()
+t_same_size_rewrite()
+t_liveness_revision()
 t_delta_shapes()
 t_delta_ledger()
 t_overview_detail()

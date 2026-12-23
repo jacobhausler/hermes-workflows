@@ -28,7 +28,7 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import contextvars, fcntl, hashlib, importlib.util, json, math, os, re, shlex, subprocess, sys, threading, time, uuid
+import contextvars, fcntl, hashlib, importlib.util, json, math, mmap, os, re, shlex, subprocess, sys, threading, time, uuid
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
@@ -109,18 +109,39 @@ def load_sibling(path, alias, *, required=False, binder=None, memo=True):
     return mod
 
 
-def _ledger_rows_tail(ledger):
-    """(rows, last-line bytes) of amends.jsonl in ONE streaming binary pass: rows
-    counts non-empty lines exactly as splitlines does, and the last line is kept
-    without decoding or parsing the rest. Raises OSError (incl. FileNotFoundError)
-    like read_text; est-043wk — a 205 MB ledger no longer needs a 205 MB str."""
-    rows, last = 0, None
+def _ledger_scan(ledger):
+    """(bounds, last-line bytes) of amends.jsonl in ONE binary pass: bounds is
+    the [(start, end_without_newline)] of every non-empty line, counted exactly
+    as splitlines does, and the last line is kept without decoding or parsing
+    the rest. Raises OSError like read_text; est-043wk — a 205 MB ledger no
+    longer needs a 205 MB str, and reads it through mmap (no bytes copy, no
+    per-line str.strip allocation: the newline scan runs in C, measured 0.07 s
+    vs 0.22 s)."""
     with open(ledger, "rb") as fh:
-        for line in fh:
-            if line.strip():
-                rows += 1
-                last = line
-    return rows, last
+        size = os.fstat(fh.fileno()).st_size
+        if size <= 0:
+            return [], b""
+        mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+    bounds, last = [], b""
+    try:
+        pos = 0
+        while pos < size:
+            nl = mm.find(b"\n", pos)
+            end = size if nl < 0 else nl
+            if end > pos and (mm[pos] not in b" \t\r\n" or not mm[pos:end].isspace()):
+                bounds.append((pos, end))
+            pos = end + 1
+        if bounds:
+            last = mm[bounds[-1][0]:bounds[-1][1] + 1]
+    finally:
+        mm.close()
+    return bounds, last
+
+
+def _ledger_rows_tail(ledger):
+    """(rows, last-line bytes) of amends.jsonl — see _ledger_scan."""
+    bounds, last = _ledger_scan(ledger)
+    return len(bounds), last
 
 
 def graph_content_sha_bytes(data):
@@ -151,7 +172,7 @@ def graph_revision_for_snapshot(run_dir, data):
     sha = hashlib.sha256(data).hexdigest()[:16]
     ledger = Path(run_dir) / "amends.jsonl"
     try:
-        rows, last = _ledger_rows_tail(ledger)
+        rows, last, _bounds = _ledger_tail_cached(run_dir)
     except FileNotFoundError:
         return f"0:{sha}"
     except OSError:
@@ -175,6 +196,33 @@ def graph_revision_for_snapshot(run_dir, data):
     return f"{rows}:{sha}"
 
 
+def _ledger_tail_cached(run_dir):
+    """(rows, last-line bytes, row offsets) keyed by the ledger's own stamp: the row count,
+    the last row and the row offsets are a pure function of the file, so a
+    refresh with an unchanged ledger answers from the stamp (a 221 MB scan cost
+    0.1 s on every status read; the stamp costs one stat). The offsets are what
+    the amend timeline indexes (one scan serves both readers). Bounded."""
+    ledger = Path(run_dir) / "amends.jsonl"
+    stamp = _fs_stamp(ledger)
+    key = str(ledger)
+    with _LEDGER_TAIL_LOCK:
+        hit = _LEDGER_TAIL_CACHE.get(key)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+    bounds, last = _ledger_scan(ledger)       # raises OSError like before
+    value = (len(bounds), last, bounds)
+    with _LEDGER_TAIL_LOCK:
+        if len(_LEDGER_TAIL_CACHE) >= READ_CACHE_MAX_RUNS:
+            _LEDGER_TAIL_CACHE.clear()
+        _LEDGER_TAIL_CACHE[key] = (stamp, value)
+    return value
+
+
+_LEDGER_TAIL_CACHE = {}
+_LEDGER_TAIL_LOCK = threading.RLock()
+_GRAPH_REVISION_CACHE = {}
+
+
 def graph_revision(run_dir):
     """Canonical run graph token: amendment-line count plus graph-byte digest.
 
@@ -183,13 +231,27 @@ def graph_revision(run_dir):
     its amends.jsonl row BEFORE replacing graph.json, so read the bytes once and
     delegate to graph_revision_for_snapshot; a torn pair (ledger row naming a
     graph that did not land) has no nameable revision and returns None.
-    """
+
+    est-043wk: both inputs are file-stamped, so the answer is cached by the
+    pair of stamps (a refresh with neither file moved answers in one stat;
+    a 221 MB ledger used to be streamed for every status read)."""
     run_dir = Path(run_dir)
+    stamps = (_fs_stamp(run_dir / "graph.json"), _fs_stamp(run_dir / "amends.jsonl"))
+    key = str(run_dir)
+    with _LEDGER_TAIL_LOCK:
+        hit = _GRAPH_REVISION_CACHE.get(key)
+        if hit is not None and hit[0] == stamps:
+            return hit[1]
     try:
         data = (run_dir / "graph.json").read_bytes()
     except OSError:
         return None
-    return graph_revision_for_snapshot(run_dir, data)
+    value = graph_revision_for_snapshot(run_dir, data)
+    with _LEDGER_TAIL_LOCK:
+        if len(_GRAPH_REVISION_CACHE) >= READ_CACHE_MAX_RUNS:
+            _GRAPH_REVISION_CACHE.clear()
+        _GRAPH_REVISION_CACHE[key] = (stamps, value)
+    return value
 
 def graph_json_bytes(graph):
     """THE graph.json serializer: the amend write and the runner's boot repair
@@ -815,6 +877,10 @@ def _efp(byid, node, _seen, rule, memo):
     """
     path = set(_seen)
     stack = []
+    # A read-model node table may carry its own def-hash cache (the timeline's
+    # interning tables hash one shared def object once, whichever state reads
+    # it); every other caller keeps the module function — byte-identical.
+    dhf = getattr(byid, "def_hash_of", None) or def_hash
 
     def enter(n):
         nid = n["id"]
@@ -826,7 +892,7 @@ def _efp(byid, node, _seen, rule, memo):
                 return hit, False
         deps = [a for a in sorted(n.get("after", [])) if a in byid]
         path.add(nid)
-        stack.append([nid, deps, 0, [def_hash(n, rule)], False])
+        stack.append([nid, deps, 0, [dhf(n, rule)], False])
         return None
 
     immediate = enter(node)
@@ -4406,7 +4472,7 @@ STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 # (newer files, older process) and the door must not silently pass file-truth
 # off as its own. Re-pinned at release in the SAME commit as plugin.yaml
 # (AGENTS 4d; a test gate compares them at HEAD).
-CODE_VERSION = "2.9.1"
+CODE_VERSION = "2.9.2"
 
 def _padded_eq_len(a, b):
     if a is None or b is None:
@@ -6538,6 +6604,7 @@ RUN_ARTIFACTS = {
     "on_exit_receipt.md":        (("wf.py",),                   ()),
     "summary.md":                (("wf.py",),                   ()),
     "turn_report.tier":          (("wf.py",),                   ()),
+    "turn_cancel.json":          (("wfcommon.py",),             ()),
     "crash_gen":                 (("wf_notice.py",),             ()),
     "side_effects.reconcile.json": (("wf.py",),                  ()),
     "runner.log":                (("__init__.py",),             ()),
@@ -6619,7 +6686,7 @@ def write_runner_exit_record(r, rec):
         return False
 
 
-def runner_exit_read(r, pid_path=None, graph=None):
+def runner_exit_read(r, pid_path=None, graph=None, lock_state=None):
     """Graph-bound runner verdict, or a crash when a previous pid lacks identity.
     No pid file means a fresh, not-yet-spawned run, not a crash. `graph` is the
     caller's already-read committed revision when the caller holds one (the read
@@ -6652,7 +6719,10 @@ def runner_exit_read(r, pid_path=None, graph=None):
     path = Path(pid_path) if pid_path is not None else Path(r) / "wf.pid"
     if not path.exists():
         return None
-    return None if runner_alive(r, path) else {"reason": "crashed (no exit record)"}
+    # A2 one-read law: a caller that already observed the lock hands the SAME
+    # observation in (run_state does) instead of probing a second time — the
+    # second child probe cost 85 ms per status read and could disagree.
+    return None if runner_alive(r, path, lock_state=lock_state) else {"reason": "crashed (no exit record)"}
 
 
 # est-6226: the ONE external-kill classifier. A runner NEVER SIGTERMs itself
@@ -7286,22 +7356,104 @@ def publisher_gate_check(r, n, byid):
 # ONE request gets ONE loaded graph, ONE set of graph states (each with its own
 # efp memo — memo values are pure functions of one state) and ONE record map; and
 # between requests a small bounded cache keeps what was derived, keyed by what
-# really changed: a file's size and mtime. A refresh with nothing changed costs
-# one stat per file; a changed record recomputes only its own node.
+# really changed: a file's stamp (size, mtime, ctime, inode, content witness).
+# A refresh with nothing changed costs one stat per file; a changed record
+# recomputes only its own node.
 
 READ_CACHE_MAX_RUNS = 8
 READ_CACHE_MAX_RECORDS = 4096
 READ_CACHE_MAX_REASONS = 4096
 READ_CACHE_MAX_DEFS = 65536
 
+# A stamp is (size, mtime_ns, ctime_ns, ino, witness). The stat fields catch an
+# atomic replace (new inode) and any write whose clock tick moved; a same-size
+# rewrite inside ONE filesystem tick — or one that restores mtime — leaves them
+# equal, so an entry still INSIDE the filesystem-granularity window of now also
+# carries a digest of its bytes (bounded read). A same-size same-mtime rewrite
+# therefore invalidates every cache and the revision token. A witness is FROZEN
+# for later reuse only once the file's tick is provably closed: the digest was
+# observed at least FS_STAMP_GRANULARITY_NS after max(mtime, ctime), so any
+# later write lands in a new tick and moves the raw stat. A digest observed
+# while hot may predate a same-tick rewrite that landed after it, so the first
+# cold read recomputes and replaces it.
+# The witness covers files up to FS_STAMP_WITNESS_MAX_BYTES (4 MB). A larger
+# watched file (e.g. a multi-hundred-MB legacy amend ledger) is keyed by its
+# raw stat fields only: hashing it on every hot request costs more than the
+# same-tick same-size rewrite miss it would prevent, and a rewrite of that size
+# in one tick is not a shape the estate writes.
+FS_STAMP_GRANULARITY_NS = 2_000_000_000      # covers 1 ms ext4 steps and 1 s filesystems
+FS_STAMP_WITNESS_MAX_BYTES = 4 * 1024 * 1024
+_FS_STAMP_WITNESS_MAX = 4096
+_FS_STAMP_WITNESS = {}       # path -> (raw, witness, observed_at_ns)
+_FS_STAMP_WITNESS_LOCK = threading.RLock()
+
+
+def _fs_witness(p, size):
+    """(digest, observed_at_ns) of one file's bytes, or (None, now_ns) when it
+    is over FS_STAMP_WITNESS_MAX_BYTES or unreadable. observed_at is taken
+    AFTER the bytes are in hand: a closed-tick witness vouches for the bytes as
+    of that instant."""
+    if size > FS_STAMP_WITNESS_MAX_BYTES:
+        return None, time.time_ns()
+    try:
+        with open(p, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None, time.time_ns()
+    observed_at = time.time_ns()
+    return hashlib.sha256(data).hexdigest()[:16], observed_at
+
 
 def _fs_stamp(p):
-    """(size, mtime_ns) of one file, or None when absent: the ONE change key."""
+    """The ONE change key of one file, or None when absent: (size, mtime_ns,
+    ctime_ns, ino, witness). `witness` is a content digest while the write can
+    still share a clock tick with now, and the frozen digest after that, so a
+    token stays stable across refreshes and a same-size same-mtime rewrite is
+    still a new stamp. A frozen witness is reused ONLY when it was observed
+    with its tick already closed (observed_at - max(mtime, ctime) >=
+    FS_STAMP_GRANULARITY_NS); otherwise the first cold read recomputes it.
+    Inside a `read_scope()` the digest of one (path, stat) is read ONCE (a
+    repeated key check of the same unchanged stat does not re-read the bytes);
+    the stat itself is always observed fresh, so a mid-request write with a new
+    stat is still seen."""
+    scope = _STAMP_SCOPE.get()
+    key = str(p)
     try:
         st = os.stat(p)
     except OSError:
         return None
-    return (st.st_size, st.st_mtime_ns)
+    raw = (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+    tick_ns = max(st.st_mtime_ns, st.st_ctime_ns)
+    now_ns = time.time_ns()
+    hot = (now_ns - tick_ns) <= FS_STAMP_GRANULARITY_NS
+    witness = None
+    if hot:
+        wkey = (key, raw)
+        if scope is not None and wkey in scope:
+            witness = scope[wkey]
+        else:
+            witness, observed_at = _fs_witness(p, st.st_size)
+            if witness is not None:
+                with _FS_STAMP_WITNESS_LOCK:
+                    if len(_FS_STAMP_WITNESS) >= _FS_STAMP_WITNESS_MAX:
+                        _FS_STAMP_WITNESS.clear()
+                    _FS_STAMP_WITNESS[key] = (raw, witness, observed_at)
+            if scope is not None:
+                scope[wkey] = witness
+    else:
+        with _FS_STAMP_WITNESS_LOCK:
+            hit = _FS_STAMP_WITNESS.get(key)
+        if (hit is not None and hit[0] == raw
+                and hit[2] - tick_ns >= FS_STAMP_GRANULARITY_NS):
+            witness = hit[1]
+        else:
+            witness, observed_at = _fs_witness(p, st.st_size)
+            if witness is not None:
+                with _FS_STAMP_WITNESS_LOCK:
+                    if len(_FS_STAMP_WITNESS) >= _FS_STAMP_WITNESS_MAX:
+                        _FS_STAMP_WITNESS.clear()
+                    _FS_STAMP_WITNESS[key] = (raw, witness, observed_at)
+    return raw + (witness,)
 
 
 def graph_content_sha(graph):
@@ -7458,7 +7610,7 @@ def amend_ledger_anchor(r):
     full form). One streaming read of the ledger tail; no full parse."""
     p = Path(r) / "amends.jsonl"
     try:
-        rows, last = _ledger_rows_tail(p)
+        rows, last, _bounds = _ledger_tail_cached(r)
     except OSError:
         return "first"
     if not rows or not last:
@@ -7512,6 +7664,202 @@ def _amend_rows(r):
     return rows
 
 
+
+# --- the amend timeline (est-043wk) -----------------------------------------
+# explain_stale walks the graph states an amend log records. Consecutive states
+# of a legacy log repeat almost every node: a 340-node run's 221 MB log holds
+# 21,000 node definitions, 670 of them distinct. _LedgerRows reads a row to
+# EXACTLY the value json.loads gives, but a node definition whose bytes were
+# already read is the same object again, found by comparing bytes instead of
+# parsing. It follows the row's structure from its first byte, so a nested
+# object can never pass for a node; any spelling it does not follow (other
+# whitespace, non-ASCII bytes) goes through json.loads whole.
+
+READ_TIMELINE_BUDGET_BYTES = 64 << 20      # all cached timelines of the process
+_ROW_NODE_RE = re.compile(rb'\{"id": "([A-Za-z0-9_.\-]{1,64})"')
+_ROW_DECODER = json.JSONDecoder()
+
+
+class _LedgerRows:
+    """Rows of one mapped amends.jsonl, as json.loads reads them, with equal
+    node definitions shared. `bytes` is the text of the distinct ones."""
+
+    def __init__(self, mm):
+        self.mm = mm
+        self.seen = {}             # id -> [(bytes, def)], newest first
+        self.last_new = None       # (start, end, graph) of the previous "new"
+        self.bytes = 0
+
+    def row(self, start, end):
+        try:
+            row, stop = self._object(start, end, self._row_value)
+            if not self.mm[stop:end].strip():
+                return row
+        except (ValueError, RecursionError):
+            pass
+        try:
+            row = json.loads(self.mm[start:end])
+        except Exception:
+            return None
+        self.bytes += end - start
+        return row if isinstance(row, dict) else None
+
+    def _value(self, i, end):
+        size = 8192
+        while True:
+            stop = min(i + size, end)
+            try:
+                val, n = _ROW_DECODER.raw_decode(self.mm[i:stop].decode("ascii"))
+                if i + n < stop or stop == end:    # a number may go on past the cut
+                    return val, i + n
+            except ValueError:
+                if stop == end:
+                    raise
+            size *= 8
+
+    def _object(self, i, end, value):
+        mm, out = self.mm, {}
+        if mm[i:i + 1] != b"{":
+            raise ValueError("not an object")
+        i += 1
+        if mm[i:i + 1] == b"}":
+            return out, i + 1
+        while True:
+            key, i = self._value(i, end)
+            if not isinstance(key, str) or mm[i:i + 2] != b": ":
+                raise ValueError("unexpected spelling")
+            out[key], i = value(key, i + 2, end)
+            if mm[i:i + 1] == b"}":
+                return out, i + 1
+            if mm[i:i + 2] != b", ":
+                raise ValueError("unexpected spelling")
+            i += 2
+
+    def _row_value(self, key, i, end):
+        if key not in ("old", "new") or self.mm[i:i + 1] != b"{":
+            return self._value(i, end)
+        last = self.last_new
+        if last is not None:
+            n = last[1] - last[0]
+            if self.mm[i:i + n] == self.mm[last[0]:last[1]]:
+                graph, stop = last[2], i + n       # this old is the previous new
+                if key == "new":
+                    self.last_new = (i, stop, graph)
+                return graph, stop
+        graph, stop = self._object(i, end, self._graph_value)
+        if key == "new":
+            self.last_new = (i, stop, graph)
+        return graph, stop
+
+    def _graph_value(self, key, i, end):
+        mm = self.mm
+        if key != "nodes" or mm[i:i + 1] != b"[" or mm[i:i + 2] == b"[]":
+            return self._value(i, end)
+        nodes = []
+        i += 1
+        while True:
+            node, i = self._node(i, end)
+            nodes.append(node)
+            if mm[i:i + 1] == b"]":
+                return nodes, i + 1
+            if mm[i:i + 2] != b", ":
+                raise ValueError("unexpected spelling")
+            i += 2
+
+    def _node(self, i, end):
+        mm = self.mm
+        m = _ROW_NODE_RE.match(mm, i, end)
+        if m is None:
+            return self._value(i, end)
+        known = self.seen.setdefault(m.group(1), [])
+        for raw, node in known:
+            if mm[i:i + len(raw)] == raw:          # a whole object: it ends there
+                return node, i + len(raw)
+        node, stop = self._value(i, end)
+        known.insert(0, (mm[i:stop], node))
+        self.bytes += stop - i
+        return node, stop
+
+
+class _StateNodes(dict):
+    """The byid table of one graph state. `def_hash_of` is the timeline's hash
+    cache: one shared definition is hashed once, whichever state asks."""
+
+
+class _TimelineState:
+    """One graph state: when it took effect (None: the first recorded graph and
+    the current one), its node table, and the efp memo of exactly that table."""
+    __slots__ = ("ts", "nodes", "memo")
+
+    def __init__(self, ts, nodes, memo):
+        self.ts, self.nodes, self.memo = ts, nodes, memo
+
+
+class _AmendTimeline:
+    """The graph states of one (graph.json, amends.jsonl) stamp, oldest first,
+    the current graph last. Complete when constructed; the log is unmapped
+    again, only the distinct definitions and the tables stay. `bytes` is what
+    the process budget counts."""
+
+    def __init__(self, run_dir, key, head_nodes, head_byid, head_memo):
+        self.key = key
+        self._hashes = {}          # (id(def), rule) -> (def, hash)
+        self.states, self.bytes = self._build(Path(run_dir))
+        if isinstance(head_nodes, list):
+            self.states.append(_TimelineState(None, self._table(head_byid), head_memo))
+
+    def _build(self, run_dir):
+        try:
+            _count, _last, bounds = _ledger_tail_cached(run_dir)
+            with open(run_dir / "amends.jsonl", "rb") as fh:
+                mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+        except (OSError, ValueError):              # no log, or an empty one
+            return [], 0
+        states = []
+        with mm:
+            reader = _LedgerRows(mm)
+            rows = (reader.row(a, b) for a, b in bounds)
+            for at, old_g, new_g in amend_timeline_graphs(rows):
+                old, new = (old_g or {}).get("nodes"), (new_g or {}).get("nodes")
+                if not (isinstance(old, list) and isinstance(new, list)):
+                    continue
+                if not states:
+                    states.append(_TimelineState(None, self._table(_nodes_by_id(old)), {}))
+                states.append(_TimelineState(at, self._table(_nodes_by_id(new)), {}))
+        return states, reader.bytes + 100 * sum(len(st.nodes) for st in states)
+
+    def _table(self, byid):
+        table = _StateNodes(byid)
+        table.def_hash_of = self.def_hash_of
+        return table
+
+    def def_hash_of(self, node, rule):
+        hit = self._hashes.get((id(node), rule))
+        if hit is not None and hit[0] is node:
+            return hit[1]
+        val = def_hash(node, rule)
+        self._hashes[(id(node), rule)] = (node, val)
+        return val
+
+
+def _nodes_by_id(nodes):
+    return {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
+
+
+def _trim_timelines(keep):
+    """Hold every cached timeline of the process under ONE byte budget: drop the
+    least recently used runs' first, and `keep`'s own when it alone is over."""
+    with _READ_CACHE_LOCK:
+        runs = [c for c in _READ_CACHE.values() if c is not keep] + [keep]
+        total = sum(c._timeline.bytes for c in runs if c._timeline is not None)
+        for c in runs:
+            if total <= READ_TIMELINE_BUDGET_BYTES:
+                return
+            if c._timeline is not None:
+                total -= c._timeline.bytes
+                c._timeline = None
+
+
 class ReadCtx:
     """ONE request's shared read of one run dir: one loaded graph, one set of
     graph states and their memos, one record map. `read_ctx(r)` hands the same
@@ -7543,12 +7891,6 @@ class ReadCtx:
     def record(self, name):
         return self.cache.record(name)
 
-    def ledger_snaps(self):
-        return self.cache.snaps()
-
-    def ledger_graphs(self):
-        return self.cache.ledger_graphs()
-
     def timeline(self):
         return self.cache.timeline()
 
@@ -7573,7 +7915,8 @@ class _RunRead:
         self._wf_nodes = None
         self._fp_memo = {}
         self.records = {}          # name -> (stamp, rec)
-        self._ledger = None        # {"key", "rows", "graphs", "snaps", "timeline"}
+        self._timeline = None      # _AmendTimeline for graph_key
+        self.build_lock = threading.RLock()   # one timeline build / verdict walk at a time
         self.reasons = {}          # (name, graph_key, rec_stamp) -> reason-or-None
         self.def_hashes = {}       # (id(node), rule) -> (node, value)
 
@@ -7598,7 +7941,7 @@ class _RunRead:
                 self.graph_key = key
                 self._graph, self._byid, self._wf_nodes = g, byid, wf
                 self._fp_memo = {}
-                self._ledger = None      # amends.jsonl moved (or graph did)
+                self._timeline = None    # amends.jsonl moved (or graph did)
                 self.reasons = {}
                 self.def_hashes = {}
             return self._graph, self._byid, self._fp_memo, self._wf_nodes
@@ -7626,75 +7969,32 @@ class _RunRead:
                 return stamp if stamp is not None else None
         return stamp
 
-    # -- the amend ledger ---------------------------------------------------
-    def _ledger_bundle(self):
-        """Parsed rows, resolved graphs (both row forms) and the deduped snapshot
-        list — ONE parse and ONE timeline per (graph.json, amends.jsonl) stamp."""
-        key = self._graph_key()
-        with self.lock:
-            if self._ledger is not None and self._ledger["key"] == key:
-                return self._ledger
-        rows = _amend_rows(self.dir)
-        graphs = amend_timeline_graphs(rows)
-        snaps = []
-        for at, old_g, new_g in graphs:
-            old, new = (old_g or {}).get("nodes"), (new_g or {}).get("nodes")
-            if isinstance(old, list) and isinstance(new, list):
-                snaps.append((at, old, new))
-        bundle = {"key": key, "rows": rows, "graphs": graphs, "snaps": snaps, "timeline": None}
-        with self.lock:
-            self._ledger = bundle
-        return bundle
-
-    def ledger_graphs(self):
-        return self._ledger_bundle()["graphs"]
-
-    def snaps(self):
-        return self._ledger_bundle()["snaps"]
-
+    # -- the amend timeline --------------------------------------------------
     def timeline(self):
-        """[(ts, nodes, byid, memo)] — the graph states explain_stale walks: the
-        first recorded old graph, each amend's new graph, the head last; states
-        with an identical node list collapse to the first. Each state carries its
-        own byid table and its own efp memo (pure over that state)."""
-        bundle = self._ledger_bundle()
-        with self.lock:
-            if bundle.get("timeline") is not None:
-                return bundle["timeline"]
-        states = []
-
-        def push(ts, ns):
-            if states and states[-1][0] == ns:
-                return
-            states.append((ts, ns))
-
-        if bundle["snaps"]:
-            push(None, bundle["snaps"][0][1])
-            for at, _old, new in bundle["snaps"]:
-                push(at, new)
-        head = (self.graph_bundle()[0] or {}).get("nodes")
-        if isinstance(head, list) and (not states or states[-1][0] != head):
-            push(None, head)
-        out = []
-        for ts, ns in states:
-            byid = {n["id"]: n for n in ns if isinstance(n, dict) and n.get("id")}
-            out.append((ts, ns, byid, {}))
-        with self.lock:
-            bundle["timeline"] = out
-        return out
+        """The graph states explain_stale walks, built once per (graph.json,
+        amends.jsonl) stamp: a second cold request waits for the first build."""
+        with self.build_lock:
+            graph, byid, memo, _wf = self.graph_bundle()
+            key, tl = self.graph_key, self._timeline
+            if tl is None or tl.key != key:
+                tl = _AmendTimeline(self.dir, key, (graph or {}).get("nodes"), byid, memo)
+                self._timeline = tl
+                _trim_timelines(self)
+            return tl.states
 
     # -- derived node answers ----------------------------------------------
     def reason(self, name, compute):
+        """One stale verdict per (node, graph stamp, record stamp). Concurrent
+        requests for one run take turns, so the walk is done once."""
         key = (name, self._graph_key(), _fs_stamp(self.dir / "nodes" / f"{name}.json"))
-        with self.lock:
+        with self.build_lock:
             if key in self.reasons:
                 return self.reasons[key]
-        val = compute()
-        with self.lock:
+            val = compute()
             if len(self.reasons) >= READ_CACHE_MAX_REASONS:
                 self.reasons.clear()
             self.reasons[key] = val
-        return val
+            return val
 
     def def_hash(self, node, rule):
         key = (id(node), rule)
@@ -7713,6 +8013,7 @@ class _RunRead:
 _READ_CACHE = {}
 _READ_CACHE_LOCK = threading.RLock()
 _READ_SCOPE = contextvars.ContextVar("wf_read_scope", default=None)
+_STAMP_SCOPE = contextvars.ContextVar("wf_stamp_scope", default=None)
 
 
 def _run_read_cache(run_dir):
@@ -7744,37 +8045,119 @@ def read_ctx(run_dir):
 class read_scope:
     """`with read_scope():` — every reader in the block shares one context per
     run dir: one loaded graph, one set of graph states and their memos, one
-    record map. Re-entrant; restores the enclosing scope on exit."""
+    record map, and one content-witness read per (path, stat). Re-entrant;
+    restores the enclosing scope on exit."""
 
     def __enter__(self):
         outer = _READ_SCOPE.get()
         self._token = _READ_SCOPE.set({} if outer is None else dict(outer))
+        outer_stamps = _STAMP_SCOPE.get()
+        self._stamp_token = _STAMP_SCOPE.set({} if outer_stamps is None else dict(outer_stamps))
         return self
 
     def __exit__(self, *exc):
         _READ_SCOPE.reset(self._token)
+        _STAMP_SCOPE.reset(self._stamp_token)
         return False
 
 
+READ_REVISION_FILES = ("graph.json", "amends.jsonl", "events.jsonl", "run.json",
+                       "runner_exit.json", "runner.lock", "runner.lease", "wf.pid",
+                       "stop.request", "abort.json", "spawn-ledger.jsonl",
+                       "budget_ledger.json")
+READ_REVISION_DIRS = ("nodes", "gates", "interruptions", "rework")
+
+
+def _json_rel_paths(root):
+    """Sorted relative paths of every *.json under one directory, recursive.
+    os.scandir: a 900-entry nodes dir walks in a few ms, Path.rglob an order
+    slower. Unreadable directories are honest absence, never an error."""
+    out = []
+    stack = [(str(root), "")]
+    while stack:
+        path, rel = stack.pop()
+        try:
+            it = os.scandir(path)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                r = f"{rel}/{e.name}" if rel else e.name
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append((e.path, r))
+                    elif e.name.endswith(".json") and e.is_file(follow_symlinks=False):
+                        out.append(r)
+                except OSError:
+                    continue
+    out.sort()
+    return out
+
+
+def _liveness_inputs(r):
+    """The NON-FILE inputs runner_alive judges, as one comparable value: the
+    kernel FLOCK rows for runner.lock (a held -> free flip moves no file stat),
+    the probe word when the ledger cannot name the holder (see below), the
+    lease verdict (its heartbeat freshness crosses LEASE_STALE_S with no
+    write), and the wf.pid identity answer (a dead pid moves no stat). A
+    witness only — every reader still asks runner_alive for the verdict; this
+    is what lets the revision token notice a liveness change for free.
+
+    The probe word rides whenever the kernel ledger yields ZERO rows for the
+    inode (or is unreadable): that is exactly the shape `_classify_lock_word`
+    resolves from the probe (busy + zero rows + live/absent lease => held). A
+    witness that carried only `[]` there answered `unchanged` over a
+    live -> interrupted flip when the holder died (zero_liveness_probe: a
+    legacy dir, an empty WF_PROC_LOCKS_PATH, a real held flock)."""
+    r = Path(r)
+    lock = r / "runner.lock"
+    holders = []
+    if lock.exists():
+        pids = _ledger_pids_for(_proc_locks_index(), lock)
+        if pids is None:
+            # No usable kernel ledger (non-Linux / unreadable): the probe word
+            # is the only evidence, so a held -> free flip still moves the token.
+            holders = ["unreadable", _lock_probe_child(lock)]
+        elif not pids:
+            # Readable ledger, zero rows for this inode: the probe resolves it
+            # exactly as runner_lock_state does (busy = held, free = none).
+            holders = ["zero", _lock_probe_child(lock)]
+        else:
+            holders = sorted(pids)
+    lease = _lease_state(r)[0] if (r / RUNNER_LEASE).exists() else "absent"
+    pid_alive = _runner_pid_alive(r) if (r / "wf.pid").exists() else False
+    return (holders, lease, bool(pid_alive))
+
+
 def read_revision(r):
-    """The cheap 'anything new?' token of a run dir: a digest of the stats (size,
-    mtime_ns) of every file the overview reads — graph.json, amends.jsonl,
-    events.jsonl, run.json, runner_exit.json, nodes/*.json, gates/**/*.json, in
-    sorted order. Same stamps -> same token; one record rewritten -> a new one.
-    A stat per file, never a full read: the client asks with its last token and
+    """The cheap 'anything new?' token of a run dir: a digest of EVERY input the
+    overview reads — the file stamps of graph.json, amends.jsonl, events.jsonl,
+    run.json, runner_exit.json, runner.lock, runner.lease, wf.pid, stop.request,
+    abort.json, spawn-ledger.jsonl, budget_ledger.json plus every *.json under
+    nodes/, gates/, interruptions/ and rework/, in sorted order — AND the
+    liveness inputs (`_liveness_inputs`: kernel flock rows, lease verdict, pid
+    identity). Liveness has no file witness: a runner's flock release or a dead
+    pid moves no stat, so a token without it answered `unchanged` over a
+    live->interrupted flip. Same stamps and same liveness inputs -> same token;
+    one record rewritten -> a new one. The client asks with its last token and
     the server answers the tiny {unchanged: true} without deriving anything."""
     r = Path(r)
+    # The lock probe is a child process (the #44 law: never flock in-process),
+    # 20-40 ms of waiting. It runs beside the file stamps, not after them, so an
+    # unchanged refresh of a run with a leftover runner.lock stays below 50 ms.
+    live = []
+    prober = threading.Thread(target=lambda: live.append(_liveness_inputs(r)), daemon=True)
+    prober.start()
     parts = []
-    for name in ("graph.json", "amends.jsonl", "events.jsonl", "run.json", "runner_exit.json"):
-        parts.append((name, _fs_stamp(r / name)))
-    for sub in ("nodes", "gates"):
-        try:
-            names = sorted(str(p.relative_to(r)) for p in (r / sub).rglob("*.json")
-                           if p.is_file())
-        except OSError:
-            names = []
-        for rel in names:
-            parts.append((rel, _fs_stamp(r / rel)))
+    base = str(r)
+    for name in READ_REVISION_FILES:
+        parts.append((name, _fs_stamp(f"{base}/{name}")))
+    for sub in READ_REVISION_DIRS:
+        for rel in _json_rel_paths(r / sub):
+            parts.append((f"{sub}/{rel}", _fs_stamp(f"{base}/{sub}/{rel}")))
+    prober.join()
+    # An observation that failed is never "unchanged": a token nobody can match.
+    parts.append(("liveness", live[0] if live else uuid.uuid4().hex))
     blob = json.dumps(parts, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()[:16]
 
@@ -7956,13 +8339,15 @@ def node_detail(r, nid, index=None):
 
 # ---------- why-rerun: read-model verdict for a stale committed node (hackathon jam-h27) ----------
 
-def _amend_snapshots(r, ctx=None):
+def _amend_snapshots(r):
     """[(at, old_nodes, new_nodes)] from amends.jsonl in either row form
     (est-043wk: legacy whole-graph rows and delta-v1 rows). Malformed or
     unresolvable lines are skipped; only entries with node lists on both sides
-    survive — the same snapshot shape act_amend writes."""
+    survive — the same snapshot shape act_amend writes. This is the write-side
+    and audit reader (amend_record_ownership_errors); the read path walks the
+    same states through ctx.timeline() without ever materializing them."""
     snaps = []
-    for at, old_g, new_g in (ctx.ledger_graphs() if ctx is not None else amend_timeline_graphs(_amend_rows(r))):
+    for at, old_g, new_g in amend_timeline_graphs(_amend_rows(r)):
         old, new = (old_g or {}).get("nodes"), (new_g or {}).get("nodes")
         if isinstance(old, list) and isinstance(new, list):
             snaps.append((at, old, new))
@@ -8014,9 +8399,10 @@ def _explain_stale_verdict(ctx, nid, rec, cur_nodes, cur_byid):
     states = ctx.timeline()
 
     def commit_era():
-        for i, (_ts, _ns, bid, st_memo) in enumerate(states):
+        for i, s_i in enumerate(states):
+            bid = s_i.nodes
             x = bid.get(str(nid))
-            if isinstance(x, dict) and record_efp_valid(rec, bid, x, memo=st_memo):
+            if isinstance(x, dict) and record_efp_valid(rec, bid, x, memo=s_i.memo):
                 return i
         return None
 
@@ -8034,7 +8420,7 @@ def _explain_stale_verdict(ctx, nid, rec, cur_nodes, cur_byid):
         return sorted(k2 for k2 in keys if a.get(k2) != b.get(k2))
 
     for i in range(k + 1, len(states)):
-        prev_byid, cur_i_byid = states[i - 1][2], states[i][2]
+        prev_byid, cur_i_byid = states[i - 1].nodes, states[i].nodes
         # c's ancestor chain at the pre-transition state, closest first (self included:
         # 'c re-ran because c changed' is as honest as 'because b changed')
         chain, seen, queue = [], set(), [str(nid)]
@@ -8051,7 +8437,7 @@ def _explain_stale_verdict(ctx, nid, rec, cur_nodes, cur_byid):
                 continue  # added/removed: not a field change to name
             fields = diff_fields(a, b)
             if fields:
-                ts = states[i][0]
+                ts = states[i].ts
                 if ts is None:
                     return "stale: definition drift (no amend on record)"
                 return f"stale because {x}: {', '.join(fields)} changed at {ts}"
@@ -10642,7 +11028,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # snapshot that missed the last node's output. The exit verdict validates
     # against the SAME graph parse this state publishes (bd_2026-11-25-cj2:
     # one response, one revision — no second graph.json read here).
-    exit_state = runner_exit_read(r, graph=stored_graph)
+    exit_state = runner_exit_read(r, graph=stored_graph, lock_state=_lock_state)
     # The whole file is read ONCE per derivation (the base read twice per
     # status via the double derivation); a bounded tail was tried and is NOT
     # taken: a verdict that depends on what writers will never write (a line
@@ -12246,6 +12632,95 @@ def steer_receipt_index(r, names):
     return out
 
 
+def steer_states(r, names, inbox_msgs=None, receipts=None):
+    """{name: steer state-or-None} for MANY node/item names in ONE read of the
+    inbox and ONE listing of the steer dir (est-043wk: act_status called
+    _steer_state per node and paid a glob per node — 344 globs, 0.49 s on the
+    340-node frozen run). Every per-name answer is byte-identical to
+    _steer_state's single-name read: same addressed count law, same latest
+    `<name>.a<k>.jsonl` pick, same baked/consumed reads, same absent-inbox law.
+
+    See _steer_state for the evidence law (queued/baked/consumed + receipts)."""
+    r = Path(r)
+    receipts = receipts or {}
+    if inbox_msgs is _INBOX_ABSENT:
+        msgs = None
+    elif inbox_msgs is None:
+        try:
+            raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        except OSError:
+            msgs = None
+        else:
+            msgs = []
+            for l in raw:
+                try:
+                    msgs.append(json.loads(l))
+                except Exception:
+                    continue
+    else:
+        msgs = inbox_msgs
+    addressed = {}
+    if msgs is not None:
+        for m in msgs:
+            if not isinstance(m, dict):
+                continue
+            who = m.get("node")
+            if isinstance(who, str) and m.get("text") is not None and m.get("cmd") != "kill":
+                addressed[who] = addressed.get(who, 0) + 1
+    try:
+        steer_names = sorted(os.listdir(r / "steer")) if (r / "steer").is_dir() else []
+    except OSError:
+        steer_names = []
+    latest = {}                    # name -> (attempt, its newest bake file)
+    for fn in steer_names:
+        m = re.fullmatch(r"(.+)\.a([0-9]+)\.jsonl", fn)
+        if m and int(m.group(2)) >= latest.get(m.group(1), (-1,))[0]:
+            latest[m.group(1)] = (int(m.group(2)), fn)
+    out = {}
+    for name in names:
+        rc = receipts.get(name)
+        only_receipts = ({"receipts": [dict(x) for x in rc["rows"]], "receipts_total": rc["total"]}
+                         if rc else None)
+        if only_receipts is not None and rc and isinstance(rc.get("attempt_history"), list):
+            attribution = []
+            for item in rc["attempt_history"]:
+                if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                    continue
+                safe = {"id": item["id"]}
+                if isinstance(item.get("stage"), str):
+                    safe["stage"] = item["stage"]
+                if type(item.get("attempt")) is int and item["attempt"] > 0:
+                    safe["attempt"] = item["attempt"]
+                if isinstance(item.get("graph_revision"), str):
+                    safe["graph_revision"] = item["graph_revision"]
+                attribution.append(safe)
+            if attribution:
+                only_receipts["attempt_history"] = attribution
+        if msgs is None:
+            out[name] = only_receipts
+            continue
+        n_addressed = addressed.get(name, 0)
+        baked = delivered = 0
+        spawn_name = latest.get(name, (0, None))[1]
+        if spawn_name is not None:
+            spawn_rec = r / "steer" / spawn_name
+            try:
+                baked = len([l for l in spawn_rec.read_text(encoding="utf-8").splitlines() if l.strip()])
+            except OSError:
+                baked = 0
+            cur = spawn_rec.with_name(spawn_rec.name.replace(".jsonl", ".cursor"))
+            try:
+                delivered = min(int(cur.read_text().strip() or "0"), baked)
+            except (OSError, ValueError):
+                delivered = 0
+        if not n_addressed and not baked and not rc:
+            out[name] = None
+            continue
+        out[name] = {"queued": n_addressed, "baked": baked, "consumed": delivered,
+                     **(only_receipts or {})}
+    return out
+
+
 def _steer_state(r, name, inbox_msgs=None, receipts=None):
     """B1 + #17 evidence read model for one node/item record, keyed by the
     COMPOSED item name (`node` or `node.<index>` — exactly what `_node_file`
@@ -12267,69 +12742,9 @@ def _steer_state(r, name, inbox_msgs=None, receipts=None):
     newest first) and `receipts_total` — and a node whose only steer is a
     recorded live push shows it (beside honest zero counts, or with the
     counts absent when no inbox is readable). None (the door's
-    status payload, every standalone caller) keeps the counts-only shape."""
-    rc = (receipts or {}).get(name)
-    # RC11 CG-10: the absent-inbox law answers the COUNTS (None — no count is
-    # established); a recorded receipt is still a recorded receipt. A live
-    # push never touches the inbox, so a node steered only live in a run that
-    # never queued shows its receipts with the counts absent (the panel reads
-    # them unknown), never invented zeros.
-    only_receipts = ({"receipts": [dict(x) for x in rc["rows"]], "receipts_total": rc["total"]}
-                     if rc else None)
-    if only_receipts is not None and rc and isinstance(rc.get("attempt_history"), list):
-        attribution = []
-        for item in rc["attempt_history"]:
-            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
-                continue
-            safe = {"id": item["id"]}
-            if isinstance(item.get("stage"), str):
-                safe["stage"] = item["stage"]
-            if type(item.get("attempt")) is int and item["attempt"] > 0:
-                safe["attempt"] = item["attempt"]
-            if isinstance(item.get("graph_revision"), str):
-                safe["graph_revision"] = item["graph_revision"]
-            attribution.append(safe)
-        if attribution:
-            only_receipts["attempt_history"] = attribution
-    if inbox_msgs is _INBOX_ABSENT:
-        return only_receipts
-    if inbox_msgs is None:
-        try:
-            raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-        except OSError:
-            return only_receipts
-        msgs = []
-        for l in raw:
-            try:
-                msgs.append(json.loads(l))
-            except Exception:
-                continue
-    else:
-        msgs = inbox_msgs
-    addressed = 0
-    for m in msgs:
-        if m.get("node") == name and m.get("text") is not None and m.get("cmd") != "kill":
-            addressed += 1
-    baked = delivered = 0
-    if (r / "steer").is_dir():
-        files = sorted((r / "steer").glob(f"{name}.a*.jsonl"),
-                       key=lambda p: int(p.name[len(name) + 2:-len(".jsonl")] or 0))
-        spawn_rec = files[-1] if files else None
-    else:
-        spawn_rec = None
-    if spawn_rec is not None:
-        try:
-            baked = len([l for l in spawn_rec.read_text(encoding="utf-8").splitlines() if l.strip()])
-        except OSError:
-            baked = 0
-        cur = spawn_rec.with_name(spawn_rec.name.replace(".jsonl", ".cursor"))
-        try:
-            delivered = min(int(cur.read_text().strip() or "0"), baked)
-        except (OSError, ValueError):
-            delivered = 0
-    if not addressed and not baked and not rc:
-        return None
-    return {"queued": addressed, "baked": baked, "consumed": delivered, **(only_receipts or {})}
+    status payload, every standalone caller) keeps the counts-only shape.
+    est-043wk: one name's answer IS steer_states' (one body, no second law)."""
+    return steer_states(r, [name], inbox_msgs=inbox_msgs, receipts=receipts)[name]
 
 
 def run_summary(runs, executed=None, live=None):
@@ -13343,6 +13758,60 @@ def session_open_rows(title, home=None, timeout=0.5):
             "where title=? and ended_at is null", (title,)).fetchall()
     finally:
         c.close()
+
+
+TURN_CANCEL_ACTIVE_EXCLUDE = frozenset({"settled", "revived_settled", "stale"})
+
+
+def record_turn_cancel(run, why, reports):
+    """Persist the latest canonical-turn cancel report for `run` (bounded JSON).
+
+    `stop` and the runner exit write what wake_native.cancel_attempts answered —
+    only titles, session ids and bounded reasons — so `status` can name the
+    turns that are STILL RUNNING after an unresolved cancel (est-pz7hm). Never
+    raises and never stores prose: a status read stays read-only and secret-free.
+    """
+    try:
+        run = Path(run)
+        sess = []
+        for s in (reports or {}).get("sessions") or []:
+            if not isinstance(s, dict):
+                continue
+            sess.append({"title": s.get("title"), "session_id": s.get("session_id"),
+                         "node": s.get("node"), "outcome": s.get("outcome"),
+                         "reason": s.get("reason")})
+        payload = {"why": str(why or ""), "at": now_iso(),
+                   "endpoint": bool((reports or {}).get("endpoint")),
+                   "sessions": sess[:64]}
+        record_io.write(run / "turn_cancel.json",
+                        json.dumps(payload, ensure_ascii=False, default=str))
+    except Exception:
+        pass
+
+
+def turn_cancel_active(run):
+    """Turns the latest cancel report could not settle -> [{title, node, ...}].
+
+    Read-only: a missing or unreadable record is honest absence ([]). Stale is
+    not listed: that verdict says the fence moved, not that this attempt's turn
+    is still running.
+    """
+    try:
+        doc = json.loads((Path(run) / "turn_cancel.json").read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    out = []
+    for s in (doc or {}).get("sessions") or []:
+        if not isinstance(s, dict):
+            continue
+        if s.get("outcome") in TURN_CANCEL_ACTIVE_EXCLUDE:
+            continue
+        title = s.get("title")
+        if not isinstance(title, str) or not title:
+            continue
+        out.append({k: s.get(k) for k in ("title", "session_id", "node", "outcome", "reason")
+                    if s.get(k) is not None})
+    return out[:64]
 
 
 def session_billed_models(skey, home=None):
