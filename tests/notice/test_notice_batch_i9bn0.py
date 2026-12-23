@@ -817,19 +817,27 @@ door._notice_turn_end(session_id=OWNER, platform="local")
 # the admission lands after the deadline settles exactly once and the notice is
 # presented once). This drives the seam the reviewer's probe drove: one aged
 # entry forced through sweep_owner with a tightened fold deadline, and a native
-# transport that lands at 2x that deadline. On origin/main _run_off_loop
+# transport that lands after that deadline. est-obiqe: the landing is gated by
+# the test's own release (not a sleep), and the fold bound is judged by ORDER —
+# the sweep returned while the delivery was still in flight — never by the
+# clock. On origin/main _run_off_loop
 # DISCARDS the running future, so the landing settles nothing: the entry stays
 # pending under e/ and the next seam renders it again — the owner is told twice
 # about one admission.
 class _LateStub:
     SCHEMA = "stub/v0"
 
-    def __init__(self, secs):
-        self.secs, self.calls = secs, []
+    def __init__(self):
+        self.calls = []
+        self.entered = threading.Event()   # deliver() is inside the transport
+        self.release = threading.Event()   # the test lets the admission land
+        self.landed = []                   # set once deliver() has returned
 
     def deliver(self, sid, text, tid, home):
         self.calls.append(tid)
-        time.sleep(self.secs)
+        self.entered.set()
+        self.release.wait(60)              # the late landing waits for the test
+        self.landed.append(tid)
         return {"outcome": "delivered", "status": "queued", "admission_id": "late"}
 
 
@@ -839,11 +847,30 @@ check("12g setup: busy-owner notice spools",
       notify_quiet(rLate, "gate.held", key="late:hd") == "spooled" and len(entries()) == 1)
 _late_tid = json.loads(entries()[0].read_text())["tid"]
 age_entry(entries()[0], sp.ENTRY_MAX_AGE_S + 5)     # past the forced age-out: fold now
-_late = _LateStub(1.0)                             # lands at 2x the 0.5 s fold deadline
+_late = _LateStub()                                 # lands only when the test releases it
 sp._NW = _late
-_t0 = time.monotonic()
-sp.sweep_owner(sp._roots_for(rLate)[0], sp._safe(OWNER), fold_deadline=0.5)
-_late_sweep_s = time.monotonic() - _t0
+_sweep_out = {}
+
+
+def _do_late_sweep():
+    sp.sweep_owner(sp._roots_for(rLate)[0], sp._safe(OWNER), fold_deadline=0.5)
+    _sweep_out["returned"] = True
+
+
+_th = threading.Thread(target=_do_late_sweep, daemon=True)
+_th.start()
+_late.entered.wait(10.0)
+_th.join(5.0)
+# est-obiqe: the bound is judged by ORDER / WORK DONE, not by the clock. The
+# sweep must return its fold while the delivery is still held in flight in the
+# transport — not landed yet. On origin/main the sweep blocks on the delivery
+# and cannot return until this test releases it; under load the sweep's own
+# pre-fold filesystem work made the old wall bound (`sweep < 1.0 s`) charge
+# 1.14 s to the fold and turn a green engine red.
+_bounded_order = (bool(_sweep_out.get("returned")) and not _th.is_alive()
+                  and not _late.landed)
+_late.release.set()                                # the admission lands late
+_th.join(10.0)
 _wait_until(lambda: any(x.get("delivered") is True and x.get("id") == _late_tid
                         for x in wake_rows(rLate)), 4.0)
 _late_settled = [x for x in wake_rows(rLate)
@@ -853,10 +880,11 @@ _held_late = [p.name for sub in ("e", "c") for p in entries(sub=sub)
 check("12g: the fold stays bounded AND the late admission settles the entry EXACTLY "
       "ONCE by itself (one delivered row under the spooled tid, nothing left held) — "
       "RED on origin/main: the landing settles nothing, 0 rows, the entry stays pending",
-      _late_sweep_s < 1.0 and len(_late.calls) == 1 and len(_late_settled) == 1
+      _bounded_order and len(_late.calls) == 1 and len(_late_settled) == 1
       and not _held_late,
-      f"sweep={_late_sweep_s:.2f}s posts={len(_late.calls)} rows={len(_late_settled)} "
-      f"held={_held_late}")
+      f"bounded={_bounded_order} sweep_returned={_sweep_out.get('returned')} "
+      f"landed_before_return={bool(_late.landed)} posts={len(_late.calls)} "
+      f"rows={len(_late_settled)} held={_held_late}")
 _ctx_late = door._notice_tool_result(result="AFTER-LATE", session_id=OWNER,
                                      conversation_id=OWNER)      # the NEXT seam
 check("12g: the next seam presents the landed notice NO further time (no re-fold, no "
