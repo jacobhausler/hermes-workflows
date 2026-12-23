@@ -8209,6 +8209,8 @@ def _runner_term_cleanup(meta, reason="exit"):
     run = meta["_run"]
     try: _kill_registered_children(meta, reason)
     except Exception: pass
+    try: _kill_check_probes()          # est-l2ngj: async check probes die too
+    except Exception: pass
     try: _sweep_orphans(meta, f"term:{reason}")
     except Exception: pass
 
@@ -8955,11 +8957,15 @@ def _set_subreaper():
 _aux_lock = threading.Lock()
 _aux_pids = set()          # pids the RUNNER itself launched (git garnish, gate
                           # checks): never escapees, never sweep targets.
+_check_probe_procs = set()  # live Popen handles of the async check-gate probes
+                            # (est-l2ngj): each one is its own group leader, so a
+                            # stop, release, timeout, amend reload or runner exit
+                            # killpg's the whole probe tree through _kill_aux_tree
 
 AUX_KILL_GRACE_S = 2.0   # #80 R3: bounded window after the timeout kill in
                          # which communicate() must return before we cut losses
 
-def _aux_run(cmd, timeout=None, **kw):
+def _aux_run(cmd, timeout=None, _spawn_cb=None, **kw):
     """subprocess.run-shaped helper for the runner's OWN auxiliary probes,
     registered in _aux_pids while live so the orphan pool can tell a runner-
     launched helper apart from an adopted escapee. Timeout semantics match
@@ -8970,7 +8976,11 @@ def _aux_run(cmd, timeout=None, **kw):
     pipe ends are closed (nothing more can arrive for US) and the parent is
     waited with its own bound. The deadline law: _aux_run returns within
     timeout + 2*kill-grace, always — an unbounded communicate() here parked
-    the runner's machine-gate deadline in review (#80 finding 3)."""
+    the runner's machine-gate deadline in review (#80 finding 3).
+    `_spawn_cb`: optional one-arg hook called with the Popen right after the
+    spawn+registration section (est-l2ngj: an async check probe registers its
+    child handle there so a stop/release/timeout can killpg it before the
+    budget does)."""
     kw.pop("start_new_session", None)              # ours is non-negotiable
     with _aux_lock:
         # #283 review B1(b).3: spawn+registration ATOMIC under _aux_lock — the
@@ -8979,6 +8989,9 @@ def _aux_run(cmd, timeout=None, **kw):
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, start_new_session=True, **kw)
         _aux_pids.add(p.pid)
+    if _spawn_cb is not None:
+        try: _spawn_cb(p)
+        except Exception: pass
     try:
         try:
             out, err = p.communicate(timeout=timeout)
@@ -9015,6 +9028,17 @@ def _kill_aux_tree(p):
     except OSError: pass
     try: p.kill()
     except OSError: pass
+
+def _kill_check_probes():
+    """est-l2ngj: SIGKILL every live concurrent check-gate probe child and its
+    group. Called from the term cleanup (SIGTERM/atexit), the stop marker
+    branch, the amend reload and the runner-exit finally — a probe the runner
+    launched must never outlive the runner's reason to wait for it."""
+    with _aux_lock:
+        procs = list(_check_probe_procs)
+    for p in procs:
+        _kill_aux_tree(p)
+    return len(procs)
 
 def _proc_envv(pid):
     """/proc/PID/environ as a dict; {} when unreadable (absence loses only the
@@ -17418,6 +17442,17 @@ def main(run_id):
                 _gate_phase.clear()
                 _gate_announced.clear()
                 _armed_waits.clear()
+                # est-l2ngj rework: a reload forgets every check arm and kills
+                # its in-flight probe first — the old thread must not keep a
+                # child alive or overwrite the re-armed state (the new arm
+                # re-reads the persisted mirror, so attempt/window/evidence
+                # carry over exactly like a re-park).
+                try:
+                    for _cst in list(_armed_checks.values()):
+                        _armed_check_kill(_cst)
+                except Exception:
+                    pass
+                _armed_checks.clear()
                 # E18: the amendment just consumed at this scheduler pass ships
                 # its promised nodes/<id>/amendment-applied.json + boundary.log
                 # evidence (idempotent per amends revision). bd_2026-11-13-oaro:
@@ -17453,6 +17488,15 @@ def main(run_id):
             # under the subreaper it is OURS (PPid=runner), so the orphan pool
             # is the only net. An adopted orphan dies at stop, never into the
             # next generation.
+            # est-l2ngj: a live check-probe child is its own group too; stop
+            # kills it here so the stop verdict lands without waiting out its
+            # probe budget.
+            try:
+                for _cst in list(_armed_checks.values()):
+                    _armed_check_kill(_cst)
+                _kill_check_probes()
+            except Exception:
+                pass
             try: _sweep_orphans(meta, "stop")
             except Exception: pass      # never mask the stop verdict
             # bd_2026-11-13-oaro: COMMIT-EDGE QUIESCE OF STOP. The wave-era
@@ -17615,13 +17659,18 @@ def main(run_id):
         _armed_wait_mirror(st)
 
     def _armed_check_mirror(st, **extra):
-        """The parked mirror park_gate writes for a check gate: same keys,
-        including the persisted attempt count, window, deadline, probe
-        evidence and park-watchdog clock."""
+        """The parked mirror park_gate writes for a check gate: the same keys
+        and the same next_at semantics — null at entry, on release, on timeout
+        and on watchdog settlement; numeric only after a probe that did not
+        release. The persisted attempt count, window, deadline, probe
+        evidence, warn-once stamps and park-watchdog clock ride along.
+        One named addition: `probing_since` (epoch the in-flight probe child
+        started) is present ONLY while a probe is live, so a reader can tell a
+        poll in flight from a stale poll clock (status skips its overdue note
+        while it is set)."""
         rec = {"_def": st["def"], "fp_rule_version": FP_RULE_VERSION,
                "kind": "check", "attempt": st["attempt"], "started": st["t0"],
-               "deadline": st["deadline"], "next_at": st["next_check"],
-               "every_s": st["every"],
+               "deadline": st["deadline"], "next_at": st.get("mnext"),
                "owner_routing": st["routing_face"], **st["last"], **extra}
         if st["res_warned"]:
             rec["residency_warned"] = True
@@ -17629,7 +17678,21 @@ def main(run_id):
             rec["owner_warned"] = True
         if st["watch"]:
             rec["watch"] = dict(st["watch"])
+        if st.get("probing_since") is not None:
+            rec["probing_since"] = st["probing_since"]
         wfcommon.record_io.write(st["pk_path"], json.dumps(rec))
+
+    def _armed_check_kill(st):
+        """Stop this arm's in-flight probe child and its process group, and
+        make the probe thread discard whatever it returns. Under the arm's
+        lock the cancel flag and the Popen handle are one decision: a kill
+        that lands before the spawn hook sees `cancelled` and the hook kills
+        the child it was just handed; a kill after it finds the handle."""
+        with st["lock"]:
+            st["cancelled"] = True
+            _p = st.get("probe_proc")
+        if _p is not None:
+            _kill_aux_tree(_p)
 
     def _armed_check_settle(st, gate, reason):
         """est-l2ngj: the park watchdog's settlement for a concurrent check
@@ -17648,6 +17711,8 @@ def main(run_id):
             kind="check", attempt=st["attempt"],
             strikes=int(st["watch"].get("strikes", 0) or 0),
             blocked_s=int(time.time() - st["watch"]["blocked_since"]))
+        st["mnext"] = None
+        st["probing_since"] = None
         _armed_check_mirror(st, state="watchdog_settled")
 
     def _armed_check_arm(gate, key):
@@ -17703,7 +17768,8 @@ def main(run_id):
               "res_warned": res_warned, "own_warned": own_warned,
               "routing": _routing, "routing_face": _routing_face,
               "pk_path": pk_path, "probing": False, "probe_thread": None,
-              "pw_cfg": pw_cfg}
+              "probe_proc": None, "probing_since": None, "cancelled": False,
+              "lock": threading.Lock(), "mnext": None, "pw_cfg": pw_cfg}
         _armed_checks[key] = st
         if res_warned or own_warned:
             _armed_check_mirror(st)
@@ -17743,13 +17809,17 @@ def main(run_id):
             # est-m4ep3 / est-l2ngj: no lane is live but armed timer/check
             # waits poll on their own deadlines — sleep to the nearest one,
             # bounded by the poll slice, so the loop neither hot-spins nor
-            # overshoots a timer (in-flight check probes are polled on the
-            # same slice).
+            # overshoots a timer. A check arm whose probe is in flight has a
+            # due time already spent; its wake is the probe's finish (noticed
+            # on the poll slice) or its deadline, so the slice is the bound —
+            # not a 0.02 s spin against a stale next_check (est-l2ngj rework).
             _now = time.time()
-            _armed = list(_armed_waits.values()) + list(_armed_checks.values())
-            _due = min(min(st.get("next_check", st["deadline"]), st["deadline"])
-                       for st in _armed)
-            time.sleep(max(0.02, min(_POLL_S, _due - _now)))
+            _due = [min(st.get("next_check", st["deadline"]), st["deadline"])
+                    for st in list(_armed_waits.values())]
+            _due += [st["deadline"] if st.get("probing")
+                     else min(st["next_check"], st["deadline"])
+                     for st in list(_armed_checks.values())]
+            time.sleep(max(0.02, min(_POLL_S, min(_due) - _now)))
 
     def _rank(nid):
         _ready_rank.setdefault(nid, (_pass_no[0], nid))
@@ -18285,6 +18355,9 @@ def main(run_id):
         # slow check (up to check_timeout_s) never delays the other gates or a
         # ready agent. Operator answers pre-empt, the deadline and watchdog
         # settle fail, re-park state lives in the same mirror as park_gate.
+        # Every exit from an arm — operator release, check-success release,
+        # timeout, watchdog settlement, amend removal/change — cancels and
+        # kills its in-flight probe child first (est-l2ngj rework).
         for _ck in list(_armed_checks):
             _cst = _armed_checks.get(_ck)
             if _cst is None:
@@ -18293,12 +18366,14 @@ def main(run_id):
             if (_cg is None or states.get(_ck[0]) != "pending"
                     or not (_cg.get("wait") or {}).get("until_argv")
                     or _gate_key(_cg, fp_memo) != _ck):
+                _armed_check_kill(_cst)
                 _armed_checks.pop(_ck, None)
                 _gate_transition(_ck, None)
                 continue
             _cst["gate"] = _cg
             _cans = wfcommon.gate_answer_valid(run, _cg, rs.byid)
             if _cans is not None:
+                _armed_check_kill(_cst)
                 _armed_checks.pop(_ck, None)
                 _gate_transition(_ck, None)
                 _gate_release_commit(run, _cg, rs.byid, _cans)
@@ -18310,9 +18385,12 @@ def main(run_id):
             if _cpt is not None and not _cpt.is_alive():
                 _cst["probing"] = False
                 _cst["probe_thread"] = None
+                _cst["probe_proc"] = None
+                _cst["probing_since"] = None
                 _clast = _cst["last"]
                 if _clast.get("last_exit") == 0:
                     _cst["watch"].clear()
+                    _armed_check_kill(_cst)      # no-op on the finished child; keeps one rule
                     _cwrec = _write_gate_machine_answer(
                         run, _cg, rs.byid,
                         {"answer": "check", "attempt": _cst["attempt"],
@@ -18321,6 +18399,7 @@ def main(run_id):
                         attempt=_cst["attempt"])
                     log(run, "gate.released", node=_cg["id"], by="check",
                         attempt=_cst["attempt"])
+                    _cst["mnext"] = None
                     _armed_check_mirror(_cst, state="released")
                     _armed_checks.pop(_ck, None)
                     _gate_transition(_ck, None)
@@ -18329,6 +18408,7 @@ def main(run_id):
                     _armed_did = True
                     break
                 _cst["next_check"] = time.time() + _cst["every"]
+                _cst["mnext"] = _cst["next_check"]
                 _pwc = _cst["pw_cfg"]
                 _cr = None
                 if _pwc is not None:
@@ -18338,6 +18418,7 @@ def main(run_id):
                         timeout_s=_pwc[0], strikes_max=_pwc[1])
                 _armed_check_mirror(_cst)
                 if _cr:
+                    _armed_check_kill(_cst)
                     _armed_checks.pop(_ck, None)
                     _gate_transition(_ck, None)
                     _armed_check_settle(_cst, _cg, _cr)
@@ -18346,6 +18427,11 @@ def main(run_id):
                     break
             _cnow = time.time()
             if _cnow >= _cst["deadline"]:
+                # the deadline ends the park now, probe or not: kill a probe
+                # still in flight before the failed record lands
+                _armed_check_kill(_cst)
+                _cst["probing"] = False
+                _cst["probing_since"] = None
                 _cout = {"answer": None, "wait": "timeout", "kind": "check",
                          "attempt": _cst["attempt"],
                          "owner_routing": _cst["routing_face"], **_cst["last"]}
@@ -18362,6 +18448,7 @@ def main(run_id):
                 log(run, "gate.wait_timeout", node=_cg["id"],
                     attempt=_cst["attempt"],
                     **{k: v for k, v in _cst["last"].items() if k != "stderr_tail"})
+                _cst["mnext"] = None
                 _armed_check_mirror(_cst, state="timeout")
                 _armed_checks.pop(_ck, None)
                 _gate_transition(_ck, None)
@@ -18401,11 +18488,26 @@ def main(run_id):
 
                 def _cprobe(_cst=_cst, _cg=_cg, _cw=_cw, _cbudget=_cbudget,
                             _csrc=_csrc, _cpt0=_cpt0):
+                    _spawned = []
+
+                    def _hook(_p, _cst=_cst, _spawned=_spawned):
+                        # register the child handle under the arm's lock so a
+                        # cancel that beat the spawn still kills it
+                        with _cst["lock"]:
+                            _cst["probe_proc"] = _p
+                            _cancel = _cst.get("cancelled")
+                        _spawned.append(_p)
+                        with _aux_lock:
+                            _check_probe_procs.add(_p)
+                        if _cancel:
+                            _kill_aux_tree(_p)
+                        return _p
+
                     try:
                         _penv = {k: v for k, v in os.environ.items()
                                  if k != "HERMES_SESSION_ID"}
                         _cp = _aux_run(_cw["until_argv"], timeout=_cbudget,
-                                       cwd=str(run),
+                                       cwd=str(run), _spawn_cb=_hook,
                                        env={**_penv, "HERMES_WF_RUN_DIR": str(run),
                                             "HERMES_WF_RUN_ID": run.name,
                                             **_cst["routing"]["env"]})
@@ -18426,10 +18528,20 @@ def main(run_id):
                     except Exception as _ce:
                         _res = {"last_exit": None, "stdout_tail": "",
                                 "stderr_tail": f"{type(_ce).__name__}: {_ce}"}
-                    _cst["last"] = _res
-                    _cst["probing"] = False
+                    finally:
+                        for _p in _spawned:
+                            with _aux_lock:
+                                _check_probe_procs.discard(_p)
+                    with _cst["lock"]:
+                        if _cst.get("cancelled"):
+                            return        # cancelled: the arm is gone; no result
+                        _cst["last"] = _res
+                        _cst["probing"] = False
 
                 _cst["probing"] = True
+                _cst["probing_since"] = time.time()
+                _cst["probe_proc"] = None
+                _armed_check_mirror(_cst)      # probing_since: poll in flight
                 _cst["probe_thread"] = threading.Thread(target=_cprobe, daemon=True)
                 _cst["probe_thread"].start()
         if _armed_did:
@@ -19205,6 +19317,15 @@ def main(run_id):
         # orphan dies with its runner — done, blocked, stuck, crashed — never
         # into the next generation, where the next boot sweep would pay for
         # it. /proc-proven; the sweep logs runner.orphan_sweep when it kills.
+        # est-l2ngj rework: a live check-probe child is killed here too — the
+        # verdict that ends the run also ends every probe it was still polling.
+        try:
+            for _cst in list(_armed_checks.values()):
+                _armed_check_kill(_cst)
+            _armed_checks.clear()
+            _kill_check_probes()
+        except Exception:
+            pass
         try: _sweep_orphans(meta, "runner_exit")
         except Exception: pass
         # bd_2026-11-13-oaro: join the continuous-scheduler pump AFTER the orphan

@@ -9675,14 +9675,31 @@ def wake_tally(r):
     return tally
 
 
-def _parked_status_face(pk):
+def _gate_wait_every_s(gate):
+    """The gate's poll period: wait.every_s else the grammar default. Read
+    from the graph definition because the parked mirror carries no every_s."""
+    try:
+        return float(((gate or {}).get("wait") or {}).get(
+            "every_s", GATE_WAIT_DEFAULTS["every_s"]))
+    except (TypeError, ValueError):
+        return None
+
+
+def _parked_status_face(pk, every_s=None):
     """The parked mirror's status face. est-l2ngj: a check mirror whose own
-    next_at is overdue by more than two periods is flagged `overdue` here, so
-    status names it instead of showing a silently stale poll clock."""
+    next_at is overdue by more than two periods is named `overdue` here, so
+    status shows a stale poll clock instead of hiding it. next_at follows
+    park_gate's law (null at entry, on release, on timeout and on watchdog
+    settlement; numeric only after a probe that did not release), so the
+    period comes from the gate definition's every_s — the mirror has none.
+    A poll in flight is never flagged: the runner stamps `probing_since`
+    while a probe child is live and the note is skipped then."""
     face = {k: v for k, v in pk.items() if k != "_def"}
-    na, ev = pk.get("next_at"), pk.get("every_s")
-    if (isinstance(na, (int, float)) and isinstance(ev, (int, float)) and ev > 0
-            and not park_mirror_ended(pk) and time.time() - na > 2 * ev):
+    na = pk.get("next_at")
+    if (isinstance(na, (int, float)) and isinstance(every_s, (int, float))
+            and every_s > 0 and not park_mirror_ended(pk)
+            and pk.get("probing_since") is None
+            and time.time() - na > 2 * every_s):
         face["overdue"] = True
     return face
 
@@ -9896,7 +9913,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
             # Its blockage is self-explaining via nodes[id].parked (P4 + jury tweak).
             pk = jload(r / "gates" / f"{gate['id']}.parked.json", {}) or {}
             if live and record_efp_valid(pk, byid, gate, "_def", memo=fp_memo):
-                nodes[gate["id"]]["parked"] = _parked_status_face(pk)
+                nodes[gate["id"]]["parked"] = _parked_status_face(pk, _gate_wait_every_s(gate))
             elif live:
                 nodes[gate["id"]]["parked"] = {"kind": "timer" if not gate["wait"].get("until_argv") else "check", "attempt": 0}
             gate = None
@@ -9950,7 +9967,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
             _pk = jload(r / "gates" / f"{_fg['id']}.parked.json", {}) or {}
             if (record_efp_valid(_pk, byid, _fg, "_def", memo=fp_memo)
                     and not park_mirror_ended(_pk)):
-                nodes[_fg["id"]]["parked"] = _parked_status_face(_pk)
+                nodes[_fg["id"]]["parked"] = _parked_status_face(_pk, _gate_wait_every_s(_fg))
     # P1: nearest unfinished ancestors with their state, derived here, never stored.
     meta = {}
     for n in graph["nodes"]:

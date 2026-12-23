@@ -484,7 +484,9 @@ DENIED_PATHS = frozenset({
 # read regression) and one added member cred_probe_child.py (killable probe child for
 # Hermes's names-only authenticated-provider call); no removals or mode changes;
 # 762 members (recomputed on the merged tree).
-APPROVED_MEMBERS_SHA256 = "3dd6c840fecc2f4bca9cee64a9d8f568825d3c2819c3a9f50f0de175cf5439f8"
+# est-l2ngj: one added member tests/test_wait_checks_concurrent_l2ngj.py (parked
+# until_argv check gates poll concurrently); no removals or mode changes; 763 members.
+APPROVED_MEMBERS_SHA256 = "31aaa4c6106d3e674547344c8719a8c6eeaf9ffbbb815b94920cccd5b652c6ff"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

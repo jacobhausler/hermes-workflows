@@ -2815,6 +2815,11 @@
     "timeout_s": 125
   },
   {
+    "case": "test_wait_checks_concurrent_l2ngj.py",
+    "wall_s": 29.0,
+    "timeout_s": 87
+  },
+  {
     "case": "test_wait_payload_76.py",
     "wall_s": 30.7,
     "timeout_s": 93

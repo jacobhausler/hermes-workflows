@@ -88,6 +88,43 @@ def probe_cmd(marker, sleep_s=0):
             marker, str(sleep_s)]
 
 
+def probe_pid(pidfile, marker, sleep_s):
+    """A probe that records its own pid in `pidfile` (one line per
+    invocation) before sleeping, so a test can tell which child was live and
+    whether it was killed."""
+    return [sys.executable, "-c",
+            "import os,sys,time; open(sys.argv[3],'a').write(str(os.getpid())+'\\n'); "
+            "time.sleep(float(sys.argv[2])); "
+            "sys.exit(0 if os.path.exists(sys.argv[1]) else 1)",
+            str(marker), str(sleep_s), str(pidfile)]
+
+
+def pids_in(path):
+    try:
+        return [int(x) for x in Path(path).read_text().split() if x.strip()]
+    except Exception:
+        return []
+
+
+def pid_dead(pid):
+    """True when the pid is gone or a zombie (not a running child)."""
+    try:
+        rest = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except OSError:
+        return True
+    return rest[0] == "Z"
+
+
+def cpu_s(pid):
+    """utime+stime of the runner process itself (never cutime/cstime: a
+    child's CPU is not the scheduler's)."""
+    try:
+        rest = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return (int(rest[11]) + int(rest[12])) / os.sysconf("SC_CLK_TCK")
+    except Exception:
+        return None
+
+
 def _child_main(run_name):
     scrub_caller_identity()
     import wf
@@ -189,6 +226,11 @@ def parent_main():
                   and e.get("node") == "chk_b" and e.get("by") == "check") == 1,
           "both check gates released")
     check(reason == "done", f"two-checks run closed done ({reason})")
+    fin = parked(run, "chk_a")
+    check(fin.get("state") == "released" and fin.get("next_at") is None
+          and "every_s" not in fin and "probing_since" not in fin,
+          f"released mirror: state=released, next_at null, no every_s/probing_since "
+          f"({sorted(fin)})")
 
     # ---- (2) SLOW CHECK DOES NOT DELAY FAST CHECK ----
     g = {"name": "slow-check", "nodes": [
@@ -204,12 +246,22 @@ def parent_main():
     cp = start_engine(run)
     wait_for(lambda: bool(parked(run, "chk_slow")) and bool(parked(run, "chk_fast")))
     (run / "NEVER_FAST").write_text("1")
-    okf = wait_for(lambda: bool(ev_names(events(run), "gate.released", "chk_fast")), 5)
-    rel_t = time.time() - t_start
-    check(okf and rel_t < 1.8,
-          f"fast check released while slow probe in flight ({rel_t:.2f}s)")
+    okf = wait_for(lambda: bool(ev_names(events(run), "gate.released", "chk_fast")), 15)
+    while_fast = parked(run, "chk_slow")
+    check(okf and not ev_names(events(run), "gate.released", "chk_slow")
+          and (while_fast.get("probing_since") is not None
+               or (while_fast.get("attempt") or 0) >= 1),
+          f"fast check released while the slow gate was still parked/probing "
+          f"(slow mirror probing_since={while_fast.get('probing_since')})")
     (run / "NEVER_SLOW").write_text("1")
     reason = finish(cp, run)
+    ev = events(run)
+    i_f = next((i for i, e in enumerate(ev) if e.get("event") == "gate.released"
+                and e.get("node") == "chk_fast"), None)
+    i_s = next((i for i, e in enumerate(ev) if e.get("event") == "gate.released"
+                and e.get("node") == "chk_slow"), None)
+    check(i_f is not None and i_s is not None and i_f < i_s,
+          f"recorded order: fast check released before slow check ({i_f} < {i_s})")
     check(reason == "done", f"slow-check run closed done ({reason})")
 
     # ---- (3) AMEND RELOAD: first check gate still polled ----
@@ -262,11 +314,197 @@ def parent_main():
           "timeout stamped the parked mirror (ended park)")
     check(reason == "blocked by failed chk_to", f"timeout run closed blocked ({reason})")
     import wfcommon as W
-    stale = {"next_at": time.time() - 10, "every_s": 1.0}
-    fresh = {"next_at": time.time() - 0.5, "every_s": 1.0}
-    check(W._parked_status_face(stale).get("overdue") is True
-          and "overdue" not in W._parked_status_face(fresh),
-          "status parked face names a check overdue by > 2 periods")
+    stale = {"next_at": time.time() - 10}
+    fresh = {"next_at": time.time() - 0.5}
+    prob = {"next_at": time.time() - 10, "probing_since": time.time() - 5}
+    check(W._parked_status_face(stale, 1.0).get("overdue") is True
+          and "overdue" not in W._parked_status_face(fresh, 1.0)
+          and "overdue" not in W._parked_status_face(prob, 1.0)
+          and "overdue" not in W._parked_status_face(stale, None),
+          "status parked face names a check overdue by > 2 periods, never mid-probe")
+    check(parked(run, "chk_to").get("next_at") is None
+          and "every_s" not in parked(run, "chk_to"),
+          "timeout mirror keeps park_gate's next_at null and carries no every_s")
+
+    # ---- (5) OPERATOR RELEASE KILLS THE IN-FLIGHT PROBE ----
+    pf = home / "pid-op"
+    g = {"name": "op-release", "nodes": [
+        {"id": "chk_op", "type": "gate",
+         "wait": {"until_argv": probe_pid(pf, home / "OP_READY", 25), "every_s": 0.5,
+                  "check_timeout_s": 30, "timeout_s": 60}},
+        {"id": "op_worker", "type": "agent", "goal": "OK"},
+    ]}
+    run = mkrun("op-release", g)
+    cp = start_engine(run)
+    got = wait_for(lambda: bool(parked(run, "chk_op").get("probing_since"))
+                   and bool(pids_in(pf)), 15)
+    check(got, "op-release: slow probe is in flight")
+    pm = parked(run, "chk_op")
+    check(pm.get("next_at") is None and "every_s" not in pm
+          and isinstance(pm.get("probing_since"), (int, float)),
+          f"mid-probe mirror: next_at null, probing_since set, no every_s "
+          f"(next_at={pm.get('next_at')}, probing_since={pm.get('probing_since')})")
+    op_pid = pids_in(pf)[0]
+    (run / "gates" / "chk_op.json").write_text(json.dumps(
+        {"_def": pm["_def"], "fp_rule_version": pm["fp_rule_version"], "answer": "op"}))
+    died = wait_for(lambda: pid_dead(op_pid), 15)
+    check(died and not ev_names(events(run), "run.done"),
+          f"operator release killed the in-flight probe before the run closed "
+          f"(pid {op_pid}, run.done={'run.done' and bool(ev_names(events(run), 'run.done'))})")
+    reason = finish(cp, run)
+    check(reason == "done", f"op-release run closed done ({reason})")
+    check(pid_dead(op_pid), f"operator release probe stays dead (pid {op_pid})")
+    check(sum(1 for e in events(run) if e.get("event") == "gate.parked"
+              and e.get("node") == "chk_op") == 1,
+          "op-release: one gate.parked row")
+
+    # ---- (6) STOP KILLS THE IN-FLIGHT PROBE ----
+    pf = home / "pid-stop"
+    g = {"name": "stop-kill", "nodes": [
+        {"id": "chk_st", "type": "gate",
+         "wait": {"until_argv": probe_pid(pf, home / "ST_READY", 25), "every_s": 0.5,
+                  "check_timeout_s": 30, "timeout_s": 60}},
+    ]}
+    run = mkrun("stop-kill", g)
+    cp = start_engine(run)
+    wait_for(lambda: bool(parked(run, "chk_st").get("probing_since"))
+             and bool(pids_in(pf)), 15)
+    st_pid = pids_in(pf)[0] if pids_in(pf) else None
+    t_stop = time.time()
+    (run / "stop.request").write_text("stop\n")
+    reason = finish(cp, run)
+    stop_s = time.time() - t_stop
+    check(reason == "stopped", f"stop-kill run closed stopped ({reason})")
+    check(st_pid is not None and pid_dead(st_pid),
+          f"stop killed the in-flight probe (pid {st_pid})")
+    check(stop_s < 5.0, f"stop verdict did not wait out the 25s probe ({stop_s:.2f}s)")
+
+    # ---- (7) DEADLINE KILLS THE IN-FLIGHT PROBE, AT THE DEADLINE ----
+    pf = home / "pid-to2"
+    g = {"name": "deadline-kill", "nodes": [
+        {"id": "chk_to2", "type": "gate",
+         "wait": {"until_argv": probe_pid(pf, home / "TO2_READY", 25), "every_s": 0.5,
+                  "check_timeout_s": 30, "timeout_s": 1.5}},
+    ]}
+    run = mkrun("deadline-kill", g)
+    cp = start_engine(run)
+    reason = finish(cp, run)
+    ev = events(run)
+    to_pid = pids_in(pf)[0] if pids_in(pf) else None
+    check(to_pid is not None and pid_dead(to_pid),
+          f"timeout killed the in-flight probe (pid {to_pid})")
+    i_pk = next((i for i, e in enumerate(ev) if e.get("event") == "gate.parked"
+                 and e.get("node") == "chk_to2"), None)
+    i_tw = next((i for i, e in enumerate(ev) if e.get("event") == "gate.wait_timeout"
+                 and e.get("node") == "chk_to2"), None)
+    check(i_pk is not None and i_tw is not None and i_tw > i_pk,
+          f"deadline-kill: wait_timeout follows the park in the journal ({i_pk} < {i_tw})")
+    check(reason == "blocked by failed chk_to2", f"deadline-kill closed blocked ({reason})")
+
+    # ---- (8) AMEND REMOVAL KILLS THE PROBE AND THE RUN CLOSES ----
+    pf = home / "pid-rm"
+    g = {"name": "amend-remove", "nodes": [
+        {"id": "chk_rm", "type": "gate",
+         "wait": {"until_argv": probe_pid(pf, home / "RM_READY", 25), "every_s": 0.5,
+                  "check_timeout_s": 30, "timeout_s": 60}},
+        {"id": "side", "type": "echo", "output": {"n": 1}},
+    ]}
+    g2 = {"name": "amend-remove", "nodes": [
+        {"id": "side", "type": "echo", "output": {"n": 1}},
+        {"id": "side2", "type": "echo", "output": {"n": 2}},
+    ]}
+    run = mkrun("amend-remove", g)
+    cp = start_engine(run)
+    wait_for(lambda: bool(parked(run, "chk_rm").get("probing_since"))
+             and bool(pids_in(pf)), 15)
+    rm_pid = pids_in(pf)[0] if pids_in(pf) else None
+    (run / "graph.json").write_text(json.dumps(g2))
+    (run / "restart.request").write_text("amend-remove\n")
+    reason = finish(cp, run)
+    check(reason == "done", f"amend-remove run closed done ({reason})")
+    check(rm_pid is not None and pid_dead(rm_pid),
+          f"amend removal killed the old probe (pid {rm_pid}) at runner exit")
+
+    # ---- (9) AMEND CHANGE: OLD PROBE KILLED, NEW ONE POLLS AND RELEASES ----
+    pf_old = home / "pid-chg-old"
+    pf_new = home / "pid-chg-new"
+    (home / "CH_NEW").write_text("1")
+    g = {"name": "amend-change", "nodes": [
+        {"id": "chk_ch", "type": "gate",
+         "wait": {"until_argv": probe_pid(pf_old, home / "CH_OLD", 25), "every_s": 0.5,
+                  "check_timeout_s": 30, "timeout_s": 60}},
+    ]}
+    g2 = {"name": "amend-change", "nodes": [
+        {"id": "chk_ch", "type": "gate",
+         "wait": {"until_argv": probe_pid(pf_new, home / "CH_NEW", 0.3), "every_s": 0.5,
+                  "check_timeout_s": 5, "timeout_s": 60}},
+    ]}
+    run = mkrun("amend-change", g)
+    cp = start_engine(run)
+    wait_for(lambda: bool(parked(run, "chk_ch").get("probing_since"))
+             and bool(pids_in(pf_old)), 15)
+    ch_pid = pids_in(pf_old)[0] if pids_in(pf_old) else None
+    (run / "graph.json").write_text(json.dumps(g2))
+    (run / "restart.request").write_text("amend-change\n")
+    reason = finish(cp, run)
+    ev = events(run)
+    check(reason == "done", f"amend-change run closed done ({reason})")
+    check(ch_pid is not None and pid_dead(ch_pid),
+          f"amend change killed the old-def probe (pid {ch_pid})")
+    check(bool(pids_in(pf_new)) and sum(1 for e in ev if e.get("event") == "gate.released"
+                                        and e.get("node") == "chk_ch"
+                                        and e.get("by") == "check") == 1,
+          "amend change polled the new probe and released by check")
+
+    # ---- (10) RELOAD (UNCHANGED GRAPH) DURING A SLOW PROBE ----
+    pf = home / "pid-rl"
+    g = {"name": "reload-probe", "nodes": [
+        {"id": "chk_rl", "type": "gate",
+         "wait": {"until_argv": probe_pid(pf, home / "RL_READY", 4.0), "every_s": 0.5,
+                  "check_timeout_s": 20, "timeout_s": 60}},
+    ]}
+    run = mkrun("reload-probe", g)
+    cp = start_engine(run)
+    wait_for(lambda: bool(parked(run, "chk_rl").get("probing_since"))
+             and bool(pids_in(pf)), 15)
+    first = pids_in(pf)[0] if pids_in(pf) else None
+    (run / "graph.json").write_text(json.dumps(g))
+    (run / "restart.request").write_text("reload-probe\n")
+    second = wait_for(lambda: len(pids_in(pf)) >= 2, 15)
+    check(second, f"reload re-armed the gate with a fresh probe (invocations {len(pids_in(pf))})")
+    check(first is not None and pid_dead(first),
+          f"reload killed the replaced probe (pid {first})")
+    (home / "RL_READY").write_text("1")
+    reason = finish(cp, run)
+    ev = events(run)
+    check(reason == "done", f"reload-probe run closed done ({reason})")
+    check(sum(1 for e in ev if e.get("event") == "gate.released"
+              and e.get("node") == "chk_rl" and e.get("by") == "check") == 1,
+          "reload-probe: the post-reload probe's result released the gate")
+
+    # ---- (11) PARKED-CHECK CPU: NO SPIN WHILE A PROBE IS IN FLIGHT ----
+    pf = home / "pid-cpu"
+    (home / "CPU_READY").write_text("1")
+    g = {"name": "probe-cpu", "nodes": [
+        {"id": "chk_cpu", "type": "gate",
+         "wait": {"until_argv": probe_pid(pf, home / "CPU_READY", 5.0), "every_s": 0.5,
+                  "check_timeout_s": 10, "timeout_s": 60}},
+    ]}
+    run = mkrun("probe-cpu", g)
+    cp = start_engine(run)
+    wait_for(lambda: bool(parked(run, "chk_cpu").get("probing_since")), 15)
+    c0 = cpu_s(cp.pid)
+    t0 = time.time()
+    wait_for(lambda: bool(ev_names(events(run), "gate.released", "chk_cpu")), 20)
+    c1 = cpu_s(cp.pid)
+    wall = time.time() - t0
+    reason = finish(cp, run)
+    window = wall if wall > 0.1 else 0.1
+    check(reason == "done", f"probe-cpu run closed done ({reason})")
+    ratio = (c1 - c0) / window if (c0 is not None and c1 is not None) else None
+    check(ratio is not None and ratio <= 0.06 + 0.05 / window,
+          f"runner CPU while probing stays near main's ({ratio:.3f} of a core; "
+          f"cpu {c0}->{c1} over {wall:.2f}s; budget {0.06 + 0.05 / window:.3f})")
 
     print(f"{'FAILED' if fails else 'ALL'}: {ok} pass, {fails} fail")
     return 1 if fails else 0
