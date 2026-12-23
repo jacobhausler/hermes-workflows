@@ -65,7 +65,7 @@ to the same entry.
 
 ## Bump class (the machine-checkable version law)
 
-A fragment's **first line** may declare how its change floors the next release:
+A fragment's **first line** declares which release its change needs:
 
 ```
 bump: patch
@@ -73,21 +73,20 @@ bump: minor
 bump: major
 ```
 
-The body supplies a minimum class even without a label. `feat:` / `feat(scope):`,
-an explicit claim of a new graph key, or a toggle claim such as `are independent
-toggles: clicking …` sets a minor floor. `BREAKING CHANGE:` / `type(scope)!:` sets
-a major floor. Otherwise the inferred floor is patch. These are recognizable
-claims, not a general prose classifier: label changes the assembler cannot infer.
-A label may raise, but cannot lower, the body floor. `plan --json` reports the
-effective class in `bumps`, even when an under-label makes it exit 1.
+* `patch` — fixes and small features. A new top-level graph key can be a patch: its
+  `GRAPH_KEY_MIN_VERSION` row names the release that first carries it, so an older
+  door still refuses the key by name.
+* `minor` — only for work the owner has opened the next minor version for.
+* `major` — removal or rename of a published contract that has users (see
+  `references/operations.md`: consumers read the old names). Whether it ever
+  shipped as a contract is the owner's call.
 
-* `minor` — any new feature. A new top-level graph key **must** be `minor`: the
-  `GRAPH_KEY_MIN_VERSION` precedent floors every new key at the next FEATURE
-  release ("never earlier than proven" — a patch door genuinely refuses it).
-* `major` — removal or rename of a published contract (see
-  `references/operations.md`: consumers read the old names; renaming them is a
-  breaking change). Whether the removal ever shipped as a contract is the
-  owner's call; the arithmetic is the machine's.
+The label decides between patch and minor. Without a label, `feat:` / `feat(scope):`,
+a claim of a new graph key, or a toggle claim such as `are independent toggles:
+clicking …` reads as minor, and everything else as patch. `BREAKING CHANGE:` /
+`type(scope)!:` is major whatever the label says, and `plan` exits 1 when the label
+is lower. `plan --json` reports the effective class in `bumps`.
+
 * `check` refuses an unknown class; the header never renders into the entry.
 * `check` also refuses the header shape on any line **below** the first (est-sy342.97).
   The class is read from line 1 only, so a title-first fragment with `bump: patch` on
