@@ -96,7 +96,24 @@ def hook(event, args):
         spawns.append(str(args[0])[:80])
 sys.addaudithook(hook)
 
+# est-043wk: the stamp's hot-file content witness re-reads recently written
+# bytes (only while the write can share a filesystem clock tick). C2/C3 count
+# the read model's DERIVATION parses/reads, so measure with the witness off
+# (stat-only stamp); test_read_side_043wk C8-C10 pins the witness itself.
+_orig_fs_stamp = wfcommon._fs_stamp
+
+
+def _stat_only_stamp(p):
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    return (st.st_size, st.st_mtime_ns)
+
+
+wfcommon._fs_stamp = _stat_only_stamp
 out = door.act_status({"run_id": R.name})
+wfcommon._fs_stamp = _orig_fs_stamp
 n_graph = sum(1 for o in opens if o.endswith("graph.json"))
 n_nodes = sum(1 for o in opens if f"{os.sep}nodes{os.sep}" in o and o.endswith(".json"))
 n_inbox = sum(1 for o in opens if o.endswith("inbox.jsonl"))
