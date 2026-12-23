@@ -56,7 +56,15 @@ on:
   push:
     branches: [main]
     paths-ignore: ['*.md', '**/*.md', 'docs/**']
+  # est-x9utz: explicit pull_request types. The default in this Forgejo build
+  # already fires only opened/synchronize/reopened, so naming them costs
+  # nothing and keeps edited/labeled/converted_to_draft out on any build that
+  # defaults wider. ready_for_review keeps a full pass for a draft that is
+  # marked ready when the host emits that action instead of a WIP title edit;
+  # the head already carries `gates` from the opened/synchronize run either
+  # way. A new head still runs once; no test or suite command changes.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch: {}
 
 concurrency:
