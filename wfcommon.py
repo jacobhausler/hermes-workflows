@@ -7315,23 +7315,25 @@ def _fs_stamp(p):
     ctime_ns, ino, witness). `witness` is a content digest while the write can
     still share a clock tick with now, and the frozen digest after that, so a
     token stays stable across refreshes and a same-size same-mtime rewrite is
-    still a new stamp. Inside a `read_scope()` each path is observed ONCE for
-    the request (one request, one snapshot) — repeated key checks do not
-    re-read the bytes."""
+    still a new stamp. Inside a `read_scope()` the digest of one (path, stat)
+    is read ONCE (a repeated key check of the same unchanged stat does not
+    re-read the bytes); the stat itself is always observed fresh, so a mid-
+    request write with a new stat is still seen."""
     scope = _STAMP_SCOPE.get()
     key = str(p)
-    if scope is not None and key in scope:
-        return scope[key]
     try:
         st = os.stat(p)
     except OSError:
-        stamp = None
-    else:
-        raw = (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
-        now_ns = time.time_ns()
-        hot = (now_ns - max(st.st_mtime_ns, st.st_ctime_ns)) <= FS_STAMP_GRANULARITY_NS
-        witness = None
-        if hot:
+        return None
+    raw = (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+    now_ns = time.time_ns()
+    hot = (now_ns - max(st.st_mtime_ns, st.st_ctime_ns)) <= FS_STAMP_GRANULARITY_NS
+    witness = None
+    if hot:
+        wkey = (key, raw)
+        if scope is not None and wkey in scope:
+            witness = scope[wkey]
+        else:
             if st.st_size <= FS_STAMP_WITNESS_MAX_BYTES:
                 try:
                     with open(p, "rb") as fh:
@@ -7343,15 +7345,14 @@ def _fs_stamp(p):
                     if len(_FS_STAMP_WITNESS) >= _FS_STAMP_WITNESS_MAX:
                         _FS_STAMP_WITNESS.clear()
                     _FS_STAMP_WITNESS[key] = (raw, witness)
-        else:
-            with _FS_STAMP_WITNESS_LOCK:
-                hit = _FS_STAMP_WITNESS.get(key)
-            if hit is not None and hit[0] == raw:
-                witness = hit[1]
-        stamp = raw + (witness,)
-    if scope is not None:
-        scope[key] = stamp
-    return stamp
+            if scope is not None:
+                scope[wkey] = witness
+    else:
+        with _FS_STAMP_WITNESS_LOCK:
+            hit = _FS_STAMP_WITNESS.get(key)
+        if hit is not None and hit[0] == raw:
+            witness = hit[1]
+    return raw + (witness,)
 
 
 def graph_content_sha(graph):
@@ -7795,8 +7796,8 @@ def read_ctx(run_dir):
 class read_scope:
     """`with read_scope():` — every reader in the block shares one context per
     run dir: one loaded graph, one set of graph states and their memos, one
-    record map, and one stamp observation per path. Re-entrant; restores the
-    enclosing scope on exit."""
+    record map, and one content-witness read per (path, stat). Re-entrant;
+    restores the enclosing scope on exit."""
 
     def __enter__(self):
         outer = _READ_SCOPE.get()
