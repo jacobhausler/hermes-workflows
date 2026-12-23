@@ -112,19 +112,7 @@ def _stat_only_stamp(p):
 
 
 wfcommon._fs_stamp = _stat_only_stamp
-lock_observations = 0
-_orig_lock_state = wfcommon.runner_lock_state
-
-
-def _counting_lock_state(r):
-    global lock_observations
-    lock_observations += 1
-    return _orig_lock_state(r)
-
-
-wfcommon.runner_lock_state = _counting_lock_state
 out = door.act_status({"run_id": R.name})
-wfcommon.runner_lock_state = _orig_lock_state
 wfcommon._fs_stamp = _orig_fs_stamp
 n_graph = sum(1 for o in opens if o.endswith("graph.json"))
 n_nodes = sum(1 for o in opens if f"{os.sep}nodes{os.sep}" in o and o.endswith(".json"))
@@ -147,14 +135,8 @@ check("C5 events.jsonl is read whole once per status call, not twice through the
       n_events == 1, n_events)
 check("C6 the runs root is never enumerated to find one run (single-root shape)",
       n_root_scan == 0, n_root_scan)
-# est-043wk rework: the lock probe answers IN PROCESS now (_lock_probe_word —
-# the same O_RDWR + flock EX|NB + close word, 24 us instead of a 40-80 ms
-# interpreter spawn on every status read), so a status call spawns NO child; the
-# law C7 pins — one lock observation per status call, never one per derivation —
-# is counted on runner_lock_state itself.
-check("C7 no lock-probe child; ONE lock observation per status call",
-      len(spawns) == 0 and lock_observations == 1,
-      (len(spawns), lock_observations))
+check("C7 ONE lock-probe child per status call, not one per derivation",
+      len(spawns) == 1, len(spawns))
 
 # ------------------------------------------- C8: find_run_state keeps the pick law
 # (the twin winners are pinned at base by test_findrun_twin_t1kk / tiebreak S8
