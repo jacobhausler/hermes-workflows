@@ -170,6 +170,33 @@ class DeepChainConsumerFirst(unittest.TestCase):
                 wfcommon.graph_fingerprint(graph), ref_graph_fingerprint(graph),
                 f'case {case}: {nodes}')
 
+    def test_graph_fingerprint_duplicate_node_ids_are_last_wins(self):
+        # Malformed input: validate_graph_errors refuses duplicate ids. The
+        # chosen contract is last-wins, because graph_fingerprint reads nodes
+        # through the same list-ordered byid table efp resolves `after` with.
+        first = {'id': 'a', 'type': 'agent', 'goal': 'first'}
+        second = {'id': 'a', 'type': 'agent', 'goal': 'second'}
+        consumer = {'id': 'b', 'type': 'agent', 'goal': 'g', 'after': ['a']}
+
+        def fp(nodes):
+            return wfcommon.graph_fingerprint({'name': 'dup', 'nodes': nodes})
+
+        last_wins = fp([first, second])
+        self.assertEqual(last_wins, fp([second]))
+        self.assertNotEqual(last_wins, fp([first]))
+        # The first duplicate's own definition is ignored, as root and ancestor.
+        self.assertEqual(last_wins, fp([dict(first, goal='changed'), second]))
+        self.assertEqual(fp([first, second, consumer]),
+                         fp([second, consumer]))
+        self.assertNotEqual(fp([first, second, consumer]),
+                            fp([first, consumer]))
+        # The last duplicate's definition is the one that counts.
+        self.assertNotEqual(last_wins, fp([first, dict(second, goal='changed')]))
+        errs = wfcommon.validate_graph_errors(
+            {'name': 'dup', 'nodes': [first, second]})
+        self.assertTrue(any('duplicate node ids' in (e.get('msg') or '')
+                            for e in errs), errs)
+
     def test_graph_fingerprint_hashes_each_node_once_on_deep_consumer_first_chain(self):
         nodes = chain_nodes(N_CHAIN)
         graph = {'name': 'deep', 'nodes': nodes}
