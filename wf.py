@@ -2043,6 +2043,10 @@ def save_node(run, node, byid, rec):
         return str(value)
 
     wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=stringify))
+    # est-pz7hm: a node that ended before its managed child reached another
+    # tool boundary reports every addressed line still unread (once) as
+    # steer.not_delivered — the door promised tool-boundary delivery only.
+    wfcommon.sweep_undelivered_steer(run, node["id"], index=None, reason="node_ended")
     if coerced:
         keys = []
         for key, value in rec.items():
@@ -3404,6 +3408,8 @@ def commit_item_record(run, node, byid, index, result):
         os.kill(os.getpid(), signal.SIGKILL)
     np.parent.mkdir(parents=True, exist_ok=True)
     wfcommon.record_io.write(np, json.dumps(rec, ensure_ascii=False, default=str))
+    # est-pz7hm: the item's attempt ended; report addressed unread steer lines.
+    wfcommon.sweep_undelivered_steer(run, node.get("id"), index=index, reason="node_ended")
     return rec
 
 def item_records_certified(run, node, byid, results, replayed=()):
@@ -14352,6 +14358,26 @@ def _redrive_front_gate(meta, kind, ident, node):
     return None
 
 
+def _sweep_ended_spawn_steer(run, ident, result, reason="attempt_ended"):
+    """Report addressed steer lines bound to ONE ended spawn before a retry.
+
+    The spawn's exact launched title is the identity the hook matches; only
+    lines carrying that title are swept, so another retry attempt's lines are
+    never closed by this one's end. Never raises; returns rows emitted.
+    """
+    try:
+        if not isinstance(result, dict):
+            return 0
+        title = wfcommon._launched_title(result)
+        if not isinstance(title, str) or not title or "#a" not in title:
+            return 0
+        return wfcommon.sweep_undelivered_steer(
+            run, (ident or {}).get("node"), index=(ident or {}).get("index"),
+            reason=reason, spawn_title=title)
+    except Exception:
+        return 0
+
+
 def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
     """The ONE four-rung ladder chain (est-t0vz park, transient, hw-23c
     bounded, #61 quiesce): the fan-out item worker and the solo branch
@@ -14364,9 +14390,22 @@ def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
     refusal = _redrive_front_gate(meta, kind, ident, node)
     if refusal is not None:
         return refusal
-    r = _ratelimit_park(meta, spawn(), spawn, kind, ident, node=node, cancel=cancel)
-    r = _transient_retry(meta, r, spawn, kind, ident, node=node, cancel=cancel)
-    r = _bounded_retry_tuned(meta, r, spawn, kind, ident, node=node, index=ident.get("index"))
+    # est-pz7hm H2: every ladder respawn is a new spawn identity (fresh nonce,
+    # attempt 0). Before it starts, sweep the prior attempt's own addressed
+    # lines as not delivered so none survives into the new attempt's window.
+    _last_spawn = {"r": None}
+
+    def _spawn(*a, **kw):
+        prev = _last_spawn.get("r")
+        if prev is not None:
+            _sweep_ended_spawn_steer(meta["_run"], ident, prev)
+        r = spawn(*a, **kw)
+        _last_spawn["r"] = r
+        return r
+
+    r = _ratelimit_park(meta, _spawn(), _spawn, kind, ident, node=node, cancel=cancel)
+    r = _transient_retry(meta, r, _spawn, kind, ident, node=node, cancel=cancel)
+    r = _bounded_retry_tuned(meta, r, _spawn, kind, ident, node=node, index=ident.get("index"))
     return _final_quiesce(meta, r, kind, ident)   # #61: never commit over a live tree
 
 def _harvest_clamp(node, r):
@@ -14417,6 +14456,7 @@ def drain_inbox(run, consumed):
     p = run / "inbox.jsonl"
     if not p.exists():
         return out
+    delivered = wfcommon.delivered_steer_ids(run)
     for i, line in enumerate(p.read_text().splitlines()):
         if i in consumed or not line.strip():
             continue
@@ -14424,6 +14464,15 @@ def drain_inbox(run, consumed):
         try: msg = json.loads(line)
         except Exception: continue
         if msg.get("cmd") == "kill" or not msg.get("node") or msg.get("text") is None:
+            continue
+        if wfcommon.steer_line_is_addressed(msg):
+            # est-pz7hm H2: a line addressed to one managed spawn belongs to
+            # its tool-boundary hook only; a later start's prompt never
+            # re-states it (delivered once, or reported not delivered).
+            continue
+        if msg.get("steer_line_id") in delivered:
+            # est-pz7hm: a line already handed to a live managed child at its
+            # tool boundary is never re-fed into a later start's prompt.
             continue
         if msg.get("budget_cue"):
             log(run, "budget_cue.drained", node=msg["node"], index=msg.get("index"),
@@ -14461,6 +14510,7 @@ def _steer_bake(run, node, index, spawn_no, graph_revision=None):
         raw = []
     hwm = len(raw)
     cue_seen = _budget_cue_prior_claim(run, node, index, spawn_no)
+    delivered_ids = wfcommon.delivered_steer_ids(run)
     recs, drained = [], 0
     for i, line in enumerate(raw):
         if not line.strip():
@@ -14470,6 +14520,14 @@ def _steer_bake(run, node, index, spawn_no, graph_revision=None):
         except Exception:
             continue
         if msg.get("cmd") == "kill" or msg.get("node") != node["id"] or msg.get("text") is None:
+            continue
+        if wfcommon.steer_line_is_addressed(msg):
+            # est-pz7hm H2: addressed lines are matched by exact spawn identity
+            # at the tool boundary; they are never baked into another start.
+            continue
+        if msg.get("steer_line_id") in delivered_ids:
+            # est-pz7hm: delivered at a live managed child's tool boundary —
+            # marked in events.jsonl with its time; never baked again.
             continue
         if msg.get("budget_cue") and (cue_seen or msg.get("index") != index):
             # E14 (est-orcj9.606): the cue addresses ONE (node,index). A cue
@@ -19686,6 +19744,9 @@ def _write_summary(run, graph, status, nodes):
 def finalize(run, graph, status, skip_ledger=None):
     nodes = wfcommon.workflow_nodes(graph)
     _write_summary(run, graph, status, nodes)
+    # est-pz7hm: final close sweep — any addressed managed-steer line still
+    # undelivered when the run ends is reported once as not delivered.
+    wfcommon.sweep_undelivered_steer(run, reason="run_ended")
     # est-orcj9.18.1: the skip ledger rides the run.done line (the debt check ran
     # before this call; every row here is PAID). Honest absence: no key without
     # rows; bounded by wfcommon.SKIP_LEDGER_ROW_CAP with rows_total naming the

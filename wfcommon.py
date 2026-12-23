@@ -9046,6 +9046,191 @@ def spawn_record_live(r, nid):
             out.append(v)
     return out
 
+def live_managed_spawn_targets(r, nid):
+    """Verified live MANAGED children of one node: [{index, attempt, pid, skey, path}].
+
+    The managed tool-boundary steer seam (est-pz7hm) addresses one exact spawn
+    identity — (run, node, index, launch attempt) — so the door needs the live
+    managed record(s) and the attempt its launched title carries. The record's
+    cumulative `attempt` is NOT the title attempt (est-sy342.60), so the title
+    is parsed: `_launched_title(rec)` -> `<skey>#a<attempt>`. A pre-Popen
+    marker (pid None) proves no process and is skipped; verification is the
+    same `_spawn_rec_identity` law the other live-child paths use.
+    """
+    out = []
+    nd = Path(r) / "nodes"
+    entries = [(None, nd / f"{nid}.json"), *fan_item_record_paths(r, nid)]
+    for index, path in entries:
+        rec = jload(path)
+        if not isinstance(rec, dict) or rec.get("status") != "running" or rec.get("managed") is not True:
+            continue
+        if rec.get("pid") is None:
+            continue
+        v = _spawn_rec_identity(rec)
+        if not v:
+            continue
+        title = _launched_title(rec)
+        _head, sep, tail = title.rpartition("#a") if isinstance(title, str) else ("", "", "")
+        if not sep or not tail.isdigit():
+            continue
+        idx = int(index) if isinstance(index, str) and index.isdigit() else index
+        out.append({"index": idx, "attempt": int(tail), "pid": v.get("pid"),
+                    "skey": v.get("skey"), "title": title, "path": str(path)})
+    return out
+
+
+def steer_line_is_addressed(msg):
+    """True when an inbox row is addressed to ONE live managed spawn.
+
+    Addressed rows (run_id + attempt, or the exact spawn_title the managed
+    tool-boundary hook matches) belong to that seam only: they are never
+    prompt-drained or baked into another start. A plain queued row carries
+    neither key and keeps the prompt channel."""
+    if not isinstance(msg, dict):
+        return False
+    if msg.get("spawn_title") is not None:
+        return True
+    return msg.get("run_id") is not None and "attempt" in msg
+
+
+def _steer_event_ids(run):
+    """(delivered, reported) steer_line_id sets from this run's events.jsonl."""
+    delivered, reported = set(), set()
+    try:
+        with open(Path(run) / "events.jsonl", encoding="utf-8") as f:
+            for line in f:
+                if "steer.delivered" not in line and "steer.not_delivered" not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except Exception:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                lid = ev.get("steer_line_id")
+                if not (isinstance(lid, str) and len(lid) == 32
+                        and all(c in "0123456789abcdef" for c in lid)):
+                    continue
+                if ev.get("event") == "steer.delivered":
+                    delivered.add(lid)
+                elif ev.get("event") == "steer.not_delivered":
+                    reported.add(lid)
+    except OSError:
+        pass
+    return delivered, reported
+
+
+def delivered_steer_ids(run):
+    """Steer line ids already marked delivered in this run's events.jsonl.
+
+    The record of a delivered line is the event itself (`steer.delivered`
+    carries `steer_line_id` and its `ts`); the runner reads this set at bake
+    and prompt-drain time so a delivered line is never baked again into the
+    next start. Legacy gateway pushes carry no line id (and no inbox row);
+    unreadable/absent events answer the empty set (never blocks a spawn).
+    """
+    return _steer_event_ids(run)[0]
+
+
+_SWEEP_ANY = object()
+
+
+def sweep_undelivered_steer(run, node_id=None, index=_SWEEP_ANY, reason="node_ended",
+                            spawn_title=None):
+    """Report addressed inbox lines that a managed child will never receive.
+
+    Called at a spawn end before a retry starts (spawn_title = that ended
+    launch's exact title, so only its own lines are reported), at a node/item
+    terminal commit and at the run's final close: an addressed line
+    (run_id + node + index + attempt + steer_line_id) that was promised the
+    child's next tool boundary is logged `steer.not_delivered` once when that
+    node/attempt ends without the hook handing it over. Lines already covered
+    by `steer.delivered` or `steer.not_delivered` are skipped; the per-run
+    flock serializes against the worker's own hook. Never raises; returns the
+    number of rows emitted.
+    """
+    emitted = 0
+    lock = None
+    try:
+        run = Path(run)
+        inbox = run / "inbox.jsonl"
+        if not inbox.is_file():
+            return 0
+        idx_want = index
+        if isinstance(idx_want, str) and idx_want.isdigit():
+            idx_want = int(idx_want)
+        try:
+            lp = run / "steer" / ".hook.lock"
+            lp.parent.mkdir(parents=True, exist_ok=True)
+            lock = open(lp, "a+")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            except OSError:
+                pass
+        except OSError:
+            lock = None
+        try:
+            try:
+                raw = inbox.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                return 0
+            delivered, reported = _steer_event_ids(run)
+            for line in raw:
+                if not line.strip():
+                    continue
+                try:
+                    msg = json.loads(line)
+                except Exception:
+                    continue
+                if not isinstance(msg, dict) or msg.get("cmd") == "kill":
+                    continue
+                if not isinstance(msg.get("text"), str):
+                    continue
+                if msg.get("run_id") != run.name or "attempt" not in msg:
+                    continue
+                if spawn_title is not None and msg.get("spawn_title") != spawn_title:
+                    continue
+                if node_id is not None and msg.get("node") != node_id:
+                    continue
+                mi = msg.get("index")
+                if isinstance(mi, str) and mi.isdigit():
+                    mi = int(mi)
+                if mi == "":
+                    mi = None
+                if index is not _SWEEP_ANY and mi != idx_want:
+                    continue
+                lid = msg.get("steer_line_id")
+                if not (isinstance(lid, str) and len(lid) == 32
+                        and all(c in "0123456789abcdef" for c in lid)):
+                    continue
+                if lid in delivered or lid in reported:
+                    continue
+                la = msg.get("attempt")
+                if isinstance(la, str) and la.isdigit():
+                    la = int(la)
+                try:
+                    append_event(run, "steer.not_delivered", node=msg.get("node"),
+                                 steer_line_id=lid, chars=len(msg.get("text") or ""),
+                                 index=mi, attempt=la, reason=reason)
+                except Exception:
+                    continue
+                reported.add(lid)
+                emitted += 1
+        finally:
+            if lock is not None:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                except Exception:
+                    pass
+                try:
+                    lock.close()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return emitted
+
+
 def _foreign_ns_spawn(r, n, byid, rec, ledger=None):
     """est-2ek.1.818: a child the reader cannot see in its own /proc (the runner's
     container has another pid namespace) is not thereby dead. DISPLAY path only —
