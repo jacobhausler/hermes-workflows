@@ -33,6 +33,9 @@ carries no must_fix); deleting the settle-time cone unlink reddens leg 5
      live-ledger pop; downstream must stay frozen through that torn pass.
      Legs 1 and 5 also read the engine's own node.started ledger: an early
      release fails the ordering law regardless of stub-line retries.
+  7  the same guard trip with the TARGET lane live: the parked fixer retires
+     at the pass's terminal liveness read, the cone stays frozen, the run
+     closes done.
 
 Standalone script (no pytest): python3 tests/test_rework_loop_459.py
 """
