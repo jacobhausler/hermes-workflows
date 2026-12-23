@@ -1100,7 +1100,7 @@ WORKFLOW_PARAMS = {
         "text": {"type": "string", "description": "steer: the steering message."},
         "cmd": {"type": "string", "enum": ["kill"], "description": "steer: cmd=kill = node-targeted lane kill (node required): that lane's in-flight children are SIGKILLed and the node finishes failed with error_class=killed; sibling nodes and the run keep going. Never queues steering text."},
         "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, changed_fields (per-node changed FIELD names with value sizes), will_rerun, revive_skipped (stale prune-skip receipts this amend resets to pending), unchanged, invalidate_committed} ONLY — nothing is written, the runner is not touched; the models/routes echoes and the unified graph_diff are the detail:'full' surface (est-sy342.51: the default rows cover changed/added nodes only, so a preview scales with the amendment, not the graph). Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
-        "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
+        "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved graph (whole on the first row, the change on later rows)."},
         "accept_invalidate": {"type": ["boolean", "array"], "items": {"type": "string"}, "description": "amend: acknowledge the COLLATERAL receipts the write would newly invalidate — committed done/partial records whose own def the amendment does NOT edit but which get re-driven anyway (ancestor drift, re-pointing). Receipts on nodes the amendment's own def edits cover are AUTO-ACKED (the edit is the expressed intent; rows come classified `ack:\"def-edit\"`), and defaults-only amends gate on NOTHING (the blast radius compares author bytes, not post-bake churn — see references/operations.md §Amend for the efp consequence of churned defaults). Uncowered collateral refuses before graph.json/amends.jsonl/restart.request (error_type amend_invalidate_needs_ack) naming every receipt, unless this names them: true acks the whole set; a list of node ids must name every un-acked id. Records already stale under the current graph head (aftermath of an earlier acked amend) never re-gate. dry_run/diff previews the classified set as invalidate_committed; append-only amends need none."},
         "timeout": {"type": "number", "description": f"wait: max seconds to block while a runner is live (default {_common.WAIT_BLOCK_DEFAULT_S}, capped {_common.WAIT_BLOCK_CAP_S}). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
         "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact for every non-terminal run (running, pending, held, interrupted) — those waits carry output pointers (keys+bytes) only. A terminal answer ships outputs inline UNLESS doing so would exceed the status budget (WORKFLOW_STATUS_BUDGET, default 80,000); then the largest outputs are pointed (result node last) and detail=\"full\" ships the bytes. amend/diff: 'full' returns today's payload — the unified graph_diff and per-node models/routes rows for EVERY node; the default preview stays small (est-sy342.51): lists + changed_fields (names+sizes) + route rows for changed/added nodes only."},
@@ -6014,6 +6014,15 @@ def _unreadable_error(r, faults):
 
 
 def act_status(args, _derived=None):
+    """est-043wk: one read scope per status request — the run_state derivation,
+    the record map and the stale-reason reads (explain_stale, node_facts) share
+    ONE loaded graph, ONE set of graph states and their memos, kept across
+    requests by file stamp."""
+    with _common.read_scope():
+        return _act_status_core(args, _derived=_derived)
+
+
+def _act_status_core(args, _derived=None):
     if args.get("lane_key") is not None:
         key = args["lane_key"]
         bad = _lane_key_error(key)
@@ -6067,7 +6076,10 @@ def act_status(args, _derived=None):
            "card": _card(st["run_id"]),
            # #19: the graph head rides EVERY status read (derived, never stored —
            # status is where a CAS caller reads the token before a guarded write).
-           "graph_revision": _graph_revision(r)}
+           # Filled in after the node loop (see below) so the ledger scan the
+           # stale-reason walk already paid for answers the row count too; the
+           # key keeps this position in the payload.
+           "graph_revision": None}
     if _common.held_run_still_working(r, st):
         out["nodes_running"] = _common.running_step_count(st)
     if not full:
@@ -6224,6 +6236,9 @@ def act_status(args, _derived=None):
                 _inbox_msgs.append(json.loads(_l))
             except Exception:
                 continue
+    # est-043wk: ONE inbox pass and ONE steer-dir listing for every node of
+    # this response (was a glob per node: 344 globs, 0.49 s on a 340-node run).
+    _steer_by_name = _common.steer_states(r, list(st["nodes"]), inbox_msgs=_inbox_msgs)
     for nid, v in st["nodes"].items():
         rec = recmap.get(nid)
         # est-2ek.1.95: the stop_reason's class rides ONLY off the via node's own
@@ -6256,7 +6271,7 @@ def act_status(args, _derived=None):
             # node row so a preferred metrics.served_model cannot mask a fallback
             # (honest absence: no key on a legacy/unbilled record).
             out["nodes"][nid]["billed_models"] = v["billed_models"]
-        sm = _steer_state(r, nid, inbox_msgs=_inbox_msgs)
+        sm = _steer_by_name.get(nid)
         if sm:
             out["nodes"][nid]["steer"] = sm
         # mid-run repeat waits were re-shipping every committed output each tick
@@ -6303,6 +6318,10 @@ def act_status(args, _derived=None):
             sb = _common.explain_stale(r, nid)
             if sb:
                 out["nodes"][nid]["stale_because"] = sb
+    # est-043wk: the revision token last — its ledger row count comes from the
+    # scan the stale-reason walk just made (one 221 MB pass for the response,
+    # not two). The value is a read of the same two files as before.
+    out["graph_revision"] = _graph_revision(r)
     # Cumulative spend is independent of heartbeat. Only a live spawn's (verified, or ledger-marked foreign-ns) exact
     # session title can supply current activity; historical unended rows are not live.
     try:
@@ -8165,9 +8184,13 @@ def act_amend(args):
         _effect_arm()
         if _exec_rows:
             _common.approvals_write(r, _exec_rows)   # rows before graph.json (crash-safe)
+        # est-043wk: a delta-v1 row stores what changed instead of two whole
+        # graphs; the first row of a log (or an unresolved tail) keeps the
+        # legacy whole-graph form as the timeline's forward anchor.
+        _anchor = _common.amend_ledger_anchor(r)
         _append_amend_row(r, {
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "old": jload(r / "graph.json"), "new": new,
+            **_common.amend_row_body(jload(r / "graph.json"), new, anchor=_anchor),
             # #19: the row names the head it was written against and
             # whether the caller pinned it (cas:true = refused-if-stale).
             "base_revision": _base_rev,

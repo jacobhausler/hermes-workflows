@@ -27,6 +27,9 @@ Contracts pinned:
     against the SAME table add (near) zero def_hash after the first — a memo
     hit — while an unmemoized read of the same node re-walks the chain. The
     counting (def_hash, never time) is what FAILS on the unmemoized baseline.
+    est-043wk: the memo now keeps EVERY un-tainted ancestor value, so the one
+    cold read hashes each node of the closure ONCE (16 for this diamond) while
+    the classic walk still hashes once per path (364).
   B table lifetime: reload builds a new table with a fresh empty memo; the old
     table keeps its own memo and its own (still consistent) values; a
     plain-dict table carries no memo at all.
@@ -113,8 +116,10 @@ check("A0 the runner's table is a MemoById carrying an empty memo",
       f"byid={type(byid).__name__}")
 
 warm = count(lambda: wf.skey_for(run, byid, deepest))
-check("A1 the first read really walks the chain (witness is real)",
-      warm > 100, f"def_hash={warm}")
+plain = count(lambda: wf.efp(byid, deepest))     # classic walk, memo=None
+check("A1 the first read hashes each ancestor once, the classic walk once per path",
+      warm == 16 and plain == 364 and warm < plain,
+      f"memo_cold={warm} classic={plain}")
 
 reps = count(lambda: [wf.skey_for(run, byid, deepest) for _ in range(5)])
 check("A2 skey_for repeats hit the table memo",
@@ -124,8 +129,8 @@ mid = rs.nodes[-2]
 commit = {"status": "done", "output": "x"}
 c1 = count(lambda: wf.save_node(run, mid, byid, dict(commit)))
 c2 = count(lambda: wf.save_node(run, mid, byid, dict(commit)))
-check("A3 save_node: cold commit walks, re-commits hit the memo",
-      c1 > 100 and c2 <= 2, f"cold={c1} repeat={c2}")
+check("A3 save_node: the memoized ancestor closure makes commits free",
+      c1 <= 2 and c2 <= 2, f"first={c1} repeat={c2}")
 
 lp = run / "logs" / "child.log"
 n3 = rs.nodes[-3]
@@ -133,8 +138,8 @@ w1 = count(lambda: wf.write_spawn_record(run, n3, byid, None, 1,
                                          ["fake-hermes"], lp, None, "wf:t:n.aaaaaa"))
 w2 = count(lambda: wf.write_spawn_record(run, n3, byid, None, 2,
                                          ["fake-hermes"], lp, None, "wf:t:n.bbbbbb"))
-check("A4 write_spawn_record: cold stamp walks, repeats hit the memo",
-      w1 > 100 and w2 <= 2, f"cold={w1} repeat={w2}")
+check("A4 write_spawn_record: the memoized ancestor closure makes stamps free",
+      w1 <= 2 and w2 <= 2, f"first={w1} repeat={w2}")
 
 # active_child: the running record is written DIRECTLY (a write_spawn_record
 # call would warm the memo first and hide the cold read). pid=None -> identity
@@ -149,8 +154,8 @@ efp4 = wf.efp(byid, n4)
      "log_path": str(lp)}))
 ac1 = count(lambda: wf.active_child(run, n4, byid))
 ac2 = count(lambda: wf.active_child(run, n4, byid))
-check("A5 active_child: cold adoption check walks, repeats hit the memo",
-      ac1 > 100 and ac2 <= 2, f"cold={ac1} repeat={ac2}")
+check("A5 active_child: the adoption check is a memo hit, repeats too",
+      ac1 <= 2 and ac2 <= 2, f"first={ac1} repeat={ac2}")
 
 # _stale_spawn_refusal: the queued side is the table memo; the FRESH side is
 # its own scope and walks every call by construction (one call, nothing to
@@ -160,8 +165,8 @@ check("A5 active_child: cold adoption check walks, repeats hit the memo",
 n5 = rs.nodes[-5]
 s1 = count(lambda: wf._stale_spawn_refusal(run, n5, byid))
 s2 = count(lambda: wf._stale_spawn_refusal(run, n5, byid))
-check("A6 stale-check queued side hits the memo (fresh side always walks)",
-      s1 > 200 and s2 <= 150 and s2 < s1, f"cold={s1} repeat={s2}")
+check("A6 stale-check queued side hits the memo (fresh side walks its own table)",
+      s1 == s2 and s1 < plain and s1 > 0, f"first={s1} repeat={s2} classic={plain}")
 check("A6b unchanged graph proceeds (no false refusal)",
       wf._stale_spawn_refusal(run, n5, byid) is None)
 
