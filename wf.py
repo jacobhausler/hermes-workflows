@@ -17620,7 +17620,8 @@ def main(run_id):
         evidence and park-watchdog clock."""
         rec = {"_def": st["def"], "fp_rule_version": FP_RULE_VERSION,
                "kind": "check", "attempt": st["attempt"], "started": st["t0"],
-               "deadline": st["deadline"], "next_at": st["next_at"],
+               "deadline": st["deadline"], "next_at": st["next_check"],
+               "every_s": st["every"],
                "owner_routing": st["routing_face"], **st["last"], **extra}
         if st["res_warned"]:
             rec["residency_warned"] = True
@@ -18306,7 +18307,7 @@ def main(run_id):
                 break
             _cnow = time.time()
             _cpt = _cst.get("probe_thread")
-            if _cst.get("probing") and _cpt is not None and not _cpt.is_alive():
+            if _cpt is not None and not _cpt.is_alive():
                 _cst["probing"] = False
                 _cst["probe_thread"] = None
                 _clast = _cst["last"]
@@ -18367,7 +18368,8 @@ def main(run_id):
                 states[_ck[0]] = "failed"
                 _armed_did = True
                 break
-            if not _cst.get("probing") and _cnow >= _cst["next_check"]:
+            if (_cst.get("probe_thread") is None and not _cst.get("probing")
+                    and _cnow >= _cst["next_check"]):
                 _cw = _cg.get("wait") or {}
                 _cst["attempt"] += 1
                 _cfindings = wfcommon.argv_residency(_cw["until_argv"], allow_templates=True)
