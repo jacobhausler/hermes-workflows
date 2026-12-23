@@ -605,7 +605,7 @@ run_o = runs / f"20990101-140000-{rname_o}"
 G_B1O = [
     {"id": "W", "type": "gate",
      "wait": {"until_argv": ["/usr/bin/test", "!", "-e",
-                             str(run_o / "nodes" / "B.json")],
+                             str(run_o / "W_unset")],
               "timeout_s": 5, "every_s": 1}},
     {"id": "B", "type": "gate", "question": "B?", "options": ["go"]},
     {"id": "C", "type": "agent", "after": ["B"], "goal": "AGENTC-work"},
@@ -624,8 +624,15 @@ if err_o is None:
         and rec_status(ro, "W") == "done" and rec_status(ro, "D") == "done",
         "the machine check W and its child finish done",
         (exit_reason(ro), rec_status(ro, "W"), rec_status(ro, "D")))
-    leg("b1-order-check", 0 <= ipw < irw < irb,
-        "W parks/releases before the later answered gate B (main's order)",
+    # est-l2ngj: a check gate's probe now runs concurrently with the rest of
+    # the graph (like timer arms since est-m4ep3), so W is picked and armed
+    # FIRST (declaration order of the pick — the pin) while its own release is
+    # no longer ordered against the later answered hold B's release. W's probe
+    # condition is self-contained so the leg does not depend on that old
+    # serialisation.
+    leg("b1-order-check", 0 <= ipw < irb and irw >= 0,
+        "W is picked and armed before the later answered gate B releases "
+        "(declaration order of the pick; concurrent check probe)",
         (ipw, irw, irb, names_o[:12]))
 
 # ---- B1: false `when` skip is actionable before later answered gate -------
