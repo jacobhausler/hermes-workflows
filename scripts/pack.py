@@ -492,7 +492,10 @@ DENIED_PATHS = frozenset({
 # until_argv check gates poll concurrently); no removals or mode changes; 767 members.
 # est-043wk: one added member tests/test_read_side_043wk.py (read-side: memo, bounded
 # cache, delta amend rows, overview + node detail); no removals or mode changes; 768 members.
-APPROVED_MEMBERS_SHA256 = "463a6ef9f8e7f329b5f4733d2fa8b8c2742346104be4570f1ff6fce49a0ec46c"
+# est-043wk part 3: one added member tests/test_large_run_page_043wk.mjs (large-run page:
+# overview first, detail on open, folded phases + search, windowed rows, paced refresh,
+# old-gateway fallback); no removals or mode changes; 769 members.
+APPROVED_MEMBERS_SHA256 = "e687b0da2a9ff3b4d3b1d63350aa702095b67939f17b9959a11a7d68025690aa"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
