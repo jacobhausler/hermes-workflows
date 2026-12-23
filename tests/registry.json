@@ -1283,13 +1283,6 @@
     "after": []
   },
   {
-    "case": "test_gc_verb_orcj305.py",
-    "tier": 1,
-    "burn": "est-orcj9.305",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_goal_placeholder_door_warn.py",
     "tier": 1,
     "burn": "est-orcj9.44",
@@ -1727,6 +1720,41 @@
     "case": "test_literal_provider_prefix_46.py",
     "tier": 1,
     "burn": "est-2ek.1.46",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_live_failed_predicate_ivag0.py",
+    "tier": 1,
+    "burn": "est-ivag0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_live_failed_run_ui_ivag0.mjs",
+    "tier": 1,
+    "burn": "est-ivag0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_live_failed_unchanged_ivag0.mjs",
+    "tier": 1,
+    "burn": "est-ivag0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_live_held_run_ivag0.py",
+    "tier": 1,
+    "burn": "est-ivag0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_live_held_run_ui_ivag0.mjs",
+    "tier": 1,
+    "burn": "est-ivag0",
     "order_group": null,
     "after": []
   },

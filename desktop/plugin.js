@@ -52,6 +52,38 @@ const LIVE = new Set(RUN_STATUS.live)
 const ENDED = new Set(RUN_STATUS.ended)
 export const runIsTerminal = r => typeof r?.terminal === 'boolean' ? r.terminal : TERMINAL_FALLBACK.has(r?.status)
 
+/** Translate the API's read-model status ONCE, at the two entry points where
+ *  run rows (runsIndexFetcher) and run detail (runQuery) enter from the API.
+ *  A run rolled up to `failed` while its runner is still working carries
+ *  terminal:false from the read model: it is live, so every surface below sees
+ *  it as `running` with the failed count beside it (nodes_failed). The node
+ *  rows are untouched — a failed node still shows failed inside the graph. A
+ *  failed run whose runner is gone, an aborted run, a stopping run and an
+ *  older server (terminal true or absent) are left byte-identical. */
+export const translateRun = run => {
+  if (!run || typeof run !== 'object') return run
+  // A pending stop.request is already closing the run: main adds neither the
+  // live failed view nor a held running count while the runner has yet
+  // to consume it. Defensive against a caller-supplied wire shape; the fixed
+  // read model already withholds the live stamps in this window.
+  if (run.stop_request === true) return run
+  if (run.status === 'failed' && run.terminal === false) {
+    const failed = Number.isSafeInteger(run.nodes_failed) ? run.nodes_failed
+      : Array.isArray(run.failed_nodes) ? run.failed_nodes.length
+        : (run.nodes && typeof run.nodes === 'object')
+          ? Object.values(run.nodes).filter(n => n && n.status === 'failed').length
+          : 0
+    return { ...run, status: 'running', terminal: false, nodes_failed: failed, live_failed: true }
+  }
+  // Held stays `held` (needs-you group + gate question); a live held run with
+  // running steps carries the read model's nodes_running count so clocks and
+  // timeline advance while quiet held runs are untouched.
+  if (run.status === 'held' && Number.isSafeInteger(run.nodes_running) && run.nodes_running > 0) {
+    return { ...run, live_held: true }
+  }
+  return run
+}
+
 async function api(path, opts) {
   const res = await ctxRest(path, opts)
   // The backend answers semantic errors as plain objects; reject them so callers
@@ -494,11 +526,21 @@ const verdictWord = run => {
   }
   return cls
 }
+// A live failed rollup carries its failed count beside the running word; a
+// live held run carries its running-step count beside the held word. Both are
+// translated once at the API entry. The rail draws this as its own non-
+// yielding span (wf-pill-live) so the narrow pill never ellipsizes the count.
+const liveCountText = run => run?.live_failed === true
+  && Number.isSafeInteger(run.nodes_failed) && run.nodes_failed > 0
+  ? `${run.nodes_failed} failed`
+  : run?.live_held === true && Number.isSafeInteger(run.nodes_running) && run.nodes_running > 0
+    ? `${run.nodes_running} running` : null
+const liveCountSuffix = run => { const c = liveCountText(run); return c ? ` · ${c}` : '' }
 // The run-scoped public state word: activity-qualified running, the class of a
 // terminal ending, the table's Finished, every other raw status its exact word.
 const runStatusLabel = (run, stale = false) => stale ? staleLabel(run?.status)
-  : run?.status === 'running' ? activityLabel(idleS(run?.metrics))
-  : verdictWord(run) || statusLabel(run?.status)
+  : (run?.status === 'running' ? activityLabel(idleS(run?.metrics))
+    : verdictWord(run) || statusLabel(run?.status)) + liveCountSuffix(run)
 const countCell = (n, fallback) => Number.isSafeInteger(n) && n >= 0 ? String(n) : fallback
 const exactCount = n => countCell(n, '—')
 function tokenMag(n) {
@@ -1137,7 +1179,10 @@ export function runsIndexFetcher(request) {
       pages++
       const rows = Array.isArray(page?.runs) ? page.runs : []
       for (const r of rows)
-        if (r && typeof r.id === 'string' && !seen.has(r.id)) { seen.add(r.id); index.push(r) }
+        if (r && typeof r.id === 'string' && !seen.has(r.id)) {
+          seen.add(r.id)
+          index.push(translateRun(r))
+        }
       if (!first) first = page
       const total = typeof first.total === 'number' ? first.total : null
       const covered = total != null ? offset + rows.length >= total : rows.length < RUNS_PAGE_SIZE
@@ -1151,7 +1196,9 @@ export function runsIndexFetcher(request) {
     }
     // The global summary (total/counts/roots) rides through UNTOUCHED from the
     // first page — it describes the whole census and stays distinct from the
-    // locally loaded rows; `loaded` makes the coverage honest.
+    // locally loaded rows; `loaded` makes the coverage honest. The server
+    // counts a live failed rollup as running over the complete census, so the
+    // global running total never depends on which pages this client loaded.
     return { ...first, runs: index, loaded: index.length }
   }
 }
@@ -1183,7 +1230,7 @@ export function listQuery() {
 function runQuery(id, enabled = true) {
   return {
     queryKey: [...Q, 'run', id],
-    queryFn: () => api(`/runs/${id}`),
+    queryFn: () => api(`/runs/${id}`).then(translateRun),
     enabled: enabled && !!id && ID_OK.test(String(id)),
     refetchInterval: q => (q.state.data && !runIsTerminal(q.state.data) ? 4000 : false)
   }
@@ -1419,7 +1466,8 @@ export function directivePhrase(run, stale = false) {
   if (run?.status === 'held') {
     const resolved = originLabel(run.owner, run.owner_profile)
     const owner = typeof resolved === 'string' && resolved.trim() ? resolved.trim() : 'unknown'
-    return { text: owner === 'unknown' ? 'Held — owner unknown' : `Held — awaiting @${owner}`, ink: DIRECTIVE_INK.held }
+    const base = owner === 'unknown' ? 'Held — owner unknown' : `Held — awaiting @${owner}`
+    return { text: base + liveCountSuffix(run), ink: DIRECTIVE_INK.held }
   }
   return { text: runStatusLabel(run), ink: DIRECTIVE_INK[run?.status] || 'var(--wf-status-neutral)' }
 }
@@ -1523,7 +1571,7 @@ function DirectiveBody({ id }) {
   const uid = useId()
   const bodyId = `wf-directive-body-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`
   // idle seconds on live chips / item vitals move between the 4 s refetches
-  useTick(!!data && data.status === 'running')
+  useTick(!!data && (data.status === 'running' || data.live_held === true))
   // data WINS over error. A refetch failure with a cached success keeps
   // showing the last good card (slightly stale beats dead text); the error
   // card only renders when NOTHING was ever fetched, and its Retry read is a
@@ -2267,7 +2315,7 @@ function pillFacts(run) {
   const word = run?.status === 'held' ? (dwell ? `held ${dwell}` : 'held') : String(statusLabel(run?.status)).toLowerCase()
   const bits = [pillProgress(run)]
   const f = Number.isSafeInteger(run?.nodes_failed) && run.nodes_failed > 0 ? run.nodes_failed : null
-  if (f != null) bits.push(`${f} failed`)
+  if (f != null && run?.live_failed !== true) bits.push(`${f} failed`)
   if (Number.isSafeInteger(run?.notices) && run.notices > 0) bits.push(`${run.notices} notices`)
   return { word, bits }
 }
@@ -2376,6 +2424,7 @@ export function pillFitName(el, label) {
  *  glyph beside it. P08/D3: pill-embedded GateActions stay DELETED — gate
  *  release lives on the expanded tray row (one release surface). */
 export function Pill({ run, sid, open, onToggle }) {
+  useTick(run?.live_held === true)
   const st = String(run?.status || '').toLowerCase()
   const tone = NODE_TONE[st] || NODE_TONE.pending
   const name = displayTitle(run)
@@ -2390,6 +2439,7 @@ export function Pill({ run, sid, open, onToggle }) {
     short = (cut || name.slice(0, 27)) + '…'
   }
   const { word, bits } = pillFacts(run)
+  const liveCount = liveCountText(run)
   // est-jf71c (REVISIONS item 14 pill-name law): the clamped label is measured
   // against the slot the flex row actually gave it; a label that would be
   // re-cut by the browser's ellipsis steps back to the longest whole word.
@@ -2413,13 +2463,15 @@ export function Pill({ run, sid, open, onToggle }) {
     ro.observe(el)
     return () => ro.disconnect()
   }, [short])
+  const accessible = `${name} · ${liveCount ? `${word} · ${liveCount}` : word}${bits.length ? ` · ${bits.join(' · ')}` : ''}`
   return jsx('div', {
     role: 'group', className: 'wf-pill',
     // Instance label in the tooltip headline; the demoted template rides
-    // behind it as the secondary fact.
-    title: templateTag(run)
+    // behind it as the secondary fact. The live count also rides the tooltip
+    // so the hover read always names it.
+    title: (templateTag(run)
       ? `${name} (template ${run.name}) — node strip above the rail`
-      : `${name} — node strip above the rail`,
+      : `${name} — node strip above the rail`) + (liveCount ? ` · ${liveCount}` : ''),
     style: {
       display: 'inline-flex', alignItems: 'stretch', maxWidth: 'min(360px, 100%)', minHeight: 'var(--wf-touch)',
       borderRadius: 'var(--wf-radius-control)',
@@ -2436,14 +2488,15 @@ export function Pill({ run, sid, open, onToggle }) {
       // Native disclosure (button-in-button law: the pill is a group, the
       // control is a real button; Enter/Space and focus are native).
       jsxs('button', {
-        type: 'button', className: 'wf-pill-btn',
-        'aria-expanded': !!open,
+        type: 'button', className: liveCount ? 'wf-pill-btn has-live' : 'wf-pill-btn',
+        'aria-expanded': !!open, 'aria-label': accessible,
         'aria-controls': `wf-rail-panel-${sid}-${run.id}`,
         onClick: e => { e?.stopPropagation?.(); onToggle?.() },
         children: [
           jsx('span', { 'aria-hidden': true, style: { color: trayInk(st) }, children: statusGlyph(st) }, 'glyph'),
           jsx('span', { ref: nameRef, className: 'wf-pill-name', children: shown }, 'name'),
           jsx('span', { className: 'wf-pill-word', style: { color: trayInk(st) }, children: `· ${word}` }, 'word'),
+          liveCount ? jsx('span', { className: 'wf-pill-live', children: `· ${liveCount}` }, 'live') : null,
           jsx('span', { className: 'wf-pill-facts', children: `· ${bits.join(' · ')}` }, 'facts')
         ]
       }, 'disclose'),
@@ -2687,11 +2740,12 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
     clock ? `run ${clock}` : null
   ].filter(Boolean)
   const toggle = e => { e?.stopPropagation?.(); onToggleRow?.(r.id) }
+  const liveCount = liveCountText(r)
   // div (never <button>): GateActions carries SDK Buttons (F6 law).
   // Key 'rr-<id>' rides the ROOT div (the RunTray call-site keys the
   // component element 'rrc-<id>').
   return jsxs('div', {
-    className: 'wf-tray-row', 'data-tray-row': r.id || '',
+    className: 'wf-tray-row' + (liveCount ? ' is-live' : ''), 'data-tray-row': r.id || '',
     onClick: toggle,
     children: [
       jsxs('div', { className: 'wf-tray-line', children: [
@@ -2701,7 +2755,10 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
           onClick: toggle, children: displayTitle(r)
         }, 'name'),
         jsx('span', { 'aria-hidden': true, className: 'wf-tray-glyph', style: { color: ink }, children: statusGlyph(st) }, 'glyph'),
-        jsx('span', { className: 'wf-tray-status', style: { color: ink }, children: statusLabel(r.status) }, 'chip'),
+        jsxs('span', { className: 'wf-tray-status' + (liveCount ? ' has-live' : ''), style: { color: ink }, children: liveCount ? [
+          jsx('span', { className: 'wf-tray-word', children: statusLabel(r.status) }, 'word'),
+          jsx('span', { className: 'wf-tray-live', children: ` · ${liveCount}` }, 'live')
+        ] : statusLabel(r.status) }, 'chip'),
         facts.length ? jsx('span', { className: 'wf-tray-facts', children: facts.join(' · ') }, 'facts') : null,
         // The template word is secondary metadata — muted, after the facts;
         // the full lane_key chip stays so a team-prefixed key reads whole
@@ -4278,12 +4335,16 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-tray-head:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; }\n` +
   `.wf-tray-chev { color: var(--ui-text-tertiary); }\n` +
   `.wf-tray-list { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; padding-bottom: 6px; }\n` +
-  `.wf-tray-row { display: flex; flex-direction: column; gap: 4px; margin: 0 14px; padding: 4px 0; border-top: 1px solid var(--wf-row-rule); cursor: pointer; min-width: 0; }\n` +
+  `.wf-tray-row { display: flex; flex-direction: column; gap: 4px; margin: 0 14px; padding: 4px 0; border-top: 1px solid var(--wf-row-rule); cursor: pointer; min-width: 0; container-type: inline-size; }\n` +
   `.wf-tray-line { display: flex; align-items: center; gap: 8px; min-height: var(--wf-touch); min-width: 0; }\n` +
   `.wf-tray-name { font: inherit; font-weight: 600; color: var(--ui-text-primary); background: none; border: none; padding: 0; cursor: pointer;\n` +
   `  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 5ch; flex: 0 10 auto; text-align: left; }\n` +
   `.wf-tray-glyph, .wf-tray-status, .wf-tray-meta { white-space: nowrap; flex: 0 0 auto; }\n` +
-  `.wf-tray-glyph { margin-right: -4px; }\n` +
+  `.wf-tray-status.has-live { display: inline-flex; align-items: baseline; flex: 0 0 auto; min-width: 0; }\n` +
+  `.wf-tray-status.has-live .wf-tray-word { flex: 0 0 auto; white-space: nowrap; }\n` +
+  `.wf-tray-live { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
+  `.wf-tray-row.is-live .wf-tray-facts { min-width: 0; flex: 0 1 auto; }\n` +
+  `.wf-tray-row.is-live .wf-tray-line { gap: 6px; } .wf-tray-row.is-live .wf-tray-name { min-width: 2ch; } @container (max-width: 250px) { .wf-tray-line { display: grid; grid-template-columns: auto auto minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: "name name name name open" "glyph status facts meta ."; gap: 0 6px; align-items: center; } .wf-tray-name { grid-area: name; min-width: 0; } .wf-tray-glyph { grid-area: glyph; } .wf-tray-status, .wf-tray-status.has-live { grid-area: status; flex: 0 0 auto; min-width: 0; } .wf-tray-facts { grid-area: facts; min-width: 0; flex: 0 0 auto; } .wf-tray-meta { grid-area: meta; min-width: 0; } .wf-tray-open { grid-area: open; margin-left: 0; justify-self: end; padding: 0 12px; } } .wf-tray-glyph { margin-right: -4px; }\n` +
   `.wf-tray-facts { color: var(--ui-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 3 auto; font-variant-numeric: tabular-nums; }\n` +
   `.wf-tray-meta { color: var(--ui-text-tertiary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 2 auto; }\n` +
   `.wf-tray-open { margin-left: auto; height: var(--wf-touch); padding: 0 16px; border-radius: var(--wf-radius-control); border: 1px solid var(--wf-hairline);\n` +
@@ -4305,6 +4366,15 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // order — the name gives up first (weight 10), facts and the demoted
   // template ride 3/2, the status word, glyph and Open never yield.
   `.wf-pill-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 4ch; flex: 0 10 auto; }\n` +
+  // The live count is the pill's alarm fact: its own span never shrinks so a
+  // narrow rail ellipsizes the name and the progress facts, never "1 failed"
+  // / "1 running" (the rail is the first surface the operator meets). The
+  // has-live arm gives the name/count row a tighter floor and gap so the
+  // status word and the count both paint whole down to a 220px rail.
+  `.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }\n` +
+  `.wf-pill-btn.has-live .wf-pill-name { min-width: 2ch; }\n` +
+  `.wf-pill-btn.has-live .wf-pill-word { flex: 0 0 auto; white-space: nowrap; }\n` +
+  `.wf-pill-live { color: var(--ui-text-secondary); flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
   `.wf-pill-facts { color: var(--ui-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
   `.wf-pill-more { min-height: var(--wf-touch); padding: 0 8px; background: none; border: none; font: inherit; font-size: var(--wf-body-text);\n` +
   `  color: var(--ui-text-secondary); cursor: pointer; }\n` +
@@ -4390,7 +4460,10 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // rendered as 'H…' at 1440), so the clamp lives on the TEXT RUN inside a
   // plain flex line and the prefix keeps its own width.
   `.wf-fleet-fact { display: flex; align-items: flex-start; gap: 4px; min-width: 0; overflow: hidden; }\n` +
-  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 0 auto; white-space: nowrap; }\n` +
+  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: auto; display: inline-flex; align-items: center; white-space: nowrap; }\n` +
+  `.wf-fleet-prefix-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 0 auto; }\n` +
+  `.wf-fleet-live { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
+  `.wf-fleet-prefix-tail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }\n` +
   `.wf-fleet-fact > .wf-fleet-run { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; flex: 1 1 auto; text-overflow: ellipsis; }\n` +
   // ROUND-2 R-3: a clamped fact must CUT WITH A MARK. The rail's red status
   // lines ended mid-word with nothing at the end ('…blocked by fai',
@@ -4590,7 +4663,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-rc11-root[data-wf-width="narrow"]:not(.wf-rc11-root .wf-rc11-root) .wf-fleet-band, .wf-rec-rail > .wf-rc11-root .wf-fleet-band { background: transparent; }\n` +
   // Rail identity is ONE 13px line; the fact line owns the second baseline.
   `[data-wf-width="narrow"] .wf-fleet-title { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; line-clamp: unset; overflow-wrap: normal; }\n` +
-  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n` +
+  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: auto; }\n` +
   // The fact takes only what the status word leaves (basis 0): the word keeps
   // its full width, and gives ground only when it alone overflows the row.
   `.wf-fleet-fact > .wf-fleet-run { flex: 1 1 0; }\n` +
@@ -6158,7 +6231,7 @@ function Timeline({ detail }) {
     // Tab scrolls to the compact button before its detail expands.
     if (focused != null) focusedClock.current?.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [focused])
-  useTick(detail.status === 'running') // only a verified runner advances the clock
+  useTick(detail.status === 'running' || detail.live_held === true) // only a verified runner advances the clock
   const ev = detail.events || []
   const t0 = ev.length ? parseTime(ev[0].ts) : null
   if (!t0) return null
@@ -6201,7 +6274,7 @@ function Timeline({ detail }) {
       spans.set(e.node, { id: e.node, start: ts, end: ts, kind: 'node', status: 'skipped', startEvent: e.event, endEvent: e.event })
     }
   }
-  const live = detail.status === 'running'
+  const live = detail.status === 'running' || detail.live_held === true
   const now = live ? Date.now() : last
   const endsAtNow = live && now >= last
   const total = Math.max(last, now) - t0
@@ -6569,6 +6642,7 @@ function copyNavHandle(setCopied, handle, which) {
  *  copying writes, and the receipt keeps main's wording. The Trail history is
  *  the menu's disclosure, not a bar of its own. */
 function RecordHeader({ detail }) {
+  useTick(detail.status === 'running' || detail.live_held === true)
   const selection = useValue($selNode)
   const sel = selection?.runId === detail.id ? selection : null
   const [menuOpen, setMenuOpen] = useState(false)
@@ -6919,7 +6993,7 @@ function IncidentBanner({ detail }) {
  *  every fact it summarises. Absent values print the word '—' rather than a
  *  zero — a run with no published cost is not a free run. */
 function RunSummary({ detail, variant = 'strip' }) {
-  useTick(String(detail.status || '') === 'running')
+  useTick(detail.status === 'running' || detail.live_held === true)
   const nodes = detail.nodes || {}
   const defs = detail.graph?.nodes || []
   // est-qi1sq (#39 zero state): a run whose graph published no nodes is its
@@ -7953,8 +8027,11 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
   } else fact = ago(run.updated) || ''
   // r4:tone (RC-06, 02 delta 2): the row speaks the REGISTERED run word —
   // the verdict classes included. A running row's word is the bare 'Running':
-  // its liveness is the idle number above, not an adjective (item 18).
-  const word = run.status === 'running' ? 'Running' : runStatusLabel(run)
+  // its liveness is the idle number above, not an adjective (item 18). The
+  // live failed/held count rides its own non-shrinking span beside the word.
+  const word = run.status === 'running' ? 'Running'
+    : (verdictWord(run) || statusLabel(run?.status))
+  const liveCount = liveCountText(run)
   // Item 19 names the fleet row as LINE-INITIAL status, so it is sentence-cased
   // (the after-glyph lowercase law is the card corner's, not the row's).
   // The frame paints the row status word sentence-cased ('◇ Held — awaiting
@@ -8078,7 +8155,7 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
             thisChat ? jsx('span', { className: 'wf-fleet-chat-rail', children: '· this chat' }) : null,
             held && !hasReceipt ? jsx('span', {
               className: 'wf-fleet-held-status',
-              children: `${HELD_GLYPH} Held${dwell ? ` · ${dwell}` : ''}`
+              children: `${HELD_GLYPH} Held${dwell ? ` · ${dwell}` : ''}${run.live_held && Number.isSafeInteger(run.nodes_running) && run.nodes_running > 0 ? ` · ${run.nodes_running} running` : ''}`
             }, 'held-status') : null,
             rail || widthTier === 'compact' ? null : ask
           ]
@@ -8102,7 +8179,11 @@ export function PaneRow({ run, thisChat, onAsk, widthTier = 'wide', receipt = nu
               style: { whiteSpace: 'normal', fontSize: 'var(--wf-body-text)', lineHeight: 1.35 },
               children: [
                 jsxs('span', { className: 'wf-fleet-prefix', style: { color: tone.color, fontWeight: 600 },
-                  children: idleFact ? [glyph, ` ${shownWord} · `, idleFact, ' ·'] : [glyph, ` ${shownWord}`] }),
+                  children: [
+                    jsx('span', { className: 'wf-fleet-prefix-word', children: [glyph, ` ${shownWord}`] }, 'pword'),
+                    liveCount ? jsx('span', { className: 'wf-fleet-live', children: ` · ${liveCount}` }, 'live') : null,
+                    idleFact ? jsx('span', { className: 'wf-fleet-prefix-tail', children: [' · ', idleFact, ' ·'] }, 'ptail') : null
+                  ] }),
                 executionChip,
                 shownFact ? jsx('span', { className: 'wf-fleet-run' + (quietFact ? ' is-quiet' : ''), style: { color: 'var(--ui-text-secondary)' }, children: fact }) : null
               ]
@@ -8216,6 +8297,7 @@ export function WorkflowsPane({ landing = false } = {}) {
   const runtimeSid = useValue(focusAtom(host?.state?.focusedSessionId))
   const storedSid = useValue(focusAtom(host?.state?.focusedStoredSessionId))
   const runs = data?.runs || []
+  useTick(runs.some(r => r && r.live_held === true))
   // Fleet landing (2.1 consolidation): pills All/Held/Interrupted/Running/
   // Finished correspond 1:1 to identically named sections; All is their
   // union. Uncapped index; held-first attention ordering; every row keeps

@@ -15,10 +15,10 @@ BACKSTOP (the base loop's own cadence) is due, and the tick gaps back off
 0.1 → 0.4 s so the receipt is noticed sub-second at ANY point in the wait.
 
 Pinned here:
-  (1) a completed short run is reported by `wait` well under 1 s after it
-      finishes, with the finish phase controlled by a release-gated fake child
-      (generous margins, not flaky); the base loop fails the same assertions
-      (its second read lands ~2.05 s after the wait entered).
+  (1) a completed short run is reported by `wait` well under 1 s after its exit
+      receipt lands. The leg puts the receipt inside the wait's first full read,
+      so the finish has the same phase however long the runner takes; the base
+      loop then always owes its whole 2 s sleep before the next read.
   (2) a long wait on a quiet run performs no more full door-level derivations
       than the 2 s cadence would (the ticks are stats, not derivations).
 
@@ -27,7 +27,7 @@ WF_RUNS_ROOT pinned to a mkdtemp home OUTSIDE the checkout (#651 residency
 rule — in a linked worktree every in-repo path is volatile). No owner session
 is ever stamped: the runs carry no route, so no wake leaves the machine.
 """
-import importlib.util, json, os, shutil, signal, sys, tempfile, threading, time
+import importlib.util, json, os, shutil, signal, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -121,58 +121,44 @@ st = wait_until(lambda: door.act_status({"run_id": rid}).get("status") == "runni
 check("setup: the finish child is blocked and the run is running",
       st and held.is_file(), json.dumps(st or {})[:200])
 
-# The finish is phase-controlled: the release file lands 0.25 s after the wait
-# enters, so the FIRST full read (the base loop's, at ~T+0.03) provably cannot
-# have seen the completion — what is measured is the polling path only. The
-# receipt lands C ∈ [T+0.25, T+1.45] on any machine that does not add >1.2 s of
-# lane-settle sampling + commit + finalize jitter; outside that window the
-# phase assertion below fails loudly instead of reporting meaningless numbers.
-release_at = time.monotonic() + 0.25
-def _releaser():
-    while time.monotonic() < release_at:
-        time.sleep(0.005)
-    release.touch()
-threading.Thread(target=_releaser, daemon=True).start()
-receipt_seen = []
-def _watcher():
-    while not receipt_seen:
-        if (run / "runner_exit.json").exists():
-            receipt_seen.append(time.monotonic())
-            return
-        time.sleep(0.005)
-wt = threading.Thread(target=_watcher, daemon=True)
-wt.start()
-T = time.monotonic()
-res = door.act_wait({"run_id": rid, "timeout": 30})
-R = time.monotonic()
-release.touch()
+# est-7ub5o: this leg used to release the child 0.25 s into the wait and bet that
+# the runner finalizes within 1.2 s; a loaded runner took 6.3 s (red run 2790
+# shard 2: C-T=6.50 s against the 1.45 s window, R-T=6.92 s against 1.75 s).
+# The order is now the leg's own: the wait's FIRST full read answers "running",
+# and before the loop sees that answer the child is released and the exit
+# receipt lands. That read provably cannot have seen the finish, and everything
+# after it is the polling path only, at one fixed phase of the 2 s cadence on
+# any machine. Forced with a 5 s finalize stall: base red, this leg green.
+after_receipt = []   # sleeps already asked for when the receipt landed
+real_run_state = door.run_state
+def finish_behind_first_read(r, *a, **k):
+    seen = real_run_state(r, *a, **k)
+    if not after_receipt and sys._getframe(1).f_code.co_name == "act_wait":
+        release.touch()
+        if (seen or {}).get("status") == "running" and wait_until(
+                (run / "runner_exit.json").exists, timeout=120, step=0.01):
+            after_receipt.append(len(asked))
+    return seen
+door.run_state = finish_behind_first_read
 try:
-    wt.join(timeout=2)
-except Exception:
-    pass
-C = receipt_seen[0] if receipt_seen else None
+    with _iso71.asked_sleep(door) as asked:
+        res = door.act_wait({"run_id": rid, "timeout": 200})
+finally:
+    door.run_state = real_run_state
+    release.touch()
 check("the run completed and wait returned the done payload",
       res.get("status") == "done"
       and (res.get("nodes") or {}).get("a", {}).get("output") == {"result": "released"},
       json.dumps(res)[:300])
-check("the exit receipt was observed", C is not None)
-if C is not None:
-    check("phase: the finish landed AFTER the first full read could have caught it "
-          f"(C-T={C-T:.2f}s >= 0.15)", C - T >= 0.15, f"C-T={C-T:.2f}s")
-    check("phase: the finish landed inside the pinned window (C-T <= 1.45s — "
-          "outside it the machine added >1.2s of sampling+finalize jitter)",
-          C - T <= 1.45, f"C-T={C-T:.2f}s")
-    # The literal metric: reported well under 1 s after it finished. The gate
-    # notices the receipt at the next tick (<=0.4 s) plus the return read;
-    # the base loop's second read lands ~2.05 s after entry, i.e. ~1 s+ after
-    # the receipt for any C inside the window's lower half.
+check("phase: the exit receipt landed behind the wait's first full read, which said running",
+      len(after_receipt) == 1)
+if after_receipt:
+    # The literal metric, in the seconds the wait itself asked to sleep between
+    # the receipt and its return. The gate notices the receipt at the next tick
+    # (0.1 s); the base loop, or a gate that lost its receipt trigger, owes 2 s.
+    owed = sum(asked[after_receipt[0]:])
     check(f"wait reported the finished run well under 1 s after the receipt landed "
-          f"(R-C={R-C:.2f}s < 0.8)", R - C < 0.8, f"R-C={R-C:.2f}s")
-    # The phase-deterministic bound: with C inside the window the BASE loop can
-    # only return at its ~2 s tick (R-T ~ 2.08 s); the gate returns at a tick
-    # <=1.5 s after entry (R-T <= ~1.6 s incl. the return read).
-    check(f"wait returned before the base loop's second read could have "
-          f"(R-T={R-T:.2f}s < 1.75)", R - T < 1.75, f"R-T={R-T:.2f}s")
+          f"({owed:.2f}s asked < 0.8)", owed < 0.8, f"asked={asked}")
 # cleanup: the done verdict lets the runner exit on its own; SIGKILL is the
 # last resort so a failing assertion never leaks the process.
 check("cleanup: the runner exited on its own after the done verdict",

@@ -502,9 +502,17 @@ def event_has_class(event, category):
     return isinstance(event, str) and category in EVENT_CLASSES.get(event, ())
 
 
-def latest_gate_close_event(run):
-    """A close is history only until a newer start/resume/release boundary."""
-    for row in reversed(tail_events(run)):
+def latest_gate_close_event(run, events_bytes=None):
+    """A close is history only until a newer start/resume/release boundary.
+
+    `events_bytes`: the caller's OWN snapshot of <run>/events.jsonl, same
+    bounded tail window as tail_events (wsr C5 / latest_stop_event). run_state
+    hands its one snapshot in so the read never opens the file twice."""
+    if events_bytes is None:
+        rows = tail_events(run)
+    else:
+        rows = _tail_rows(events_bytes[-_EVENTS_TAIL_WINDOW:])
+    for row in reversed(rows):
         event = row.get("event")
         if event_has_class(event, "terminal"):
             return row
@@ -9027,7 +9035,7 @@ def open_seat_waits(r, events_text=None):
         ev = e.get("event")
         if not isinstance(ev, str):
             continue
-        if ev in ("run.started", "run.resumed", "run.stopped"):
+        if ev in ("run.started", "run.resumed", "run.stopped", "run.redriven"):
             waits.clear()
         elif ev == "seat.wait" and e.get("node"):
             waits[(e["node"], e.get("index"))] = {"since": e.get("ts"), "cap": e.get("cap"),
@@ -9269,6 +9277,119 @@ RUN_TERMINAL = frozenset({"done", "failed", "stopped", "partial"})
 def run_is_terminal(status):
     """The one predicate: is this RUN status terminal (closed)?"""
     return status in RUN_TERMINAL
+
+
+def running_step_count(st):
+    """How many ordinary nodes the read model currently shows as `running`.
+
+    `st["nodes"]` carries the derived per-node view (pending nodes with a
+    verified active spawn read `running`). A run whose runner still holds the
+    lock but has no step working is closing — terminal wake retries, an
+    on_exit postmortem after the exit receipt — and must not be painted live.
+    """
+    nodes = st.get("nodes") if isinstance(st, dict) else None
+    if not isinstance(nodes, dict):
+        return 0
+    return sum(1 for n in nodes.values()
+               if isinstance(n, dict) and n.get("status") == "running")
+
+
+def park_mirror_ended(pm):
+    """True iff a stored park mirror records an ENDED park (either shipped
+    shape): a top-level `state` in _PARK_ENDED_STATES, or the terminal
+    `watch.settled` reason park_watch.tick stamped inside the clock."""
+    if isinstance(pm, dict) and pm.get("state") in ("timeout", "watchdog_settled"):
+        return True
+    _w = pm.get("watch") if isinstance(pm, dict) else None
+    return (isinstance(_w, dict) and isinstance(_w.get("settled"), str)
+            and bool(_w.get("settled")))
+
+
+def live_work_step_count(st, *, gate_close=False):
+    """Nodes that prove the runner still owns live workflow work.
+
+    Only verified active work counts: rows derived `running` (verified active
+    spawns / draining fanouts), armed machine wait gates the read model
+    stamped `parked` from a valid, non-ended park mirror, AND pending nodes
+    whose open `seat.wait` belongs to the current execution (the runner is
+    queued on the global seat semaphore and will take the freed seat — the
+    same scheduler that owns the failed run's remaining lanes). `gate_close`
+    suppresses the seat wait once the current execution published a terminal
+    close, exactly as the parked arm does for a retained mirror. All of this
+    is **only while the run has no current terminal close event** (a retained
+    mirror from an earlier park is not proof the scheduler is still working
+    it — a RunBudget skip-debt refusal retrying its terminal failure wake
+    keeps the mirror on disk while the runner is closing). A pending node
+    whose dependencies merely look ready is NOT evidence either: the
+    scheduler may have refused to launch it. A closing runner has every
+    workflow node settled and no live armed gate or seat wait, so this reads
+    0 and the run stays terminal as on main.
+    """
+    nodes = st.get("nodes") if isinstance(st, dict) else None
+    if not isinstance(nodes, dict):
+        return 0
+    live = 0
+    for n in nodes.values():
+        if not isinstance(n, dict):
+            continue
+        s = n.get("status")
+        if s == "running":
+            live += 1
+        elif (s == "pending" and n.get("type") == "gate"
+              and isinstance(n.get("parked"), dict)):
+            live += 1
+        elif (s == "pending" and not gate_close
+              and isinstance(n.get("seat_wait"), dict)):
+            live += 1
+    return live
+
+
+def failed_run_still_working(r, st, *, honor_abort=True, require_running_steps=False):
+    """True when a run reads `failed` but its runner is still working.
+
+    One failed node rolls run_state up to `failed` while its sibling lanes keep
+    running. The status word stays `failed` (wait/wakes/redrive and every
+    run_is_terminal reader keep main's vocabulary).
+
+    The door copies (steer/stop/kill) keep main's exact contract by default:
+    failed + runner live + no stop.request + no abort flag. They must not
+    change with the display fix. A `stop.request` means the failure is already
+    being closed; the kill seam passes honor_abort=False deliberately
+    (est-sy342.175 FU1): an abort-flagged run is doomed to `failed` but its
+    live lanes still need the operator's only remaining kill verb.
+
+    The API's `terminal` stamp passes require_running_steps=True: a live
+    runner with no workflow work left (no running step, no ready pending node,
+    no armed machine gate the runner is polling, no open seat wait of the
+    current execution) is closing — terminal run.failed wake retries, on_exit
+    after the exit receipt — so the run stays terminal as on main and the
+    desktop renders Failed, never Running.
+    """
+    if not isinstance(st, dict) or st.get("status") != "failed" or not st.get("runner_live"):
+        return False
+    r = Path(r)
+    if require_running_steps and live_work_step_count(
+            st, gate_close=latest_gate_close_event(r) is not None) < 1:
+        return False
+    if (r / "stop.request").exists():
+        return False
+    return not (honor_abort and run_abort_flag(r))
+
+
+def held_run_still_working(r, st):
+    """True when a run reads `held` while sibling steps are still running.
+
+    The status word stays `held` (the run belongs in the needs-you group with
+    its gate question); the API stamps nodes_running so the desktop can show
+    the live step count and keep the clock moving. A quiet held run has no
+    running step and stays byte-identical to main. A pending stop.request is
+    already closing the run: main adds neither the count nor a moving clock,
+    so the stamp is suppressed until the runner consumes it.
+    """
+    if (not isinstance(st, dict) or st.get("status") != "held"
+            or running_step_count(st) < 1):
+        return False
+    return not (Path(r) / "stop.request").exists()
 
 
 # ---------- T15 / w1-14: the liveness shadow (read-only, additive) ----------
@@ -9513,7 +9634,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     """Derived truth of a run dir: status, per-node status, held gate meta.
     status: pending|running|interrupted|held|done|partial|failed|stopped.
     'interrupted' has unfinished work but NO verified runner; only wait/release/amend
-    explicitly resume it. A later amend demotes a stopped run to interrupted.
+    explicitly resume it. A stopped run stays `stopped` after an amend, until the
+    wait that follows it boots a runner.
     'partial' (est-3acn) is a RunBudget-capped run that finalized gracefully:
     every committed output is preserved, the ledger names what never launched."""
     stored_graph = jload(r / "graph.json")
@@ -9748,6 +9870,31 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                 held = None
         elif not (r / "events.jsonl").exists() and not (r / "wf.pid").exists():
             status = "pending"
+    _gate_close_ev = latest_gate_close_event(r, events_bytes=events_bytes)
+    if (status == "failed" and live and _gate_close_ev is None
+            and not (r / "stop.request").exists() and not run_abort_flag(r)):
+        # A failed rollup (one node failed, siblings still owned by the runner)
+        # skips the gate arm above, so an armed machine wait gate would look
+        # like a plain pending node. Surface the SAME parked face the held/
+        # running arm stamps for EVERY ready armed wait gate — an operator
+        # gate declared first must not hide an independent timer. Only a valid,
+        # non-ended parked mirror proves the runner armed the gate; an
+        # operator hold has no `wait` and is not stamped. Once the current
+        # execution has published a terminal close (run.blocked and friends,
+        # ended by run.resumed / gate.released / graph.reloaded), the runner
+        # is in its terminal handoff (wake ladder, finalize), not scheduling
+        # gates: a retained mirror proves nothing there and main keeps the
+        # plain pending face. A doomed run (stop.request, abort flag) keeps
+        # main's pending detail and blocker.
+        for _fg in graph["nodes"]:
+            if (kind(_fg).spawns is not False or states[_fg["id"]] != "pending"
+                    or not deps_ok(_fg) or not _fg.get("wait")
+                    or gate_answer_valid(r, _fg, byid, fp_memo, legacy_memo) is not None):
+                continue
+            _pk = jload(r / "gates" / f"{_fg['id']}.parked.json", {}) or {}
+            if (record_efp_valid(_pk, byid, _fg, "_def", memo=fp_memo)
+                    and not park_mirror_ended(_pk)):
+                nodes[_fg["id"]]["parked"] = {k: v for k, v in _pk.items() if k != "_def"}
     # P1: nearest unfinished ancestors with their state, derived here, never stored.
     meta = {}
     for n in graph["nodes"]:
@@ -11229,6 +11376,11 @@ def run_summary(runs, executed=None, live=None):
     counts = {"running": 0}
     for run in runs:
         status = run["status"]
+        # A live failed rollup is presented (and counted) as running: the
+        # terminal stamp is false for it across the whole census, so the
+        # summary is independent of which page a client happened to load.
+        if status == "failed" and run.get("terminal") is False:
+            status = "running"
         counts[status] = counts.get(status, 0) + 1
     if executed is not None:
         counts["executed"] = executed
