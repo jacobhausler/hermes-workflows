@@ -164,7 +164,8 @@ def main():
     # ---------------- E: both flags on one argv ----------------
     with tempfile.TemporaryDirectory(prefix="indir-both-") as t:
         run, seen, _events = run_graph(Path(t), "both", dict(SOLO, name="both"),
-                                       {"IN_CAP": "1", "MANAGED_CAP": "1"})
+                                       {"IN_CAP": "1", "MANAGED_CAP": "1",
+                                        "WORKFLOW_CHILD_MANAGED": "1"})
         check("E one child spawned", len(seen) == 1, seen)
         c = seen[0] if seen else {}
         argv = c.get("argv", [])

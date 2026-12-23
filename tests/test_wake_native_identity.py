@@ -100,7 +100,10 @@ class AdmissionIdentity(unittest.TestCase):
             with self.subTest(module_missing=module is None):
                 with patch.dict(sys.modules, {'hermes_cli': package, 'hermes_cli.gateway_client': module}), patch.object(native, 'discover', return_value='discovered-endpoint'):
                     result = native.deliver(SID, 'wake', 'stable-input-id', '/home')
-                self.assertEqual(result, {'outcome': 'retry', 'reason': 'transport_error'})
+                self.assertEqual(result['outcome'], 'retry')
+                self.assertEqual(result['reason'],
+                                 'transport_error:ModuleNotFoundError' if module is None
+                                 else 'transport_error:ImportError')
 
     def test_transport_error_does_not_retain_raw_secret(self):
         result = self.send(Client(failure=RuntimeError('Bearer private-credential-in-exception')))
@@ -129,7 +132,7 @@ class ReasonBoundary(unittest.TestCase):
         for secret in ('CanaryCredential_749_DoNotRetain', 'ghp_749CanaryDoNotRetainXYZ'):
             with self.subTest(secret=secret):
                 result = self.send(Client(failure=RuntimeError(secret)))
-                self.assertEqual(result, {'outcome': 'retry', 'reason': 'transport_error'})
+                self.assertEqual(result, {'outcome': 'retry', 'reason': 'transport_error:RuntimeError'})
 
     def test_rpc_error_type_still_yields_its_full_string_code(self):
         class GatewayRPCError(Exception):
@@ -170,13 +173,14 @@ class ReasonBoundary(unittest.TestCase):
 
     def test_rpc_error_unlisted_text_is_not_echoed_by_deliver(self):
         result = self.send(Client(failure=self.rpc_error('ghp_749CanaryDeadBeef')))
-        self.assertEqual(result, {'outcome': 'retry', 'reason': 'transport_error'})
+        self.assertEqual(result, {'outcome': 'retry', 'reason': 'transport_error:GatewayRPCError'})
         self.assertNotIn('749Canary', str(result))
 
     def test_rpc_error_allowlisted_codes_still_yield_their_names(self):
         for code in ('permission_denied', 'not_found', 'session_locked',
                      'session_busy', 'runtime_coordination_required',
-                     'request_failed', 'unknown_method'):
+                     'request_failed', 'unknown_method',
+                     'unsupported_control'):
             with self.subTest(code=code):
                 self.assertEqual(native._reason(self.rpc_error(code)), code)
 
