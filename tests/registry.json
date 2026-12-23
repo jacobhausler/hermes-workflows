@@ -2088,6 +2088,13 @@
     "after": []
   },
   {
+    "case": "test_owner_turn_gate_dial_age_vah8c.py",
+    "tier": 1,
+    "burn": "est-vah8c",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_pack_provenance_w2n05.py",
     "tier": 1,
     "burn": "w2n05",
