@@ -404,7 +404,13 @@ def row_R3_quiet(home):
           json.dumps(evs[:1]))
     check("R3 the window is the bound, and bounded",
           0.4 <= proof.get("waited_s", 0) <= 3.0, repr(proof.get("waited_s")))
-    check("R3 the wall paid the window once", waited < 5.0, f"{waited:.2f}s")
+    # No wall bound here: the driver wall includes process/harness overhead and
+    # reds under CI co-residency (measured 9.18 s against 5 s while the
+    # engine's own recorded proof window stayed 0.401 s). The rule is that the
+    # bounded window was paid ONCE: one retry event and one respawn call.
+    check("R3 the wall paid the window once",
+          len(evs) == 1 and len(calls) == 1,
+          f"retry_events={len(evs)} respawn_calls={len(calls)} wall={waited:.2f}s")
 
 
 def row_R4_no_open_row(home):

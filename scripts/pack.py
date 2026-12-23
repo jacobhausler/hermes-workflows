@@ -490,9 +490,12 @@ DENIED_PATHS = frozenset({
 # tests/test_wfcommon_contract_pins_batch16.py; no removals or mode changes; 766 members.
 # est-l2ngj: one added member tests/test_wait_checks_concurrent_l2ngj.py (parked
 # until_argv check gates poll concurrently); no removals or mode changes; 767 members.
+# est-pz7hm: one added source member tests/test_est_pz7hm_stop_cancel_steer.py;
+# no removals or mode changes. Merged with main (est-l2ngj): both additive; 768 members.
 # est-043wk: one added member tests/test_read_side_043wk.py (read-side: memo, bounded
-# cache, delta amend rows, overview + node detail); no removals or mode changes; 768 members.
-APPROVED_MEMBERS_SHA256 = "463a6ef9f8e7f329b5f4733d2fa8b8c2742346104be4570f1ff6fce49a0ec46c"
+# cache, delta amend rows, overview + node detail); no removals or mode changes.
+# Merged with main (est-pz7hm): both additive; 769 members.
+APPROVED_MEMBERS_SHA256 = "5a86b5839c12908268d71933172f2bf74b329751c81ca9cde10152b6a84010d7"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

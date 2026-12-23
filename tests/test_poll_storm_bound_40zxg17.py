@@ -447,8 +447,17 @@ try:
               len(connects) == 3 and outs == [False, False, False],
               f"connects={len(connects)} out={outs}")
         writer.rollback()                     # the writer lets go
+        # A monitor poll re-stamps its demand stamp on EVERY poll. The stamp
+        # from C3 was taken before the rollback I/O; the fold window is only
+        # 2 * BUDGET_CUE_POLL_S, so a slow release must not decide whether
+        # the next fold is due. Re-stamp here exactly as the next monitor
+        # poll would, independent of wall time.
+        with wf._CUE_LOCK:
+            _fn = wf._CUE_FETCHERS.get(c_key, (None, None))[0]
+            if _fn is not None:
+                wf._CUE_FETCHERS[c_key] = (_fn, time.monotonic())
         f2 = threading.Thread(target=wf._cue_fold_due, daemon=True)
-        f2.start(); f2.join(8)
+        f2.start(); f2.join(15)
         _cue("cnode-a"); _cue("cnode-b"); _cue("cnode-c")
     cue_s = time.monotonic() - t_start
     writer.close()

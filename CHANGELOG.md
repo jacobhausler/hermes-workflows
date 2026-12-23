@@ -5,6 +5,34 @@ release it describes. Paths named below (`tests/…`, `scripts/…`) are that tr
 addresses, not members of the current release ZIP; links are still resolved by
 tests/test_docs_surface_drift.py. -->
 
+## 2.9.2
+
+- engine: graph_fingerprint documents and pins last-wins handling of malformed duplicate-id graphs (earlier duplicates ignored; such graphs are refused by admission validation).
+
+- fix(engine): the owner-turn gate's absent-endpoint fossil check reads the lane rows after the cancel dial, so a row that keeps billing during a slow dial is not treated as stale and a second writer never enters the lane (est-vah8c).
+
+- door: provider checks now ask Hermes's names-only `list_authenticated_providers` call instead of reading the credential pool, OAuth state or vendor CLI logins. The call runs in a killable child process bounded to 5 s — killed and reaped on timeout, so no probe work, credential-file open or HERMES_HOME write continues after the read returns — and runs at most once per launch; an unknown answer never refuses a launch, and the plugin keeps provider names and model-id shapes only.
+
+- test: the concurrent timer-gate test runs each graph in its own fresh process on a controlled scheduler clock and judges releases by journal order and the engine's recorded deadline, so whole-second event timestamps, thread latency, and runner-daemon leaks cannot redden it.
+
+- Exec nodes now require a per-run human approval bound to the exact argv, directory, environment variable names and stdin before the run is written (door approval prompt; `error_type: exec_approval_required` when refused or unanswerable), and the runner refuses an unapproved node as `precondition` with a message naming the command and how to allow it. The exec child environment is reduced to a fixed short list (`PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `TZ`, `HERMES_HOME`, `HERMES_WF_RUN_DIR`, `HERMES_WF_RUN_ID`) plus the node's new `env` name list, so runner-environment secrets never reach the command; `amend` re-asks only changed command identities, `dispatch` asks once per batch, and `include` is expanded before approval.
+
+- Check gates (`wait.until_argv`) now park concurrently, like timer gates: every
+  parked check gate is polled at its own `every_s` until it releases, fails,
+  times out or the run stops, even with many check gates, amend reloads, or a
+  slow probe. Each probe runs in its own thread so a slow check (up to
+  `check_timeout_s`) never delays sibling gates or ready agents. A probe still
+  in flight is killed with its process group on stop, operator release, timeout,
+  watchdog settlement, amend reload/removal and runner exit; the parked mirror
+  keeps park_gate's shape and adds `probing_since` only while a probe is live
+  (dropped on every exit that kills a probe). A probe killed while in flight
+  leaves its own evidence — exit -9, budget, killed line — in the timeout record
+  and the mirror, never an earlier attempt's exit.
+  Status flags a parked check whose `next_at` is overdue by more than two
+  periods, never while a probe is in flight.
+
+- Added direct contract pins for `wfcommon.inbox_line`, `wfcommon.retry_window_entry`, `wfcommon.stamp_error_examples`, `wfcommon.park_mirror_ended` and `wfcommon.workflow_session_identity` — the steering-row size refusal, the retry-window generation reset, the rejection-envelope `example` default, the ended-park mirror predicate and the persisted session-title identity parser.
+
 ## 2.9.1
 
 - An answered deferred hold is now consumed before an earlier-declared unanswered hold is parked (est-aszfy). The re-entry deferred pick prefers an answered deferred gate, so a later-declared released hold commits, its descendants run, and only then does the run settle `held at` the unanswered hold — declaration order holds within each class. The gate pick keeps main's declaration order and no longer pre-scans or predicts what the service would do; the real gate service decides. Every ready, unanswered hold is announced exactly once, on the pass that first picks it — live or quiescent — so an owner sees every waiting question at once and a hold's `hold_timeout` clock starts when it is asked; the park itself defers to the re-entry, which parks the hold only once the rest of the graph can no longer progress. The unchanged earlier hold is announced once per runner across a same-runner quiescent handoff.

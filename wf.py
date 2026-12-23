@@ -7423,6 +7423,8 @@ def _lane_kill_sweep(run, meta):
 # proof gate in front of every re-drive. The authority is the sessions row
 # read from the seat DB — never guessed, like the #102 message probe.
 OWNER_TURN_CANCEL_S = 12.0   # same bound as the door's stop dial (GATEWAY_CANCEL_BUDGET_S)
+TURN_CANCEL_RETRY_MAX = 3    # est-pz7hm: bounded re-dial attempts on unresolved rows
+TURN_CANCEL_RETRY_SLEEP_S = 0.2
 _TURN_SETTLED = ("settled", "revived_settled")   # wake-native-cancel/v1 —
 # NOT "stale": that verdict means "the turn had already moved past the fence,
 # we touched nothing" (est-orcj9.121), a claim about the fence, never an idle
@@ -7613,7 +7615,7 @@ def _turn_last_activity_age(rows):
     return max(0.0, time.time() - max(vals))
 
 
-def _turn_dial(meta, rows, home):
+def _turn_dial(meta, rows, home, budget_s=None):
     """Dial the merged cancel (#874) for the lane's open rows. Never raises:
     cancel_attempts is a contract-quiet reporter; a missing seam is a verdict
     of None, not a swallowed error. est-sy342.102 F4: wake_native's
@@ -7630,10 +7632,61 @@ def _turn_dial(meta, rows, home):
     try:
         res = cancel([{"session_id": x["session_id"], "title": x["title"]}
                       for x in rows], Path(home),
-                     budget_s=_owner_turn_cancel_s(meta)) or {}
+                     budget_s=_owner_turn_cancel_s(meta) if budget_s is None else budget_s) or {}
     except Exception:
         return None
     return res
+
+
+def _turn_cancel_row_done(rep):
+    """A row's cancel verdict is final when settled (idle readback) or the
+    fence moved (stale); every other outcome stays open for the bounded retry."""
+    if not isinstance(rep, dict):
+        return False
+    return rep.get("outcome") in _TURN_SETTLED or rep.get("outcome") == "stale"
+
+
+def _turn_dial_retry(meta, rows, home, why):
+    """Dial until every row is settled/stale or ONE bounded window closes.
+
+    est-pz7hm: a single pass used to lose a cancel to a transient transport
+    fault and let the gateway turn run on. The runner now re-dials unresolved
+    rows (at most TURN_CANCEL_RETRY_MAX attempts inside the owner_turn_cancel_s
+    window) and returns the merged per-title reports plus `attempts`."""
+    deadline = time.monotonic() + _owner_turn_cancel_s(meta)
+    merged, order, pending = {}, [x["title"] for x in rows], list(rows)
+    attempts, last = 0, None
+    while pending and attempts < TURN_CANCEL_RETRY_MAX:
+        if attempts and time.monotonic() >= deadline:
+            break
+        rem = deadline - time.monotonic()
+        budget = (_owner_turn_cancel_s(meta) if attempts == 0
+                  else min(_owner_turn_cancel_s(meta), max(0.05, rem)))
+        reps = _turn_dial(meta, pending, home, budget_s=budget)
+        attempts += 1
+        if reps is None:
+            last = None
+            break
+        if not isinstance(reps, dict):
+            break
+        last = reps
+        for rep in reps.get("sessions") or []:
+            if isinstance(rep, dict) and isinstance(rep.get("title"), str):
+                merged[rep["title"]] = dict(rep)
+        if reps.get("endpoint") is False:
+            break
+        pending = [x for x in rows if not _turn_cancel_row_done(merged.get(x["title"]))]
+        if pending:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            time.sleep(min(TURN_CANCEL_RETRY_SLEEP_S, left))
+    if not isinstance(last, dict):
+        return last
+    out = dict(last)
+    out["sessions"] = [merged[t] for t in order if t in merged]
+    out["attempts"] = attempts
+    return out
 
 
 def _stamp_kill_mirror(meta, reports, why):
@@ -7940,8 +7993,12 @@ def _end_run_turns(meta, why="term"):
             if isinstance(r[0], str) and r[0]]
     if not rows:
         return
-    reports = _turn_dial(meta, rows, db.parent)
+    reports = _turn_dial_retry(meta, rows, db.parent, why)
     _stamp_kill_mirror(meta, reports, why)   # F7: same mirror from the term path
+    try:
+        wfcommon.record_turn_cancel(run, why, reports)
+    except Exception:
+        pass
     log(run, "runner.turn_cancel", why=why,
         dialed=[x["title"] for x in rows], cancel=reports)
     # est-sy342.113 (cure b): the exit dial above REPORTS, it does not VERIFY,
@@ -11553,7 +11610,12 @@ def _child_managed_requested(meta):
     # WORKFLOW_CHILD_MANAGED=0 is the operator off-switch (the ONLY off value):
     # it turns the feature off WITHOUT spawning the probe subprocess — an operator
     # disabling the feature must not keep paying for its measurement. Unset or
-    # any other value means auto: the measured capability decides.
+    # any other value means auto: the measured capability decides. Managed
+    # children are the default because out-of-process turns held owner control
+    # latency at 42 ms against 3.7 s in process at 24 children (est-sy342.127).
+    # Hermes core gives a managed worker no steer seam (session.steer answers
+    # `unsupported_control`), so a steer to a managed child queues in the run
+    # inbox instead of joining its running turn; wake_native names that refusal.
     #
     # FU-4: whichever way the question is answered, the runner says so ONCE in
     # events.jsonl. The latch rides the run's own meta (not a process global): a
@@ -19427,6 +19489,16 @@ def main(run_id):
         # leg of tests/test_wake_exit_502_orcj157.py). One path, one owner.
         raise
     finally:
+        # est-pz7hm: dial the run's open gateway turns WHILE the interpreter is
+        # healthy. The atexit registration runs after concurrent.futures has
+        # shut its default executor, so Hermes core's connect_gateway ticket
+        # hop (hermes_cli/gateway_client.py:394 asyncio.to_thread) raises
+        # RuntimeError: cannot schedule new futures after interpreter shutdown
+        # there; every runner exit used to lose its cancel that way. Running
+        # the same cleanup here (idempotent via _term_done) logs term:runner_exit
+        # and leaves atexit a no-op.
+        try: _runner_term_cleanup(meta, "runner_exit")
+        except Exception: pass
         # #61c last-resort net (all three exits + crash): a runner-adopted
         # orphan dies with its runner — done, blocked, stuck, crashed — never
         # into the next generation, where the next boot sweep would pay for

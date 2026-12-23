@@ -6098,6 +6098,9 @@ def _act_status_core(args, _derived=None):
     # state dict without the stamp gains no key.
     if st.get("observed_at") is not None:
         out["observed_at"] = st["observed_at"]
+    _turns_running = _common.turn_cancel_active(r)
+    if _turns_running:
+        out["turns_running"] = _turns_running
     if full:
         # T15 (w1-14): the read-only liveness shadow — additive on the
         # no-compaction verb ONLY (default reads stay byte-identical), and never
@@ -7227,7 +7230,7 @@ def _stop_custody(r, node=None):
             e["session_id"] = ident[0]
     return out + dead
 
-def _gateway_cancel_suffix(custody):
+def _gateway_cancel_suffix(custody, run=None, why="stop"):
     """Dial the canonical cancel for captured custody and compose the truthful
     reply-note suffix (empty string = nothing to say: no launch-proven
     children). Absent/ambiguous custody refuses the DIAL for that lane and is
@@ -7249,9 +7252,9 @@ def _gateway_cancel_suffix(custody):
         if e.get("refuse"):
             refused.append(e["refuse"])
             continue
-        ident, why = _steer_session_row(e["title"])
+        ident, why_row = _steer_session_row(e["title"])
         if ident is None:
-            refused.append(why)
+            refused.append(why_row)
             continue
         if ident[0] != e["session_id"]:
             refused.append("custody changed: another open session row under the launched title")
@@ -7266,8 +7269,17 @@ def _gateway_cancel_suffix(custody):
         else:
             reports = cancel(entries, _common.hermes_home(),
                              budget_s=GATEWAY_CANCEL_BUDGET_S) or {}
-    parts = []
+    node_by_title = {e.get("title"): e.get("node") for e in entries if e.get("title")}
     reports = reports or {}
+    for _s in reports.get("sessions") or []:
+        if isinstance(_s, dict) and not _s.get("node"):
+            _s["node"] = node_by_title.get(_s.get("title"))
+    if run is not None:
+        try:
+            _common.record_turn_cancel(run, why, reports)
+        except Exception:
+            pass
+    parts = []
     sess = reports.get("sessions") or []
     if sess and reports.get("endpoint"):
         settled = [s for s in sess if s.get("outcome") == "settled"]
@@ -7285,7 +7297,14 @@ def _gateway_cancel_suffix(custody):
             seg.append(f"{len(stale)} stale-generation (the turn had already moved)")
         if unres:
             reasons = "; ".join(sorted({str(s.get("reason") or "unknown") for s in unres}))
-            seg.append(f"{len(unres)} unresolved ({reasons})")
+            named = []
+            for s in unres[:5]:
+                title = s.get("title") or s.get("session_id") or "unknown turn"
+                node = node_by_title.get(s.get("title"))
+                named.append(f"{node} ({title})" if node and title != node else str(title))
+            more = f"; +{len(unres) - 5} more" if len(unres) > 5 else ""
+            seg.append(f"{len(unres)} unresolved ({reasons}): "
+                       + ", ".join(named) + more)
         cancelled = sum(len(s.get("cancelled_admissions") or []) for s in sess)
         if cancelled:
             seg.append(f"{cancelled} observed queued admission(s) cancelled")
@@ -8286,7 +8305,7 @@ def act_stop(args):
     # runner/respawned runner does to the child processes, the canonical turns
     # belong to the gateway and only this dial stops them (the 12-08 field
     # shape: CLI dead, turn alive, stop replied ok).
-    cancel = _gateway_cancel_suffix(custody)
+    cancel = _gateway_cancel_suffix(custody, r, why="stop")
     # est-gexk5 (sibling sweep of #518; #518 R8 adversary review): promise only
     # observed effect — recheck the marker itself rather than trust the mode
     # string. The est-3acn branch answers "consumed" for a run that closed
@@ -8397,7 +8416,7 @@ def act_kill(args):
                     "and the run continue. An explicit redrive of this failed lane retires its kill marker."
                     # est-orcj9.121: and the KILLED lane's canonical gateway turn is dialled to
                     # a stop — one lane's custody only; the sibling lanes keep their turns.
-                    + _gateway_cancel_suffix(custody)}
+                    + _gateway_cancel_suffix(custody, r, why="kill")}
 
 _REDRIVE_MODES = ("same-fingerprint-resume", "new-fingerprint-rerun")
 
