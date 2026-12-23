@@ -17729,8 +17729,8 @@ def main(run_id):
         check-success already do. The killed probe's own evidence lands in
         `last` first, so the mirror never pairs an earlier attempt's exit with
         this attempt's number."""
-        _inflight = bool(st.get("probing") or st.get("probe_thread") is not None)
         _armed_check_kill(st)
+        _inflight = bool(st.get("probing"))   # a probe that never stored
         if _inflight:
             st["last"] = _armed_check_killed_last(st, why="when the park ended")
         st["probing"] = False
@@ -18489,9 +18489,8 @@ def main(run_id):
             if _cnow >= _cst["deadline"]:
                 # the deadline ends the park now, probe or not: kill a probe
                 # still in flight before the failed record lands
-                _cdead = bool(_cst.get("probing")
-                              or _cst.get("probe_thread") is not None)
                 _armed_check_kill(_cst)
+                _cdead = bool(_cst.get("probing"))   # a probe that never stored
                 _cst["probing"] = False
                 _cst["probing_since"] = None
                 if _cdead:
