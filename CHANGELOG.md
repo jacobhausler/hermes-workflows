@@ -42,6 +42,8 @@ tests/test_docs_surface_drift.py. -->
 
 - Fix: a rework re-review that was killed together with its runner is started again on resume. Before, the leftover `running` marker held the node forever and the run closed `graph stuck` (est-klztj).
 
+- fix(wait): a timer gate without `timeout_s` gets a default deadline never earlier than its `wait_s` (one shared `wfcommon.gate_wait_timeout_s` helper drives both park sites; `until_argv` checks keep the 3600 s default); an explicit `timeout_s` at or below `wait_s` is refused at validate, run and amend naming both numbers, while an already-admitted run's persisted graph resumes unchanged (est-5eutp).
+
 - Fix: a run whose rework review committed a HOLD while its lane was still retiring can no longer end `graph stuck` before the rework round opens (est-x6v14). The guard-trip branch now marks the carrier and target running like the frozen cone, so the pass re-derives when the lane retires and the next pass opens the round face. `tests/test_rework_loop_459.py` leg6 now forces the commit->pop window deterministically, and leg7 pins the live-target variant.
 
 - Release versions: the `bump:` label of a changelog fragment now decides between patch and minor, so a small feature or a new graph key can ship in a patch release. A fragment without a label is read as before, and a breaking claim is still major whatever the label says.

@@ -873,7 +873,14 @@ def own_table_memo(byid, node):
 
 
 def graph_fingerprint(graph, *, rule=FP_RULE_VERSION):
-    """Stable signature of the node definitions that a runner verdict describes."""
+    """Stable signature of the node definitions that a runner verdict describes.
+
+    Duplicate node ids are malformed input (validate_graph_errors refuses them),
+    not a supported graph shape.  On such a graph the rule is last-wins: nodes
+    are read through a byid table built in list order, so the LAST definition of
+    a repeated id is the one fingerprinted, both as a root and as an `after`
+    ancestor, and earlier duplicates are ignored.
+    """
     nodes = (graph or {}).get("nodes")
     if not isinstance(nodes, list) or any(not isinstance(n, dict) or not n.get("id") for n in nodes):
         return None
