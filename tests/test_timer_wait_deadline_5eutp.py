@@ -140,10 +140,13 @@ try:
 
     # 2. validate, run and amend all refuse the bad pair at the door
     bad = timer_graph({"wait_s": 7200, "timeout_s": 3600}, "bad-timer")
-    errs = W.validate_graph_errors(copy.deepcopy(bad))
+    errs = W.validate_graph_errors(copy.deepcopy(bad), admission=True)
     er = next((e for e in errs if e.get("field") == "wait.timeout_s"), None)
     check(er is not None and "3600" in er["msg"] and "7200" in er["msg"],
-          "validate_graph_errors refuses wait.timeout_s naming both numbers", errs)
+          "validate_graph_errors (admission) refuses wait.timeout_s naming both numbers", errs)
+    check(W.validate_graph_errors(copy.deepcopy(bad)) == [],
+          "persisted-graph re-validation (admission=False) does not strand an admitted pair",
+          W.validate_graph_errors(copy.deepcopy(bad)))
     door = load_door()
     vout = door.act_validate({"graph": copy.deepcopy(bad)})
     verr = next((e for e in vout.get("errors", []) if e.get("field") == "wait.timeout_s"), None)
@@ -273,6 +276,81 @@ try:
     omir = json.loads((orun / "gates" / "g.parked.json").read_text())
     check(float(omir.get("deadline", -1)) == persisted_deadline,
           "resumed park keeps the persisted deadline byte-for-byte", omir)
+
+    # 7. a main-written run whose admitted graph carries an explicit timeout_s at
+    # or below wait_s resumes through the full runner: the persisted gate and its
+    # mirror are untouched, the independent sibling completes, and the timer ends
+    # at its ORIGINAL persisted 3600 s deadline (admission=False on boot).
+    legacy_gate = {"id": "clock_gate", "type": "gate",
+                   "wait": {"wait_s": 20400, "timeout_s": 3600}}
+    legacy_nodes = [
+        {"id": "sibling", "type": "echo", "output": {"sibling": True}},
+        legacy_gate,
+        {"id": "descendant", "type": "echo", "after": ["clock_gate"],
+         "output": {"descendant": True}},
+    ]
+    lrun, _lg = mkrun("legacy-explicit-timeout", legacy_nodes)
+    lstart = 1480000000.0
+    ldeadline = lstart + 3600.0
+    lface = {"_def": W.efp({"clock_gate": legacy_gate}, legacy_gate),
+             "fp_rule_version": W.FP_RULE_VERSION, "kind": "timer", "attempt": 0,
+             "started": lstart, "deadline": ldeadline, "next_at": None,
+             "owner_routing": {"owner": None, "dispatched_by": None, "conflicts": []}}
+    (lrun / "gates" / "clock_gate.parked.json").write_text(json.dumps(lface))
+
+    class ResumeClock(FakeTime):
+        def __init__(self, t0, jumps):
+            super().__init__(t0)
+            self._jumps = iter(jumps)
+
+        def __getattr__(self, key):
+            return getattr(time, key)
+
+        def monotonic(self):
+            return time.monotonic()
+
+        def sleep(self, s):
+            if sys._getframe(1).f_code.co_name in ("park_gate", "_await_any"):
+                step = next(self._jumps, None)
+                self.now = step if step is not None else self.now + max(float(s), 0.02)
+            else:
+                time.sleep(s)
+
+    lclock = ResumeClock(lstart + 3598.0, [lstart + 3599.75, ldeadline, lstart + 20400])
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+    with patch.object(wf, "time", lclock):
+        lout = wf.main(lrun.name)
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    lev = events(lrun)
+    _lgp = lrun / "nodes" / "clock_gate.json"
+    lgrec = json.loads(_lgp.read_text()) if _lgp.exists() else {}
+    lmir = json.loads((lrun / "gates" / "clock_gate.parked.json").read_text())
+    lst = W.run_state(lrun)
+    check("graph invalid" not in str(lout) and lout == "blocked by failed clock_gate",
+          "a legacy explicit-timeout graph boots and blocks on its failed timer", lout)
+    check(lst["nodes"]["sibling"]["status"] == "done",
+          "the independent sibling completes on resume", lst.get("nodes"))
+    check(lst["nodes"]["clock_gate"]["status"] == "failed"
+          and "timed out after 3600s" in str(lgrec.get("error", "")),
+          "the legacy timer ends at its original persisted 3600 s timeout", lgrec)
+    check(lmir.get("state") == "timeout"
+          and float(lmir.get("deadline", -1)) == ldeadline
+          and float(lmir.get("started", -1)) == lstart,
+          "the resumed mirror keeps its original start/deadline wall", lmir)
+    check(not any(e.get("event") == "gate.parked" for e in lev),
+          "resuming the legacy park does not re-log gate.parked",
+          [e.get("event") for e in lev])
+    check(any(e.get("event") == "gate.wait_timeout" and e.get("node") == "clock_gate"
+              for e in lev),
+          "the legacy timer records gate.wait_timeout at 3600 s",
+          [e.get("event") for e in lev])
+    check(lst["nodes"]["descendant"]["status"] == "pending",
+          "the descendant of the failed timer stays pending", lst.get("nodes"))
 finally:
     shutil.rmtree(SCRATCH, ignore_errors=True)
 
