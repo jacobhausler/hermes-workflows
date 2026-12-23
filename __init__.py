@@ -7521,12 +7521,14 @@ def act_steer(args):
     if managed is not None:
         # est-pz7hm: the line is addressed to this exact live managed spawn;
         # the child's tool-result hook hands it over at its next boundary.
-        # (The child logs steer.delivered with the time when it does; a node
-        # that ends first is reported steer.not_delivered.)
+        # Delivery is only recorded when the hook actually hands it over; a
+        # node that ends first is reported steer.not_delivered (runner sweep).
         return {"ok": True,
-                "delivery": f"delivered at the next tool boundary of {node['id']} "
-                            f"(live managed child, attempt {managed['attempt']}); "
-                            f"the line is addressed to this exact run/node/index/attempt"}
+                "delivery": f"queued for the next tool boundary of {node['id']} "
+                            f"(live managed child, attempt {managed['attempt']}); the child's "
+                            f"tool-result hook hands it over once at that boundary, and if the "
+                            f"child ends first it is reported not delivered (steer.not_delivered); "
+                            f"addressed to this exact run/node/index/attempt"}
     if node_status == "running":
         # A verified live child pulls at its NEXT inbox call; lines it never
         # pulled are still baked into the node's next spawn. Both facts, no hedging.
@@ -9415,13 +9417,6 @@ _STEER_INBOX_SIG_CAP = 256
 _STEER_LINE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
-def _steer_split_stem(stem):
-    base, dot, idx = str(stem).rpartition(".")
-    if dot and idx.isdigit():
-        return base, int(idx)
-    return str(stem), None
-
-
 def _steer_spawn_record(run, skey):
     """The node record whose skey equals *skey* (the spawn identity join)."""
     try:
@@ -9437,44 +9432,109 @@ def _steer_spawn_record(run, skey):
     return None, None
 
 
+def _steer_record_identity(run, stem):
+    """(node_id, index) for record stem *stem* under the run's legal graph ids.
+
+    Aggregate wins (a node literally named `stage.1` owns `stage.1.json`),
+    then a fan's ledger name via `fan_item_record_id` (a fans' item record is
+    `<full node id>.<decimal index>.json`). Never a blind last-dot split —
+    that misread legal dotted-digit node ids as another node's item.
+    None when the graph is unreadable or attributes the file to no node."""
+    try:
+        g = json.loads((Path(run) / "graph.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    nodes = g.get("nodes") if isinstance(g, dict) else None
+    if not isinstance(nodes, list):
+        return None
+    byid = {n["id"]: n for n in nodes
+            if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    if not byid:
+        return None
+    if stem in byid:
+        return stem, None
+    name = f"{stem}.json"
+    for nid, n in byid.items():
+        if not isinstance(n.get("fanout"), dict):
+            continue
+        try:
+            idx = _common.fan_item_record_id(nid, name)
+        except Exception:
+            idx = None
+        if idx is not None:
+            return nid, int(idx)
+    return None
+
+
 def _steer_session_context(session_id):
     """Identity of THIS workflow child: {run, stem, node, index, attempt, title}
-    or None. Resolved once per session from the state.db title join and cached
-    (bounded): a managed worker carries no runner env pins. Requires a managed
-    spawn record whose launched title equals this session's title — in-process
-    children are served by the gateway steer path, never this hook."""
+    or None. Resolved from the state.db title join and cached (bounded) ONLY on
+    a confirmed verdict: a read fault, absent/uncommitted session row or an
+    uncommitted spawn record is re-probed at the next tool boundary (never
+    cached as a permanent negative). Requires a managed spawn record whose
+    launched title equals this session's title — in-process children are
+    served by the gateway steer path, never this hook."""
     if not isinstance(session_id, str) or not session_id:
         return None
-    cached = _STEER_SESSION_CACHE.get(session_id)
-    if cached is not None:
-        return cached or None
-    ctx = None
+    if session_id in _STEER_SESSION_CACHE:
+        cached = _STEER_SESSION_CACHE[session_id]
+        return cached if isinstance(cached, dict) else None
     try:
         title = _common.session_title(session_id)
-        if isinstance(title, str) and title.startswith("wf:"):
-            skey, sep, tail = title.rpartition("#a")
-            if sep and tail.isdigit():
-                parts = skey.split(":")
-                if len(parts) >= 4:
-                    try:
-                        run = _common.find_run(_valid_run_id(parts[1]))
-                    except ValueError:
-                        run = None
-                    if run is not None and (run / "run.json").is_file():
-                        rec, path = _steer_spawn_record(run, skey)
-                        if isinstance(rec, dict) and rec.get("managed") is True:
-                            launched = _common._launched_title(rec)
-                            if isinstance(launched, str) and launched == title:
-                                stem = path.name[:-len(".json")]
-                                node_id, index = _steer_split_stem(stem)
+    except Exception:
+        return None                     # read fault: never cache, re-probe next call
+    if not isinstance(title, str) or not title:
+        return None                     # missing/uncommitted row: re-probe next call
+    verdict = None                      # None = unknown, do not cache
+    ctx = None
+    if not title.startswith("wf:"):
+        verdict = False                 # confirmed non-workflow session
+    else:
+        skey, sep, tail = title.rpartition("#a")
+        if not (sep and tail.isdigit()):
+            verdict = False             # malformed workflow-shaped title
+        else:
+            parts = skey.split(":")
+            run = None
+            if len(parts) >= 4:
+                try:
+                    run = _common.find_run(_valid_run_id(parts[1]))
+                except ValueError:
+                    run = None
+            if run is not None and (run / "run.json").is_file():
+                rec, path = _steer_spawn_record(run, skey)
+                if isinstance(rec, dict):
+                    if rec.get("managed") is not True:
+                        verdict = False     # in-process child: gateway path owns it
+                    else:
+                        launched = _common._launched_title(rec)
+                        if isinstance(launched, str) and launched == title:
+                            stem = path.name[:-len(".json")]
+                            ident = _steer_record_identity(run, stem)
+                            if ident is not None:
+                                node_id, index = ident
                                 ctx = {"run": run, "stem": stem, "node": node_id,
                                        "index": index, "attempt": int(tail), "title": title}
-    except Exception:
-        ctx = None
-    if len(_STEER_SESSION_CACHE) >= _STEER_SESSION_CACHE_CAP:
-        _STEER_SESSION_CACHE.pop(next(iter(_STEER_SESSION_CACHE)), None)
-    _STEER_SESSION_CACHE[session_id] = ctx or False
+                                verdict = ctx
+                        # else: record/title unknown or uncommitted -> re-probe
+                # else: spawn record absent/uncommitted -> re-probe
+    if verdict is not None:
+        if len(_STEER_SESSION_CACHE) >= _STEER_SESSION_CACHE_CAP:
+            _STEER_SESSION_CACHE.pop(next(iter(_STEER_SESSION_CACHE)), None)
+        _STEER_SESSION_CACHE[session_id] = verdict
     return ctx
+
+
+def _steer_placement_ok():
+    """True unless a transform_tool_result registrant ordered ahead of ours can
+    outvote our returned string (core adopts the first string). On a swallowed
+    placement the hook claims nothing: no steer.delivered, line re-offerable."""
+    try:
+        if _notice_spool is not None:
+            return not _notice_spool.registrant_ordered_ahead(_notice_tool_result)
+    except Exception:
+        pass
+    return True
 
 
 def _steer_line_matches(msg, ctx):
@@ -9489,11 +9549,17 @@ def _steer_line_matches(msg, ctx):
     if rid is not None and rid != ctx["run"].name:
         return False
     li = msg.get("index")
+    if isinstance(li, str) and li.isdigit():
+        li = int(li)
     if li == "":
         li = None
-    if "index" in msg and li != ctx["index"]:
-        return False
-    if "index" not in msg and ctx["index"] is not None:
+    ctx_i = ctx["index"]
+    if isinstance(ctx_i, str) and ctx_i.isdigit():
+        ctx_i = int(ctx_i)
+    if "index" in msg:
+        if li != ctx_i:
+            return False
+    elif ctx_i is not None:
         return False
     la = msg.get("attempt")
     if isinstance(la, str) and la.isdigit():
@@ -9626,6 +9692,11 @@ def _steer_tool_boundary(result, session_id=None):
         return result, False
     ctx = _steer_session_context(session_id)
     if ctx is None:
+        return result, False
+    if not _steer_placement_ok():
+        # A registrant ordered ahead of ours can outvote this returned string
+        # (core adopts the first string). Claim nothing, keep the line
+        # re-offerable for the next boundary where our placement is first.
         return result, False
     out = result
     if "BAND" in out.upper():
@@ -10355,14 +10426,160 @@ def _lane_meter_write_fence(tool_name, args, session_id):
     _common.meter_append(run, stem, row)
 
 
+_INBOX_FENCE_SESSION_RUNS = {}
+_INBOX_FENCE_CACHE_CAP = 256
+_INBOX_CONTROL_NAMES = ("inbox.jsonl", "events.jsonl")
+_INBOX_CTRL_MENTION_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:[A-Za-z0-9_./-]*/)?(?:inbox|events)\.jsonl")
+_INBOX_WRITE_HINT_RE = re.compile(
+    r"(>>?|\btee\b|\bcp\b|\bmv\b|\binstall\b|\bdd\b|\btruncate\b|\bopen\s*\(|"
+    r"write_text|write_bytes|\.write\s*\(|record_io|\bappend\b|\bshutil\b|"
+    r"\brename\b|\bunlink\b|\brm\b|\bsed\b[^\n]*\s-i)", re.IGNORECASE)
+
+
+def _inbox_fence_session_run(session_id):
+    """Run dir of THIS workflow child, or None to ride. Mirrors the delete
+    fence's cached state.db title join (never caches transient db doubt)."""
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    if session_id in _INBOX_FENCE_SESSION_RUNS:
+        v = _INBOX_FENCE_SESSION_RUNS[session_id]
+        return None if v is False else v
+    v = False
+    try:
+        title = _common.session_title(session_id)
+        if isinstance(title, str) and title.startswith("wf:"):
+            skey = title.split("#a", 1)[0]
+            parts = skey.split(":")
+            if len(parts) >= 4:
+                try:
+                    run = _common.find_run(_valid_run_id(parts[1]))
+                    if (run / "run.json").is_file():
+                        v = str(run)
+                except ValueError:
+                    v = False
+        else:
+            v = False
+    except Exception:
+        v = None
+    if v is None:
+        return None
+    if len(_INBOX_FENCE_SESSION_RUNS) >= _INBOX_FENCE_CACHE_CAP:
+        _INBOX_FENCE_SESSION_RUNS.pop(next(iter(_INBOX_FENCE_SESSION_RUNS)), None)
+    _INBOX_FENCE_SESSION_RUNS[session_id] = v
+    return None if v is False else v
+
+
+def _inbox_control_target(path, run_root, workdir=None):
+    """True when *path* names a run's inbox.jsonl or events.jsonl (own run or
+    another run dir under the runs root — a sibling may not inject either)."""
+    if not isinstance(path, str) or not path.strip():
+        return False
+    try:
+        if os.path.isabs(path):
+            norm = os.path.normpath(path)
+        else:
+            cwd = workdir or os.environ.get("TERMINAL_CWD") or os.getcwd()
+            norm = os.path.normpath(os.path.join(str(cwd), path))
+    except Exception:
+        return False
+    base = os.path.basename(norm)
+    if base not in _INBOX_CONTROL_NAMES:
+        return False
+    try:
+        rr = os.path.normpath(os.path.abspath(str(run_root)))
+        if norm == os.path.join(rr, base):
+            return True
+        runs_root = os.path.normpath(os.path.abspath(str(_common.runs_root())))
+        if norm.startswith(runs_root + os.sep):
+            parent = os.path.dirname(norm)
+            if os.path.isfile(os.path.join(parent, "run.json")):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _lane_inbox_fence_verdict(tool_name=None, args=None, session_id=None, **_):
+    """Core `pre_tool_call` veto (est-pz7hm F6): a workflow child may not write
+    the run's inbox.jsonl or events.jsonl. Steer lines in the inbox are labeled
+    as owner messages by the managed-steer hook and events are the runner's
+    ledger; a child (or a fan-out sibling) writing those bytes could forge
+    owner provenance. Guard at the tool layer — text-matching, not a sandbox;
+    fail-open on any doubt. Covers write_file/patch targets and write-shaped
+    terminal/execute_code payloads naming the control files."""
+    try:
+        if not isinstance(args, dict):
+            return None
+        if tool_name in _FENCE_METER_TOOLS:
+            run_root = _inbox_fence_session_run(session_id)
+            if run_root is None:
+                rd = os.environ.get("HERMES_WF_RUN_DIR")
+                if not rd:
+                    return None
+                run_root = rd
+            if _inbox_control_target(args.get("path"), run_root,
+                                      args.get("workdir") or args.get("cwd")):
+                return {"action": "block",
+                        "message": ("lane inbox-fence: refused — a workflow child may not write "
+                                    "the run's inbox.jsonl or events.jsonl (steering lines and "
+                                    "run events are the owner/runner record; use the `workflow` "
+                                    "tool's inbox action for child steering).")}
+            return None
+        if tool_name == "terminal":
+            text = args.get("command")
+        elif tool_name == "execute_code":
+            text = args.get("code")
+        else:
+            return None
+        if not isinstance(text, str) or not text.strip():
+            return None
+        if not _INBOX_CTRL_MENTION_RE.search(text):
+            return None
+        run_root = _inbox_fence_session_run(session_id)
+        if run_root is None:
+            rd = os.environ.get("HERMES_WF_RUN_DIR")
+            if not rd:
+                return None
+            run_root = rd
+        workdir = args.get("workdir")
+        # Target-token scan is NOT enough by itself: reading the run's events is
+        # allowed; only a write-shaped payload naming the control files is refused.
+        if _INBOX_WRITE_HINT_RE.search(text):
+            if tool_name == "terminal":
+                import shlex
+                try:
+                    toks = shlex.split(text)
+                except ValueError:
+                    toks = text.split()
+                for tok in toks:
+                    cand = tok.strip("'\"()[]{},;")
+                    for ch in "<>|&":
+                        cand = cand.lstrip(ch)
+                    if cand and _inbox_control_target(cand, run_root, workdir):
+                        return {"action": "block",
+                                "message": ("lane inbox-fence: refused — a workflow child may not "
+                                            "write the run's inbox.jsonl or events.jsonl.")}
+            return {"action": "block",
+                    "message": ("lane inbox-fence: refused — a workflow child may not write "
+                                "the run's inbox.jsonl or events.jsonl (steering lines and run "
+                                "events are the owner/runner record; use the `workflow` tool's "
+                                "inbox action for child steering).")}
+    except Exception:
+        return None
+    return None
+
+
 def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
     """Core `pre_tool_call` hook: the read-only veto FIRST (a read_only node's tool
-    surface), then the delete-fence verdict, then the report-only write fence leg
-    BESIDE it (est-5k3dv.1.3). The fence leg is wrapped: an exception inside it
-    changes nothing about the call or the verdict."""
+    surface), then the inbox write fence, then the delete-fence verdict, then the
+    report-only write fence leg BESIDE it (est-5k3dv.1.3). The fence leg is
+    wrapped: an exception inside it changes nothing about the call or the verdict."""
     ro = _read_only_fence_verdict(tool_name=tool_name, args=args, session_id=session_id)
     if ro is not None:
         return ro
+    ib = _lane_inbox_fence_verdict(tool_name=tool_name, args=args, session_id=session_id)
+    if ib is not None:
+        return ib
     verdict = _lane_delete_fence_verdict(tool_name=tool_name, args=args, session_id=session_id)
     try:
         _lane_meter_write_fence(tool_name, args, session_id)

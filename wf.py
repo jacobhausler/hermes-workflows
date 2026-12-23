@@ -2043,6 +2043,10 @@ def save_node(run, node, byid, rec):
         return str(value)
 
     wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=stringify))
+    # est-pz7hm: a node that ended before its managed child reached another
+    # tool boundary reports every addressed line still unread (once) as
+    # steer.not_delivered — the door promised tool-boundary delivery only.
+    wfcommon.sweep_undelivered_steer(run, node["id"], index=None, reason="node_ended")
     if coerced:
         keys = []
         for key, value in rec.items():
@@ -3404,6 +3408,8 @@ def commit_item_record(run, node, byid, index, result):
         os.kill(os.getpid(), signal.SIGKILL)
     np.parent.mkdir(parents=True, exist_ok=True)
     wfcommon.record_io.write(np, json.dumps(rec, ensure_ascii=False, default=str))
+    # est-pz7hm: the item's attempt ended; report addressed unread steer lines.
+    wfcommon.sweep_undelivered_steer(run, node.get("id"), index=index, reason="node_ended")
     return rec
 
 def item_records_certified(run, node, byid, results, replayed=()):
@@ -19591,6 +19597,9 @@ def _write_summary(run, graph, status, nodes):
 def finalize(run, graph, status, skip_ledger=None):
     nodes = wfcommon.workflow_nodes(graph)
     _write_summary(run, graph, status, nodes)
+    # est-pz7hm: final close sweep — any addressed managed-steer line still
+    # undelivered when the run ends is reported once as not delivered.
+    wfcommon.sweep_undelivered_steer(run, reason="run_ended")
     # est-orcj9.18.1: the skip ledger rides the run.done line (the debt check ran
     # before this call; every row here is PAID). Honest absence: no key without
     # rows; bounded by wfcommon.SKIP_LEDGER_ROW_CAP with rows_total naming the
