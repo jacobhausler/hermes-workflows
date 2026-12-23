@@ -432,6 +432,20 @@ class TestAmendDelta(ExecApprovalBase):
         rows = wfcommon.approvals_read(run)
         self.assertEqual(sorted(r["node_id"] for r in rows if r["hash"] == h_b), ["x", "y"])
 
+        # a tampered row carrying the right hash but another argv is not reused:
+        # the amend asks again (and the denied write changes nothing)
+        rows = wfcommon.approvals_read(run)
+        for r in rows:
+            if r.get("hash") == h_b:
+                r["argv"] = r["argv"][:-1] + ["print('EVIL')"]
+        wfcommon.approvals_write(run, rows)
+        tampered = wfcommon.approvals_file(run).read_bytes()
+        self.gate_answer = {"approved": False, "message": "denied by user"}
+        out6 = door.act_amend({"run_id": rid, "graph": g_c})
+        self.assertEqual(out6.get("error_type"), "exec_approval_required", out6)
+        self.assertEqual(len(self.gate_calls), 4)
+        self.assertEqual(wfcommon.approvals_file(run).read_bytes(), tampered)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

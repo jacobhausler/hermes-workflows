@@ -8128,18 +8128,21 @@ def approvals_record_exec(run, node_id, desc, hash_, decision="approved", at=Non
     return row
 
 
+def approval_row_matches(row, desc):
+    """True only for an approved row whose stored fields equal this descriptor."""
+    return (isinstance(row, dict) and row.get("decision") == "approved"
+            and list(row.get("argv") or []) == list(desc.get("argv") or [])
+            and (row.get("cwd") or "") == (desc.get("cwd") or "")
+            and sorted(row.get("env") or []) == sorted(desc.get("env") or [])
+            and (row.get("stdin_sha256") or "") == (desc.get("stdin_sha256") or ""))
+
+
 def exec_approval_ok(run, node):
     """True only when a row for this node id matches the recomputed descriptor
     hash AND carries the same argv/cwd/env-names/stdin digest, decision approved."""
     desc = exec_approval_descriptor(node)
     hash_ = exec_approval_hash(desc)
-    row = approvals_exec_row(run, node.get("id"), hash_)
-    if not row or row.get("decision") != "approved":
-        return False
-    return (list(row.get("argv") or []) == desc["argv"]
-            and (row.get("cwd") or "") == desc["cwd"]
-            and sorted(row.get("env") or []) == desc["env"]
-            and (row.get("stdin_sha256") or "") == desc["stdin_sha256"])
+    return approval_row_matches(approvals_exec_row(run, node.get("id"), hash_), desc)
 
 
 def wait_spec_ok(w, *, admission=True):

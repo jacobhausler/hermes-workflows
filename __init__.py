@@ -5247,10 +5247,16 @@ def _gate_exec_approvals(graph, *, existing_rows=None, gate_state=None):
         if gate_state.get("refusal"):
             return gate_state["refusal"], None
         existing_rows = gate_state.get("rows") or []
+    entries_by_key = {(e["node_id"], e["hash"]): e for e in entries}
     merged = {}
     for r in (existing_rows or []):
-        if isinstance(r, dict) and r.get("decision") == "approved":
-            merged[(r.get("node_id"), r.get("hash"))] = dict(r)
+        if not isinstance(r, dict) or r.get("decision") != "approved":
+            continue
+        key = (r.get("node_id"), r.get("hash"))
+        e = entries_by_key.get(key)
+        if e is not None and not _common.approval_row_matches(r, e["desc"]):
+            continue          # forged/mismatched row is never reused: ask again
+        merged[key] = dict(r)
     hash_rows = {}
     for r in merged.values():
         hash_rows.setdefault(r.get("hash"), r)
@@ -5270,7 +5276,7 @@ def _gate_exec_approvals(graph, *, existing_rows=None, gate_state=None):
         missing = [e for e in group if (e["node_id"], h) not in merged]
         if not missing:
             continue
-        if h in hash_rows:
+        if h in hash_rows and _common.approval_row_matches(hash_rows[h], group[0]["desc"]):
             src = hash_rows[h]
             for e in missing:
                 row = _row_for(e, src.get("rule_key") or f"exec_node:{h}",

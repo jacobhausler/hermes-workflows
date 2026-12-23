@@ -115,7 +115,7 @@ The catalog PR body must quote the corrected text below.
 > and fails the node closed otherwise."
 
 - Gate, verified: validation requires a non-empty argv LIST, never a shell string
-  (`wfcommon.py:8145-8191` `wait_spec_ok`); execution is
+  (`wfcommon.py:8148-8194` `wait_spec_ok`); execution is
   `_aux_run(w["until_argv"], timeout=budget, cwd=str(run), env=<probe env>)`
   in-process at `wf.py:16764-16766` — a `subprocess.run`-shaped helper that
   opens no shell and runs the probe in its own group (`wf.py:8960-9005`).
@@ -127,9 +127,9 @@ The catalog PR body must quote the corrected text below.
   time at `wf.py:15905-15914` and `wf.py:15963-15970`). The command is a plain
   `Popen(argv, …)` in its own process group with `env=child_env`
   (`wf.py:15918-15923`), bounded by `timeout` (default 60 s, at most 300 s,
-  `wfcommon.py:2140-2142`).
+  `wfcommon.py:2141-2142`).
 - Exec approval, verified (new in 2.9.2): the door gate `_gate_exec_approvals`
-  (`__init__.py:5216-5308`) builds a descriptor per exec node (kind, exact
+  (`__init__.py:5216-5314`) builds a descriptor per exec node (kind, exact
   argv, cwd, sorted env NAMES, stdin sha256 — `wfcommon.py:8008-8040`) and asks
   once per distinct hash through `approval.gate.request_tool_approval`
   (fallback `tools.approval`, both lazily guarded at
@@ -139,12 +139,12 @@ The catalog PR body must quote the corrected text below.
   auto-approves a plain non-interactive process: `tests/test_exec_approval_core_contract.py`
   pins manual-no-context blocked vs. check-dangerous approved). Approved rows
   land in `<run>/approvals.json` before `graph.json`
-  (`__init__.py:5705`; atomic helper `wfcommon.py:8082-8130`, fsynced in the
-  durability proof at `__init__.py:5561-5564`); `act_run` calls the gate
-  (`__init__.py:5446-5448`), `act_amend` asks only the delta before its write
-  lock (`__init__.py:8030-8033`, rows written before `graph.json` at
-  `__init__.py:8055-8056`), and `dispatch` shares one approval across its items
-  (`__init__.py:8923`).
+  (`__init__.py:5711`; atomic helper `wfcommon.py:8082-8138`, fsynced in the
+  durability proof at `__init__.py:5567-5570`); `act_run` calls the gate
+  (`__init__.py:5452-5454`), `act_amend` asks only the delta before its write
+  lock (`__init__.py:8036-8039`, rows written before `graph.json` at
+  `__init__.py:8061-8062`), and `dispatch` shares one approval across its items
+  (`__init__.py:8929`).
 - Runner enforcement: `_exec_run` (`wf.py:15865`) calls
   `wfcommon.exec_approval_ok` before any Popen (`wf.py:15881-15905`); a missing
   or non-matching row commits `failed` `precondition` naming the command and
