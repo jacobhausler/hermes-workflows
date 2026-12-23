@@ -480,7 +480,11 @@ DENIED_PATHS = frozenset({
 # no removals or mode changes; 759 members (recomputed on the merged tree).
 # est-vah8c: one added member tests/test_owner_turn_gate_dial_age_vah8c.py;
 # no removals or mode changes; 760 members (recomputed on the merged tree).
-APPROVED_MEMBERS_SHA256 = "55da7eb402ab9d3dbf019327465a887724b53dcc5a94c84acf3e5733717f419f"
+# est-kd6xb: one added member tests/test_credential_store_unread.py (credential-store
+# read regression) and one added member cred_probe_child.py (killable probe child for
+# Hermes's names-only authenticated-provider call); no removals or mode changes;
+# 762 members (recomputed on the merged tree).
+APPROVED_MEMBERS_SHA256 = "3dd6c840fecc2f4bca9cee64a9d8f568825d3c2819c3a9f50f0de175cf5439f8"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

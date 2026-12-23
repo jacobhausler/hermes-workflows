@@ -11,10 +11,15 @@ re-pinned for the 2.9.1 release; AGENTS.md 4d requires that at each release cut.
    misleading: the run/amend submit path pings each distinct explicitly pinned
    route through Hermes' core auxiliary client, and child agents make provider
    calls (section 5).
-2. The text up to 2.8.3 said the plugin does no credential-store reads. That has
-   been wrong since 2.7.3: when a seat names providers, the submit path asks
-   core's own auth readers which providers have a credential. It keeps provider
-   names only (section 5).
+2. The text up to 2.8.3 said the plugin does no credential-store reads. That
+   was wrong for 2.7.3 through 2.9.1: when a seat named providers, the submit
+   path read core's credential pool, OAuth state and two vendor CLI logins to
+   learn which providers were signed in. That reader is removed;
+   the submit path now asks Hermes's own `list_authenticated_providers` call
+   from a killable child process (time-bounded to 5 s, killed and reaped on
+   timeout, at most once per launch) and keeps provider names and model-id
+   shapes only. The plugin itself opens no credential file, credential pool or
+   auth state (section 5).
 3. 2.9.0 adds the `exec` node type, a second way for a graph author to run a
    fixed command outside Hermes tool approval (section 3).
 
@@ -151,8 +156,13 @@ The catalog PR body must quote the corrected text below.
 > through Hermes' core auxiliary client's own network path, not a plugin-built
 > request. The plugin opens no other network connection of its own. Submitting a
 > graph may ping each explicitly routed model through Hermes' core auxiliary
-> client, and may ask core's own auth readers which providers have a credential;
-> it keeps provider names only. Child agents may make provider/tool calls with
+> client, and may ask Hermes's `list_authenticated_providers` call which
+> providers are signed in; that call runs in a killable child process bounded to
+> 5 s and at most once per launch, is killed and reaped on timeout so no probe
+> work continues after the read returns, an answer that is slow or unavailable
+> is treated as unknown and never refuses a launch, and the plugin keeps
+> provider names and model-id shapes only without reading any credential file,
+> credential pool or auth state itself. Child agents may make provider/tool calls with
 > the inherited environment, Desktop uses the Hermes plugin REST API, and gate
 > and `exec` commands inherit the runner environment."
 
@@ -187,12 +197,20 @@ The catalog PR body must quote the corrected text below.
   path and seat configuration.
 - Credential evidence: when the seat's config names providers, the submit path
   checks an author's `provider` claim against the providers core can use
-  (`_provider_unrouted_claims`, `__init__.py:2471-2565`). It gets that list from
-  core's own auth readers, without a refresh or a network call
-  (`_offline_core_provider_ids`, `__init__.py:2282-2353`; credential pool read at
-  2293). Only the provider names leave that function
-  (`__init__.py:2356-2430`); no key or token is
-  returned, logged, or written. Children inherit the runner's environment
+  (`_provider_unrouted_claims`, `__init__.py:2474-2569`). It gets that list from
+  Hermes's names-only `list_authenticated_providers` call, imported only inside
+  the killable probe child (`cred_probe_child.py:23-40`) launched by
+  `_probe_hermes_provider_rows` (`__init__.py:2310-2370`) and bounded by
+  `_CRED_CATALOG_TIMEOUT_S` (5 s), at most once per launch
+  (`_credential_catalog_launch`, `__init__.py:2284-2298`). The child writes only
+  provider slugs and model-id lists, exits immediately after the answer, and on
+  timeout is killed as a process group and reaped before the read returns, so no
+  Hermes work, credential-file open or HERMES_HOME write outlives the call.
+  Timeout or failure yields `_CRED_CATALOG_UNAVAILABLE` provenance
+  (`_credentialed_provider_catalog`, `__init__.py:2372-2434`) and the launch is
+  not refused. Only provider slugs and each row's model-id shape leave that
+  function; no key or token is read, returned, logged, or written, and no
+  credential file, credential pool or auth state is opened by the plugin. Children inherit the runner's environment
   (`wf.py:12035`; the shorter list for `profile` nodes is in section 2), and ping
   error notes are key-redacted (`_PING_KEYISH`, `__init__.py:1565`; `_ping_note` at `1594-1603`, used at `1796`; subprocess note redaction at `1752`).
 - Watchdog tick cron: ONE core cron job keyed by name (`cron_bridge.py:49`
