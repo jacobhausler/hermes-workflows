@@ -7842,7 +7842,12 @@ def _liveness_inputs(r):
     holders = []
     if lock.exists():
         pids = _ledger_pids_for(_proc_locks_index(), lock)
-        holders = "unreadable" if pids is None else sorted(pids)
+        if pids is None:
+            # No usable kernel ledger (non-Linux / unreadable): fall back to the
+            # probe child's word so a held -> free flip still moves the token.
+            holders = ["unreadable", _lock_probe_child(lock)]
+        else:
+            holders = sorted(pids)
     lease = _lease_state(r)[0] if (r / RUNNER_LEASE).exists() else "absent"
     pid_alive = _runner_pid_alive(r) if (r / "wf.pid").exists() else False
     return (holders, lease, bool(pid_alive))
