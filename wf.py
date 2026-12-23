@@ -17343,8 +17343,13 @@ def main(run_id):
         # appends run.redriven, so the run no longer reads terminal), and a
         # direct CLI boot is unstamped.
         if _boot_status in ("done", "partial", "failed"):
-            emit(f"WORKFLOW_{_boot_status.upper()} {run_id} (run already finalized)")
-            return _boot_status
+            # The durable verdict must still be ON DISK: a redrive deletes
+            # runner_exit.json and appends run.redriven while the preserved
+            # node records can keep run_state at `failed` until the redriven
+            # runner runs — that boot is the redrive itself, not a duplicate.
+            if (wfcommon.runner_exit_read(run) or {}).get("outcome") == _boot_status:
+                emit(f"WORKFLOW_{_boot_status.upper()} {run_id} (run already finalized)")
+                return _boot_status
         if _boot_status == "stopped":
             emit(f"WORKFLOW_STOPPED {run_id} (stop already consumed)")
             return "stopped"
