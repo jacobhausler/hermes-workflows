@@ -89,6 +89,11 @@ park_watch = wfcommon.load_sibling(
 # monkeypatch seams (patch.object(wf, ...) in the focused suites):
 efp = wfcommon.efp
 node_rec = wfcommon.node_rec
+# est-043wk: the pass-head read cache below wraps ONLY this pure reader; a
+# caller/test that replaces `wf.node_rec` with its own seam gets the classic
+# per-pass call (caching an instrumented or side-effecting reader would hide
+# the reads it is observing).
+_NODE_REC_PURE = node_rec
 child_metrics = wfcommon.child_metrics
 active_child = wfcommon.active_child
 seat_forbidden_models = wfcommon.seat_forbidden_models
@@ -2050,6 +2055,10 @@ def save_node(run, node, byid, rec):
         return str(value)
 
     wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=stringify))
+    # est-pz7hm: a node that ended before its managed child reached another
+    # tool boundary reports every addressed line still unread (once) as
+    # steer.not_delivered — the door promised tool-boundary delivery only.
+    wfcommon.sweep_undelivered_steer(run, node["id"], index=None, reason="node_ended")
     if coerced:
         keys = []
         for key, value in rec.items():
@@ -2238,7 +2247,23 @@ def _notify_node_failure(run, node_id, handoff=False):
 def _rework_face_path(run, nid):
     return wfcommon.rework_face_dir(run) / f"{nid}.json"
 
-def _rework_face_load(run, nid):
+def _rework_face_load(run, nid, cache=None):
+    if cache is not None:
+        p = _rework_face_path(run, nid)
+        try:
+            st = os.stat(p)
+            stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+        except OSError:
+            stamp = None
+        hit = cache.get(nid)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        f = jload(p, None)
+        val = f if isinstance(f, dict) else None
+        if len(cache) >= 1024:
+            cache.clear()
+        cache[nid] = (stamp, val)
+        return val
     f = jload(_rework_face_path(run, nid), None)
     return f if isinstance(f, dict) else None
 
@@ -2448,11 +2473,15 @@ def _rework_freeze_ids(byid, m):
     return out
 
 
-def _rework_pass(run, rs, states, outputs, live_ids):
+def _rework_pass(run, rs, states, outputs, live_ids, memo=None, ctx=None,
+                 rec_of=None, face_cache=None):
     """One scheduler pass-head tick of every rework loop: advance faces, override
     `states` so the ready pick re-drives exactly the node the current phase
     names, and freeze the round's downstream cone. Mutates `states` in place
-    (deps_ok and every terminal read consult the SAME dict); returns nothing."""
+    (deps_ok and every terminal read consult the SAME dict); returns nothing.
+
+    `memo`/`ctx` are the pass's shared efp memo and read context (est-043wk):
+    an unchanged definition is a memo hit, an unchanged record is a stat."""
     if not any(isinstance(n.get("rework"), dict) for n in rs.nodes):
         return                              # rework-free runs: zero disk touches
     for n in rs.nodes:
@@ -2462,14 +2491,22 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 and isinstance(rw.get("to"), str) and rw.get("to") in rs.byid):
             continue
         tgt = rw["to"]
-        face = _rework_face_load(run, nid)
-        cur_efp = efp(rs.byid, n)
+        face = _rework_face_load(run, nid, cache=face_cache)
+        _em = memo if memo is not None else wfcommon.own_table_memo(rs.byid, n)
+        cur_efp = efp(rs.byid, n, memo=_em)
         if face is not None and face.get("efp") != cur_efp:
             _rework_face_drop(run, nid)   # a definition move re-drives the loop's own
             face = None                   # nodes (efp law) — the loop restarts clean
         if face is None:
-            _rec = (jload(run / "nodes" / f"{nid}.json", {}) or {}) \
-                if states.get(nid) == "done" else {}
+            if states.get(nid) == "done":
+                if rec_of is not None:
+                    _rec = rec_of(nid) or {}
+                elif ctx is not None:
+                    _rec = ctx.record(nid) or {}
+                else:
+                    _rec = jload(run / "nodes" / f"{nid}.json", {}) or {}
+            else:
+                _rec = {}
             if (states.get(nid) == "done" and _rework_hold(_rec)
                     and not isinstance(_rec.get("rework_exhausted"), dict)):
                 if live_ids.get(nid) or live_ids.get(tgt):
@@ -2702,7 +2739,7 @@ def _rework_pass(run, rs, states, outputs, live_ids):
         if not (isinstance(_rw, dict) and n.get("type") == "agent"
                 and isinstance(_rw.get("to"), str) and _rw.get("to") in rs.byid):
             continue
-        if _rework_face_load(run, n["id"]) is None:
+        if _rework_face_load(run, n["id"], cache=face_cache) is None:
             continue
         for cid in _rework_freeze_ids(rs.byid, n):
             if states.get(cid) == "pending":
@@ -3411,6 +3448,8 @@ def commit_item_record(run, node, byid, index, result):
         os.kill(os.getpid(), signal.SIGKILL)
     np.parent.mkdir(parents=True, exist_ok=True)
     wfcommon.record_io.write(np, json.dumps(rec, ensure_ascii=False, default=str))
+    # est-pz7hm: the item's attempt ended; report addressed unread steer lines.
+    wfcommon.sweep_undelivered_steer(run, node.get("id"), index=index, reason="node_ended")
     return rec
 
 def item_records_certified(run, node, byid, results, replayed=()):
@@ -14359,6 +14398,26 @@ def _redrive_front_gate(meta, kind, ident, node):
     return None
 
 
+def _sweep_ended_spawn_steer(run, ident, result, reason="attempt_ended"):
+    """Report addressed steer lines bound to ONE ended spawn before a retry.
+
+    The spawn's exact launched title is the identity the hook matches; only
+    lines carrying that title are swept, so another retry attempt's lines are
+    never closed by this one's end. Never raises; returns rows emitted.
+    """
+    try:
+        if not isinstance(result, dict):
+            return 0
+        title = wfcommon._launched_title(result)
+        if not isinstance(title, str) or not title or "#a" not in title:
+            return 0
+        return wfcommon.sweep_undelivered_steer(
+            run, (ident or {}).get("node"), index=(ident or {}).get("index"),
+            reason=reason, spawn_title=title)
+    except Exception:
+        return 0
+
+
 def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
     """The ONE four-rung ladder chain (est-t0vz park, transient, hw-23c
     bounded, #61 quiesce): the fan-out item worker and the solo branch
@@ -14371,9 +14430,22 @@ def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
     refusal = _redrive_front_gate(meta, kind, ident, node)
     if refusal is not None:
         return refusal
-    r = _ratelimit_park(meta, spawn(), spawn, kind, ident, node=node, cancel=cancel)
-    r = _transient_retry(meta, r, spawn, kind, ident, node=node, cancel=cancel)
-    r = _bounded_retry_tuned(meta, r, spawn, kind, ident, node=node, index=ident.get("index"))
+    # est-pz7hm H2: every ladder respawn is a new spawn identity (fresh nonce,
+    # attempt 0). Before it starts, sweep the prior attempt's own addressed
+    # lines as not delivered so none survives into the new attempt's window.
+    _last_spawn = {"r": None}
+
+    def _spawn(*a, **kw):
+        prev = _last_spawn.get("r")
+        if prev is not None:
+            _sweep_ended_spawn_steer(meta["_run"], ident, prev)
+        r = spawn(*a, **kw)
+        _last_spawn["r"] = r
+        return r
+
+    r = _ratelimit_park(meta, _spawn(), _spawn, kind, ident, node=node, cancel=cancel)
+    r = _transient_retry(meta, r, _spawn, kind, ident, node=node, cancel=cancel)
+    r = _bounded_retry_tuned(meta, r, _spawn, kind, ident, node=node, index=ident.get("index"))
     return _final_quiesce(meta, r, kind, ident)   # #61: never commit over a live tree
 
 def _harvest_clamp(node, r):
@@ -14413,24 +14485,52 @@ def _harvest_clamp(node, r):
                     "error_class": r.get("error_class")}
     return c
 
-def drain_inbox(run, consumed):
+def drain_inbox(run, consumed, cache=None):
     """Return {node_id: [steering texts]} for un-consumed steering lines.
     E14 (bd_2026-11-13-42t): budget-cue lines are consumed WITHOUT re-feeding
     the steering prompt — the cue was written against the turns a specific
     (now possibly dead) spawn had left; quoting it into a later prompt would
     re-state a number that no longer describes that spawn's budget. The drain
-    is an event fact (budget_cue.drained), never a silent swallow."""
+    is an event fact (budget_cue.drained), never a silent swallow.
+
+    `cache` (est-043wk): a stamp-keyed store of the split lines so a pass with
+    no new line does not re-read the whole file; a changed stamp re-reads it."""
     out = {}
     p = run / "inbox.jsonl"
     if not p.exists():
         return out
-    for i, line in enumerate(p.read_text().splitlines()):
+    delivered = wfcommon.delivered_steer_ids(run)
+    lines = None
+    if cache is not None:
+        try:
+            _st = os.stat(p)
+            _stamp = (_st.st_ino, _st.st_size, _st.st_mtime_ns)
+        except OSError:
+            _stamp = None
+        _hit = cache.get("inbox")
+        if _hit is not None and _hit[0] == _stamp:
+            lines = _hit[1]
+        else:
+            lines = p.read_text().splitlines()
+            cache["inbox"] = (_stamp, lines)
+    else:
+        lines = p.read_text().splitlines()
+    for i, line in enumerate(lines):
         if i in consumed or not line.strip():
             continue
         consumed.add(i)
         try: msg = json.loads(line)
         except Exception: continue
         if msg.get("cmd") == "kill" or not msg.get("node") or msg.get("text") is None:
+            continue
+        if wfcommon.steer_line_is_addressed(msg):
+            # est-pz7hm H2: a line addressed to one managed spawn belongs to
+            # its tool-boundary hook only; a later start's prompt never
+            # re-states it (delivered once, or reported not delivered).
+            continue
+        if msg.get("steer_line_id") in delivered:
+            # est-pz7hm: a line already handed to a live managed child at its
+            # tool boundary is never re-fed into a later start's prompt.
             continue
         if msg.get("budget_cue"):
             log(run, "budget_cue.drained", node=msg["node"], index=msg.get("index"),
@@ -14468,6 +14568,7 @@ def _steer_bake(run, node, index, spawn_no, graph_revision=None):
         raw = []
     hwm = len(raw)
     cue_seen = _budget_cue_prior_claim(run, node, index, spawn_no)
+    delivered_ids = wfcommon.delivered_steer_ids(run)
     recs, drained = [], 0
     for i, line in enumerate(raw):
         if not line.strip():
@@ -14477,6 +14578,14 @@ def _steer_bake(run, node, index, spawn_no, graph_revision=None):
         except Exception:
             continue
         if msg.get("cmd") == "kill" or msg.get("node") != node["id"] or msg.get("text") is None:
+            continue
+        if wfcommon.steer_line_is_addressed(msg):
+            # est-pz7hm H2: addressed lines are matched by exact spawn identity
+            # at the tool boundary; they are never baked into another start.
+            continue
+        if msg.get("steer_line_id") in delivered_ids:
+            # est-pz7hm: delivered at a live managed child's tool boundary —
+            # marked in events.jsonl with its time; never baked again.
             continue
         if msg.get("budget_cue") and (cue_seen or msg.get("index") != index):
             # E14 (est-orcj9.606): the cue addresses ONE (node,index). A cue
@@ -17724,6 +17833,9 @@ def main(run_id):
                                # refcounted so one settle can never un-hide a
                                # sibling ladder still running the same id)
     _ready_rank = {}
+    _pass_obs = {}             # est-043wk: per-node (stamp, state, rec) across passes
+    _idle_pass = {}            # est-043wk: the last pass's idle-live snapshot
+    _fail_obs = {}             # est-043wk: last pass-head failed observation signature per node
     _pass_no = [0]
     _gate_phase = {}           # (gate id, fingerprint) -> announced/deferred/parked
     _gate_announced = set()    # (gate id, fingerprint) already announced this runner
@@ -17736,6 +17848,45 @@ def main(run_id):
             _gate_phase.pop(key, None)
         else:
             _gate_phase[key] = phase
+
+    def _idle_phases_ok():
+        """True when every gate phase is a quiet hold or an armed wait/check
+        (est-043wk idle-pass law): a parked/announced phase or a self-serve
+        hold whose dwell is a timer keeps the full pass."""
+        for (_gid, _gefp), _ph in list(_gate_phase.items()):
+            if _ph in ("deferred", "armed"):
+                _g = rs.byid.get(_gid)
+                if _ph == "deferred" and _g is not None \
+                        and _g.get("hold_timeout") and _g.get("default_option"):
+                    return False
+                continue
+            return False
+        return True
+
+    def _dir_listing(path):
+        """(name, ino, size, mtime_ns) of every entry in `path`, sorted: one
+        cheap listing covers every gate answer/mirror/held file's changes,
+        including in-place rewrites the directory mtime alone would miss."""
+        out = []
+        try:
+            with os.scandir(path) as it:
+                for e in it:
+                    try:
+                        st = e.stat(follow_symlinks=False)
+                        out.append((e.name, st.st_ino, st.st_size, st.st_mtime_ns))
+                    except OSError:
+                        out.append((e.name, None, None, None))
+        except OSError:
+            return None
+        out.sort()
+        return tuple(out)
+
+    def _fstamp(path):
+        try:
+            _fst = os.stat(path)
+            return (_fst.st_ino, _fst.st_size, _fst.st_mtime_ns)
+        except OSError:
+            return None
 
     def _is_timer_wait(n):
         w = n.get("wait") if isinstance(n, dict) else None
@@ -18110,7 +18261,8 @@ def main(run_id):
         # gate park UNWINDS the park — the park holds a pre-reload byid and
         # must never stamp an answer against a stale definition)
 
-        for nid, texts in drain_inbox(run, consumed).items():
+        for nid, texts in drain_inbox(run, consumed,
+                                      cache=_pass_obs.setdefault("inbox", {})).items():
             steering.setdefault(nid, []).extend(texts)
 
         # est-zmizd: due trailing re-checks of a coalesced wake burst land at the
@@ -18126,6 +18278,75 @@ def main(run_id):
         # scheduler never waits on notice transport (reload and spawn proceed
         # while a send is in flight — the 50-94 s m812 stall class).
         _notice_drain_request(run, graph=rs.graph)
+        _pure_reader = node_rec is _NODE_REC_PURE
+
+        # est-043wk: an idle pass (live lanes, nothing ready, no gate/timer
+        # work) re-derived the whole board every poll slice. If no node record,
+        # no interruption claim of a 'running' record, no gate answer and no
+        # rework face changed since that idle pass, and the live-lane ledger is
+        # the same, the board is byte-identical and the pass would reach the
+        # same `if _live(): return "pass"` — take it from the stat comparison.
+        # Any other change (record, ledger, table, dir) falls through to the
+        # full pass exactly as before.
+        _fast = (_pure_reader and _idle_pass.get("on") and _idle_pass.get("byid") is rs.byid
+                 and _idle_pass.get("live") == tuple(sorted((k, v) for k, v in _live_ids.items())))
+        if _fast and not _idle_phases_ok():
+            _fast = False
+        if _fast:
+            _now_i = time.time()
+            for _wst in list(_armed_waits.values()):
+                if _now_i >= min(_wst.get("next_check", _wst["deadline"]), _wst["deadline"]):
+                    _fast = False
+                    break
+        if _fast:
+            for _cst in list(_armed_checks.values()):
+                if _cst.get("probing") or _cst.get("probe_thread") is not None \
+                        or _now_i >= min(_cst["next_check"], _cst["deadline"]):
+                    _fast = False
+                    break
+        if _fast:
+            _same = True
+            _rows = _pass_obs.get("rows") or {}
+            _paths = _pass_obs.get("paths") or {}
+            for _n in rs.nodes:
+                _nid = _n["id"]
+                _p = _paths.get(_nid)
+                if _p is None:
+                    _same = False
+                    break
+                try:
+                    _stt = os.stat(_p)
+                    _stamp = (_stt.st_ino, _stt.st_size, _stt.st_mtime_ns)
+                except OSError:
+                    _stamp = None
+                _row = _rows.get(_nid)
+                if _row is None or _row[0] != _stamp:
+                    _same = False
+                    break
+                _rec = _row[2]
+                if isinstance(_rec, dict) and _rec.get("status") == "running":
+                    try:
+                        _ist = os.stat(str(Path(run) / "interruptions" / f"{_nid}.json"))
+                        _istamp = (_ist.st_ino, _ist.st_size, _ist.st_mtime_ns)
+                    except OSError:
+                        _istamp = None
+                    if _idle_pass.get("inter", {}).get(_nid) != _istamp:
+                        _same = False
+                        break
+            if _same:
+                for _dp, _dstamp in _idle_pass.get("dirs", ()):
+                    try:
+                        _d = os.stat(_dp)
+                        _ds = (_d.st_ino, _d.st_size, _d.st_mtime_ns)
+                    except OSError:
+                        _ds = None
+                    if _ds != _dstamp:
+                        _same = False
+                        break
+            if _same and _dir_listing(str(Path(run) / "gates")) != _idle_pass.get("gates"):
+                _same = False
+            if _same:
+                return "pass"
 
         states, outputs, prov = {}, {}, {}
         # ONE efp memo for this pass (efp law: pure values of one frozen
@@ -18135,7 +18356,48 @@ def main(run_id):
         # rs.nodes' — by construction the table's OWN def objects (reload
         # builds both from one graph load), so the stale-pair hazard the
         # own_table_memo guard exists for cannot arise inside a pass.
-        fp_memo = {}
+        # est-043wk: the table carries its own memo for its lifetime, so an
+        # unchanged pass (same table) re-hashes nothing; a reload builds a new
+        # table and therefore a new memo.
+        fp_memo = wfcommon.table_memo(rs.byid)
+        if fp_memo is None:
+            fp_memo = {}
+        # One read context for the pass: unchanged node records answer from the
+        # size+mtime cache (one stat per file); a changed record is re-read.
+        rctx = wfcommon.read_ctx(run)
+        # est-043wk: the pass-head state of a node is a pure function of its
+        # record file, the graph table and (for a still-'running' or legacy
+        # record) the interruption/spawn/ancestor evidence node_rec reads. Key
+        # the last answer by the record stamp and the table identity, so a pass
+        # where nothing changed costs one stat per node and a commit re-reads
+        # its own node; 'running' and legacy records always re-derive.
+        if _pass_obs.get("byid") is not rs.byid:
+            _pass_obs.clear()
+            _pass_obs.update({"byid": rs.byid, "rows": {}, "paths": {}})
+        _obs_rows = _pass_obs["rows"]
+        _obs_paths = _pass_obs["paths"]
+
+        def _node_rec_obs(n):
+            if not _pure_reader:
+                return node_rec(run, n, rs.byid, memo=fp_memo)
+            nid = n["id"]
+            path = _obs_paths.get(nid)
+            if path is None:
+                path = _obs_paths[nid] = str(Path(run) / "nodes" / f"{nid}.json")
+            try:
+                _stt = os.stat(path)
+                stamp = (_stt.st_ino, _stt.st_size, _stt.st_mtime_ns)
+            except OSError:
+                stamp = None
+            hit = _obs_rows.get(nid)
+            if hit is not None and hit[0] == stamp:
+                _rec = hit[2]
+                if not (isinstance(_rec, dict)
+                        and (_rec.get("status") == "running" or "efp" not in _rec)):
+                    return hit[1], _rec
+            st, rec = node_rec(run, n, rs.byid, memo=fp_memo, ctx=rctx)
+            _obs_rows[nid] = (stamp, st, rec)
+            return st, rec
         # READ-ORDER LAW (est-sy342.29): _drive commits the lane's record and
         # pops its live-id in THAT order, so every pass must sample liveness
         # FIRST and read the record SECOND: not-live at the sample makes the
@@ -18164,7 +18426,8 @@ def main(run_id):
             _pinned = bool(_live_ids.get(n["id"]))
             if _pinned:
                 _was_live.add(n["id"])
-            st, rec = node_rec(run, n, rs.byid, memo=fp_memo)
+            st, rec = (_node_rec_obs(n) if _pure_reader
+                       else node_rec(run, n, rs.byid, memo=fp_memo))
             if st in ("partial", "failed") and _pinned:
                 # bd_2026-11-13-oaro: a lane whose retry ladder is still live
                 # carries PROVISIONAL records — the harvest-on-death partial is
@@ -18182,13 +18445,42 @@ def main(run_id):
                 if _live_ids.get(n["id"]):
                     st = "running"
                 else:
-                    st, rec = node_rec(run, n, rs.byid, memo=fp_memo)
+                    st, rec = (_node_rec_obs(n) if _pure_reader
+                               else node_rec(run, n, rs.byid, memo=fp_memo))
             states[n["id"]] = st
             if st == "failed":
                 # est-sy342.36: pass-head observation hands off — the
                 # cascade record is the durable pending fact, the drain
                 # worker makes the send (see _notify_node_failure).
-                _notify_node_failure(run, n["id"], handoff=True)
+                # est-043wk: a static failed board re-ran this observation
+                # every pass (graph.json reload, node_rec/efp, fingerprint and
+                # wake rev). The key the observer writes is a pure function of
+                # the record fields, the graph bytes and the amendment
+                # generation (which moves with graph.json/events.jsonl), and
+                # its only other input is the cascade ledger — so when all of
+                # those are unchanged the call is a no-op; the pass-head drain
+                # request above still runs every pass (the durable drain).
+                if not _pure_reader:
+                    _notify_node_failure(run, n["id"], handoff=True)
+                else:
+                    _fnid = n["id"]
+                    _frs = (rs.sha, _fstamp(run / "graph.json"),
+                            _fstamp(run / "events.jsonl"),
+                            _fstamp(_notice_path(run, "cascade.json")),
+                            (_obs_rows.get(_fnid) or (None,))[0],
+                            (rec or {}).get("status"), (rec or {}).get("error_class"),
+                            (rec or {}).get("efp"), (rec or {}).get("skey"),
+                            (rec or {}).get("attempts", 0))
+                    if _fail_obs.get(_fnid) != _frs:
+                        _notify_node_failure(run, _fnid, handoff=True)
+                        _fail_obs[_fnid] = (rs.sha, _fstamp(run / "graph.json"),
+                                            _fstamp(run / "events.jsonl"),
+                                            _fstamp(_notice_path(run, "cascade.json")),
+                                            (_obs_rows.get(_fnid) or (None,))[0],
+                                            (rec or {}).get("status"),
+                                            (rec or {}).get("error_class"),
+                                            (rec or {}).get("efp"), (rec or {}).get("skey"),
+                                            (rec or {}).get("attempts", 0))
             if st in ("done", "partial"): outputs[n["id"]] = (rec or {}).get("output")  # #4: partial output IS output
             # e68544a37be37657; est-ggqs: a validate-clamped harvest is the node's
             # own vouched `done` — its declared schema already held the answer.
@@ -18302,7 +18594,8 @@ def main(run_id):
         # one released set, consulted by BOTH the typed pass and release_law.
         released = wfcommon.released_partials(
             rs.nodes, states,
-            {n["id"]: (node_rec(run, n, rs.byid, memo=fp_memo)[1] or {})
+            {n["id"]: ((_node_rec_obs(n)[1] if _pure_reader
+                        else node_rec(run, n, rs.byid, memo=fp_memo)[1]) or {})
              for n in rs.nodes if states[n["id"]] == "partial"})
         # FB-E1 (est-orcj9.60): the graph-level consumption default. The key is
         # already baked onto every agent/gate node (apply_graph_defaults); we read
@@ -18491,7 +18784,13 @@ def main(run_id):
         # ready pick below re-drives the node the current phase names, and
         # freezes the round's downstream cone. Pure function of committed
         # bytes + the live-lane ledger — a restarted runner re-derives it.
-        _rework_pass(run, rs, states, outputs, _live_ids)
+        if _pure_reader:
+            _rework_pass(run, rs, states, outputs, _live_ids, memo=fp_memo, ctx=rctx,
+                         rec_of=lambda _nid: (_node_rec_obs(rs.byid[_nid])[1]
+                                              if _nid in rs.byid else None),
+                         face_cache=_pass_obs.setdefault("faces", {}))
+        else:
+            _rework_pass(run, rs, states, outputs, _live_ids)
 
         m = consume_markers()
         if m == "stopped": return "stopped"
@@ -19253,6 +19552,52 @@ def main(run_id):
             return "pass"
 
         if _live():
+            # est-043wk: record the idle-live snapshot the next pass may take.
+            _idle_pass.clear()
+            # MF1: a gate the pick would act on that has no phase entry yet
+            # (a second ready timer/hold/when-false gate behind a deferred
+            # hold) means the board is not idle — the pick must run first.
+            _unphased_ready = False
+            if _idle_phases_ok():
+                for _gn in rs.nodes:
+                    if (wfcommon.kind(_gn).spawns is False
+                            and states.get(_gn["id"]) == "pending"
+                            and deps_ok(_gn)
+                            and (not _gn.get("requires") or deps_res(_gn))
+                            and _phase(_gn) is None):
+                        _unphased_ready = True
+                        break
+            # MF2: an unchanged failed board is still an idle-live board: its
+            # observers are change-gated above and partial/capped records keep
+            # the full pass (release and budget decisions read them).
+            _clean = (_pure_reader
+                      and not any(st == "partial" for st in states.values())
+                      and not _capped and not _unphased_ready
+                      and _idle_phases_ok()
+                      and not any(v[1] is not None
+                                  for v in _pass_obs.get("faces", {}).values()))
+            if _clean:
+                _dirs = []
+                for _dp in (str(wfcommon.rework_face_dir(run)), str(Path(run) / "gates")):
+                    try:
+                        _d = os.stat(_dp)
+                        _dirs.append((_dp, (_d.st_ino, _d.st_size, _d.st_mtime_ns)))
+                    except OSError:
+                        _dirs.append((_dp, None))
+                _inter = {}
+                for _nid, _row in _obs_rows.items():
+                    _rec = _row[2]
+                    if isinstance(_rec, dict) and _rec.get("status") == "running":
+                        try:
+                            _ist = os.stat(str(Path(run) / "interruptions" / f"{_nid}.json"))
+                            _inter[_nid] = (_ist.st_ino, _ist.st_size, _ist.st_mtime_ns)
+                        except OSError:
+                            _inter[_nid] = None
+                _idle_pass.update({
+                    "on": True, "byid": rs.byid,
+                    "live": tuple(sorted((k, v) for k, v in _live_ids.items())),
+                    "dirs": _dirs, "inter": _inter,
+                    "gates": _dir_listing(str(Path(run) / "gates"))})
             # bd_2026-11-13-oaro: terminal quiescence is now EXPLICIT, not a
             # wave artifact. A lane is still live, so nothing closes here —
             # no abort verdict, no fail-close, no finalize. The settle that
@@ -19693,6 +20038,9 @@ def _write_summary(run, graph, status, nodes):
 def finalize(run, graph, status, skip_ledger=None):
     nodes = wfcommon.workflow_nodes(graph)
     _write_summary(run, graph, status, nodes)
+    # est-pz7hm: final close sweep — any addressed managed-steer line still
+    # undelivered when the run ends is reported once as not delivered.
+    wfcommon.sweep_undelivered_steer(run, reason="run_ended")
     # est-orcj9.18.1: the skip ledger rides the run.done line (the debt check ran
     # before this call; every row here is PAID). Honest absence: no key without
     # rows; bounded by wfcommon.SKIP_LEDGER_ROW_CAP with rows_total naming the

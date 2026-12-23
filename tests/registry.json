@@ -2879,6 +2879,13 @@
     "after": []
   },
   {
+    "case": "test_runner_043wk.py",
+    "tier": 1,
+    "burn": "est-043wk",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_runner_orphan_666.py",
     "tier": 1,
     "burn": "est-2ek.1.666",

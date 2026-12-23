@@ -499,8 +499,12 @@ DENIED_PATHS = frozenset({
 # old-gateway fallback); no removals or mode changes.
 # est-obiqe: one added member tests/test_terminal_handoff_spawn_race_obiqe.py
 # (slow door spawn over the terminal-handoff fence emits no duplicate
-# run.resumed/run.done); no removals or mode changes; 771 members.
-APPROVED_MEMBERS_SHA256 = "f69cf292bbc7b3706b3a10fe8b0379e5db6b99230be2a7c133667fd1d97d4b4e"
+# run.resumed/run.done); no removals or mode changes.
+# est-043wk: one added member tests/test_runner_043wk.py (runner waiting cost: shared
+# efp memo + read cache, idle-pass skip, face/inbox stamp caches); no removals or mode
+# changes.
+# Merged with main (est-043wk read side + est-obiqe + est-043wk runner): all additive; 772 members.
+APPROVED_MEMBERS_SHA256 = "fd2cdca0fd4fcc38ac1757549427c9ba49c4b7275ae4bcc26ccd72041667e97e"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
