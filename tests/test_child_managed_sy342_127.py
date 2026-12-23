@@ -96,6 +96,9 @@ def check(ok, msg, detail=""):
 def env_reset():
     for k in SWITCH_KEYS:
         os.environ.pop(k, None)
+    # est-pz7hm: managed children are opt-in (WORKFLOW_CHILD_MANAGED=1). The
+    # capability legs below exercise the probe with the opt-in set.
+    os.environ["WORKFLOW_CHILD_MANAGED"] = "1"
 
 
 def reset_probe_memo():
@@ -256,16 +259,23 @@ check(node_rec(run, "n1").get("managed") is False,
       node_rec(run, "n1"))
 env_reset()
 
-# ---- C2: any other value means auto (only the exact 0 turns it off) ----
-run, cap, pl, meta = setup()
-os.environ["FAKE_MANAGED_CAP"] = "1"
-os.environ["WORKFLOW_CHILD_MANAGED"] = "off"
-r = drive(NODE, meta)
-lines = argv_lines(cap)
-check(len(lines) == 1 and mask(lines[0]) == BASE + ["--managed"],
-      "C2: WORKFLOW_CHILD_MANAGED=off is NOT the sentinel — auto rides the measurement",
-      [mask(l) for l in lines])
-env_reset()
+# ---- C2: only the exact "1" opts in; unset or any other value is off ----
+for _tag, _env in (("C2-unset", None), ("C2-other", "off")):
+    run, cap, pl, meta = setup()
+    os.environ["FAKE_MANAGED_CAP"] = "1"
+    if _env is None:
+        os.environ.pop("WORKFLOW_CHILD_MANAGED", None)
+    else:
+        os.environ["WORKFLOW_CHILD_MANAGED"] = _env
+    r = drive(NODE, meta)
+    lines = argv_lines(cap)
+    check(r.get("status") == "done" and len(lines) == 1 and mask(lines[0]) == BASE,
+          f"{_tag}: in-process by default — no --managed, no probe",
+          [mask(l) for l in lines])
+    check(node_rec(run, "n1").get("managed") is False,
+          f"{_tag}: opt-in only — the managed decision is off and the stamp is false",
+          (mask(lines[0]), node_rec(run, "n1").get("managed")))
+    env_reset()
 
 # ---- D1: probe exits non-zero -> fail OPEN: no flag, spawn runs ----
 run, cap, pl, meta = setup()

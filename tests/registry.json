@@ -875,6 +875,13 @@
     "after": []
   },
   {
+    "case": "test_est_pz7hm_stop_cancel_steer.py",
+    "tier": 1,
+    "burn": "est-pz7hm",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_event_sink_one_writer_s3ly5.py",
     "tier": 1,
     "burn": "est-s3ly5",

@@ -12592,6 +12592,61 @@ def session_open_rows(title, home=None, timeout=0.5):
         c.close()
 
 
+TURN_CANCEL_ACTIVE_EXCLUDE = frozenset({"settled", "revived_settled", "stale"})
+
+
+def record_turn_cancel(run, why, reports):
+    """Persist the latest canonical-turn cancel report for `run` (bounded JSON).
+
+    `stop` and the runner exit write what wake_native.cancel_attempts answered —
+    only titles, session ids and bounded reasons — so `status` can name the
+    turns that are STILL RUNNING after an unresolved cancel (est-pz7hm). Never
+    raises and never stores prose: a status read stays read-only and secret-free.
+    """
+    try:
+        run = Path(run)
+        sess = []
+        for s in (reports or {}).get("sessions") or []:
+            if not isinstance(s, dict):
+                continue
+            sess.append({"title": s.get("title"), "session_id": s.get("session_id"),
+                         "node": s.get("node"), "outcome": s.get("outcome"),
+                         "reason": s.get("reason")})
+        payload = {"why": str(why or ""), "at": now_iso(),
+                   "endpoint": bool((reports or {}).get("endpoint")),
+                   "sessions": sess[:64]}
+        tmp = run / "turn_cancel.json.tmp"
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, default=str), encoding="utf-8")
+        os.replace(tmp, run / "turn_cancel.json")
+    except Exception:
+        pass
+
+
+def turn_cancel_active(run):
+    """Turns the latest cancel report could not settle -> [{title, node, ...}].
+
+    Read-only: a missing or unreadable record is honest absence ([]). Stale is
+    not listed: that verdict says the fence moved, not that this attempt's turn
+    is still running.
+    """
+    try:
+        doc = json.loads((Path(run) / "turn_cancel.json").read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    out = []
+    for s in (doc or {}).get("sessions") or []:
+        if not isinstance(s, dict):
+            continue
+        if s.get("outcome") in TURN_CANCEL_ACTIVE_EXCLUDE:
+            continue
+        title = s.get("title")
+        if not isinstance(title, str) or not title:
+            continue
+        out.append({k: s.get(k) for k in ("title", "session_id", "node", "outcome", "reason")
+                    if s.get(k) is not None})
+    return out[:64]
+
+
 def session_billed_models(skey, home=None):
     """Distinct main-loop models billed under one child skey (the session row
     whose title is exactly `skey`, or any `skey#a<attempt>` of it; auxiliary
