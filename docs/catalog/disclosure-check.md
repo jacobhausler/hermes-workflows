@@ -112,14 +112,14 @@ The catalog PR body must quote the corrected text below.
 > outside Hermes tool approval."
 
 - Gate, verified: validation requires a non-empty argv LIST, never a shell string
-  (`wfcommon.py:7947-7981` `wait_spec_ok`); execution is
+  (`wfcommon.py:7972-8018` `wait_spec_ok`); execution is
   `_aux_run(w["until_argv"], timeout=budget, cwd=str(run), env=<probe env>)`
   in-process at `wf.py:16739-16741` — a `subprocess.run`-shaped helper that
   opens no shell and runs the probe in its own group (`wf.py:8960-9005`).
 - `exec` node, verified (new in 2.9.0): the same argv-list rule and the same
   check that the program lives under a stable install root
-  (`wfcommon.py:3795-3835`, `argv_residency` at `wfcommon.py:7872`); `cwd` and
-  `read_file` must stay inside the run directory (`wfcommon.py:7935-7944`, validated at
+  (`wfcommon.py:3795-3835`, `argv_residency` at `wfcommon.py:7897`); `cwd` and
+  `read_file` must stay inside the run directory (`wfcommon.py:7960-7969`, validated at
   `wfcommon.py:3819-3830`, re-checked at run time at `wf.py:15883-15890` and
   `wf.py:15934-15949`). The
   command is a plain `Popen(argv, …)` in its own process group with the runner's
