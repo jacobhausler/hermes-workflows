@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """est-pz7hm — stop/steer trust: real exception class, bounded cancel retry,
-turns still running named by stop and status, and in-process children by default.
+turns still running named by stop and status, and managed children by default.
 
 Covers the plugin half of the 2026-12-23 failure:
   * wake_native keeps the exception CLASS in an unclassified transport reason
@@ -11,8 +11,9 @@ Covers the plugin half of the 2026-12-23 failure:
     a bounded attempt/window limit;
   * stop names the unresolved turns and writes the cancel report; status names
     them as turns_running;
-  * managed children are opt-in (WORKFLOW_CHILD_MANAGED=1): default spawns stay
-    in-process so a live steer can join the running turn.
+  * managed children keep the v2.9.2 rule: --managed whenever the configured
+    CLI advertises it (the measured latency win), WORKFLOW_CHILD_MANAGED=0 is
+    the only off value, and the probe fails open.
 """
 import importlib.util
 import json
@@ -245,7 +246,7 @@ check("3: a settled cancel clears turns_running",
       "turns_running" not in door.act_status({"run_id": "stoprun"}),
       json.dumps(door.act_status({"run_id": "stoprun"}))[:300])
 
-# ---- 4. managed children are opt-in; default spawn stays steerable ----
+# ---- 4. managed children keep the v2.9.2 default; WORKFLOW_CHILD_MANAGED=0 is off ----
 fake_bin = TMP / "fakehermes"
 fake_bin.write_text("#!/bin/sh\nif [ \"$1\" = chat ] && [ \"$2\" = --help ]; then\n"
                     "  echo '  --managed   run this turn out of process'\n  exit 0\nfi\nexit 1\n")
@@ -254,20 +255,29 @@ os.environ.pop("WORKFLOW_CHILD_MANAGED", None)
 wf._CLI_HELP.clear()
 meta4 = {"_run": mk_run("manageddefault"), "hermes_bin": str(fake_bin)}
 with patch.object(wf, "_CLI_HELP_LOCK", threading.RLock()):
-    off = wf._child_managed_requested(meta4)
+    on = wf._child_managed_requested(meta4)
 ev4 = [json.loads(l) for l in (meta4["_run"] / "events.jsonl").read_text().splitlines() if l.strip()]
-check("4: unset WORKFLOW_CHILD_MANAGED leaves children in-process (no --managed)",
-      off is False and any(e.get("event") == "dispatch.managed_probe"
-                           and e.get("outcome") == "off" for e in ev4), (off, ev4))
-os.environ["WORKFLOW_CHILD_MANAGED"] = "1"
+check("4: unset WORKFLOW_CHILD_MANAGED rides the measurement (capable -> --managed)",
+      on is True and any(e.get("event") == "dispatch.managed_probe"
+                         and e.get("outcome") == "capable" for e in ev4), (on, ev4))
+os.environ["WORKFLOW_CHILD_MANAGED"] = "off"
 wf._CLI_HELP.clear()
-meta5 = {"_run": mk_run("managedoptin"), "hermes_bin": str(fake_bin)}
+meta5 = {"_run": mk_run("managedauto"), "hermes_bin": str(fake_bin)}
 with patch.object(wf, "_CLI_HELP_LOCK", threading.RLock()):
-    on = wf._child_managed_requested(meta5)
+    other = wf._child_managed_requested(meta5)
+check("4: any value other than 0 stays auto (off is the only off value)",
+      other is True, other)
+os.environ["WORKFLOW_CHILD_MANAGED"] = "0"
+wf._CLI_HELP.clear()
+meta6 = {"_run": mk_run("managedoff"), "hermes_bin": str(fake_bin)}
+with patch.object(wf, "_CLI_HELP_LOCK", threading.RLock()):
+    off = wf._child_managed_requested(meta6)
+ev6 = [json.loads(l) for l in (meta6["_run"] / "events.jsonl").read_text().splitlines() if l.strip()]
+check("4: WORKFLOW_CHILD_MANAGED=0 turns --managed off without probing",
+      off is False and any(e.get("event") == "dispatch.managed_probe"
+                           and e.get("outcome") == "off" for e in ev6), (off, ev6))
 os.environ.pop("WORKFLOW_CHILD_MANAGED", None)
 wf._CLI_HELP.clear()
-check("4: WORKFLOW_CHILD_MANAGED=1 opts into the capability-gated managed child",
-      on is True, on)
 
 print(("FAILED " + json.dumps(FAILED)) if FAILED else "ALL PASS est-pz7hm")
 sys.exit(1 if FAILED else 0)
