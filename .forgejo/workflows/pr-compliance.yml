@@ -35,7 +35,73 @@ jobs:
     env:
       BODY: ${{ github.event.pull_request.body }}
     steps:
+      # est-x9utz: Forgejo sends `edited` for title/WIP/draft retitles as well
+      # as body/base edits, and its payload carries changes=null for both (49
+      # runs / 35 heads re-decided in 24 h). The decision reads only the PR
+      # body and the base-changed file list, so compare this edit's body and
+      # base ref with any earlier run of this workflow on the same head sha:
+      # when both are unchanged, skip the checkout and the decision (the
+      # diagram-check result from the opened/synchronize pass stays on the
+      # head). Job-level `if` cannot express this because the payload gives no
+      # changed-field signal.
+      - name: Skip unchanged decision inputs (title-only edit)
+        id: gate
+        if: github.event.action == 'edited'
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.parse
+          base = os.environ['GITHUB_SERVER_URL'].rstrip('/') + '/api/v1'
+          repo = os.environ['GITHUB_REPOSITORY']
+          tok = os.environ['FORGE_TOKEN']
+          cur_id = str(os.environ.get('RUN_ID', ''))
+          body = os.environ.get('BODY') or ''
+          ref = os.environ.get('BASE_REF') or ''
+          sha = os.environ.get('SHA') or ''
+          def get(path):
+              req = urllib.request.Request(base + path)
+              req.add_header('Authorization', 'token ' + tok)
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  return json.loads(r.read() or b'null')
+          runs = []
+          for page in (1, 2, 3):
+              d = get(f'/repos/{repo}/actions/runs?limit=50&page={page}') or {}
+              rows = d.get('workflow_runs', [])
+              if not rows:
+                  break
+              runs += rows
+          same = False
+          for r in runs:
+              if r.get('workflow_id') != 'pr-compliance.yml' or r.get('event') != 'pull_request':
+                  continue
+              if r.get('commit_sha') != sha:
+                  continue
+              # never match this run itself, whichever id Forgejo puts in
+              # GITHUB_RUN_ID (database id vs index), and only completed runs
+              # whose decision really was made.
+              if cur_id and cur_id in (str(r.get('id')), str(r.get('index_in_repo', ''))):
+                  continue
+              if r.get('status') not in ('success', 'failure'):
+                  continue
+              try:
+                  p = json.loads(r.get('event_payload') or '{}')
+              except Exception:
+                  continue
+              pr = p.get('pull_request') or {}
+              if (pr.get('body') or '') == body and (pr.get('base') or {}).get('ref', '') == ref:
+                  same = True
+                  break
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write('skip=%s\n' % ('true' if same else 'false'))
+          print('edited gate: same_body_and_base=%s cur_run_id=%s' % (same, cur_id))
+          PY
+
       - name: Checkout (exact sha, no actions)
+        if: steps.gate.outputs.skip != 'true'
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -49,6 +115,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: diagram or two-claim exemption (standard C1/C2, prose section C8)
+        if: steps.gate.outputs.skip != 'true'
         env:
           FORGE_TOKEN: ${{ github.token }}
         run: |

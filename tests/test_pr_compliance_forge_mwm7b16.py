@@ -426,6 +426,11 @@ check("21e it checks out the exact sha the way ci.yml's preflight does",
       and 'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"' in wf)
 check("21f the decision step runs the ported script", ".forgejo/scripts/pr_compliance.py" in wf)
 check("21g no secret is named (the job token reads the diff)", bool(wf) and "secrets." not in wf)
+check("21h title-only edited events skip checkout/decision (est-x9utz)",
+      "Skip unchanged decision inputs (title-only edit)" in wf
+      and "if: github.event.action == 'edited'" in wf
+      and wf.count("if: steps.gate.outputs.skip != 'true'") == 2
+      and "same_body_and_base" in wf)
 
 # ---- 22: decide() as a table, no I/O ----------------------------------------
 TABLE = [
