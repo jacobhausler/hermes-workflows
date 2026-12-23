@@ -211,8 +211,10 @@ try {
       'shipped CSS pins the live count as a non-shrinking nowrap span')
     assert.ok(mod.MOTION_CSS.includes('.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }'),
       'shipped CSS gives the live-count row the narrow floor that keeps 220 px legible')
-    assert.ok(/\.wf-pill-btn\.has-live \.wf-pill-word \{[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/.test(mod.MOTION_CSS),
-      'the pill status word yields before the non-shrinking live count')
+    assert.ok(/\.wf-pill-btn\.has-live \.wf-pill-word \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
+      'the pill status word never shrinks or ellipsizes beside the non-shrinking live count')
+    assert.equal(mod.MOTION_CSS.match(/[^{}]*\.wf-pill-live[^{}]*\{[^}]*display:\s*none/g), null,
+      'no pill rule hides the live count at any width')
     const wide = mod.translateRun({ ...heldFixture({ running: true }).row, nodes_running: 12 })
     const wideTree = mod.Pill({ run: wide, sid: 'S2', open: false, onToggle: () => {} })
     const wideLive = findEl(wideTree, p => p.className === 'wf-pill-live')

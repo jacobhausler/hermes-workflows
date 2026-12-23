@@ -148,8 +148,8 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
       'shipped CSS pins the live count as a non-shrinking nowrap span')
     assert.ok(mod.MOTION_CSS.includes('.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }'),
       'shipped CSS gives the live-count row the narrow floor that keeps 220 px legible')
-    assert.ok(/\.wf-pill-btn\.has-live \.wf-pill-word \{[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/.test(mod.MOTION_CSS),
-      'the pill status word yields before the non-shrinking live count')
+    assert.ok(/\.wf-pill-btn\.has-live \.wf-pill-word \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
+      'the pill status word never shrinks and never ellipsizes beside the live count')
   }
   // Two-digit live count: the pill live span carries it whole (painted bounds
   // measured in Chromium at 220 px by the lane evidence).
@@ -161,23 +161,30 @@ assert.equal(detail.nodes.bad2.status, 'failed', 'node statuses are not rewritte
     assert.ok(live && live.props.children === '· 12 running', 'pill live span carries a two-digit running count whole')
     assert.ok(held12.status === 'held' && held12.live_held === true, 'control: held two-digit translation')
   }
-  // Review 391: at 220 px the pill keeps the full Running word and hides the
-  // count; the count rides the tooltip and the accessible name. The rail is a
-  // size container and the shipped CSS hides .wf-pill-live below the width
-  // where word and count both fit (235 px).
+  // Review 435: at 220 px BOTH the full Running word and the failed count
+  // paint whole. Neither fact is hidden or allowed to shrink: the status word
+  // and the count are non-shrinking nowrap spans, so the name and progress
+  // facts yield (painted bounds at 220-360 px verified in Chromium: word
+  // hidden 0 px, count hidden 0 px for 4/34 failed and 12 running).
   {
-    assert.ok(mod.MOTION_CSS.includes('.wf-pill-rail { container-type: inline-size; } @container (max-width: 246px) { .wf-pill-live { display: none; } }'),
-      'shipped CSS hides the count below the fit width so the status word paints whole')
-    const rail = mod.PillRail({ runs: [row], sid: 'S4' })
-    assert.equal(rail?.props?.className, 'wf-pill-rail', 'the pill rail is the size container for the compact rule')
+    const hideRules = mod.MOTION_CSS.match(/[^{}]*\.wf-pill-live[^{}]*\{[^}]*display:\s*none/g)
+    assert.equal(hideRules, null, 'no pill rule hides the live count at any width')
+    assert.ok(!/@container[^{]*\{[^}]*\.wf-pill-live\s*\{[^}]*display:\s*none/.test(mod.MOTION_CSS),
+      'no compact container query hides the live count')
+    assert.ok(/\.wf-pill-btn\.has-live \.wf-pill-word \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
+      'the status word is a non-shrinking nowrap span at compact widths')
+    assert.ok(/\.wf-pill-live \{[^}]*flex: 0 0 auto;[^}]*white-space: nowrap;/.test(mod.MOTION_CSS),
+      'the failed count is a non-shrinking nowrap span at compact widths')
 
+    const rail = mod.PillRail({ runs: [row], sid: 'S4' })
+    assert.ok(rail, 'the pill rail renders')
     const plain = mod.Pill({ run: row, sid: 'S4', open: false, onToggle: () => {} })
     const plainBtn = walk(plain).find(n => n.props && typeof n.props.className === 'string' && n.props.className.includes('wf-pill-btn'))
     const plainPill = walk(plain).find(n => n.props && n.props.className === 'wf-pill')
     const plainWord = walk(plain).find(n => n.props && n.props.className === 'wf-pill-word')
     const plainLive = walk(plain).find(n => n.props && n.props.className === 'wf-pill-live')
     assert.equal(plainWord?.props?.children, '· running', 'the pill paints the full Running word')
-    assert.equal(plainLive?.props?.children, '· 4 failed', 'the pill still carries the count span for wide rails')
+    assert.equal(plainLive?.props?.children, '· 4 failed', 'the pill paints the failed count beside it')
     assert.ok(/4 failed/.test(String(plainBtn?.props?.['aria-label'] || ''))
       && /running/i.test(String(plainBtn?.props?.['aria-label'] || '')),
       'the pill accessible name carries the status word and the failed count')

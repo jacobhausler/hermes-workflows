@@ -2467,8 +2467,8 @@ export function Pill({ run, sid, open, onToggle }) {
   return jsx('div', {
     role: 'group', className: 'wf-pill',
     // Instance label in the tooltip headline; the demoted template rides
-    // behind it as the secondary fact. The live count rides the tooltip too
-    // so a narrow pill (count hidden from the visible row) still names it.
+    // behind it as the secondary fact. The live count also rides the tooltip
+    // so the hover read always names it.
     title: (templateTag(run)
       ? `${name} (template ${run.name}) — node strip above the rail`
       : `${name} — node strip above the rail`) + (liveCount ? ` · ${liveCount}` : ''),
@@ -2513,7 +2513,6 @@ export function PillRail({ runs, sid, railOpen, onPill, expanded, onToggleExpand
   if (!pills.length) return null
   const byId = Object.fromEntries((runs || []).map(r => [r.id, r]))
   return jsxs('div', {
-    className: 'wf-pill-rail',
     style: {
       display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 6,
       flexWrap: 'wrap', padding: '2px 0',
@@ -4371,18 +4370,11 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // narrow rail ellipsizes the name and the progress facts, never "1 failed"
   // / "1 running" (the rail is the first surface the operator meets). The
   // has-live arm gives the name/count row a tighter floor and gap so the
-  // count stays whole down to a 220px rail.
+  // status word and the count both paint whole down to a 220px rail.
   `.wf-pill-btn.has-live { gap: 3px; padding: 0 10px; }\n` +
   `.wf-pill-btn.has-live .wf-pill-name { min-width: 2ch; }\n` +
-  `.wf-pill-btn.has-live .wf-pill-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
+  `.wf-pill-btn.has-live .wf-pill-word { flex: 0 0 auto; white-space: nowrap; }\n` +
   `.wf-pill-live { color: var(--ui-text-secondary); flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }\n` +
-  // Review 391: below the width where the status word and its live count both
-  // fit, the pill keeps the full word and hides the count (it still rides the
-  // tooltip and the accessible name). The rail is the size container (a
-  // block-level row whose width is the available slot); 247px is the first
-  // width where the status word and its count fit whole, even for a
-  // three-digit failed count.
-  `.wf-pill-rail { container-type: inline-size; } @container (max-width: 246px) { .wf-pill-live { display: none; } }\n` +
   `.wf-pill-facts { color: var(--ui-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }\n` +
   `.wf-pill-more { min-height: var(--wf-touch); padding: 0 8px; background: none; border: none; font: inherit; font-size: var(--wf-body-text);\n` +
   `  color: var(--ui-text-secondary); cursor: pointer; }\n` +

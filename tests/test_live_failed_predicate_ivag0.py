@@ -563,7 +563,7 @@ try:
         {"event": "run.redriven", "mode": "fresh", "ts": "2026-12-22T10:03:00+00:00"},
     ])
     sw_rd_st = W.run_state(sw_rd_r)
-    check("stale seat wait before run.redriven is cleared", 
+    check("stale seat wait before run.redriven is cleared",
           "seat_wait" not in sw_rd_st["nodes"]["next"]
           and getattr(W, "live_work_step_count", lambda s, **k: -1)(sw_rd_st) == 0,
           json.dumps(sw_rd_st["nodes"]["next"])[:300])
