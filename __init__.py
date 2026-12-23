@@ -8,8 +8,7 @@ state (one runner process per run, detached out of the caller's tree at spawn #8
 import asyncio
 import contextlib
 import contextvars
-import threading
-import importlib.util, json, math, os, re, select, shutil, stat, subprocess, sys, time
+import importlib.util, json, math, os, re, select, shutil, signal, stat, subprocess, sys, tempfile, time
 import fcntl, hashlib, uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -2279,17 +2278,15 @@ def _seat_model_cfg():
 
 _CRED_CATALOG_UNAVAILABLE = (
     "core list_authenticated_providers unavailable (not importable, timed out, or the read raised)")
-_CRED_CATALOG_TIMEOUT_S = 2.0
+_CRED_CATALOG_TIMEOUT_S = 5.0
 _CRED_CATALOG_SCOPE = contextvars.ContextVar("wf_cred_catalog_scope", default=None)
-
-
 @contextlib.contextmanager
 def _credential_catalog_launch():
     """One catalog read per launch: remember the first answer inside this scope.
 
     A launch reads the catalog more than once (admission pins, then the door
-    refusal). The network-capable Hermes call runs at most once per launch; a
-    credential that appears between launches is visible to the next one.
+    refusal). The Hermes probe runs at most once per launch; a credential that
+    appears between launches is visible to the next one.
     """
     if _CRED_CATALOG_SCOPE.get() is not None:
         yield
@@ -2310,6 +2307,68 @@ def _credential_launch_scope(fn):
     return wrapped
 
 
+def _probe_hermes_provider_rows():
+    """Ask Hermes for signed-in provider rows in a killable child process.
+
+    Returns ``(rows, None)`` when Hermes answered with a list of rows, else
+    ``(None, reason)``. The child owns every import, credential inspection and
+    background catalog refresh that ``list_authenticated_providers`` starts. It
+    exits as soon as it has written its names-only answer, and on timeout it is
+    killed as a process group and reaped before this returns — so no Hermes
+    work, credential-file open or HERMES_HOME write outlives the call.
+    """
+    try:
+        fd, out_path = tempfile.mkstemp(prefix="wf-cred-catalog-", suffix=".json")
+        os.close(fd)
+    except OSError as exc:
+        return None, f"error:{type(exc).__name__}"
+    env = dict(os.environ)
+    env["WF_CRED_CATALOG_SYS_PATH"] = json.dumps([p for p in sys.path if p])
+    env["WF_CRED_CATALOG_OUT"] = out_path
+    try:
+        try:
+            child_path = str(Path(__file__).resolve().parent / "cred_probe_child.py")
+            child = subprocess.Popen(
+                [sys.executable, child_path],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+        except Exception as exc:
+            return None, f"error:{type(exc).__name__}"
+        try:
+            child.wait(timeout=_CRED_CATALOG_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except Exception:
+                try:
+                    child.kill()
+                except Exception:
+                    pass
+            try:
+                child.wait(timeout=2.0)
+            except Exception:
+                pass
+            return None, "timeout"
+        try:
+            with open(out_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except Exception as exc:
+            return None, f"error:{type(exc).__name__}"
+        if not isinstance(data, dict):
+            return None, "error:bad_answer"
+        if data.get("ok") is not True:
+            return None, f"error:{data.get('error') or 'child'}"
+        rows = data.get("rows")
+        if not isinstance(rows, list):
+            return None, "error:bad_answer"
+        return rows, None
+    finally:
+        try:
+            os.unlink(out_path)
+        except OSError:
+            pass
+
+
 def _credentialed_provider_catalog():
     """(provider_ids, aggregator_vendor_ids, provenance) — names from Hermes only.
 
@@ -2318,16 +2377,16 @@ def _credentialed_provider_catalog():
     model-id shape (est-av3oj W3-S1 c′). The plugin itself never reads auth.json,
     the credential pool, OAuth state or any vendor CLI login (plugin-catalog rule 11).
 
-    Lazy (imported at call time, never at plugin import) and guarded: a stdlib-only
-    host, a core that raises, a core that does not answer inside the time limit, or
-    an answer that is not a list yields ``_CRED_CATALOG_UNAVAILABLE`` provenance and
-    the caller keeps today's prefix-only law — unknown never refuses a launch (#25
-    fail-open), and is never read as "provider missing". The call runs at most once
-    per launch (see `_credential_catalog_launch`) and is bounded by
-    `_CRED_CATALOG_TIMEOUT_S`; timeout answers unknown. Re-read per launch, never
-    cached across launches: a credential that appears at 14:00 is visible to the
-    14:01 launch. Its non-blocking mode can still warm catalogs in the background,
-    which is why the time bound exists.
+    Lazy (imported in the probe child at call time, never at plugin import) and
+    guarded: a stdlib-only host, a core that raises, a core that does not answer
+    inside the time limit, or an answer that is not a list yields
+    ``_CRED_CATALOG_UNAVAILABLE`` provenance and the caller keeps today's
+    prefix-only law — unknown never refuses a launch (#25 fail-open), and is never
+    read as "provider missing". The probe runs at most once per launch (see
+    `_credential_catalog_launch`) and is bounded by `_CRED_CATALOG_TIMEOUT_S`; on
+    timeout the child is killed and reaped, so nothing keeps running after the
+    answer. Re-read per launch, never cached across launches: a credential that
+    appears at 14:00 is visible to the 14:01 launch.
 
     A routing AGGREGATOR — a row whose whole catalog is `vendor/model` ids (openrouter
     class, and this estate's Portal row) — comes back in BOTH sets: its own slug is a
@@ -2345,57 +2404,29 @@ def _credentialed_provider_catalog():
         ids, vendors, prov = scope["answer"]
         return set(ids), set(vendors), dict(prov)
     as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-    def _read_rows():
-        from hermes_cli.config import load_config_readonly
-        from hermes_cli.model_switch_providers import list_authenticated_providers
-        return list_authenticated_providers(
-            user_providers=(load_config_readonly() or {}).get("providers") or {},
-            probe_custom_providers=False, non_blocking_catalogs=True)
-
-    box = {}
-    done = threading.Event()
-
-    def _call():
-        try:
-            box["rows"] = _read_rows()
-        except Exception as exc:
-            box["error"] = type(exc).__name__
-        finally:
-            done.set()
-
-    answer = (set(), set(), {"source": _CRED_CATALOG_UNAVAILABLE, "as_of": as_of})
-    worker = threading.Thread(target=_call, daemon=True, name="wf-cred-catalog")
-    worker.start()
-    if not done.wait(_CRED_CATALOG_TIMEOUT_S):
+    rows, reason = _probe_hermes_provider_rows()
+    if rows is None:
         answer = (set(), set(), {"source": _CRED_CATALOG_UNAVAILABLE,
-                                 "as_of": as_of, "reason": "timeout"})
-    elif "error" in box:
-        answer = (set(), set(), {"source": _CRED_CATALOG_UNAVAILABLE,
-                                 "as_of": as_of, "reason": f"error:{box['error']}"})
+                                 "as_of": as_of, "reason": reason})
     else:
-        rows = box.get("rows")
-        if not isinstance(rows, (list, tuple)):
-            rows = None
-        if rows is not None:
-            ids: set[str] = set()
-            vendors: set[str] = set()
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                slug = str(row.get("slug") or "").strip().lower()
-                if not slug:
-                    continue
-                raw_models = row.get("models")
-                models = ([str(mid).strip().lower() for mid in raw_models
-                           if str(mid).strip()]
-                          if isinstance(raw_models, (list, tuple)) else [])
-                compounds = [mid for mid in models if "/" in mid]
-                ids.add(slug)                             # an authenticated row is a credential, any shape
-                if models and len(compounds) == len(models):
-                    vendors |= {mid.partition("/")[0] for mid in compounds}   # routing aggregator
-            answer = (ids, vendors,
-                      {"source": "core list_authenticated_providers", "as_of": as_of})
+        ids: set[str] = set()
+        vendors: set[str] = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            slug = str(row.get("slug") or "").strip().lower()
+            if not slug:
+                continue
+            raw_models = row.get("models")
+            models = ([str(mid).strip().lower() for mid in raw_models
+                       if str(mid).strip()]
+                      if isinstance(raw_models, (list, tuple)) else [])
+            compounds = [mid for mid in models if "/" in mid]
+            ids.add(slug)                             # an authenticated row is a credential, any shape
+            if models and len(compounds) == len(models):
+                vendors |= {mid.partition("/")[0] for mid in compounds}   # routing aggregator
+        answer = (ids, vendors,
+                  {"source": "core list_authenticated_providers", "as_of": as_of})
     if scope is not None:
         scope["answer"] = answer
     ids, vendors, prov = answer

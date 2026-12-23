@@ -100,12 +100,15 @@ ALLOW_LIST = {
         "None -> _alive_after_echo degrades to liveness: unknown, never dead/block",
     # est-av3oj W3-S1 (c′): the door asks Hermes for authenticated provider names
     # instead of reading credential stores itself (plugin-catalog rule 11). The
-    # call is time-bounded and runs at most once per launch; missing, renamed,
-    # raising or slow core yields _CRED_CATALOG_UNAVAILABLE fail-open provenance.
-    ("__init__.py", "hermes_cli.model_switch_providers.list_authenticated_providers"):
-        "_credentialed_provider_catalog: timeout/exception -> _CRED_CATALOG_UNAVAILABLE "
-        "provenance -> _provider_unrouted_claims returns None (unknown never refuses a "
-        "launch), pinned by test_credential_store_unread.py and test_route_door_av3oj.py",
+    # import lives in the killable probe child; the call is time-bounded, the child
+    # is killed and reaped on timeout, and it runs at most once per launch. Missing,
+    # renamed, raising or slow core yields _CRED_CATALOG_UNAVAILABLE fail-open
+    # provenance.
+    ("cred_probe_child.py", "hermes_cli.model_switch_providers.list_authenticated_providers"):
+        "_credentialed_provider_catalog probe child: timeout/exception -> "
+        "_CRED_CATALOG_UNAVAILABLE provenance -> _provider_unrouted_claims returns None "
+        "(unknown never refuses a launch), pinned by test_credential_store_unread.py and "
+        "test_route_door_av3oj.py",
     # --- hermes_cli.process_identity: the Darwin-side identity probe for the
     # bd_2026-11-13-kwb core-registry handoff (process_birth: the kernel start
     # psutil reports identically in every process, #140580). No public surface
@@ -155,41 +158,40 @@ def _load_door():
 
 
 def leg_catalog_isolation():
-    """Concurrent catalog reads use Hermes's names-only call without replacing readers."""
+    """Concurrent catalog reads use Hermes's names-only probe without replacing readers."""
     door = _load_door()
     calls = []
 
-    def fake_list(*, user_providers=None, **kwargs):
-        calls.append(dict(kwargs))
-        return [{"slug": "router", "models": ["vendor/model"]}]
+    def fake_probe():
+        calls.append(1)
+        return [{"slug": "router", "models": ["vendor/model"]}], None
 
-    agent = types.ModuleType("agent")
+    marker = lambda force_refresh=False, *, allow_network=True: {"network_allowed": allow_network}
     cli = types.ModuleType("hermes_cli")
     providers = types.ModuleType("hermes_cli.model_switch_providers")
-    providers.list_authenticated_providers = fake_list
+    providers.list_authenticated_providers = marker
     config = types.ModuleType("hermes_cli.config")
     config.load_config_readonly = lambda: {}
-    registry = lambda force_refresh=False, *, allow_network=True: {"network_allowed": allow_network}
     cli.model_switch_providers = providers
     cli.config = config
     modules = {"hermes_cli": cli, "hermes_cli.model_switch_providers": providers,
                "hermes_cli.config": config}
-    with patch.dict(sys.modules, modules):
+    with patch.dict(sys.modules, modules), \
+         patch.object(door, "_probe_hermes_provider_rows", fake_probe):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = [f.result(timeout=10)
                        for f in [pool.submit(door._credentialed_provider_catalog) for _ in range(2)]]
         if results != [({"router"}, {"vendor"}, results[0][2])] * 2:
             print(f"FAIL: concurrent catalog results {results!r}")
             return False
-        if len(calls) != 2 or any(call != {"non_blocking_catalogs": True,
-                                           "probe_custom_providers": False} for call in calls):
-            print(f"FAIL: catalog calls {calls!r}")
+        if len(calls) != 2:
+            print(f"FAIL: catalog probe calls {calls!r}")
             return False
-        if (cli.model_switch_providers.list_authenticated_providers is not fake_list
+        if (cli.model_switch_providers.list_authenticated_providers is not marker
                 or config.load_config_readonly is not config.load_config_readonly):
             print("FAIL: catalog call replaced a core reader")
             return False
-    print("PASS: concurrent catalog reads use one names-only Hermes call, no reader replacement")
+    print("PASS: concurrent catalog reads use one names-only Hermes probe, no reader replacement")
     return True
 
 
@@ -199,30 +201,19 @@ def leg_null_provider_slice_isolated():
     rows = [None, {"slug": "anthropic", "models": ["fixture-model"]},
             {"slug": "openrouter", "models": None},
             {"slug": "badmodels", "models": 17}, 42]
-    core = types.ModuleType("hermes_cli")
-    core.__path__ = []
-    config = types.ModuleType("hermes_cli.config")
-    config.load_config_readonly = lambda: {"providers": {"yardlocal": {}}}
-    providers = types.ModuleType("hermes_cli.model_switch_providers")
-    providers.list_authenticated_providers = lambda **_: list(rows)
-    core.config, core.model_switch_providers = config, providers
-    modules = {
-        "hermes_cli": core,
-        "hermes_cli.config": config,
-        "hermes_cli.model_switch_providers": providers,
-    }
     graph = {"nodes": [{"id": "fixture", "type": "agent", "model": "opaque-model",
                         "provider": "truly-missing-provider"}]}
     failures = []
-    with patch.dict(sys.modules, modules):
-        with patch.object(door, "model_tiers", lambda: {}):
-            with patch.object(door, "_seat_model_cfg", lambda: {"default": "seat-default", "aliases": {}}):
-                credentialed, _vendors, provenance = door._credentialed_provider_catalog()
-                refused = door._provider_unrouted_claims(graph, pins_only=True)
-                if "anthropic" not in credentialed or provenance.get("source") == door._CRED_CATALOG_UNAVAILABLE:
-                    failures.append(f"Anthropic credential lost or catalog unavailable: {credentialed!r} {provenance!r}")
-                if not refused or "truly-missing-provider" not in " ".join(refused.get("bad", [])):
-                    failures.append(f"unknown pin admitted: {refused!r}")
+    with patch.object(door, "_probe_hermes_provider_rows", lambda: (list(rows), None)), \
+         patch.object(door, "_configured_provider_ids", lambda: {"yardlocal"}), \
+         patch.object(door, "model_tiers", lambda: {}), \
+         patch.object(door, "_seat_model_cfg", lambda: {"default": "seat-default", "aliases": {}}):
+        credentialed, _vendors, provenance = door._credentialed_provider_catalog()
+        refused = door._provider_unrouted_claims(graph, pins_only=True)
+        if "anthropic" not in credentialed or provenance.get("source") == door._CRED_CATALOG_UNAVAILABLE:
+            failures.append(f"Anthropic credential lost or catalog unavailable: {credentialed!r} {provenance!r}")
+        if not refused or "truly-missing-provider" not in " ".join(refused.get("bad", [])):
+            failures.append(f"unknown pin admitted: {refused!r}")
     if failures:
         print("FAIL: " + "; ".join(failures))
         return False

@@ -352,26 +352,37 @@ class CoreCredentialReadFallback(unittest.TestCase):
     """The reason the private-import ALLOW_LIST row carries: a core this host cannot
     import degrades the credential read to `_CRED_CATALOG_UNAVAILABLE` provenance and
     NEVER raises, so the door keeps today's prefix-only rule and launches (the #25
-    fail-open law). Both #456 probe shapes: absent (sys.modules entry = None) and
-    renamed (a package without the submodule's symbol)."""
+    fail-open law). Both #456 probe shapes run through the real killable probe: an
+    absent package (import raises) and a package without the call's symbol."""
+
+    def _shadows(self, files):
+        tmp = tempfile.TemporaryDirectory(prefix="wf-nocore-")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for rel, text in files.items():
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        entry = str(root)
+        sys.path.insert(0, entry)
+        self.addCleanup(lambda: sys.path.remove(entry) if entry in sys.path else None)
 
     def test_unavailable_core_module_pins_the_fallback(self):
-        absent = {"hermes_cli": None, "hermes_cli.config": None,
-                  "hermes_cli.models": None}
-        with patch.dict(sys.modules, absent):
-            ids, vendors, prov = door._credentialed_provider_catalog()
+        self._shadows({"hermes_cli/__init__.py": "raise ImportError('absent fixture')\n"})
+        ids, vendors, prov = door._credentialed_provider_catalog()
         self.assertEqual(set(), ids)
         self.assertEqual(set(), vendors)
         self.assertEqual(door._CRED_CATALOG_UNAVAILABLE, prov.get("source"), prov)
-        # renamed: hermes_cli.config is importable, the local catalog API is not.
-        pkg = types.ModuleType("hermes_cli")
-        cfg_mod = types.ModuleType("hermes_cli.config")
-        cfg_mod.load_config_readonly = lambda: {"providers": {"yardlocal": {}}}
-        pkg.config = cfg_mod
-        with patch.dict(sys.modules, {"hermes_cli": pkg, "hermes_cli.config": cfg_mod}):
-            ids2, vendors2, prov2 = door._credentialed_provider_catalog()
-        self.assertEqual((set(), set()), (ids2, vendors2))
-        self.assertEqual(door._CRED_CATALOG_UNAVAILABLE, prov2.get("source"), prov2)
+
+    def test_renamed_catalog_api_pins_the_fallback(self):
+        self._shadows({
+            "hermes_cli/__init__.py": "",
+            "hermes_cli/config.py": "def load_config_readonly():\n    return {'providers': {}}\n",
+            "hermes_cli/model_switch_providers.py": "def renamed_call():\n    return []\n",
+        })
+        ids, vendors, prov = door._credentialed_provider_catalog()
+        self.assertEqual((set(), set()), (ids, vendors))
+        self.assertEqual(door._CRED_CATALOG_UNAVAILABLE, prov.get("source"), prov)
 
     def test_opaque_explicit_pin_survives_unavailable_catalog(self):
         with patch.object(door, "_configured_provider_ids", return_value={"yardlocal"}), \
@@ -424,13 +435,9 @@ class RawCatalogProviderPin(unittest.TestCase):
             "model:\n  default: seat-default\n"
             "providers:\n  yardlocal:\n    name: Yard Local\n")
         (self.home / "workflows").mkdir(exist_ok=True)
-        # The Hermes names-only call is faked at the MODULE level: raw rows ride
-        # through the plugin's real _credentialed_provider_catalog, _seat_model_cfg
-        # and _configured_provider_ids (the same reads CI's installed core answers).
-        pkg = types.ModuleType("hermes_cli"); pkg.__path__ = []
-        cfg_mod = types.ModuleType("hermes_cli.config")
-        cfg_mod.load_config_readonly = lambda: dict(self.CFG)
-        cfg_mod.is_provider_enabled = lambda row: row.get("enabled", True)
+        # Raw rows ride through the plugin's real _credentialed_provider_catalog and
+        # aggregator classification; the transport probe returns them in-process, the
+        # same rows CI's installed core answers through the killable child.
         self.catalog_calls = []
 
         def _declared_names(value):
@@ -442,15 +449,15 @@ class RawCatalogProviderPin(unittest.TestCase):
                 return [str(x) for x in value]
             return []
 
-        def fake_list_authenticated_providers(*, user_providers=None, **kwargs):
-            self.catalog_calls.append(dict(kwargs))
+        def fake_probe():
+            self.catalog_calls.append({})
             rows = {}
             for row in self.ROWS:
                 rows[str(row["slug"]).lower()] = list(row.get("models") or [])
-            for slug, row in (user_providers or {}).items():
+            for slug, row in (self.CFG.get("providers") or {}).items():
                 if not isinstance(row, dict):
                     continue
-                if not cfg_mod.is_provider_enabled(row):
+                if not row.get("enabled", True):
                     rows.pop(str(slug).lower(), None)
                     continue
                 names = _declared_names(row.get("models"))
@@ -458,20 +465,15 @@ class RawCatalogProviderPin(unittest.TestCase):
                 if isinstance(default, str):
                     names.extend(p.strip() for p in default.split(",") if p.strip())
                 rows.setdefault(str(slug).lower(), []).extend(names)
-            return [{"slug": slug, "name": slug, "models": list(models)}
-                    for slug, models in rows.items()]
+            return ([{"slug": slug, "name": slug, "models": list(models)}
+                     for slug, models in rows.items()], None)
 
-        providers_mod = types.ModuleType("hermes_cli.model_switch_providers")
-        providers_mod.list_authenticated_providers = fake_list_authenticated_providers
-        pkg.config = cfg_mod
-        pkg.model_switch_providers = providers_mod
-        fake = patch.dict(sys.modules, {"hermes_cli": pkg, "hermes_cli.config": cfg_mod,
-                                        "hermes_cli.model_switch_providers": providers_mod})
-        fake.start()
-        self.addCleanup(fake.stop)
         for target, value in (("model_tiers", lambda: {}),
                               ("_provider_listing", lambda p: None),
-                              ("_spawn_runner", lambda r: None)):
+                              ("_spawn_runner", lambda r: None),
+                              ("_probe_hermes_provider_rows", fake_probe),
+                              ("_configured_provider_ids",
+                               lambda: {str(k) for k in (self.CFG.get("providers") or {})})):
             p = patch.object(door, target, value, create=True)
             p.start()
             self.addCleanup(p.stop)
@@ -504,10 +506,7 @@ class RawCatalogProviderPin(unittest.TestCase):
         self.assertIn("provider_unrouted", seen, seen)
         for known in ("anthropic", "openrouter", "yardlocal"):
             self.assertIn(known, seen, seen)
-        # The plugin asks Hermes's names-only call with non-blocking catalogs.
         self.assertTrue(self.catalog_calls)
-        self.assertEqual({"non_blocking_catalogs": True, "probe_custom_providers": False},
-                         self.catalog_calls[-1])
 
     def test_catalog_call_runs_at_most_once_per_launch(self):
         self.catalog_calls.clear()
@@ -539,9 +538,7 @@ class RawCatalogProviderPin(unittest.TestCase):
         ids, vendors, _ = door._credentialed_provider_catalog()
         self.assertEqual({"yardlocal"}, ids)
         self.assertEqual({"localvendor"}, vendors)
-        self.assertEqual(1, len(self.catalog_calls))   # one names-only Hermes call
-        self.assertEqual({"non_blocking_catalogs": True, "probe_custom_providers": False},
-                         self.catalog_calls[-1])
+        self.assertEqual(1, len(self.catalog_calls))   # one names-only Hermes probe
 
     def test_configured_names_extend_catalog_before_aggregator_classification(self):
         self.CFG = {"providers": {"openrouter": {"models": "bare-model"}}}
