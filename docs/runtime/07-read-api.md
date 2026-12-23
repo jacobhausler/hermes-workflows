@@ -33,8 +33,16 @@ it is part of the token.
 
 A file stamp is size, mtime, ctime, inode and — while the write can still share
 a filesystem clock tick with now — a digest of the bytes, so a same-size rewrite
-that keeps or restores mtime is still a new stamp. Same stamps and same
-liveness, same token: the page sends the token it holds and the server answers
+that keeps or restores mtime is still a new stamp. A digest computed inside that
+hot window is not trusted across the window: it is frozen for later refreshes
+only once the file's tick is provably closed (the digest was observed at least
+2 s after the file's mtime/ctime); the first refresh after the window
+recomputes it, so a same-tick rewrite that landed after the hot read is still a
+new stamp. The content digest covers files up to 4 MB; a larger watched file
+(such as a multi-hundred-MB legacy amend ledger) is keyed by its stat fields
+only, so a same-size same-tick rewrite of a file over 4 MB is not distinguished
+until its stat moves. Same stamps and same liveness, same token: the page sends
+the token it holds and the server answers
 the tiny unchanged reply without deriving anything, no node list on the wire.
 One record rewritten, one event appended, one amend appended or one liveness
 flip changes the token and the next answer is the whole overview again.

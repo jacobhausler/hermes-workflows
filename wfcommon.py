@@ -7370,14 +7370,38 @@ READ_CACHE_MAX_DEFS = 65536
 # rewrite inside ONE filesystem tick — or one that restores mtime — leaves them
 # equal, so an entry still INSIDE the filesystem-granularity window of now also
 # carries a digest of its bytes (bounded read). A same-size same-mtime rewrite
-# therefore invalidates every cache and the revision token. An aged entry
-# cannot repeat its tick (any later write moves ctime/mtime), so it keeps the
-# witness frozen from while it was hot and never re-reads the bytes.
+# therefore invalidates every cache and the revision token. A witness is FROZEN
+# for later reuse only once the file's tick is provably closed: the digest was
+# observed at least FS_STAMP_GRANULARITY_NS after max(mtime, ctime), so any
+# later write lands in a new tick and moves the raw stat. A digest observed
+# while hot may predate a same-tick rewrite that landed after it, so the first
+# cold read recomputes and replaces it.
+# The witness covers files up to FS_STAMP_WITNESS_MAX_BYTES (4 MB). A larger
+# watched file (e.g. a multi-hundred-MB legacy amend ledger) is keyed by its
+# raw stat fields only: hashing it on every hot request costs more than the
+# same-tick same-size rewrite miss it would prevent, and a rewrite of that size
+# in one tick is not a shape the estate writes.
 FS_STAMP_GRANULARITY_NS = 2_000_000_000      # covers 1 ms ext4 steps and 1 s filesystems
 FS_STAMP_WITNESS_MAX_BYTES = 4 * 1024 * 1024
 _FS_STAMP_WITNESS_MAX = 4096
-_FS_STAMP_WITNESS = {}
+_FS_STAMP_WITNESS = {}       # path -> (raw, witness, observed_at_ns)
 _FS_STAMP_WITNESS_LOCK = threading.RLock()
+
+
+def _fs_witness(p, size):
+    """(digest, observed_at_ns) of one file's bytes, or (None, now_ns) when it
+    is over FS_STAMP_WITNESS_MAX_BYTES or unreadable. observed_at is taken
+    AFTER the bytes are in hand: a closed-tick witness vouches for the bytes as
+    of that instant."""
+    if size > FS_STAMP_WITNESS_MAX_BYTES:
+        return None, time.time_ns()
+    try:
+        with open(p, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None, time.time_ns()
+    observed_at = time.time_ns()
+    return hashlib.sha256(data).hexdigest()[:16], observed_at
 
 
 def _fs_stamp(p):
@@ -7385,10 +7409,13 @@ def _fs_stamp(p):
     ctime_ns, ino, witness). `witness` is a content digest while the write can
     still share a clock tick with now, and the frozen digest after that, so a
     token stays stable across refreshes and a same-size same-mtime rewrite is
-    still a new stamp. Inside a `read_scope()` the digest of one (path, stat)
-    is read ONCE (a repeated key check of the same unchanged stat does not
-    re-read the bytes); the stat itself is always observed fresh, so a mid-
-    request write with a new stat is still seen."""
+    still a new stamp. A frozen witness is reused ONLY when it was observed
+    with its tick already closed (observed_at - max(mtime, ctime) >=
+    FS_STAMP_GRANULARITY_NS); otherwise the first cold read recomputes it.
+    Inside a `read_scope()` the digest of one (path, stat) is read ONCE (a
+    repeated key check of the same unchanged stat does not re-read the bytes);
+    the stat itself is always observed fresh, so a mid-request write with a new
+    stat is still seen."""
     scope = _STAMP_SCOPE.get()
     key = str(p)
     try:
@@ -7396,32 +7423,36 @@ def _fs_stamp(p):
     except OSError:
         return None
     raw = (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+    tick_ns = max(st.st_mtime_ns, st.st_ctime_ns)
     now_ns = time.time_ns()
-    hot = (now_ns - max(st.st_mtime_ns, st.st_ctime_ns)) <= FS_STAMP_GRANULARITY_NS
+    hot = (now_ns - tick_ns) <= FS_STAMP_GRANULARITY_NS
     witness = None
     if hot:
         wkey = (key, raw)
         if scope is not None and wkey in scope:
             witness = scope[wkey]
         else:
-            if st.st_size <= FS_STAMP_WITNESS_MAX_BYTES:
-                try:
-                    with open(p, "rb") as fh:
-                        witness = hashlib.sha256(fh.read()).hexdigest()[:16]
-                except OSError:
-                    witness = None
+            witness, observed_at = _fs_witness(p, st.st_size)
             if witness is not None:
                 with _FS_STAMP_WITNESS_LOCK:
                     if len(_FS_STAMP_WITNESS) >= _FS_STAMP_WITNESS_MAX:
                         _FS_STAMP_WITNESS.clear()
-                    _FS_STAMP_WITNESS[key] = (raw, witness)
+                    _FS_STAMP_WITNESS[key] = (raw, witness, observed_at)
             if scope is not None:
                 scope[wkey] = witness
     else:
         with _FS_STAMP_WITNESS_LOCK:
             hit = _FS_STAMP_WITNESS.get(key)
-        if hit is not None and hit[0] == raw:
+        if (hit is not None and hit[0] == raw
+                and hit[2] - tick_ns >= FS_STAMP_GRANULARITY_NS):
             witness = hit[1]
+        else:
+            witness, observed_at = _fs_witness(p, st.st_size)
+            if witness is not None:
+                with _FS_STAMP_WITNESS_LOCK:
+                    if len(_FS_STAMP_WITNESS) >= _FS_STAMP_WITNESS_MAX:
+                        _FS_STAMP_WITNESS.clear()
+                    _FS_STAMP_WITNESS[key] = (raw, witness, observed_at)
     return raw + (witness,)
 
 
