@@ -32,3 +32,7 @@ PASS. Forge review posted at cebfaf05 with commit_id (MERGE first word). Not mer
 Leftover (from build, unchanged here, pre-existing engine race): terminal-handoff fence/respawn race
 can emit duplicate run.resumed/run.done when a slow door spawn overlaps the fence; fix belongs in
 wf.py/__init__.py (touched by #141), reported, not changed.
+
+## Posted
+Forge review 539 at cebfaf05209b320522abc4ac6d2df349166fb7e5: state COMMENT, commit_id matches head,
+stale false, first word MERGE. PR left open/draft, not merged. Branch review/timing-142 pushed to forge.

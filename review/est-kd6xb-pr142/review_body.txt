@@ -1,0 +1,29 @@
+MERGE — independent exact-head review of PR 142 at cebfaf05209b320522abc4ac6d2df349166fb7e5 (base db0c84666f221f02c4ee950c05bb981cc15047c0). Do not merge from this seat; merge owner lands.
+
+Scope: test-only change, 5 timing legs + changelog.d/142.md (bump: patch), +71/-17; no engine code touched.
+
+Hosted CI at the reviewed head: 20/20 success (ci / gates (pull_request), all 16 shards, plugin-contract, preflight, pr-compliance diagram-check). Read with fjpr checks 142 at 09:34Z.
+
+Focused baseline at the head (env stripped; WF_RUNS_ROOT=mktemp; /opt/hermes/.venv/bin/python tests/<file>.py): all five files green — test_terminal_handoff_boundary_r19 ALL PASS (7), test_sprint101w2_C1-defaults ALL PASS, test_poll_storm_bound_40zxg17 FAILS 0, test_wallkill_owner_turn_sy3425 all rows green, test_sched_live_before_record_sy342_29 123/123 checks passed. tests/test_shelf_isolation_71.py ALL PASS; scripts/changelog_assemble.py check PASS (5 fragments, order 134, 138, 139, 140, 142).
+
+Per leg: hand mutation of the protected engine rule in a detached worktree at the exact head goes red; a 2 s slowdown at the leg's critical point stays green:
+
+1. test_terminal_handoff_boundary_r19.py
+   Red: wf.py consume_markers no longer consumes restart.request -> rc 1, FAILs restart marker consumed / amended node ran once / run.done exactly once / runner exited done.
+   Green: +2 s slow door before act_amend -> ALL PASS (7).
+2. test_sprint101w2_C1-defaults.py
+   Red: wf.py extension ratio 50% -> 25% -> rc 1, FAIL node.extended logged with extra_s.
+   Green: +2 s fake child startup on the extend and silent-hang legs -> ALL PASS.
+3. test_poll_storm_bound_40zxg17.py (C4)
+   Red: wf.py _cue_fold_due never publishes the fold -> rc 1, FAIL C4 (plus A2/A8/A9/C2).
+   Green: +2 s slow lock release after writer.rollback(), before the re-stamp -> FAILS 0.
+4. test_wallkill_owner_turn_sy3425.py (R3)
+   Red: wf.py _owner_turn_gate stops paying the no-delta window (deadline = t0) -> rc 1, FAIL R3 waited_s 0.0 (plus R10/R11/R12).
+   Green: +2 s driver/harness overhead after _bounded_retry on the R3 row -> est-sy342.5 all rows green.
+5. test_sched_live_before_record_sy342_29.py (legK)
+   Red: wf.py _rework_pass skip-settle arm disabled -> rc 1, FAIL legK (graph stuck, T skipped, report pending, 185 reads) plus legP/legQ/legR.
+   Green: +2 s in _rework_settle for the legK run only -> 123/123 checks passed.
+
+Evidence and probe scripts: branch review/timing-142 at review/est-kd6xb-pr142/, and the run work dir timing_review/{evidence,NOTES.md,setup_variants.py} in run 20261223-085807-living48-release-292.
+
+Follow-up (pre-existing, not introduced or fixed here): a terminal-handoff fence/respawn race can emit duplicate run.resumed/run.done when a slow door spawn overlaps the fence; cure belongs in wf.py/__init__.py, which are touched by PR #141. Reported, not changed.
