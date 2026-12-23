@@ -348,73 +348,97 @@ def t_cold_witness_same_tick():
     try:
         rec_a = p.read_text()
         rec_b = rec_a.replace('"AAAA"', '"BBBB"')
-        done = None
-        for attempt in range(200):
-            # tight window: write A, fill the cache while HOT, rewrite B in
-            # place keeping size + mtime; the ctime/ino must still be
-            # identical (same filesystem tick) for the bug shape
-            p.write_text(rec_a)
-            c._READ_CACHE.clear()
-            ctx = c.read_ctx(d)
-            ctx.record("n0")                 # fills the record cache while HOT
-            stamp_a = c._run_read_cache(d).records["n0"][0]
-            st0 = os.stat(p)
-            p.write_text(rec_b)
-            os.utime(p, ns=(st0.st_atime_ns, st0.st_mtime_ns))
-            st1 = os.stat(p)
-            raw0 = (st0.st_size, st0.st_mtime_ns, st0.st_ctime_ns, st0.st_ino)
-            raw1 = (st1.st_size, st1.st_mtime_ns, st1.st_ctime_ns, st1.st_ino)
-            if stamp_a is not None and raw0 == raw1 and raw1 == tuple(stamp_a[:4]):
-                done = stamp_a
-                break
-            time.sleep(0.002)
-        check("C11a same-size in-place rewrite inside one tick kept the identical raw stat",
-              done is not None,
-              "no raw-equal rewrite in 200 tries (size/mtime_ns/ctime_ns/ino)")
-        if done is None:
-            return
-        stamp_a = done
-        time.sleep((c.FS_STAMP_GRANULARITY_NS / 1e9) + 0.25)
-        # cached read after the hot window closed
-        cached_ov = c.run_overview(d)
-        cached_det = c.node_detail(d, "n0")
-        cached_rev = c.read_revision(d)
-        # the pre-rewrite token: same current stamps for every other file, the
-        # saved pre-rewrite stamp (witness of AAAA) for the rewritten record
+        # The bug shape is a same-size in-place rewrite inside ONE filesystem
+        # tick: raw (size, mtime_ns, ctime_ns, ino) unchanged. Many CI
+        # filesystems report nanosecond ctime, so two writes can never share a
+        # tick there; freeze the stat view of THIS file to the pre-write raw
+        # tuple instead of betting on filesystem clock granularity. The bytes
+        # on disk really change (AAAA -> BBBB) and the witness must catch it.
+        class FrozenStat:
+            def __init__(self, base, mtime_ns, ctime_ns):
+                self._base = base
+                self.st_mtime_ns = mtime_ns
+                self.st_ctime_ns = ctime_ns
+
+            def __getattr__(self, name):
+                return getattr(self._base, name)
+
+        real_stat = os.stat
+        frozen = {"raw": None}
         pkey = str(p)
-        real_stamp = c._fs_stamp
 
-        def _pre_stamp(path):
-            if str(path) == pkey:
-                return stamp_a
-            return real_stamp(path)
+        def stat_view(path, *a, **k):
+            st = real_stat(path, *a, **k)
+            raw = frozen["raw"]
+            if raw is not None and str(path) == pkey:
+                return FrozenStat(st, raw[1], raw[2])
+            return st
 
-        c._fs_stamp = _pre_stamp
-        try:
-            old_token = c.read_revision(d)
-        finally:
-            c._fs_stamp = real_stamp
-        cached_since = c.run_overview(d, since=old_token)
-        # fresh computation over the new bytes: no record cache, no frozen
-        # witness (equal to a fresh process's main computation)
+        p.write_text(rec_a)
         c._READ_CACHE.clear()
-        c._FS_STAMP_WITNESS.clear()
-        fresh_ov = c.run_overview(d)
-        fresh_det = c.node_detail(d, "n0")
-        fresh_rev = c.read_revision(d)
-        fresh_since = c.run_overview(d, since=old_token)
-        check("C11b the cached detail shows the new content after the tick closed",
-              cached_det.get("facts", {}).get("output") == {"v": "BBBB"},
-              str(cached_det.get("facts", {}).get("output")))
-        check("C11c cached overview, detail and revision equal a fresh computation",
-              cached_ov == fresh_ov and cached_det == fresh_det
-              and cached_rev == fresh_rev)
-        check("C11d the revision token moved off the pre-rewrite token",
-              cached_rev != old_token and fresh_rev != old_token,
-              "%s == %s" % (cached_rev, old_token))
-        check("C11e `since` on the pre-rewrite token answers the full overview",
-              "nodes" in cached_since and cached_since == fresh_since
-              and cached_since == fresh_ov)
+        ctx = c.read_ctx(d)
+        ctx.record("n0")                     # fills the record cache while HOT
+        stamp_a = c._run_read_cache(d).records["n0"][0]
+        st0 = real_stat(p)
+        raw0 = (st0.st_size, st0.st_mtime_ns, st0.st_ctime_ns, st0.st_ino)
+        p.write_text(rec_b)
+        frozen["raw"] = raw0
+        os.stat = stat_view
+        try:
+            st1 = os.stat(p)
+            raw1 = (st1.st_size, st1.st_mtime_ns, st1.st_ctime_ns, st1.st_ino)
+            check("C11a same-size in-place rewrite inside one tick kept the identical raw stat",
+                  stamp_a is not None and raw0 == raw1 and raw1 == tuple(stamp_a[:4])
+                  and p.read_text() == rec_b,
+                  f"raw0={raw0} raw1={raw1} stamp={stamp_a and tuple(stamp_a[:4])}")
+            if stamp_a is None or raw0 != raw1 or raw1 != tuple(stamp_a[:4]):
+                return
+            stamp_a = stamp_a
+            time.sleep((c.FS_STAMP_GRANULARITY_NS / 1e9) + 0.25)
+            # cached read after the hot window closed
+            cached_ov = c.run_overview(d)
+            cached_det = c.node_detail(d, "n0")
+            cached_rev = c.read_revision(d)
+            # the pre-rewrite token: same current stamps for every other file, the
+            # saved pre-rewrite stamp (witness of AAAA) for the rewritten record
+            pkey = str(p)
+            real_stamp = c._fs_stamp
+
+            def _pre_stamp(path):
+                if str(path) == pkey:
+                    return stamp_a
+                return real_stamp(path)
+
+            c._fs_stamp = _pre_stamp
+            try:
+                old_token = c.read_revision(d)
+            finally:
+                c._fs_stamp = real_stamp
+            cached_since = c.run_overview(d, since=old_token)
+            # fresh computation over the new bytes: no record cache, no frozen
+            # witness (equal to a fresh process's main computation)
+            c._READ_CACHE.clear()
+            c._FS_STAMP_WITNESS.clear()
+            fresh_ov = c.run_overview(d)
+            fresh_det = c.node_detail(d, "n0")
+            fresh_rev = c.read_revision(d)
+            fresh_since = c.run_overview(d, since=old_token)
+            check("C11b the cached detail shows the new content after the tick closed",
+                  cached_det.get("facts", {}).get("output") == {"v": "BBBB"},
+                  str(cached_det.get("facts", {}).get("output")))
+            check("C11c cached overview, detail and revision equal a fresh computation",
+                  cached_ov == fresh_ov and cached_det == fresh_det
+                  and cached_rev == fresh_rev)
+            check("C11d the revision token moved off the pre-rewrite token",
+                  cached_rev != old_token and fresh_rev != old_token,
+                  "%s == %s" % (cached_rev, old_token))
+            check("C11e `since` on the pre-rewrite token answers the full overview",
+                  "nodes" in cached_since and cached_since == fresh_since
+                  and cached_since == fresh_ov)
+        finally:
+            os.stat = real_stat
+            c._lock_probe_child, c._proc_locks_index, c._liveness_inputs = old_stubs
+            c._FS_STAMP_WITNESS.clear()
     finally:
         c._lock_probe_child, c._proc_locks_index, c._liveness_inputs = old_stubs
         c._FS_STAMP_WITNESS.clear()
