@@ -17339,9 +17339,8 @@ def main(run_id):
         # runner_exit.json, logged a second run.resumed and finalized AGAIN —
         # two run.done for one run. Retire the spawn, verdict and evidence
         # intact. A legitimate resume of a terminal run writes a marker first
-        # (amend -> restart.request; redrive clears runner_exit.json and
-        # appends run.redriven, so the run no longer reads terminal), and a
-        # direct CLI boot is unstamped.
+        # (amend -> restart.request) or run.redriven (read below), and a direct
+        # CLI boot is unstamped.
         if _boot_status in ("done", "partial", "failed"):
             # The durable verdict must still be ON DISK and no resume intent may
             # be newer than it: a redrive deletes runner_exit.json, unlinks the
@@ -17353,8 +17352,7 @@ def main(run_id):
             # that unconsumed intent: this boot IS the redrive.
             _bnd = next((e.get("event") for e in reversed(wfcommon.tail_events(run))
                          if e.get("event") in ("run.started", "run.resumed",
-                                               "run.redriven", "run.released",
-                                               "run.reloaded")), None)
+                                               "run.redriven")), None)
             if _bnd != "run.redriven" and \
                     (wfcommon.runner_exit_read(run) or {}).get("outcome") == _boot_status:
                 emit(f"WORKFLOW_{_boot_status.upper()} {run_id} (run already finalized)")
@@ -17854,7 +17852,25 @@ def main(run_id):
         if _pt is None or not st.get("probing") or st.get("cancelled"):
             return False
         _pt.join(CHECK_STORE_GRACE_S)
-        return not st.get("probing")
+        with st["lock"]:
+            if not st.get("probing"):
+                return True
+            st["cancelled"] = True
+            _p = st.get("probe_proc")
+        if _p is not None:
+            _kill_aux_tree(_p)       # the leader left, a descendant holds the pipes
+        return False
+
+    def _armed_check_void(st):
+        """est-obiqe: a last look that the park deadline cut short is not
+        evidence. An attempt started with less than its own budget AND less than
+        one cadence left, then killed by the wall, says nothing about the check:
+        put back the last finished attempt, number and exit together. A first
+        attempt, or one that had a whole cadence, keeps its -9 (est-l2ngj MF1)."""
+        _back = (st.get("probe_cur") or {}).get("void_to")
+        if _back is not None:
+            st["attempt"], st["last"] = _back
+            st["probe_cur"]["void_to"] = None
 
     def _armed_check_killed_last(st, why="at the park deadline"):
         """est-l2ngj rework round 2 (MF1): the evidence record for a probe
@@ -18613,6 +18629,9 @@ def main(run_id):
                 _cst["probe_thread"] = None
                 _cst["probe_proc"] = None
                 _cst["probing_since"] = None
+                _cx = _cst["last"].get("last_exit")
+                if isinstance(_cx, int) and _cx < 0 and time.time() >= _cst["deadline"]:
+                    _armed_check_void(_cst)      # its clamped budget IS the deadline
                 _clast = _cst["last"]
                 if _clast.get("last_exit") == 0:
                     _cst["watch"].clear()
@@ -18676,6 +18695,7 @@ def main(run_id):
                     # nothing — where park_gate records the killed probe's -9
                     # and its killed line.
                     _cst["last"] = _armed_check_killed_last(_cst)
+                    _armed_check_void(_cst)
                 _cout = {"answer": None, "wait": "timeout", "kind": "check",
                          "attempt": _cst["attempt"],
                          "owner_routing": _cst["routing_face"], **_cst["last"]}
@@ -18725,7 +18745,11 @@ def main(run_id):
                 _cexplicit = (isinstance(_cbc, (int, float))
                               and not isinstance(_cbc, bool) and _cbc > 0)
                 _cbudget = float(_cbc) if _cexplicit else min(_cst["every"], 300)
-                _cbudget = min(_cbudget, max(_cst["deadline"] - time.time(), 0.001))
+                _cleft = max(_cst["deadline"] - time.time(), 0.001)
+                _cvoid = ((_cst["attempt"] - 1, _cst["last"])
+                          if _cleft < min(_cbudget, _cst["every"])
+                          and isinstance(_cst["last"].get("last_exit"), int) else None)
+                _cbudget = min(_cbudget, _cleft)
                 _csrc = ("wait.check_timeout_s" if _cexplicit
                          else "cadence cap min(every_s,300) — set wait.check_timeout_s to raise the probe budget")
                 _cpt0 = time.time()
@@ -18788,7 +18812,8 @@ def main(run_id):
                 _cst["probing"] = True
                 _cst["probing_since"] = time.time()
                 _cst["probe_cur"] = {"budget": _cbudget, "src": _csrc,
-                                     "attempt": _cst["attempt"], "t0": _cnow}
+                                     "attempt": _cst["attempt"], "t0": _cnow,
+                                     "void_to": _cvoid}
                 _cst["probe_proc"] = None
                 _armed_check_mirror(_cst)      # probing_since: poll in flight
                 _cst["probe_thread"] = threading.Thread(target=_cprobe, daemon=True)

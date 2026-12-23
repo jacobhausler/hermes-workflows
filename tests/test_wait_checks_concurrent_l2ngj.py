@@ -28,6 +28,9 @@ Real runner (wf.main) + fake hermes child. Graphs:
   (16) a probe child that already exited keeps its own exit when the deadline
       lands while the slow machine still has its thread before the store
       (RED at base: the deadline cancels it and stamps -9 over exit 1).
+  (17) a last look cut short by the deadline is no evidence: the last finished
+      attempt stays on record (RED at base: attempt 2, exit -9).
+  (18) that short last look still releases the gate when the check is green.
 """
 import json
 import os
@@ -728,6 +731,24 @@ def parent_main():
           f"(last_exit={pm.get('last_exit')}, tail={pm.get('stderr_tail')!r})")
     check(reason == "blocked by failed chk_st16",
           f"exited probe: closed blocked ({reason})")
+
+    # ---- (17)/(18) est-obiqe: THE SHORT LAST LOOK BEFORE THE DEADLINE ----
+    # Attempt 2 starts at 4 s with 2 s left: less than its budget and its cadence.
+    for name, probe in (("last-look-cut", probe_flaky(home / "c17", home / "p17", 1, 30)),
+                        ("last-look-green", [
+                            sys.executable, "-c",
+                            "import os,sys; c=sys.argv[1]; seen=os.path.exists(c); "
+                            "open(c,'a').close(); sys.exit(0 if seen else 1)",
+                            str(home / "c18")])):
+        run = mkrun(name, {"name": name, "nodes": [
+            {"id": "g", "type": "gate",
+             "wait": {"until_argv": probe, "every_s": 4, "timeout_s": 6}}]})
+        reason = finish(start_engine(run), run)
+        pm = parked(run, "g")
+        want = (("timeout", 1, 1) if name == "last-look-cut" else ("released", 2, 0))
+        check((pm.get("state"), pm.get("attempt"), pm.get("last_exit")) == want,
+              f"{name}: mirror is {want} (state={pm.get('state')}, "
+              f"attempt={pm.get('attempt')}, last_exit={pm.get('last_exit')}, {reason})")
 
     print(f"{'FAILED' if fails else 'ALL'}: {ok} pass, {fails} fail")
     return 1 if fails else 0
