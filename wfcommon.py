@@ -9046,6 +9046,68 @@ def spawn_record_live(r, nid):
             out.append(v)
     return out
 
+def live_managed_spawn_targets(r, nid):
+    """Verified live MANAGED children of one node: [{index, attempt, pid, skey, path}].
+
+    The managed tool-boundary steer seam (est-pz7hm) addresses one exact spawn
+    identity — (run, node, index, launch attempt) — so the door needs the live
+    managed record(s) and the attempt its launched title carries. The record's
+    cumulative `attempt` is NOT the title attempt (est-sy342.60), so the title
+    is parsed: `_launched_title(rec)` -> `<skey>#a<attempt>`. A pre-Popen
+    marker (pid None) proves no process and is skipped; verification is the
+    same `_spawn_rec_identity` law the other live-child paths use.
+    """
+    out = []
+    nd = Path(r) / "nodes"
+    entries = [(None, nd / f"{nid}.json"), *fan_item_record_paths(r, nid)]
+    for index, path in entries:
+        rec = jload(path)
+        if not isinstance(rec, dict) or rec.get("status") != "running" or rec.get("managed") is not True:
+            continue
+        if rec.get("pid") is None:
+            continue
+        v = _spawn_rec_identity(rec)
+        if not v:
+            continue
+        title = _launched_title(rec)
+        _head, sep, tail = title.rpartition("#a") if isinstance(title, str) else ("", "", "")
+        if not sep or not tail.isdigit():
+            continue
+        out.append({"index": index, "attempt": int(tail), "pid": v.get("pid"),
+                    "skey": v.get("skey"), "path": str(path)})
+    return out
+
+
+def delivered_steer_ids(run):
+    """Steer line ids already marked delivered in this run's events.jsonl.
+
+    The record of a delivered line is the event itself (`steer.delivered`
+    carries `steer_line_id` and its `ts`); the runner reads this set at bake
+    and prompt-drain time so a delivered line is never baked again into the
+    next start. Legacy gateway pushes carry no line id (and no inbox row);
+    unreadable/absent events answer the empty set (never blocks a spawn).
+    """
+    ids = set()
+    try:
+        with open(Path(run) / "events.jsonl", encoding="utf-8") as f:
+            for line in f:
+                if '"steer.delivered"' not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except Exception:
+                    continue
+                if not isinstance(ev, dict) or ev.get("event") != "steer.delivered":
+                    continue
+                lid = ev.get("steer_line_id")
+                if (isinstance(lid, str) and len(lid) == 32
+                        and all(c in "0123456789abcdef" for c in lid)):
+                    ids.add(lid)
+    except OSError:
+        return set()
+    return ids
+
+
 def _foreign_ns_spawn(r, n, byid, rec, ledger=None):
     """est-2ek.1.818: a child the reader cannot see in its own /proc (the runner's
     container has another pid namespace) is not thereby dead. DISPLAY path only —

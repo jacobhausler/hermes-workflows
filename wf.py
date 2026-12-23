@@ -12131,6 +12131,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                HERMES_WF_STEER_CURSOR=steer_cur,
                HERMES_WF_STEER_HWM=str(steer_hwm),
                HERMES_WF_STEER_NODE=str(node["id"]),
+               HERMES_WF_STEER_INDEX=("" if index is None else str(index)),
                HERMES_WF_STEER_SPAWN=str(spawn_no),
                # HOLD49 #3: this is the exact graph snapshot used by the runner;
                # an unprovable snapshot is deliberately carried as empty.
@@ -14392,6 +14393,7 @@ def drain_inbox(run, consumed):
     p = run / "inbox.jsonl"
     if not p.exists():
         return out
+    delivered = wfcommon.delivered_steer_ids(run)
     for i, line in enumerate(p.read_text().splitlines()):
         if i in consumed or not line.strip():
             continue
@@ -14399,6 +14401,10 @@ def drain_inbox(run, consumed):
         try: msg = json.loads(line)
         except Exception: continue
         if msg.get("cmd") == "kill" or not msg.get("node") or msg.get("text") is None:
+            continue
+        if msg.get("steer_line_id") in delivered:
+            # est-pz7hm: a line already handed to a live managed child at its
+            # tool boundary is never re-fed into a later start's prompt.
             continue
         if msg.get("budget_cue"):
             log(run, "budget_cue.drained", node=msg["node"], index=msg.get("index"),
@@ -14436,6 +14442,7 @@ def _steer_bake(run, node, index, spawn_no, graph_revision=None):
         raw = []
     hwm = len(raw)
     cue_seen = _budget_cue_prior_claim(run, node, index, spawn_no)
+    delivered_ids = wfcommon.delivered_steer_ids(run)
     recs, drained = [], 0
     for i, line in enumerate(raw):
         if not line.strip():
@@ -14445,6 +14452,10 @@ def _steer_bake(run, node, index, spawn_no, graph_revision=None):
         except Exception:
             continue
         if msg.get("cmd") == "kill" or msg.get("node") != node["id"] or msg.get("text") is None:
+            continue
+        if msg.get("steer_line_id") in delivered_ids:
+            # est-pz7hm: delivered at a live managed child's tool boundary —
+            # marked in events.jsonl with its time; never baked again.
             continue
         if msg.get("budget_cue") and (cue_seen or msg.get("index") != index):
             # E14 (est-orcj9.606): the cue addresses ONE (node,index). A cue
