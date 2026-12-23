@@ -17537,6 +17537,7 @@ def main(run_id):
     _gate_phase = {}           # (gate id, fingerprint) -> announced/deferred/parked
     _gate_announced = set()    # (gate id, fingerprint) already announced this runner
     _armed_waits = {}          # (gate id, efp) -> concurrent timer-wait park (est-m4ep3)
+    _armed_checks = {}         # (gate id, efp) -> concurrent check-wait park (est-l2ngj)
 
     def _gate_transition(key, phase):
         if phase is None:
@@ -17613,6 +17614,110 @@ def main(run_id):
         _gate_transition(key, "armed")
         _armed_wait_mirror(st)
 
+    def _armed_check_mirror(st, **extra):
+        """The parked mirror park_gate writes for a check gate: same keys,
+        including the persisted attempt count, window, deadline, probe
+        evidence and park-watchdog clock."""
+        rec = {"_def": st["def"], "fp_rule_version": FP_RULE_VERSION,
+               "kind": "check", "attempt": st["attempt"], "started": st["t0"],
+               "deadline": st["deadline"], "next_at": st["next_at"],
+               "owner_routing": st["routing_face"], **st["last"], **extra}
+        if st["res_warned"]:
+            rec["residency_warned"] = True
+        if st["own_warned"]:
+            rec["owner_warned"] = True
+        if st["watch"]:
+            rec["watch"] = dict(st["watch"])
+        wfcommon.record_io.write(st["pk_path"], json.dumps(rec))
+
+    def _armed_check_settle(st, gate, reason):
+        """est-l2ngj: the park watchdog's settlement for a concurrent check
+        arm — same failed node, event and ended-park mirror stamp as
+        park_gate's settle_watchdog."""
+        out = {"answer": None, "wait": "watchdog", "reason": reason,
+               "kind": "check", "attempt": st["attempt"],
+               "owner_routing": st["routing_face"], **st["last"]}
+        err = (f"park-watchdog: gate {gate['id']} parked (check) for "
+               f"{int(time.time() - st['watch']['blocked_since'])}s"
+               + (f" with {st['watch'].get('strikes')} consecutive dispatcher failures"
+                  if reason == "strikes" else "")
+               + "; settling the gate failed instead of polling forever")
+        save_node(run, gate, rs.byid, {"status": "failed", "error": err, "output": out})
+        log(run, "gate.watchdog_settled", node=gate["id"], reason=reason,
+            kind="check", attempt=st["attempt"],
+            strikes=int(st["watch"].get("strikes", 0) or 0),
+            blocked_s=int(time.time() - st["watch"]["blocked_since"]))
+        _armed_check_mirror(st, state="watchdog_settled")
+
+    def _armed_check_arm(gate, key):
+        """est-l2ngj: arm an until_argv check gate as a CONCURRENT park,
+        alongside _armed_waits. The gate keeps park_gate's persisted mirror,
+        re-park anchor (window/deadline/attempt/evidence/watchdog), one
+        gate.parked row, and is serviced at the pass head on every later pass
+        with its probe on a daemon thread so a slow check never blocks the
+        scheduler."""
+        w = gate.get("wait") or {}
+        every = float(w.get("every_s", wfcommon.GATE_WAIT_DEFAULTS["every_s"]))
+        now = time.time()
+        t0 = now
+        deadline = t0 + wfcommon.gate_wait_timeout_s(w)
+        next_check = t0 + float(w.get("wait_s", 0))
+        (run / "gates").mkdir(exist_ok=True)
+        pk_path = run / "gates" / f"{gate['id']}.parked.json"
+        _routing = gate_owner_routing(run)
+        _routing_face = {k: _routing[k] for k in ("owner", "dispatched_by", "conflicts")}
+        _pm = jload(pk_path, {}) or {}
+        attempt, last, watch = 0, {}, {}
+        res_warned, own_warned = False, False
+        _repark = bool(record_efp_valid(_pm, rs.byid, gate, "_def")
+                       and _pm.get("kind") == "check"
+                       and isinstance(_pm.get("started"), (int, float))
+                       and not _mirror_park_ended(_pm))
+        if _repark:
+            t0 = min(t0, float(_pm["started"]))
+            attempt = int(_pm.get("attempt") or 0)
+            res_warned = bool(_pm.get("residency_warned"))
+            own_warned = bool(_pm.get("owner_warned"))
+            if isinstance(_pm.get("deadline"), (int, float)):
+                deadline = float(_pm["deadline"])
+            if isinstance(_pm.get("next_at"), (int, float)):
+                next_check = float(_pm["next_at"])
+            else:
+                next_check = t0 + float(w.get("wait_s", 0))
+            last = {k: _pm[k] for k in ("last_exit", "check_budget_s",
+                                        "stdout_tail", "stderr_tail") if k in _pm}
+            if isinstance(_pm.get("watch"), dict):
+                watch = {k: v for k, v in _pm["watch"].items()
+                         if k in ("blocked_since", "strikes")}
+        else:
+            next_check = t0 + float(w.get("wait_s", 0))
+            log(run, "gate.parked", node=gate["id"], kind="check",
+                wait_s=w.get("wait_s"), every_s=every, timeout_s=deadline - t0)
+        pw_cfg = park_watch.config(wfcommon)
+        if not isinstance(watch.get("blocked_since"), (int, float)):
+            watch = {"blocked_since": t0, "strikes": 0}
+        st = {"gate": gate, "def": efp(rs.byid, gate), "t0": t0,
+              "deadline": deadline, "next_check": next_check, "attempt": attempt,
+              "last": last, "watch": watch, "every": every,
+              "res_warned": res_warned, "own_warned": own_warned,
+              "routing": _routing, "routing_face": _routing_face,
+              "pk_path": pk_path, "probing": False, "probe_thread": None,
+              "pw_cfg": pw_cfg}
+        _armed_checks[key] = st
+        if res_warned or own_warned:
+            _armed_check_mirror(st)
+        if pw_cfg is not None:
+            _r = park_watch.tick(watch, time.time(), dispatch_failed=False,
+                                 timeout_s=pw_cfg[0], strikes_max=pw_cfg[1])
+            _armed_check_mirror(st)
+            if _r:
+                _armed_checks.pop(key, None)
+                _armed_check_settle(st, gate, _r)
+                _gate_transition(key, None)
+                return "failed"
+        _gate_transition(key, "armed")
+        _armed_check_mirror(st)
+
     _face_pumps = [0]          # #804 mf1: bounded terminal-pass pumps over an open face
     _POLL_S = 0.25
 
@@ -17633,13 +17738,16 @@ def main(run_id):
         if _live_futs:
             _cf_wait(list(_live_futs), timeout=_POLL_S, return_when=FIRST_COMPLETED)
             _retire()
-        elif _armed_waits:
-            # est-m4ep3: no lane is live but armed timer waits poll on their
-            # own deadlines — sleep to the nearest one, bounded by the poll
-            # slice, so the loop neither hot-spins nor overshoots a timer.
+        elif _armed_waits or _armed_checks:
+            # est-m4ep3 / est-l2ngj: no lane is live but armed timer/check
+            # waits poll on their own deadlines — sleep to the nearest one,
+            # bounded by the poll slice, so the loop neither hot-spins nor
+            # overshoots a timer (in-flight check probes are polled on the
+            # same slice).
             _now = time.time()
+            _armed = list(_armed_waits.values()) + list(_armed_checks.values())
             _due = min(min(st.get("next_check", st["deadline"]), st["deadline"])
-                       for st in list(_armed_waits.values()))
+                       for st in _armed)
             time.sleep(max(0.02, min(_POLL_S, _due - _now)))
 
     def _rank(nid):
@@ -18171,6 +18279,157 @@ def main(run_id):
                 states[_wk[0]] = "done"
                 _armed_did = True
                 break
+        # est-l2ngj: concurrent CHECK-gate service. Every armed until_argv gate
+        # is polled at its own every_s — a probe runs on a daemon thread so a
+        # slow check (up to check_timeout_s) never delays the other gates or a
+        # ready agent. Operator answers pre-empt, the deadline and watchdog
+        # settle fail, re-park state lives in the same mirror as park_gate.
+        for _ck in list(_armed_checks):
+            _cst = _armed_checks.get(_ck)
+            if _cst is None:
+                continue
+            _cg = rs.byid.get(_ck[0])
+            if (_cg is None or states.get(_ck[0]) != "pending"
+                    or not (_cg.get("wait") or {}).get("until_argv")
+                    or _gate_key(_cg, fp_memo) != _ck):
+                _armed_checks.pop(_ck, None)
+                _gate_transition(_ck, None)
+                continue
+            _cst["gate"] = _cg
+            _cans = wfcommon.gate_answer_valid(run, _cg, rs.byid)
+            if _cans is not None:
+                _armed_checks.pop(_ck, None)
+                _gate_transition(_ck, None)
+                _gate_release_commit(run, _cg, rs.byid, _cans)
+                states[_ck[0]] = "done"
+                _armed_did = True
+                break
+            _cnow = time.time()
+            _cpt = _cst.get("probe_thread")
+            if _cst.get("probing") and _cpt is not None and not _cpt.is_alive():
+                _cst["probing"] = False
+                _cst["probe_thread"] = None
+                _clast = _cst["last"]
+                if _clast.get("last_exit") == 0:
+                    _cst["watch"].clear()
+                    _cwrec = _write_gate_machine_answer(
+                        run, _cg, rs.byid,
+                        {"answer": "check", "attempt": _cst["attempt"],
+                         "waited_s": int(time.time() - _cst["t0"]), **_clast},
+                        kind="check", routing_face=_cst["routing_face"],
+                        attempt=_cst["attempt"])
+                    log(run, "gate.released", node=_cg["id"], by="check",
+                        attempt=_cst["attempt"])
+                    _armed_check_mirror(_cst, state="released")
+                    _armed_checks.pop(_ck, None)
+                    _gate_transition(_ck, None)
+                    _gate_release_commit(run, _cg, rs.byid, _cwrec)
+                    states[_ck[0]] = "done"
+                    _armed_did = True
+                    break
+                _cst["next_check"] = time.time() + _cst["every"]
+                _pwc = _cst["pw_cfg"]
+                _cr = None
+                if _pwc is not None:
+                    _cr = park_watch.tick(
+                        _cst["watch"], time.time(),
+                        dispatch_failed=(_clast.get("last_exit") is None),
+                        timeout_s=_pwc[0], strikes_max=_pwc[1])
+                _armed_check_mirror(_cst)
+                if _cr:
+                    _armed_checks.pop(_ck, None)
+                    _gate_transition(_ck, None)
+                    _armed_check_settle(_cst, _cg, _cr)
+                    states[_ck[0]] = "failed"
+                    _armed_did = True
+                    break
+            _cnow = time.time()
+            if _cnow >= _cst["deadline"]:
+                _cout = {"answer": None, "wait": "timeout", "kind": "check",
+                         "attempt": _cst["attempt"],
+                         "owner_routing": _cst["routing_face"], **_cst["last"]}
+                _cerr = (f"wait: timed out after {int(_cnow - _cst['t0'])}s "
+                         f"(check, attempt {_cst['attempt']})")
+                _lp = _cst["last"].get("last_exit")
+                if isinstance(_lp, int):
+                    if (_tail := _probe_line_for_operator(_cst["last"].get("stderr_tail"))):
+                        _cerr += f"; last probe exit {_lp}: {_tail}"
+                    else:
+                        _cerr += f"; last probe exit {_lp}"
+                save_node(run, _cg, rs.byid, {"status": "failed", "error": _cerr,
+                                              "output": _cout})
+                log(run, "gate.wait_timeout", node=_cg["id"],
+                    attempt=_cst["attempt"],
+                    **{k: v for k, v in _cst["last"].items() if k != "stderr_tail"})
+                _armed_check_mirror(_cst, state="timeout")
+                _armed_checks.pop(_ck, None)
+                _gate_transition(_ck, None)
+                states[_ck[0]] = "failed"
+                _armed_did = True
+                break
+            if not _cst.get("probing") and _cnow >= _cst["next_check"]:
+                _cw = _cg.get("wait") or {}
+                _cst["attempt"] += 1
+                _cfindings = wfcommon.argv_residency(_cw["until_argv"], allow_templates=True)
+                if _cfindings and not _cst["res_warned"]:
+                    _cst["res_warned"] = True
+                    log(run, "gate.wait_residency_warned", node=_cg["id"],
+                        findings=_cfindings,
+                        stable_roots=[str(r) for r in wfcommon.stable_argv_roots()],
+                        hint="residency is a submit-time law; park kept. If the probe path "
+                             "is gone for good, move it under a stable install root "
+                             "(WF_ARGV_STABLE_ROOTS declares additional roots)")
+                    _armed_check_mirror(_cst)
+                if _cst["routing"]["conflicts"] and not _cst["own_warned"]:
+                    _cst["own_warned"] = True
+                    log(run, "gate.wait_owner_conflict", node=_cg["id"],
+                        conflicts=_cst["routing"]["conflicts"],
+                        hint=f"the probe env pins {WF_OWNER_PIN}/{WF_DISPATCHED_BY_PIN} to this "
+                             "run's run.json routing; the ambient identities above are inherited "
+                             "process residue — bind to the pins, not the ambient")
+                    _armed_check_mirror(_cst)
+                _cbc = _cw.get("check_timeout_s")
+                _cexplicit = (isinstance(_cbc, (int, float))
+                              and not isinstance(_cbc, bool) and _cbc > 0)
+                _cbudget = float(_cbc) if _cexplicit else min(_cst["every"], 300)
+                _cbudget = min(_cbudget, max(_cst["deadline"] - time.time(), 0.001))
+                _csrc = ("wait.check_timeout_s" if _cexplicit
+                         else "cadence cap min(every_s,300) — set wait.check_timeout_s to raise the probe budget")
+                _cpt0 = time.time()
+
+                def _cprobe(_cst=_cst, _cg=_cg, _cw=_cw, _cbudget=_cbudget,
+                            _csrc=_csrc, _cpt0=_cpt0):
+                    try:
+                        _penv = {k: v for k, v in os.environ.items()
+                                 if k != "HERMES_SESSION_ID"}
+                        _cp = _aux_run(_cw["until_argv"], timeout=_cbudget,
+                                       cwd=str(run),
+                                       env={**_penv, "HERMES_WF_RUN_DIR": str(run),
+                                            "HERMES_WF_RUN_ID": run.name,
+                                            **_cst["routing"]["env"]})
+                        _res = {"last_exit": _cp.returncode,
+                                "check_budget_s": _cbudget,
+                                "stdout_tail": _cp.stdout[-400:],
+                                "stderr_tail": _cp.stderr[-400:]}
+                        if _cp.returncode is not None and _cp.returncode < 0 \
+                                and time.time() - _cpt0 >= _cbudget * 0.9:
+                            _res["stderr_tail"] = (
+                                _res["stderr_tail"]
+                                + f"\nprobe killed by signal {-_cp.returncode} at the "
+                                  f"per-attempt budget {_cbudget:.3g}s ({_csrc})")[-400:]
+                    except subprocess.TimeoutExpired:
+                        _res = {"last_exit": None, "check_budget_s": _cbudget,
+                                "stdout_tail": "",
+                                "stderr_tail": f"check timed out after {_cbudget}s ({_csrc})"}
+                    except Exception as _ce:
+                        _res = {"last_exit": None, "stdout_tail": "",
+                                "stderr_tail": f"{type(_ce).__name__}: {_ce}"}
+                    _cst["last"] = _res
+                    _cst["probing"] = False
+
+                _cst["probing"] = True
+                _cst["probe_thread"] = threading.Thread(target=_cprobe, daemon=True)
+                _cst["probe_thread"].start()
         if _armed_did:
             continue
 
@@ -18368,7 +18627,7 @@ def main(run_id):
                     # only — _park passes no text (notify() re-reads the
                     # question AT THE NOTIFY POINT from the committed graph).
                     _r = _park(_dhkey, _dh, kind="hold",
-                               pump=(_pump if (_live() or _armed_waits) else None))
+                               pump=(_pump if (_live() or _armed_waits or _armed_checks) else None))
                     if _r == "stopped": return "stopped"
                     if _r == "held": return f"held at {_dhid}"
                     continue
@@ -18454,18 +18713,13 @@ def main(run_id):
                     # Check gates never reach here inside a pump pass (the
                     # pick skips them); kept fail-safe, never a bare freeze.
                     return "pass"
-                # est-sy342.31: register the park BEFORE the first poll — the
-                # pump runs inside park_gate synchronously and every pass must
-                # already look past this gate. finally-discarded: once the park
-                # unwinds (release, failure, marker), the gate re-enters the
-                # pump pick exactly like any other pending gate.
-                _maybe_wait_other = [n for n in _maybe_wait if n["id"] != gate["id"]]
-                res = _park(_gate_key(gate, fp_memo), gate,
-                            pump=(_pump if (_live() or _maybe or _armed_waits
-                                            or _maybe_wait_other) else None))
-                if res == "stopped": return "stopped"
-                if res == "budget_exhausted": return res
-                continue   # released/failed/reloaded: top of loop recomputes states
+                # est-l2ngj: CHECK wait gates ALSO arm CONCURRENTLY — one
+                # _armed_checks row per (id, efp), serviced at the pass head
+                # with a threaded probe. No synchronous park_gate loop, so a
+                # second check gate or a graph reload can never strand the
+                # first one unpolled.
+                _armed_check_arm(gate, _gate_key(gate, fp_memo))
+                continue
             # bd_2026-11-13-oaro ruling 3: a hold binds its DESCENDANTS, never
             # a sibling. Announce the hold the moment it is ready — once per
             # (id, efp): log, emit, seed the held read-face (dwell reader),
@@ -18488,7 +18742,7 @@ def main(run_id):
             # launch, an armed timer wait (a hold binds its DESCENDANTS, never
             # a sibling lane or clock) — or inside a pump pass; otherwise the
             # pass re-derives and the re-entry above is the one park.
-            if not (_live() or _maybe or _armed_waits):
+            if not (_live() or _maybe or _armed_waits or _armed_checks):
                 continue
 
         # bd_2026-11-13-oaro: the live-lane exclusion is the continuous
@@ -18610,10 +18864,11 @@ def main(run_id):
             # frees the slot re-enters this pass and the verdict is taken
             # with the fuller picture.
             return "pass"
-        if _armed_waits:
-            # est-m4ep3: concurrent armed timer wait gates own the run's clock
-            # exactly like a live park — the pass never takes a terminal
-            # verdict around them; the next pass services their deadlines.
+        if _armed_waits or _armed_checks:
+            # est-m4ep3 / est-l2ngj: concurrent armed timer and check wait
+            # gates own the run's clock exactly like a live park — the pass
+            # never takes a terminal verdict around them; the next pass
+            # services their deadlines and probes.
             return "pass"
         if pump_mode:
             # est-sy342.31: the pump never takes a QUIESCENT verdict. Reached
