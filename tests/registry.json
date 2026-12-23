@@ -3672,6 +3672,13 @@
     "after": []
   },
   {
+    "case": "test_timer_wait_deadline_5eutp.py",
+    "tier": 1,
+    "burn": "est-5eutp",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_timing_manifest_orphans_kccmn.py",
     "tier": 1,
     "burn": "est-kccmn",
