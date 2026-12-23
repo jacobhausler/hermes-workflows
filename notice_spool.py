@@ -962,6 +962,29 @@ def _competitor_present():
     return len(snapshot) >= 2
 
 
+def registrant_ordered_ahead(own_cb):
+    """True when core's live `transform_tool_result` snapshot places *own_cb*
+    behind another registrant that can outvote its returned string.
+
+    Core adopts the FIRST string returned by all registrants, so a callback at
+    index > 0 cannot rely on its returned string being placed. *own_cb* not in
+    a non-empty snapshot is treated as ahead (conservative: the caller must not
+    claim a placement it cannot prove). An unreadable/absent snapshot is False
+    (sole-registrant default). Used by the managed-steer hook (est-pz7hm) so a
+    swallowed steer is never logged delivered and stays re-offerable."""
+    try:
+        from hermes_cli.plugins import iter_hook_callbacks
+        snapshot = tuple(iter_hook_callbacks("transform_tool_result"))
+    except Exception:
+        return False
+    if not snapshot:
+        return False
+    for _i, _cb in enumerate(snapshot):
+        if _cb is own_cb:
+            return _i > 0
+    return True
+
+
 def _digest_offers(root, key):
     """Claimed entries a prior tool_boundary offered but has not settled."""
     out = []

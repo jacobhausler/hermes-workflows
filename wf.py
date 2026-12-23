@@ -2050,6 +2050,10 @@ def save_node(run, node, byid, rec):
         return str(value)
 
     wfcommon.record_io.write(p, json.dumps(rec, ensure_ascii=False, default=stringify))
+    # est-pz7hm: a node that ended before its managed child reached another
+    # tool boundary reports every addressed line still unread (once) as
+    # steer.not_delivered — the door promised tool-boundary delivery only.
+    wfcommon.sweep_undelivered_steer(run, node["id"], index=None, reason="node_ended")
     if coerced:
         keys = []
         for key, value in rec.items():
@@ -3411,6 +3415,8 @@ def commit_item_record(run, node, byid, index, result):
         os.kill(os.getpid(), signal.SIGKILL)
     np.parent.mkdir(parents=True, exist_ok=True)
     wfcommon.record_io.write(np, json.dumps(rec, ensure_ascii=False, default=str))
+    # est-pz7hm: the item's attempt ended; report addressed unread steer lines.
+    wfcommon.sweep_undelivered_steer(run, node.get("id"), index=index, reason="node_ended")
     return rec
 
 def item_records_certified(run, node, byid, results, replayed=()):
@@ -9028,6 +9034,12 @@ _check_probe_procs = set()  # live Popen handles of the async check-gate probes
 
 AUX_KILL_GRACE_S = 2.0   # #80 R3: bounded window after the timeout kill in
                          # which communicate() must return before we cut losses
+CHECK_STORE_GRACE_S = 5.0  # est-obiqe: bounded wait for an in-flight check
+                           # probe thread to store the exit of a child that
+                           # ALREADY exited on its own, so a park deadline (or
+                           # an arm ending) never stamps an invented signal-9
+                           # kill over a real result a slow machine only
+                           # delayed in handing over.
 
 def _aux_run(cmd, timeout=None, _spawn_cb=None, **kw):
     """subprocess.run-shaped helper for the runner's OWN auxiliary probes,
@@ -9083,6 +9095,25 @@ def _aux_run(cmd, timeout=None, _spawn_cb=None, **kw):
         for h in (p.stdout, p.stderr):
             try: h.close()
             except Exception: pass
+
+def _aux_child_exited(p):
+    """est-obiqe: True when an aux child has exited (zombie or gone) WITHOUT
+    reaping it. The probe thread owns p.communicate(); a poll()/wait() here
+    would take the exit status first, and its ECHILD fallback fabricates
+    returncode 0 — a failed check probe would read as a success and release
+    the gate. /proc only; no procfs (non-Linux) cannot prove exit = live."""
+    if p is None:
+        return False
+    try:
+        rest = Path(f"/proc/{p.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return rest[0] == "Z"
+    except FileNotFoundError:
+        # no /proc entry: the child is gone (reaped). No procfs at all
+        # (non-Linux): exit cannot be proven = treat as live.
+        return Path("/proc/self/stat").exists()
+    except (OSError, IndexError):
+        return False
+
 
 def _kill_aux_tree(p):
     """SIGKILL the aux child AND its group (the child is its own group leader
@@ -14334,6 +14365,26 @@ def _redrive_front_gate(meta, kind, ident, node):
     return None
 
 
+def _sweep_ended_spawn_steer(run, ident, result, reason="attempt_ended"):
+    """Report addressed steer lines bound to ONE ended spawn before a retry.
+
+    The spawn's exact launched title is the identity the hook matches; only
+    lines carrying that title are swept, so another retry attempt's lines are
+    never closed by this one's end. Never raises; returns rows emitted.
+    """
+    try:
+        if not isinstance(result, dict):
+            return 0
+        title = wfcommon._launched_title(result)
+        if not isinstance(title, str) or not title or "#a" not in title:
+            return 0
+        return wfcommon.sweep_undelivered_steer(
+            run, (ident or {}).get("node"), index=(ident or {}).get("index"),
+            reason=reason, spawn_title=title)
+    except Exception:
+        return 0
+
+
 def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
     """The ONE four-rung ladder chain (est-t0vz park, transient, hw-23c
     bounded, #61 quiesce): the fan-out item worker and the solo branch
@@ -14346,9 +14397,22 @@ def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
     refusal = _redrive_front_gate(meta, kind, ident, node)
     if refusal is not None:
         return refusal
-    r = _ratelimit_park(meta, spawn(), spawn, kind, ident, node=node, cancel=cancel)
-    r = _transient_retry(meta, r, spawn, kind, ident, node=node, cancel=cancel)
-    r = _bounded_retry_tuned(meta, r, spawn, kind, ident, node=node, index=ident.get("index"))
+    # est-pz7hm H2: every ladder respawn is a new spawn identity (fresh nonce,
+    # attempt 0). Before it starts, sweep the prior attempt's own addressed
+    # lines as not delivered so none survives into the new attempt's window.
+    _last_spawn = {"r": None}
+
+    def _spawn(*a, **kw):
+        prev = _last_spawn.get("r")
+        if prev is not None:
+            _sweep_ended_spawn_steer(meta["_run"], ident, prev)
+        r = spawn(*a, **kw)
+        _last_spawn["r"] = r
+        return r
+
+    r = _ratelimit_park(meta, _spawn(), _spawn, kind, ident, node=node, cancel=cancel)
+    r = _transient_retry(meta, r, _spawn, kind, ident, node=node, cancel=cancel)
+    r = _bounded_retry_tuned(meta, r, _spawn, kind, ident, node=node, index=ident.get("index"))
     return _final_quiesce(meta, r, kind, ident)   # #61: never commit over a live tree
 
 def _harvest_clamp(node, r):
@@ -14399,6 +14463,7 @@ def drain_inbox(run, consumed):
     p = run / "inbox.jsonl"
     if not p.exists():
         return out
+    delivered = wfcommon.delivered_steer_ids(run)
     for i, line in enumerate(p.read_text().splitlines()):
         if i in consumed or not line.strip():
             continue
@@ -14406,6 +14471,15 @@ def drain_inbox(run, consumed):
         try: msg = json.loads(line)
         except Exception: continue
         if msg.get("cmd") == "kill" or not msg.get("node") or msg.get("text") is None:
+            continue
+        if wfcommon.steer_line_is_addressed(msg):
+            # est-pz7hm H2: a line addressed to one managed spawn belongs to
+            # its tool-boundary hook only; a later start's prompt never
+            # re-states it (delivered once, or reported not delivered).
+            continue
+        if msg.get("steer_line_id") in delivered:
+            # est-pz7hm: a line already handed to a live managed child at its
+            # tool boundary is never re-fed into a later start's prompt.
             continue
         if msg.get("budget_cue"):
             log(run, "budget_cue.drained", node=msg["node"], index=msg.get("index"),
@@ -14443,6 +14517,7 @@ def _steer_bake(run, node, index, spawn_no, graph_revision=None):
         raw = []
     hwm = len(raw)
     cue_seen = _budget_cue_prior_claim(run, node, index, spawn_no)
+    delivered_ids = wfcommon.delivered_steer_ids(run)
     recs, drained = [], 0
     for i, line in enumerate(raw):
         if not line.strip():
@@ -14452,6 +14527,14 @@ def _steer_bake(run, node, index, spawn_no, graph_revision=None):
         except Exception:
             continue
         if msg.get("cmd") == "kill" or msg.get("node") != node["id"] or msg.get("text") is None:
+            continue
+        if wfcommon.steer_line_is_addressed(msg):
+            # est-pz7hm H2: addressed lines are matched by exact spawn identity
+            # at the tool boundary; they are never baked into another start.
+            continue
+        if msg.get("steer_line_id") in delivered_ids:
+            # est-pz7hm: delivered at a live managed child's tool boundary —
+            # marked in events.jsonl with its time; never baked again.
             continue
         if msg.get("budget_cue") and (cue_seen or msg.get("index") != index):
             # E14 (est-orcj9.606): the cue addresses ONE (node,index). A cue
@@ -17309,11 +17392,39 @@ def main(run_id):
     if _spawned_by == run_id and \
             not (run / "stop.request").exists() and \
             not (run / "restart.request").exists() and \
-            (wfcommon.run_state(run) or {}).get("status") == "stopped" and \
             (not (jload(run / "graph.json") or {}).get("on_exit") or
              (jload(run / "on_exit.json", {}) or {}).get("phase") == "finished"):
-        emit(f"WORKFLOW_STOPPED {run_id} (stop already consumed)")
-        return "stopped"
+        _boot_status = (wfcommon.run_state(run) or {}).get("status")
+        # est-obiqe: the same duplicate-consumer law covers every TERMINAL
+        # verdict, not only stop. A door action landing in the terminal-handoff
+        # fence's released-flock window respawns a successor while the original
+        # runner re-admits itself and finalizes; when the spawn is slow (a
+        # loaded machine) the successor wins the flock only AFTER the original
+        # exited and boots onto a finalized run. Unguarded it unlinked
+        # runner_exit.json, logged a second run.resumed and finalized AGAIN —
+        # two run.done for one run. Retire the spawn, verdict and evidence
+        # intact. A legitimate resume of a terminal run writes a marker first
+        # (amend -> restart.request) or run.redriven (read below), and a direct
+        # CLI boot is unstamped.
+        if _boot_status in ("done", "partial", "failed"):
+            # The durable verdict must still be ON DISK and no resume intent may
+            # be newer than it: a redrive deletes runner_exit.json, unlinks the
+            # failed record, appends run.redriven and spawns — but the dying
+            # predecessor can write its runner_exit.json AFTER that unlink (it
+            # was still leaving the fence), which reads back as a durable
+            # failed verdict and would retire the redrive's own boot. The newest
+            # execution-boundary event (w2-15 vocabulary) being run.redriven is
+            # that unconsumed intent: this boot IS the redrive.
+            _bnd = next((e.get("event") for e in reversed(wfcommon.tail_events(run))
+                         if e.get("event") in ("run.started", "run.resumed",
+                                               "run.redriven")), None)
+            if _bnd != "run.redriven" and \
+                    (wfcommon.runner_exit_read(run) or {}).get("outcome") == _boot_status:
+                emit(f"WORKFLOW_{_boot_status.upper()} {run_id} (run already finalized)")
+                return _boot_status
+        if _boot_status == "stopped":
+            emit(f"WORKFLOW_STOPPED {run_id} (stop already consumed)")
+            return "stopped"
     # #61c: become the subreaper of this subtree FIRST — every orphan a child
     # leaves behind (double-fork+setsid, PPid would otherwise go to 1) then
     # reparents HERE, where _runner_orphans/_survivors can enumerate and kill
@@ -17782,12 +17893,49 @@ def main(run_id):
         make the probe thread discard whatever it returns. Under the arm's
         lock the cancel flag and the Popen handle are one decision: a kill
         that lands before the spawn hook sees `cancelled` and the hook kills
-        the child it was just handed; a kill after it finds the handle."""
+        the child it was just handed; a kill after it finds the handle.
+        est-obiqe: a child that has ALREADY exited on its own is neither killed
+        nor cancelled — its exit is the attempt's evidence, and a cancel here
+        would throw that result away and stamp the invented kill evidence of
+        `_armed_check_killed_last` over it."""
         with st["lock"]:
+            _p = st.get("probe_proc")
+            if _p is None or not _aux_child_exited(_p):
+                st["cancelled"] = True
+                _kill = _p is not None
+            else:
+                _kill = False
+        if _kill:
+            _kill_aux_tree(_p)
+
+    def _armed_check_store_grace(st):
+        """est-obiqe: a probe child that exited on its own keeps its exit —
+        its thread was only descheduled between the exit and the store. Wait a
+        bounded moment for that store instead of stamping a deadline kill over
+        it. Returns True when the result is stored (probing cleared)."""
+        _pt = st.get("probe_thread")
+        if _pt is None or not st.get("probing") or st.get("cancelled"):
+            return False
+        _pt.join(CHECK_STORE_GRACE_S)
+        with st["lock"]:
+            if not st.get("probing"):
+                return True
             st["cancelled"] = True
             _p = st.get("probe_proc")
         if _p is not None:
-            _kill_aux_tree(_p)
+            _kill_aux_tree(_p)       # the leader left, a descendant holds the pipes
+        return False
+
+    def _armed_check_void(st):
+        """est-obiqe: a last look that the park deadline cut short is not
+        evidence. An attempt started with less than its own budget AND less than
+        one cadence left, then killed by the wall, says nothing about the check:
+        put back the last finished attempt, number and exit together. A first
+        attempt, or one that had a whole cadence, keeps its -9 (est-l2ngj MF1)."""
+        _back = (st.get("probe_cur") or {}).get("void_to")
+        if _back is not None:
+            st["attempt"], st["last"] = _back
+            st["probe_cur"]["void_to"] = None
 
     def _armed_check_killed_last(st, why="at the park deadline"):
         """est-l2ngj rework round 2 (MF1): the evidence record for a probe
@@ -17824,7 +17972,9 @@ def main(run_id):
         `last` first, so the mirror never pairs an earlier attempt's exit with
         this attempt's number."""
         _armed_check_kill(st)
-        _inflight = bool(st.get("probing"))   # a probe that never stored
+        # est-obiqe: a killed probe never stored; a probe child that had
+        # already exited on its own stores its real exit within the grace.
+        _inflight = not _armed_check_store_grace(st) and bool(st.get("probing"))
         if _inflight:
             st["last"] = _armed_check_killed_last(st, why="when the park ended")
         st["probing"] = False
@@ -18544,6 +18694,9 @@ def main(run_id):
                 _cst["probe_thread"] = None
                 _cst["probe_proc"] = None
                 _cst["probing_since"] = None
+                _cx = _cst["last"].get("last_exit")
+                if isinstance(_cx, int) and _cx < 0 and time.time() >= _cst["deadline"]:
+                    _armed_check_void(_cst)      # its clamped budget IS the deadline
                 _clast = _cst["last"]
                 if _clast.get("last_exit") == 0:
                     _cst["watch"].clear()
@@ -18590,6 +18743,10 @@ def main(run_id):
                 # the deadline ends the park now, probe or not: kill a probe
                 # still in flight before the failed record lands
                 _armed_check_kill(_cst)
+                # est-obiqe: a child that already exited keeps its own exit —
+                # give its thread a bounded moment to store it rather than
+                # stamping a signal-9 kill over a healthy result.
+                _armed_check_store_grace(_cst)
                 _cdead = bool(_cst.get("probing"))   # a probe that never stored
                 if not _cdead and _cst["probe_thread"] is not None:
                     continue     # stored since the read above: next pass serves it
@@ -18603,6 +18760,7 @@ def main(run_id):
                     # nothing — where park_gate records the killed probe's -9
                     # and its killed line.
                     _cst["last"] = _armed_check_killed_last(_cst)
+                    _armed_check_void(_cst)
                 _cout = {"answer": None, "wait": "timeout", "kind": "check",
                          "attempt": _cst["attempt"],
                          "owner_routing": _cst["routing_face"], **_cst["last"]}
@@ -18652,7 +18810,11 @@ def main(run_id):
                 _cexplicit = (isinstance(_cbc, (int, float))
                               and not isinstance(_cbc, bool) and _cbc > 0)
                 _cbudget = float(_cbc) if _cexplicit else min(_cst["every"], 300)
-                _cbudget = min(_cbudget, max(_cst["deadline"] - time.time(), 0.001))
+                _cleft = max(_cst["deadline"] - time.time(), 0.001)
+                _cvoid = ((_cst["attempt"] - 1, _cst["last"])
+                          if _cleft < min(_cbudget, _cst["every"])
+                          and isinstance(_cst["last"].get("last_exit"), int) else None)
+                _cbudget = min(_cbudget, _cleft)
                 _csrc = ("wait.check_timeout_s" if _cexplicit
                          else "cadence cap min(every_s,300) — set wait.check_timeout_s to raise the probe budget")
                 _cpt0 = time.time()
@@ -18715,7 +18877,8 @@ def main(run_id):
                 _cst["probing"] = True
                 _cst["probing_since"] = time.time()
                 _cst["probe_cur"] = {"budget": _cbudget, "src": _csrc,
-                                     "attempt": _cst["attempt"], "t0": _cnow}
+                                     "attempt": _cst["attempt"], "t0": _cnow,
+                                     "void_to": _cvoid}
                 _cst["probe_proc"] = None
                 _armed_check_mirror(_cst)      # probing_since: poll in flight
                 _cst["probe_thread"] = threading.Thread(target=_cprobe, daemon=True)
@@ -19588,6 +19751,9 @@ def _write_summary(run, graph, status, nodes):
 def finalize(run, graph, status, skip_ledger=None):
     nodes = wfcommon.workflow_nodes(graph)
     _write_summary(run, graph, status, nodes)
+    # est-pz7hm: final close sweep — any addressed managed-steer line still
+    # undelivered when the run ends is reported once as not delivered.
+    wfcommon.sweep_undelivered_steer(run, reason="run_ended")
     # est-orcj9.18.1: the skip ledger rides the run.done line (the debt check ran
     # before this call; every row here is PAID). Honest absence: no key without
     # rows; bounded by wfcommon.SKIP_LEDGER_ROW_CAP with rows_total naming the
