@@ -17900,7 +17900,7 @@ def main(run_id):
                      if st.get("probing") or st.get("probe_thread") is not None]
             if _arms:
                 _check_probe_wake.clear()
-                if all(st.get("probe_thread") is not None
+                if all(st.get("probing") and st.get("probe_thread") is not None
                        and st["probe_thread"].is_alive() for st in _arms):
                     _check_probe_wake.wait(_wait)
             else:
@@ -18467,7 +18467,10 @@ def main(run_id):
                 break
             _cnow = time.time()
             _cpt = _cst.get("probe_thread")
-            if _cpt is not None and not _cpt.is_alive():
+            # finished = the result is stored (`probing` cleared under the arm's
+            # lock), not "the thread has ended": a thread descheduled between the
+            # two would let the deadline below time out a check that exited 0
+            if _cpt is not None and not (_cst["probing"] and _cpt.is_alive()):
                 _cst["probing"] = False
                 _cst["probe_thread"] = None
                 _cst["probe_proc"] = None
@@ -18516,6 +18519,8 @@ def main(run_id):
                 # still in flight before the failed record lands
                 _armed_check_kill(_cst)
                 _cdead = bool(_cst.get("probing"))   # a probe that never stored
+                if not _cdead and _cst["probe_thread"] is not None:
+                    continue     # stored since the read above: next pass serves it
                 _cst["probing"] = False
                 _cst["probing_since"] = None
                 if _cdead:

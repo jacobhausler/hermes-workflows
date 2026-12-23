@@ -22,6 +22,8 @@ Real runner (wf.main) + fake hermes child. Graphs:
   (12)-(13) the deadline landing mid-probe records the killed probe as the
       timed-out attempt's evidence: a first attempt, and a second attempt
       after an earlier attempt exited non-zero (never the earlier exit).
+  (14) a check that exited 0 before the deadline releases its gate even when
+      its probe thread is still alive at the deadline.
 """
 import json
 import os
@@ -155,6 +157,19 @@ def _child_main(run_name):
         os.close(wf._LOCK_FD)
         wf._LOCK_FD = None
     wf._EXIT_WRITTEN[0] = False
+    stall = float(os.environ.get("L2NGJ_STALL_AFTER_STORE_S") or 0)
+    if stall:
+        # leg (14): hold the probe thread alive after it stored its result and
+        # woke the scheduler (never inside its own start-up Event).
+        import threading
+        real_set = threading.Event.set
+
+        def slow_set(self):
+            real_set(self)
+            t = threading._active.get(threading.get_ident())
+            if t is not None and "_cprobe" in t.name and self is not t._started:
+                time.sleep(stall)
+        threading.Event.set = slow_set
     wf.main(run_name)
     return 0
 
@@ -190,12 +205,12 @@ def parent_main():
              "node_timeout": 30, "started": "2099-01-01T00:00:00+00:00"}))
         return run
 
-    def start_engine(run):
+    def start_engine(run, **extra_env):
         return subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()),
              "--run-child", run.name],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            env=child_env)
+            env={**child_env, **extra_env})
 
     def finish(cp, run):
         try:
@@ -595,7 +610,7 @@ def parent_main():
     g = {"name": "deadline-ev2", "nodes": [
         {"id": "chk_dl2", "type": "gate",
          "wait": {"until_argv": probe_flaky(cf, pf, 1, 30), "every_s": 0.5,
-                  "check_timeout_s": 30, "timeout_s": 1.6}},
+                  "check_timeout_s": 30, "timeout_s": 5}},
     ]}
     run = mkrun("deadline-ev2", g)
     cp = start_engine(run)
@@ -623,6 +638,25 @@ def parent_main():
           f"deadline evidence B: both probes ran and the second is dead ({pids2})")
     check(reason == "blocked by failed chk_dl2",
           f"deadline-ev2 closed blocked ({reason})")
+
+    # ---- (14) A STORED SUCCESS WINS OVER THE DEADLINE, THREAD ALIVE OR NOT ----
+    (home / "ST14_READY").write_text("1")
+    g = {"name": "stored-success", "nodes": [
+        {"id": "chk_ok", "type": "gate",
+         "wait": {"until_argv": probe_cmd(str(home / "ST14_READY")), "every_s": 0.5,
+                  "check_timeout_s": 5, "timeout_s": 6}}]}
+    run = mkrun("stored-success", g)
+    reason = finish(start_engine(run, L2NGJ_STALL_AFTER_STORE_S="20"), run)
+    ev = events(run)
+    rel = [e for e in ev_names(ev, "gate.released", "chk_ok") if e.get("by") == "check"]
+    pm = parked(run, "chk_ok")
+    check(reason == "done" and len(rel) == 1 and rel[0].get("attempt") == 1
+          and not ev_names(ev, "gate.wait_timeout", "chk_ok"),
+          f"stored success: exit 0 before the deadline releases, no timeout "
+          f"(reason={reason}, released={rel})")
+    check(pm.get("state") == "released" and pm.get("last_exit") == 0,
+          f"stored success: mirror released with exit 0 (state={pm.get('state')}, "
+          f"last_exit={pm.get('last_exit')})")
 
     print(f"{'FAILED' if fails else 'ALL'}: {ok} pass, {fails} fail")
     return 1 if fails else 0
