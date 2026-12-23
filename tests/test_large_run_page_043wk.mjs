@@ -26,6 +26,12 @@ const check = (label, cond, detail = '') => {
   if (!cond) fails++
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+const stringsOf = node => Array.isArray(node) ? node.flatMap(stringsOf)
+  : typeof node === 'string' || typeof node === 'number' ? [String(node)]
+    : node && typeof node === 'object'
+      ? (typeof node.type === 'function' ? stringsOf(node.type(node.props || {})) : Object.values(node.props || {}).flatMap(stringsOf))
+      : []
+const allText = node => stringsOf(node).join(' ')
 
 const node = (i, over = {}) => ({ id: `n${String(i).padStart(4, '0')}`, type: 'agent', title: `n${String(i).padStart(4, '0')}`, state: 'pending', after: [], ...over })
 
@@ -82,8 +88,9 @@ function fullOf(id, nodes) {
     groups.rej.total === 2 && groups.rej.finished === 1 && groups.rej.waiting === 1
     && groups.san.total === 2 && groups.san.active === 1 && groups.san.failed === 1
     && groups.fl.total === 2 && groups.fl.finished === 1, JSON.stringify(model.groups.map(g => [g.key, g.total, g.finished, g.waiting, g.active, g.failed])))
-  check('counts line: waiting includes held, failed includes partial, finished is done',
-    model.counts.waiting === 3 && model.counts.running === 1 && model.counts.failed === 1 && model.counts.finished === 2,
+  check('counts line: held counted separately, waiting pending only, failed includes partial, finished is done',
+    model.counts.waiting === 2 && model.counts.held === 1 && model.counts.running === 1
+    && model.counts.failed === 1 && model.counts.finished === 2,
     JSON.stringify(model.counts))
 
   // a 1000-node nNNNN phase is split into numeric bands; a 4-node phase is not
@@ -207,9 +214,24 @@ function fullOf(id, nodes) {
   check('old gateway: overview 404 falls back to the full answer, and a large run still renders the summary',
     data._large === true && data._largeModel.groups.length >= 2 && data.graph.nodes.length === 200
     && paths.join(',') === `/runs/${id}/overview,/runs/${id}`, paths.join(','))
+  check('old gateway: full-answer detail is recognised as carrying the node locally (unlike an overview)',
+    mod.largeNodeHasFull(data, 'n0001') === true
+    && mod.largeNodeHasFull(mod.prepareOverview(overviewOf(id, nodes, 'ov')), 'n0001') === false)
+  mod.$selNode.set({ runId: id, nodeId: 'n0001' })
+  mod.default.register({
+    rest: async path => { paths.push('LATER:' + path); throw new Error('unexpected node request ' + path) },
+    register: () => {}
+  })
+  const panel = mod.LargeNodePanel({ detail: data, nodeId: 'n0001' })
+  const panelText = allText(panel)
+  check('old gateway: opening a node renders it from the full answer with no /nodes/<nid>/detail request',
+    panelText.includes('n0001') && !panelText.includes('Reading node')
+    && !paths.some(p => String(p).includes('/nodes/')))
+  mod.$selNode.set(null)
   await mod.loadRunData(id, apiFn, r => r)
+  const runPaths = paths.filter(p => String(p).startsWith('/runs/'))
   check('old gateway: the unsupported probe is remembered (no overview retry on refresh)',
-    paths.length === 3 && paths[2] === `/runs/${id}`, paths.join(','))
+    runPaths.length === 3 && runPaths[2] === `/runs/${id}`, paths.join(','))
 }
 
 // ---- 6. runQuery through the registered transport + paced slow-down ----------
@@ -290,5 +312,58 @@ function fullOf(id, nodes) {
     !walk(tree2).some(n => n.props && n.props['data-large-search'] !== undefined))
 }
 
-console.log(fails ? `FAILS ${fails}` : 'ALL PASS: large-run page (overview first, detail on open, folded phases, search, windowed drawing, paced refresh, old-gateway fallback)')
+// ---- 8. held gate on a large run: held marking + answer surface --------------
+{
+  const id = '20990101-000206-fixture-heldgate'
+  const nodes = Array.from({ length: 130 }, (_, i) => node(i, { state: i < 129 ? 'done' : 'pending' }))
+  nodes.push({ id: 'approve', type: 'gate', title: 'approve', state: 'pending', reason: 'pending', after: [] })
+  const ov = overviewOf(id, nodes, 'hg1')
+  ov.status = 'held'
+  ov.held_gate = { id: 'approve', question: 'Ship the report?', options: ['ship', 'hold'], requester: 'owner' }
+  const shaped = mod.prepareOverview(ov)
+  const model = shaped._largeModel
+  const approveRow = model.nodes.find(n => n.id === 'approve')
+  const approveGroup = model.groups.find(g => g.key === 'approve')
+  check('held gate marks its node held in the summary model (state, counts, attention, group)',
+    approveRow && approveRow.state === 'held' && model.counts.held === 1 && model.counts.waiting === 1
+    && model.attention[0]?.id === 'approve' && approveGroup && approveGroup.held === 1,
+    JSON.stringify({ state: approveRow?.state, counts: model.counts, first: model.attention[0]?.id,
+      group: approveGroup && { held: approveGroup.held, total: approveGroup.total } }))
+  const tree = mod.LargeRunSummary({ detail: shaped })
+  const walked = walk(tree)
+  check('large summary renders the held gate surface with Ship/Hold answer options',
+    walked.some(n => n.props && n.props['data-large-gate'] === 'approve')
+    && walked.some(n => n.props && n.props['data-gate-opt'] === 'ship')
+    && walked.some(n => n.props && n.props['data-gate-opt'] === 'hold'),
+    allText(tree).slice(0, 240))
+  check('large summary counts show 1 held and the gate question is visible',
+    allText(tree).includes('1 held') && allText(tree).includes('Ship the report?'))
+  check('the held gate row does not keep its old pending reason word', !/held pending/.test(allText(tree)))
+  const compactTree = mod.LargeRunSummary({ detail: shaped, compact: true })
+  check('compact chat/mini summary also marks held and renders the answer options',
+    allText(compactTree).includes('1 held')
+    && walk(compactTree).some(n => n.props && n.props['data-gate-opt'] === 'ship'))
+  const smallTree = mod.LargeRunSummary({ detail: shaped, mini: true })
+  check('mini summary also marks held and renders the answer options',
+    walk(smallTree).some(n => n.props && n.props['data-gate-opt'] === 'hold'))
+
+  const ov4 = overviewOf(id, nodes, 'hg4')
+  ov4.status = 'held'
+  ov4.held_gate = { id: 'approve', question: 'Pick one', options: ['a', 'b', 'c', 'd'] }
+  const shaped4 = mod.prepareOverview(ov4)
+  const t4 = mod.LargeRunSummary({ detail: shaped4 })
+  check('a gate whose options cannot hold one row renders the Answer in detail control (door via GateModal)',
+    walk(t4).some(n => n.props && n.props['data-gate-detail'] === 'approve')
+    && !walk(t4).some(n => n.props && n.props['data-gate-opt']))
+
+  const full = fullOf(id, nodes)
+  full.status = 'held'
+  full.held_gate = ov.held_gate
+  const shapedFull = mod.prepareDetail(full)
+  check('old-gateway full answer marks the held gate and renders the same answer options',
+    shapedFull._largeModel.nodes.find(n => n.id === 'approve').state === 'held'
+    && walk(mod.LargeRunSummary({ detail: shapedFull })).some(n => n.props && n.props['data-gate-opt'] === 'ship'))
+}
+
+console.log(fails ? `FAILS ${fails}` : 'ALL PASS: large-run page (overview first, detail on open, folded phases, search, windowed drawing, paced refresh, old-gateway fallback, held gate)')
 process.exit(fails ? 1 : 0)

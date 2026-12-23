@@ -853,6 +853,79 @@ def t_budget_and_flight():
     check("J5 and all four give the same answer", out == [want] * 4, str(out))
 
 
+# ------------------------------------------- L. route resolver and fast refresh
+def _load_dashboard_043wk():
+    spec = importlib.util.spec_from_file_location(
+        "dash_043wk_timing", BUILD / "dashboard" / "plugin_api.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def t_route_since_fast():
+    rid = "20990101-000120-since-fast"
+    nodes = [mk_node(f"n{i:04d}") for i in range(1000)]
+    recs = {f"n{i:04d}": {"status": "pending", "ms": 1} for i in range(1000)}
+    d = write_run(rid, graph_of(nodes), records=recs)
+    dash = _load_dashboard_043wk()
+    ac = dash._workflow_common()
+    clear_read_cache()
+    r0 = dash._safe_run(rid)
+    token = ac.read_revision(r0)
+    ov = ac.run_overview(r0, since=token)
+    check("L1 unchanged overview through the real route returns the tiny reply",
+          r0 == d and ov.get("unchanged") is True and ov.get("id") == rid, str(ov)[:120])
+    # The route's dir resolver must not pay a full run_state derivation on the
+    # single-root fast path (the unchanged refresh was ~125 ms on the 340 run).
+    orig = ac.run_state
+    calls = []
+
+    def spy(*a, **k):
+        calls.append(1)
+        return orig(*a, **k)
+
+    ac.run_state = spy
+    try:
+        r = dash._safe_run(rid)
+        ov2 = ac.run_overview(r, since=token)
+    finally:
+        ac.run_state = orig
+    check("L2 _safe_run + unchanged run_overview derive no run_state",
+          not calls and r == d and ov2.get("unchanged") is True,
+          f"calls={len(calls)} r={r}")
+    times = []
+    for _ in range(11):
+        t0 = time.perf_counter()
+        r = dash._safe_run(rid)
+        ac.run_overview(r, since=token)
+        times.append((time.perf_counter() - t0) * 1000.0)
+    times.sort()
+    med = times[len(times) // 2]
+    check("L3 unchanged overview refresh <= 50 ms median (1000-node run)",
+          med <= 50.0, f"median {med:.1f} ms, max {times[-1]:.1f} ms")
+    # Two-root shape keeps the view-yield pick law through the cheap probe.
+    root_two = HOME / "resolved_two"
+    root_two.mkdir()
+    launch = RUNS
+    twin = "20990101-000121-torn-twin"
+    (root_two / twin / "nodes").mkdir(parents=True)
+    (root_two / twin / "run.json").write_text("{not json")
+    (launch / twin / "nodes").mkdir(parents=True)
+    (launch / twin / "graph.json").write_text(json.dumps(graph_of([mk_node("a")])))
+    (launch / twin / "run.json").write_text(json.dumps(
+        {"run_id": twin, "name": "twin", "started": "2026-12-23T00:00:00+00:00"}))
+    ac.set_owner_setting_reader(lambda key: (str(root_two) if key == "runs_root" else None))
+    try:
+        check("L4 two-root find_run still opens the first dir that yields a view (cheap probe)",
+              ac.find_run(twin).resolve() == (launch / twin).resolve()
+              and ac.find_run(rid).resolve() == (launch / rid).resolve(),
+              f"{ac.find_run(twin)} / {ac.find_run(rid)}")
+        check("L5 two-root unknown id answers the resolved path",
+              ac.find_run("20990101-000122-ghost") == root_two / "20990101-000122-ghost")
+    finally:
+        ac.set_owner_setting_reader(lambda key: None)
+
+
 t_memo()
 t_tainted()
 t_one_request()
@@ -871,6 +944,7 @@ t_delta_shapes()
 t_delta_ledger()
 t_overview_detail()
 t_door_act_status()
+t_route_since_fast()
 
 print("FAILS", len(FAILS), *(FAILS or ()))
 sys.exit(1 if FAILS else 0)

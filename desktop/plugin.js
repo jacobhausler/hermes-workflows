@@ -1315,10 +1315,11 @@ function makeGroup(key, nodes) {
     counts[s] = (counts[s] || 0) + 1
   }
   const finished = (counts.done || 0)
+  const held = (counts.held || 0)
   const waiting = (counts.pending || 0) + (counts.waiting || 0)
-  const active = (counts.running || 0) + (counts.held || 0)
+  const active = (counts.running || 0)
   const failed = (counts.failed || 0) + (counts.partial || 0)
-  return { key, nodes, total: nodes.length, counts, finished, waiting, active, failed,
+  return { key, nodes, total: nodes.length, counts, finished, held, waiting, active, failed,
            folded: finished + (counts.skipped || 0) + (counts.cancelled || 0) === nodes.length }
 }
 
@@ -1340,15 +1341,46 @@ export function attentionNodes(nodes) {
     .map(x => x.n)
 }
 
-export function largeModel(nodes) {
+/** The gate a large-run read is holding right now (held_gate or its gate
+ *  alias). Absent -> no live hold. */
+export function largeHeldGate(detail) {
+  if (!detail || typeof detail !== 'object') return null
+  for (const candidate of [detail.held_gate, detail.gate]) {
+    if (candidate && typeof candidate === 'object' && typeof candidate.id === 'string' && candidate.id) return candidate
+  }
+  return null
+}
+
+/** Apply a live held gate to the overview rows: the gate node reads `held`
+ *  (word/tone, counts, attention rank, group counts) exactly as the small-run
+ *  canvas marks it, never the raw `pending` status. */
+export function markHeldGate(nodes, gate) {
+  const gid = gate && typeof gate === 'object' && typeof gate.id === 'string' ? gate.id : ''
   const list = nodes || []
+  if (!gid) return list
+  let touched = false
+  const out = list.map(n => {
+    if (!n || n.id !== gid || String(n.state || n.status || 'pending') === 'held') return n
+    touched = true
+    // The raw pending reason ('pending'/'waiting') belongs to the old status;
+    // a held gate node must not paint 'held pending' beside its held word.
+    const { reason: rawReason, ...rest } = n
+    const keepReason = rawReason != null && !['pending', 'waiting'].includes(String(rawReason))
+    return keepReason ? { ...rest, reason: rawReason, state: 'held' } : { ...rest, state: 'held' }
+  })
+  return touched ? out : list
+}
+
+export function largeModel(nodes, gate = null) {
+  const list = markHeldGate(nodes, gate)
   return {
     nodes: list,
     attention: attentionNodes(list),
     groups: buildPhaseGroups(list),
     counts: {
       running: list.filter(n => (n.state || n.status) === 'running').length,
-      waiting: list.filter(n => ['pending', 'waiting', 'held'].includes(n.state || n.status)).length,
+      held: list.filter(n => (n.state || n.status) === 'held').length,
+      waiting: list.filter(n => ['pending', 'waiting'].includes(n.state || n.status)).length,
       failed: list.filter(n => ['failed', 'partial'].includes(n.state || n.status)).length,
       finished: list.filter(n => (n.state || n.status) === 'done').length,
       total: list.length
@@ -1395,7 +1427,9 @@ export function prepareOverview(ov, prev = null) {
   const key = `${ov.id || ''}:${ov.revision || ''}`
   const hit = overviewCache.get(key)
   if (hit && !prev) return hit
-  const rows = prev ? reconcileOverviewNodes(prev._ovNodes, ov.nodes) : ov.nodes
+  const rawRows = prev ? reconcileOverviewNodes(prev._ovNodes, ov.nodes) : ov.nodes
+  const gate = largeHeldGate(ov)
+  const rows = markHeldGate(rawRows, gate)
   const shared = ov.shared && typeof ov.shared === 'object' ? ov.shared : {}
   const prevRow = new Map((prev?._ovNodes || []).map(n => [n.id, n]))
   const prevDefs = new Map((prev?.graph?.nodes || []).map(d => [d.id, d]))
@@ -1425,6 +1459,7 @@ export function prepareOverview(ov, prev = null) {
     _large: true,
     _ovNodes: rows,
     _largeModel: model,
+    _largeGateId: gate ? gate.id : null,
     graph: { nodes: defs, ...shared },
     nodes: states,
     events: []
@@ -1473,7 +1508,8 @@ export function reconcileDetail(prev, next) {
 export function prepareDetail(detail, prev = null) {
   if (!detail || typeof detail !== 'object') return detail
   if (isLargeRun(detail)) {
-    const nodes = (detail.graph?.nodes || []).map(def => {
+    const gate = largeHeldGate(detail)
+    const rawNodes = (detail.graph?.nodes || []).map(def => {
       const st = (detail.nodes || {})[def.id] || {}
       const row = { id: def.id, type: def.type, title: def.title || def.id, after: def.after || [], state: st.status || 'pending' }
       if (st.started != null) row.started = st.started
@@ -1483,8 +1519,9 @@ export function prepareDetail(detail, prev = null) {
       if (def.fanout) row.fanout = true
       return row
     })
+    const nodes = markHeldGate(rawNodes, gate)
     if (!detail._largeModel) {
-      return { ...detail, _large: true, _ovNodes: nodes, _largeModel: largeModel(nodes) }
+      return { ...detail, _large: true, _ovNodes: nodes, _largeModel: largeModel(nodes), _largeGateId: gate ? gate.id : null }
     }
     return detail
   }
@@ -1908,6 +1945,7 @@ function DirectiveBody({ id }) {
   const { data, error, isFetching } = useQuery(runQuery(id))
   const fanOpen = useValue($fanOpen)
   const fanItem = useValue($fanItem)
+  const askedGate = useValue($askGate)
   const [open, setOpen] = useState(false)
   // RC-11 (09): set once the operator presses Retry read — the receipt below
   // reports THAT read, and it never claims anything about work.
@@ -1995,7 +2033,9 @@ function DirectiveBody({ id }) {
   const openDef = fanOpenFor(data, fanOpen)
   const rows = openDef ? fanItems(openDef, (data.nodes || {})[openDef.id], data.events) : null
   const picked = fanPickedRow(data, openDef, fanItem, rows)
-  const gate = data.status === 'held' ? data.gate : null
+  const gate = largeHeldGate(data) || (data.status === 'held' ? (data.gate && typeof data.gate === 'object' ? data.gate : null) : null)
+  const doorRun = graphDoorRun(data, askedGate)
+  const large = data._large || isLargeRun(data)
   const holds = gate ? nodes.filter(n => (n.after || []).includes(gate.id)).map(n => n.id) : []
   const thinking = picked ? picked.metrics?.thinking : data.thinking
   // M4 (spec 18:74): the expanded card is inset 8px relative to the collapsed
@@ -2014,7 +2054,7 @@ function DirectiveBody({ id }) {
       ]),
       line('meta', directiveMeta(data)),
       line('note', note, 'wf-dcard-note'),
-      (data._large || isLargeRun(data))
+      large
         ? jsxs(Fragment, { children: [
             jsx('span', { className: 'wf-dcard-rule', 'aria-hidden': true }, 'rule'),
             jsx(LargeRunSummary, {
@@ -2022,7 +2062,9 @@ function DirectiveBody({ id }) {
               onOpenNode: nodeId => { $selRun.set(data.id); $selNode.set({ runId: data.id, nodeId }); host.navigate('/workflows') }
             }, 'large-summary'),
             jsx('span', { className: 'wf-dcard-caption', children: `${gate
-              ? `${gate.id} holds ${holds.length ? holds.join(', ') : 'the run'}; ` : ''}summary of ${data.nodes_total ?? nodes.length} nodes — viewing changes no run state` }, 'cap')
+              ? `${gate.id} holds ${holds.length ? holds.join(', ') : 'the run'}; ` : ''}summary of ${data.nodes_total ?? nodes.length} nodes — viewing changes no run state` }, 'cap'),
+            doorRun ? jsx(GateModal, { run: doorRun, onClose: () => $askGate.set(null) },
+              `chat-door:${String(doorRun.held_gate.id)}`) : null
           ] })
         : [
             nodes.length ? jsx('span', { className: 'wf-dcard-rule', 'aria-hidden': true }, 'rule') : null,
@@ -2032,11 +2074,11 @@ function DirectiveBody({ id }) {
             nodes.length ? jsx('span', { className: 'wf-dcard-caption', children: `Dependency strip · ${gate
               ? `${gate.id} holds ${holds.length ? holds.join(', ') : 'the run'}; ` : ''}viewing changes no run state` }, 'cap') : null
           ],
-      gate?.question ? jsx('span', { className: 'wf-dcard-line is-strong', children: gate.question }, 'q') : null,
-      gate && Array.isArray(gate.options) && gate.options.length
+      gate?.question && !large ? jsx('span', { className: 'wf-dcard-line is-strong', children: gate.question }, 'q') : null,
+      gate && !large && Array.isArray(gate.options) && gate.options.length
         ? jsx('span', { className: 'wf-dcard-line is-muted', children: `Options ${gate.options.join(' · ')} · answered in Workflows` }, 'opts')
         : null,
-      rows && !(data._large || isLargeRun(data)) ? jsx(FanStrip, { runId: data.id, def: openDef, rows, picked }, 'fan') : null,
+      rows && !large ? jsx(FanStrip, { runId: data.id, def: openDef, rows, picked }, 'fan') : null,
       // N04 in the expanded card: captured Thinking rows inside the SAME
       // disclosure law as the dive — only when rows exist; zero rows read
       // once, as words, on the meta line.
@@ -2438,10 +2480,11 @@ const largeToneOf = st => {
 }
 const largeRowCounts = g => [
   g.finished ? `${g.finished} finished` : null,
+  g.held ? `${g.held} held` : null,
   g.waiting ? `${g.waiting} waiting` : null,
   g.active ? `${g.active} running` : null,
   g.failed ? `${g.failed} failed` : null,
-  g.total === (g.finished + g.waiting + g.active + g.failed) ? null : `${g.total} nodes`
+  g.total === (g.finished + g.held + g.waiting + g.active + g.failed) ? null : `${g.total} nodes`
 ].filter(Boolean).join(' · ')
 
 export function LargeNodeRow({ node, selected = false, compact = false, onOpen }) {
@@ -2513,8 +2556,69 @@ const lgChip = (text, tone) => jsx('span', {
   children: text
 })
 
+/** The held-gate answer surface for a large run: the same one answer path the
+ *  small-run graph card uses — declared options inline (GateActions, card
+ *  tier) when they hold one row, else the visible 'Answer in detail' control
+ *  that opens the one GateModal door. */
+export function LargeGateSurface({ detail, gate, compact = false, mini = false }) {
+  if (!gate || typeof gate !== 'object' || !gate.id) return null
+  const runId = detail.id
+  const requester = typeof gateRequester === 'function' ? gateRequester(gate) : null
+  const opts = (Array.isArray(gate.options) ? gate.options : []).filter(o => typeof o === 'string' && o.trim())
+  const ink = opts.reduce((n, o) => n + String(o).trim().length, 0)
+  const fits = opts.length > 0 && opts.length <= 3
+    && opts.every(o => String(o).trim().length <= 16) && ink <= 24
+  const askInDetail = () => {
+    if (typeof $askGate !== 'undefined' && $askGate) {
+      $askGate.set({ runId, gate, revision: detail.graph_revision || detail.revision || null })
+    }
+    if (mini) { $selRun.set(runId); host.navigate('/workflows') }
+  }
+  const tone = (NODE_TONE.held || NODE_TONE.pending).color
+  return jsxs('div', {
+    'data-large-gate': gate.id,
+    style: { display: 'flex', flexDirection: 'column', gap: 6,
+      padding: compact || mini ? '6px 8px' : '10px 12px',
+      border: '1px solid color-mix(in srgb, var(--wf-status-held) 45%, var(--ui-stroke-secondary))',
+      borderRadius: 'var(--wf-radius-control, 6px)', background: 'var(--wf-card-lift, transparent)', minWidth: 0 },
+    children: [
+      jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }, children: [
+        jsx('span', { 'aria-hidden': true, style: { color: tone, fontWeight: 600, flexShrink: 0 }, children: HELD_GLYPH }, 'g'),
+        jsx('span', { style: { color: tone, fontWeight: 600, fontSize: 12, flexShrink: 0 }, children: 'held' }, 'w'),
+        jsx('span', { style: { fontWeight: 600, color: 'var(--ui-text-primary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+          title: gate.question || gate.id, children: gate.id }, 'id'),
+        requester ? jsx('span', { style: { fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)', marginLeft: 'auto', whiteSpace: 'nowrap' }, children: `asked by ${requester}` }, 'r') : null
+      ] }, 'head'),
+      gate.question ? jsx('div', {
+        style: { fontSize: compact || mini ? 12 : 14, color: 'var(--ui-text-secondary)', lineHeight: 1.4,
+          overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' },
+        title: gate.question, children: gate.question
+      }, 'q') : null,
+      fits
+        ? jsx(GateActions, {
+            card: true, runId, owner: detail.owner, events: detail.events || [], answered: null,
+            gate: { id: gate.id, question: gate.question, options: opts, context: gate.context, requester: gate.requester }
+          })
+        : jsx('button', {
+            type: 'button', 'data-gate-detail': gate.id,
+            title: gate.question || `gate ${gate.id}`,
+            'aria-label': `Answer in detail: ${gate.id}${gate.question ? ` — ${gate.question}` : ''}`,
+            onClick: askInDetail,
+            style: { cursor: 'pointer', height: 'var(--wf-touch)', width: '100%', borderRadius: 'var(--wf-radius-control)',
+              padding: '0 12px', fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', textAlign: 'left',
+              background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
+              color: 'var(--ui-text-primary, #dbe0e5)' },
+            children: 'Answer in detail ▸'
+          })
+    ]
+  })
+}
+
 export function LargeRunSummary({ detail, compact = false, mini = false, onOpenNode }) {
-  const model = detail?._largeModel || largeModel(detail?._ovNodes || [])
+  const gate = largeHeldGate(detail)
+  const built = detail?._largeModel
+  const builtHasGate = !gate || (built?.nodes || []).some(n => n.id === gate.id && largeStateOf(n) === 'held')
+  const model = built && builtHasGate ? built : largeModel(detail?._ovNodes || [], gate)
   const [query, setQuery] = useState('')
   const [openGroup, setOpenGroup] = useState(null)
   const cacheRef = useRef(new Map())
@@ -2539,6 +2643,7 @@ export function LargeRunSummary({ detail, compact = false, mini = false, onOpenN
   const countsLine = jsxs('div', { className: 'wf-lg-counts', style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }, children: [
     jsx('span', { style: { fontWeight: 600, fontSize: 13 }, children: `${c.total} nodes` }, 'total'),
     c.running ? lgChip(`${c.running} running`, largeToneOf('running')) : null,
+    c.held ? lgChip(`${c.held} held`, largeToneOf('held')) : null,
     c.waiting ? lgChip(`${c.waiting} waiting`, largeToneOf('pending')) : null,
     c.failed ? lgChip(`${c.failed} failed`, largeToneOf('failed')) : null,
     jsx('span', { style: { marginLeft: 'auto', fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)' }, children: `${c.finished} finished` }, 'done')
@@ -2634,8 +2739,18 @@ export function LargeRunSummary({ detail, compact = false, mini = false, onOpenN
   return jsxs('div', {
     'data-large-run': detail.id, 'data-large-compact': compact ? '1' : undefined,
     style: { display: 'flex', flexDirection: 'column', gap: compact || mini ? 8 : 12, padding: compact || mini ? '8px 10px' : '16px 20px', minWidth: 0, maxWidth: 1100 },
-    children: [jsx('div', { className: 'wf-lg-head', style: { display: 'flex', flexDirection: 'column', gap: 6 }, children: countsLine }, 'head'), searchBox, body]
+    children: [gate ? jsx(LargeGateSurface, { detail, gate, compact, mini }, 'gate') : null,
+      jsx('div', { className: 'wf-lg-head', style: { display: 'flex', flexDirection: 'column', gap: 6 }, children: countsLine }, 'head'), searchBox, body]
   })
+}
+
+/** True when a large-run detail already carries the full graph defs/nodes for
+ *  this node (an old gateway's fallback answer) — the node opens from it with
+ *  no /nodes/<id>/detail request. */
+export function largeNodeHasFull(detail, nodeId) {
+  return !!detail && !detail._overview
+    && Array.isArray(detail.graph?.nodes)
+    && detail.graph.nodes.some(d => d && d.id === nodeId)
 }
 
 /** One node opened from the summary: fetch its detail on open, merge it into
@@ -2643,12 +2758,17 @@ export function LargeRunSummary({ detail, compact = false, mini = false, onOpenN
 export function LargeNodePanel({ detail, nodeId }) {
   const row = (detail._ovNodes || []).find(n => n.id === nodeId)
   const sig = row ? `${largeStateOf(row)}|${row.ms ?? ''}|${row.started || ''}|${row.reason || ''}` : ''
+  // An old gateway's fallback read is the FULL run answer: its graph defs and
+  // node facts are already here, so the node opens from it without asking for
+  // /nodes/<id>/detail (a route that gateway does not serve).
+  const hasFull = largeNodeHasFull(detail, nodeId)
   const q = useQuery({
     queryKey: [...Q, 'node', detail.id, nodeId, sig],
-    enabled: ID_OK.test(String(nodeId)),
+    enabled: !hasFull && ID_OK.test(String(nodeId)),
     queryFn: () => api(`/runs/${encodeURIComponent(detail.id)}/nodes/${encodeURIComponent(nodeId)}/detail`),
     refetchInterval: false
   })
+  if (hasFull) return jsx(NodePanel, { detail }, `${detail.id}:${nodeId}:full`)
   if (q.error && !q.data) {
     return jsx('div', { className: 'wf-readfail-page', children: readFailBanner({ subject: `Node ${nodeId}`, error: q.error, busy: !!q.isFetching, onRetry: () => q.refetch?.() }) }, 'node-detail-error')
   }

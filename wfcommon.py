@@ -1539,6 +1539,21 @@ def valid_run_id(run_id):
     return rid
 
 
+def _run_yields_view(run_dir):
+    """Cheap proxy for `run_state(run_dir) is not None`: the dir carries a
+    readable graph.json whose `nodes` is non-empty — run_state's ONLY None exit
+    is that same test on the loaded graph (the graph bundle is the one thing it
+    refuses without). Reading that one file keeps the dashboard's route
+    resolver off a full run_state derivation (est-043wk: an unchanged refresh
+    is <=50 ms server work; the derivation was ~100 ms per request)."""
+    try:
+        with open(Path(run_dir) / "graph.json", "rb") as fh:
+            g = json.loads(fh.read().decode("utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return False
+    return isinstance(g, dict) and bool(g.get("nodes"))
+
+
 def find_run(rid):
     """Locate a run dir by id: resolved runs_root() first; the launch root
     second (on a shared host it carries the default seat's CURRENT runs and the
@@ -1547,13 +1562,23 @@ def find_run(rid):
     Selection mirrors the listing: among the same-id dirs across the roots, the
     first that YIELDS A VIEW wins (resolved first, so an intact resolved dir is
     untouched — the legacy probe is that same rule in the legacy-only shape).
-    A dir yields a view when run_state() reads a state from it. Unknown ids
-    still answer the resolved path (the create/resume shape callers rely on).
+    A dir yields a view when its graph carries nodes (the ONE test run_state's
+    None exit makes; checked by _run_yields_view so a dir-only caller does not
+    pay a full derivation — est-043wk). Unknown ids still answer the resolved
+    path (the create/resume shape callers rely on).
     est-1n7gx (collapse-to-one law): the total order is (roots-arg order
     [resolved, legacy] -> iter_run_dirs' name-ASC -> first dir yielding a view);
     two dirs with the same NAME cannot coexist within one root (directory-entry
     uniqueness), so the pick key cannot tie and no traversal luck reaches it."""
-    return find_run_state(rid)[0]
+    root, legacy = runs_roots()
+    if legacy == root:
+        return root / rid
+    for cand in iter_run_dirs([root, legacy]):
+        if cand.name == rid and _run_yields_view(cand):
+            return cand
+    if (legacy / rid).is_dir() and not (root / rid).exists():
+        return legacy / rid
+    return root / rid
 
 
 def find_run_state(rid):
