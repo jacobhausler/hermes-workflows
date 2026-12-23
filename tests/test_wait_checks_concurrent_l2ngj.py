@@ -99,6 +99,20 @@ def probe_pid(pidfile, marker, sleep_s):
             str(marker), str(sleep_s), str(pidfile)]
 
 
+def probe_flaky(counterfile, pidfile, first_rc=1, later_sleep=30.0):
+    """A probe whose FIRST invocation exits `first_rc` at once and whose later
+    invocations record their pid and sleep `later_sleep` (deadline-landing
+    shapes: attempt 1 finishes, attempt 2 is in flight at the deadline)."""
+    return [sys.executable, "-c",
+            "import os,sys,time; c=sys.argv[1]; "
+            "n=int(open(c).read()) if os.path.exists(c) else 0; "
+            "open(c,'w').write(str(n+1)); "
+            "open(sys.argv[2],'a').write(str(os.getpid())+'\\n'); "
+            "sys.exit(int(sys.argv[3])) if n==0 else None; "
+            "time.sleep(float(sys.argv[4])); sys.exit(1)",
+            str(counterfile), str(pidfile), str(first_rc), str(later_sleep)]
+
+
 def pids_in(path):
     try:
         return [int(x) for x in Path(path).read_text().split() if x.strip()]
@@ -357,6 +371,12 @@ def parent_main():
     check(sum(1 for e in events(run) if e.get("event") == "gate.parked"
               and e.get("node") == "chk_op") == 1,
           "op-release: one gate.parked row")
+    pm = parked(run, "chk_op")
+    check("probing_since" not in pm and pm.get("last_exit") == -9
+          and "probe killed" in (pm.get("stderr_tail") or ""),
+          f"op-release mirror: no probing_since after the killed probe, killed "
+          f"evidence stamped (probing_since={pm.get('probing_since')}, "
+          f"last_exit={pm.get('last_exit')})")
 
     # ---- (6) STOP KILLS THE IN-FLIGHT PROBE ----
     pf = home / "pid-stop"
@@ -378,6 +398,12 @@ def parent_main():
     check(st_pid is not None and pid_dead(st_pid),
           f"stop killed the in-flight probe (pid {st_pid})")
     check(stop_s < 5.0, f"stop verdict did not wait out the 25s probe ({stop_s:.2f}s)")
+    pm = parked(run, "chk_st")
+    check("probing_since" not in pm and pm.get("last_exit") == -9
+          and "probe killed" in (pm.get("stderr_tail") or ""),
+          f"stop mirror: no probing_since after the killed probe, killed "
+          f"evidence stamped (probing_since={pm.get('probing_since')}, "
+          f"last_exit={pm.get('last_exit')})")
 
     # ---- (7) DEADLINE KILLS THE IN-FLIGHT PROBE, AT THE DEADLINE ----
     pf = home / "pid-to2"
@@ -424,6 +450,12 @@ def parent_main():
     check(reason == "done", f"amend-remove run closed done ({reason})")
     check(rm_pid is not None and pid_dead(rm_pid),
           f"amend removal killed the old probe (pid {rm_pid}) at runner exit")
+    pm = parked(run, "chk_rm")
+    check("probing_since" not in pm and pm.get("last_exit") == -9
+          and "probe killed" in (pm.get("stderr_tail") or ""),
+          f"amend-remove mirror: no probing_since after the killed probe, killed "
+          f"evidence stamped (probing_since={pm.get('probing_since')}, "
+          f"last_exit={pm.get('last_exit')})")
 
     # ---- (9) AMEND CHANGE: OLD PROBE KILLED, NEW ONE POLLS AND RELEASES ----
     pf_old = home / "pid-chg-old"
@@ -455,6 +487,10 @@ def parent_main():
                                         and e.get("node") == "chk_ch"
                                         and e.get("by") == "check") == 1,
           "amend change polled the new probe and released by check")
+    pm = parked(run, "chk_ch")
+    check(pm.get("state") == "released" and "probing_since" not in pm,
+          f"amend-change mirror: released, no probing_since "
+          f"(state={pm.get('state')}, probing_since={pm.get('probing_since')})")
 
     # ---- (10) RELOAD (UNCHANGED GRAPH) DURING A SLOW PROBE ----
     pf = home / "pid-rl"
@@ -505,6 +541,79 @@ def parent_main():
     check(ratio is not None and ratio <= 0.06 + 0.05 / window,
           f"runner CPU while probing stays near main's ({ratio:.3f} of a core; "
           f"cpu {c0}->{c1} over {wall:.2f}s; budget {0.06 + 0.05 / window:.3f})")
+
+    # ---- (12) MF1: DEADLINE LANDS MID-PROBE — THE KILLED PROBE IS ATTEMPT 1's
+    # EVIDENCE (timeout_s 2 / every_s 5 / check_timeout_s 20, probe sleeps 10) ----
+    pf = home / "pid-dl1"
+    g = {"name": "deadline-ev1", "nodes": [
+        {"id": "chk_dl1", "type": "gate",
+         "wait": {"until_argv": probe_pid(pf, home / "DL1_READY", 10), "every_s": 5,
+                  "check_timeout_s": 20, "timeout_s": 2}},
+    ]}
+    run = mkrun("deadline-ev1", g)
+    cp = start_engine(run)
+    reason = finish(cp, run)
+    ev = events(run)
+    tw = ev_names(ev, "gate.wait_timeout", "chk_dl1")
+    check(len(tw) == 1 and tw[0].get("attempt") == 1
+          and tw[0].get("last_exit") == -9
+          and isinstance(tw[0].get("check_budget_s"), (int, float)),
+          f"deadline evidence: wait_timeout names attempt 1 with the killed probe "
+          f"(rows={tw})")
+    check(reason == "blocked by failed chk_dl1",
+          f"deadline-ev1 closed blocked ({reason})")
+    pm = parked(run, "chk_dl1")
+    check(pm.get("state") == "timeout" and pm.get("last_exit") == -9
+          and isinstance(pm.get("check_budget_s"), (int, float))
+          and "stdout_tail" in pm and "stderr_tail" in pm
+          and "probe killed" in (pm.get("stderr_tail") or "")
+          and pm.get("next_at") is None and "probing_since" not in pm,
+          f"deadline evidence: mirror carries the killed probe "
+          f"(last_exit={pm.get('last_exit')}, budget={pm.get('check_budget_s')}, "
+          f"tail={pm.get('stderr_tail')!r})")
+    rec = load_json(run / "nodes" / "chk_dl1.json") or {}
+    check(rec.get("status") == "failed"
+          and "last probe exit -9" in (rec.get("error") or "")
+          and (rec.get("output") or {}).get("last_exit") == -9
+          and (rec.get("output") or {}).get("attempt") == 1,
+          f"deadline evidence: node record names the killed probe "
+          f"(error={rec.get('error')!r})")
+
+    # ---- (13) MF1 SHAPE B: attempt 1 exits 1, attempt 2 is in flight at the
+    # deadline — the timed-out attempt never carries attempt 1's exit ----
+    cf = home / "dl2-count"
+    pf = home / "pid-dl2"
+    g = {"name": "deadline-ev2", "nodes": [
+        {"id": "chk_dl2", "type": "gate",
+         "wait": {"until_argv": probe_flaky(cf, pf, 1, 30), "every_s": 0.5,
+                  "check_timeout_s": 30, "timeout_s": 1.6}},
+    ]}
+    run = mkrun("deadline-ev2", g)
+    cp = start_engine(run)
+    reason = finish(cp, run)
+    ev = events(run)
+    tw = ev_names(ev, "gate.wait_timeout", "chk_dl2")
+    pm = parked(run, "chk_dl2")
+    pids2 = pids_in(pf)
+    check(len(tw) == 1 and tw[0].get("attempt") == 2
+          and tw[0].get("last_exit") == -9,
+          f"deadline evidence B: wait_timeout names attempt 2 with exit -9, "
+          f"not attempt 1's 1 (rows={tw})")
+    check(pm.get("attempt") == 2 and pm.get("last_exit") == -9
+          and "probe killed" in (pm.get("stderr_tail") or "")
+          and "probing_since" not in pm,
+          f"deadline evidence B: mirror attempt 2 pairs with the killed probe "
+          f"(attempt={pm.get('attempt')}, last_exit={pm.get('last_exit')}, "
+          f"tail={pm.get('stderr_tail')!r})")
+    rec = load_json(run / "nodes" / "chk_dl2.json") or {}
+    _e2 = rec.get("error") or ""
+    check("last probe exit -9" in _e2 and "last probe exit 1" not in _e2,
+          f"deadline evidence B: node error names -9, not attempt 1's exit "
+          f"(error={_e2!r})")
+    check(len(pids2) >= 2 and pid_dead(pids2[-1]),
+          f"deadline evidence B: both probes ran and the second is dead ({pids2})")
+    check(reason == "blocked by failed chk_dl2",
+          f"deadline-ev2 closed blocked ({reason})")
 
     print(f"{'FAILED' if fails else 'ALL'}: {ok} pass, {fails} fail")
     return 1 if fails else 0

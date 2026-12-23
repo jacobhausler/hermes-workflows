@@ -17449,7 +17449,7 @@ def main(run_id):
                 # carry over exactly like a re-park).
                 try:
                     for _cst in list(_armed_checks.values()):
-                        _armed_check_kill(_cst)
+                        _armed_check_end(_cst)
                 except Exception:
                     pass
                 _armed_checks.clear()
@@ -17493,7 +17493,7 @@ def main(run_id):
             # probe budget.
             try:
                 for _cst in list(_armed_checks.values()):
-                    _armed_check_kill(_cst)
+                    _armed_check_end(_cst)
                 _kill_check_probes()
             except Exception:
                 pass
@@ -17695,6 +17695,52 @@ def main(run_id):
         if _p is not None:
             _kill_aux_tree(_p)
 
+    def _armed_check_killed_last(st, why="at the park deadline"):
+        """est-l2ngj rework round 2 (MF1): the evidence record for a probe
+        child the runner killed while it was in flight — the park deadline
+        landed, the operator answered, the run stopped, an amend removed or
+        changed the gate, a reload replaced the arm, or the runner exited.
+        The killed probe IS the current attempt's evidence: main's park_gate
+        clamps its synchronous probe to the remaining deadline, so its kill
+        lands on the per-attempt budget and records -9 plus the killed line;
+        this records the same shape for the probe the concurrent arm kills.
+        Never an earlier attempt's exit, never a blank when a probe ran."""
+        _cur = st.get("probe_cur") or {}
+        _cb = _cur.get("budget")
+        _src = _cur.get("src") or "the per-attempt budget"
+        if isinstance(_cb, (int, float)):
+            _tail = (f"probe killed by signal 9 {why} "
+                     f"(per-attempt budget {_cb:.3g}s; {_src})")
+            rec = {"last_exit": -9, "check_budget_s": _cb,
+                   "stdout_tail": "", "stderr_tail": _tail[-400:]}
+        else:
+            rec = {"last_exit": -9, "stdout_tail": "",
+                   "stderr_tail": f"probe killed by signal 9 {why}"}
+        return rec
+
+    def _armed_check_end(st):
+        """est-l2ngj rework round 2 (MF2): end an arm that is leaving
+        `_armed_checks` — kill its in-flight probe child, then stop the
+        persisted mirror claiming a live poll. `probing_since` is present ONLY
+        while a probe child is live (see _armed_check_mirror), so every exit
+        that kills an in-flight probe — operator release, stop, amend removal
+        or change, reload, runner exit — clears the stamp and rewrites the
+        mirror beside the kill, the same way timeout, watchdog and
+        check-success already do. The killed probe's own evidence lands in
+        `last` first, so the mirror never pairs an earlier attempt's exit with
+        this attempt's number."""
+        _inflight = bool(st.get("probing") or st.get("probe_thread") is not None)
+        _armed_check_kill(st)
+        if _inflight:
+            st["last"] = _armed_check_killed_last(st, why="when the park ended")
+        st["probing"] = False
+        st["probe_proc"] = None
+        st["probing_since"] = None
+        try:
+            _armed_check_mirror(st)
+        except Exception:
+            pass
+
     def _armed_check_settle(st, gate, reason):
         """est-l2ngj: the park watchdog's settlement for a concurrent check
         arm — same failed node, event and ended-park mirror stamp as
@@ -17770,6 +17816,7 @@ def main(run_id):
               "routing": _routing, "routing_face": _routing_face,
               "pk_path": pk_path, "probing": False, "probe_thread": None,
               "probe_proc": None, "probing_since": None, "cancelled": False,
+              "probe_cur": None,
               "lock": threading.Lock(), "mnext": None, "pw_cfg": pw_cfg}
         _armed_checks[key] = st
         if res_warned or own_warned:
@@ -18379,14 +18426,14 @@ def main(run_id):
             if (_cg is None or states.get(_ck[0]) != "pending"
                     or not (_cg.get("wait") or {}).get("until_argv")
                     or _gate_key(_cg, fp_memo) != _ck):
-                _armed_check_kill(_cst)
+                _armed_check_end(_cst)
                 _armed_checks.pop(_ck, None)
                 _gate_transition(_ck, None)
                 continue
             _cst["gate"] = _cg
             _cans = wfcommon.gate_answer_valid(run, _cg, rs.byid)
             if _cans is not None:
-                _armed_check_kill(_cst)
+                _armed_check_end(_cst)
                 _armed_checks.pop(_ck, None)
                 _gate_transition(_ck, None)
                 _gate_release_commit(run, _cg, rs.byid, _cans)
@@ -18442,9 +18489,19 @@ def main(run_id):
             if _cnow >= _cst["deadline"]:
                 # the deadline ends the park now, probe or not: kill a probe
                 # still in flight before the failed record lands
+                _cdead = bool(_cst.get("probing")
+                              or _cst.get("probe_thread") is not None)
                 _armed_check_kill(_cst)
                 _cst["probing"] = False
                 _cst["probing_since"] = None
+                if _cdead:
+                    # est-l2ngj rework round 2 (MF1): the probe killed at the
+                    # deadline IS this attempt's evidence. Stamp it into `last`
+                    # BEFORE save_node/mirror/gate.wait_timeout so the timed-out
+                    # attempt never carries an earlier attempt's exit — or
+                    # nothing — where park_gate records the killed probe's -9
+                    # and its killed line.
+                    _cst["last"] = _armed_check_killed_last(_cst)
                 _cout = {"answer": None, "wait": "timeout", "kind": "check",
                          "attempt": _cst["attempt"],
                          "owner_routing": _cst["routing_face"], **_cst["last"]}
@@ -18556,6 +18613,8 @@ def main(run_id):
 
                 _cst["probing"] = True
                 _cst["probing_since"] = time.time()
+                _cst["probe_cur"] = {"budget": _cbudget, "src": _csrc,
+                                     "attempt": _cst["attempt"]}
                 _cst["probe_proc"] = None
                 _armed_check_mirror(_cst)      # probing_since: poll in flight
                 _cst["probe_thread"] = threading.Thread(target=_cprobe, daemon=True)
@@ -19337,7 +19396,7 @@ def main(run_id):
         # verdict that ends the run also ends every probe it was still polling.
         try:
             for _cst in list(_armed_checks.values()):
-                _armed_check_kill(_cst)
+                _armed_check_end(_cst)
             _armed_checks.clear()
             _kill_check_probes()
         except Exception:
