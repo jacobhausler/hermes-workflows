@@ -7990,16 +7990,18 @@ def wait_spec_ok(w):
         E(k, f"unknown key {k!r}; allowed: {sorted(WAIT_KEYS)}")
     if w.get("wait_s") is None and not w.get("until_argv"):
         E(None, "needs wait_s and/or until_argv")
+    out_of_range = set()
     for k, hi in (("wait_s", 86400), ("every_s", 3600), ("timeout_s", 86400),
                   ("check_timeout_s", 86400)):
         v = w.get(k)
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0 or v > hi):
             E(k, f"{k} must be a number in (0, {hi}]")
+            out_of_range.add(k)
     ws, ts = w.get("wait_s"), w.get("timeout_s")
-    if (isinstance(ws, (int, float)) and not isinstance(ws, bool) and ws > 0
-            and isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0
+    if (ws is not None and ts is not None
+            and "wait_s" not in out_of_range and "timeout_s" not in out_of_range
             and ts <= ws):
-        E("timeout_s", f"timeout_s ({ts:g}) must be greater than wait_s ({ws:g}) — "
+        E("timeout_s", f"timeout_s ({ts}) must be greater than wait_s ({ws}) — "
                        f"a deadline at or before the wait can never finish")
     if w.get("check_timeout_s") is not None and not w.get("until_argv"):
         E("check_timeout_s", "check_timeout_s bounds an until_argv attempt; this wait has no until_argv")

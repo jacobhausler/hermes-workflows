@@ -126,6 +126,17 @@ try:
     argv = [sys.executable, "-c", "pass"]
     check(W.wait_spec_ok({"until_argv": argv, "timeout_s": 1}) == [],
           "an until_argv check with no wait_s keeps its own timeout_s")
+    row = wait_row({"wait_s": 3600.0002, "timeout_s": 3600.0001})
+    check(row is not None
+          and "timeout_s (3600.0001)" in row["msg"]
+          and "wait_s (3600.0002)" in row["msg"],
+          "the pair refusal reports both actual fractional values, not rounded :g", row)
+    try:
+        huge_errs = W.wait_spec_ok({"wait_s": 10**400, "timeout_s": 1})
+        check(any(e["field"] == "wait_s" for e in huge_errs),
+              "a huge wait_s keeps the structured range refusal, no OverflowError", huge_errs)
+    except Exception as exc:
+        check(False, "a huge wait_s keeps the structured range refusal, no OverflowError", repr(exc))
 
     # 2. validate, run and amend all refuse the bad pair at the door
     bad = timer_graph({"wait_s": 7200, "timeout_s": 3600}, "bad-timer")
@@ -156,6 +167,25 @@ try:
               "door amend refuses the pair", aout)
         check((RUNS / rid / "graph.json").read_text() == before,
               "refused amend leaves graph.json untouched")
+        huge = timer_graph({"wait_s": 10**400, "timeout_s": 1}, "huge-timer")
+        for verb, fn, payload in (
+                ("validate", door.act_validate, {"graph": copy.deepcopy(huge)}),
+                ("run", door.act_run, {"graph": copy.deepcopy(huge)}),
+                ("amend", door.act_amend, {"run_id": rid, "graph": copy.deepcopy(huge)})):
+            try:
+                hout = fn(payload)
+                herr = next((e for e in hout.get("errors", []) if e.get("field") == "wait.wait_s"), None)
+                crash = None
+            except Exception as exc:
+                hout, herr, crash = {}, None, repr(exc)
+            structured = crash is None and (
+                (verb == "validate" and hout.get("ok") is False)
+                or (verb != "validate" and hout.get("error_class") == "graph_invalid"))
+            check(structured and herr is not None,
+                  f"door {verb} returns the structured wait.wait_s range refusal for a huge wait_s",
+                  crash or hout)
+        check((RUNS / rid / "graph.json").read_text() == before,
+              "refused huge-wait amend leaves graph.json untouched")
 
     # 3. one shared default-deadline helper keeps until_argv at 3600s
     helper = getattr(WC, "gate_wait_timeout_s", None)
