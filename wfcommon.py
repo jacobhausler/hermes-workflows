@@ -880,7 +880,37 @@ def graph_fingerprint(graph, *, rule=FP_RULE_VERSION):
     try:
         byid = {n["id"]: n for n in nodes}
         fp_memo = {}   # same single-graph read as run_state: one shared memo
-        facts = {str(n["id"]): efp(byid, n, rule=rule, memo=fp_memo) for n in nodes}
+        # efp memoizes only the root of a walk, so a consumer-first list would
+        # re-walk each chain per node. Visit ancestors before consumers; an
+        # explicit stack keeps deep chains off Python's recursion limit, and a
+        # cycle guard (state 1 = visiting) leaves malformed cyclic byids as the
+        # same walk-path values efp always produced.
+        order, state = [], {}
+        for n in nodes:
+            root = n["id"]
+            if root in state:
+                continue
+            state[root] = 1
+            stack = [[root, None, 0]]
+            while stack:
+                frame = stack[-1]
+                nid = frame[0]
+                if frame[1] is None:
+                    frame[1] = [a for a in sorted(byid[nid].get("after", []))
+                                if a in byid]
+                if frame[2] < len(frame[1]):
+                    dep = frame[1][frame[2]]
+                    frame[2] += 1
+                    if dep in state:
+                        continue
+                    state[dep] = 1
+                    stack.append([dep, None, 0])
+                else:
+                    stack.pop()
+                    state[nid] = 2
+                    order.append(nid)
+        facts = {str(nid): efp(byid, byid[nid], rule=rule, memo=fp_memo)
+                 for nid in order}
         raw = json.dumps(facts, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         return hashlib.sha256(raw.encode()).hexdigest()[:16]
     except Exception:
@@ -8583,17 +8613,51 @@ def dead_set(nodes, states):
     edge never kills: that is exactly what the splice removes."""
     byid = {n["id"]: n for n in nodes}
     memo = {}
-    def dead(nid):
-        if nid in memo:
-            return memo[nid]
-        memo[nid] = False                      # DAG is validated; guard anyway
-        st = states.get(nid)
-        if st == "failed":
-            memo[nid] = True
-        elif st == "pending" and nid in byid:
-            oo = set(byid[nid].get("order_only") or ())
-            memo[nid] = any(dead(a) for a in byid[nid].get("after", []) if a not in oo)
-        return memo[nid]
+    def dead(root):
+        """Iterative form of the recursive walk: the door accepts deep after
+        chains (thousands of nodes), so no Python stack recursion. The memo's
+        provisional False and the any() short-circuit keep every result —
+        cyclic malformed graphs included — identical to the recursive form."""
+        if root in memo:
+            return memo[root]
+        stack = []
+        def enter(nid):
+            if nid in memo:
+                return memo[nid]
+            memo[nid] = False                  # DAG is validated; guard anyway
+            st = states.get(nid)
+            if st == "failed":
+                memo[nid] = True
+                return True
+            if st == "pending" and nid in byid:
+                oo = set(byid[nid].get("order_only") or ())
+                deps = [a for a in byid[nid].get("after", []) if a not in oo]
+                stack.append([nid, deps, 0])
+                return None
+            return False
+        value = enter(root)
+        if value is not None:
+            return value
+        while True:
+            frame = stack[-1]
+            nid, deps, idx = frame
+            if idx >= len(deps):
+                memo[nid] = False
+                stack.pop()
+                value = False
+            else:
+                frame[2] = idx + 1
+                value = enter(deps[idx])
+                if value is None:
+                    continue
+            while stack:
+                if value:
+                    memo[stack[-1][0]] = True
+                    stack.pop()
+                    continue
+                break
+            if not stack:
+                return value
     return {n["id"] for n in nodes if dead(n["id"])}
 
 def release_law(nodes, states, released=()):
