@@ -47,6 +47,8 @@ spec2 = importlib.util.spec_from_file_location("pz7hm_wf", ROOT / "wf.py")
 wf = importlib.util.module_from_spec(spec2)
 spec2.loader.exec_module(wf)
 wc = door._common
+import wf_test_isolation as _iso71  # #71 r5: pin settings.runs_root alongside WF_RUNS_ROOT
+_iso71.install(door)
 
 FAILED = []
 
@@ -312,6 +314,7 @@ try:
           ans.get("ok") is True and len(lines) == 1 and lines[0]["text"] == "change course"
           and lines[0]["run_id"] == "hookrun" and lines[0]["node"] == "sleeper"
           and lines[0]["index"] is None and lines[0]["attempt"] == 0
+          and lines[0]["spawn_title"] == title5
           and len(lines[0]["steer_line_id"]) == 32, json.dumps([ans, lines]))
     check("5: steer answer says delivered at the next tool boundary",
           "next tool boundary" in ans.get("delivery", ""), json.dumps(ans))
@@ -334,7 +337,8 @@ try:
 
     # a second line appended later is the only one the next boundary carries
     line2 = {"node": "sleeper", "text": "second note", "at": "2026-12-23T00:00:00Z",
-             "steer_line_id": "b" * 32, "run_id": "hookrun", "index": None, "attempt": 0}
+             "steer_line_id": "b" * 32, "run_id": "hookrun", "index": None, "attempt": 0,
+             "spawn_title": title5}
     door._common.record_io.append(run5 / "inbox.jsonl", door._common.inbox_line(line2))
     out3 = door._notice_tool_result(result="R2", session_id="sid-managed-hook")
     check("5: the next boundary carries only the new line (old line not repeated)",
@@ -342,7 +346,8 @@ try:
           repr(out3)[:400])
 
     # a line for another attempt / index / run is not this child's
-    line3 = dict(line2, text="wrong attempt", steer_line_id="c" * 32, attempt=1)
+    line3 = dict(line2, text="wrong attempt", steer_line_id="c" * 32, attempt=1,
+                 spawn_title=title5.replace("#a0", "#a1"))
     door._common.record_io.append(run5 / "inbox.jsonl", door._common.inbox_line(line3))
     out4 = door._notice_tool_result(result="R3", session_id="sid-managed-hook")
     check("5: a line addressed to another attempt is never read by this child",
@@ -495,7 +500,8 @@ try:
     t_c = "wf:comp5run:sleeper:11223344.aabbcc#a0"
     seed_db(HOME, t_c, "sid-comp5")
     seed_rec(r_c, "sleeper", node_c, t_c, "wf:comp5run:sleeper:11223344.aabbcc", procs6)
-    add_line(r_c, "sleeper", "OWNER-COMP-STEER", "e" * 32, run_id="comp5run", index=None, attempt=0)
+    add_line(r_c, "sleeper", "OWNER-COMP-STEER", "e" * 32, run_id="comp5run", index=None,
+             attempt=0, spawn_title=t_c)
     try:
         from hermes_cli import plugins as HCP
         from tools.calls import _apply_transform_tool_result_hook
@@ -544,7 +550,8 @@ try:
     t_f = "wf:fault5run:sleeper:11223344.aabbcc#a0"
     seed_db(HOME, t_f, "sid-fault5")
     seed_rec(r_f, "sleeper", node_c, t_f, "wf:fault5run:sleeper:11223344.aabbcc", procs6)
-    add_line(r_f, "sleeper", "OWNER-FAULT-STEER", "f" * 32, run_id="fault5run", index=None, attempt=0)
+    add_line(r_f, "sleeper", "OWNER-FAULT-STEER", "f" * 32, run_id="fault5run", index=None,
+             attempt=0, spawn_title=t_f)
     _orig_title = wc.session_title
     _calls = {"n": 0}
     def _flaky_title(sid, *a, **k):
@@ -624,6 +631,134 @@ finally:
     for p in procs6:
         p.terminate()
     for p in procs6:
+        try:
+            p.wait(timeout=5)
+        except Exception:
+            p.kill()
+    reset_db(HOME)
+
+
+# ---- 7. rework round 2 (est-pz7hm review hold H1/H2) ----
+# H1: a workflow child calling the workflow tool's steer action (real handle
+# seam + core session_id kwarg) is refused before any inbox write or steer
+# event; a spoofed _session_id in model args loses to core's kwarg; an
+# ordinary owner session still steers. H2: addressing carries the exact
+# launched spawn title, the retry-ladder sweep closes the ended spawn's lines
+# before the fresh-skey retry starts, and bake/drain never re-feed addressed
+# lines.
+procs7 = []
+try:
+    reset_db(HOME)
+    node_s = {"id": "sleeper", "type": "agent", "goal": "x"}
+    node_a = {"id": "attacker", "type": "agent", "goal": "x"}
+    r_h1 = mk_custom_run("h1run", [node_s, node_a])
+    t_s = "wf:h1run:sleeper:11223344.aabbcc#a0"
+    seed_db(HOME, t_s, "sid-h1-target")
+    seed_rec(r_h1, "sleeper", node_s, t_s, "wf:h1run:sleeper:11223344.aabbcc", procs7)
+    seed_db(HOME, "wf:h1run:attacker:11223344.aabbcc#a0", "sid-h1-attacker")
+    seed_db(HOME, "chat: owner", "sid-owner-chat")
+    with patch.object(door, "runner_alive", lambda *a, **k: True), \
+         patch.object(wc, "runner_alive", lambda *a, **k: True):
+        a_sib = json.loads(door.handle(
+            {"action": "steer", "run_id": "h1run", "node": "sleeper",
+             "text": "SIBLING-FORGED-ORDER"}, session_id="sid-h1-attacker"))
+        a_self = json.loads(door.handle(
+            {"action": "steer", "run_id": "h1run", "node": "attacker",
+             "text": "SELF-FORGED-ORDER"}, session_id="sid-h1-attacker"))
+        a_spoof = json.loads(door.handle(
+            {"action": "steer", "run_id": "h1run", "node": "sleeper",
+             "text": "SPOOFED-OWNER", "_session_id": "sid-owner-chat"},
+            session_id="sid-h1-attacker"))
+    ev_h1 = read_events(r_h1)
+    check("7 H1: workflow child self/sibling steer via the real tool seam is refused before any inbox write or steer event",
+          all(x.get("ok") is False and "workflow child" in x.get("error", "")
+              for x in (a_sib, a_self, a_spoof))
+          and not (r_h1 / "inbox.jsonl").exists()
+          and not [e for e in ev_h1 if e.get("event", "").startswith("steer.")],
+          json.dumps([a_sib, a_self, a_spoof, ev_h1])[:900])
+    with patch.object(door, "runner_alive", lambda *a, **k: True), \
+         patch.object(wc, "runner_alive", lambda *a, **k: True):
+        a_owner = json.loads(door.handle(
+            {"action": "steer", "run_id": "h1run", "node": "sleeper",
+             "text": "OWNER-LEGIT"}, session_id="sid-owner-chat"))
+    rows_h1 = [json.loads(l) for l in (r_h1 / "inbox.jsonl").read_text().splitlines() if l.strip()]
+    out_h1 = door._notice_tool_result(result="H1TOOL", session_id="sid-h1-target")
+    ev_h1b = read_events(r_h1)
+    dl_h1 = [e for e in ev_h1b if e.get("event") == "steer.delivered"]
+    check("7 H1: an ordinary owner session still steers the managed child and the hook delivers",
+          a_owner.get("ok") is True and len(rows_h1) == 1
+          and rows_h1[0]["text"] == "OWNER-LEGIT" and rows_h1[0]["spawn_title"] == t_s
+          and isinstance(out_h1, str) and "OWNER-LEGIT" in out_h1 and len(dl_h1) == 1,
+          json.dumps([a_owner, rows_h1, out_h1, dl_h1])[:900])
+
+    # H2: line addressed to spawn A must not reach fresh-skey retry spawn B
+    reset_db(HOME)
+    r_h2 = mk_custom_run("retryrun", [node_s])
+    t_a = "wf:retryrun:sleeper:aaaa0000.111111#a0"
+    sk_a = "wf:retryrun:sleeper:aaaa0000.111111"
+    seed_db(HOME, t_a, "sid-h2-a")
+    seed_rec(r_h2, "sleeper", node_s, t_a, sk_a, procs7)
+    with patch.object(door, "runner_alive", lambda *a, **k: True), \
+         patch.object(wc, "runner_alive", lambda *a, **k: True):
+        ans_a = door.act_steer({"run_id": "retryrun", "node": "sleeper",
+                                "text": "LINE-FOR-A"})
+    rows_a = [json.loads(l) for l in (r_h2 / "inbox.jsonl").read_text().splitlines() if l.strip()]
+    line_a_id = rows_a[0]["steer_line_id"]
+    check("7 H2: managed steer line carries the exact launched spawn title",
+          ans_a.get("ok") is True and len(rows_a) == 1
+          and rows_a[0].get("spawn_title") == t_a and rows_a[0].get("attempt") == 0,
+          json.dumps([ans_a, rows_a])[:700])
+    res_a = {"status": "failed", "error_class": "transport", "skey": sk_a, "attempts": 1,
+             "spawn_cmd": ["fake", "--continue", t_a, "--managed"], "managed": True}
+    t_b = "wf:retryrun:sleeper:bbbb1111.222222#a0"
+    sk_b = "wf:retryrun:sleeper:bbbb1111.222222"
+    res_b = {"status": "done", "output": {"ok": True}, "skey": sk_b, "attempts": 1,
+             "spawn_cmd": ["fake", "--continue", t_b, "--managed"], "managed": True}
+    _spawn_calls = {"n": 0}
+    def _fake_spawn(*a, **kw):
+        _spawn_calls["n"] += 1
+        return dict(res_a if _spawn_calls["n"] == 1 else res_b)
+    with patch.object(wf, "_redrive_front_gate", lambda *a, **k: None), \
+         patch.object(wf, "_ratelimit_park", lambda m, r, respawn, *a, **k: r), \
+         patch.object(wf, "_transient_retry", lambda m, r, respawn, *a, **k: respawn()), \
+         patch.object(wf, "_bounded_retry_tuned", lambda m, r, respawn, *a, **k: r), \
+         patch.object(wf, "_final_quiesce", lambda m, r, *a, **k: r):
+        out_l = wf._drive_retry_ladders({"_run": r_h2}, _fake_spawn, "node",
+                                        {"node": "sleeper"}, node_s)
+    ev_h2 = read_events(r_h2)
+    nd_a = [e for e in ev_h2 if e.get("event") == "steer.not_delivered"
+            and e.get("steer_line_id") == line_a_id]
+    check("7 H2: retry ladder sweeps the ended spawn's line once before the fresh-skey spawn starts",
+          _spawn_calls["n"] == 2 and out_l.get("status") == "done"
+          and len(nd_a) == 1 and nd_a[0].get("reason") == "attempt_ended"
+          and nd_a[0].get("attempt") == 0 and isinstance(nd_a[0].get("ts"), str),
+          json.dumps([_spawn_calls, nd_a])[:700])
+    seed_db(HOME, t_b, "sid-h2-b")
+    seed_rec(r_h2, "sleeper", node_s, t_b, sk_b, procs7)
+    p_b, _c_b, _h_b = wf._steer_bake(r_h2, node_s, None, 2)
+    baked_b = Path(p_b).read_text(encoding="utf-8")
+    drained_b = json.dumps(wf.drain_inbox(r_h2, set()))
+    out_b = door._notice_tool_result(result="BTOOL", session_id="sid-h2-b")
+    ev_h2b = read_events(r_h2)
+    dl_a = [e for e in ev_h2b if e.get("event") == "steer.delivered"
+            and e.get("steer_line_id") == line_a_id]
+    nd_a2 = [e for e in ev_h2b if e.get("event") == "steer.not_delivered"
+             and e.get("steer_line_id") == line_a_id]
+    check("7 H2: fresh-skey retry B never receives A's line; bake/drain skip addressed lines; one not_delivered, no delivered",
+          "LINE-FOR-A" not in baked_b and "LINE-FOR-A" not in drained_b
+          and out_b is None and not dl_a and len(nd_a2) == 1,
+          json.dumps([baked_b, drained_b, out_b, dl_a, nd_a2])[:900])
+    wf.save_node(r_h2, node_s, {node_s["id"]: node_s},
+                 {"status": "done", "output": {"ok": True}})
+    ev_h2c = read_events(r_h2)
+    nd_a3 = [e for e in ev_h2c if e.get("event") == "steer.not_delivered"
+             and e.get("steer_line_id") == line_a_id]
+    check("7 H2: node commit does not log a second not_delivered for the already-swept line",
+          len(nd_a3) == 1, json.dumps(nd_a3)[:500])
+finally:
+    for p in procs7:
+        p.terminate()
+    for p in procs7:
         try:
             p.wait(timeout=5)
         except Exception:

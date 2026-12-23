@@ -7367,12 +7367,51 @@ def _steer_push(r, node_id, text):
     except Exception as exc:
         return {"delivered": False, "reason": f"push error ({type(exc).__name__})"}
 
+def _steer_child_caller_denial(args):
+    """Error dict when the steer caller resolves to a workflow child session.
+
+    H1 (est-pz7hm): a workflow child holds the `workflow` tool too. Steer text
+    is presented to the target as a message from the run's OWNER, so a child
+    must not create one for a sibling or itself. The caller identity is the
+    same session-title join the depth gate and fences use (`_depth_session_join`
+    on the door-injected `_session_id`, with the runner spawn pins as the
+    second source for a CLI child); an ordinary session rides. Refusal precedes
+    any node lookup, inbox write or steer event."""
+    try:
+        sid = args.get("_session_id") if isinstance(args, dict) else None
+        if not (isinstance(sid, str) and sid):
+            sid = _session_env("HERMES_SESSION_ID")
+        run_dir, why = (_depth_session_join(sid) if isinstance(sid, str) and sid
+                        else (None, "unknown"))
+        child_of = None
+        if run_dir is not None:
+            child_of = run_dir.name
+        elif isinstance(why, str) and why.startswith("record-gone:"):
+            child_of = why.split(":", 1)[1]
+        elif why == "unknown":
+            if (os.environ.get("HERMES_WF_RUN_DIR")
+                    and os.environ.get("HERMES_WF_STEER_NODE")):
+                child_of = "env-pins"
+        if child_of is not None:
+            return {"ok": False,
+                    "error": "refused: a workflow child session may not steer a run — "
+                             "steer text is presented to the target as a message from the "
+                             "run's owner, and only the run's owner session may send one "
+                             f"(caller resolves to a workflow child of run {child_of})"}
+    except Exception:
+        return None
+    return None
+
+
 def act_steer(args):
     # est-cl7t: steering admission for a lane kill. cmd=kill is NOT steering text —
     # it is the node-targeted kill (act_kill). Without this door an empty
     # steering line was queued silently and the lane ran to done.
     if args.get("cmd") not in (None, "", "kill"):
         return {"ok": False, "error": f"unknown steer cmd {args.get('cmd')!r}; only cmd=kill (lane kill) is admitted"}
+    _child_denied = _steer_child_caller_denial(args)
+    if _child_denied is not None:
+        return _child_denied
     if args.get("cmd") == "kill":
         return act_kill(args)
     r, bad = _require_run(args)
@@ -7426,9 +7465,12 @@ def act_steer(args):
     _line_row = {"node": node["id"], "text": args.get("text", ""),
                  "at": _common.now_iso(), "steer_line_id": steer_line_id}
     if managed is not None:
-        # Addressed to EXACTLY this spawn: run, node, index, launch attempt.
+        # Addressed to EXACTLY this spawn: run, node, index, launch attempt and
+        # the launched spawn title (its skey nonce makes the identity unique
+        # per spawn; a fresh-skey retry reuses attempt 0 with a new title).
         _line_row.update({"run_id": r.name, "index": managed["index"],
-                          "attempt": managed["attempt"]})
+                          "attempt": managed["attempt"],
+                          "spawn_title": managed.get("title") or managed.get("skey")})
     inbox_blob = _common.inbox_line(_line_row)
     if inbox_blob is None:
         return {"ok": False, "error": "steering record is too large; split the text",
@@ -9295,10 +9337,13 @@ def handle(args, **kwargs):
         # est-sy342.110 (#447): core's registry hands the calling session's id to
         # any **kwargs handler (tools/registry.py signature inspection); the depth
         # join reads it from args._session_id. Injected HERE — inside handle, past
-        # the dispatcher's arg validation — and only when the caller did not set
-        # the private key itself (tests, direct embeds).
+        # the dispatcher's arg validation. When core supplies the kwarg it
+        # ALWAYS wins over a `_session_id` in the model's argument object: a
+        # workflow child could otherwise paste an owner session id into the
+        # private key and defeat the child steer fence (H1). Direct embeds/tests
+        # without the kwarg keep passing `_session_id` themselves.
         sid = kwargs.get("session_id")
-        if isinstance(sid, str) and sid and isinstance(args, dict) and not args.get("_session_id"):
+        if isinstance(sid, str) and sid and isinstance(args, dict):
             args = dict(args, _session_id=sid)
         return json.dumps(fn(args), ensure_ascii=False, default=str)
     except Exception as e:
@@ -9544,6 +9589,11 @@ def _steer_line_matches(msg, ctx):
     if not isinstance(msg.get("text"), str):
         return False
     if msg.get("node") != ctx["node"]:
+        return False
+    # H2: exact spawn identity (the launched title carries the per-spawn skey
+    # nonce). The `#a<attempt>` tail alone is not unique — a fresh-skey retry
+    # starts again at attempt 0.
+    if msg.get("spawn_title") != ctx["title"]:
         return False
     rid = msg.get("run_id")
     if rid is not None and rid != ctx["run"].name:

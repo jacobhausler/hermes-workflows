@@ -9075,8 +9075,22 @@ def live_managed_spawn_targets(r, nid):
             continue
         idx = int(index) if isinstance(index, str) and index.isdigit() else index
         out.append({"index": idx, "attempt": int(tail), "pid": v.get("pid"),
-                    "skey": v.get("skey"), "path": str(path)})
+                    "skey": v.get("skey"), "title": title, "path": str(path)})
     return out
+
+
+def steer_line_is_addressed(msg):
+    """True when an inbox row is addressed to ONE live managed spawn.
+
+    Addressed rows (run_id + attempt, or the exact spawn_title the managed
+    tool-boundary hook matches) belong to that seam only: they are never
+    prompt-drained or baked into another start. A plain queued row carries
+    neither key and keeps the prompt channel."""
+    if not isinstance(msg, dict):
+        return False
+    if msg.get("spawn_title") is not None:
+        return True
+    return msg.get("run_id") is not None and "attempt" in msg
 
 
 def _steer_event_ids(run):
@@ -9121,16 +9135,19 @@ def delivered_steer_ids(run):
 _SWEEP_ANY = object()
 
 
-def sweep_undelivered_steer(run, node_id=None, index=_SWEEP_ANY, reason="node_ended"):
+def sweep_undelivered_steer(run, node_id=None, index=_SWEEP_ANY, reason="node_ended",
+                            spawn_title=None):
     """Report addressed inbox lines that a managed child will never receive.
 
-    Called at a node/item terminal commit and at the run's final close: an
-    addressed line (run_id + node + index + attempt + steer_line_id) that was
-    promised the child's next tool boundary is logged `steer.not_delivered`
-    once when that node/attempt ends without the hook handing it over. Lines
-    already covered by `steer.delivered` or `steer.not_delivered` are skipped;
-    the per-run flock serializes against the worker's own hook. Never raises;
-    returns the number of rows emitted.
+    Called at a spawn end before a retry starts (spawn_title = that ended
+    launch's exact title, so only its own lines are reported), at a node/item
+    terminal commit and at the run's final close: an addressed line
+    (run_id + node + index + attempt + steer_line_id) that was promised the
+    child's next tool boundary is logged `steer.not_delivered` once when that
+    node/attempt ends without the hook handing it over. Lines already covered
+    by `steer.delivered` or `steer.not_delivered` are skipped; the per-run
+    flock serializes against the worker's own hook. Never raises; returns the
+    number of rows emitted.
     """
     emitted = 0
     lock = None
@@ -9170,6 +9187,8 @@ def sweep_undelivered_steer(run, node_id=None, index=_SWEEP_ANY, reason="node_en
                 if not isinstance(msg.get("text"), str):
                     continue
                 if msg.get("run_id") != run.name or "attempt" not in msg:
+                    continue
+                if spawn_title is not None and msg.get("spawn_title") != spawn_title:
                     continue
                 if node_id is not None and msg.get("node") != node_id:
                     continue
