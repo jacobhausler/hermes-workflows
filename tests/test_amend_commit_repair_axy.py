@@ -139,11 +139,17 @@ check("T3 the applied amend answers ok", out3.get("ok") is True, str(out3)[:240]
 _lines = rows(r)
 check("T3 two rows: one phantom (completed), one real", len(_lines) == 2, str(len(_lines)))
 _row2 = json.loads(_lines[-1]) if _lines else {}
-check("T3 the new row's `old` is the REPAIRED graph (the seq head moved with it)",
-      _row2.get("old") == G1(), str(_row2.get("old"))[:200])
+_c = door._common
+_old2, _new2 = _c.amend_row_graphs(_row2, G1())
+# est-043wk: after the first (whole-graph) row, an amend row is a delta-v1 row
+# — its base is named by old_sha and resolves against the REPAIRED graph.
+check("T3 the new row's base is the REPAIRED graph (delta row against it)",
+      _row2.get("fmt") == "delta-v1" and _row2.get("old_sha") == _c.graph_content_sha(G1())
+      and _old2 == G1(), str(_row2)[:200])
 _landed2 = (r / "graph.json").read_bytes()
 check("T3 graph.json holds the RESOLVED bytes the row records, head reads 2:<sha>",
-      json.loads(_landed2) == _row2.get("new")
+      json.loads(_landed2) == _new2
+      and _new2["nodes"][0]["goal"] == "v2" and len(_new2["nodes"]) == 2
       and out3.get("graph_revision") == f"2:{sha16(_landed2)}",
       str(out3.get("graph_revision")))
 

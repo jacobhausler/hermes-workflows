@@ -288,15 +288,24 @@ def _live_execution_summary(r, st, common):
 
 def _view(r, full=False, lock_state=None):
     common = _workflow_common()
+    # est-043wk: one read scope per request — run_state, the claims pass, the
+    # facts join and every explain_stale share ONE loaded graph, ONE set of
+    # graph states and their memos (kept across requests by file stamp).
+    with common.read_scope():
+        return _view_scoped(r, common, full=full, lock_state=lock_state)
+
+
+def _view_scoped(r, common, full=False, lock_state=None):
     # bd_2026-11-25-cj2: ONE fingerprint-memo pair for the whole response —
     # run_state, the claims pass, the facts join and the turnover adjudication
     # all walk this single stored revision (wfcommon.efp's documented sharing
     # law: memo values are pure functions of one byid table).
-    fp_memo, legacy_memo = {}, {}
-    st = (common.run_state(r, lock_state=lock_state, fp_memo=fp_memo, legacy_memo=legacy_memo)
+    ctx = common.read_ctx(r)
+    fp_memo, legacy_memo = ctx.memo(), ctx.legacy_memo
+    st = (common.run_state(r, lock_state=lock_state, fp_memo=fp_memo, legacy_memo=legacy_memo, ctx=ctx)
           if full
           else common.run_state(r, telemetry=False, lock_state=lock_state,
-                                fp_memo=fp_memo, legacy_memo=legacy_memo))
+                                fp_memo=fp_memo, legacy_memo=legacy_memo, ctx=ctx))
     if not st:
         return None
     live_failed = common.failed_run_still_working(r, st, require_running_steps=True)
@@ -463,7 +472,7 @@ def _view(r, full=False, lock_state=None):
             # though the read model treats partial as output, wfcommon.run_state).
             facts = common.node_facts(r, nid, graph=st["graph"], byid=byid_pub,
                                       fp_memo=fp_memo, legacy_memo=legacy_memo,
-                                      steer_receipts=steer_receipts)
+                                      steer_receipts=steer_receipts, ctx=ctx)
             if facts is not None:
                 facts = {k: x for k, x in facts.items() if k != "status"}
                 nodes[nid].update({k: x for k, x in facts.items() if k not in route_sources})
@@ -481,7 +490,8 @@ def _view(r, full=False, lock_state=None):
                         idx = stem[len(nid) + 1:] if stem.startswith(nid + ".") else ""
                         if idx.isdecimal():
                             ifr = common.node_facts(r, nid, index=int(idx), graph=st["graph"],
-                                                    byid=byid_pub, fp_memo=fp_memo, legacy_memo=legacy_memo)
+                                                    byid=byid_pub, fp_memo=fp_memo,
+                                                    legacy_memo=legacy_memo, ctx=ctx)
                             if isinstance(ifr, dict):
                                 irec[int(idx)] = ifr
                 except OSError:
@@ -720,6 +730,20 @@ if router is not None:
     def get_run(run_id: str):  # est-ey31s: sync def — the detail view is FS I/O
         r = _safe_run(run_id)
         return (_view(r, full=True) if r else None) or {"error": "unknown run"}
+
+    @router.get("/runs/{run_id}/overview")
+    def get_run_overview(run_id: str, since: str | None = None):
+        """est-043wk: the page's first data (wfcommon.run_overview). `since` is
+        the revision token of the last answer: unchanged -> a tiny reply."""
+        r = _safe_run(run_id)
+        return (_workflow_common().run_overview(r, since=since) if r else None) or {"error": "unknown run"}
+
+    @router.get("/runs/{run_id}/nodes/{nid}/detail")
+    def get_node_detail(run_id: str, nid: str, index: int | None = None):
+        """est-043wk: one node's goal, context, schema, outputs and metrics —
+        read when the node is opened (wfcommon.node_detail)."""
+        r = _safe_run(run_id)
+        return (_workflow_common().node_detail(r, nid, index=index) if r else None) or {"error": "unknown node"}
 
     @router.get("/runs/{run_id}/nodes/{nid}/log")
     def get_node_log(run_id: str, nid: str, index: int | None = None,

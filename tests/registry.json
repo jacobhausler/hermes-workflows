@@ -2522,6 +2522,13 @@
     "after": []
   },
   {
+    "case": "test_read_side_043wk.py",
+    "tier": 1,
+    "burn": "est-043wk",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_reap_receipt_o79j.py",
     "tier": 1,
     "burn": "o79j",

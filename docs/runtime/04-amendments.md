@@ -9,7 +9,12 @@ here.
 ## Admission: `amends.jsonl`
 
 Every admitted amendment — whole-graph `amend` or a `patch:` edit — appends
-one row to `runs/<run>/amends.jsonl`: the resolved whole graph, old and new.
+one row to `runs/<run>/amends.jsonl`: the resolved graph. The FIRST row of a
+log carries both whole graphs (`old`, `new`); every later row is a `delta-v1`
+row naming what changed — `nodes` (`o`/`n` per changed, added or removed id),
+`top` (changed graph-level keys), `order` only when the node order moved, and
+the `old_sha`/`new_sha` content digests. A reader resolves both forms to the
+same graphs; old rows are never rewritten.
 The row's PHYSICAL LINE ORDINAL (1-based) IS the amendment revision — the same
 identity as the door's `graph_revision` CAS token, so "revision 3" means the
 same thing in the ledger and in a stale-token refusal. Admission never

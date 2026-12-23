@@ -18,6 +18,8 @@ The six questions, answered once, with the file that carries the full story:
 | Which steer mechanism is live? | Bake-at-spawn is the ONE guaranteed channel (`steer.baked` receipts carry `mechanism: "bake-at-spawn"`); the live pull is an OPT-IN child seam recorded only by `steer.consumed` + a cursor advance. | [05-steering.md](05-steering.md) |
 | How do I read seats? | The query view was cut (SLIM-30 WP-21): no status block exists — the admission ledger files are the truth and are read directly (`.cap` with its `.cap.src` provenance, the `<name>.<pid>.<uuid>.json` tickets and `queue/` markers). | [06-seats.md](06-seats.md) |
 
+| How does a big run's page read it? | Three small answers: `runs/<run>/overview` draws the graph and carries a `revision` token, `overview?since=<revision>` answers `{unchanged: true}` when nothing moved, `nodes/<node>/detail` carries the goal, context, schema, outputs and metrics of the node that is opened. | [07-read-api.md](07-read-api.md) |
+
 ## Conventions
 
 - A `ships in #NNN (open)` tag marks a surface whose code lives on an open PR

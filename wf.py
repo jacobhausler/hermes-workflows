@@ -1121,7 +1121,13 @@ def _evidence_amendments(run, trigger):
     try:
         evidenced = _evidenced_amend_revs(run)
         boundary = Path(run) / "logs" / "boundary.log"
-        for rev, row in _amend_revision_rows(run):
+        _rows = _amend_revision_rows(run)
+        # est-043wk: a row may be the legacy whole-graph form or a delta-v1 row
+        # (what changed); the shared reader resolves both, in line order.
+        _graphs = wfcommon.amend_timeline_graphs([row for _rev, row in _rows])
+        _by_rev = {rev: (old_g, new_g) for (rev, _row), (_at, old_g, new_g)
+                   in zip(_rows, _graphs)}
+        for rev, row in _rows:
             if rev in evidenced:
                 continue
             boundary.parent.mkdir(parents=True, exist_ok=True)
@@ -1131,8 +1137,9 @@ def _evidence_amendments(run, trigger):
                            "rev": rev, "trigger": trigger}], sink=boundary)
                 evidenced.add(rev)
                 continue
-            old_byid = {n["id"]: n for n in (row.get("old") or {}).get("nodes", [])}
-            new_byid = {n["id"]: n for n in (row.get("new") or {}).get("nodes", [])}
+            _old_g, _new_g = _by_rev.get(rev, (None, None))
+            old_byid = {n["id"]: n for n in (_old_g or {}).get("nodes", [])}
+            new_byid = {n["id"]: n for n in (_new_g or {}).get("nodes", [])}
             memo_new = {}
             added, removed, changed, unchanged = [], [], [], []
             changed_rows = []
