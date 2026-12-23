@@ -6230,6 +6230,9 @@ def _act_status_core(args, _derived=None):
                 _inbox_msgs.append(json.loads(_l))
             except Exception:
                 continue
+    # est-043wk: ONE inbox pass and ONE steer-dir listing for every node of
+    # this response (was a glob per node: 344 globs, 0.49 s on a 340-node run).
+    _steer_by_name = _common.steer_states(r, list(st["nodes"]), inbox_msgs=_inbox_msgs)
     for nid, v in st["nodes"].items():
         rec = recmap.get(nid)
         # est-2ek.1.95: the stop_reason's class rides ONLY off the via node's own
@@ -6262,7 +6265,7 @@ def _act_status_core(args, _derived=None):
             # node row so a preferred metrics.served_model cannot mask a fallback
             # (honest absence: no key on a legacy/unbilled record).
             out["nodes"][nid]["billed_models"] = v["billed_models"]
-        sm = _steer_state(r, nid, inbox_msgs=_inbox_msgs)
+        sm = _steer_by_name.get(nid)
         if sm:
             out["nodes"][nid]["steer"] = sm
         # mid-run repeat waits were re-shipping every committed output each tick

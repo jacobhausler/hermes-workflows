@@ -174,11 +174,11 @@ def t_one_request():
     clear_read_cache()
     jload = c.jload
     counts = {"graph": 0, "amends": 0}
-    orig_amend_rows = c._amend_rows
+    orig_build = c._AmendTimeline._build
 
-    def counting_amend_rows(r):
+    def counting_build(self):
         counts["amends"] += 1
-        return orig_amend_rows(r)
+        return orig_build(self)
 
     def counting_jload(p, *a, **k):
         p = str(p)
@@ -187,7 +187,7 @@ def t_one_request():
         return jload(p, *a, **k)
 
     c.jload = counting_jload
-    c._amend_rows = counting_amend_rows
+    c._AmendTimeline._build = counting_build
     try:
         with c.read_scope():
             st = c.run_state(d)
@@ -197,7 +197,7 @@ def t_one_request():
             efp2 = [c.efp(ctx.byid(), ctx.byid()[n], memo=ctx.memo()) for n in ("n0", "n2", "n3")]
         check("B1 one graph.json load for run_state + facts + stale reasons",
               counts["graph"] == 1, str(counts))
-        check("B2 one amend-ledger parse for the same request",
+        check("B2 one amend-timeline build for the same request",
               counts["amends"] == 1, str(counts))
         check("B3 the stale reasons are the shared answer (n2 stale, n0/n3 current)",
               reasons[0] is None and reasons[2] is None and reasons[1] == reasons[3]
@@ -219,7 +219,7 @@ def t_one_request():
               and ctx2.byid() is c.read_ctx(d).byid())
     finally:
         c.jload = jload
-        c._amend_rows = orig_amend_rows
+        c._AmendTimeline._build = orig_build
 
 
 # ------------------------------------------------- C. bounded cache between requests
@@ -556,23 +556,23 @@ def t_door_act_status():
     d, _ = two_state_run("20990101-000111-door-status")
     clear_read_cache()
     dc = door._common            # the door loads its OWN copy of wfcommon by path
-    orig = dc._amend_rows
+    orig = dc._AmendTimeline._build
     calls = []
 
-    def counting(r):
-        calls.append(str(r))
-        return orig(r)
+    def counting(self):
+        calls.append(str(self.dir))
+        return orig(self)
 
-    dc._amend_rows = counting
+    dc._AmendTimeline._build = counting
     try:
         # warm the record cache first so the count is the ledger read only
         c.run_state(d)
         a1 = door.act_status({"run_id": d.name})
         first = len(calls)
         a2 = door.act_status({"run_id": d.name})
-        check("F1 act_status parses the amend ledger once for a cold request",
+        check("F1 act_status builds the amend timeline once for a cold request",
               first == 1, str(first))
-        check("F2 a second act_status parses nothing (cached by stamp)",
+        check("F2 a second act_status builds nothing (cached by stamp)",
               len(calls) == first, str(calls))
         check("F3 act_status carries the same stale reason as explain_stale",
               a1["nodes"]["n2"].get("stale_because") == c.explain_stale(d, "n2")
@@ -582,11 +582,241 @@ def t_door_act_status():
         a2.pop("observed_at", None)
         check("F4 two act_status answers agree (same revision)", a1 == a2)
     finally:
-        dc._amend_rows = orig
+        dc._AmendTimeline._build = orig
+
+
+# ------------------------------------------------- G. the liveness token's zero-row probe shape
+def t_zero_row_probe():
+    """est-043wk rework (review hold 1): a readable kernel ledger with ZERO rows
+    for runner.lock is the ambiguous cross-namespace shape — _classify_lock_word
+    resolves it with the probe word (busy + zero rows + live/absent lease =
+    held). The revision witness must carry that word too, or a dead holder's
+    release moves no input and `since` answers unchanged over a live ->
+    interrupted flip. WF_PROC_LOCKS_PATH empty + a real held flock."""
+    import fcntl
+    g = graph_of([mk_node("a"), mk_node("b", after=["a"])], defaults={"timeout": 600})
+    d = write_run("20990101-000114-zero-row", g)
+    empty = HOME / "empty_proc_locks"
+    empty.write_text("")
+    lock = d / "runner.lock"
+    fd = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+    prev = os.environ.get("WF_PROC_LOCKS_PATH")
+    os.environ["WF_PROC_LOCKS_PATH"] = str(empty)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        clear_read_cache()
+        st, detail = c.runner_lock_state(d)
+        check("H1 the lock state is busy from the probe alone (zero ledger rows)",
+              st == "busy" and detail.get("ledger") == "zero", str((st, detail)))
+        ov_live = c.run_overview(d)
+        check("H2 a held flock with zero ledger rows reads running/live",
+              ov_live["status"] == "running" and ov_live["runner_live"] is True,
+              str((ov_live["status"], ov_live["runner_live"])))
+        t_live = ov_live["revision"]
+        check("H3 the token is stable while the holder lives",
+              c.run_overview(d, since=t_live)
+              == {"id": d.name, "revision": t_live, "unchanged": True})
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    after = c.run_overview(d, since=t_live)
+    fresh = c.run_overview(d)
+    try:
+        check("H4 releasing the holder moves the token in the zero-row shape",
+              isinstance(after, dict) and "nodes" in after
+              and after["revision"] != t_live, str(after)[:140])
+        check("H5 `since` answers the full fresh overview after the release",
+              after == fresh and fresh["status"] == "interrupted"
+              and fresh["runner_live"] is False,
+              str((after.get("status"), fresh.get("status"))))
+    finally:
+        if prev is None:
+            os.environ.pop("WF_PROC_LOCKS_PATH", None)
+        else:
+            os.environ["WF_PROC_LOCKS_PATH"] = prev
+
+
+# ------------------------------------------------- H. the lazy legacy timeline
+def legacy_payload_run(rid, node_extra=None, row_extra=None):
+    """A legacy (whole-graph) amend log whose rows are big enough for the
+    slicing index: state 0 = g0, amend 1 changes n1, head = g1."""
+    pad = "x" * (c.READ_TIMELINE_LAZY_MIN_BYTES // 2)
+    nodes0 = [mk_node("n0", goal="g0 " + pad), mk_node("n1", after=["n0"]),
+              mk_node("n2", after=["n1"])]
+    nodes1 = [mk_node("n0", goal="g0 " + pad), mk_node("n1", after=["n0"], goal="n1 v2"),
+              mk_node("n2", after=["n1"])]
+    if node_extra is not None:
+        nodes1[0] = node_extra(dict(nodes1[0]))
+    g0, g1 = graph_of(nodes0), graph_of(nodes1)
+    row = {"at": "2026-12-23T01:00:00+00:00", "old": g0, "new": g1,
+           "base_revision": None, "cas": False}
+    if row_extra is not None:
+        row = row_extra(row)
+    recs = {"n0": rec_for(g0, "n0"), "n2": rec_for(g0, "n2")}
+    return write_run(rid, g1, [row], recs)
+
+
+def lazystates(d):
+    with c.read_scope():
+        return [type(s.nodes).__name__ for s in c.read_ctx(d).timeline()]
+
+
+def t_lazy_timeline():
+    """The lazy legacy reader answers the full parse's bytes: the fast path is
+    real (states are _LazyNodes), one node definition equals json.loads, and a
+    row the index cannot prove (a nested id, an id that is not the node's first
+    key, a second `"new"` key) falls back to the whole-row parse with the same
+    verdict."""
+    d = legacy_payload_run("20990101-000115-lazy-fast")
+    clear_read_cache()
+    kinds = lazystates(d)
+    check("I1 a legacy row is indexed, not parsed (lazy states present)",
+          "_LazyNodes" in kinds, str(kinds))
+    with c.read_scope():
+        ctx = c.read_ctx(d)
+        st = ctx.timeline()[1]
+        got = st.nodes.get("n1")
+        row = json.loads((d / "amends.jsonl").read_text().splitlines()[0])
+        want = {n["id"]: n for n in row["new"]["nodes"]}["n1"]
+        check("I2 the extracted definition equals json.loads of the row",
+              got == want and isinstance(got, dict), str(got)[:120])
+        check("I3 an absent id reads as absent", st.nodes.get("zzz") is None
+              and ("zzz" in st.nodes) is False)
+        lazy_reason = c.explain_stale(d, "n2")
+    check("I4 the lazy walk names the amended ancestor",
+          isinstance(lazy_reason, str) and lazy_reason.startswith("stale because n1:"),
+          str(lazy_reason))
+
+    # the same log through the full parse (no lazy path) must give the same bytes
+    saved = c.READ_TIMELINE_LAZY_MIN_BYTES
+    c.READ_TIMELINE_LAZY_MIN_BYTES = 1 << 60
+    try:
+        clear_read_cache()
+        check("I5 the full-parse walk agrees with the lazy one",
+              c.explain_stale(d, "n2") == lazy_reason)
+    finally:
+        c.READ_TIMELINE_LAZY_MIN_BYTES = saved
+
+    # a nested object carrying the node's id -> ambiguous -> full parse, same answer
+    def nested(node):
+        node["schema"] = {"properties": {"x": {"id": "n0", "type": "agent"}}}
+        return node
+    d2 = legacy_payload_run("20990101-000116-lazy-nested", node_extra=nested)
+    clear_read_cache()
+    with c.read_scope():
+        st2 = c.read_ctx(d2).timeline()[1]
+        got2 = st2.nodes.get("n0")
+        check("I6 a nested id key falls back to the whole-row parse",
+              isinstance(got2, dict) and got2.get("schema", {}).get("properties", {})
+              .get("x", {}).get("id") == "n0", str(got2)[:120])
+    check("I7 the nested-id run's stale answer matches the full parse",
+          c.explain_stale(d2, "n2") == lazy_reason
+          or (c.explain_stale(d2, "n2") or "").startswith("stale because n1:"))
+
+    # a node whose "id" is not its first key -> not provable -> full parse
+    def reordered(node):
+        out = {"type": node["type"], "id": node["id"]}
+        out.update({k: v for k, v in node.items() if k not in ("type", "id")})
+        return out
+    d3 = legacy_payload_run("20990101-000117-lazy-reordered", node_extra=reordered)
+    clear_read_cache()
+    with c.read_scope():
+        st3 = c.read_ctx(d3).timeline()[1]
+        got3 = st3.nodes.get("n0")
+        check("I8 an id that is not the node's first key falls back",
+              isinstance(got3, dict) and got3.get("id") == "n0"
+              and got3.get("goal", "").startswith("g0 "), str(got3)[:120])
+    check("I9 the reordered run's stale answer is unchanged",
+          c.explain_stale(d3, "n2") == lazy_reason)
+
+    # a row with a second `"new"` key (a schema field named new) -> full parse
+    def second_new(row):
+        row["new"]["nodes"][0]["schema"] = {"new": {"k": 1}}
+        return row
+    d4 = legacy_payload_run("20990101-000118-lazy-second-new", row_extra=second_new)
+    clear_read_cache()
+    kinds4 = lazystates(d4)
+    check("I10 a legacy row with a second `new` key is parsed whole",
+          "_LazyNodes" not in kinds4, str(kinds4))
+    check("I11 its stale answer is still the same",
+          c.explain_stale(d4, "n2") == lazy_reason)
+
+
+# ------------------------------------------------- I. byte budget + single flight
+def t_budget_and_flight():
+    """The timeline cache is byte-bounded (trim drops the extracted defs and id
+    indices, the answer is unchanged) and a cold build is single-flighted: two
+    concurrent requests share ONE build."""
+    import threading
+    d = legacy_payload_run("20990101-000119-lazy-budget")
+    clear_read_cache()
+    with c.read_scope():
+        ctx = c.read_ctx(d)
+        tl = ctx.cache.timeline  # noqa: F841 (built on first use below)
+        before = c.explain_stale(d, "n2")
+        states = ctx.timeline()
+        lazy = [s.nodes for s in states if isinstance(s.nodes, c._LazyNodes)]
+        check("J1 the run's states hold extracted definitions after a walk",
+              any(ln.defs for ln in lazy), str([len(ln.defs) for ln in lazy]))
+        saved = c.READ_TIMELINE_BUDGET_BYTES
+        c.READ_TIMELINE_BUDGET_BYTES = 1
+        try:
+            tl_obj = ctx.cache._timeline
+            tl_obj.note_bytes(10)                 # over budget -> trim
+            check("J2 the byte budget trims the cached definitions and indices",
+                  all(not ln.defs and ln.idx is None for ln in lazy),
+                  str([(len(ln.defs), ln.idx is None) for ln in lazy]))
+        finally:
+            c.READ_TIMELINE_BUDGET_BYTES = saved
+        check("J3 the answer after a trim is unchanged (re-extracted on demand)",
+              c.explain_stale(d, "n2") == before)
+
+    # single flight: two cold asks share ONE build
+    clear_read_cache()
+    orig_build = c._AmendTimeline._build
+    builds = []
+    gate = threading.Event()
+
+    def slow_build(self):
+        builds.append(str(self.dir))
+        gate.wait(2.0)
+        return orig_build(self)
+
+    c._AmendTimeline._build = slow_build
+    out = {}
+
+    def ask(k):
+        try:
+            out[k] = c.explain_stale(d, "n2")
+        except Exception as e:      # pragma: no cover - surfaced in the check
+            out[k] = e
+
+    try:
+        ts = [threading.Thread(target=ask, args=(i,)) for i in range(2)]
+        for t in ts:
+            t.start()
+        import time as _time
+        _time.sleep(0.3)
+        gate.set()
+        for t in ts:
+            t.join(5)
+        check("J4 two concurrent cold asks build the timeline ONCE",
+              len(builds) == 1, str(builds))
+        check("J5 both concurrent answers agree",
+              out.get(0) is not None and out.get(0) == out.get(1), str(out)[:160])
+    finally:
+        c._AmendTimeline._build = orig_build
 
 
 t_memo()
 t_tainted()
+t_one_request()
+t_between_requests()
+t_same_size_rewrite()
+t_liveness_revision()
+t_zero_row_probe()
+t_lazy_timeline()
+t_budget_and_flight()
 t_one_request()
 t_between_requests()
 t_same_size_rewrite()
