@@ -41,7 +41,7 @@ import json
 import os
 import sys
 import tempfile
-import time
+import threading
 from pathlib import Path
 from unittest.mock import patch
 
@@ -98,6 +98,94 @@ def drive(root, runs, rid, extra_env=None):
     if wf._LOCK_FD is not None:
         os.close(wf._LOCK_FD)
         setattr(wf, "_LOCK_FD", None)
+
+
+def drive_forced(root, runs, rid, park_after):
+    """Drive one run with `park_after`'s lane parked in its commit->pop gap
+    and released DETERMINISTICALLY at the terminal liveness read of the pass
+    that tripped the rework guard (est-x6v14). The lane has committed its
+    record (run_agent_node returned) while its live-id is still held; the
+    profile seam fires on the `_live()` call that the pass makes after its
+    ready pick, releases the parked lane, and waits for its retirement (the
+    `_drive` finally pop). No sleep decides the order. Returns (fire, err)."""
+    env = pin_env(dict(os.environ, HERMES_HOME=str(root)), runs, home=root)
+    env["FAKE_LOG"] = str(root / "fake.log")
+    env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
+    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    armed = threading.Event()
+    release = threading.Event()
+    futs = {}
+    fire = []
+    err = [None]
+    ran = wf.run_agent_node
+
+    def hold_pop(*a, **k):
+        n = a[3] if len(a) > 3 else k.get("node")
+        res = ran(*a, **k)
+        if isinstance(n, dict) and n.get("id") == park_after:
+            armed.set()
+            if not release.wait(30):
+                raise AssertionError(f"leg: parked lane {park_after} never released")
+        return res
+
+    real_tpe = wf.ThreadPoolExecutor
+
+    class _Pool(real_tpe):
+        def submit(self, fn, /, *a, **kw):
+            fut = super().submit(fn, *a, **kw)
+            if fn.__name__ == "_drive" and fn.__defaults__:
+                futs[fn.__defaults__[0]["id"]] = fut
+            return fut
+
+    def profile(frame, event, arg):
+        if threading.current_thread() is not threading.main_thread():
+            return
+        if frame.f_globals is not wf.__dict__:
+            return
+        if event != "call" or frame.f_code.co_name != "_live":
+            return
+        parent = frame.f_back
+        if parent is None or parent.f_code.co_name != "_sched_tick":
+            return
+        loc = parent.f_locals
+        if fire or not armed.is_set():
+            return
+        live = {k for k, v in loc.get("_live_ids", {}).items() if v}
+        if live != {park_after}:
+            return
+        if loc.get("states", {}).get("report") != "running":
+            return
+        fire.append(loc["_pass_no"][0])
+        release.set()
+        futs[park_after].result(timeout=30)
+
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+    try:
+        with patch.object(wf, "run_agent_node", hold_pop), \
+                patch.object(wf, "ThreadPoolExecutor", _Pool), \
+                patch.dict(os.environ, env, clear=True):
+            sys.setprofile(profile)
+            try:
+                wf.main(rid)
+            finally:
+                sys.setprofile(None)
+    except BaseException as exc:
+        err[0] = exc
+    finally:
+        release.set()
+        for fut in list(futs.values()):
+            try:
+                fut.result(timeout=10)
+            except Exception:
+                pass
+        if wf._LOCK_FD is not None:
+            os.close(wf._LOCK_FD)
+            setattr(wf, "_LOCK_FD", None)
+        wf._EXIT_WRITTEN[0] = False
+    return fire, err[0]
 
 
 def observe(runs, rid):
@@ -274,28 +362,24 @@ _rs = rec_of(runs, "loop_redrive", "review")
 check("leg5 settled approved", (_rs.get("rework") or {}).get("settled") == "approved")
 
 # ---------------------------------------------------------------- leg 6
-# est-sy342.107 (main CI 48269812388, legs 1+5 red on a loaded runner): the
-# commit->pop WINDOW, forced open. `_drive` pops the live ledger AFTER
-# run_agent_node commits, so a pass whose liveness sample lands in that gap
-# reads the carrier's record DONE-with-HOLD while its lane still reads live —
-# the face cannot be stamped under that guard, and a freeze that only rides
-# the face lets this pass's ready pick release downstream onto the
-# provisional verdict (production reading: a consumer acting on a HOLD'd
-# review). The wrapper below parks the review lane inside the gap past three
-# scheduler polls (_POLL_S=0.25), so the torn pass is deterministic, not
-# load-luck. Deleting the guard-trip cone freeze in `_rework_pass` reddens
-# exactly this leg.
+# est-x6v14 (main CI run 3035): the commit->pop WINDOW, forced open
+# deterministically. `_drive` pops the live ledger AFTER run_agent_node
+# commits, so a pass whose liveness sample lands in that gap reads the
+# carrier's record DONE-with-HOLD while its lane still reads live. The guard
+# in `_rework_pass` freezes the carrier's cone for that pass, but it used to
+# leave the carrier/target states DONE, so a lane that retired during the
+# same pass later fell through the terminal verdict as `graph stuck` (never
+# opening the round face, never re-driving the fixer). The wrapper parks the
+# review lane after its commit and the profile seam releases it at the
+# terminal `_live()` call of the guard-tripped pass — an injection, not a
+# sleep, so the torn pass is deterministic. Deleting the guard-trip freeze or
+# its running-state mark reddens this leg.
 _root6, _runs6 = fresh("loop_window", [fix(), review("r6", 1), report()])
-_ran = wf.run_agent_node
-def _hold_pop(*a, **k):
-    _ran(*a, **k)
-    _n6 = a[3] if len(a) > 3 else k.get("node")
-    if isinstance(_n6, dict) and _n6.get("id") == "review":
-        time.sleep(1.0)
-with patch.object(wf, "run_agent_node", _hold_pop):
-    drive(_root6, _runs6, "loop_window")
+_fire6, _err6 = drive_forced(_root6, _runs6, "loop_window", "review")
 st, lines, ev, prompts = observe(_runs6, "loop_window")
 c = counts(lines, fix="FIXIT-work", review="REVIEW r6", report="REPORT-work")
+check("leg6 commit->pop window was forced at the terminal liveness read",
+      len(_fire6) == 1 and _err6 is None, (_fire6, _err6))
 check("leg6 run closes done", st["status"] == "done", st["status"])
 check("leg6 downstream stays frozen through the forced window",
       c["report"] == 1, c)
@@ -304,6 +388,31 @@ _set6 = ev_idx(ev, "node.rework_settled", "review")
 check("leg6 report starts once, after the settle",
       len(_sr6) == 1 and _set6 != -1 and _sr6[0] > _set6,
       {"spawn_lines": c, "report_starts": _sr6, "settled_at": _set6})
+
+# ---------------------------------------------------------------- leg 7
+# The same guard trip with the TARGET lane live instead of the carrier (the
+# fixer committed done while its lane still holds its live-id; the review
+# then committed its HOLD while the fixer lane was parked). The guard branch
+# fires on `live_ids.get(tgt)`, freezes the cone, and the parked fixer
+# retires at the pass's terminal liveness read. Without marking the live
+# target (and carrier) RUNNING this pass also falls through `graph stuck`
+# with a rework round due and no face — the other waiting state the same
+# window could hide. `_retired_after_sample` must see the retirement and
+# re-pass.
+_root7, _runs7 = fresh("loop_window_tgt", [fix(), review("r7", 1), report()])
+_fire7, _err7 = drive_forced(_root7, _runs7, "loop_window_tgt", "fix")
+st, lines, ev, prompts = observe(_runs7, "loop_window_tgt")
+c = counts(lines, fix="FIXIT-work", review="REVIEW r7", report="REPORT-work")
+check("leg7 target-live window was forced at the terminal liveness read",
+      len(_fire7) == 1 and _err7 is None, (_fire7, _err7))
+check("leg7 run closes done", st["status"] == "done", st["status"])
+check("leg7 fixer and reviewer each ran twice and report once",
+      c["fix"] == 2 and c["review"] == 2 and c["report"] == 1, c)
+_sr7 = started_of(ev, "report")
+_set7 = ev_idx(ev, "node.rework_settled", "review")
+check("leg7 report starts once, after the settle",
+      len(_sr7) == 1 and _set7 != -1 and _sr7[0] > _set7,
+      {"spawn_lines": c, "report_starts": _sr7, "settled_at": _set7})
 
 print(f"\n{total - fails}/{total} checks passed")
 sys.exit(1 if fails else 0)
