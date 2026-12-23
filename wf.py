@@ -9021,6 +9021,12 @@ _check_probe_procs = set()  # live Popen handles of the async check-gate probes
 
 AUX_KILL_GRACE_S = 2.0   # #80 R3: bounded window after the timeout kill in
                          # which communicate() must return before we cut losses
+CHECK_STORE_GRACE_S = 5.0  # est-obiqe: bounded wait for an in-flight check
+                           # probe thread to store the exit of a child that
+                           # ALREADY exited on its own, so a park deadline (or
+                           # an arm ending) never stamps an invented signal-9
+                           # kill over a real result a slow machine only
+                           # delayed in handing over.
 
 def _aux_run(cmd, timeout=None, _spawn_cb=None, **kw):
     """subprocess.run-shaped helper for the runner's OWN auxiliary probes,
@@ -9076,6 +9082,25 @@ def _aux_run(cmd, timeout=None, _spawn_cb=None, **kw):
         for h in (p.stdout, p.stderr):
             try: h.close()
             except Exception: pass
+
+def _aux_child_exited(p):
+    """est-obiqe: True when an aux child has exited (zombie or gone) WITHOUT
+    reaping it. The probe thread owns p.communicate(); a poll()/wait() here
+    would take the exit status first, and its ECHILD fallback fabricates
+    returncode 0 — a failed check probe would read as a success and release
+    the gate. /proc only; no procfs (non-Linux) cannot prove exit = live."""
+    if p is None:
+        return False
+    try:
+        rest = Path(f"/proc/{p.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return rest[0] == "Z"
+    except FileNotFoundError:
+        # no /proc entry: the child is gone (reaped). No procfs at all
+        # (non-Linux): exit cannot be proven = treat as live.
+        return Path("/proc/self/stat").exists()
+    except (OSError, IndexError):
+        return False
+
 
 def _kill_aux_tree(p):
     """SIGKILL the aux child AND its group (the child is its own group leader
@@ -17302,11 +17327,27 @@ def main(run_id):
     if _spawned_by == run_id and \
             not (run / "stop.request").exists() and \
             not (run / "restart.request").exists() and \
-            (wfcommon.run_state(run) or {}).get("status") == "stopped" and \
             (not (jload(run / "graph.json") or {}).get("on_exit") or
              (jload(run / "on_exit.json", {}) or {}).get("phase") == "finished"):
-        emit(f"WORKFLOW_STOPPED {run_id} (stop already consumed)")
-        return "stopped"
+        _boot_status = (wfcommon.run_state(run) or {}).get("status")
+        # est-obiqe: the same duplicate-consumer law covers every TERMINAL
+        # verdict, not only stop. A door action landing in the terminal-handoff
+        # fence's released-flock window respawns a successor while the original
+        # runner re-admits itself and finalizes; when the spawn is slow (a
+        # loaded machine) the successor wins the flock only AFTER the original
+        # exited and boots onto a finalized run. Unguarded it unlinked
+        # runner_exit.json, logged a second run.resumed and finalized AGAIN —
+        # two run.done for one run. Retire the spawn, verdict and evidence
+        # intact. A legitimate resume of a terminal run writes a marker first
+        # (amend -> restart.request; redrive clears runner_exit.json and
+        # appends run.redriven, so the run no longer reads terminal), and a
+        # direct CLI boot is unstamped.
+        if _boot_status in ("done", "partial", "failed"):
+            emit(f"WORKFLOW_{_boot_status.upper()} {run_id} (run already finalized)")
+            return _boot_status
+        if _boot_status == "stopped":
+            emit(f"WORKFLOW_STOPPED {run_id} (stop already consumed)")
+            return "stopped"
     # #61c: become the subreaper of this subtree FIRST — every orphan a child
     # leaves behind (double-fork+setsid, PPid would otherwise go to 1) then
     # reparents HERE, where _runner_orphans/_survivors can enumerate and kill
@@ -17775,12 +17816,31 @@ def main(run_id):
         make the probe thread discard whatever it returns. Under the arm's
         lock the cancel flag and the Popen handle are one decision: a kill
         that lands before the spawn hook sees `cancelled` and the hook kills
-        the child it was just handed; a kill after it finds the handle."""
+        the child it was just handed; a kill after it finds the handle.
+        est-obiqe: a child that has ALREADY exited on its own is neither killed
+        nor cancelled — its exit is the attempt's evidence, and a cancel here
+        would throw that result away and stamp the invented kill evidence of
+        `_armed_check_killed_last` over it."""
         with st["lock"]:
-            st["cancelled"] = True
             _p = st.get("probe_proc")
-        if _p is not None:
+            if _p is None or not _aux_child_exited(_p):
+                st["cancelled"] = True
+                _kill = _p is not None
+            else:
+                _kill = False
+        if _kill:
             _kill_aux_tree(_p)
+
+    def _armed_check_store_grace(st):
+        """est-obiqe: a probe child that exited on its own keeps its exit —
+        its thread was only descheduled between the exit and the store. Wait a
+        bounded moment for that store instead of stamping a deadline kill over
+        it. Returns True when the result is stored (probing cleared)."""
+        _pt = st.get("probe_thread")
+        if _pt is None or not st.get("probing") or st.get("cancelled"):
+            return False
+        _pt.join(CHECK_STORE_GRACE_S)
+        return not st.get("probing")
 
     def _armed_check_killed_last(st, why="at the park deadline"):
         """est-l2ngj rework round 2 (MF1): the evidence record for a probe
@@ -17817,7 +17877,9 @@ def main(run_id):
         `last` first, so the mirror never pairs an earlier attempt's exit with
         this attempt's number."""
         _armed_check_kill(st)
-        _inflight = bool(st.get("probing"))   # a probe that never stored
+        # est-obiqe: a killed probe never stored; a probe child that had
+        # already exited on its own stores its real exit within the grace.
+        _inflight = not _armed_check_store_grace(st) and bool(st.get("probing"))
         if _inflight:
             st["last"] = _armed_check_killed_last(st, why="when the park ended")
         st["probing"] = False
@@ -18583,6 +18645,10 @@ def main(run_id):
                 # the deadline ends the park now, probe or not: kill a probe
                 # still in flight before the failed record lands
                 _armed_check_kill(_cst)
+                # est-obiqe: a child that already exited keeps its own exit —
+                # give its thread a bounded moment to store it rather than
+                # stamping a signal-9 kill over a healthy result.
+                _armed_check_store_grace(_cst)
                 _cdead = bool(_cst.get("probing"))   # a probe that never stored
                 if not _cdead and _cst["probe_thread"] is not None:
                     continue     # stored since the read above: next pass serves it

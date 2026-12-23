@@ -25,6 +25,9 @@ Real runner (wf.main) + fake hermes child. Graphs:
   (14) a check that exited 0 before the deadline releases its gate even when
       its probe thread is still alive at the deadline.
   (15) every_s counts from a probe's start, not from its finish.
+  (16) a probe child that already exited keeps its own exit when the deadline
+      lands while the slow machine still has its thread before the store
+      (RED at base: the deadline cancels it and stamps -9 over exit 1).
 """
 import json
 import os
@@ -171,6 +174,18 @@ def _child_main(run_name):
             if t is not None and "_cprobe" in t.name and self is not t._started:
                 time.sleep(stall)
         threading.Event.set = slow_set
+    stall2 = float(os.environ.get("L2NGJ_STALL_BEFORE_STORE_S") or 0)
+    if stall2:
+        # leg (16): the probe child has already exited with its own code and
+        # the slow machine deschedules the probe thread before it stores that
+        # result (a stall after _aux_run returned, before _cprobe stores).
+        real_aux = wf._aux_run
+
+        def slow_aux(*a, **k):
+            _cp = real_aux(*a, **k)
+            time.sleep(stall2)
+            return _cp
+        wf._aux_run = slow_aux
     wf.main(run_name)
     return 0
 
@@ -689,6 +704,30 @@ def parent_main():
           f"cadence: next_at is probe start + every_s, not finish + every_s "
           f"(attempt={n}, next_at - start="
           f"{round(seen['next_at'] - at[n - 1], 2) if 0 < n <= len(at) else None})")
+
+    # ---- (16) est-obiqe: A PROBE THAT ALREADY EXITED KEEPS ITS OWN EXIT ----
+    # The probe child exits 1 at once, then the machine stalls its thread
+    # before the store; the park deadline lands inside that stall. RED at base:
+    # the deadline cancels the arm, throws the exit away and stamps -9 "probe
+    # killed by signal 9 at the park deadline" over a healthy probe's result.
+    g = {"name": "exited-before-store", "nodes": [
+        {"id": "chk_st16", "type": "gate",
+         "wait": {"until_argv": probe_cmd(str(home / "NO_SUCH_ST16")),
+                  "every_s": 0.5, "check_timeout_s": 0.5, "timeout_s": 1.5}}]}
+    run = mkrun("exited-before-store", g)
+    reason = finish(start_engine(run, L2NGJ_STALL_BEFORE_STORE_S="2.0"), run)
+    ev = events(run)
+    tw = ev_names(ev, "gate.wait_timeout", "chk_st16")
+    pm = parked(run, "chk_st16")
+    check(len(tw) == 1 and tw[0].get("last_exit") == 1,
+          f"exited probe: wait_timeout names its own exit 1, not a kill "
+          f"(rows={tw})")
+    check(pm.get("state") == "timeout" and pm.get("last_exit") == 1
+          and "probe killed" not in (pm.get("stderr_tail") or ""),
+          f"exited probe: mirror keeps exit 1, no kill text "
+          f"(last_exit={pm.get('last_exit')}, tail={pm.get('stderr_tail')!r})")
+    check(reason == "blocked by failed chk_st16",
+          f"exited probe: closed blocked ({reason})")
 
     print(f"{'FAILED' if fails else 'ALL'}: {ok} pass, {fails} fail")
     return 1 if fails else 0

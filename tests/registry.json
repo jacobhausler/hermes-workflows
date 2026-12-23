@@ -3651,6 +3651,13 @@
     "after": []
   },
   {
+    "case": "test_terminal_handoff_spawn_race_obiqe.py",
+    "tier": 1,
+    "burn": "est-obiqe",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_terminal_partial_w2n08.mjs",
     "tier": 1,
     "burn": "est-3acn",
