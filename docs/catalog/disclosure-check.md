@@ -25,7 +25,7 @@ re-pinned at the merged head of this branch (2.9.2, after main's #139); AGENTS.m
    Hermes' approval gate at launch and restricts its environment (section 3).
    Under `approvals.mode: off` Hermes does not prompt: the door records a policy
    approval (`decision: approved`) with no person asked, and the row has no
-   provenance field that distinguishes a human answer from a policy approval.
+   provenance field that distinguishes a person's answer from a policy approval.
 
 The catalog PR body must quote the corrected text below.
 
@@ -124,7 +124,7 @@ The catalog PR body must quote the corrected text below.
 > fails the node closed otherwise. Under `approvals.mode: off` Hermes does not
 > prompt: the door records a policy approval (`decision: approved`) with no
 > person asked, and the row carries no provenance field that distinguishes a
-> human answer from a policy approval. The approval is bound to the command
+> person's answer from a policy approval. The approval is bound to the command
 > text, not to the program's bytes: a program file that is replaced after the
 > approval runs with its new content, and a process of the same user could
 > forge the approval record, as with Hermes' own terminal approval."
@@ -185,7 +185,7 @@ The catalog PR body must quote the corrected text below.
   as Hermes' own terminal approval; and `approvals.mode: off` bypasses the
   prompt — the door records `decision: approved` with no person asked, and the
   row (`node_id`, `hash`, `argv`, `cwd`, `env`, `stdin_sha256`, `approved_at`,
-  `rule_key`, `decision`) has no provenance field that tells a human answer
+  `rule_key`, `decision`) has no provenance field that tells a person's answer
   from a policy approval.
 - `wait.until_argv` is NOT gated in 2.9.2: the descriptor helper is
   kind-generic, but enforcing until_argv needs a migration of live run graphs,

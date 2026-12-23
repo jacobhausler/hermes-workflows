@@ -68,7 +68,7 @@ after an approval gate answer bound to that exact argv, cwd, environment
 variable names and stdin; the runner re-verifies the approval record and fails
 the node closed otherwise. Under `approvals.mode: off` Hermes does not prompt:
 the door records a policy approval (`decision: approved`) with no person asked,
-and the row carries no provenance field that distinguishes a human answer from a
+and the row carries no provenance field that distinguishes a person's answer from a
 policy approval. The approval is bound to the command text, not to the
 program's bytes: a program file that is replaced after the approval runs with
 its new content, and a process of the same user could forge the approval
