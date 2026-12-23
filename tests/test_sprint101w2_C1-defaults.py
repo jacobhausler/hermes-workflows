@@ -165,9 +165,16 @@ check("agent downstream of echo consumes its output", out.startswith("WORKFLOW_D
 
 # ---------- #11 extend-not-kill ----------
 # active at the wall (early flushed log write, then still cooking) -> ONE extension, node.extended logged
-r = mk("c1-extend", [{"id": "a", "type": "agent", "goal": "SLOW", "timeout": 6}],
+# Timing: the fake writes its early log BEFORE any sleep, so its own startup
+# delay (interpreter + imports, up to a couple of seconds on a loaded CI
+# shard) shifts its finish past the extension deadline if the margin is thin.
+# Declared wall 10 s gives a 5 s extension (deadline 15 s) while the child
+# sleeps 11 s: it finishes after the wall but with 4 s of extension left even
+# when startup is slow. The engine's extension is the rule under test; the
+# sleep length is the test's own window.
+r = mk("c1-extend", [{"id": "a", "type": "agent", "goal": "SLOW", "timeout": 10}],
        name="extend")
-env_ext = dict(env, FAKE_MODE="early", FAKE_EARLY_SLEEP="7.5")
+env_ext = dict(env, FAKE_MODE="early", FAKE_EARLY_SLEEP="11")
 p = subprocess.run([sys.executable, str(BUILD.parent / "wf.py"), "run", "c1-extend"],
                    env=env_ext, capture_output=True, text=True, timeout=120)
 out = p.stdout.strip()
@@ -178,7 +185,7 @@ except Exception as _exc:
     rec_ext = {"error_class": f"<unreadable: {_exc}>"}
 check("active child extended past the wall and finished done", out.startswith("WORKFLOW_DONE c1-extend"),
       f"out={out!r} error_class={rec_ext.get('error_class')!r} last_events={ev.splitlines()[-8:]}")
-check("node.extended logged with extra_s", '"event": "node.extended"' in ev and '"extra_s": 3' in ev, ev[-400:])
+check("node.extended logged with extra_s", '"event": "node.extended"' in ev and '"extra_s": 5' in ev, ev[-400:])
 check("extension is ONE 50% grant", ev.count('"node.extended"') == 1, ev[-400:])
 
 # silent hang at the wall (no log activity after spawn) -> NO extension, killed at the wall
@@ -194,7 +201,20 @@ ev = (r / "events.jsonl").read_text()
 rec = json.loads((r / "nodes/a.json").read_text())
 check("silent hang killed at the wall (no extension)", "node.extended" not in ev, ev[-300:])
 check("timeout death is error_class timeout", rec.get("error_class") == "timeout", rec)
-check("killed near the wall, not wall+50%", elapsed < 8, f"elapsed={elapsed:.1f}s")
+# Judge the engine's OWN recorded death, not the subprocess wall: elapsed here
+# includes interpreter startup and imports and reds on a loaded CI shard while
+# the engine killed at its declared wall. A wall+50% death would carry an
+# extension grant in the death text and record.
+_nf = [json.loads(x) for x in ev.splitlines() if x.strip()
+       and json.loads(x).get("event") == "node.failed"]
+_nf = _nf[-1] if _nf else {}
+_err = str(_nf.get("error") or "")
+_ms = _nf.get("ms")
+check("killed at the declared wall, not wall+50% (engine-recorded)",
+      bool(_nf) and _nf.get("error_class") == "timeout"
+      and "extension grant" not in _err and "declared 2s" in _err
+      and isinstance(_ms, (int, float)) and _ms < 5000,
+      f"ms={_ms} error={_err!r} wall={elapsed:.1f}s")
 
 # second expiry after an extension -> kill (error_class timeout), extension was only ONE grant
 r = mk("c1-kill2", [{"id": "a", "type": "agent", "goal": "SLOW", "timeout": 2}],

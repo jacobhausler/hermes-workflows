@@ -29,9 +29,16 @@ p = copy / "wf.py"
 s = p.read_text()
 needle = '            _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))'
 assert s.count(needle) == 1
+# The runner pauses AFTER the marker is written and holds until the test has
+# finished act_amend (an event latch, not a wall sleep): a slow machine can
+# delay the door import/act_amend past any fixed sleep, which would move the
+# amend outside the window this test controls and into the terminal fence.
 s = s.replace(needle, needle + '\n'
                     '            (run / "after-terminal-check").write_text("1")\n'
-                    '            time.sleep(1.3)')
+                    '            _release = run / "after-terminal-release"\n'
+                    '            _dl = time.monotonic() + 60\n'
+                    '            while not _release.exists() and time.monotonic() < _dl:\n'
+                    '                time.sleep(0.02)')
 p.write_text(s)
 
 run = work / "workflows" / "handoff-probe"
@@ -64,6 +71,10 @@ try:
     import wf_test_isolation
     wf_test_isolation.install(door)
     res = door.act_amend({"run_id": run.name, "graph": new})
+    # Let the paused runner continue only after the amend returned: the door
+    # must have observed the still-live runner (> grace_s) and left the
+    # restart marker for it to re-admit and consume exactly once.
+    (run / "after-terminal-release").write_text("go")
     output = proc.communicate(timeout=30)[0]
     # est-bwqq1 (#699): the fixed sleep(0.2) raced the resumed runner — after
     # communicate() returns, the runner still writes events + runner_exit.json,
