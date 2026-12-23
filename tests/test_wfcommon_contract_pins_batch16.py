@@ -149,8 +149,8 @@ check(
 # ---- workflow_session_identity ---------------------------------------------
 check(
     "workflow_session_identity: indexed title parses to (run, node, int index)",
-    W.workflow_session_identity("wf:20261222-120000-wf-nightly:node_1:0:7f3a#a2")
-    == ("20261222-120000-wf-nightly", "node_1", 0),
+    W.workflow_session_identity("wf:20990101-000000-demo:node_1:0:7f3a#a2")
+    == ("20990101-000000-demo", "node_1", 0),
 )
 check(
     "workflow_session_identity: an item-less title yields index None",
