@@ -477,7 +477,10 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # (enforced read/search tool surface) => feature floor per
                        # AGENTS 4d; GRAPH_KEY_MIN_VERSION row floors it at 2.9.0.
                        # Retires itself when the next cut folds the fragment.
-                       "102": "minor"}
+                       "102": "minor",
+                       # est-kcgpe (#115) removes the unused gc verb; retires when
+                       # the next cut folds the fragment.
+                       "115": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()
