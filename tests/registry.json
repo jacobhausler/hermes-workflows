@@ -1717,6 +1717,41 @@
     "after": []
   },
   {
+    "case": "test_live_failed_predicate_ivag0.py",
+    "tier": 1,
+    "burn": "est-ivag0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_live_failed_run_ui_ivag0.mjs",
+    "tier": 1,
+    "burn": "est-ivag0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_live_failed_unchanged_ivag0.mjs",
+    "tier": 1,
+    "burn": "est-ivag0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_live_held_run_ivag0.py",
+    "tier": 1,
+    "burn": "est-ivag0",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_live_held_run_ui_ivag0.mjs",
+    "tier": 1,
+    "burn": "est-ivag0",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_live_truth.py",
     "tier": 1,
     "burn": "est-2ek.1.762",

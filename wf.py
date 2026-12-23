@@ -16321,11 +16321,7 @@ def _mirror_park_ended(_pm):
     fixture: main-produced mirror, no top-level stamp). Same non-empty-string
     shape as tick's one-shot law: a settled reason stands, and the one record
     already stored decides — no migration, no second record."""
-    if _pm.get("state") in _PARK_ENDED_STATES:
-        return True
-    _w = _pm.get("watch")
-    return (isinstance(_w, dict) and isinstance(_w.get("settled"), str)
-            and bool(_w.get("settled")))
+    return wfcommon.park_mirror_ended(_pm)
 
 
 def _write_gate_machine_answer(run, gate, byid, rec, *, kind, routing_face, attempt=0):
