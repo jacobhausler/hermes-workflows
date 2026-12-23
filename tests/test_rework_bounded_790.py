@@ -84,6 +84,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -726,6 +727,43 @@ check("legG the certify leg books the CURRENT artifact, and the run closes done"
       and (_rep.get("output") or {}).get("verdict") == "approve"
       and faces(runs, "bnd_phasecut") == [],
       (o["status"], _rep.get("output"), faces(runs, "bnd_phasecut")))
+
+# ---------------------------------------------------------------- leg G2 (est-klztj)
+# The re-review is killed after its spawn: the face reads `reviewing` and the
+# carrier's record is the `running` marker of a dead pid. The resume must start
+# the re-review again; holding position on that marker closed the run
+# `graph stuck` with nothing failed.
+root, runs = fresh("bnd_deadreview", [fix_node(), rev("review", "m", 1, mi=1)])
+r = runs / "bnd_deadreview"
+dead_cut = {"armed": True}
+
+
+def flip_then_cut(p, nid, face):
+    _orig_save(p, nid, face)
+    if dead_cut["armed"] and face.get("phase") == "reviewing":
+        dead_cut["armed"] = False
+        raise Cut("re-review spawned, then killed with its runner")
+
+
+wf._rework_face_save = flip_then_cut
+try:
+    drive(root, runs, "bnd_deadreview")
+finally:
+    wf._rework_face_save = _orig_save
+_gone = subprocess.Popen(["true"])
+_gone.wait()
+_byid = {n["id"]: n for n in json.loads((r / "graph.json").read_text())["nodes"]}
+(r / "nodes" / "review.json").write_text(json.dumps(
+    {"status": "running", "pid": _gone.pid, "attempt": 1, "skey": "dead",
+     "efp": wf.efp(_byid, _byid["review"]), "fp_rule_version": WFC.FP_RULE_VERSION}))
+(r / "runner_exit.json").unlink(missing_ok=True)
+drive(root, runs, "bnd_deadreview")
+o = observe(root, runs, "bnd_deadreview")
+check("legG2 the cut fired at the reviewing flip", dead_cut["armed"] is False, dead_cut)
+check("legG2 the killed re-review is started again exactly once and the run closes done",
+      o["status"] == "done" and counts(o["lines"], r="REVIEW m") == {"r": 2}
+      and faces(runs, "bnd_deadreview") == [],
+      (o["status"], counts(o["lines"], r="REVIEW m"), faces(runs, "bnd_deadreview")))
 
 # ---------------------------------------------------------------- leg H (r2 MF1)
 # The amend that removes a carrier's `rework` key mid-round: the runner has no

@@ -464,9 +464,17 @@ DENIED_PATHS = frozenset({
 # est-axg4s: one added member tests/test_review_leftovers_axg4s.py; no removals
 # or mode changes.
 # Sweep-c advisory/wait/refusal helper pins (est-oe7dy): one added source member
-# tests/test_wfcommon_contract_pins_batch15.py; no removals or mode changes;
-# 753 members.
-APPROVED_MEMBERS_SHA256 = "55e572340b3015a03b1020b5697636848b066bf4a08fdf8104b35aa0fa2eda38"
+# tests/test_wfcommon_contract_pins_batch15.py; no removals or mode changes; 751 members.
+# est-ivag0 live-failed rollup: three added source members
+# tests/test_live_failed_predicate_ivag0.py, tests/test_live_failed_run_ui_ivag0.mjs,
+# tests/test_live_failed_unchanged_ivag0.mjs; plus two held-run members
+# tests/test_live_held_run_ivag0.py, tests/test_live_held_run_ui_ivag0.mjs;
+# est-aszfy: one added member tests/test_deferred_hold_pick_aszfy.py;
+# merged union with est-s93sn's one added member tests/test_node_id_casefold_s93sn.py;
+# est-kcgpe on main: removed the two gc verb test members
+# (tests/test_gc_verb_orcj305.py, tests/test_gc_husk_absence_axy.py) with the
+# gc verb; no additions or mode changes; 757 members.
+APPROVED_MEMBERS_SHA256 = "72da9db4975a63029488a1dc767787ea94eaeeedf35cb5bdb758c2f19c3d17e9"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

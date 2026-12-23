@@ -89,29 +89,19 @@ BANNER_GIVEUP = "credential rate-limited for claude-fable-5-1"
 # ---------- respawn window must fire ZERO parks; done must never land past wall ----------
 (HOME / "fake.log").write_text("")
 att = HOME / "att-w1"; shutil.rmtree(att, ignore_errors=True)
-r = mk("w1-fit", [{"id": "a", "type": "agent", "goal": "GO w1-fit", "timeout": 2}],
-       ratelimit_interval=1.95, ratelimit_jitter=0.0, retry_budget=6, node_timeout=2)
+# est-7ub5o, for every real-runner leg of this file: the node wall is also the
+# time a child has to start and answer. Walls of 2 s bet that a python child
+# starts within 1-2 s; a loaded runner needed more, and the child was killed
+# before its first line (red runs: 2775 shard 9 M3 spawns=1 parks=1; 2789
+# attempt 2 shard 9 W4 spawns=2 status=partial). The legs now own walls that no
+# child start fills and keep each proportion between interval, window and wall.
+# Measurements: with a 5 s child-start stall the fixed file is green (92.9 s
+# whole file); W1 must end before its 39 s park and B3 must beat its 60 s park,
+# both with every child starting 5 s late; M3's 12 s wall / 2 s park leaves
+# 10 s for the two starts and the answer; W4's 40 s wall is 80x its 0.5 s park.
+r = mk("w1-fit", [{"id": "a", "type": "agent", "goal": "GO w1-fit", "timeout": 40}],
+       ratelimit_interval=39.0, ratelimit_jitter=0.0, retry_budget=6, node_timeout=40)
 env = {"FAKE_MODE": "ratelimit", "FAKE_RL_FAILS": "1", "FAKE_ATTEMPT_DIR": str(att)}
-# est-qp8dj: measured spawn floor — the dt bound must scale with the box, not
-# assume an unloaded laptop. `_boot` = one bare interpreter round-trip under
-# the CURRENT load. A straggler-wait regression parks ~300s and is still
-# caught by two orders of magnitude.
-# upstream-drift v0.22.5 re-measure: the runner process also cold-imports the core
-# config module (load_config_readonly on the run hot path), and upstream
-# v0.22.5 doubled that floor (bare ~0.05s -> import ~0.80s at bf0203a; the
-# v0.21.4 pin floor ~0.45s left the old bound 2.0+2x_boot enough headroom).
-# The bound now folds that measured floor in: it follows the core installed
-# on the lane instead of assuming the 2025-09 one, and collapses to the exact
-# est-qp8dj formula when the core import is absent (guarded) — then it measures
-# as a ModuleNotFoundError round-trip (~0 delta).
-_b0 = time.time()
-subprocess.run([sys.executable, "-c", "pass"], timeout=30)
-_boot = time.time() - _b0
-_b0 = time.time()
-subprocess.run([sys.executable, "-c", "import hermes_cli.config"],
-               timeout=30, capture_output=True)
-_cfg = max(0.0, (time.time() - _b0) - _boot)
-_W1_BOUND = max(1.5, 2.0 + 2.0 * _boot + _cfg)
 t0 = time.time(); out = runx("w1-fit", env); dt = time.time() - t0
 rec = rec_of(r)
 rl_ev = [e for e in events(r) if e.get("event") == "item.retrying" or
@@ -123,8 +113,8 @@ check("W1: honest give-up with the verbatim banner + ratelimit_gave_up",
       rec.get("status") == "failed" and rec.get("error_class") == "ratelimit"
       and rec.get("error") == BANNER_GIVEUP and rec.get("ratelimit_gave_up") is True,
       json.dumps({k: rec.get(k) for k in ("status", "error_class", "error", "ratelimit_gave_up")}))
-check("W1: wall honored — run finished far below the 2s budget it refused to overshoot",
-      dt < _W1_BOUND, f"wall={dt:.2f}s bound={_W1_BOUND:.2f}s boot={_boot:.2f}s")  # est-qp8dj: spawn-proportional bound
+check("W1: wall honored — the run ended before the park it refused could have",
+      dt < 39.0, f"wall={dt:.2f}s refused park=39.0s")
 check("W1: WORKFLOW_FAILED", "WORKFLOW_FAILED" in out, out[:60])
 
 # ---------- W-FIT (unit): the park's fit law is worst-case-jitter bounded and ----------
@@ -255,29 +245,21 @@ check("B2b: give-up after a late banner: verbatim banner + ratelimit_gave_up, cl
 check("B2b: WORKFLOW_FAILED", "WORKFLOW_FAILED" in out, out[:60])
 
 # ---------- B3: the park observes the fan-out quorum cancel (committee repro: ----------
-# ---------- interval 3, quorum 1 — old code held the node 3.38s for the park). ----------
+# ---------- quorum 1 — old code held the node for the whole park). ----------
 (HOME / "fake.log").write_text("")
 r = mk("b3-quorum", [{"id": "f", "type": "agent",
                       "fanout": {"items": ["b3-winner", "b3-late"], "goal": "GO {item}",
                                  "quorum": 1},
                       "schema": {"type": "object", "required": ["result"]}}],
-       ratelimit_interval=3.0, ratelimit_jitter=0.0)
+       ratelimit_interval=60.0, ratelimit_jitter=0.0, node_timeout=120)
 env = {"FAKE_MODE": "ratelimit_straggler"}
-t0 = time.time(); out = runx("b3-quorum", env, timeout=90); dt = time.time() - t0
+t0 = time.time(); out = runx("b3-quorum", env, timeout=180); dt = time.time() - t0
 rec = rec_of(r, "f")
-# Bound re-measured against upstream v0.22.5 (upstream-drift probe 2026-10-25): the
-# runner's cold import of hermes_cli.config (plugin hot path) doubled at that
-# tag (~0.45s -> ~0.80s floor; 1485-line churn in hermes_cli/config.py added
-# non-lazy module-level imports), so the 1.8s bound — sized at the v0.21.4 pin
-# with ~1.2s of headroom — no longer fits (paired A/B at the tag:
-# 2.71/2.29/2.28/1.87s, 4/4 red on the wall, semantics 4/4 green). Restated at
-# dt < 3.0 = the FULL park (ratelimit_interval=3.0, jitter=0.0): the assertion
-# keeps its exact meaning — a satisfied quorum must beat the straggler's park
-# by a strict inequality (pre-fix code: 3.38s). The pin stays a real pin.
+# The bound is the FULL park (ratelimit_interval=60, jitter=0): a satisfied quorum
+# must beat the straggler's park by a strict inequality.
 check("B3: satisfied quorum commits WITHOUT waiting out the parked straggler",
-      rec.get("status") in ("done", "partial") and dt < 3.0,
-      f"status={rec.get('status')} wall={dt:.2f}s (bound <3.0s full park; "
-      f"old: 3.38s — full 3s park)")
+      rec.get("status") in ("done", "partial") and dt < 60.0,
+      f"status={rec.get('status')} wall={dt:.2f}s (bound <60s full park)")
 check("B3: the parked straggler is recorded cancelled, not as a ratelimit failure",
       not any(e.get("error_class") == "ratelimit" and str(e.get("event", "")).endswith(".failed")
               for e in events(r)), json.dumps([e.get("event") for e in events(r)])[-200:])
@@ -290,21 +272,27 @@ check("B3: WORKFLOW_DONE", "WORKFLOW_DONE" in out, out[:60])
 # ---------- late answer commit done (adversary no-cap probes: 3 checks RED, 1856-1867ms ------
 # ---------- survivors). Head must kill it as timeout before commit. Both the plain-node ------
 # ---------- key and the fan-out index key ride the same cap table, so both shapes pin. --
+# ---------- The second child is counted in the runner's spawn ledger, one row per ------
+# ---------- Popen: the cap may kill it before its first line. Both runs share the ------
+# ---------- one wall that each of them has to spend. ------
+M3_WALL, M3_PARK, M3 = 12, 2.0, {}
 for mode, run_id, nodes in (
-        ("clamp", "m3-clamp", [{"id": "a", "type": "agent", "goal": "GO m3-clamp", "timeout": 2}]),
-        ("clamp-fanout", "m3-clamp-fo", [{"id": "f", "type": "agent", "timeout": 2,
+        ("clamp", "m3-clamp", [{"id": "a", "type": "agent", "goal": "GO m3-clamp", "timeout": M3_WALL}]),
+        ("clamp-fanout", "m3-clamp-fo", [{"id": "f", "type": "agent", "timeout": M3_WALL,
                                           "fanout": {"items": ["m3-item"], "goal": "GO m3-item"},
                                           "schema": {"type": "object", "required": ["result"]}}])):
-    (HOME / "fake.log").write_text("")
     att = HOME / f"att-{mode}"; shutil.rmtree(att, ignore_errors=True)
-    r = mk(run_id, nodes, ratelimit_interval=0.8, ratelimit_jitter=0.0,
-           retry_budget=1, node_timeout=2)
-    original = (r / "run.json").read_bytes()
+    r = mk(run_id, nodes, ratelimit_interval=M3_PARK, ratelimit_jitter=0.0,
+           retry_budget=1, node_timeout=M3_WALL)
     # NO FAKE_API_CALLS here: the child must be TRULY silent (no spawn-written
     # state.db session row) or the #11 extend-not-kill witness legitimately
     # stacks on the clamp (adversary slow_child.py wrote no row either).
-    out = runx(run_id, {"FAKE_MODE": "ratelimit_then_slow", "FAKE_ATTEMPT_DIR": str(att),
-                       "FAKE_SLEEP": "1.65"})
+    M3[mode] = r, (r / "run.json").read_bytes(), threading.Thread(target=runx, args=(
+        run_id, {"FAKE_MODE": "ratelimit_then_slow", "FAKE_ATTEMPT_DIR": str(att),
+                 "FAKE_SLEEP": "11"}))
+    M3[mode][2].start()
+for mode, (r, original, lap) in M3.items():
+    lap.join()
     rec = rec_of(r, "a" if mode == "clamp" else "f")
     if mode != "clamp":
         rec = (rec.get("output") or {}).get("all_results", [{}])[0]
@@ -312,9 +300,11 @@ for mode, run_id, nodes in (
              and e.get("error_class") == "ratelimit"]
     ext = [e for e in events(r) if e.get("event") == "node.extended"]
     claim = re.search(r"timeout after ([0-9.]+)s", str(rec.get("error", "")))
+    pids = [x["pid"] for x in map(json.loads, (r / "spawn-ledger.jsonl").read_text().splitlines())
+            if x["role"] == "child"]
     check(f"M3 [{mode}]: park armed and the actual second child spawned",
-          spawns("GO m3" if mode == "clamp" else "GO m3-item") == 1 + 1 and len(rl_ev) == 1,
-          f"spawns={spawns('GO m3' if mode == 'clamp' else 'GO m3-item')} parks={len(rl_ev)}")
+          len(pids) == 1 + 1 and len(rl_ev) == 1,
+          f"spawns={pids} parks={len(rl_ev)}")
     check(f"M3 [{mode}]: silent slow child gets NO log-activity extension",
           not ext, json.dumps([e.get("event") for e in ext]))
     check(f"M3 [{mode}]: slow VALID answer killed by the consumed cap, never committed done",
@@ -322,11 +312,11 @@ for mode, run_id, nodes in (
           and "answered-way-late" not in json.dumps(rec.get("output") or {}),
           json.dumps({k: rec.get(k) for k in ("status", "error_class", "error")}))
     check(f"M3 [{mode}]: spawn report timeout is the REMAINING wall, not a fresh timeout",
-          claim is not None and 0 < float(claim.group(1)) <= 2 - 0.8 + 0.05,
-          f"claimed={claim and claim.group(1)}s wall=2s interval=0.8s")
+          claim is not None and 0 < float(claim.group(1)) <= M3_WALL - M3_PARK + 0.05,
+          f"claimed={claim and claim.group(1)}s wall={M3_WALL}s interval={M3_PARK}s")
     check(f"M3 [{mode}]: run.json byte-identical — enforcement is the death, not meta",
           original == (r / "run.json").read_bytes()
-          and json.loads(original)["node_timeout"] == 2,
+          and json.loads(original)["node_timeout"] == M3_WALL,
           json.dumps({"unchanged": original == (r / "run.json").read_bytes()}))
 
 # ---------- M2 (est-xodi): the post-wait deadline RECHECK is load-bearing. ----------
@@ -378,13 +368,13 @@ check("M2: overrun returns honest typed ratelimit give-up, never a false done",
 # ---------- W4 (clamp READ, review 9b57b9c): the parked respawn inherits the ----------
 # ---------- REMAINING wall, not a fresh full fare. The run_child clamp that ----
 # ---------- main shipped (wf159c) must survive rebases: with a park that FITS ----
-# ---------- (interval 0.5 < the 2s wall) and the retry knob present (so the ----
+# ---------- (interval 0.5 < the 40s wall) and the retry knob present (so the ----
 # ---------- child env stamps its fare), spawn #2's recorded wall must be the ----
 # ---------- post-park remainder — strictly below the node's full timeout. ----
 (HOME / "fake.log").write_text("")
 att = HOME / "att-w4"; shutil.rmtree(att, ignore_errors=True)
 r = mk("w4-fresh-fare", [{"id": "a", "type": "agent", "goal": "GO w4-fresh-fare",
-                          "timeout": 2}],
+                          "timeout": 40}],
        ratelimit_interval=0.5, ratelimit_jitter=0.0, retry_budget=6,
        retry={"mode": "wall"})
 env = {"FAKE_MODE": "ratelimit", "FAKE_RL_FAILS": "1", "FAKE_ATTEMPT_DIR": str(att)}
@@ -395,8 +385,8 @@ check("W4: park happened and the respawn recovered (2 spawns, done)",
       spawns("GO w4-fresh-fare") == 2 and rec.get("status") == "done",
       f"spawns={spawns('GO w4-fresh-fare')} status={rec.get('status')}")
 check("W4: the parked respawn was GIVEN the remaining wall, never a fresh full "
-      "fare (fare #2 < node timeout 2)",
-      len(walls) == 2 and walls[0] == 2.0 and 0.05 <= walls[1] < 1.7,
+      "fare (fare #2 < node timeout 40)",
+      len(walls) == 2 and walls[0] == 40.0 and 0.05 <= walls[1] < 39.7,
       f"walls={walls}")
 check("W4: WORKFLOW_DONE", "WORKFLOW_DONE" in out, out[:60])
 

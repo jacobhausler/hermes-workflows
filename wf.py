@@ -2620,6 +2620,8 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             log(run, "node.rework_aborted", node=nid, to=tgt,
                 round=face["round"], why="carrier skipped")
             continue
+        if _st == "pending":                 # est-klztj: no live lane and no commit —
+            continue                         # the marker of a killed re-review: re-drive
         if _st not in ("done", "partial"):
             states[nid] = "running"          # mid-ladder provisional: hold position
             continue
@@ -16330,11 +16332,7 @@ def _mirror_park_ended(_pm):
     fixture: main-produced mirror, no top-level stamp). Same non-empty-string
     shape as tick's one-shot law: a settled reason stands, and the one record
     already stored decides — no migration, no second record."""
-    if _pm.get("state") in _PARK_ENDED_STATES:
-        return True
-    _w = _pm.get("watch")
-    return (isinstance(_w, dict) and isinstance(_w.get("settled"), str)
-            and bool(_w.get("settled")))
+    return wfcommon.park_mirror_ended(_pm)
 
 
 def _write_gate_machine_answer(run, gate, byid, rec, *, kind, routing_face, attempt=0):
@@ -18278,8 +18276,21 @@ def main(run_id):
             _relax = (_selfserve and _live()
                       and all(states.get(nid) in ("done", "skipped")
                               for nid in list(_live_ids)))
-            if _dh is not None and (not _live() or _relax) \
-                    and not _pre_maybe \
+            # est-oom0c: a lane can retire between the pass-head staleness
+            # guard and this re-entry's `_live()` reads, which leaves its
+            # `states` entry unsettled.  Re-check here, before the decision
+            # whether to serve the hold, not only inside the serve arm: when
+            # that arm is closed the pass goes on to the gate pick, which would
+            # park a ready check gate on the outdated sample without a pump.
+            # After a lane ended `partial`, its successor could then not start
+            # while the gate waited for it, and the gate timed out
+            # (legO-seam-partial pins this).  This is the only re-check here:
+            # past it no unsettled lane is left to retire.  Each continue
+            # consumes one retirement, so it cannot spin.
+            _can_serve = _dh is not None and (not _live() or _relax)
+            if _can_serve and _retired_after_sample():
+                continue
+            if _can_serve and not _pre_maybe \
                     and (_dh_answered is not None or _selfserve or _pick_gate is None):
                 if pump_mode:
                     # Same service predicate, pump scope, but the unwind is
@@ -18332,11 +18343,6 @@ def main(run_id):
                         return "serve_hold"
                     _dh = None   # dwell running or face unreadable: keep pumping
                 if _dh is not None:
-                    # est-aszfy legO: the `_live()` read above licensed this
-                    # park; a lane that retired while the receipt read ran must
-                    # re-pass before the plain hold parks over it.
-                    if _retired_after_sample():
-                        continue
                     _dhid = _dh["id"]
                     _dhkey = _gate_key(_dh, fp_memo)
                     _ans = wfcommon.gate_answer_valid(run, _dh, rs.byid)
@@ -19175,7 +19181,7 @@ _DOOR_MOD_NAME = "_hermes_workflows_door_cli"   # private bind, same law as _COM
 
 
 def _door_module(verb):
-    """The CLI verbs' ONE door load (validate/redrive/dispatch/gc): the sibling
+    """The CLI verbs' ONE door load (validate/redrive/dispatch): the sibling
     __init__.py, privately under `_DOOR_MOD_NAME`. A lone wf.py copy (no door
     beside it) is the verb's own honest refusal, printed with its prefix; a
     door that faults WHILE loading still raises, so the verb's own traceback is
@@ -19421,7 +19427,7 @@ if __name__ == "__main__":
                  if _rd_out.get("scheduled_redrive") else ""))
         sys.exit(0)
     # #692 slice 3: the engine dispatch verb rides the SAME door pipeline as
-    # redrive and gc — spec-load the sibling door and call
+    # redrive — spec-load the sibling door and call
     # handle({"action": "dispatch", ...}) verbatim (one door, one admission
     # path, no second launcher). `wf.py dispatch <spec.json>`: the spec file
     # is the dispatch args object MINUS `action` (graph|graph_path|from,
@@ -19538,65 +19544,6 @@ if __name__ == "__main__":
                                     "cap": _seat_pool_cap(_dg_seats, seed=None)},
                           "park": _dg_park}))
         sys.exit(0)
-    # est-orcj9.305: the ONE bounded gc verb rides the SAME door pipeline as
-    # redrive — spec-load the sibling door and call handle({"action": "gc"})
-    # verbatim (one door, one mode law, no second janitor). `wf.py gc` reports
-    # the plan; --apply cuts. The CLI invents no defaults of its own: omitted
-    # windows are the door's documented defaults.
-    if len(sys.argv) >= 2 and sys.argv[1] == "gc":
-        _gc = {"action": "gc"}
-        _gc_json = False
-        for _a in sys.argv[2:]:
-            if _a == "--apply":
-                _gc["apply"] = True
-            elif _a == "--json":
-                _gc_json = True
-            elif _a.startswith(("--grace-days=", "--age-days=", "--cap-bytes=",
-                                "--cold-store=")) or _a.startswith("--runs-root=") \
-                    or _a.startswith("--protect="):
-                _k, _v = _a.split("=", 1)
-                _key = {"--grace-days": "grace_days", "--age-days": "age_days",
-                        "--cap-bytes": "cap_bytes", "--cold-store": "cold_store",
-                        "--runs-root": "runs_roots", "--protect": "protect"}[_k]
-                if _key in ("runs_roots", "protect"):
-                    _gc.setdefault(_key, []).append(_v)
-                else:
-                    _gc[_key] = _v
-            else:
-                print(f"gc: unknown argument {_a!r} (usage: wf.py gc [--apply] "
-                      "[--grace-days=N] [--age-days=N] [--cap-bytes=N] "
-                      "[--cold-store=PATH] [--runs-root=PATH]... [--protect=NAME]... [--json])")
-                sys.exit(2)
-        _gc_door = _door_module("gc")
-        if _gc_door is None:
-            sys.exit(2)
-        _gc_out = json.loads(_gc_door.handle(_gc))
-        if not _gc_out.get("ok"):
-            print(f"REFUSED ({_gc_out.get('error_type', 'error')}: {_gc_out.get('error')})")
-            sys.exit(1)
-        if _gc_json:
-            print(json.dumps(_gc_out, ensure_ascii=False, default=str))
-            sys.exit(0)
-        _c = _gc_out["counts"]
-        print(f"gc: applied={_gc_out['applied']} roots={_gc_out['roots']} "
-              f"cold_store={_gc_out['cold_store']} "
-              f"scanned={_c['scanned']} terminal={_c['terminal']} "
-              f"work_cut={_c['work_cut']} whole_cut={_c['whole_cut']} "
-              f"payload_cut={_c['payload_cut']} archive_failed={_c['archive_failed']} "
-              f"in_grace={_c['in_grace']} protected={_c['protected']} "
-              f"live_or_husk={_c['live_or_husk']} non_run_id={_c['non_run_id']} "
-              f"bytes={_gc_out['bytes_reclaimed']} "
-              f"lanes(prunable={_gc_out['prunable_lanes']},pruned={_gc_out['pruned_lanes']})"
-              + (f" cuts_omitted={_gc_out['cuts_omitted']}" if _gc_out["cuts_omitted"] else ""))
-        for _row in _gc_out["cuts"]:
-            print(f"  {_row['cut']:>5} {_row['run_id']} reason={_row['exit_reason']} "
-                  f"bytes={_row['bytes']}"
-                  + (f" archive={_row.get('archive')}" if _row.get("archive") else "")
-                  + (f" ERROR={_row['error']}" if _row.get("error") else ""))
-        for _row in _gc_out["lanes"]:
-            print(f"  lane {_row['verdict']:>16} {_row['path']}"
-                  + (f" pruned={_row['pruned']}" if "pruned" in _row else ""))
-        sys.exit(0)
     # #474: the graph-lint entrypoint for heads with no `workflow` tool in reach
     # (CI, pre-commit, plain shells). Same door pipeline as action=validate — see
     # _cli_validate for the one-pipeline law and the exit-code contract.
@@ -19607,8 +19554,6 @@ if __name__ == "__main__":
               "| wf.py release-lock <run_id> | wf.py redrive <run_id> [--mode=<mode>] "
               "| wf.py dispatch <spec.json> "
               "| wf.py dispatch-gate <json> "
-              "| wf.py gc [--apply] [--grace-days=N] [--age-days=N] [--cap-bytes=N] "
-              "[--runs-root=PATH]... [--protect=NAME]... [--json] "
               "| wf.py recover <run_id> | wf.py tick "
               f"| {register_usage}"); sys.exit(2)
     # 5c37b19 guard 2 (belt-and-braces): a runner whose cwd was deleted mid-life dies

@@ -316,9 +316,21 @@ check("C1 grammar teaches the STATUS sub-clause", NEW_SUB in GRAMMAR)
 check("C2 the stale 'carries the superseded commit' phrase is gone",
       "an open round carries the superseded commit in the face's" not in GRAMMAR)
 _rw_lines = [ln for ln in GRAMMAR.splitlines() if "BONDED LOOP-BACK EDGE" in ln]
-check("C3 the rework law is one physical line (paragraph graft, not rewrite)",
+_rw_para = ""
+if len(_rw_lines) == 1:
+    _rw_all = GRAMMAR.splitlines()
+    _rw_i = _rw_all.index(_rw_lines[0])
+    _rw_parts = []
+    for _ln in _rw_all[_rw_i:]:
+        if not _ln.strip():
+            break
+        _rw_parts.append(_ln)
+    # The law is wrapped at sentence ends to stay under read_file's 2,000-char
+    # line cap; graft teeth read the whole paragraph, not one physical line.
+    _rw_para = " ".join(" ".join(_rw_parts).split())
+check("C3 the rework law is one paragraph (paragraph graft, not rewrite)",
       len(_rw_lines) == 1 and
-      all(kept in _rw_lines[0] for kept in (
+      all(kept in _rw_para for kept in (
           "A SECOND freeze exception is same-fixer carriers",
           "A carrier reworking a DIFFERENT target stays frozen",
           "neither re-derive (settle's or an abort's unfreeze) touches a "

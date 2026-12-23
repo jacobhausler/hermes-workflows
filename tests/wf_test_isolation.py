@@ -45,8 +45,10 @@ explicit path in the child — `importlib.util.spec_from_file_location(..., ROOT
 door. The S3 audit is text-based, so a string-embedded door counts as a writer
 and its pin must live inside that string.
 """
+import contextlib
 import os
 import sys
+import time
 from pathlib import Path
 
 try:  # the suite runs tests as scripts; make the repo root importable anyway
@@ -101,3 +103,47 @@ def install(door, env_key="WF_RUNS_ROOT"):
     if actual != expected:
         raise AssertionError(f"workflow test isolation: door resolved {actual!s}, expected {env_key}={expected!s}")
     return pinned
+
+
+class _AskedClock:
+    """A module's `time` with every requested sleep written down."""
+    def __init__(self, asked):
+        self._asked = asked
+
+    def sleep(self, seconds):
+        self._asked.append(seconds)
+        time.sleep(seconds)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+@contextlib.contextmanager
+def asked_sleep(module):
+    """Yield the list of sleeps `module` asks for while the block runs.
+
+    A test that times a call from outside also bills the machine: on a loaded
+    core a prompt reply reads as a slow one. The seconds the code ASKED to sleep
+    are its own decision and do not depend on the load."""
+    asked, real = [], module.time
+    module.time = _AskedClock(asked)
+    try:
+        yield asked
+    finally:
+        module.time = real
+
+
+def runs_still_busy(door, timeout=120.0):
+    """Wait until every run under the pinned root has its exit receipt and no
+    live runner; return the names that never got there (empty = all left).
+
+    `stop` answers before the runner is gone. A sandbox removed in between is
+    removed under a process that still writes its last records."""
+    deadline = time.monotonic() + timeout
+    while True:
+        busy = sorted(g.parent.name for g in door.runs_root().glob("*/graph.json")
+                      if not (g.parent / "runner_exit.json").exists()
+                      or door._common.runner_alive(g.parent))
+        if not busy or time.monotonic() >= deadline:
+            return busy
+        time.sleep(0.05)
