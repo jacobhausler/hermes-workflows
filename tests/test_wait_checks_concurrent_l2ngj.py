@@ -24,6 +24,7 @@ Real runner (wf.main) + fake hermes child. Graphs:
       after an earlier attempt exited non-zero (never the earlier exit).
   (14) a check that exited 0 before the deadline releases its gate even when
       its probe thread is still alive at the deadline.
+  (15) every_s counts from a probe's start, not from its finish.
 """
 import json
 import os
@@ -657,6 +658,37 @@ def parent_main():
     check(pm.get("state") == "released" and pm.get("last_exit") == 0,
           f"stored success: mirror released with exit 0 (state={pm.get('state')}, "
           f"last_exit={pm.get('last_exit')})")
+
+    # ---- (15) every_s COUNTS FROM THE PROBE'S START ----
+    # Load-free: the runner stamps its start before the child can log its own,
+    # so start-based next_at is never later than logged start + every_s, and a
+    # finish-based one is always later by at least the probe's own 1 s.
+    starts = home / "cadence-starts"
+    g = {"name": "cadence", "nodes": [
+        {"id": "chk_cad", "type": "gate",
+         "wait": {"until_argv": [
+             sys.executable, "-c",
+             "import sys,time; open(sys.argv[1],'a').write(str(time.time())+'\\n'); "
+             "time.sleep(1); sys.exit(1)", str(starts)],
+             "every_s": 2, "check_timeout_s": 20, "timeout_s": 60}}]}
+    run = mkrun("cadence", g)
+    cp = start_engine(run)
+    seen = {}
+
+    def polled():
+        m = parked(run, "chk_cad")
+        if isinstance(m.get("next_at"), (int, float)) and "probing_since" not in m:
+            seen.update(m)
+        return bool(seen)
+    wait_for(polled, 30)
+    (run / "stop.request").write_text("stop\n")
+    finish(cp, run)
+    at = [float(x) for x in starts.read_text().split()] if starts.exists() else []
+    n = seen.get("attempt") or 0
+    check(0 < n <= len(at) and seen["next_at"] <= at[n - 1] + 2,
+          f"cadence: next_at is probe start + every_s, not finish + every_s "
+          f"(attempt={n}, next_at - start="
+          f"{round(seen['next_at'] - at[n - 1], 2) if 0 < n <= len(at) else None})")
 
     print(f"{'FAILED' if fails else 'ALL'}: {ok} pass, {fails} fail")
     return 1 if fails else 0

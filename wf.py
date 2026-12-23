@@ -18495,7 +18495,10 @@ def main(run_id):
                     states[_ck[0]] = "done"
                     _armed_did = True
                     break
-                _cst["next_check"] = time.time() + _cst["every"]
+                # park_gate's cadence: every_s counts from the probe's START, so
+                # a check that takes d seconds is asked every max(d, every_s),
+                # never every d + every_s
+                _cst["next_check"] = _cst["probe_cur"]["t0"] + _cst["every"]
                 _cst["mnext"] = _cst["next_check"]
                 _pwc = _cst["pw_cfg"]
                 _cr = None
@@ -18643,7 +18646,7 @@ def main(run_id):
                 _cst["probing"] = True
                 _cst["probing_since"] = time.time()
                 _cst["probe_cur"] = {"budget": _cbudget, "src": _csrc,
-                                     "attempt": _cst["attempt"]}
+                                     "attempt": _cst["attempt"], "t0": _cnow}
                 _cst["probe_proc"] = None
                 _armed_check_mirror(_cst)      # probing_since: poll in flight
                 _cst["probe_thread"] = threading.Thread(target=_cprobe, daemon=True)
