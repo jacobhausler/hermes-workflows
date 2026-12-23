@@ -7286,22 +7286,63 @@ def publisher_gate_check(r, n, byid):
 # ONE request gets ONE loaded graph, ONE set of graph states (each with its own
 # efp memo — memo values are pure functions of one state) and ONE record map; and
 # between requests a small bounded cache keeps what was derived, keyed by what
-# really changed: a file's size and mtime. A refresh with nothing changed costs
-# one stat per file; a changed record recomputes only its own node.
+# really changed: a file's stamp (size, mtime, ctime, inode, content witness).
+# A refresh with nothing changed costs one stat per file; a changed record
+# recomputes only its own node.
 
 READ_CACHE_MAX_RUNS = 8
 READ_CACHE_MAX_RECORDS = 4096
 READ_CACHE_MAX_REASONS = 4096
 READ_CACHE_MAX_DEFS = 65536
 
+# A stamp is (size, mtime_ns, ctime_ns, ino, witness). The stat fields catch an
+# atomic replace (new inode) and any write whose clock tick moved; a same-size
+# rewrite inside ONE filesystem tick — or one that restores mtime — leaves them
+# equal, so an entry still INSIDE the filesystem-granularity window of now also
+# carries a digest of its bytes (bounded read). A same-size same-mtime rewrite
+# therefore invalidates every cache and the revision token. An aged entry
+# cannot repeat its tick (any later write moves ctime/mtime), so it keeps the
+# witness frozen from while it was hot and never re-reads the bytes.
+FS_STAMP_GRANULARITY_NS = 2_000_000_000      # covers 1 ms ext4 steps and 1 s filesystems
+FS_STAMP_WITNESS_MAX_BYTES = 4 * 1024 * 1024
+_FS_STAMP_WITNESS_MAX = 4096
+_FS_STAMP_WITNESS = {}
+_FS_STAMP_WITNESS_LOCK = threading.RLock()
+
 
 def _fs_stamp(p):
-    """(size, mtime_ns) of one file, or None when absent: the ONE change key."""
+    """The ONE change key of one file, or None when absent: (size, mtime_ns,
+    ctime_ns, ino, witness). `witness` is a content digest while the write can
+    still share a clock tick with now, and the frozen digest after that, so a
+    token stays stable across refreshes and a same-size same-mtime rewrite is
+    still a new stamp."""
     try:
         st = os.stat(p)
     except OSError:
         return None
-    return (st.st_size, st.st_mtime_ns)
+    raw = (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+    key = str(p)
+    now_ns = time.time_ns()
+    hot = (now_ns - max(st.st_mtime_ns, st.st_ctime_ns)) <= FS_STAMP_GRANULARITY_NS
+    witness = None
+    if hot:
+        if st.st_size <= FS_STAMP_WITNESS_MAX_BYTES:
+            try:
+                with open(p, "rb") as fh:
+                    witness = hashlib.sha256(fh.read()).hexdigest()[:16]
+            except OSError:
+                witness = None
+        if witness is not None:
+            with _FS_STAMP_WITNESS_LOCK:
+                if len(_FS_STAMP_WITNESS) >= _FS_STAMP_WITNESS_MAX:
+                    _FS_STAMP_WITNESS.clear()
+                _FS_STAMP_WITNESS[key] = (raw, witness)
+    else:
+        with _FS_STAMP_WITNESS_LOCK:
+            hit = _FS_STAMP_WITNESS.get(key)
+        if hit is not None and hit[0] == raw:
+            witness = hit[1]
+    return raw + (witness,)
 
 
 def graph_content_sha(graph):
@@ -7756,25 +7797,77 @@ class read_scope:
         return False
 
 
+READ_REVISION_FILES = ("graph.json", "amends.jsonl", "events.jsonl", "run.json",
+                       "runner_exit.json", "runner.lock", "runner.lease", "wf.pid",
+                       "stop.request", "abort.json", "spawn-ledger.jsonl",
+                       "budget_ledger.json")
+READ_REVISION_DIRS = ("nodes", "gates", "interruptions", "rework")
+
+
+def _json_rel_paths(root):
+    """Sorted relative paths of every *.json under one directory, recursive.
+    os.scandir: a 900-entry nodes dir walks in a few ms, Path.rglob an order
+    slower. Unreadable directories are honest absence, never an error."""
+    out = []
+    stack = [(str(root), "")]
+    while stack:
+        path, rel = stack.pop()
+        try:
+            it = os.scandir(path)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                r = f"{rel}/{e.name}" if rel else e.name
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append((e.path, r))
+                    elif e.name.endswith(".json") and e.is_file(follow_symlinks=False):
+                        out.append(r)
+                except OSError:
+                    continue
+    out.sort()
+    return out
+
+
+def _liveness_inputs(r):
+    """The NON-FILE inputs runner_alive judges, as one comparable value: the
+    kernel FLOCK rows for runner.lock (a held -> free flip moves no file stat),
+    the lease verdict (its heartbeat freshness crosses LEASE_STALE_S with no
+    write), and the wf.pid identity answer (a dead pid moves no stat). A
+    witness only — every reader still asks runner_alive for the verdict; this
+    is what lets the revision token notice a liveness change for free."""
+    r = Path(r)
+    lock = r / "runner.lock"
+    holders = []
+    if lock.exists():
+        pids = _ledger_pids_for(_proc_locks_index(), lock)
+        holders = "unreadable" if pids is None else sorted(pids)
+    lease = _lease_state(r)[0] if (r / RUNNER_LEASE).exists() else "absent"
+    pid_alive = _runner_pid_alive(r) if (r / "wf.pid").exists() else False
+    return (holders, lease, bool(pid_alive))
+
+
 def read_revision(r):
-    """The cheap 'anything new?' token of a run dir: a digest of the stats (size,
-    mtime_ns) of every file the overview reads — graph.json, amends.jsonl,
-    events.jsonl, run.json, runner_exit.json, nodes/*.json, gates/**/*.json, in
-    sorted order. Same stamps -> same token; one record rewritten -> a new one.
-    A stat per file, never a full read: the client asks with its last token and
+    """The cheap 'anything new?' token of a run dir: a digest of EVERY input the
+    overview reads — the file stamps of graph.json, amends.jsonl, events.jsonl,
+    run.json, runner_exit.json, runner.lock, runner.lease, wf.pid, stop.request,
+    abort.json, spawn-ledger.jsonl, budget_ledger.json plus every *.json under
+    nodes/, gates/, interruptions/ and rework/, in sorted order — AND the
+    liveness inputs (`_liveness_inputs`: kernel flock rows, lease verdict, pid
+    identity). Liveness has no file witness: a runner's flock release or a dead
+    pid moves no stat, so a token without it answered `unchanged` over a
+    live->interrupted flip. Same stamps and same liveness inputs -> same token;
+    one record rewritten -> a new one. The client asks with its last token and
     the server answers the tiny {unchanged: true} without deriving anything."""
     r = Path(r)
     parts = []
-    for name in ("graph.json", "amends.jsonl", "events.jsonl", "run.json", "runner_exit.json"):
+    for name in READ_REVISION_FILES:
         parts.append((name, _fs_stamp(r / name)))
-    for sub in ("nodes", "gates"):
-        try:
-            names = sorted(str(p.relative_to(r)) for p in (r / sub).rglob("*.json")
-                           if p.is_file())
-        except OSError:
-            names = []
-        for rel in names:
-            parts.append((rel, _fs_stamp(r / rel)))
+    for sub in READ_REVISION_DIRS:
+        for rel in _json_rel_paths(r / sub):
+            parts.append((f"{sub}/{rel}", _fs_stamp(r / sub / rel)))
+    parts.append(("liveness", _liveness_inputs(r)))
     blob = json.dumps(parts, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()[:16]
 

@@ -265,6 +265,108 @@ def t_between_requests():
         c.jload = jload
 
 
+def t_same_size_rewrite():
+    """est-043wk rework: a same-size rewrite that restores mtime is STILL a
+    change. ext4 timestamps advance in 1 ms steps, so (size, mtime) repeats
+    inside one tick; the witness digest catches it, the stamp carries
+    ctime/ino too, and every cache and the revision token move."""
+    g = graph_of([mk_node("n0"), mk_node("n1", after=["n0"])], defaults={"timeout": 600})
+    d = write_run("20990101-000112-samesize", g,
+                  records={"n0": rec_for(g, "n0", output={"v": "AAAA"})})
+    clear_read_cache()
+    ov1 = c.run_overview(d)
+    det1 = c.node_detail(d, "n0")
+    check("C7b the fixture starts with the old output",
+          det1.get("facts", {}).get("output") == {"v": "AAAA"})
+    p = d / "nodes" / "n0.json"
+    st0 = os.stat(p)
+    old = p.read_text()
+    new = old.replace('"AAAA"', '"BBBB"')
+    p.write_text(new)
+    os.utime(p, ns=(st0.st_atime_ns, st0.st_mtime_ns))   # same size AND same mtime
+    ov2 = c.run_overview(d)
+    det2 = c.node_detail(d, "n0")
+    check("C8a a same-size same-mtime rewrite moves the revision token",
+          ov2["revision"] != ov1["revision"], str(ov1["revision"]))
+    check("C8b the cached detail shows the new output, never the old",
+          det2.get("facts", {}).get("output") == {"v": "BBBB"},
+          str(det2.get("facts", {}).get("output")))
+    check("C8c a since token from before the rewrite answers the full overview",
+          "nodes" in c.run_overview(d, since=ov1["revision"]))
+    clear_read_cache()
+    fresh_ov = c.run_overview(d)
+    fresh_det = c.node_detail(d, "n0")
+    check("C8d cached overview and detail equal a fresh read after the rewrite",
+          ov2 == fresh_ov and det2 == fresh_det
+          and fresh_det["facts"]["output"] == {"v": "BBBB"})
+    # the atomic-replace writer shape: same size, same mtime, NEW inode
+    st1 = os.stat(p)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(old)
+    os.replace(tmp, p)
+    os.utime(p, ns=(st1.st_atime_ns, st1.st_mtime_ns))
+    ov4 = c.run_overview(d)
+    det4 = c.node_detail(d, "n0")
+    check("C9 a same-size same-mtime atomic replace is seen (no old output)",
+          ov4["revision"] != ov2["revision"]
+          and det4.get("facts", {}).get("output") == {"v": "AAAA"},
+          str(det4.get("facts", {}).get("output")))
+    # natural same-tick flips: every rewrite must move the token
+    seen = {ov4["revision"]}
+    for i in range(6):
+        cur = p.read_text()
+        nxt = cur.replace('"AAAA"', '"BBBB"') if '"AAAA"' in cur else cur.replace('"BBBB"', '"AAAA"')
+        stx = os.stat(p)
+        p.write_text(nxt)
+        os.utime(p, ns=(stx.st_atime_ns, stx.st_mtime_ns))
+        seen.add(c.run_overview(d)["revision"])
+    check("C10 every same-tick same-size rewrite moves the revision token",
+          len(seen) == 7, str(len(seen)))
+
+
+def t_liveness_revision():
+    """est-043wk rework: liveness has no file witness. A held flock reads
+    live/running; after its holder dies the SAME file stamps must NOT answer
+    {'unchanged': true} over the live -> interrupted flip."""
+    import fcntl
+    g = graph_of([mk_node("a"), mk_node("b", after=["a"])], defaults={"timeout": 600})
+    d = write_run("20990101-000113-live-token", g)
+    lock = d / "runner.lock"
+    fd = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        clear_read_cache()
+        ov_live = c.run_overview(d)
+        check("G1 a held runner.lock reads running/live",
+              ov_live["status"] == "running" and ov_live["runner_live"] is True,
+              str((ov_live["status"], ov_live["runner_live"])))
+        t_live = ov_live["revision"]
+        check("G2 a matching since token is unchanged while the lock is held",
+              c.run_overview(d, since=t_live)
+              == {"id": d.name, "revision": t_live, "unchanged": True})
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    ov_after = c.run_overview(d, since=t_live)
+    fresh = c.run_overview(d)
+    check("G3 releasing the lock moves the token (no unchanged on a liveness flip)",
+          isinstance(ov_after, dict) and "nodes" in ov_after
+          and ov_after["revision"] != t_live, str(ov_after)[:120])
+    check("G4 the post-release answer is the fresh interrupted overview",
+          ov_after == fresh and fresh["status"] == "interrupted"
+          and fresh["runner_live"] is False,
+          str((ov_after.get("status"), fresh.get("status"))))
+    t0 = fresh["revision"]
+    (d / "stop.request").write_text("stop\n")
+    t1 = c.read_revision(d)
+    check("G5 stop.request moves the revision token", t1 != t0)
+    (d / "stop.request").unlink()
+    (d / "interruptions").mkdir(exist_ok=True)
+    (d / "interruptions" / "a.json").write_text("{}")
+    t2 = c.read_revision(d)
+    check("G6 interruptions/ moves the revision token", t2 != t1)
+
+
 # ------------------------------------------------- D. delta amend rows
 def t_delta_shapes():
     g0 = graph_of([mk_node("a"), mk_node("b", after=["a"]), mk_node("c", after=["b"])],
@@ -487,6 +589,8 @@ t_memo()
 t_tainted()
 t_one_request()
 t_between_requests()
+t_same_size_rewrite()
+t_liveness_revision()
 t_delta_shapes()
 t_delta_ledger()
 t_overview_detail()

@@ -21,13 +21,22 @@ The same three builders are plain functions in the read model:
 
 ## The revision token
 
-`revision` is a digest of the file stats (size and mtime) the overview reads:
+`revision` is a digest of EVERY input the overview reads: the file stamps of
 `graph.json`, `amends.jsonl`, `events.jsonl`, `run.json`, `runner_exit.json`,
-`nodes/*.json` and `gates/**/*.json`. Same stamps, same token: the page sends
-the token it holds and the server answers the tiny unchanged reply from stats
-alone — no derivation, no node list on the wire. One record rewritten, one
-event appended or one amend appended changes the token and the next answer is
-the whole overview again.
+`runner.lock`, `runner.lease`, `wf.pid`, `stop.request`, `abort.json`,
+`spawn-ledger.jsonl`, `budget_ledger.json` and every `*.json` under `nodes/`,
+`gates/`, `interruptions/` and `rework/`, PLUS the liveness inputs (the kernel
+flock rows for `runner.lock`, the lease verdict, the `wf.pid` identity answer).
+Liveness has no file witness: a released flock or a dead pid moves no stat, so
+it is part of the token.
+
+A file stamp is size, mtime, ctime, inode and — while the write can still share
+a filesystem clock tick with now — a digest of the bytes, so a same-size rewrite
+that keeps or restores mtime is still a new stamp. Same stamps and same
+liveness, same token: the page sends the token it holds and the server answers
+the tiny unchanged reply without deriving anything, no node list on the wire.
+One record rewritten, one event appended, one amend appended or one liveness
+flip changes the token and the next answer is the whole overview again.
 
 ## Example answer
 
