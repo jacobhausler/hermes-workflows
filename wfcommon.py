@@ -9539,7 +9539,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     """Derived truth of a run dir: status, per-node status, held gate meta.
     status: pending|running|interrupted|held|done|partial|failed|stopped.
     'interrupted' has unfinished work but NO verified runner; only wait/release/amend
-    explicitly resume it. A later amend demotes a stopped run to interrupted.
+    explicitly resume it. A stopped run stays `stopped` after an amend, until the
+    wait that follows it boots a runner.
     'partial' (est-3acn) is a RunBudget-capped run that finalized gracefully:
     every committed output is preserved, the ledger names what never launched."""
     stored_graph = jload(r / "graph.json")

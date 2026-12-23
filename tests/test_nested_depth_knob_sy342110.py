@@ -835,7 +835,19 @@ env(HERMES_SESSION_ID=None, HERMES_UI_SESSION_ID=None)
 # predicate must REJECT the bullet with the clause cut, so the leg tests the law
 # rather than praying at a substring (est-sy342.141 FU-A).
 _DOC14 = (BUILD / "references" / "operations.md").read_text(encoding="utf-8")
-_BULL14 = next((ln for ln in _DOC14.splitlines() if "**The nesting-depth knob" in ln), "")
+_DOC14_LINES = _DOC14.splitlines()
+_BULL14_I = next((i for i, ln in enumerate(_DOC14_LINES)
+                  if "**The nesting-depth knob" in ln), -1)
+_BULL14 = ""
+if _BULL14_I >= 0:
+    _BULL14_PARTS = []
+    for _ln in _DOC14_LINES[_BULL14_I:]:
+        if not _ln.strip():
+            break
+        _BULL14_PARTS.append(_ln)
+    # The bullet is wrapped at sentence ends to stay under read_file's
+    # 2,000-char line cap; the predicate reads the full logical bullet.
+    _BULL14 = " ".join(" ".join(_BULL14_PARTS).split())
 _DEPTH_ONLY14 = re.compile(r"a depth-only `WF_RUN_DEPTH` pin[^;]*?\bIGNORED\b[^.]*?"
                            r"buys top-level depth", re.S)
 check(_BULL14 != "" and bool(_DEPTH_ONLY14.search(_BULL14)),

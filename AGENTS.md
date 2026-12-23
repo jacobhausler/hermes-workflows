@@ -193,7 +193,8 @@ publication guards, and crash recovery.
   (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|door_wait|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|not_sent|precondition|provider_400|quorum|quota_exhausted|ratelimit|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|session_create_failed|spawn|stale_graph|submit_outcome_unknown|timeout|transport|transport_exhausted|unresolved_model|viewer_disconnect`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
   class, not the prose; the exit-0-is-not-success settle law (`declared_failure`, transient
   sentinels) is in references/operations.md. `cancelled` (a `stop`, or a fan-out
-  straggler at quorum) is never a failure: the run reads `stopped`, and a `wait` re-drives it.
+  straggler at quorum) is never a failure. A straggler needs nothing. A stopped run
+  resumes with `amend`, then `wait`; `wait` alone leaves it stopped.
   Per-class law — signature -> where it surfaces -> the one documented repair —
   is [references/death-table.md](references/death-table.md): the ONE per-class
   text, one row per class, pinned to the code both ways
