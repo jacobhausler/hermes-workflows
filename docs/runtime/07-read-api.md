@@ -31,35 +31,35 @@ the whole overview again.
 
 ## Example answer
 
-`GET /api/plugins/hermes-workflows/runs/20261221-005443-estate-delivery/overview`
-(340 nodes, abridged to two nodes):
+`GET /api/plugins/hermes-workflows/runs/20990101-000340-fixture/overview`
+(340 nodes, abridged to two nodes; fixture ids):
 
 ```json
 {
-  "id": "20261221-005443-estate-delivery",
-  "name": "estate-delivery",
+  "id": "20990101-000340-fixture",
+  "name": "fixture",
   "status": "interrupted",
   "terminal": false,
   "runner_live": false,
-  "started": "2026-12-21T00:54:43+00:00",
+  "started": "2026-01-01T00:54:43+00:00",
   "updated": 1798040000.0,
-  "revision": "c5e961a50a365ad9",
+  "revision": "0123456789abcdef",
   "nodes_total": 340,
-  "nodes_done": 315,
+  "nodes_done": 314,
   "nodes_skipped": 1,
-  "counts": {"running": 0, "pending": 24, "failed": 0, "partial": 0},
+  "counts": {"running": 1, "pending": 23, "failed": 0, "partial": 0},
   "shared": {
-    "name": "estate-delivery",
-    "description": "estate delivery lap",
+    "name": "fixture",
+    "description": "a 340-node delivery lap",
     "concurrency": 4,
     "defaults": {"timeout": 3600, "max_turns": 80}
   },
   "nodes": [
-    {"id": "san_s0a", "type": "agent", "title": "san_s0a", "state": "done",
-     "after": [], "started": "2026-12-21T00:56:09+00:00", "ms": 348121},
-    {"id": "san_s1_waiter", "type": "gate", "title": "san_s1_waiter",
-     "state": "pending", "after": ["san_s1"],
-     "blocked_by": ["san_s1: pending"], "reason": "blocked: san_s1: pending"}
+    {"id": "step_one", "type": "agent", "title": "step_one", "state": "running",
+     "after": [], "started": "2026-01-01T00:56:09+00:00", "reason": "running"},
+    {"id": "wait_a", "type": "gate", "title": "wait_a",
+     "state": "pending", "after": ["step_one"],
+     "blocked_by": ["step_one: running"], "reason": "blocked: step_one: running"}
   ],
   "gates": {"a_gate": {"answer": "approve", "at": "2026-12-23T15:19:40+00:00"}}
 }
@@ -82,31 +82,31 @@ is NOT in the overview: it needs the amend timeline. The overview says
 After this overview, the page asks:
 
 ```text
-GET /api/plugins/hermes-workflows/runs/20261221-005443-estate-delivery/overview?since=c5e961a50a365ad9
+GET /api/plugins/hermes-workflows/runs/20990101-000340-fixture/overview?since=0123456789abcdef
 ```
 
 ```json
-{"id": "20261221-005443-estate-delivery", "revision": "c5e961a50a365ad9", "unchanged": true}
+{"id": "20990101-000340-fixture", "revision": "0123456789abcdef", "unchanged": true}
 ```
 
 and opens a node with
-`GET /api/plugins/hermes-workflows/runs/20261221-005443-estate-delivery/nodes/san_s0a/detail`:
+`GET /api/plugins/hermes-workflows/runs/20990101-000340-fixture/nodes/step_one/detail`:
 
 ```json
 {
-  "id": "20261221-005443-estate-delivery",
-  "node": "san_s0a",
-  "revision": "c5e961a50a365ad9",
+  "id": "20990101-000340-fixture",
+  "node": "step_one",
+  "revision": "0123456789abcdef",
   "state": "done",
   "type": "agent",
-  "title": "san_s0a",
-  "def": {"id": "san_s0a", "type": "agent", "goal": "…", "context": "…",
+  "title": "step_one",
+  "def": {"id": "step_one", "type": "agent", "goal": "…", "context": "…",
           "schema": {"required": ["ok"]}, "after": [], "timeout": 3600},
   "facts": {"output": {"ok": true}, "ms": 348121, "attempts": 1,
-            "started": "2026-12-21T00:56:09+00:00"},
+            "started": "2026-01-01T00:56:09+00:00"},
   "metrics": {"tokens_in": "…", "tokens_out": "…", "scope": "cumulative"},
   "ms": 348121,
-  "started": "2026-12-21T00:56:09+00:00"
+  "started": "2026-01-01T00:56:09+00:00"
 }
 ```
 

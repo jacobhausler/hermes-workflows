@@ -170,7 +170,7 @@ def two_state_run(rid):
 
 
 def t_one_request():
-    d, _ = two_state_run("20261223-000101-one-request")
+    d, _ = two_state_run("20990101-000101-one-request")
     clear_read_cache()
     jload = c.jload
     counts = {"graph": 0, "amends": 0}
@@ -225,7 +225,7 @@ def t_one_request():
 # ------------------------------------------------- C. bounded cache between requests
 def t_between_requests():
     g = graph_of([mk_node("n0"), mk_node("n1", after=["n0"])], defaults={"timeout": 600})
-    d = write_run("20261223-000102-cache", g, records={"n0": rec_for(g, "n0")})
+    d = write_run("20990101-000102-cache", g, records={"n0": rec_for(g, "n0")})
     clear_read_cache()
     jload = c.jload
     reads = []
@@ -317,8 +317,8 @@ def t_delta_ledger():
     delta = [{"at": at[0], **c.amend_row_body(g0, g1, anchor="first"), "base_revision": None, "cas": False},
              {"at": at[1], **c.amend_row_body(g1, g2, anchor="anchor"), "base_revision": None, "cas": False}]
     recs = {"a": rec_for(g0, "a"), "b": rec_for(g0, "b"), "c": rec_for(g0, "c")}
-    dl = write_run("20261223-000103-ledger-legacy", g2, legacy, recs)
-    dd = write_run("20261223-000104-ledger-delta", g2, delta, recs)
+    dl = write_run("20990101-000103-ledger-legacy", g2, legacy, recs)
+    dd = write_run("20990101-000104-ledger-delta", g2, delta, recs)
     check("D9 the delta ledger is smaller than the legacy one",
           (dd / "amends.jsonl").stat().st_size < (dl / "amends.jsonl").stat().st_size)
     clear_read_cache()
@@ -350,8 +350,8 @@ def t_delta_ledger():
                        **c.amend_row_body(g2, g3, anchor="anchor"), "base_revision": None, "cas": False}]
     all_legacy = legacy + [{"at": "2026-12-23T03:00:00+00:00", "old": g2, "new": g3,
                             "base_revision": None, "cas": False}]
-    dm = write_run("20261223-000105-ledger-mixed", g3, mixed, recs)
-    da = write_run("20261223-000106-ledger-alllegacy", g3, all_legacy, recs)
+    dm = write_run("20990101-000105-ledger-mixed", g3, mixed, recs)
+    da = write_run("20990101-000106-ledger-alllegacy", g3, all_legacy, recs)
     check("D16 a mixed log reads the same snapshots as its all-legacy twin",
           c._amend_snapshots(dm) == c._amend_snapshots(da) and len(c._amend_snapshots(dm)) == 3)
     check("D17 a mixed log explains staleness the same way",
@@ -361,7 +361,7 @@ def t_delta_ledger():
     # a malformed line breaks the anchor chain: a delta row after it cannot
     # resolve against a base that skipped the torn row and is skipped; the
     # whole-graph row after it stands on its own.
-    dk = write_run("20261223-000107-ledger-torn", g2, [], recs)
+    dk = write_run("20990101-000107-ledger-torn", g2, [], recs)
     (dk / "amends.jsonl").write_text(
         json.dumps({"at": at[0], **c.amend_row_body(g0, g1, anchor="first")}) + "\n"
         + "{not json\n"
@@ -372,7 +372,7 @@ def t_delta_ledger():
           len(snaps) == 2 and snaps[-1][2] == g2["nodes"], str(len(snaps)))
     # anchor probe
     check("D19 amend_ledger_anchor reports first / anchor for the two ledgers",
-          c.amend_ledger_anchor(RUNS / "20261223-000199-absent") == "first"
+          c.amend_ledger_anchor(RUNS / "20990101-000199-absent") == "first"
           and c.amend_ledger_anchor(dd) == "anchor")
 
 
@@ -391,7 +391,7 @@ def t_overview_detail():
                               "at": "2026-12-23T00:30:00+00:00"}}}
     ans = {"answer": "ship", "_def": efp_of(g0, "g1"),
            "fp_rule_version": c.FP_RULE_VERSION, "at": "2026-12-23T00:30:00+00:00"}
-    d = write_run("20261223-000108-overview", g0, records=recs, gates={"g1": ans})
+    d = write_run("20990101-000108-overview", g0, records=recs, gates={"g1": ans})
     clear_read_cache()
     ov = c.run_overview(d)
     row = {n["id"]: n for n in ov["nodes"]}
@@ -424,7 +424,7 @@ def t_overview_detail():
                    mk_node("c", after=["b"]),
                    mk_node("g1", type="gate", after=["a"], question="go?")],
                   defaults={"timeout": 600}, description="the run")
-    ds = write_run("20261223-000109-overview-stale", g1,
+    ds = write_run("20990101-000109-overview-stale", g1,
                    [{"at": "2026-12-23T01:00:00+00:00", "old": g0, "new": g1}], recs)
     clear_read_cache()
     ovs = c.run_overview(ds)
@@ -438,7 +438,7 @@ def t_overview_detail():
     # a long reason is bounded
     long_err = "E" * 500
     gl = graph_of([mk_node("a"), mk_node("b", after=["a"])], defaults={"timeout": 600})
-    dlong = write_run("20261223-000110-overview-long", gl,
+    dlong = write_run("20990101-000110-overview-long", gl,
                       records={"a": rec_for(gl, "a", status="failed", error=long_err)})
     ovl = c.run_overview(dlong)
     why = {n["id"]: n for n in ovl["nodes"]}["a"].get("reason") or ""
@@ -451,7 +451,7 @@ def t_door_act_status():
     door = importlib.import_module("__init__")
     import wf_test_isolation as _iso
     _iso.install(door)
-    d, _ = two_state_run("20261223-000111-door-status")
+    d, _ = two_state_run("20990101-000111-door-status")
     clear_read_cache()
     dc = door._common            # the door loads its OWN copy of wfcommon by path
     orig = dc._amend_rows
