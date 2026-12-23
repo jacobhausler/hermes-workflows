@@ -17343,11 +17343,20 @@ def main(run_id):
         # appends run.redriven, so the run no longer reads terminal), and a
         # direct CLI boot is unstamped.
         if _boot_status in ("done", "partial", "failed"):
-            # The durable verdict must still be ON DISK: a redrive deletes
-            # runner_exit.json and appends run.redriven while the preserved
-            # node records can keep run_state at `failed` until the redriven
-            # runner runs — that boot is the redrive itself, not a duplicate.
-            if (wfcommon.runner_exit_read(run) or {}).get("outcome") == _boot_status:
+            # The durable verdict must still be ON DISK and no resume intent may
+            # be newer than it: a redrive deletes runner_exit.json, unlinks the
+            # failed record, appends run.redriven and spawns — but the dying
+            # predecessor can write its runner_exit.json AFTER that unlink (it
+            # was still leaving the fence), which reads back as a durable
+            # failed verdict and would retire the redrive's own boot. The newest
+            # execution-boundary event (w2-15 vocabulary) being run.redriven is
+            # that unconsumed intent: this boot IS the redrive.
+            _bnd = next((e.get("event") for e in reversed(wfcommon.tail_events(run))
+                         if e.get("event") in ("run.started", "run.resumed",
+                                               "run.redriven", "run.released",
+                                               "run.reloaded")), None)
+            if _bnd != "run.redriven" and \
+                    (wfcommon.runner_exit_read(run) or {}).get("outcome") == _boot_status:
                 emit(f"WORKFLOW_{_boot_status.upper()} {run_id} (run already finalized)")
                 return _boot_status
         if _boot_status == "stopped":
