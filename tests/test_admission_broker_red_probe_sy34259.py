@@ -414,16 +414,29 @@ try:
     # ---- (R2) the spacing-slot and elapsed-wall legs (operator R2): a
     # probe that will not pass must not move the shared spacing slot, and
     # the "can this fit" check reads the wall ACTUALLY elapsed since this
-    # gate call began, not the scheduled park. REAL clock, injected short
+    # gate call began, not the scheduled park. VIRTUAL clock, injected short
     # parks, shipped spacing constant. RED at the held head: it stored the
     # slot before the fit check and cut the fit against the scheduled park.
+    # est-7ub5o: on the real clock R2a2 bet that L2 and L3 reach their
+    # decisions within 1.5 s of L1's pass. A loaded runner took longer, no gap
+    # was owed any more, and the leg had nothing left to measure (run 2789
+    # attempt 2 shard 3: spaced=[] r3=None). Only the door's own parks move
+    # this clock, so the gap owed is one exact number. Forced with a 5 s reply
+    # stall at the refused probe's finish: the base reads 5 s elapsed and
+    # goes red with that same shape; the virtual clock stays at 0.65 s.
     wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
     RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
-    seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
-          line(t_now - 3, "create_failed")])
-    r_1 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 7, 1, 10, lambda: False)
-    slot_1 = wfmod._ADMISSION_BROKER_PROBE_PASS_S           # L1 passed with no gap owed
-    r_2 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 8, 1, 0.7, lambda: False)
+    seed([line(VT_EPOCH + 700 - k, "create_failed") for k in (5, 4, 3)])
+    sys.modules["time"] = wfmod.time = _VT(time, VT_EPOCH + 700.0)
+    try:
+        r_1 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 7, 1, 10, lambda: False)
+        slot_1 = wfmod._ADMISSION_BROKER_PROBE_PASS_S       # L1 passed with no gap owed
+        r_2 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 8, 1, 0.7, lambda: False)
+        slot_2 = wfmod._ADMISSION_BROKER_PROBE_PASS_S
+        RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
+        r_3 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 9, 1, 10, lambda: False)
+    finally:
+        sys.modules["time"], wfmod.time = _sm_time, _wf_time
     check("(R2a1) the first probe passes; the second, refused for lack of "
           "wall AFTER its park, does NOT move the shared spacing slot (the "
           "slot still marks L1's real pass). L2 err=%s"
@@ -431,18 +444,16 @@ try:
           r_1 is None and slot_1 is not None
           and r_2 is not None and r_2.get("error_class") == "door_wait"
           and "probe spacing" in r_2.get("error", "")
-          and wfmod._ADMISSION_BROKER_PROBE_PASS_S == slot_1,
-          f"slot_1={slot_1} now={wfmod._ADMISSION_BROKER_PROBE_PASS_S} r2={r_2}")
-    RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
-    r_3 = wfmod._admission_broker_gate_wait(RUN_DIR, NODE, 9, 1, 10, lambda: False)
+          and slot_2 == slot_1,
+          f"slot_1={slot_1} slot_2={slot_2} r2={r_2}")
     spaced3 = [e for e in evs_of(RUN_DIR) if e.get("event") == "door.park"
                and e.get("signal") == "probe_spacing"]
     check("(R2a2) a probe with enough wall after a REFUSED probe waits only "
-          "the gap owed to the last REAL pass (spacing event park_s <= the "
-          "shipped 1.5 s, not 1.5 s behind a pass that never happened; "
-          "refusing at the fit gate must not invent debt)",
+          "the gap owed to the last REAL pass (the shipped 1.5 s less the "
+          "0.35 s and 0.5 s parked since then, not 1.5 s behind a pass that "
+          "never happened; refusing at the fit gate must not invent debt)",
           r_3 is None and len(spaced3) == 1
-          and spaced3[0]["park_s"] <= 1.55,
+          and abs(spaced3[0]["park_s"] - (1.5 - 0.35 - 0.5)) < 0.01,
           f"spaced={spaced3} r3={r_3}")
     wfmod._ADMISSION_BROKER_PROBE_PASS_S = None
 
@@ -670,11 +681,11 @@ def mk_run(name, nodes, seats_dir, **meta):
     (r / "run.json").write_text(json.dumps(m))
     return r
 
-def wf_run(name, extra_env, timeout):
+def wf_run(name, extra_env, timeout, launch=(str(BUILD / "wf.py"), "run")):
     env = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
                FAKE_LOG=str(HOME / "fake.log"), **extra_env)
     try:
-        subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", name],
+        subprocess.run([sys.executable, *launch, name],
                        env=env, capture_output=True, text=True, timeout=timeout)
         return True
     except subprocess.TimeoutExpired:
@@ -695,6 +706,18 @@ def spawns_of(r):
 # carries ONE third-party row (runner "prior"): a red at the gate instant
 # must not depend on which sibling death stamps first (a third-party row is
 # ordinary ledger life; the probe decision reads storm ts, never runner).
+# est-7ub5o: the leg owns its time window. With the shipped 1.5 s spacing and a
+# 12 s wall, the third probe had 1.2 s to spare before the door refused it, and
+# the start gaps had 0.5 s to spare. The real runner now runs with a 2 s park,
+# an 8 s spacing and a 60 s wall; the shipped constant keeps its own pin (B2).
+# Measurements: the red claim-file gaps were 0.884 s (run 2789 attempt 2, shard
+# 3) and 0.808 s (run 2794, shard 3). An 8 s spacing gives 7.0 s of room above
+# the 1.0 s bar: with a 5.6 s / 5.0 s child-start stall the base claim gap is
+# 0.89 s (RED) while the fixed Popen gaps stay 8 s (GREEN).
+LAUNCH_F = ("-c", f"import sys; sys.path.insert(0, {str(BUILD)!r}); import wf; "
+                  "wf._ADMISSION_BROKER_PARK_MAX_S = 2.0; "
+                  "wf._ADMISSION_BROKER_PROBE_SPACING_S = 8.0; "
+                  "wf.main(sys.argv[1])")
 seats_f = HOME / "seats-f"
 shutil.rmtree(seats_f, ignore_errors=True)
 seats_f.mkdir(parents=True)
@@ -702,7 +725,7 @@ seats_f.mkdir(parents=True)
 (seats_f / wfc.ADMISSION_BROKER_FILE_NAME).write_text(line(t_now - 10, "create_failed",
                                                runner="prior") + "\n")
 r_f = mk_run("dp59-fan", [{
-    "id": "f", "type": "agent", "goal": "REVIEW dp59 base", "timeout": 12,
+    "id": "f", "type": "agent", "goal": "REVIEW dp59 base", "timeout": 60,
     "schema": SCHEMA,
     "fanout": {"items": [{"q": f"dp{i}"} for i in range(3)],
                "quorum": 3,
@@ -713,23 +736,27 @@ finished = wf_run("dp59-fan", {"WF_SEATS_DIR": str(seats_f),
                                "FAKE_CREATE_FAILS": "3",
                                "FAKE_CREATE_SHARED": "1",
                                "FAKE_ATTEMPT_DIR": str(HOME / "att-f")},
-                  timeout=120)
+                  timeout=240, launch=LAUNCH_F)
 rec_f = rec_of(r_f, "f")
 items_f = rec_f.get("output", {}).get("all_results") or []
 evs_f = evs_of(r_f)
 probe_ts = sorted(e["ts"] for e in evs_f if e.get("event") == "door.probe")
-# ACCEPT(3) measures SPACING at the children themselves: the fake's O_EXCL
-# claim files in claims/shared/N are born at the child's real start (N=0,1,2
-# are the dying burst; N=3,4,5 are the three retried creates). door.probe
-# event times are the gate's intent, not the spawn — the law is about starts.
+# ACCEPT(3) measures SPACING at the children themselves: the runner's spawn
+# ledger holds each child's launch instant (`started_ns`, taken as Popen
+# returns; the last three rows are the three retried creates). door.probe event
+# times are the gate's intent, not the spawn — the law is about starts. The
+# fake's O_EXCL claims (N=3,4,5) prove that the retried creates really ran;
+# their mtimes also carry the child's own interpreter start (est-7ub5o).
 claim_f = HOME / "att-f" / "claims" / "shared"
 # ITEM 2 (fixture): an absent claim file means that retried create never
 # started — that is a named RED, not a crash. The first hold died here with an
 # uncaught FileNotFoundError while COLLECTING timestamps, which reads as an
 # engine fault instead of the door refusing a child.
 missing_f = [n for n in (3, 4, 5) if not (claim_f / str(n)).is_file()]
-starts_f = sorted((claim_f / str(n)).stat().st_mtime for n in (3, 4, 5)) \
-    if not missing_f else []
+starts_f = [ns / 1e9 for ns in sorted(
+    row["started_ns"] for row in map(json.loads, (r_f / "spawn-ledger.jsonl")
+                                     .read_text().splitlines())
+    if row.get("role") == "child")[3:]]
 led_f = [json.loads(l) for l in
          (seats_f / wfc.ADMISSION_BROKER_FILE_NAME).read_text().splitlines()]
 own_f = [x for x in led_f if x.get("runner") == "dp59-fan"]
@@ -750,7 +777,7 @@ check("(F) ACCEPT(1)+(3): three simultaneous create deaths with DEFAULT retries 
                                 v.get("error_class")) for k, v in by_q.items()},
                   "spawns": spawns_of(r_f)})[:400])
 check("(F2) ACCEPT(3): the three probe passes exist and the three retried "
-      "creates' ACTUAL child starts (claim-file birthtimes, not door.probe "
+      "creates' ACTUAL child starts (Popen instants, not door.probe "
       "event times) are pairwise >= 1.0 s apart — the retried creates of one "
       "run start in different seconds",
       len(probe_ts) == 3 and not missing_f and len(starts_f) == 3

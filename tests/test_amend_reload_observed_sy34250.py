@@ -190,16 +190,26 @@ check("T2 the durable write stands regardless", (r2 / "restart.request").exists(
 r3, g3 = base_run("run-inert")
 (r3 / "restart.request").write_text("1")   # residue; nothing will re-run
 os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "5"   # would bite if the wait ran
-t0 = time.monotonic()
+# est-7ub5o: this leg used to time the whole reply (< 3.0 s) and so also billed
+# the machine: on a loaded runner the door's own work took 5.9 s with no watch
+# at all (red run 2789 attempt 2 shard 15: 5.91 s against 3.0 s). The watch
+# call itself is the law; the sleep the reply ASKED for pins the rest of the
+# sentence (the 0.75 s grace, nothing else). Forced with a 5 s commit stall on
+# this run: base 10.8 s RED, this leg green.
+watched3 = []
+_real_watch = door._await_graph_reloaded
+door._await_graph_reloaded = lambda *a, **kw: watched3.append(kw) or _real_watch(*a, **kw)
 setattr(door, "runner_alive", ALIVE)
 try:
-    out3 = door.act_amend({"run_id": "run-inert", "graph": g3})   # byte-identical
+    with _iso.asked_sleep(door) as asked3:
+        out3 = door.act_amend({"run_id": "run-inert", "graph": g3})   # byte-identical
 finally:
     setattr(door, "runner_alive", _real_alive)
+    door._await_graph_reloaded = _real_watch
     os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "0.6"
-dt = time.monotonic() - t0
 check("T3 no will_rerun -> no reload watch (reply within the grace window only)",
-      dt < 3.0 and out3.get("will_rerun") == [], f"{dt:.2f}s {out3.get('will_rerun')}")
+      not watched3 and sum(asked3) < 1.0 and out3.get("will_rerun") == [],
+      f"watched={watched3} asked={sum(asked3):.2f}s {out3.get('will_rerun')}")
 check("T3 inert copy unchanged", "nothing scheduled to re-run" in out3.get("applies", ""),
       out3.get("applies"))
 
@@ -269,17 +279,16 @@ check("T6 'nan' is rejected too", _v == door.AMEND_RELOAD_WAIT_S, repr(_v))
 os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "inf"
 r6, g6 = base_run("run-inf-bound")
 setattr(door, "runner_alive", ALIVE)   # alive, never consumes
-t0 = time.monotonic()
 try:
-    out6 = door.act_amend({"run_id": "run-inf-bound", "graph": heal_graph(g6)})
+    with _iso.asked_sleep(door) as asked6:   # est-7ub5o: same law as T3
+        out6 = door.act_amend({"run_id": "run-inf-bound", "graph": heal_graph(g6)})
 finally:
     setattr(door, "runner_alive", _real_alive)
     os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "0.6"
-dt6 = time.monotonic() - t0
 check("T6 paused runner under env=inf answers bounded with the honest copy "
       "(held head hangs here — the deadline-defeat red)",
-      dt6 < 5.0 and "not observed inside the handoff window"
-      in out6.get("applies", "").lower(), f"{dt6:.2f}s {out6.get('applies')}")
+      sum(asked6) < 5.0 and "not observed inside the handoff window"
+      in out6.get("applies", "").lower(), f"asked={sum(asked6):.2f}s {out6.get('applies')}")
 
 # ---- T7: the reload credited is the one that consumed THIS request -----------
 # The former append/stat-gap leg, re-ruled under identity binding. With an
