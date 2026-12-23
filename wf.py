@@ -12131,7 +12131,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                HERMES_WF_STEER_CURSOR=steer_cur,
                HERMES_WF_STEER_HWM=str(steer_hwm),
                HERMES_WF_STEER_NODE=str(node["id"]),
-               HERMES_WF_STEER_INDEX=("" if index is None else str(index)),
                HERMES_WF_STEER_SPAWN=str(spawn_no),
                # HOLD49 #3: this is the exact graph snapshot used by the runner;
                # an unprovable snapshot is deliberately carried as empty.
