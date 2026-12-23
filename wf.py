@@ -17724,6 +17724,7 @@ def main(run_id):
     _ready_rank = {}
     _pass_obs = {}             # est-043wk: per-node (stamp, state, rec) across passes
     _idle_pass = {}            # est-043wk: the last pass's idle-live snapshot
+    _fail_obs = {}             # est-043wk: last pass-head failed observation signature per node
     _pass_no = [0]
     _gate_phase = {}           # (gate id, fingerprint) -> announced/deferred/parked
     _gate_announced = set()    # (gate id, fingerprint) already announced this runner
@@ -17768,6 +17769,13 @@ def main(run_id):
             return None
         out.sort()
         return tuple(out)
+
+    def _fstamp(path):
+        try:
+            _fst = os.stat(path)
+            return (_fst.st_ino, _fst.st_size, _fst.st_mtime_ns)
+        except OSError:
+            return None
 
     def _is_timer_wait(n):
         w = n.get("wait") if isinstance(n, dict) else None
@@ -18294,7 +18302,35 @@ def main(run_id):
                 # est-sy342.36: pass-head observation hands off — the
                 # cascade record is the durable pending fact, the drain
                 # worker makes the send (see _notify_node_failure).
-                _notify_node_failure(run, n["id"], handoff=True)
+                # est-043wk: a static failed board re-ran this observation
+                # every pass (graph.json reload, node_rec/efp, fingerprint and
+                # wake rev). The key the observer writes is a pure function of
+                # the record fields, the graph bytes and the amendment
+                # generation (which moves with graph.json/events.jsonl), and
+                # its only other input is the cascade ledger — so when all of
+                # those are unchanged the call is a no-op; the pass-head drain
+                # request above still runs every pass (the durable drain).
+                if not _pure_reader:
+                    _notify_node_failure(run, n["id"], handoff=True)
+                else:
+                    _fnid = n["id"]
+                    _frs = (rs.sha, _fstamp(run / "graph.json"),
+                            _fstamp(run / "events.jsonl"),
+                            _fstamp(_notice_path(run, "cascade.json")),
+                            (_obs_rows.get(_fnid) or (None,))[0],
+                            (rec or {}).get("status"), (rec or {}).get("error_class"),
+                            (rec or {}).get("efp"), (rec or {}).get("skey"),
+                            (rec or {}).get("attempts", 0))
+                    if _fail_obs.get(_fnid) != _frs:
+                        _notify_node_failure(run, _fnid, handoff=True)
+                        _fail_obs[_fnid] = (rs.sha, _fstamp(run / "graph.json"),
+                                            _fstamp(run / "events.jsonl"),
+                                            _fstamp(_notice_path(run, "cascade.json")),
+                                            (_obs_rows.get(_fnid) or (None,))[0],
+                                            (rec or {}).get("status"),
+                                            (rec or {}).get("error_class"),
+                                            (rec or {}).get("efp"), (rec or {}).get("skey"),
+                                            (rec or {}).get("attempts", 0))
             if st in ("done", "partial"): outputs[n["id"]] = (rec or {}).get("output")  # #4: partial output IS output
             # e68544a37be37657; est-ggqs: a validate-clamped harvest is the node's
             # own vouched `done` — its declared schema already held the answer.
@@ -19355,9 +19391,26 @@ def main(run_id):
         if _live():
             # est-043wk: record the idle-live snapshot the next pass may take.
             _idle_pass.clear()
+            # MF1: a gate the pick would act on that has no phase entry yet
+            # (a second ready timer/hold/when-false gate behind a deferred
+            # hold) means the board is not idle — the pick must run first.
+            _unphased_ready = False
+            if _idle_phases_ok():
+                for _gn in rs.nodes:
+                    if (wfcommon.kind(_gn).spawns is False
+                            and states.get(_gn["id"]) == "pending"
+                            and deps_ok(_gn)
+                            and (not _gn.get("requires") or deps_res(_gn))
+                            and _phase(_gn) is None):
+                        _unphased_ready = True
+                        break
+            # MF2: an unchanged failed board is still an idle-live board: its
+            # observers are change-gated above and partial/capped records keep
+            # the full pass (release and budget decisions read them).
             _clean = (_pure_reader
-                      and not any(st in ("failed", "partial") for st in states.values())
-                      and not _capped and _idle_phases_ok()
+                      and not any(st == "partial" for st in states.values())
+                      and not _capped and not _unphased_ready
+                      and _idle_phases_ok()
                       and not any(v[1] is not None
                                   for v in _pass_obs.get("faces", {}).values()))
             if _clean:

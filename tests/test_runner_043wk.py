@@ -279,9 +279,202 @@ def t_live_runner():
                 pass
 
 
+# ---- E. review MF1: ready gates behind a deferred hold ----------------------
+def t_gate_ready_behind_hold():
+    nodes = [
+        {"id": "holdgap", "type": "gate", "after": ["prep"], "question": "ok?",
+         "options": ["yes", "no"]},
+        {"id": "timer0", "type": "gate", "after": ["prep"], "wait": {"wait_s": 2}},
+        {"id": "hold2", "type": "gate", "after": ["prep"], "question": "again?",
+         "options": ["yes", "no"]},
+        {"id": "skipgate", "type": "gate", "after": ["prep"],
+         "when": "out.prep.status == 'never'", "on_skip": "prune"},
+        {"id": "long", "type": "agent", "goal": "SLEEP 25", "timeout": 600},
+        {"id": "prep", "type": "agent", "goal": "quick prep", "timeout": 600},
+    ]
+    g = {"name": "gate-ready", "nodes": nodes}
+    d = write_run("gate-ready", g, {})
+    flog = HOME / "fake-gate-ready.log"
+    flog.write_text("")
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("HERMES_") and k not in ("WF_RUNS_ROOT", "PYTHONPATH")}
+    env.update({"HERMES_HOME": str(HOME), "WF_RUNS_ROOT": str(RUNS),
+                "FAKE_LOG": str(flog), "WORKFLOW_CHILD_MANAGED": "0",
+                "WORKFLOW_SPAWN_SPACING_S": "0"})
+    p = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "gate-ready"],
+                         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True)
+    try:
+        timer_done = hold2_announced = skipped = long_running = False
+        t1 = time.time()
+        while time.time() - t1 < 12:
+            try:
+                t_rec = json.loads((d / "nodes" / "timer0.json").read_text())
+            except Exception:
+                t_rec = {}
+            if t_rec.get("status") == "done":
+                timer_done = True
+            evs = []
+            if (d / "events.jsonl").exists():
+                for line in (d / "events.jsonl").read_text().splitlines():
+                    try:
+                        evs.append(json.loads(line))
+                    except Exception:
+                        continue
+            hold2_announced = hold2_announced or any(
+                e.get("event") == "gate.held" and e.get("node") == "hold2" for e in evs)
+            try:
+                s_rec = json.loads((d / "nodes" / "skipgate.json").read_text())
+            except Exception:
+                s_rec = {}
+            skipped = skipped or s_rec.get("status") == "skipped" or any(
+                e.get("event") == "gate.skipped" and e.get("node") == "skipgate" for e in evs)
+            try:
+                l_rec = json.loads((d / "nodes" / "long.json").read_text())
+            except Exception:
+                l_rec = {}
+            if l_rec.get("status") == "running":
+                long_running = True
+            if timer_done and hold2_announced and skipped and long_running:
+                break
+            if p.poll() is not None:
+                break
+            time.sleep(0.1)
+        check("C6 ready timer behind a deferred hold parks and releases while the lane lives",
+              timer_done and long_running, str(t_rec)[:120])
+        check("C7 second ready hold behind a deferred hold announces while the lane lives",
+              hold2_announced and long_running)
+        check("C8 ready when-false gate behind a deferred hold skips while the lane lives",
+              skipped and long_running)
+        (d / "stop.request").write_text("1")
+        try:
+            out = p.communicate(timeout=20)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out = p.communicate()[0]
+        check("C8b stop marker still ends the gate-ready runner",
+              "WORKFLOW_STOPPED" in (out or ""), (out or "")[-300:])
+    finally:
+        if p.poll() is None:
+            p.kill()
+            try:
+                p.wait(timeout=5)
+            except Exception:
+                pass
+
+
+# ---- F. review MF2: a static failed board is an idle board -------------------
+def t_failed_board_idle():
+    chain = []
+    for i in range(240):
+        n = {"id": f"f{i:03d}", "type": "agent", "goal": f"filler {i}", "timeout": 600}
+        if i:
+            n["after"] = [f"f{i - 1:03d}"]
+        chain.append(n)
+    nodes = chain + [
+        {"id": "bad", "type": "agent", "goal": "bad one", "after": ["f239"], "timeout": 600},
+        {"id": "main", "type": "agent", "goal": "SLEEP 25", "timeout": 600},
+        {"id": "after_main", "type": "agent", "goal": "blocked", "after": ["main"],
+         "timeout": 600},
+    ]
+    g = {"name": "fail-idle", "nodes": nodes}
+    recs = {n["id"]: done_rec(g, n["id"]) for n in chain}
+    bad = {"status": "failed", "error_class": "precondition", "error": "blocked",
+           "efp": efp_of(g, "bad"), "fp_rule_version": c.FP_RULE_VERSION,
+           "attempts": 0, "ms": 5}
+    recs["bad"] = bad
+    d = write_run("fail-idle", g, recs)
+    logp = HOME / "notify-calls.log"
+    logp.write_text("")
+    wrapper = HOME / "run_wrapped.py"
+    wrapper.write_text(
+        "import sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import wf\n"
+        "import os\n"
+        "_orig = wf._notify_node_failure\n"
+        "def _wrapped(run, node_id, handoff=False):\n"
+        "    with open(os.environ['CALL_LOG'], 'a') as f:\n"
+        "        f.write(node_id + chr(10))\n"
+        "    return _orig(run, node_id, handoff=handoff)\n"
+        "wf._notify_node_failure = _wrapped\n"
+        "wf.main(sys.argv[2])\n")
+    flog = HOME / "fake-fail-idle.log"
+    flog.write_text("")
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("HERMES_") and k not in ("WF_RUNS_ROOT", "PYTHONPATH")}
+    env.update({"HERMES_HOME": str(HOME), "WF_RUNS_ROOT": str(RUNS),
+                "FAKE_LOG": str(flog), "CALL_LOG": str(logp),
+                "WORKFLOW_CHILD_MANAGED": "0", "WORKFLOW_SPAWN_SPACING_S": "0"})
+    p = subprocess.Popen([sys.executable, str(wrapper), str(BUILD), "fail-idle"],
+                         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True)
+    try:
+        casc = d / "notices" / "cascade.json"
+        settled = False
+        t0 = time.time()
+        while time.time() - t0 < 12:
+            try:
+                cdoc = json.loads(casc.read_text())
+            except Exception:
+                cdoc = {}
+            try:
+                main_rec = json.loads((d / "nodes" / "main.json").read_text())
+            except Exception:
+                main_rec = {}
+            if cdoc.get("bad", {}).get("notified") is True and main_rec.get("status") == "running":
+                settled = True
+                break
+            if p.poll() is not None:
+                break
+            time.sleep(0.1)
+        check("C9 failed record is observed and its cascade settles while the lane lives",
+              settled, str(cdoc.get("bad")) if 'cdoc' in locals() else "")
+        time.sleep(1.0)
+        base_calls = len(logp.read_text().splitlines())
+        c0, t0 = _cpu_seconds(p.pid), time.monotonic()
+        time.sleep(2.5)
+        cpu = _cpu_seconds(p.pid) - c0
+        wall = time.monotonic() - t0
+        duty = cpu / wall if wall > 0 else 0
+        new_calls = len(logp.read_text().splitlines()) - base_calls
+        check("C10 unchanged failed board costs no repeated observer calls",
+              new_calls <= 1, f"calls={new_calls}")
+        check("C11 unchanged failed board stays under 25% of a core while it waits",
+              duty < 0.25, f"cpu={cpu:.3f}s wall={wall:.2f}s duty={duty:.2f}")
+        bad2 = dict(bad, attempts=1)
+        (d / "bad.rec.tmp").write_text(json.dumps(bad2))
+        os.replace(d / "bad.rec.tmp", d / "nodes" / "bad.json")
+        t1 = time.time()
+        changed = False
+        while time.time() - t1 < 4:
+            if len(logp.read_text().splitlines()) > base_calls + new_calls:
+                changed = True
+                break
+            time.sleep(0.05)
+        check("C12 a changed failed record re-runs its observation", changed)
+        (d / "stop.request").write_text("1")
+        try:
+            out = p.communicate(timeout=20)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out = p.communicate()[0]
+        check("C12b stop marker still ends the failed-board runner",
+              "WORKFLOW_STOPPED" in (out or ""), (out or "")[-300:])
+    finally:
+        if p.poll() is None:
+            p.kill()
+            try:
+                p.wait(timeout=5)
+            except Exception:
+                pass
+
+
 t_inbox_cache()
 t_rework_equiv()
 t_live_runner()
+t_gate_ready_behind_hold()
+t_failed_board_idle()
 
 print("FAILS", len(FAILS), *(FAILS or ()))
 sys.exit(1 if FAILS else 0)
