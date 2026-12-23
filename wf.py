@@ -2483,6 +2483,15 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                     for cid in _rework_freeze_ids(rs.byid, n):
                         if states.get(cid) in ("done", "partial", "skipped", "pending"):
                             states[cid] = "running"
+                    # est-x6v14: the carrier and its target are provisional
+                    # round work too while a lane still holds a live-id. Mark
+                    # them running like the frozen cone so a lane that retires
+                    # later in this pass trips `_retired_after_sample()` (live
+                    # at the pass-head sample, running now, no longer live) and
+                    # re-passes: no pass may close `graph stuck` with the round
+                    # face unopened and a rework round due.
+                    states[nid] = "running"
+                    states[tgt] = "running"
                     continue
                 face = {"to": tgt,
                         "max_iters": rw.get("max_iters", wfcommon.REWORK_DEFAULT_ITERS),
