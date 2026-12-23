@@ -13,6 +13,15 @@ Real runner (wf.main) + fake hermes child. Graphs:
       fast one releases while the slow probe is still in flight.
   (3) two check gates where the second parks after an amend reload: the first
       is still polled and releases after the reload.
+  (4) a check gate timing out at its deadline, plus the overdue status face.
+  (5)-(7) operator release, stop and the deadline kill the in-flight probe
+      (and leave no probing_since, with the killed probe's own evidence).
+  (8)-(10) amend removal, amend change and a reload mid-probe kill the old
+      probe and re-arm cleanly.
+  (11) parked-check CPU stays near main's while a probe is in flight.
+  (12)-(13) the deadline landing mid-probe records the killed probe as the
+      timed-out attempt's evidence: a first attempt, and a second attempt
+      after an earlier attempt exited non-zero (never the earlier exit).
 """
 import json
 import os
