@@ -2122,7 +2122,18 @@ ECHO_KEYS = _NODE_SHARED_KEYS | {"output",
 # the stdout (or `read_file`) value parsed per `parse`. Closed key set — an
 # exec node has no goal/tools/schema; it runs a command, never a model.
 EXEC_KEYS = _NODE_SHARED_KEYS | {"argv", "cwd", "timeout", "stdin", "parse",
-             "read_file", "expect_exit"}
+             "read_file", "expect_exit", "env"}
+# Approval of exec nodes (maintainer point 2, 2.9.2): each exec node runs only
+# after the door recorded a per-run approval bound to its exact argv, cwd,
+# environment NAMES and stdin; the runner re-verifies and refuses otherwise.
+# The child gets ONLY this fixed short list (when set in the runner env, with
+# the two run pins always set from the run dir) plus the node's declared `env`
+# names, copied from the runner env. Values are never stored or displayed.
+EXEC_ENV_FIXED = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ",
+                  "HERMES_HOME", "HERMES_WF_RUN_DIR", "HERMES_WF_RUN_ID")
+EXEC_ENV_DECLARED_MAX = 16
+EXEC_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+APPROVALS_FILE = "approvals.json"
 # The exec node's bounds: the wall default/cap (the command runs synchronously
 # at the scheduler pass head, so the cap stays small), the stdin ceiling, the
 # bounded per-stream capture (head+tail with an explicit truncation marker), the
@@ -3841,6 +3852,15 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                                               and 0 <= x <= 255 for x in ee)):
                 E(nid, "expect_exit", "expect_exit must be a non-empty list of exit codes "
                                       "(integers 0..255)")
+            en = n.get("env")
+            if en is not None and (not isinstance(en, list) or not en
+                                   or len(en) > EXEC_ENV_DECLARED_MAX
+                                   or not all(isinstance(x, str) and EXEC_ENV_NAME_RE.fullmatch(x)
+                                              for x in en)
+                                   or len(set(en)) != len(en)):
+                E(nid, "env", f"env must be a list of 1..{EXEC_ENV_DECLARED_MAX} unique "
+                              "environment variable names (letters, digits, underscore; "
+                              "not starting with a digit)")
         osk = n.get("on_skip")
         if osk is not None and n.get("type") in ("gate", "agent"):   # est-l2ey: gate|agent (echo/join: closed-key check already rejected it)
             if osk not in ("pass", "prune"):
@@ -4329,6 +4349,7 @@ NESTED_GRAMMAR_MIN_VERSION = {
     "exec.parse": "2.9.0",
     "exec.read_file": "2.9.0",
     "exec.expect_exit": "2.9.0",
+    "exec.env": "2.9.2",
     "include[].after": "2.9.0",
     "fanout.quorum_mode=settle": "2.9.0",
 }
@@ -7974,6 +7995,154 @@ def _exec_relpath_ok(v):
     if v.startswith(("/", "~")) or any(ch in v for ch in "~${}"):
         return False
     return ".." not in Path(v).parts
+
+
+# ---------- command-node approval descriptors + rows (2.9.2) ----------
+# The door asks BEFORE a run exists and stores one approved row per exec node
+# under <run>/approvals.json; the runner recomputes the descriptor from the
+# bytes it is about to execute and requires a row whose hash matches exactly.
+# Bound: exact argv (order included), cwd, environment variable NAMES and
+# stdin content. Kind-generic so `until_argv` can reuse it when that follow-up
+# lands; only exec nodes are enforced here.
+
+def exec_approval_env_names(node):
+    """Sorted env names an exec node's command receives: the fixed list plus
+    the node's declared `env` names (names only; values never stored)."""
+    names = set(EXEC_ENV_FIXED)
+    declared = node.get("env") if isinstance(node, dict) else None
+    if isinstance(declared, list):
+        names.update(x for x in declared if isinstance(x, str))
+    return sorted(names)
+
+
+def command_approval_descriptor(kind, argv, *, cwd="", env_names=(), stdin=""):
+    """The exact command identity a person approves. No node id, no graph name,
+    no env values: identical commands share one prompt and one hash."""
+    stdin = stdin or ""
+    return {"kind": str(kind), "argv": [str(a) for a in (argv or [])],
+            "cwd": cwd or "", "env": sorted(set(env_names or ())),
+            "stdin_sha256": (hashlib.sha256(stdin.encode("utf-8")).hexdigest()
+                             if stdin else "")}
+
+
+def command_approval_hash(desc):
+    blob = json.dumps({"v": 1, **desc}, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def exec_approval_descriptor(node):
+    return command_approval_descriptor(
+        "exec", node.get("argv") or [], cwd=node.get("cwd") or "",
+        env_names=exec_approval_env_names(node), stdin=node.get("stdin") or "")
+
+
+def exec_approval_hash(desc):
+    return command_approval_hash(desc)
+
+
+def exec_env_missing_names(node, base_env=None):
+    """Declared `env` names (not fixed, not pinned) absent from `base_env`."""
+    base = os.environ if base_env is None else base_env
+    declared = node.get("env") if isinstance(node, dict) else None
+    out = []
+    for name in declared or []:
+        if not isinstance(name, str) or name in EXEC_ENV_FIXED:
+            continue
+        if name not in base:
+            out.append(name)
+    return sorted(set(out))
+
+
+def exec_child_env(node, run_dir, base_env=None):
+    """The exec child's EXACT environment: fixed list (present entries) with the
+    run dir/id pinned, plus declared names copied from `base_env`. Raises
+    ValueError naming any declared name absent from `base_env` (fail closed —
+    never a silent omission)."""
+    base = os.environ if base_env is None else base_env
+    run = Path(run_dir)
+    out = {}
+    for name in EXEC_ENV_FIXED:
+        if name == "HERMES_WF_RUN_DIR":
+            out[name] = str(run)
+        elif name == "HERMES_WF_RUN_ID":
+            out[name] = run.name
+        elif name in base:
+            out[name] = base[name]
+    missing = exec_env_missing_names(node, base)
+    if missing:
+        raise ValueError("declared env variable(s) missing from the runner environment: "
+                         + ", ".join(missing))
+    for name in (node.get("env") or []):
+        if isinstance(name, str) and name not in EXEC_ENV_FIXED:
+            out[name] = base[name]
+    return out
+
+
+def approvals_file(run):
+    return Path(run) / APPROVALS_FILE
+
+
+def approvals_read(run):
+    """Rows from <run>/approvals.json; absent or unreadable reads as [] (the
+    runner then refuses — fail closed, never an implicit approval)."""
+    p = approvals_file(run)
+    if not p.is_file():
+        return []
+    try:
+        data = jload(p, {})
+    except Exception:
+        return []
+    rows = data.get("rows") if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        return []
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def approvals_write(run, rows):
+    """Atomic write of the approval rows (deterministic order)."""
+    clean = sorted((dict(r) for r in rows if isinstance(r, dict)),
+                   key=lambda r: (str(r.get("node_id", "")), str(r.get("hash", ""))))
+    record_io.write(approvals_file(run),
+                    json.dumps({"version": 1, "rows": clean}, ensure_ascii=False))
+
+
+def approvals_exec_row(run, node_id, hash_):
+    for row in approvals_read(run):
+        if row.get("node_id") == node_id and row.get("hash") == hash_:
+            return row
+    return None
+
+
+def approvals_record_exec(run, node_id, desc, hash_, decision="approved", at=None, rule_key=""):
+    """Add/replace the row for (node_id, hash) in approvals.json and return it."""
+    row = {"node_id": node_id, "hash": hash_, "argv": list(desc.get("argv") or []),
+           "cwd": desc.get("cwd") or "", "env": list(desc.get("env") or []),
+           "stdin_sha256": desc.get("stdin_sha256") or "",
+           "approved_at": at or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+           "rule_key": rule_key, "decision": decision}
+    rows = [r for r in approvals_read(run)
+            if not (r.get("node_id") == node_id and r.get("hash") == hash_)]
+    rows.append(row)
+    approvals_write(run, rows)
+    return row
+
+
+def approval_row_matches(row, desc):
+    """True only for an approved row whose stored fields equal this descriptor."""
+    return (isinstance(row, dict) and row.get("decision") == "approved"
+            and list(row.get("argv") or []) == list(desc.get("argv") or [])
+            and (row.get("cwd") or "") == (desc.get("cwd") or "")
+            and sorted(row.get("env") or []) == sorted(desc.get("env") or [])
+            and (row.get("stdin_sha256") or "") == (desc.get("stdin_sha256") or ""))
+
+
+def exec_approval_ok(run, node):
+    """True only when a row for this node id matches the recomputed descriptor
+    hash AND carries the same argv/cwd/env-names/stdin digest, decision approved."""
+    desc = exec_approval_descriptor(node)
+    hash_ = exec_approval_hash(desc)
+    return approval_row_matches(approvals_exec_row(run, node.get("id"), hash_), desc)
 
 
 def wait_spec_ok(w, *, admission=True):

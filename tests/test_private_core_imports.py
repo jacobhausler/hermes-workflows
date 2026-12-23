@@ -98,6 +98,18 @@ ALLOW_LIST = {
     ("__init__.py", "hermes_cli.models.cached_provider_model_ids"):
         "_provider_listing and the ping child's catalog leg: except Exception -> "
         "None -> _alive_after_echo degrades to liveness: unknown, never dead/block",
+    # est-kd6xb (maintainer point 2): exec-node approval asks stock Hermes' human
+    # approval gate. No public plugin API exposes request_tool_approval (only the
+    # gateway resolvers are published); approval.gate is canonical and
+    # tools.approval is the shim fallback for older cores. Both are lazy, guarded
+    # imports inside _approval_gate_callable; ImportError/exception returns
+    # (None, reason) and _gate_exec_approvals fails closed with
+    # exec_approval_required before any write or run.
+    ("__init__.py", "approval.gate.request_tool_approval"):
+        "_approval_gate_callable: try/except -> (None, reason); door fails closed "
+        "(exec_approval_required), pinned by test_exec_approval.py",
+    ("__init__.py", "tools.approval.request_tool_approval"):
+        "same helper's shim fallback for older cores; same guard and fail-closed path",
     # est-av3oj W3-S1 (c′): the door asks Hermes for authenticated provider names
     # instead of reading credential stores itself (plugin-catalog rule 11). The
     # import lives in the killable probe child; the call is time-bounded, the child
