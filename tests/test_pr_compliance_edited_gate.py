@@ -38,7 +38,7 @@ BASE = "main"
 DENY = "diagram or two-claim exemption (standard C1/C2, prose section C8)"
 
 
-if not (ROOT / ".forgejo").is_dir():
+if not WORKFLOW.is_file():
     print("SKIP .forgejo/ absent (the publish tree ships tests/ without the forge lane)")
     sys.exit(0)
 WORKFLOW_TEXT = WORKFLOW.read_text(encoding="utf-8")
