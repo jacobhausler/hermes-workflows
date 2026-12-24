@@ -5,6 +5,70 @@ release it describes. Paths named below (`tests/…`, `scripts/…`) are that tr
 addresses, not members of the current release ZIP; links are still resolved by
 tests/test_docs_surface_drift.py. -->
 
+## 2.9.3
+
+- Judge five timing-sensitive CI legs by the engine's recorded order and time instead of wall windows: poll-storm C4 re-stamps fold demand after the slow release, C1-defaults gives its extend-not-kill child its own wider window and reads the recorded death, terminal-handoff R19 latches the runner pause with a release file, wallkill R3 drops the driver wall for the recorded proof window, and sched legK accepts the closed skip-cascade interleaving.
+
+- fix(stop, steer): wake/cancel failures keep the real exception class instead of
+  a bare `transport_error`; runner-exit cancels dial before interpreter shutdown
+  and re-dial unresolved turns up to a bound; stop and status name the gateway
+  turns still running; a live steer that Hermes core refuses (`unsupported_control`)
+  queues in the run inbox instead of joining the running turn.
+
+- Read side for large runs: `wfcommon._efp` keeps every un-tainted ancestor value in the memo, and one request shares one loaded graph, one set of graph states and their memos (`ReadCtx`/`read_scope`) across `run_state`, `node_facts`, `explain_stale` and the door's `act_status`; a bounded process cache keyed by the file stamps (size, mtime, ctime, inode, plus a content witness while a write can still share a clock tick) makes a refresh with nothing changed cost a stat per file, and the amend timeline behind stale reasons keeps each distinct node definition once, under one byte budget for the process, built once when several requests arrive together.
+  * `amends.jsonl` rows after the first carry a `delta-v1` payload of what changed instead of two whole graphs; the reader resolves both row forms for snapshots, stale reasons, commit repair, revision tokens and application evidence, and old rows are never rewritten.
+  * New read answers `runs/<id>/overview` (+ `?since=<revision>`), `runs/<id>/nodes/<nid>/detail` and `wfcommon.read_revision`; the full `runs/<id>` answer is unchanged. The revision token also moves on a runner liveness change (the lock probe's word when the kernel ledger names no holder).
+
+- Large runs (>120 nodes) now open as a summary: counts of what runs, waits or is held, failed or finished; attention rows in a windowed list; finished parts folded by phase/prefix with counts and one-click open; node search by name; node detail fetched only when opened. A held gate marks its node held and shows its answer controls (inline options or the answer door). Small runs keep today's full answer and graph canvas.
+  * The run page reads `runs/<id>/overview` first and refreshes with the revision token; unchanged answers touch nothing, unchanged nodes/defs/cards are reused so only changed nodes redraw, and a slow answer pushes the next request out (4x, 60 s cap). The route resolves a run dir without a full `run_state` derivation so an unchanged refresh is at most 50 ms of server work. An old gateway without `/overview` falls back to `/runs/<id>`, still renders the summary and opens nodes from that full answer.
+  * The chat card's expanded view shows the same compact summary for large runs and never requests the full graph; the rail/tray mini graph shows the same summary instead of every node pill.
+
+- Runner waiting cost: the scheduler pass reuses the graph table's own efp memo across passes and a stamp-keyed record, rework-face and inbox read cache; an idle pass where no record, running interruption claim, gate answer/mirror/held face, rework face or live lane changed returns from the stat comparison alone, while any change or due timer falls through to the full pass with the same order, stale set and timers. A ready gate the pick would act on (one without a phase entry behind a deferred hold) always gets its pick before an idle exit is recorded; a static failed board takes the idle exit too, with the pass-head failure observation change-gated on the failed record, graph bytes, amendment generation and cascade ledger while the cascade drain still runs every pass.
+
+- fix(runner): the stop and steer repairs hold for every kind of worker, in
+  process and out of process alike — reasons keep the exception class,
+  runner-exit cancels are bounded and re-dialled, and stop and status name the
+  turns still running.
+
+- A run can no longer finish twice. When a slow runner start overlapped the
+  moment the old runner took the run back and finished it, the late runner
+  wrote a second `run.resumed` and `run.done`. A runner started by the door now
+  leaves a finished run alone, unless a stop, an amend or a redrive is waiting.
+  A check gate no longer reports a healthy check as killed. A last attempt that
+  the gate's deadline cut short, with less than its own budget and less than one
+  `every_s` left, does not count: the last finished attempt stays on record. If
+  that short attempt succeeds, the gate still releases. A check that had already
+  exited when the deadline landed keeps its own exit code. A first attempt, or
+  one that had a full `every_s`, is still recorded as killed (-9).
+
+- Steer reaches a running managed workflow child at its next tool boundary.
+  Hermes core refuses `session.steer` for managed workers (`unsupported_control`)
+  and drops runner `HERMES_WF_*` pins from served children, so a steer to a live
+  managed child queued and waited for a next start that usually never came. The door now addresses one inbox line to that exact run/node/index/launch-attempt and
+  launched spawn title (the title carries the per-spawn skey nonce, so a fresh-skey
+  retry at attempt 0 is a different addressee; index normalized to int including
+  single-live fan-out items; node/index resolved from the graph's legal node ids
+  rather than a dotted-stem guess), and the plugin's
+  `transform_tool_result` hook resolves the child from its session title, reads the
+  run inbox (one stat per tool call after a cached session resolution that never
+  caches a read fault or uncommitted identity), and appends the line once in a
+  self-describing OUT-OF-BAND marker from the run's owner while quoting marker
+  lookalikes from tool output. Placement is checked against core's live registrant
+  snapshot: when another registrant is ordered ahead, the hook claims nothing and
+  the line stays re-offerable. Delivery logs `steer.delivered` with its time and id;
+  bake and prompt drain skip delivered ids and addressed lines; a line for an ended
+  spawn/node/attempt or at run close logs `steer.not_delivered` via the worker hook,
+  the retry ladder's spawn-end sweep before a fresh-skey retry starts, or the
+  runner's commit/close sweep, and the door's reply says queued for the next tool
+  boundary accordingly. A workflow child may not call the steer action (refused
+  before any inbox write or steer event), and a session-scoped `pre_tool_call` fence
+  refuses workflow-child writes to the run's `inbox.jsonl` and `events.jsonl` so
+  children cannot forge owner-labeled steer lines.
+
+- Skip duplicate CI runs for an unchanged pull-request head: ci.yml names its
+  pull_request types explicitly and pr-compliance skips title-only edited events
+  (no body or base-ref change), while ready_for_review and new heads still run.
+
 ## 2.9.2
 
 - engine: graph_fingerprint documents and pins last-wins handling of malformed duplicate-id graphs (earlier duplicates ignored; such graphs are refused by admission validation).
