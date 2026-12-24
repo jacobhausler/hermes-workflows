@@ -45,12 +45,13 @@ def extract_gate():
     return textwrap.dedent(m.group(1))
 
 
-GATE = extract_gate()
+GATE = None
 checks = []
 
 if not WORKFLOW.is_file():
     print("SKIP .forgejo/ absent (the publish tree ships tests/ without the forge lane)")
     sys.exit(0)
+GATE = extract_gate()
 
 
 def check(label, cond, detail=""):
