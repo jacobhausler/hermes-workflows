@@ -128,6 +128,39 @@ and opens a node with
 }
 ```
 
+## Desktop page (part 3)
+
+A run with more than `LARGE_RUN_NODES` (120) nodes renders the overview first:
+counts of what runs, waits, failed and finished; the attention rows (running,
+failed/partial, held, then waiting) in a windowed list that only draws the
+visible rows; folded phase groups by the node id's leading family token (a wide
+numeric phase breaks into 100-node bands) with counts, opened with one click;
+and a search box that matches a node name. Opening a row fetches that node's
+`detail` once and merges it into the existing node panel. A run holding a gate
+marks that gate node `held` (word, tone, counts, attention rank and group
+counts) and renders the same answer surface as the small-run graph card:
+declared options inline when they hold one row, else the `Answer in detail`
+door (the one `GateModal`). Small runs keep today's full answer and graph
+canvas. The chat card's expanded view renders the same summary in compact form
+and never requests the full run; its collapsed line is unchanged.
+
+`runQuery` reads `/runs/<id>/overview` first; on an old gateway (404) it falls
+back to `/runs/<id>` and renders the same summary from the full answer; a node
+opened from that fallback renders from the already-loaded full defs/facts
+without asking for `/nodes/<nid>/detail`. The first answer is remembered per
+run; a refresh sends `?since=<revision>`, and `{"unchanged": true}` returns the
+previous object without touching the graph. The route resolves the run dir
+without a full `run_state` derivation (the single-root fast path is the
+resolved dir; a two-root host keeps the view-yield pick by reading only the
+candidate's `graph.json`), so an unchanged refresh stays under the 50 ms server
+budget.
+Node entries, graph defs and panel cards are reused by object identity, so a
+refresh redraws only the rows that changed. The refresh interval stays 4 s when
+answers are fast and multiplies a slow answer's wall time by four (capped at
+60 s); a request never overlaps the previous one. The graph layout (depth
+columns) is computed once per graph structure when the read lands, not during
+render.
+
 ## Where the cost went
 
 The read model keeps one loaded graph, one set of graph states (one amend
