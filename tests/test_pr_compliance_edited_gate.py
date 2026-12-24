@@ -38,20 +38,20 @@ BASE = "main"
 DENY = "diagram or two-claim exemption (standard C1/C2, prose section C8)"
 
 
+if not (ROOT / ".forgejo").is_dir():
+    print("SKIP .forgejo/ absent (the publish tree ships tests/ without the forge lane)")
+    sys.exit(0)
+WORKFLOW_TEXT = WORKFLOW.read_text(encoding="utf-8")
+
+
 def extract_gate():
-    wf = WORKFLOW.read_text(encoding="utf-8")
-    m = re.search(r"python3 - <<'PY'\n(.*?)\n\s*PY\n", wf, re.S)
+    m = re.search(r"python3 - <<'PY'\n(.*?)\n\s*PY\n", WORKFLOW_TEXT, re.S)
     assert m, "gate python block not found in pr-compliance.yml"
     return textwrap.dedent(m.group(1))
 
 
-GATE = None
-checks = []
-
-if not WORKFLOW.is_file():
-    print("SKIP .forgejo/ absent (the publish tree ships tests/ without the forge lane)")
-    sys.exit(0)
 GATE = extract_gate()
+checks = []
 
 
 def check(label, cond, detail=""):
