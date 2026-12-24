@@ -207,6 +207,18 @@ check("no host bind for ledgers (jobs can land on different hosts)", "/runs" not
 
 ABS_PATH = re.compile(r"(?<![\w:/])/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+")
 ALLOWED_ABS = {"/dev/null"}
+# est-5k3dv.11.16: ci-image.yml runs on the dispatched kaniko builder image
+# (hwci-img, no container: block, no host mount). Kaniko 1.23.2 keeps only its
+# /kaniko tree and mounted paths across stages and needs the runner image's HOME
+# kept with --ignore-path, so those container-image paths (and the apt conf
+# written for the first stage) are not host paths. The literal-host-path
+# mutation below still uses a path outside these prefixes and stays red.
+CONTAINER_IMAGE_KEEP = ("/kaniko", "/home/ubuntu", "/etc/apt/apt.conf.d")
+
+
+def _container_image_path(p):
+    return (p in CONTAINER_IMAGE_KEEP
+            or any(p.startswith(k + "/") for k in CONTAINER_IMAGE_KEEP))
 # A path that starts by expanding a variable is a host path too: the review's
 # other spelling of the F2(a) hole was `cp "$D.tgz" "$HOME/ci-ledgers/"`, which a
 # literal-absolute scan cannot see (est-mwm7b.13 FU-3). The roots below are the
@@ -301,7 +313,8 @@ def written_paths(text):
 
 def host_path_offences(text):
     """the paths a step names that the contract does not allow."""
-    return written_paths(text) - ALLOWED_ABS
+    return {p for p in (written_paths(text) - ALLOWED_ABS)
+            if not _container_image_path(p)}
 
 
 for path, text in ((CI, ci), (IMG, img)):
@@ -522,10 +535,11 @@ def wf_file_offences(text, want_runners):
     return out
 
 
-# CI jobs run on `hwci` (one Nomad alloc per job, no docker socket); only the
-# image build needs the host daemon, on `hwci-build`.
+# CI jobs run on `hwci` (one Nomad alloc per job, no docker socket); the image
+# build runs on `hwci-img` (est-5k3dv.11.16): a dispatched forgejo-build-job
+# allocation of the kaniko builder image, still no docker socket.
 for _p in workflow_files(WF_DIR):
-    _want = {"hwci-build"} if _p == IMG else {"hwci"}
+    _want = {"hwci-img"} if _p == IMG else {"hwci"}
     for _rule, _offence in wf_file_offences(_p.read_text(encoding="utf-8"), _want).items():
         check(f"{_p.name}: {_rule}", _offence is None, _offence or "")
 

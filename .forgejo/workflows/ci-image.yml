@@ -1,8 +1,9 @@
 # ci-image — build and push the hw-ci image (.forgejo/image/Dockerfile) to the
-# forge container registry (est-mwm7b). Runs on the repo's image-build runner
-# (label hwci-build) inside the docker CLI image, talking to that host's daemon
-# through the socket (docker-outside-of-docker). CI jobs on `hwci` never get a
-# docker socket: each is a Nomad batch alloc OF this image.
+# forge container registry (est-mwm7b). est-5k3dv.11.16: runs on `hwci-img`, a
+# dispatched forgejo-build-job allocation of git.hausler.cc/haus/hwci-build —
+# kaniko executor inside the allocation, NO host docker socket, NO host folder.
+# CI jobs on `hwci` never get a docker socket: each is a Nomad batch alloc OF
+# this image.
 # The pin comes from .github/workflows/ci.yml, the one place it is written.
 # After a push, the printed digest is the image the ops dispatcher pins
 # (ops/nomad/jobs/forgejo-dispatch.nomad.hcl, profile hwci); every job that runs
@@ -19,11 +20,8 @@ on:
 
 jobs:
   build-push:
-    runs-on: hwci-build
-    timeout-minutes: 30
-    container:
-      image: docker@sha256:2357639ad1ea7d0194134bf3292622fd4e562483966ed674e5d7c945b5f3b28d
-      options: --volume=/var/run/docker.sock:/var/run/docker.sock
+    runs-on: hwci-img
+    timeout-minutes: 60
     env:
       REGISTRY_USER: hwci-publish
     defaults:
@@ -57,14 +55,32 @@ jobs:
           test -n "$PIN"
           # The registry answers on the instance's public name (caddy, https);
           # GITHUB_SERVER_URL is the runner's LAN connection URL (plain http),
-          # which the docker daemon refuses for a registry.
+          # which the docker daemon refused for a registry.
           HOST=git.hausler.cc
           REF="$HOST/${GITHUB_REPOSITORY%%/*}/hw-ci"
           TAG=$(printf '%s' "$PIN" | cut -c1-12)-$(printf '%s' "$GITHUB_SHA" | cut -c1-12)
-          printf '%s' "$REGISTRY_TOKEN" | docker login "$HOST" -u "$REGISTRY_USER" --password-stdin
-          docker build --build-arg HERMES_PIN="$PIN" --build-arg VCS_REF="$GITHUB_SHA" \
-            -t "$REF:$TAG" .forgejo/image
-          docker push "$REF:$TAG"
-          DIG=$(docker buildx imagetools inspect "$REF:$TAG" | awk '/^Digest:/{print $2}')
+          # kaniko 1.23.2 (no daemon): executor, auth file and digest under
+          # /kaniko — the one tree its DeleteFilesystem keeps between stages
+          # (the Dockerfile has a node stage before the final python stage) —
+          # and the runner HOME (this checkout, the act workdir) kept with
+          # --ignore-path. There is no --docker-config flag: auth is DOCKER_CONFIG.
+          KANIKO_BIN=/kaniko/kaniko-executor
+          mkdir -p /kaniko/docker
+          [ -x "$KANIKO_BIN" ] || cp "$(command -v kaniko-executor)" "$KANIKO_BIN"
+          AUTH=$(printf '%s:%s' "$REGISTRY_USER" "$REGISTRY_TOKEN" | base64 | tr -d '\n')
+          ( umask 077; printf '{"auths":{"%s":{"auth":"%s"}}}' "$HOST" "$AUTH" > /kaniko/docker/config.json )
+          DOCKER_CONFIG=/kaniko/docker; export DOCKER_CONFIG
+          # stage 0 unpacks over the builder container's own root: keep the
+          # first-stage apt non-interactive (conffile conflict class)
+          DEBIAN_FRONTEND=noninteractive; export DEBIAN_FRONTEND
+          mkdir -p /etc/apt/apt.conf.d
+          printf '%s\n' 'Dpkg::Options { "--force-confdef"; "--force-confold"; };' \
+            > /etc/apt/apt.conf.d/99-flhwci-noninteractive
+          DIGFILE=/kaniko/hwci.digest; rm -f "$DIGFILE"
+          "$KANIKO_BIN" --context dir://. --dockerfile .forgejo/image/Dockerfile \
+            --build-arg HERMES_PIN="$PIN" --build-arg VCS_REF="$GITHUB_SHA" \
+            --ignore-path=/home/ubuntu \
+            --destination "$REF:$TAG" --digest-file "$DIGFILE" --verbosity info
+          DIG=$(cat "$DIGFILE" 2>/dev/null || true)
           test -n "$DIG"
           echo "PUSHED $REF@$DIG tag=$TAG pin=$PIN"
