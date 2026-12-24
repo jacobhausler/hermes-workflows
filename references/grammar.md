@@ -1,6 +1,6 @@
 # Graph grammar and authoring boundaries
 
-Workflow 2.9.3. Minimal graph:
+Workflow 2.9.4. Minimal graph:
 
 ```json
 {
