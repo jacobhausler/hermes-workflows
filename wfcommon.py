@@ -6630,6 +6630,7 @@ RUN_ARTIFACTS = {
     "summary.md":                (("wf.py",),                   ()),
     "turn_report.tier":          (("wf.py",),                   ()),
     "turn_cancel.json":          (("wfcommon.py",),             ()),
+    "turn_cancel_follow.json":   (("wfcommon.py",),             ("wfcommon.py",)),
     "crash_gen":                 (("wf_notice.py",),             ()),
     "side_effects.reconcile.json": (("wf.py",),                  ()),
     "runner.log":                (("__init__.py",),             ()),
@@ -14022,6 +14023,155 @@ def turn_cancel_active(run):
         out.append({k: s.get(k) for k in ("title", "session_id", "node", "outcome", "reason")
                     if s.get(k) is not None})
     return out[:64]
+
+
+TURN_CANCEL_FOLLOW_FILE = "turn_cancel_follow.json"
+TURN_CANCEL_FOLLOW_SCHEMA = "turn-cancel-follow/v1"
+#: est-pz7hm: how long the watchdog keeps asking for a turn a bounded cancel
+#: pass left running. Fixed at the record's first write and never extended.
+TURN_CANCEL_FOLLOW_TTL_S = 900.0
+
+
+def _follow_gen(s):
+    """The exact generation a cancel pass saw for one session, as an int.
+
+    The LAST interrupted generation wins: a revived turn reports [1, 2] and
+    generation 2 is the one still working — following 1 read `generation_moved`
+    and dropped the row while turn 2 worked on (HOLD 2026-12-24)."""
+    for g in (list(s.get("interrupted_generations") or [])[::-1]
+              + [s.get("generation_seen"), s.get("row_generation")]):
+        if isinstance(g, int) and not isinstance(g, bool):
+            return g
+    return None
+
+
+def _open_row_generation(sid, home=None):
+    """sessions.runtime_generation of one still-OPEN row, or None (read-only).
+
+    A session a pass never read has no generation on its report; the state.db
+    row its caller owns still names one, and that is the fence the follow-up
+    can use (HOLD 2026-12-24)."""
+    try:
+        db = state_db(home)
+        if not db.exists():
+            return None
+        c = state_db_ro(db, timeout=0.5)
+        try:
+            row = c.execute("select runtime_generation from sessions "
+                            "where id=? and ended_at is null", (sid,)).fetchone()
+        finally:
+            c.close()
+    except Exception:
+        return None
+    g = row[0] if row else None
+    return g if isinstance(g, int) and not isinstance(g, bool) else None
+
+
+def record_turn_cancel_follow(run, why, reports, home=None):
+    """Persist the canonical turns a cancel pass left RUNNING (est-pz7hm).
+
+    `cancel_attempts` answers a bounded pass: a turn inside a 120 s tool call
+    outlives the 12 s budget with its interrupt SENT and unresolved, and when
+    the runner is gone nothing is left to ask again. The unresolved rows land
+    in `turn_cancel_follow.json` (session id, title, node and the EXACT
+    generation that pass saw) and the watchdog tick keeps asking until each
+    turn is over or TURN_CANCEL_FOLLOW_TTL_S passes. Rows settled or stale are
+    never followed; a row that names no integer generation is never followed
+    either — a watcher that cannot fence a turn must not touch a session. A
+    re-write merges and NEVER extends `created_at`/`expires_at`. Never raises;
+    bounded JSON only (identities, titles and integer generations)."""
+    try:
+        run = Path(run)
+        old = turn_cancel_follow(run) or {}
+        now = time.time()
+        kept = {}
+        for s in old.get("sessions") or []:
+            if (isinstance(s, dict) and isinstance(s.get("session_id"), str)
+                    and s["session_id"] and isinstance(s.get("generation"), int)
+                    and not isinstance(s.get("generation"), bool)):
+                kept[s["session_id"]] = dict(s)
+        #: unresolved sessions with NO generation anywhere (not on the report,
+        #: no open state.db row): they cannot be fenced, so they are never
+        #: dialled — named in an event instead and kept until the bound.
+        unfenced = {}
+        for s in old.get("unfenceable") or []:
+            if isinstance(s, dict) and isinstance(s.get("session_id"), str) and s["session_id"]:
+                unfenced[s["session_id"]] = dict(s)
+        for s in (reports or {}).get("sessions") or []:
+            if not isinstance(s, dict):
+                continue
+            sid = s.get("session_id")
+            if s.get("outcome") in TURN_CANCEL_ACTIVE_EXCLUDE:
+                # This pass ENDED it (or the fence moved): no longer followed.
+                if isinstance(sid, str):
+                    kept.pop(sid, None)
+                    unfenced.pop(sid, None)
+                continue
+            if not (isinstance(sid, str) and sid):
+                continue
+            gen = _follow_gen(s)
+            if gen is None:
+                gen = _open_row_generation(sid, home)
+            if gen is None:
+                row = unfenced.get(sid) or {"session_id": sid}
+                row.update({"title": s.get("title"), "node": s.get("node"),
+                            "reason": s.get("reason") or "no_generation"})
+                unfenced[sid] = row
+                kept.pop(sid, None)
+                continue
+            row = kept.get(sid) or {"session_id": sid}
+            row.update({"title": s.get("title"), "node": s.get("node"), "generation": gen})
+            kept[sid] = row
+            unfenced.pop(sid, None)
+        if not kept and not unfenced:
+            # Nothing unresolved is followed any more: clear the record.
+            drop_turn_cancel_follow(run)
+            return None
+        created = old.get("created_at") if isinstance(old.get("created_at"), (int, float)) else now
+        expires = old.get("expires_at") if isinstance(old.get("expires_at"), (int, float)) else created + TURN_CANCEL_FOLLOW_TTL_S
+        doc = {"schema": TURN_CANCEL_FOLLOW_SCHEMA, "why": str(why or ""),
+               "created_at": created, "expires_at": expires, "last_at": now,
+               "attempts": int(old.get("attempts") or 0),
+               "sessions": [kept[k] for k in sorted(kept)],
+               "unfenceable": [unfenced[k] for k in sorted(unfenced)]}
+        if home:
+            doc["home"] = str(home)[:512]
+        elif old.get("home"):
+            doc["home"] = old["home"]
+        save_turn_cancel_follow(run, doc)
+        return doc
+    except Exception:
+        return None
+
+
+def turn_cancel_follow(run):
+    """The pending cancel follow-up record for a run, or None (read-only)."""
+    try:
+        doc = json.loads((Path(run) / "turn_cancel_follow.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(doc, dict) or not isinstance(doc.get("sessions"), list):
+        return None
+    return doc
+
+
+def save_turn_cancel_follow(run, doc):
+    """Write the follow-up record (the ONE writer; never raises)."""
+    try:
+        record_io.write(Path(run) / "turn_cancel_follow.json",
+                        json.dumps(doc, ensure_ascii=False, default=str))
+        return True
+    except Exception:
+        return False
+
+
+def drop_turn_cancel_follow(run):
+    """Remove a finished/expired follow-up record (never raises)."""
+    try:
+        (Path(run) / "turn_cancel_follow.json").unlink()
+        return True
+    except Exception:
+        return False
 
 
 def session_billed_models(skey, home=None):

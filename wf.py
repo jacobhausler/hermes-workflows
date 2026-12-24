@@ -7669,7 +7669,8 @@ def _turn_dial(meta, rows, home, budget_s=None):
     if cancel is None or not rows:
         return None
     try:
-        res = cancel([{"session_id": x["session_id"], "title": x["title"]}
+        res = cancel([{"session_id": x["session_id"], "title": x["title"],
+                       "row_generation": x.get("row_generation")}
                       for x in rows], Path(home),
                      budget_s=_owner_turn_cancel_s(meta) if budget_s is None else budget_s) or {}
     except Exception:
@@ -7715,6 +7716,10 @@ def _turn_dial_retry(meta, rows, home, why):
         if reps.get("endpoint") is False:
             break
         pending = [x for x in rows if not _turn_cancel_row_done(merged.get(x["title"]))]
+        # est-pz7hm: a session that never GOT its interrupt is asked first in
+        # the next attempt — cancel_attempts dials its entries in this order.
+        pending.sort(key=lambda x: 0 if not (merged.get(x["title"]) or {})
+                     .get("interrupted_generations") else 1)
         if pending:
             left = deadline - time.monotonic()
             if left <= 0:
@@ -8012,9 +8017,18 @@ def _end_run_turns(meta, why="term"):
         try:
             c = wfcommon.state_db_ro(db)
             try:
-                rows = c.execute("select id, title from sessions where ended_at is null "
-                                 "and title >= ? and title < ?",
-                                 (lo, lo[:-1] + ";")).fetchall()
+                try:
+                    rows = c.execute("select id, title, runtime_generation from sessions "
+                                     "where ended_at is null and title >= ? and title < ?",
+                                     (lo, lo[:-1] + ";")).fetchall()
+                except Exception as e:
+                    if "no such column" not in str(e).lower():
+                        raise
+                    # an older seat DB has no runtime_generation: the snapshot's
+                    # own generation stays the fence, as before
+                    rows = [tuple(r) + (None,) for r in c.execute(
+                        "select id, title from sessions where ended_at is null "
+                        "and title >= ? and title < ?", (lo, lo[:-1] + ";")).fetchall()]
             finally:
                 c.close()
             break
@@ -8028,7 +8042,7 @@ def _end_run_turns(meta, why="term"):
             time.sleep(0.05)
     if rows is None:
         return
-    rows = [{"session_id": r[0], "title": r[1]} for r in rows
+    rows = [{"session_id": r[0], "title": r[1], "row_generation": r[2]} for r in rows
             if isinstance(r[0], str) and r[0]]
     if not rows:
         return
@@ -8036,6 +8050,14 @@ def _end_run_turns(meta, why="term"):
     _stamp_kill_mirror(meta, reports, why)   # F7: same mirror from the term path
     try:
         wfcommon.record_turn_cancel(run, why, reports)
+    except Exception:
+        pass
+    # est-pz7hm: a turn still running when the bound closed (a long tool call
+    # outlives the 12 s pass) leaves a follow-up the watchdog tick keeps asking
+    # for after this runner is gone; a pass that resolved everything clears it.
+    try:
+        if wfcommon.record_turn_cancel_follow(run, why, reports, home=db.parent) is None:
+            wfcommon.drop_turn_cancel_follow(run)
     except Exception:
         pass
     log(run, "runner.turn_cancel", why=why,

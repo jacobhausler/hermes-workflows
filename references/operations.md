@@ -88,6 +88,16 @@ progress). A gate holds its DESCENDANTS, never its siblings.
      (est-sy342.102 H2; est-sy342.120 item 1; pinned by rows S1/S2/S9 of
      tests/test_state_db_final_errors_sy342120.py).
    - `stop` is terminal, not rollback; external effects need reconciliation before any rerun.
+   - **The gateway half of `stop`/`kill` (canonical turns):** a child CLI dying is not a stopped
+     gateway TURN. `stop`/`kill` dial `session.interrupt` for every canonical session of the run
+     AT THE SAME TIME; the interrupt is recorded as SENT when its frame is issued (the gateway
+     answers only once the tool call in progress has ended, so an awaited interrupt is not the
+     interrupt), and every session is then polled until idle or the 12 s bound. `status` names
+     turns still running (`turns_running`). A turn still running at the bound (a long tool call
+     outlives it) leaves `turn_cancel_follow.json`; the two-minute watchdog tick keeps asking,
+     fenced to the exact generation the stop saw, until the turn is over or 15 minutes pass —
+     one `watchdog.turn_cancel_follow` / `_done` / `_expired` event per result. A session whose
+     generation moved (started again for something else) is never touched again.
 5. A run reading `interrupted` is unfinished work with no live runner: inspect saved outputs and uncertain side effects, then `wait` — the only resume verb, and it heals a PROVEN-wedged runner.lock as it spawns (next section, step 3). Finished nodes replay-skip by efp, and the committed `nodes/*.json` parsed against the current `graph.json` is the sole recovery state (the #134 partial-rescue law: there is no rescue-snapshot file and none may be added).
 
 **When the machinery is dead:**

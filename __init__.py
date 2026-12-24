@@ -7266,7 +7266,8 @@ def _gateway_cancel_suffix(custody, run=None, why="stop"):
         if ident[0] != e["session_id"]:
             refused.append("custody changed: another open session row under the launched title")
             continue
-        entries.append({"session_id": e["session_id"], "title": e["title"], "node": e["node"]})
+        entries.append({"session_id": e["session_id"], "title": e["title"], "node": e["node"],
+                        "row_generation": ident[1]})
     reports = None
     if entries:
         wn = _wake_native()
@@ -7284,6 +7285,11 @@ def _gateway_cancel_suffix(custody, run=None, why="stop"):
     if run is not None:
         try:
             _common.record_turn_cancel(run, why, reports)
+            # est-pz7hm: unresolved turns are followed by the watchdog tick
+            # after the runner is gone (bounded 15 min, fenced to the exact
+            # generation this pass saw).
+            _common.record_turn_cancel_follow(run, why, reports,
+                                              home=_common.hermes_home())
         except Exception:
             pass
     parts = []

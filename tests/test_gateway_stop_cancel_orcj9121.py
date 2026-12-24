@@ -967,8 +967,10 @@ for _verb, _act in (("stop", lambda i: door.act_stop({"run_id": i})),
 # the verb costs all of them at once: the custody read waits behind an EXCLUSIVE
 # state.db writer, discovery and the transport's connect each sleep inside the
 # dial (before the budget even arms), and two process-proven live lanes share
-# the one budget the door passes. The first lane burns the budget in a never-idle
-# poll; the second is refused with budget_exhausted WITHOUT a single extra dial.
+# the one budget the door passes. BOTH lanes are dialled at the same time: a
+# never-idle poll of the first lane must not cost the second lane its interrupt
+# (live 2026-12-24: the sequential pass spent the whole budget on lane one and
+# never asked lane two). Each lane's interrupt carries its own generation.
 # Every leg's bound is a pin: a leg that stopped capping its per-call timeout by
 # the remaining budget reddens the _timeout pin even while the wall holds, an
 # unbounded leg reddens the wall bound, and a first dial that arrived before the
@@ -978,8 +980,8 @@ rid18, _r18 = make_run("gsu", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
                                "c": lambda i, g: rec(i, g, "c", f"wf:{i}:c#a0",
                                                      pid=stub_child(f"wf:{i}:c#a0"))})
 wipe_sessions()
-seed_session(f"wf:{rid18}:b#a0", "sess-b")
-seed_session(f"wf:{rid18}:c#a0", "sess-c")
+seed_session(f"wf:{rid18}:b#a0", "sess-b", gen=5)
+seed_session(f"wf:{rid18}:c#a0", "sess-c", gen=7)
 _db_hold = sqlite3.connect(str(DB), isolation_level=None,
                            check_same_thread=False)  # SQLite contention at the seam
 _db_hold.execute("begin exclusive")
@@ -990,8 +992,14 @@ def _release_db(_h=_db_hold):
     _h.execute("commit")
     _h.close()
 _dbt = threading.Thread(target=_release_db, daemon=True)
-fake = FakeGateway([snap("sess-b", True, 5, []), {"status": "interrupted"}],
-                   tail=snap("sess-b", True, 5, []),
+def _u_tail(method, kw):
+    # per-session answers: the fake gateway keeps BOTH sessions running forever
+    sid = kw.get("session_id")
+    if method == "session.resume":
+        return snap(sid, True, 5 if sid == "sess-b" else 7, [])
+    return {"status": "interrupted"}
+
+fake = FakeGateway([], tail=_u_tail,
                    probe=lambda: {"stop_request": (_r18 / "stop.request").exists(),
                                   "elapsed_s": time.monotonic() - t0})
 with patch.object(door, "GATEWAY_CANCEL_BUDGET_S", 1.0), \
@@ -1022,9 +1030,12 @@ check("U every dialled rpc caps its timeout by the REMAINING verb budget, not by
 check("U the first dial waited for the contended custody read and the slow pre-RPC legs",
       fake.calls and fake.calls[0][2]["stop_request"] is True
       and fake.calls[0][2]["elapsed_s"] >= 0.85, fake.calls[:1])
-check("U the second lane is refused budget_exhausted with zero extra dials, no false settle",
-      "sess-c" not in sids(fake) and "2 unresolved (budget_exhausted)" in note
-      and "settled" not in note, (methods(fake), note))
+check("U both lanes are asked inside the one budget: the second lane gets its own interrupt",
+      set(sids(fake)) == {"sess-b", "sess-c"} and
+      {(kw.get("session_id"), kw.get("execution_generation")) for m, kw, _p in fake.calls
+       if m == "session.interrupt"} == {("sess-b", 5), ("sess-c", 7)}
+      and "2 unresolved (budget_exhausted)" in note and "settled" not in note,
+      (methods(fake)[:6], note))
 check("U the whole verb — DB wait + discovery + connect + budget + outer backstop — stays bounded",
       took < 4.0, took)
 

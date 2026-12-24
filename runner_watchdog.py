@@ -440,6 +440,90 @@ def _admission_broker_signal():
         return False, "unknown"
 
 
+#: est-pz7hm: the follow-up's own bounded pass per tick (shorter than the
+#: door's 12 s — one tick is a beat, the bound is the record's 15 minutes).
+TURN_CANCEL_FOLLOW_BUDGET_S = 5.0
+_TURN_FOLLOW_DONE = ("settled", "revived_settled", "stale")
+
+
+def _follow_turn_cancels(r, now=None):
+    """One tick's pass over a run's persisted cancel follow-up (est-pz7hm).
+
+    The runner is gone and a bounded cancel pass left turns running (a turn
+    inside a long tool call outlives the budget). Every tick asks again, with
+    each entry fenced to the EXACT generation the stop saw, until the turn is
+    over or the record's bound (15 min from its first write) passes. One event
+    per result; a turn that settled, or a session whose generation moved
+    (started again for something else), is dropped — never touched again. The
+    record is removed when nothing remains, and the cron job stays armed while
+    any record is pending (`pending_follow`)."""
+    doc = _COMMON.turn_cancel_follow(r)
+    if not isinstance(doc, dict):
+        return None
+    now = time.time() if now is None else now
+    sessions = [s for s in (doc.get("sessions") or [])
+                if isinstance(s, dict) and isinstance(s.get("session_id"), str)
+                and s["session_id"] and isinstance(s.get("generation"), int)
+                and not isinstance(s.get("generation"), bool)]
+    unfenced = [dict(s) for s in (doc.get("unfenceable") or [])
+                if isinstance(s, dict) and isinstance(s.get("session_id"), str)
+                and s["session_id"]]
+    if not sessions and not unfenced:
+        _COMMON.drop_turn_cancel_follow(r)
+        return None
+    exp = doc.get("expires_at")
+    if not (_epoch_num(exp) and float(exp) > now):
+        _COMMON.drop_turn_cancel_follow(r)
+        created = doc.get("created_at")
+        append_event(r, "watchdog.turn_cancel_expired", why=doc.get("why"),
+                     turns=[s.get("title") or s["session_id"] for s in sessions + unfenced],
+                     age_s=round(now - float(created), 1) if _epoch_num(created) else None)
+        return {"expired": [s.get("title") or s["session_id"] for s in sessions + unfenced]}
+    home = doc.get("home") or _COMMON.hermes_home()
+    remaining, results = [], []
+    if sessions:
+        entries = [{"session_id": s["session_id"], "title": s.get("title"),
+                    "node": s.get("node"), "generation": s["generation"]} for s in sessions]
+        try:
+            reports = _WAKE.cancel_attempts(entries, Path(home),
+                                            budget_s=TURN_CANCEL_FOLLOW_BUDGET_S) or {}
+        except Exception as exc:
+            # Never raises by contract; an import-level fault still says so.
+            reports = {"endpoint": None, "sessions": [], "error": type(exc).__name__}
+        got = {s.get("session_id"): s for s in (reports.get("sessions") or [])
+               if isinstance(s, dict) and s.get("session_id")}
+        for s in sessions:
+            rep = got.get(s["session_id"]) or {}
+            outcome = rep.get("outcome") or "not_dialled"
+            reason = rep.get("reason") or ("no_endpoint" if reports.get("endpoint") is False else None)
+            row = {"title": s.get("title"), "session_id": s["session_id"], "node": s.get("node"),
+                   "generation": s["generation"], "outcome": outcome, "reason": reason}
+            results.append(row)
+            append_event(r, "watchdog.turn_cancel_follow", **row)
+            if outcome not in _TURN_FOLLOW_DONE:
+                remaining.append(dict(s))
+    # A session that cannot be fenced (no generation on the report, no open
+    # state.db row) is NEVER dialled; it is named in an event once and kept,
+    # and turn_cancel_done is never written over it (HOLD 2026-12-24).
+    for s in unfenced:
+        if not s.get("notified"):
+            append_event(r, "watchdog.turn_cancel_unfollowed", title=s.get("title"),
+                         session_id=s.get("session_id"), node=s.get("node"),
+                         reason=s.get("reason") or "no_generation")
+            s["notified"] = True
+    attempts = int(doc.get("attempts") or 0) + 1
+    if not remaining and not unfenced:
+        _COMMON.drop_turn_cancel_follow(r)
+        append_event(r, "watchdog.turn_cancel_done", why=doc.get("why"), attempts=attempts)
+    else:
+        new = dict(doc)
+        new.update({"sessions": remaining, "unfenceable": unfenced,
+                    "attempts": attempts, "last_at": now})
+        _COMMON.save_turn_cancel_follow(r, new)
+    return {"results": results, "remaining": len(remaining) + len(unfenced),
+            "unfollowed": len(unfenced)}
+
+
 def tick(door=None):
     """One watchdog tick: census the resolved root, revive dead-runner runs
     (loudly: the owner of a death scene wakes naming pid, lanes, plan), prune
@@ -456,11 +540,19 @@ def tick(door=None):
     broker_red, broker_sig = _admission_broker_signal()
     deferred = 0
     states = {}
+    follows, pending_follow = [], 0
     for r in scanned:
         st = door.run_state(r, telemetry=False, lock_state=lock_states.get(r))
         if not st:
             continue
         states[r.name] = st
+        # est-pz7hm: a stop/kill whose bounded cancel left a turn running leaves
+        # a follow-up; with no live runner, THIS tick is what keeps asking.
+        if not st.get("runner_live"):
+            _fol = _follow_turn_cancels(r)
+            if _fol:
+                pending_follow += 1
+                follows.append({"run": r.name, **_fol})
         if _COMMON.run_is_terminal(st["status"]):
             pruned += _prune_run_corpses(r, st)
             continue
@@ -505,7 +597,9 @@ def tick(door=None):
     pruned += _prune_lanes(states)
     out = {"active": active, "revived": revived, "wakes": wakes, "pruned": pruned}
     out["door"] = {"signal": broker_sig, "respawns_deferred": deferred}
-    out["watchdog"] = ensure_tick() if active else {"removed": teardown_tick()}
+    out["turn_cancel_follow"] = follows
+    out["watchdog"] = (ensure_tick() if (active or pending_follow)
+                       else {"removed": teardown_tick()})
     return out
 
 
