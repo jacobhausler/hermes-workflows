@@ -7715,6 +7715,10 @@ def _turn_dial_retry(meta, rows, home, why):
         if reps.get("endpoint") is False:
             break
         pending = [x for x in rows if not _turn_cancel_row_done(merged.get(x["title"]))]
+        # est-pz7hm: a session that never GOT its interrupt is asked first in
+        # the next attempt — cancel_attempts dials its entries in this order.
+        pending.sort(key=lambda x: 0 if not (merged.get(x["title"]) or {})
+                     .get("interrupted_generations") else 1)
         if pending:
             left = deadline - time.monotonic()
             if left <= 0:
@@ -8036,6 +8040,14 @@ def _end_run_turns(meta, why="term"):
     _stamp_kill_mirror(meta, reports, why)   # F7: same mirror from the term path
     try:
         wfcommon.record_turn_cancel(run, why, reports)
+    except Exception:
+        pass
+    # est-pz7hm: a turn still running when the bound closed (a long tool call
+    # outlives the 12 s pass) leaves a follow-up the watchdog tick keeps asking
+    # for after this runner is gone; a pass that resolved everything clears it.
+    try:
+        if wfcommon.record_turn_cancel_follow(run, why, reports, home=db.parent) is None:
+            wfcommon.drop_turn_cancel_follow(run)
     except Exception:
         pass
     log(run, "runner.turn_cancel", why=why,

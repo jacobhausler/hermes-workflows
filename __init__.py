@@ -7284,6 +7284,11 @@ def _gateway_cancel_suffix(custody, run=None, why="stop"):
     if run is not None:
         try:
             _common.record_turn_cancel(run, why, reports)
+            # est-pz7hm: unresolved turns are followed by the watchdog tick
+            # after the runner is gone (bounded 15 min, fenced to the exact
+            # generation this pass saw).
+            _common.record_turn_cancel_follow(run, why, reports,
+                                              home=_common.hermes_home())
         except Exception:
             pass
     parts = []

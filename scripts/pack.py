@@ -508,7 +508,11 @@ DENIED_PATHS = frozenset({
 # (behavioral lock on the pr-compliance edited gate: a failed decision is never
 # a skip basis); no removals or mode changes. Merged with main (est-043wk part 3):
 # both additive; 773 members.
-APPROVED_MEMBERS_SHA256 = "2263d2a7bf14ee8e1d4bd9215a6df4cfab593b8de6c3486c44de9f7dd362a9c1"
+# est-pz7hm: one added member tests/test_est_pz7hm_turn_cancel_parallel.py
+# (stop asks every session at once, the cancel works inside a running loop, and
+# the watchdog follows turns still running past the bound); no removals or mode
+# changes. Merged with main (est-x9utz): both additive; 774 members.
+APPROVED_MEMBERS_SHA256 = "108917f81a41804d97a084336c0dc084b8ccb313504a1f823fb76dfe88e40a51"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

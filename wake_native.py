@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import threading
 from contextlib import asynccontextmanager
 
 SCHEMA = "wake-native-admission/v1"
@@ -99,6 +100,46 @@ async def _connect(endpoint):
     from hermes_cli.gateway_client import connect_gateway
     async with connect_gateway(endpoint=endpoint) as client:
         yield client
+
+
+def _caller_has_running_loop():
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def _run_blocking(afn, timeout):
+    """Await one async entrypoint from sync code — ALSO inside a running loop.
+
+    The plugin door is called on the plugin host's own event loop (live
+    2026-12-24: the desktop seat's `workflow stop` answered `canonical gateway
+    cancel: 2 unresolved (transport_error:RuntimeError)`, which is exactly what
+    `asyncio.run()` raises — "cannot be called from a running event loop" — from
+    a loop thread; the same call on a plain thread settled). A private thread
+    with its own loop is the one shape that works from both worlds: the
+    calling loop is never asked to run this coroutine, and nothing about the
+    caller's loop is touched. The join is bounded by `timeout` + a grace, so a
+    wedged coroutine still ends the verb."""
+    if not _caller_has_running_loop():
+        return asyncio.run(afn())
+    box, done = {}, threading.Event()
+
+    def _work():
+        try:
+            box["value"] = asyncio.run(afn())
+        except BaseException as exc:
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=_work, name="wf-wake-native", daemon=True).start()
+    if not done.wait(timeout):
+        raise TimeoutError("wake-native worker loop did not finish")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
 
 
 def _same_session(snapshot, sid):
@@ -243,7 +284,9 @@ def deliver(sid, text, tid, home):
         endpoint = discover(home)
         if endpoint is None:
             return {"outcome": "unavailable"}
-        result = asyncio.run(asyncio.wait_for(admit(endpoint), timeout=ADMIT_DEADLINE_S))
+        async def _admit_run():
+            return await asyncio.wait_for(admit(endpoint), timeout=ADMIT_DEADLINE_S)
+        result = _run_blocking(_admit_run, ADMIT_DEADLINE_S + 2.0)
     except NativeAdmissionError as exc:
         return {"outcome": "retry" if exc.retry else "refused", "reason": exc.reason}
     except Exception as exc:
@@ -308,7 +351,9 @@ def steer_push(session_id, text, execution_generation, home, timeout=STEER_TIMEO
         endpoint = discover(home)
         if endpoint is None:
             return {"delivered": False, "reason": "no_endpoint"}
-        ack = asyncio.run(asyncio.wait_for(_push(endpoint), timeout=timeout))
+        async def _push_run():
+            return await asyncio.wait_for(_push(endpoint), timeout=timeout)
+        ack = _run_blocking(_push_run, timeout + 2.0)
     except (asyncio.TimeoutError, TimeoutError):
         return {"delivered": False, "reason": "push_timeout", "timed_out": True}
     except NativeAdmissionError as exc:
@@ -342,6 +387,17 @@ def steer_push(session_id, text, execution_generation, home, timeout=STEER_TIMEO
 #: ONLY admissions this pass explicitly observed; hold_queue is a temporary
 #: shield (the repro revived on a queued automation prompt), so nothing here
 #: claims anything about future arrivals.
+#:
+#: SEND, NOT ANSWER (live 2026-12-24, two managed workers each in a terminal
+#: command of 12 s): the gateway answers session.interrupt only once the tool
+#: call in progress has ended, so an awaited interrupt is not the interrupt.
+#: Every session is now dialled at the same time, each interrupt is recorded as
+#: SENT the moment its frame is issued, and the pass then polls ALL of them
+#: until idle or the bound. Ordering across attempts is the caller's: it passes
+#: the sessions that never got their interrupt first (entry order is ask
+#: order). An entry may carry `generation` (a follow-up pass after the runner
+#: is gone): only that exact turn is interrupted, and a session that now runs
+#: another generation reads stale / generation_moved and is left alone.
 CANCEL_BUDGET_S = 12.0
 CANCEL_RPC_TIMEOUT_S = 5.0
 CANCEL_POLL_S = 0.25
@@ -389,9 +445,8 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                for e in entries]
     by_sid = {r["session_id"]: r for r in reports}
 
-    async def _cancel_one(client, entry, deadline):
+    async def _cancel_one(client, entry, deadline, loop):
         rep = by_sid[entry["session_id"]]
-        loop = asyncio.get_running_loop()
 
         async def _rpc(method, **kw):
             left = deadline - loop.time()
@@ -406,6 +461,12 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                     and row["admission_id"]}
 
         sid = entry["session_id"]
+        #: A follow-up pass (the watchdog, after the runner is gone) names the
+        #: EXACT generation its original custody saw. A session that now carries
+        #: another generation was started again for something else: it reads
+        #: stale / generation_moved and is never interrupted.
+        _g = entry.get("generation")
+        fence = _g if isinstance(_g, int) and not isinstance(_g, bool) else None
         #: The admission snapshot taken BEFORE the first interrupt — the ONLY set
         #: trusted for re-interruption. A post-action read is readback only (HOLD
         #: 7526403707 item 1): an admission first seen on a read after that
@@ -415,6 +476,50 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
 
         def _bucket(key, aid):
             rep[key] = (rep.get(key) or []) + [aid]
+
+        async def _interrupt_rpc(gen):
+            left = deadline - loop.time()
+            return await client.rpc("session.interrupt", session_id=sid,
+                                    execution_generation=gen, hold_queue=True,
+                                    _timeout=min(CANCEL_RPC_TIMEOUT_S, max(0.05, left)))
+
+        async def _send_interrupt(gen):
+            """SEND one session.interrupt and record the SENT generation NOW.
+
+            The gateway answers session.interrupt only once the tool call in
+            progress has ended (live 2026-12-24: in a terminal command of 12 s
+            the answer arrived after the 5 s RPC timeout, and a sequential pass
+            spent its whole 12 s budget on the first worker's answer while the
+            second worker was never asked at all). So the SEND is the act this
+            pass records; the answer is collected beside the poll, and only a
+            failed answer is read (_check_interrupt)."""
+            task = asyncio.create_task(_interrupt_rpc(gen))
+            rep["interrupted_generations"].append(gen)
+            await asyncio.sleep(0)          # let the frame leave before the next RPC
+            return task
+
+        def _check_interrupt(task):
+            """Read an interrupt answer that already landed. True = stop this
+            session now (a refusal, or the gateway named our generation stale)."""
+            if task is None or not task.done():
+                return False
+            if task.cancelled():
+                rep["interrupt_error"] = "interrupt_cancelled"
+                return False
+            exc = task.exception()
+            if exc is None:
+                return False
+            code = _reason(exc) or _unclassified_reason(exc)
+            if code == "stale_generation":
+                rep.update(outcome="stale", reason="stale_generation")
+                return True
+            if code == "transport_error:TimeoutError":
+                # No answer inside the RPC window: the tool call in progress has
+                # not ended yet, so the interrupt can still land. Keep polling.
+                rep["interrupt_answer"] = code
+                return False
+            rep.update(outcome="unresolved", reason=code)
+            return True
 
         async def _cancel_queued(rows):
             # Explicitly cancel every queued admission this pass has observed and
@@ -462,25 +567,27 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                 return
             pre_interrupt |= set(_rows(snap))
             rep["generation_seen"] = snap.get("execution_generation")
+            gen = snap.get("execution_generation")
+            intr = None
             if snap.get("running"):
-                gen = snap.get("execution_generation")
+                if fence is not None and gen != fence:
+                    rep.update(outcome="stale", reason="generation_moved")
+                    return
                 if not isinstance(gen, int) or isinstance(gen, bool):
                     rep.update(outcome="unresolved", reason="no_generation")
                     return
-                try:
-                    await _rpc("session.interrupt", session_id=sid,
-                               execution_generation=gen, hold_queue=True)
-                except Exception as exc:
-                    if _reason(exc) == "stale_generation":
-                        # The turn had ALREADY moved past the generation this
-                        # custody named: we own no right to interrupt what we
-                        # did not observe. Report, touch nothing further.
-                        rep.update(outcome="stale", reason="stale_generation")
-                        return
-                    raise
-                rep["interrupted_generations"].append(gen)
-            await _cancel_queued(_rows(snap))
+                intr = await _send_interrupt(gen)
+                if _check_interrupt(intr):
+                    return
+            if fence is None:
+                # A fenced follow-up pass touches ONLY the exact turn it named:
+                # an admission queued now may belong to somebody else's work.
+                await _cancel_queued(_rows(snap))
             while True:
+                if intr is not None and intr.done():
+                    if _check_interrupt(intr):
+                        return
+                    intr = None
                 snap = await _rpc("session.resume", session_id=sid, **SNAPSHOT_ONLY)
                 if not _same_session(snap, sid):
                     rep.update(outcome="unresolved", reason="identity_mismatch")
@@ -489,19 +596,23 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                 rows = _rows(snap)
                 g2 = snap.get("execution_generation")
                 if snap.get("running"):
+                    if fence is not None:
+                        if g2 != fence:
+                            # The session was started again: another turn owns it.
+                            rep.update(outcome="stale", reason="generation_moved")
+                            return
+                        left = deadline - loop.time()
+                        if left <= CANCEL_POLL_S * 2:
+                            raise NativeAdmissionError("budget_exhausted")
+                        await asyncio.sleep(min(CANCEL_POLL_S, left))
+                        continue
                     if (rep["interrupted_generations"] and isinstance(g2, int)
                             and g2 not in rep["interrupted_generations"]):
                         started = {a for a, st in rows.items() if st == "started"}
                         if started and started <= pre_interrupt:
-                            try:
-                                await _rpc("session.interrupt", session_id=sid,
-                                           execution_generation=g2, hold_queue=True)
-                            except Exception as exc:
-                                if _reason(exc) == "stale_generation":
-                                    rep.update(outcome="stale", reason="stale_generation")
-                                    return
-                                raise
-                            rep["interrupted_generations"].append(g2)
+                            intr = await _send_interrupt(g2)
+                            if _check_interrupt(intr):
+                                return
                             continue
                         rep.update(outcome="unresolved", reason="revival_unattributed",
                                    revival_generation=g2)
@@ -523,6 +634,11 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                 # missing evidence.
                 if snap.get("running") is not False or not isinstance(snap.get("pending"), list):
                     rep.update(outcome="unresolved", reason="settlement_unproven")
+                    return
+                if fence is not None:
+                    # The fenced turn is over. The pending queue was never this
+                    # pass's to cancel, so its state is not a settlement claim.
+                    rep.update(outcome="settled", reason="readback_idle")
                     return
                 stuck = sorted(a for a, st in rows.items()
                                if st != "terminal" and st != "cancelled")
@@ -555,9 +671,14 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
 
     async def _pass(endpoint):
         async with _connect(endpoint) as client:
-            deadline = asyncio.get_running_loop().time() + budget_s
-            for e in entries:
-                await _cancel_one(client, e, deadline)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + budget_s
+            # Every session is dialled AT THE SAME TIME (live 2026-12-24: one
+            # worker's slow interrupt answer cost the next worker its interrupt):
+            # each mutates only its own report dict, and the client answers by
+            # request id. Entry order is the ask order.
+            await asyncio.gather(*[_cancel_one(client, e, deadline, loop)
+                                   for e in entries], return_exceptions=True)
 
     try:
         endpoint = discover(home)
@@ -565,7 +686,9 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             for rep in reports:
                 rep.update(outcome="unresolved", reason="no_endpoint")
             return {"schema": CANCEL_SCHEMA, "endpoint": False, "sessions": reports}
-        asyncio.run(asyncio.wait_for(_pass(endpoint), timeout=budget_s + 1.0))
+        async def _pass_run():
+            return await asyncio.wait_for(_pass(endpoint), timeout=budget_s + 1.0)
+        _run_blocking(_pass_run, budget_s + 3.5)
     except (asyncio.TimeoutError, TimeoutError):
         for rep in reports:
             if rep.get("reason") == "not_dialled":
