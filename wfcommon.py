@@ -14066,9 +14066,12 @@ def record_turn_cancel_follow(run, why, reports, home=None):
         for s in (reports or {}).get("sessions") or []:
             if not isinstance(s, dict):
                 continue
-            if s.get("outcome") in TURN_CANCEL_ACTIVE_EXCLUDE:
-                continue
             sid = s.get("session_id")
+            if s.get("outcome") in TURN_CANCEL_ACTIVE_EXCLUDE:
+                # This pass ENDED it (or the fence moved): no longer followed.
+                if isinstance(sid, str):
+                    kept.pop(sid, None)
+                continue
             gen = _follow_gen(s)
             if not (isinstance(sid, str) and sid and gen is not None):
                 continue
@@ -14076,6 +14079,8 @@ def record_turn_cancel_follow(run, why, reports, home=None):
             row.update({"title": s.get("title"), "node": s.get("node"), "generation": gen})
             kept[sid] = row
         if not kept:
+            # Nothing unresolved is followed any more: clear the record.
+            drop_turn_cancel_follow(run)
             return None
         created = old.get("created_at") if isinstance(old.get("created_at"), (int, float)) else now
         expires = old.get("expires_at") if isinstance(old.get("expires_at"), (int, float)) else created + TURN_CANCEL_FOLLOW_TTL_S

@@ -312,6 +312,16 @@ check("C a re-write keeps the original bound (never extended)",
       _later and _later["expires_at"] == doc["expires_at"]
       and _later["created_at"] == doc["created_at"], _later)
 
+# a later pass that settled the row drops it from the follow-up
+_settled_back = wfcommon.record_turn_cancel_follow(
+    RDIR, "stop", {"sessions": [{"session_id": "sess-a", "title": "wf:r:a#a0", "node": "a",
+                                 "outcome": "settled", "reason": "readback_idle",
+                                 "generation_seen": 4, "interrupted_generations": [4]}]},
+    home=_wd_home / "home")
+check("C a pass that settles a followed row removes it (no stale follow-up)",
+      _settled_back is None and wfcommon.turn_cancel_follow(RDIR) is None, _settled_back)
+wfcommon.record_turn_cancel_follow(RDIR, "runner_exit", REPORTS, home=_wd_home / "home")
+
 # -- tick 1: the turn is still running -> kept, event, cron armed though no run is active
 calls = []
 
