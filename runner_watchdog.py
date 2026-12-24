@@ -502,6 +502,9 @@ def _follow_turn_cancels(r, now=None):
             append_event(r, "watchdog.turn_cancel_follow", **row)
             if outcome not in _TURN_FOLLOW_DONE:
                 remaining.append(dict(s))
+        # status reads the persisted report (turn_cancel.json) — write back what
+        # this pass proved over, so status shows the present truth (review 690).
+        _COMMON.turn_cancel_settle(r, results)
     # A session that cannot be fenced (no generation on the report, no open
     # state.db row) is NEVER dialled; it is named in an event once and kept,
     # and turn_cancel_done is never written over it (HOLD 2026-12-24).

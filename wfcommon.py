@@ -13971,7 +13971,11 @@ def session_open_rows(title, home=None, timeout=0.5):
         c.close()
 
 
-TURN_CANCEL_ACTIVE_EXCLUDE = frozenset({"settled", "revived_settled", "stale"})
+#: outcomes that prove a turn is no longer running: `status` (turn_cancel_active)
+#: does not list them, and a later pass that proves one writes it back
+#: (turn_cancel_settle).
+TURN_CANCEL_SETTLED_OUTCOMES = frozenset({"settled", "revived_settled", "stale"})
+TURN_CANCEL_ACTIVE_EXCLUDE = TURN_CANCEL_SETTLED_OUTCOMES
 
 
 def record_turn_cancel(run, why, reports):
@@ -14023,6 +14027,53 @@ def turn_cancel_active(run):
         out.append({k: s.get(k) for k in ("title", "session_id", "node", "outcome", "reason")
                     if s.get(k) is not None})
     return out[:64]
+
+
+def turn_cancel_settle(run, results):
+    """Record the outcomes a LATER cancel pass proved into `turn_cancel.json`.
+
+    `status` names the turns still running straight from the persisted report
+    (`turn_cancel_active`), with no gateway call. The watchdog's follow-up pass
+    is what settles a turn the stop's bounded pass left running, so it writes
+    those outcomes back here (review 690 of #157: status kept naming a turn the
+    follow-up had already settled). Only rows already in the report are touched
+    — never added, never removed — and only when the pass proved the turn over
+    (settled / revived_settled / stale). `settled_by`/`settled_at` name who
+    proved it. Read-modify-write of one bounded JSON; never raises, and a false
+    return says nothing was changed.
+    """
+    try:
+        run = Path(run)
+        done = {}
+        for s in results or []:
+            if (isinstance(s, dict) and isinstance(s.get("session_id"), str)
+                    and s["session_id"] and s.get("outcome") in TURN_CANCEL_SETTLED_OUTCOMES):
+                done[s["session_id"]] = s
+        if not done:
+            return False
+        p = run / "turn_cancel.json"
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict):
+            return False
+        changed = False
+        at = now_iso()
+        for s in doc.get("sessions") or []:
+            if not isinstance(s, dict):
+                continue
+            r = done.get(s.get("session_id"))
+            if r is None or s.get("outcome") in TURN_CANCEL_ACTIVE_EXCLUDE:
+                continue
+            s["outcome"] = r.get("outcome")
+            if r.get("reason"):
+                s["reason"] = r.get("reason")
+            s["settled_by"] = "follow"
+            s["settled_at"] = at
+            changed = True
+        if changed:
+            record_io.write(p, json.dumps(doc, ensure_ascii=False, default=str))
+        return changed
+    except Exception:
+        return False
 
 
 TURN_CANCEL_FOLLOW_FILE = "turn_cancel_follow.json"
