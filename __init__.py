@@ -7266,7 +7266,8 @@ def _gateway_cancel_suffix(custody, run=None, why="stop"):
         if ident[0] != e["session_id"]:
             refused.append("custody changed: another open session row under the launched title")
             continue
-        entries.append({"session_id": e["session_id"], "title": e["title"], "node": e["node"]})
+        entries.append({"session_id": e["session_id"], "title": e["title"], "node": e["node"],
+                        "row_generation": ident[1]})
     reports = None
     if entries:
         wn = _wake_native()

@@ -14033,11 +14033,38 @@ TURN_CANCEL_FOLLOW_TTL_S = 900.0
 
 
 def _follow_gen(s):
-    """The exact generation a cancel pass saw for one session, as an int."""
-    for g in list(s.get("interrupted_generations") or []) + [s.get("generation_seen")]:
+    """The exact generation a cancel pass saw for one session, as an int.
+
+    The LAST interrupted generation wins: a revived turn reports [1, 2] and
+    generation 2 is the one still working — following 1 read `generation_moved`
+    and dropped the row while turn 2 worked on (HOLD 2026-12-24)."""
+    for g in (list(s.get("interrupted_generations") or [])[::-1]
+              + [s.get("generation_seen"), s.get("row_generation")]):
         if isinstance(g, int) and not isinstance(g, bool):
             return g
     return None
+
+
+def _open_row_generation(sid, home=None):
+    """sessions.runtime_generation of one still-OPEN row, or None (read-only).
+
+    A session a pass never read has no generation on its report; the state.db
+    row its caller owns still names one, and that is the fence the follow-up
+    can use (HOLD 2026-12-24)."""
+    try:
+        db = state_db(home)
+        if not db.exists():
+            return None
+        c = state_db_ro(db, timeout=0.5)
+        try:
+            row = c.execute("select runtime_generation from sessions "
+                            "where id=? and ended_at is null", (sid,)).fetchone()
+        finally:
+            c.close()
+    except Exception:
+        return None
+    g = row[0] if row else None
+    return g if isinstance(g, int) and not isinstance(g, bool) else None
 
 
 def record_turn_cancel_follow(run, why, reports, home=None):
@@ -14063,6 +14090,13 @@ def record_turn_cancel_follow(run, why, reports, home=None):
                     and s["session_id"] and isinstance(s.get("generation"), int)
                     and not isinstance(s.get("generation"), bool)):
                 kept[s["session_id"]] = dict(s)
+        #: unresolved sessions with NO generation anywhere (not on the report,
+        #: no open state.db row): they cannot be fenced, so they are never
+        #: dialled — named in an event instead and kept until the bound.
+        unfenced = {}
+        for s in old.get("unfenceable") or []:
+            if isinstance(s, dict) and isinstance(s.get("session_id"), str) and s["session_id"]:
+                unfenced[s["session_id"]] = dict(s)
         for s in (reports or {}).get("sessions") or []:
             if not isinstance(s, dict):
                 continue
@@ -14071,14 +14105,25 @@ def record_turn_cancel_follow(run, why, reports, home=None):
                 # This pass ENDED it (or the fence moved): no longer followed.
                 if isinstance(sid, str):
                     kept.pop(sid, None)
+                    unfenced.pop(sid, None)
+                continue
+            if not (isinstance(sid, str) and sid):
                 continue
             gen = _follow_gen(s)
-            if not (isinstance(sid, str) and sid and gen is not None):
+            if gen is None:
+                gen = _open_row_generation(sid, home)
+            if gen is None:
+                row = unfenced.get(sid) or {"session_id": sid}
+                row.update({"title": s.get("title"), "node": s.get("node"),
+                            "reason": s.get("reason") or "no_generation"})
+                unfenced[sid] = row
+                kept.pop(sid, None)
                 continue
             row = kept.get(sid) or {"session_id": sid}
             row.update({"title": s.get("title"), "node": s.get("node"), "generation": gen})
             kept[sid] = row
-        if not kept:
+            unfenced.pop(sid, None)
+        if not kept and not unfenced:
             # Nothing unresolved is followed any more: clear the record.
             drop_turn_cancel_follow(run)
             return None
@@ -14087,7 +14132,8 @@ def record_turn_cancel_follow(run, why, reports, home=None):
         doc = {"schema": TURN_CANCEL_FOLLOW_SCHEMA, "why": str(why or ""),
                "created_at": created, "expires_at": expires, "last_at": now,
                "attempts": int(old.get("attempts") or 0),
-               "sessions": [kept[k] for k in sorted(kept)]}
+               "sessions": [kept[k] for k in sorted(kept)],
+               "unfenceable": [unfenced[k] for k in sorted(unfenced)]}
         if home:
             doc["home"] = str(home)[:512]
         elif old.get("home"):

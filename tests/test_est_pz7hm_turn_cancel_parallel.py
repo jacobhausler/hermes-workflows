@@ -86,9 +86,11 @@ class ScaledGateway:
     ends, and the turn ends with that command; a session whose interrupt was
     never sent keeps starting its next command and NEVER goes idle."""
 
-    def __init__(self, sids, dur_s, gen=1):
+    def __init__(self, sids, dur_s, gen=1, read_s=0.0):
         self.t0 = None
         self.dur_s = dur_s
+        self.read_s = read_s
+        self.lane = asyncio.Lock()      # core tui_gateway/ws.py: ONE serial lane
         self.end_at = {}
         self.done = {s: False for s in sids}
         self.gen = {s: gen for s in sids}
@@ -107,6 +109,11 @@ class ScaledGateway:
         return self.end_at[sid]
 
     async def rpc(self, method, **kw):
+        # the client's _timeout bounds the WHOLE call, queueing included
+        tmo = kw.pop("_timeout", None) or 30.0
+        return await asyncio.wait_for(self._serve(method, kw), tmo)
+
+    async def _serve(self, method, kw):
         loop = asyncio.get_running_loop()
         now = loop.time()
         if self.t0 is None:
@@ -114,6 +121,12 @@ class ScaledGateway:
         sid = kw.get("session_id")
         self.calls.append((method, dict(kw)))
         if method == "session.resume":
+            # ONE read at a time per connection (each read costs read_s); a
+            # reader that waits past its _timeout gets TimeoutError, as core's
+            # serial lane does when the queue is long.
+            async with self.lane:
+                if self.read_s:
+                    await asyncio.sleep(self.read_s)
             running = not self.done.get(sid, False)
             if running:
                 self._cmd_end(sid, now)
@@ -138,8 +151,10 @@ class ScaledGateway:
 
 
 def entries_for(n):
+    #: row_generation is the state.db row's runtime_generation the real callers
+    #: (_end_run_turns, the door's custody dial) now pass with every entry.
     return [{"session_id": f"sess-{i}", "title": f"wf:20261224-probe:node{i}#a0",
-             "node": f"node{i}"} for i in range(n)]
+             "node": f"node{i}", "row_generation": 1} for i in range(n)]
 
 
 @contextlib.contextmanager
@@ -184,6 +199,65 @@ def per_case(n, label, d_s):
 
 for _n, _label, _d in CASES:
     per_case(_n, _label, _d)
+
+# ======================== A2: the serial read lane (core ws.py) ==============
+#: core serves session.resume ONE AT A TIME per connection. 24 workers, a read
+#: of 0.1 s, a 0.5 s RPC bound: a pass that queues all 24 reads at once times
+#: out on the tail of the queue and their pass ENDS before their interrupt is
+#: sent. Every interrupt must leave BEFORE any read is queued, and every
+#: unresolved worker must be in the follow-up record with a generation.
+_ent24 = entries_for(24)
+_fake24 = ScaledGateway([e["session_id"] for e in _ent24], 0.6, read_s=0.1)
+with patch.object(WN, "CANCEL_RPC_TIMEOUT_S", 0.5), \
+     patch.object(WN, "CANCEL_POLL_S", POLL_S):
+    with dialing(_fake24):
+        _res24 = WN.cancel_attempts(_ent24, _SCRATCH / "home", budget_s=BUDGET_S)
+_reps24 = {s["session_id"]: s for s in _res24["sessions"]}
+_never24 = [e["session_id"] for e in _ent24 if e["session_id"] not in _fake24.sent]
+check("A2 24 workers behind a serial read lane: every session's interrupt was SENT",
+      not _never24 and all(_reps24[e["session_id"]].get("interrupted_generations") == [1]
+                           for e in _ent24),
+      {"never_asked": _never24[:8], "sample": list(_reps24.values())[:2]})
+_run24 = _SCRATCH / "workflows" / "serial24"
+_run24.mkdir(parents=True, exist_ok=True)
+_fol24 = wfcommon.record_turn_cancel_follow(_run24, "stop", _res24, home=_SCRATCH / "home")
+_followed24 = {s["session_id"] for s in (_fol24 or {}).get("sessions") or []}
+_unres24 = {sid for sid, r in _reps24.items()
+            if r.get("outcome") not in ("settled", "revived_settled", "stale")}
+check("A2 24 workers: every unresolved session is followed with a generation fence",
+      bool(_unres24) and _unres24 <= _followed24
+      and all(isinstance(x.get("generation"), int) for x in (_fol24 or {}).get("sessions") or []),
+      {"unresolved": len(_unres24), "followed": len(_followed24),
+       "missing": sorted(_unres24 - _followed24)[:6]})
+
+# ======================== E: a revived turn [1, 2] ===========================
+_rep12 = {"schema": "wake-native-cancel/v1", "endpoint": True, "sessions": [
+    {"session_id": "sess-rev", "title": "wf:r:rev#a0", "node": "rev", "outcome": "unresolved",
+     "reason": "budget_exhausted", "generation_seen": 1, "interrupted_generations": [1, 2]}]}
+_run12 = _SCRATCH / "workflows" / "rev12"
+_run12.mkdir(parents=True, exist_ok=True)
+_doc12 = wfcommon.record_turn_cancel_follow(_run12, "stop", _rep12, home=_SCRATCH / "home")
+check("E a revived turn is followed as its LAST interrupted generation ([1, 2] -> 2)",
+      _doc12 and _doc12["sessions"][0]["generation"] == 2, _doc12)
+
+# ======================== F: the state.db generation of an unread session ====
+import sqlite3
+_home_f = _SCRATCH / "home-f"
+_home_f.mkdir(parents=True, exist_ok=True)
+_c = sqlite3.connect(str(_home_f / "state.db"))
+_c.execute("create table sessions (id text, title text, ended_at real, runtime_generation integer)")
+_c.execute("insert into sessions values ('sess-unread', 'wf:r:u#a0', null, 5)")
+_c.commit()
+_c.close()
+_run_f = _SCRATCH / "workflows" / "unread"
+_run_f.mkdir(parents=True, exist_ok=True)
+_rep_f = {"endpoint": True, "sessions": [
+    {"session_id": "sess-unread", "title": "wf:r:u#a0", "node": "u",
+     "outcome": "unresolved", "reason": "budget_exhausted"}]}
+_doc_f = wfcommon.record_turn_cancel_follow(_run_f, "stop", _rep_f, home=_home_f)
+check("F an unread unresolved session is followed with its state.db generation",
+      _doc_f and [x["session_id"] for x in _doc_f["sessions"]] == ["sess-unread"]
+      and _doc_f["sessions"][0]["generation"] == 5 and not _doc_f.get("unfenceable"), _doc_f)
 
 # =========================== B: the door inside a running event loop ==========
 #: The plugin host calls the door on its OWN loop: asyncio.run() there raises
@@ -289,9 +363,9 @@ REPORTS = {"schema": "wake-native-cancel/v1", "endpoint": True, "sessions": [
     # settled by this pass: never followed
     {"session_id": "sess-b", "title": "wf:r:b#a0", "node": "b", "outcome": "settled",
      "reason": "readback_idle", "generation_seen": 2, "interrupted_generations": [2]},
-    # no integer generation observed: no fence, never followed
-    {"session_id": "sess-c", "title": "wf:r:c#a0", "node": "c", "outcome": "unresolved",
-     "reason": "identity_mismatch"},
+    # settled by this pass: never followed
+    {"session_id": "sess-c", "title": "wf:r:c#a0", "node": "c", "outcome": "settled",
+     "reason": "readback_idle", "generation_seen": 2, "interrupted_generations": [2]},
 ]}
 doc = wfcommon.record_turn_cancel_follow(RDIR, "runner_exit", REPORTS, home=_wd_home / "home")
 check("C only the unresolved, generation-fenced turns are followed",
@@ -454,6 +528,34 @@ check("C the next attempt asks first the session that never got its interrupt",
       len(_order) >= 2 and "two" in _order[1][0]
       and all(s.get("outcome") == "settled" for s in (_rep or {}).get("sessions") or []),
       (_order, _rep))
+
+# -- tick 5: an unresolved session with no generation ANYWHERE is never dialled,
+#    is named in an event once, and turn_cancel_done is never written over it
+_evp = RDIR / "events.jsonl"
+_doc_u = wfcommon.record_turn_cancel_follow(RDIR, "stop", {"endpoint": True, "sessions": [
+    {"session_id": "sess-nofence", "title": "wf:r:nf#a0", "node": "nf",
+     "outcome": "unresolved", "reason": "identity_mismatch"}]}, home=_wd_home / "home")
+check("C a session that cannot be fenced is kept as unfenceable, never as a followed row",
+      _doc_u and _doc_u.get("sessions") == []
+      and [x["session_id"] for x in _doc_u.get("unfenceable") or []] == ["sess-nofence"], _doc_u)
+_dones_before = sum(1 for x in _evp.read_text().splitlines() if '"watchdog.turn_cancel_done"' in x)
+_dials5 = []
+_wd._WAKE.cancel_attempts = lambda entries, home, budget_s=None: _dials5.append(1) or {
+    "endpoint": True, "sessions": []}
+try:
+    _wd.tick(door=_door)
+    _wd.tick(door=_door)
+finally:
+    _wd._WAKE.cancel_attempts = _real_cancel
+_ev = [json.loads(x) for x in _evp.read_text().splitlines() if '"watchdog.' in x]
+_named5 = [e for e in _ev if e.get("event") == "watchdog.turn_cancel_unfollowed"
+           and e.get("session_id") == "sess-nofence"]
+check("C it is named once in watchdog.turn_cancel_unfollowed, zero dials, no done event over it",
+      not _dials5 and len(_named5) == 1
+      and sum(1 for x in _evp.read_text().splitlines()
+              if '"watchdog.turn_cancel_done"' in x) == _dones_before
+      and wfcommon.turn_cancel_follow(RDIR) is not None, _ev[-4:])
+wfcommon.drop_turn_cancel_follow(RDIR)
 
 _uninstall_cron()
 print("RESULT:", "FAILURES" if failures else "ALL PASS")

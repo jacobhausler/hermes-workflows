@@ -409,9 +409,8 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
 
     ``entries``: [{"session_id": ..., "title": ...}] — the session_id half of
     the custody was read from gateway authority by the caller (state.db, ONE
-    open row under the SPAWNED title; never a guessed or recycled one). Per
-    session the generation is read from the gateway's OWN ``session.resume``
-    snapshot, never trusted from the caller. A running turn is interrupted
+    open row under the SPAWNED title; never a guessed or recycled one). A
+    running turn is interrupted
     with ``hold_queue=True`` (temporary shielding only); every queued
     admission the pass observes is explicitly cancelled — the field revival
     rode one — and accounted BY ITS RECEIPT, BOTH FIELDS: the installed
@@ -438,21 +437,65 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
     cancel_failed, cancel_unverified, budget_exhausted, a named
     refusal, or transport_error). The return is the whole truth the door may
     report:
-    ``{"schema", "endpoint": bool, "sessions": [reports...]}``."""
+    ``{"schema", "endpoint": bool, "sessions": [reports...]}``.
+
+    Ask-first (HOLD 2026-12-24, 24-worker case): `session.interrupt` carries the
+    generation of the caller's own state.db row (`entries[i]["row_generation"]`)
+    and is SENT to every session before any `session.resume` is queued; the
+    gateway fences that generation itself (`stale_generation`), and on that
+    refusal the snapshot's own generation is used as before. Core serves
+    `session.resume` one at a time per socket: at most ONE read is in flight,
+    a read that timed out is asked again until the budget ends (a queued lane
+    is not a verdict on this session), and no poll starts before every session
+    had its first read."""
     reports = [{"title": e.get("title"), "session_id": e.get("session_id"),
                 "outcome": "unresolved", "reason": "not_dialled",
-                "cancelled_admissions": [], "interrupted_generations": []}
+                "cancelled_admissions": [], "interrupted_generations": [],
+                "row_generation": e.get("row_generation")}
                for e in entries]
     by_sid = {r["session_id"]: r for r in reports}
+    #: the read lane (one session.resume in flight), the ask-first barrier (no
+    #: read before every interrupt frame has left), and the first-read barrier
+    #: (no poll before every session's first read has answered).
+    ctx = {"lane": asyncio.Semaphore(1), "early": asyncio.Event(),
+           "first": asyncio.Event(),
+           "early_left": {r["session_id"] for r in reports},
+           "first_left": {r["session_id"] for r in reports}}
+
+    def _mark(key, event_key, sid):
+        left = ctx[key]
+        if sid in left:
+            left.discard(sid)
+            if not left:
+                ctx[event_key].set()
+
+    def _consume(task):
+        """Let an abandoned interrupt answer land without an unretrieved-exception log."""
+        if task is not None and not task.cancelled():
+            task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
 
     async def _cancel_one(client, entry, deadline, loop):
         rep = by_sid[entry["session_id"]]
 
         async def _rpc(method, **kw):
-            left = deadline - loop.time()
-            if left <= 0.05:
-                raise NativeAdmissionError("budget_exhausted")
-            return await client.rpc(method, _timeout=min(CANCEL_RPC_TIMEOUT_S, left), **kw)
+            if method != "session.resume":
+                left = deadline - loop.time()
+                if left <= 0.05:
+                    raise NativeAdmissionError("budget_exhausted")
+                return await client.rpc(method, _timeout=min(CANCEL_RPC_TIMEOUT_S, left), **kw)
+            # ONE read in flight per socket; a read that timed out was queued
+            # behind the lane — it is asked again, never this session's verdict.
+            while True:
+                async with ctx["lane"]:
+                    left = deadline - loop.time()
+                    if left <= 0.05:
+                        raise NativeAdmissionError("budget_exhausted")
+                    try:
+                        return await client.rpc(method, _timeout=min(CANCEL_RPC_TIMEOUT_S, left), **kw)
+                    except (asyncio.TimeoutError, TimeoutError):
+                        pass
+                    except NativeAdmissionError:
+                        raise
 
         def _rows(s):
             return {row["admission_id"]: row.get("status")
@@ -561,6 +604,16 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                     _bucket("cancel_unverified", aid)
 
         try:
+            # ASK FIRST: every session's interrupt leaves BEFORE any read is
+            # queued. The generation is the caller's own state.db row one and
+            # the gateway fences it itself (stale_generation, on the interrupt
+            # lane, which the serial read lane cannot block).
+            row_gen = entry.get("row_generation")
+            early_gen = (row_gen if fence is None and isinstance(row_gen, int)
+                         and not isinstance(row_gen, bool) else None)
+            early = await _send_interrupt(early_gen) if early_gen is not None else None
+            _mark("early_left", "early", sid)
+            await ctx["early"].wait()
             snap = await _rpc("session.resume", session_id=sid, **SNAPSHOT_ONLY)
             if not _same_session(snap, sid):
                 rep.update(outcome="unresolved", reason="identity_mismatch")
@@ -569,6 +622,16 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             rep["generation_seen"] = snap.get("execution_generation")
             gen = snap.get("execution_generation")
             intr = None
+            if early is not None and early.done() and not early.cancelled():
+                exc = early.exception()
+                if exc is not None and _reason(exc) == "stale_generation":
+                    # The gateway refused the row's generation: this pass read
+                    # the snapshot and fences it the same way it always did.
+                    try:
+                        rep["interrupted_generations"].remove(early_gen)
+                    except ValueError:
+                        pass
+                    early = None
             if snap.get("running"):
                 if fence is not None and gen != fence:
                     rep.update(outcome="stale", reason="generation_moved")
@@ -576,9 +639,17 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                 if not isinstance(gen, int) or isinstance(gen, bool):
                     rep.update(outcome="unresolved", reason="no_generation")
                     return
-                intr = await _send_interrupt(gen)
+                if early is not None and gen == early_gen:
+                    intr = early
+                else:
+                    _consume(early)
+                    intr = await _send_interrupt(gen)
                 if _check_interrupt(intr):
                     return
+            elif early is not None:
+                _consume(early)
+            _mark("first_left", "first", sid)
+            await ctx["first"].wait()     # no poll before every session was read once
             if fence is None:
                 # A fenced follow-up pass touches ONLY the exact turn it named:
                 # an admission queued now may belong to somebody else's work.
@@ -669,6 +740,13 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                        reason=code or _unclassified_reason(exc))
             return
 
+    async def _one(client, entry, deadline, loop):
+        try:
+            await _cancel_one(client, entry, deadline, loop)
+        finally:
+            _mark("early_left", "early", entry["session_id"])
+            _mark("first_left", "first", entry["session_id"])
+
     async def _pass(endpoint):
         async with _connect(endpoint) as client:
             loop = asyncio.get_running_loop()
@@ -676,8 +754,9 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             # Every session is dialled AT THE SAME TIME (live 2026-12-24: one
             # worker's slow interrupt answer cost the next worker its interrupt):
             # each mutates only its own report dict, and the client answers by
-            # request id. Entry order is the ask order.
-            await asyncio.gather(*[_cancel_one(client, e, deadline, loop)
+            # request id. Entry order is the ask order. The two barriers inside
+            # `_cancel_one` order the wire: asks first, then one read at a time.
+            await asyncio.gather(*[_one(client, e, deadline, loop)
                                    for e in entries], return_exceptions=True)
 
     try:

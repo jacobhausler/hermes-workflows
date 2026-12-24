@@ -7669,7 +7669,8 @@ def _turn_dial(meta, rows, home, budget_s=None):
     if cancel is None or not rows:
         return None
     try:
-        res = cancel([{"session_id": x["session_id"], "title": x["title"]}
+        res = cancel([{"session_id": x["session_id"], "title": x["title"],
+                       "row_generation": x.get("row_generation")}
                       for x in rows], Path(home),
                      budget_s=_owner_turn_cancel_s(meta) if budget_s is None else budget_s) or {}
     except Exception:
@@ -8016,8 +8017,8 @@ def _end_run_turns(meta, why="term"):
         try:
             c = wfcommon.state_db_ro(db)
             try:
-                rows = c.execute("select id, title from sessions where ended_at is null "
-                                 "and title >= ? and title < ?",
+                rows = c.execute("select id, title, runtime_generation from sessions "
+                                 "where ended_at is null and title >= ? and title < ?",
                                  (lo, lo[:-1] + ";")).fetchall()
             finally:
                 c.close()
@@ -8032,7 +8033,7 @@ def _end_run_turns(meta, why="term"):
             time.sleep(0.05)
     if rows is None:
         return
-    rows = [{"session_id": r[0], "title": r[1]} for r in rows
+    rows = [{"session_id": r[0], "title": r[1], "row_generation": r[2]} for r in rows
             if isinstance(r[0], str) and r[0]]
     if not rows:
         return
