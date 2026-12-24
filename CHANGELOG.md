@@ -5,6 +5,28 @@ release it describes. Paths named below (`tests/…`, `scripts/…`) are that tr
 addresses, not members of the current release ZIP; links are still resolved by
 tests/test_docs_surface_drift.py. -->
 
+## 2.9.4
+
+- Stop now ends the gateway turns of running workflow children even when a
+  worker is inside a long tool call. The cancel pass asks every canonical
+  session at the same time — each interrupt is recorded as sent the moment it is
+  issued, and the pass then polls them all until idle or the 12 s bound — where
+  before it awaited the first session's interrupt answer (the gateway answers
+  only once the tool call in progress has ended) and never asked the rest. The
+  cancel also works when the plugin door is called on the host's event loop
+  (`stop` answered `transport_error:RuntimeError` there). A turn still running
+  at the bound is followed by the two-minute watchdog tick, fenced to the exact
+  generation the stop saw, until it is over or 15 minutes pass, with an event
+  per result; a session that was started again for something else is never
+  touched.
+
+- Five wfcommon helpers now carry direct contract pins in `tests/test_wfcommon_contract_pins_batch17.py`: `command_approval_descriptor` and `command_approval_hash` (the exact command identity a person approves — five-key shape, str-coerced argv, sorted-set env names, stdin sha256, and the deterministic digest over `{"v":1,...}` sorted-key JSON), `exec_env_missing_names` (declared env names neither fixed nor present in the base environment), `approval_row_matches` (an approved row matching the descriptor: argv order included, env sorted, cwd and stdin digest exact) and `steer_line_is_addressed` (addressed = a non-None spawn_title, or run_id plus the attempt key; a plain queued row keeps the prompt channel). Test-only; no production line changed.
+
+- Fix the pr-compliance `edited` skip gate so a failed diagram-check cannot turn
+  green on a title-only edit: a skip now requires an earlier run on the same head
+  sha whose status is `success` AND whose decision step actually ran and passed
+  (not skipped or failed). API errors while checking fail closed to re-deciding.
+
 ## 2.9.3
 
 - Judge five timing-sensitive CI legs by the engine's recorded order and time instead of wall windows: poll-storm C4 re-stamps fold demand after the slow release, C1-defaults gives its extend-not-kill child its own wider window and reads the recorded death, terminal-handoff R19 latches the runner pause with a release file, wallkill R3 drops the driver wall for the recorded proof window, and sched legK accepts the closed skip-cascade interleaving.
