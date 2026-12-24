@@ -7428,6 +7428,59 @@ def _steer_child_caller_denial(args):
     return None
 
 
+def _rework_after_cone(byid, tgt):
+    """Ids strictly downstream of `tgt` over after-edges (the rework round's cone).
+
+    Same walk as wf.py `_rework_cone`; here the door needs it read-only to ask
+    which done nodes an open round will spawn again. Cycle-safe."""
+    kids = {}
+    for nid, nd in byid.items():
+        for a in (nd or {}).get("after") or []:
+            kids.setdefault(a, []).append(nid)
+    seen, stack = set(), list(kids.get(tgt, []))
+    while stack:
+        x = stack.pop()
+        if x in seen:
+            continue
+        seen.add(x)
+        stack.extend(kids.get(x, []))
+    return seen
+
+
+def _rework_respawn_by(run_dir, byid, nid):
+    """The open rework round that WILL spawn `nid` again -> {carrier, to, round, role} | None.
+
+    est-pz7hm 09:47Z (seen live on a night run's reviewer node): a reviewer
+    whose committed verdict (hold) opened its rework
+    round reads `done` on disk while the loop still owes the re-review, and the
+    round re-spawns the carrier, re-drives the target and re-runs the round
+    chain (the carrier's own ancestors inside the target's cone). A steer line
+    to any of those is kept for that next start, not refused as a done node.
+    Read-only over the face bytes and the live graph; never raises (a fault
+    reads as no open round -> the ordinary refusal)."""
+    try:
+        for fp in _common.open_rework_faces(run_dir, list(byid.values())):
+            face = jload(fp, None)
+            if not isinstance(face, dict) or face.get("phase") not in ("fixing", "reviewing"):
+                continue
+            carrier = fp.stem
+            tgt = face.get("to")
+            if carrier not in byid or not isinstance(tgt, str) or tgt not in byid:
+                continue
+            row = {"carrier": carrier, "to": tgt, "round": face.get("round")}
+            if nid == carrier:
+                return dict(row, role="carrier")
+            if nid == tgt:
+                return dict(row, role="target")
+            inter = (_rework_after_cone(byid, tgt)
+                     & _common._after_closure(byid[carrier], byid)) - {tgt, carrier}
+            if nid in inter:
+                return dict(row, role="chain")
+    except Exception:
+        return None
+    return None
+
+
 def act_steer(args):
     # est-cl7t: steering admission for a lane kill. cmd=kill is NOT steering text —
     # it is the node-targeted kill (act_kill). Without this door an empty
@@ -7474,10 +7527,17 @@ def act_steer(args):
         return {"ok": False,
                 "error": f"run is {run_status} — steering not queued: no live runner will spawn that node, "
                          "so the text would never be delivered; amend is the correct verb (or re-run)"}
+    rework_respawn = None
     if node_status in ("done", "partial", "failed", "skipped"):   # #4: a harvested partial never re-spawns either
-        return {"ok": False,
-                "error": f"node is {node_status} — steering not queued: a {node_status} node never spawns again, "
-                         "so the text would never be delivered; amend is the correct verb to make it eligible again"}
+        # est-pz7hm 09:47Z: a done node an OPEN rework round will spawn again (the
+        # carrier whose verdict opened it, the target, the round chain) keeps the
+        # line for that next start — it is not a node that never spawns again.
+        if node_status == "done":
+            rework_respawn = _rework_respawn_by(r, byid, node["id"])
+        if rework_respawn is None:
+            return {"ok": False,
+                    "error": f"node is {node_status} — steering not queued: a {node_status} node never spawns again, "
+                             "so the text would never be delivered; amend is the correct verb to make it eligible again"}
     steer_line_id = uuid.uuid4().hex
     managed = None
     managed_pending = None
@@ -7596,7 +7656,16 @@ def act_steer(args):
                             f"tool-result hook hands it over once at that boundary, and if the "
                             f"child ends first it is reported not delivered (steer.not_delivered); "
                             f"addressed to this exact run/node/index/attempt"}
-    if node_status == "running":
+    if node_status == "running" and managed_pending is not None:
+        # est-ouq67: the line fits more than one live managed child (ambiguous
+        # lane). It is addressed to none of them, so no tool-boundary handoff
+        # is possible; managed children do not pull the run inbox. It waits in
+        # the inbox for the next spawn's bake — say exactly that.
+        delivery = (f"queued, not delivered to any child: {managed_pending}; this line is "
+                    f"addressed to none of them. Managed children receive only addressed "
+                    f"lines at their tool boundary, so it waits in the run inbox and is "
+                    f"baked into the next spawn of {node['id']}, if any")
+    elif node_status == "running":
         # A verified live child pulls at its NEXT inbox call; lines it never
         # pulled are still baked into the node's next spawn. Both facts, no hedging.
         delivery = (f"queued; the running child will pull it at its next inbox call "
@@ -7621,6 +7690,14 @@ def act_steer(args):
             delivery += (f" — note: {node['id']}'s graph entry was amended away; no next "
                          f"spawn is scheduled, so the live child's inbox pull is the only "
                          f"delivery channel for this line")
+    elif rework_respawn is not None:
+        # est-pz7hm 09:47Z: a done node with no live child to push to — the line
+        # is kept for the next spawn that an open rework round will make. Name
+        # the round so the caller can see why a done node is accepted.
+        delivery = (f"queued for the next start of {node['id']}: the open rework round "
+                    f"{rework_respawn.get('round')} of {rework_respawn['carrier']} "
+                    f"(target {rework_respawn['to']}, this node is its {rework_respawn['role']}) "
+                    f"spawns it again; the line is baked into that spawn")
     elif run_status == "held":
         delivery = f"queued; baked into the next spawn of {node['id']} when the held gate releases"
     elif runner_alive(r):
@@ -9713,6 +9790,7 @@ def _steer_take_lines(ctx, inbox):
             raw = []
         delivered, reported = _steer_event_ids(ctx["run"])
         cands = []
+        seen_ids = set()
         for line in raw:
             if not line.strip():
                 continue
@@ -9724,6 +9802,12 @@ def _steer_take_lines(ctx, inbox):
                 continue
             if msg["steer_line_id"] in delivered or msg["steer_line_id"] in reported:
                 continue
+            if msg["steer_line_id"] in seen_ids:
+                # est-ouq67: two identical rows carrying one steer_line_id in
+                # the same claim batch are ONE line — hand it over once and
+                # log one delivered event (normal writers mint a fresh id).
+                continue
+            seen_ids.add(msg["steer_line_id"])
             cands.append(msg)
         if not cands:
             return []

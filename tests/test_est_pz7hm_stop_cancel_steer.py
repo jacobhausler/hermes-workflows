@@ -765,5 +765,133 @@ finally:
             p.kill()
     reset_db(HOME)
 
+# ---- 8. leftovers (est-ouq67, review 633 on #152) ----
+# (a) two identical inbox rows carrying the SAME steer_line_id in one claim
+# batch are one line: hand it over once and log one delivered event.
+# (b) a steer that fits two live managed children is addressed to none of
+# them; the reply must say so and must not promise an inbox pull.
+procs8 = []
+try:
+    reset_db(HOME)
+    node_8 = {"id": "sleeper", "type": "agent", "goal": "x"}
+    r_dup = mk_custom_run("dupline8", [node_8])
+    t_dup = "wf:dupline8:sleeper:11223344.aabbcc#a0"
+    seed_db(HOME, t_dup, "sid-dupline8")
+    seed_rec(r_dup, "sleeper", node_8, t_dup, "wf:dupline8:sleeper:11223344.aabbcc", procs8)
+    dup_id = "e" * 32
+    for _ in range(2):
+        add_line(r_dup, "sleeper", "ONE-LINE-TWICE", dup_id, run_id="dupline8",
+                 index=None, attempt=0, spawn_title=t_dup)
+    out_dup = door._notice_tool_result(result="DUPTOOL", session_id="sid-dupline8")
+    ev_dup = read_events(r_dup)
+    dl_dup = [e for e in ev_dup if e.get("event") == "steer.delivered"
+              and e.get("steer_line_id") == dup_id]
+    out_dup2 = door._notice_tool_result(result="DUPTOOL2", session_id="sid-dupline8")
+    check("8a: duplicate inbox rows with one steer_line_id deliver once and log one delivered event",
+          isinstance(out_dup, str) and out_dup.count("ONE-LINE-TWICE") == 1
+          and len(dl_dup) == 1 and out_dup2 is None,
+          json.dumps([out_dup, dl_dup, out_dup2])[:700])
+
+    fan8 = {"id": "fan", "type": "agent", "goal": "x", "fanout": {"items": ["a", "b"]}}
+    r_amb = mk_custom_run("ambig8", [fan8])
+    t80 = "wf:ambig8:fan:0:11223344.aabbcc#a0"
+    t81 = "wf:ambig8:fan:1:11223344.aabbcc#a0"
+    seed_db(HOME, t80, "sid-ambig8-0")
+    seed_db(HOME, t81, "sid-ambig8-1")
+    seed_rec(r_amb, "fan.0", fan8, t80, "wf:ambig8:fan:0:11223344.aabbcc", procs8)
+    seed_rec(r_amb, "fan.1", fan8, t81, "wf:ambig8:fan:1:11223344.aabbcc", procs8)
+    with patch.object(door, "runner_alive", lambda *a, **k: True), \
+         patch.object(wc, "runner_alive", lambda *a, **k: True):
+        ans_amb = door.act_steer({"run_id": "ambig8", "node": "fan", "text": "AMBIG-LINE"})
+    delivery8 = ans_amb.get("delivery", "")
+    rows8 = [json.loads(l) for l in (r_amb / "inbox.jsonl").read_text().splitlines() if l.strip()]
+    check("8b: steer that fits two live managed children says it is addressed to none of them",
+          ans_amb.get("ok") is True and len(rows8) == 1
+          and "2 live managed children" in delivery8
+          and "addressed to none" in delivery8
+          and "next spawn" in delivery8
+          and "will pull it" not in delivery8
+          and "no delivery guarantee" not in delivery8,
+          json.dumps([ans_amb, rows8])[:700])
+    h0 = door._notice_tool_result(result="A0", session_id="sid-ambig8-0")
+    h1 = door._notice_tool_result(result="A1", session_id="sid-ambig8-1")
+    check("8b: an ambiguous-lane line is handed to neither running child",
+          h0 is None and h1 is None, json.dumps([h0, h1])[:400])
+    p_bake8, _c8, _h8 = wf._steer_bake(r_amb, fan8, 0, 2)
+    check("8b: the ambiguous-lane line is baked into the next spawn",
+          "AMBIG-LINE" in Path(p_bake8).read_text(encoding="utf-8"), p_bake8)
+finally:
+    for p in procs8:
+        p.terminate()
+    for p in procs8:
+        try:
+            p.wait(timeout=5)
+        except Exception:
+            p.kill()
+    reset_db(HOME)
+
+# ---- 9. a done node an open rework round will spawn again keeps the line (est-pz7hm 09:47Z) ----
+# Live 2026-12-24 09:42Z, a run's reviewer node:
+# the reviewer's committed verdict (hold) opened its rework round; its record reads
+# done while the loop still owes the re-review, and `steer` refused the line with
+# "a done node never spawns again" although the round spawns it again.
+procs9 = []
+try:
+    reset_db(HOME)
+    fix9 = {"id": "fix", "type": "agent", "goal": "fix it"}
+    mid9 = {"id": "mid", "type": "agent", "goal": "chain", "after": ["fix"]}
+    rev9 = {"id": "review", "type": "agent", "goal": "review it", "after": ["mid"],
+            "rework": {"to": "fix", "max_iters": 2}}
+    oth9 = {"id": "other", "type": "agent", "goal": "unrelated"}
+    byid9 = {n["id"]: n for n in (fix9, mid9, rev9, oth9)}
+    r_rw = mk_custom_run("rework9", [fix9, mid9, rev9, oth9])
+    wf.save_node(r_rw, fix9, byid9, {"status": "done", "output": {"ok": True}})
+    wf.save_node(r_rw, mid9, byid9, {"status": "done", "output": {"ok": True}})
+    wf.save_node(r_rw, rev9, byid9, {"status": "done", "output": {"verdict": "hold"}})
+    wf.save_node(r_rw, oth9, byid9, {"status": "done", "output": {"ok": True}})
+    # the face the runner writes when a committed HOLD opens the round (the real writer)
+    wf._rework_face_save(r_rw, "review", {
+        "to": "fix", "max_iters": 2, "round": 1, "phase": "fixing",
+        "replaces": wf._rework_rec_hash(r_rw, "fix"),
+        "feedback": {"verdict": "hold"}, "history": [{"round": 0, "verdict": "hold"}]})
+    with patch.object(door, "runner_alive", lambda *a, **k: True), \
+         patch.object(wc, "runner_alive", lambda *a, **k: True):
+        a_rev = door.act_steer({"run_id": "rework9", "node": "review", "text": "REVIEW-REWORK-LINE"})
+        a_fix = door.act_steer({"run_id": "rework9", "node": "fix", "text": "FIX-REWORK-LINE"})
+        a_mid = door.act_steer({"run_id": "rework9", "node": "mid", "text": "MID-REWORK-LINE"})
+        a_oth = door.act_steer({"run_id": "rework9", "node": "other", "text": "OTHER-LINE"})
+    try:
+        rows9 = [json.loads(l) for l in (r_rw / "inbox.jsonl").read_text().splitlines() if l.strip()]
+    except OSError:
+        rows9 = []
+    check("9: steer to the reviewer whose verdict opened a rework is queued, not refused",
+          a_rev.get("ok") is True and "never spawns again" not in json.dumps(a_rev)
+          and "rework" in a_rev.get("delivery", "")
+          and any(x.get("node") == "review" and x.get("text") == "REVIEW-REWORK-LINE"
+                  for x in rows9), json.dumps(a_rev)[:500])
+    check("9: the round's own chain and target keep the line too (they re-run inside the round)",
+          a_fix.get("ok") is True and a_mid.get("ok") is True
+          and "never spawns again" not in json.dumps([a_fix, a_mid])
+          and any(x.get("node") == "fix" and x.get("text") == "FIX-REWORK-LINE" for x in rows9)
+          and any(x.get("node") == "mid" and x.get("text") == "MID-REWORK-LINE" for x in rows9),
+          json.dumps([a_fix, a_mid])[:600])
+    check("9: a done node outside the round is still refused as before",
+          a_oth.get("ok") is False and "never spawns again" in a_oth.get("error", "")
+          and not any(x.get("node") == "other" for x in rows9), json.dumps(a_oth)[:400])
+    p_bake9, _c9, _h9 = wf._steer_bake(r_rw, rev9, 0, 2)
+    check("9: the kept line is baked into the reviewer's next spawn",
+          "REVIEW-REWORK-LINE" in Path(p_bake9).read_text(encoding="utf-8"), p_bake9)
+    # the round settles and drops its face: the reviewer is done for good -> refused again
+    wf._rework_face_drop(r_rw, "review")
+    with patch.object(door, "runner_alive", lambda *a, **k: True), \
+         patch.object(wc, "runner_alive", lambda *a, **k: True):
+        a_after = door.act_steer({"run_id": "rework9", "node": "review", "text": "AFTER-SETTLE"})
+    check("9: after the face is dropped the done reviewer is refused again and the line is not kept",
+          a_after.get("ok") is False and "AFTER-SETTLE" not in json.dumps(
+              [json.loads(l) for l in (r_rw / "inbox.jsonl").read_text().splitlines() if l.strip()]),
+          json.dumps(a_after)[:400])
+finally:
+    reset_db(HOME)
+
 print(("FAILED " + json.dumps(FAILED)) if FAILED else "ALL PASS est-pz7hm")
 sys.exit(1 if FAILED else 0)

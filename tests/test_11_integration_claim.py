@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,27 +23,55 @@ class Claim(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='wf11-claims-')
         self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self.clean_runs)   # LIFO: runners die before the tree is removed
         self.home = Path(self.tmp.name)
         self.runs = self.home/'runs'
         self.runs.mkdir()
         self.env = {**os.environ, 'HERMES_HOME':str(self.home), 'WF_RUNS_ROOT':str(self.runs),
                     'HERMES_WF_HERMES_BIN':str(ROOT/'tests/fixtures/11-fake-hermes.py')}
-        self.graph = {'name':'claim-fixture','nodes':[{'id':'a','type':'agent','goal':'SLEEP 2'}]}
+        # A parked gate keeps the runner genuinely live with NO child process.
+        # An agent node here spawned the SLEEP-2 fake child, which outlived the
+        # SIGKILLed runner and wrote into the run dir while the test removed
+        # its temporary directory (ENOTEMPTY flake).
+        self.graph = {'name':'claim-fixture','nodes':[{'id':'hold_gate','type':'gate',
+                                                        'question':'go?','options':['go','no']}]}
         self.graph_file = self.home/'graph.json'
         self.graph_file.write_text(json.dumps(self.graph))
 
     def terminate_runner(self, run):
+        # est-ouq67: wait for the admitted runner's own wf.pid stamp instead
+        # of returning silently when the read races, and never signal a pid
+        # for a run whose runner is already gone (recycled-pid safety).
+        if not door._common.runner_alive(run):
+            return
+        deadline = time.monotonic() + 8
+        pid = None
+        while time.monotonic() < deadline:
+            try:
+                pid = int((run/'wf.pid').read_text())
+                break
+            except (FileNotFoundError, ValueError):
+                if not door._common.runner_alive(run):
+                    return
+                time.sleep(0.02)
+        if pid is None:
+            self.fail('fixture runner alive but never stamped wf.pid')
         try:
-            pid = int((run/'wf.pid').read_text())
             os.kill(pid, 9)
-        except (FileNotFoundError, ProcessLookupError):
+        except ProcessLookupError:
             return
         # SIGKILL is asynchronous: don't delete a detached runner's files until
         # it has released its ownership lock and can no longer recreate them.
-        deadline = time.monotonic() + 8
         while door._common.runner_alive(run) and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertFalse(door._common.runner_alive(run), 'fixture runner did not exit')
+
+    def clean_runs(self):
+        if not self.runs.is_dir():
+            return
+        for r in list(self.runs.iterdir()):
+            if r.is_dir() and r.name != 'lanes':
+                self.terminate_runner(r)
 
     def claim(self):
         with patch.dict(os.environ,self.env,clear=True):
@@ -67,11 +96,9 @@ class Claim(unittest.TestCase):
                     self.assertTrue(response.get('deduped'),response)
                     self.assertTrue(response['needs_resume'],response)
                 # Reset registry+run dirs between independent boundaries.
-                import shutil
+                self.clean_runs()
                 for r in self.runs.iterdir():
                     if r.is_dir():
-                        if r.name != 'lanes':
-                            self.terminate_runner(r)
                         shutil.rmtree(r)
 
     def test_two_claiming_processes_one_incumbent(self):

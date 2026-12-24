@@ -425,6 +425,13 @@ check("C a pass that settles a followed row removes it (no stale follow-up)",
       _settled_back is None and wfcommon.turn_cancel_follow(RDIR) is None, _settled_back)
 wfcommon.record_turn_cancel_follow(RDIR, "runner_exit", REPORTS, home=_wd_home / "home")
 
+# the stop's own report (the writer `stop`/runner exit use): status reads this file
+wfcommon.record_turn_cancel(RDIR, "runner_exit", REPORTS)
+_st_before = _door.act_status({"run_id": RUN_ID})
+check("C while the follow-up is pending, status names the running turn",
+      [t.get("session_id") for t in (_st_before.get("turns_running") or [])] == ["sess-a"],
+      _st_before.get("turns_running"))
+
 # -- tick 1: the turn is still running -> kept, event, cron armed though no run is active
 calls = []
 
@@ -470,6 +477,17 @@ _ev = [json.loads(x) for x in (RDIR / "events.jsonl").read_text().splitlines()
 check("C a turn that ended drops the record and the event says so",
       wfcommon.turn_cancel_follow(RDIR) is None
       and any(e.get("event") == "watchdog.turn_cancel_done" for e in _ev), _ev[-3:])
+# review 690 of #157: status must show the PRESENT truth — the follow-up that
+# settled the turn has to reach the persisted report, with no gateway call.
+_st_after = _door.act_status({"run_id": RUN_ID})
+_tc_after = json.loads((RDIR / "turn_cancel.json").read_text(encoding="utf-8"))
+check("C status no longer names the turn the follow-up has settled",
+      "turns_running" not in _st_after and wfcommon.turn_cancel_active(RDIR) == [],
+      (_st_after.get("turns_running"), wfcommon.turn_cancel_active(RDIR)))
+check("C the persisted report carries the settle (outcome + who proved it)",
+      any(s.get("session_id") == "sess-a" and s.get("outcome") == "settled"
+          and s.get("settled_by") == "follow" and s.get("settled_at")
+          for s in _tc_after.get("sessions") or []), _tc_after)
 _res2b = _wd.tick(door=_door)   # the next tick sees nothing pending and drains
 check("C with nothing pending the next tick tears the cron job down",
       res2.get("active") == 0 and _res2b.get("active") == 0

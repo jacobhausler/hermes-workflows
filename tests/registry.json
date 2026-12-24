@@ -3586,6 +3586,13 @@
     "after": []
   },
   {
+    "case": "test_successor_retire_runner_exit_ouq67.py",
+    "tier": 1,
+    "burn": "est-ouq67",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_suite_admission_17.py",
     "tier": 1,
     "burn": "17",
