@@ -765,5 +765,70 @@ finally:
             p.kill()
     reset_db(HOME)
 
+# ---- 8. leftovers (est-ouq67, review 633 on #152) ----
+# (a) two identical inbox rows carrying the SAME steer_line_id in one claim
+# batch are one line: hand it over once and log one delivered event.
+# (b) a steer that fits two live managed children is addressed to none of
+# them; the reply must say so and must not promise an inbox pull.
+procs8 = []
+try:
+    reset_db(HOME)
+    node_8 = {"id": "sleeper", "type": "agent", "goal": "x"}
+    r_dup = mk_custom_run("dupline8", [node_8])
+    t_dup = "wf:dupline8:sleeper:11223344.aabbcc#a0"
+    seed_db(HOME, t_dup, "sid-dupline8")
+    seed_rec(r_dup, "sleeper", node_8, t_dup, "wf:dupline8:sleeper:11223344.aabbcc", procs8)
+    dup_id = "e" * 32
+    for _ in range(2):
+        add_line(r_dup, "sleeper", "ONE-LINE-TWICE", dup_id, run_id="dupline8",
+                 index=None, attempt=0, spawn_title=t_dup)
+    out_dup = door._notice_tool_result(result="DUPTOOL", session_id="sid-dupline8")
+    ev_dup = read_events(r_dup)
+    dl_dup = [e for e in ev_dup if e.get("event") == "steer.delivered"
+              and e.get("steer_line_id") == dup_id]
+    out_dup2 = door._notice_tool_result(result="DUPTOOL2", session_id="sid-dupline8")
+    check("8a: duplicate inbox rows with one steer_line_id deliver once and log one delivered event",
+          isinstance(out_dup, str) and out_dup.count("ONE-LINE-TWICE") == 1
+          and len(dl_dup) == 1 and out_dup2 is None,
+          json.dumps([out_dup, dl_dup, out_dup2])[:700])
+
+    fan8 = {"id": "fan", "type": "agent", "goal": "x", "fanout": {"items": ["a", "b"]}}
+    r_amb = mk_custom_run("ambig8", [fan8])
+    t80 = "wf:ambig8:fan:0:11223344.aabbcc#a0"
+    t81 = "wf:ambig8:fan:1:11223344.aabbcc#a0"
+    seed_db(HOME, t80, "sid-ambig8-0")
+    seed_db(HOME, t81, "sid-ambig8-1")
+    seed_rec(r_amb, "fan.0", fan8, t80, "wf:ambig8:fan:0:11223344.aabbcc", procs8)
+    seed_rec(r_amb, "fan.1", fan8, t81, "wf:ambig8:fan:1:11223344.aabbcc", procs8)
+    with patch.object(door, "runner_alive", lambda *a, **k: True), \
+         patch.object(wc, "runner_alive", lambda *a, **k: True):
+        ans_amb = door.act_steer({"run_id": "ambig8", "node": "fan", "text": "AMBIG-LINE"})
+    delivery8 = ans_amb.get("delivery", "")
+    rows8 = [json.loads(l) for l in (r_amb / "inbox.jsonl").read_text().splitlines() if l.strip()]
+    check("8b: steer that fits two live managed children says it is addressed to none of them",
+          ans_amb.get("ok") is True and len(rows8) == 1
+          and "2 live managed children" in delivery8
+          and "addressed to none" in delivery8
+          and "next spawn" in delivery8
+          and "will pull it" not in delivery8
+          and "no delivery guarantee" not in delivery8,
+          json.dumps([ans_amb, rows8])[:700])
+    h0 = door._notice_tool_result(result="A0", session_id="sid-ambig8-0")
+    h1 = door._notice_tool_result(result="A1", session_id="sid-ambig8-1")
+    check("8b: an ambiguous-lane line is handed to neither running child",
+          h0 is None and h1 is None, json.dumps([h0, h1])[:400])
+    p_bake8, _c8, _h8 = wf._steer_bake(r_amb, fan8, 0, 2)
+    check("8b: the ambiguous-lane line is baked into the next spawn",
+          "AMBIG-LINE" in Path(p_bake8).read_text(encoding="utf-8"), p_bake8)
+finally:
+    for p in procs8:
+        p.terminate()
+    for p in procs8:
+        try:
+            p.wait(timeout=5)
+        except Exception:
+            p.kill()
+    reset_db(HOME)
+
 print(("FAILED " + json.dumps(FAILED)) if FAILED else "ALL PASS est-pz7hm")
 sys.exit(1 if FAILED else 0)

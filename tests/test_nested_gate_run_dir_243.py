@@ -74,9 +74,16 @@ def run_gate_only(tmp: Path, name: str, child_cmd: str, ancestor_cmd: str,
     run = runs / f"20990101-000000-{name}"
     (run / "nodes").mkdir(parents=True)
     (run / "gates").mkdir()
+    # est-ouq67: the cadence was the probe budget (every_s 0.5 with no
+    # check_timeout_s), so a probe slowed 2 s under load was budget-killed
+    # (last_exit -9) and the leg went red for a machine stall, not a
+    # regression. Pin the budget at 4 s and space attempts so the baseline
+    # attempt finishes before the 4 s deadline: no probe is in flight when the
+    # deadline kills it, so the recorded last_exit is the probe's own 1.
     graph = {"name": name, "nodes": [
         {"id": "await-ci", "type": "gate",
-         "wait": {"until_argv": PROBE_ARGV, "every_s": 0.5, "timeout_s": 3}}]}
+         "wait": {"until_argv": PROBE_ARGV, "every_s": 5, "timeout_s": 4,
+                  "check_timeout_s": 4}}]}
     (run / "graph.json").write_text(json.dumps(graph))
     (run / "run.json").write_text(json.dumps(
         {"name": name, "hermes_bin": str(ROOT / "tests" / "fake"),

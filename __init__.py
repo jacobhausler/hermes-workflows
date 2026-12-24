@@ -7590,7 +7590,16 @@ def act_steer(args):
                             f"tool-result hook hands it over once at that boundary, and if the "
                             f"child ends first it is reported not delivered (steer.not_delivered); "
                             f"addressed to this exact run/node/index/attempt"}
-    if node_status == "running":
+    if node_status == "running" and managed_pending is not None:
+        # est-ouq67: the line fits more than one live managed child (ambiguous
+        # lane). It is addressed to none of them, so no tool-boundary handoff
+        # is possible; managed children do not pull the run inbox. It waits in
+        # the inbox for the next spawn's bake — say exactly that.
+        delivery = (f"queued, not delivered to any child: {managed_pending}; this line is "
+                    f"addressed to none of them. Managed children receive only addressed "
+                    f"lines at their tool boundary, so it waits in the run inbox and is "
+                    f"baked into the next spawn of {node['id']}, if any")
+    elif node_status == "running":
         # A verified live child pulls at its NEXT inbox call; lines it never
         # pulled are still baked into the node's next spawn. Both facts, no hedging.
         delivery = (f"queued; the running child will pull it at its next inbox call "
@@ -9707,6 +9716,7 @@ def _steer_take_lines(ctx, inbox):
             raw = []
         delivered, reported = _steer_event_ids(ctx["run"])
         cands = []
+        seen_ids = set()
         for line in raw:
             if not line.strip():
                 continue
@@ -9718,6 +9728,12 @@ def _steer_take_lines(ctx, inbox):
                 continue
             if msg["steer_line_id"] in delivered or msg["steer_line_id"] in reported:
                 continue
+            if msg["steer_line_id"] in seen_ids:
+                # est-ouq67: two identical rows carrying one steer_line_id in
+                # the same claim batch are ONE line — hand it over once and
+                # log one delivered event (normal writers mint a fresh id).
+                continue
+            seen_ids.add(msg["steer_line_id"])
             cands.append(msg)
         if not cands:
             return []
