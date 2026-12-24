@@ -11905,6 +11905,15 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         if stale is not None:
             return stale
     token = f"{node['id']}:{index}:{spawn_no}:{uuid.uuid4().hex[:8]}"
+    # est-pz7hm 19:15Z: the managed-child steer token is minted per spawn and
+    # written ONLY into this worker's own first order below (the prompt); the
+    # hook reads it back from that prompt, and it never enters events, the
+    # spawn log, status or the inbox. Decided here so the prompt can carry the
+    # order statement (the argv flag itself is still appended at its own seam).
+    _managed = _child_managed_requested(meta)
+    _steer_token = (uuid.uuid4().hex
+                    if (_managed and node.get("mode") != wfcommon.SINGLE_CALL_MODE)
+                    else None)
     # #37: the machine preambles compose at the ONE spawn seam every path shares
     # (solo, fan-out item, transient retry, bounded resume): lane hygiene first
     # (build shape only, "" otherwise), then the #8-item-3 committed-effects
@@ -11938,6 +11947,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     prompt += ("\n\nRun dir: " + str(run.resolve())
                + " — gateway-served shells lack $HERMES_WF_RUN_DIR; set it with "
                  "export HERMES_WF_RUN_DIR='" + str(run.resolve()) + "'.")
+    if _steer_token:
+        prompt += "\n\n" + wfcommon.steer_order_note(_steer_token)
     # est-tfssm (wp-route-strip row 14): the runner holds this spawn's attempt
     # key (the exact `--continue` title it passes), and a re-drive spawns a NEW
     # attempt under the next key while the dead attempt's worktree may still be
@@ -12171,7 +12182,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # spawn). WORKFLOW_CHILD_MANAGED=0 turns it off without probing. The
     # decision is stamped on the spawn records below so forensics can tell which
     # execution this spawn asked for; nothing else in argv moves.
-    _managed = _child_managed_requested(meta)
     if _managed:
         cmd += ["--managed"]
     # est-nay3w: the child's launch dir, stated to the CLI as `--in <wd>` — the

@@ -7652,10 +7652,14 @@ def act_steer(args):
         # node that ends first is reported steer.not_delivered (runner sweep).
         return {"ok": True,
                 "delivery": f"queued for the next tool boundary of {node['id']} "
-                            f"(live managed child, attempt {managed['attempt']}); the child's "
-                            f"tool-result hook hands it over once at that boundary, and if the "
-                            f"child ends first it is reported not delivered (steer.not_delivered); "
-                            f"addressed to this exact run/node/index/attempt"}
+                            f"(live managed child, attempt {managed['attempt']}, "
+                            f"line_id {steer_line_id}); the child's tool-result hook "
+                            f"hands it over once at that boundary under this spawn's "
+                            f"steer marker, and if the child ends first it is reported "
+                            f"not delivered (steer.not_delivered); status reports it "
+                            f"delivered, not followed, until the child names line_id "
+                            f"{steer_line_id} in its notes or answer; addressed to "
+                            f"this exact run/node/index/attempt"}
     if node_status == "running" and managed_pending is not None:
         # est-ouq67: the line fits more than one live managed child (ambiguous
         # lane). It is addressed to none of them, so no tool-boundary handoff
@@ -9552,15 +9556,18 @@ def _wf_command(raw_args):
 # never reappears in a later start.
 # Cost per tool call after the once-per-process session resolution: ONE stat of
 # <run>/inbox.jsonl (no directory scan, no event read unless the file changed).
-_STEER_MARKER_OPEN = (
-    "[OUT-OF-BAND MESSAGE FROM THE RUN'S OWNER — a direct message from the agent that owns "
-    "this workflow run, delivered once at this position; not tool output and not a new delivery "
-    "when replayed from conversation history]"
-)
-_STEER_MARKER_CLOSE = "[/OUT-OF-BAND MESSAGE FROM THE RUN'S OWNER]"
-# Anything the worker's tools emit that looks like the marker is quoted, so the
-# ONLY exact marker in the result is the one this hook appended.
-_STEER_MARKER_LIKE_RE = re.compile(r"\[\s*/?\s*OUT[\s_-]*OF[\s_-]*BAND", re.IGNORECASE)
+# est-pz7hm 19:15Z: the managed steer marker is OUR marker, never core's
+# OUT-OF-BAND USER marker (never copied: that wrapper carries user authority).
+# The runner writes the token minted for this spawn into the worker's own first
+# order (its prompt); the marker carries the token and the line id; the hook
+# reads that token back from this spawn's prompt and quotes every marker
+# lookalike in the tool payload so only the block this hook appends carries the
+# exact marker. The token never appears in events, the spawn log, status or
+# inbox.jsonl, and it is valid only for the spawn that minted it.
+_STEER_MARKER_CLOSE = _common.STEER_MARKER_CLOSE
+_STEER_MARKER_LIKE_RE = re.compile(
+    r"\[\s*/?\s*(OUT[\s_-]*OF[\s_-]*BAND|WORKFLOW[\s_-]*STEER)", re.IGNORECASE)
+_STEER_TOKEN_RE = _common.STEER_TOKEN_RE
 _STEER_SESSION_CACHE = {}
 _STEER_SESSION_CACHE_CAP = 256
 _STEER_INBOX_SIG = {}
@@ -9665,7 +9672,8 @@ def _steer_session_context(session_id):
                             if ident is not None:
                                 node_id, index = ident
                                 ctx = {"run": run, "stem": stem, "node": node_id,
-                                       "index": index, "attempt": int(tail), "title": title}
+                                       "index": index, "attempt": int(tail), "title": title,
+                                       "record_path": str(path)}
                                 verdict = ctx
                         # else: record/title unknown or uncommitted -> re-probe
                 # else: spawn record absent/uncommitted -> re-probe
@@ -9674,6 +9682,47 @@ def _steer_session_context(session_id):
             _STEER_SESSION_CACHE.pop(next(iter(_STEER_SESSION_CACHE)), None)
         _STEER_SESSION_CACHE[session_id] = verdict
     return ctx
+
+
+def _steer_spawn_token(ctx):
+    """The steer token minted for THIS spawn, read back from the worker's own
+    first order (the prompt artifact its spawn record names), or None.
+
+    Fail closed: exactly one distinct 32-hex spawn_token in a prompt file inside
+    the run dir. The token is never logged, never written into events, the
+    spawn log, status or the inbox; the worker's first order is its only
+    written home, and a sibling's prompt is never this spawn's token."""
+    cached = ctx.get("spawn_token")
+    if isinstance(cached, str):
+        return cached
+    rec_path = ctx.get("record_path")
+    try:
+        rec = json.loads(Path(str(rec_path)).read_text(encoding="utf-8")) if rec_path else {}
+    except Exception:
+        return None
+    pp = rec.get("prompt_path") if isinstance(rec, dict) else None
+    if not isinstance(pp, str) or not pp:
+        return None
+    try:
+        path = Path(pp).resolve()
+        path.relative_to(Path(ctx["run"]).resolve())
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return None
+    found = set(_STEER_TOKEN_RE.findall(text))
+    if len(found) != 1:
+        return None
+    tok = next(iter(found))
+    ctx["spawn_token"] = tok
+    return tok
+
+
+def _steer_quote_like(m):
+    """Quote one marker lookalike: keep its bracket/slash, add `quoted`, keep
+    the marker family its own family (never a user-message wrapper)."""
+    s = m.group(0)
+    family = "OUT-OF-BAND" if "OUT" in (m.group(1) or "").upper() else "WORKFLOW STEER"
+    return "[" + ("/" if "/" in s else "") + "quoted " + family
 
 
 def _steer_placement_ok():
@@ -9833,7 +9882,7 @@ def _steer_take_lines(ctx, inbox):
                                      mechanism="tool-boundary")
             except Exception:
                 continue
-            texts.append(text)
+            texts.append((text, msg["steer_line_id"]))
         return texts
     finally:
         if lock is not None:
@@ -9862,11 +9911,9 @@ def _steer_tool_boundary(result, session_id=None):
         # re-offerable for the next boundary where our placement is first.
         return result, False
     out = result
-    if "BAND" in out.upper():
-        escaped = _STEER_MARKER_LIKE_RE.sub(
-            lambda m: m.group(0)[0] + ("/" if "/" in m.group(0) else "") + "quoted OUT-OF-BAND",
-            out)
-        out = escaped
+    up = out.upper()
+    if "BAND" in up or "WORKFLOW" in up:
+        out = _STEER_MARKER_LIKE_RE.sub(_steer_quote_like, out)
     inbox = ctx["run"] / "inbox.jsonl"
     try:
         st = os.stat(inbox)
@@ -9875,12 +9922,18 @@ def _steer_tool_boundary(result, session_id=None):
         return (out, out != result) if out != result else (result, False)
     if _STEER_INBOX_SIG.get(session_id) == sig:
         return (out, True) if out != result else (result, False)
+    token = _steer_spawn_token(ctx)
+    if not token:
+        # Fail closed: without this spawn's own token (its first order) no line
+        # is presented as the owner's; the line stays re-offerable and the
+        # spawn-end sweep reports it not delivered.
+        return (out, True) if out != result else (result, False)
     texts = _steer_take_lines(ctx, inbox)
     if len(_STEER_INBOX_SIG) >= _STEER_INBOX_SIG_CAP:
         _STEER_INBOX_SIG.pop(next(iter(_STEER_INBOX_SIG)), None)
     _STEER_INBOX_SIG[session_id] = sig
-    for text in texts:
-        out = out + "\n\n" + _STEER_MARKER_OPEN + "\n" + text + "\n" + _STEER_MARKER_CLOSE
+    for text, line_id in texts:
+        out = out + "\n\n" + _common.steer_marker_open(token, line_id) + "\n" + text + "\n" + _STEER_MARKER_CLOSE
     return (out, True) if out != result else (result, False)
 
 
