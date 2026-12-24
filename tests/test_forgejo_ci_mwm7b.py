@@ -213,7 +213,7 @@ ALLOWED_ABS = {"/dev/null"}
 # kept with --ignore-path, so those container-image paths are not host paths.
 # The literal-host-path mutation below still uses a path outside these prefixes
 # and stays red.
-CONTAINER_IMAGE_KEEP = ("/kaniko", "/home/ubuntu")
+CONTAINER_IMAGE_KEEP = ("/kaniko", "/home/ubuntu", "/root")
 
 
 def _container_image_path(p):
@@ -321,6 +321,12 @@ for path, text in ((CI, ci), (IMG, img)):
     extra = host_path_offences(text)
     check(f"{path.name}: ledgers travel through the registry, never a host path",
           not extra, f"host paths {sorted(extra)}")
+# est-5k3dv.11.16: kaniko's DeleteFilesystem wipes the runner's own workdir
+# between stages unless it is ignored; steps run as root via the sudo wrapper on
+# the hwci-img alloc, so the checkout and act workdir are under /root
+# (/root/.cache/act; run 3902 died in teardown with lstat pathcmd.txt missing).
+check("ci-image.yml keeps /root through kaniko delete (run 3902)",
+      img.count("--ignore-path=/root") == 1 and img.count("--ignore-path=/home/ubuntu") == 1)
 check("…and the host-path scan is not literal-only: a variable-rooted host dir and a "
       "literal one each redden it (FU-3)",
       any(o.startswith("$HOME/ci-ledgers/") for o in host_path_offences(mutate(ci, "var-root-host-path")))

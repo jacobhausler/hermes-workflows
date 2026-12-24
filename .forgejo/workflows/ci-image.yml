@@ -63,7 +63,11 @@ jobs:
           # /kaniko — the one tree its DeleteFilesystem keeps between stages
           # (the Dockerfile has a node stage before the final python stage) —
           # and the runner HOME (this checkout, the act workdir) kept with
-          # --ignore-path. There is no --docker-config flag: auth is DOCKER_CONFIG.
+          # --ignore-path. Steps run as root via the sudo wrapper on the hwci-img
+          # alloc, so the act workdir and this checkout live under /root
+          # (/root/.cache/act; run 3902: lstat pathcmd.txt after the push) and
+          # /root is kept too; /home/ubuntu is the uid-1000 home. There is no
+          # --docker-config flag: auth is DOCKER_CONFIG.
           KANIKO_BIN=/kaniko/kaniko-executor
           mkdir -p /kaniko/docker
           [ -x "$KANIKO_BIN" ] || cp "$(command -v kaniko-executor)" "$KANIKO_BIN"
@@ -73,7 +77,7 @@ jobs:
           DIGFILE=/kaniko/hwci.digest; rm -f "$DIGFILE"
           "$KANIKO_BIN" --context dir://. --dockerfile .forgejo/image/Dockerfile \
             --build-arg HERMES_PIN="$PIN" --build-arg VCS_REF="$GITHUB_SHA" \
-            --ignore-path=/home/ubuntu \
+            --ignore-path=/home/ubuntu --ignore-path=/root \
             --destination "$REF:$TAG" --digest-file "$DIGFILE" --verbosity info
           DIG=$(cat "$DIGFILE" 2>/dev/null || true)
           test -n "$DIG"
