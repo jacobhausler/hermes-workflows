@@ -77,13 +77,15 @@ function render(queryState, { asked = false } = {}) {
   }
   const fn = new Function(
     'jsx', 'jsxs', 'useQuery', 'useQueryClient', 'useValue', 'useTick', 'useState', 'useId',
-    'host', '$selRun', 'Q', 'runQuery', '$fanOpen', '$fanItem',
+    'host', '$selRun', 'Q', 'runQuery', '$fanOpen', '$fanItem', '$askGate',
+    'largeHeldGate', 'graphDoorRun', 'GateModal',
     'directivePhrase', 'retryAvailability', 'directiveMeta', 'displayTitle', 'templateTag',
     'fanOpenFor', 'fanItems', 'fanPickedRow', 'DirectiveStrip', 'FanStrip', 'ThinkingDisclosure',
     `${bodySrc}; return DirectiveBody`
   )(
     jsx, jsxs, q => q, () => ({ invalidateQueries: q => invalidated.push(q) }), () => null, () => {}, useState, () => 'u1',
-    { navigate: () => {} }, { set: () => {} }, ['hermes-workflows'], () => queryState, {}, {},
+    { navigate: () => {} }, { set: () => {} }, ['hermes-workflows'], () => queryState, {}, {}, null,
+    () => null, () => null, 'GateModal',
     (run, stale) => ({ text: stale ? 'STALE-PHRASE' : 'LIVE-PHRASE', ink: 'x' }), retryAvailability,
     () => ['META-CELL'], run => run.title || run.id, () => null,
     () => null, () => null, () => null, 'DirectiveStrip', 'FanStrip', 'ThinkingDisclosure'

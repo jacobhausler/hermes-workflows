@@ -1227,12 +1227,395 @@ export function listQuery() {
   }
 }
 
+// ---- large runs: overview first, node detail on open --------------------------
+// A run above this count keeps today's canvas OFF the first view: the page reads
+// the small overview (runs/<id>/overview), draws a summary — attention rows,
+// folded phase groups, node search — and asks for one node's detail only when it
+// is opened. Small runs keep the full answer and the canvas exactly as before.
+export const LARGE_RUN_NODES = 120
+export const isLargeRun = data =>
+  Number(data?.nodes_total ?? data?.graph?.nodes?.length ?? 0) > LARGE_RUN_NODES
+
+// Last measured answer time per run (ms) for the paced refresh. A slow answer
+// lengthens the wait before the next request (4x the answer, capped at 60 s) and
+// the interval never drops below the 4 s base.
+const pollMs = new Map()
+export const pollLastMs = id => (pollMs.has(id) ? pollMs.get(id) : null)
+export const pacedDelay = (lastMs, baseMs = 4000, capMs = 60000) => {
+  if (!Number.isFinite(lastMs) || lastMs <= 0) return baseMs
+  return Math.max(baseMs, Math.min(capMs, Math.ceil(lastMs * 4)))
+}
+
+// What the last first read learned about one run: overview mode (large run on
+// a gateway that serves the new request form), full mode (small run, or an old
+// gateway without the overview route). `unsupported` remembers a 404-shaped
+// refusal so an old gateway is not asked again on every refresh.
+const runRuntime = new Map()
+export function resetRunRuntime() { runRuntime.clear(); pollMs.clear() }
+
+// ---- pure models for the large-run summary -----------------------------------
+
+/** The phase/prefix key of one node id: its leading alphabetic family token
+ *  (san_s0a → san, rej_p0a → rej, n0042 → n, fl_ready → fl, a1_close → a).
+ *  Workflow authors name phases with a shared leading token; grouping by it
+ *  keeps a 340-node delivery lap at a handful of folded phases. */
+export function nodePhaseKey(id) {
+  const s = String(id ?? '')
+  const head = s.replace(/^[^A-Za-z]+/, '')
+  const tok = /^[A-Za-z]+/.exec(head)
+  if (tok) return tok[0]
+  const seg = s.split(/[_-]/)[0]
+  return seg || s
+}
+
+function phaseNumber(id) {
+  const m = /\d+/.exec(String(id ?? ''))
+  return m ? Number(m[0]) : null
+}
+
+const PHASE_GROUP_MIN = 80
+function buildPhaseGroups(nodes) {
+  const byKey = new Map()
+  const order = []
+  for (const n of nodes || []) {
+    const base = nodePhaseKey(n.id)
+    if (!byKey.has(base)) { byKey.set(base, []); order.push(base) }
+    byKey.get(base).push(n)
+  }
+  const out = []
+  for (const base of order) {
+    const list = byKey.get(base)
+    const nums = list.map(n => phaseNumber(n.id)).filter(v => v != null)
+    const maxNum = nums.length ? Math.max(...nums) : 0
+    const band = list.length > PHASE_GROUP_MIN && maxNum >= 99
+      ? 10 ** Math.max(2, Math.floor(Math.log10(maxNum)))
+      : 0
+    if (!band) {
+      out.push(makeGroup(base, list))
+      continue
+    }
+    const width = String(band).length
+    const buckets = new Map()
+    for (const n of list) {
+      const num = phaseNumber(n.id)
+      const lo = num == null ? 0 : Math.floor(num / band) * band
+      const key = `${base} ${String(lo).padStart(width, '0')}–${String(lo + band - 1).padStart(width, '0')}`
+      if (!buckets.has(key)) buckets.set(key, [])
+      buckets.get(key).push(n)
+    }
+    for (const [key, rows] of buckets) out.push(makeGroup(key, rows))
+  }
+  return out
+}
+
+function makeGroup(key, nodes) {
+  const counts = {}
+  for (const n of nodes) {
+    const s = String(n.state || n.status || 'pending')
+    counts[s] = (counts[s] || 0) + 1
+  }
+  const finished = (counts.done || 0)
+  const held = (counts.held || 0)
+  const waiting = (counts.pending || 0) + (counts.waiting || 0)
+  const active = (counts.running || 0)
+  const failed = (counts.failed || 0) + (counts.partial || 0)
+  return { key, nodes, total: nodes.length, counts, finished, held, waiting, active, failed,
+           folded: finished + (counts.skipped || 0) + (counts.cancelled || 0) === nodes.length }
+}
+
+const ATTENTION_STATES = new Set(['running', 'failed', 'partial', 'held', 'pending', 'waiting', 'stale'])
+export function attentionNodes(nodes) {
+  const rank = n => {
+    const s = String(n.state || n.status || 'pending')
+    if (s === 'running') return 0
+    if (s === 'failed' || s === 'partial') return 1
+    if (s === 'held') return 2
+    if (s === 'stale') return 3
+    if (s === 'pending' || s === 'waiting') return (Array.isArray(n.blocked_by) && n.blocked_by.length) ? 5 : 4
+    return 6
+  }
+  return (nodes || [])
+    .filter(n => ATTENTION_STATES.has(String(n.state || n.status || 'pending')))
+    .map((n, i) => ({ n, i, r: rank(n) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map(x => x.n)
+}
+
+/** The gate a large-run read is holding right now (held_gate or its gate
+ *  alias). Absent -> no live hold. */
+export function largeHeldGate(detail) {
+  if (!detail || typeof detail !== 'object') return null
+  for (const candidate of [detail.held_gate, detail.gate]) {
+    if (candidate && typeof candidate === 'object' && typeof candidate.id === 'string' && candidate.id) return candidate
+  }
+  return null
+}
+
+/** Apply a live held gate to the overview rows: the gate node reads `held`
+ *  (word/tone, counts, attention rank, group counts) exactly as the small-run
+ *  canvas marks it, never the raw `pending` status. */
+export function markHeldGate(nodes, gate) {
+  const gid = gate && typeof gate === 'object' && typeof gate.id === 'string' ? gate.id : ''
+  const list = nodes || []
+  if (!gid) return list
+  let touched = false
+  const out = list.map(n => {
+    if (!n || n.id !== gid || String(n.state || n.status || 'pending') === 'held') return n
+    touched = true
+    // The raw pending reason ('pending'/'waiting') belongs to the old status;
+    // a held gate node must not paint 'held pending' beside its held word.
+    const { reason: rawReason, ...rest } = n
+    const keepReason = rawReason != null && !['pending', 'waiting'].includes(String(rawReason))
+    return keepReason ? { ...rest, reason: rawReason, state: 'held' } : { ...rest, state: 'held' }
+  })
+  return touched ? out : list
+}
+
+export function largeModel(nodes, gate = null) {
+  const list = markHeldGate(nodes, gate)
+  return {
+    nodes: list,
+    attention: attentionNodes(list),
+    groups: buildPhaseGroups(list),
+    counts: {
+      running: list.filter(n => (n.state || n.status) === 'running').length,
+      held: list.filter(n => (n.state || n.status) === 'held').length,
+      waiting: list.filter(n => ['pending', 'waiting'].includes(n.state || n.status)).length,
+      failed: list.filter(n => ['failed', 'partial'].includes(n.state || n.status)).length,
+      finished: list.filter(n => (n.state || n.status) === 'done').length,
+      total: list.length
+    }
+  }
+}
+
+const sameJson = (a, b) => {
+  if (a === b) return true
+  if (a == null || b == null) return false
+  try { return JSON.stringify(a) === JSON.stringify(b) } catch { return false }
+}
+
+/** Reuse the node entries of `prev` that did not change in `next` — the page's
+ *  row elements key off object identity, so an unchanged node is not redrawn. */
+export function reconcileOverviewNodes(prev, next) {
+  if (!Array.isArray(prev) || !Array.isArray(next)) return next
+  const old = new Map(prev.map(n => [n && n.id, n]))
+  return next.map(n => {
+    const p = old.get(n && n.id)
+    return p && sameJson(p, n) ? p : n
+  })
+}
+
+/** The ids whose overview rows differ between two answers (diagnostic + tests). */
+export function changedNodeIds(prev, next) {
+  const old = new Map((prev || []).map(n => [n && n.id, n]))
+  const changed = []
+  for (const n of next || []) {
+    const p = old.get(n && n.id)
+    if (!p || !sameJson(p, n)) changed.push(n && n.id)
+  }
+  const now = new Set((next || []).map(n => n && n.id))
+  for (const p of prev || []) if (p && !now.has(p.id)) changed.push(p.id)
+  return changed
+}
+
+/** Shape the overview into the detail contract the record surface reads:
+ *  graph.nodes defs, nodes state map, events empty, plus the summary model.
+ *  Computed once per revision (memoised by run id + revision). */
+const overviewCache = new Map()
+export function prepareOverview(ov, prev = null) {
+  if (!ov || !Array.isArray(ov.nodes)) return null
+  const key = `${ov.id || ''}:${ov.revision || ''}`
+  const hit = overviewCache.get(key)
+  if (hit && !prev) return hit
+  const rawRows = prev ? reconcileOverviewNodes(prev._ovNodes, ov.nodes) : ov.nodes
+  const gate = largeHeldGate(ov)
+  const rows = markHeldGate(rawRows, gate)
+  const shared = ov.shared && typeof ov.shared === 'object' ? ov.shared : {}
+  const prevRow = new Map((prev?._ovNodes || []).map(n => [n.id, n]))
+  const prevDefs = new Map((prev?.graph?.nodes || []).map(d => [d.id, d]))
+  const prevStates = prev?.nodes || {}
+  const states = {}
+  const defs = rows.map(n => {
+    const kept = prevRow.get(n.id) === n
+    if (kept && prevStates[n.id]) {
+      states[n.id] = prevStates[n.id]
+      const d = prevDefs.get(n.id)
+      if (d) return d
+    }
+    const st = { status: n.state }
+    if (n.started != null) st.started = n.started
+    if (n.ms != null) st.ms = n.ms
+    if (n.reason != null) st.reason = n.reason
+    if (Array.isArray(n.blocked_by)) st.blocked_by = n.blocked_by
+    states[n.id] = st
+    const def = { id: n.id, type: n.type, title: n.title, after: n.after || [] }
+    if (n.fanout) def.fanout = {}
+    return def
+  })
+  const model = largeModel(rows)
+  const data = {
+    ...ov,
+    _overview: true,
+    _large: true,
+    _ovNodes: rows,
+    _largeModel: model,
+    _largeGateId: gate ? gate.id : null,
+    graph: { nodes: defs, ...shared },
+    nodes: states,
+    events: []
+  }
+  if (overviewCache.size > 32) overviewCache.clear()
+  overviewCache.set(key, data)
+  return data
+}
+
+/** Compute the small-run graph layout once per graph structure, off the
+ *  drawing path (called when the read lands, not inside render). */
+const layoutCache = new Map()
+export function layoutKeyOf(nodes) {
+  return (nodes || []).map(n => `${n.id}:${(n.after || []).join(',')}`).join('|') + `#${(nodes || []).length}`
+}
+export function layoutFor(nodes) {
+  const key = layoutKeyOf(nodes)
+  const hit = layoutCache.get(key)
+  if (hit) return hit
+  const depths = depthMap(nodes)
+  const cols = columnGroups(nodes, depths)
+  const lay = { key, depths, cols }
+  if (layoutCache.size > 64) layoutCache.clear()
+  layoutCache.set(key, lay)
+  return lay
+}
+
+/** Fill a large run's details from a full answer (an old gateway, or any
+ *  caller that already holds the full detail): its nodes become the same
+ *  summary model the overview path builds. */
+export function reconcileDetail(prev, next) {
+  if (!prev || !next) return next
+  const oldDefs = new Map((prev.graph?.nodes || []).map(d => [d.id, d]))
+  const defs = (next.graph?.nodes || []).map(d => {
+    const p = oldDefs.get(d.id)
+    return p && sameJson(p, d) ? p : d
+  })
+  const oldStates = prev.nodes || {}
+  const states = {}
+  for (const [k, v] of Object.entries(next.nodes || {})) {
+    states[k] = oldStates[k] && sameJson(oldStates[k], v) ? oldStates[k] : v
+  }
+  return { ...next, graph: { ...(next.graph || {}), nodes: defs }, nodes: states }
+}
+
+export function prepareDetail(detail, prev = null) {
+  if (!detail || typeof detail !== 'object') return detail
+  if (isLargeRun(detail)) {
+    const gate = largeHeldGate(detail)
+    const rawNodes = (detail.graph?.nodes || []).map(def => {
+      const st = (detail.nodes || {})[def.id] || {}
+      const row = { id: def.id, type: def.type, title: def.title || def.id, after: def.after || [], state: st.status || 'pending' }
+      if (st.started != null) row.started = st.started
+      if (st.ms != null) row.ms = st.ms
+      if (st.reason != null) row.reason = st.reason
+      if (Array.isArray(st.blocked_by)) row.blocked_by = st.blocked_by
+      if (def.fanout) row.fanout = true
+      return row
+    })
+    const nodes = markHeldGate(rawNodes, gate)
+    if (!detail._largeModel) {
+      return { ...detail, _large: true, _ovNodes: nodes, _largeModel: largeModel(nodes), _largeGateId: gate ? gate.id : null }
+    }
+    return detail
+  }
+  const nodes = detail.graph?.nodes || []
+  const reconciled = prev ? reconcileDetail(prev, detail) : detail
+  if (!reconciled._layout && nodes.length) return { ...reconciled, _layout: layoutFor(reconciled.graph.nodes) }
+  return reconciled
+}
+
+/** Merge one node's detail answer onto an overview-shaped record so the
+ *  existing NodePanel renders the exact same facts and def as on a small run. */
+export function mergeNodeDetail(view, nd) {
+  if (!view || !nd || !nd.node) return view
+  const nid = nd.node
+  const prevDefs = view.graph?.nodes || []
+  const defs = prevDefs.map(d => d.id === nid ? { ...d, ...(nd.def || {}), _ov: undefined } : d)
+  const prevStates = view.nodes || {}
+  const facts = { ...(nd.facts || {}), status: nd.state }
+  if (nd.metrics) facts.metrics = nd.metrics
+  if (nd.blocked_by) facts.blocked_by = nd.blocked_by
+  if (!facts.metrics && nd.facts?.metrics) facts.metrics = nd.facts.metrics
+  if (nd.ms != null) facts.ms = nd.ms
+  if (nd.started != null) facts.started = nd.started
+  return {
+    ...view,
+    graph: { ...(view.graph || {}), nodes: defs },
+    nodes: { ...prevStates, [nid]: { ...(prevStates[nid] || {}), ...facts } },
+    graph_revision: view.graph_revision ?? nd.revision ?? view.revision ?? null,
+    _loadedNode: nid
+  }
+}
+
+// The read pipeline. Overview first for a large run; the full answer for a
+// small run (today's payload) or when an old gateway has no overview route.
+const overviewMissing = e => /404|not found|unknown|unavailable|no route/i.test(String(e?.message || e || ''))
+
+export async function loadRunData(id, apiFn = api, translate = translateRun) {
+  const st = runRuntime.get(id) || {}
+  const t0 = performance.now()
+  const done = data => { pollMs.set(id, performance.now() - t0); return data }
+  if (st.mode === 'overview') {
+    try {
+      const res = await apiFn(`/runs/${id}/overview?since=${encodeURIComponent(st.revision || '')}`)
+      if (res && res.unchanged === true) return done(st.data)
+      if (res && Array.isArray(res.nodes)) {
+        const data = prepareOverview(translate(res), st.data)
+        runRuntime.set(id, { ...st, mode: 'overview', revision: res.revision || data.revision, data })
+        return done(data)
+      }
+    } catch { /* fall back to the full answer below */ }
+  }
+  if (st.mode === 'full') {
+    const raw = translate(await apiFn(`/runs/${id}`))
+    const full = prepareDetail(raw, isLargeRun(raw) ? null : st.data)
+    runRuntime.set(id, { ...st, mode: 'full', data: full })
+    return done(full)
+  }
+  let sawOverview = false
+  if (!st.overviewUnsupported) {
+    try {
+      const ov = await apiFn(`/runs/${id}/overview`)
+      if (ov && Array.isArray(ov.nodes)) {
+        sawOverview = true
+        if ((ov.nodes_total ?? ov.nodes.length) > LARGE_RUN_NODES) {
+          const data = prepareOverview(translate(ov))
+          runRuntime.set(id, { mode: 'overview', revision: ov.revision || data.revision, data })
+          return done(data)
+        }
+      }
+    } catch (e) {
+      if (overviewMissing(e)) runRuntime.set(id, { ...st, overviewUnsupported: true })
+    }
+  }
+  const full = prepareDetail(translate(await apiFn(`/runs/${id}`)))
+  const mode = 'full'
+  runRuntime.set(id, { ...st, overviewUnsupported: st.overviewUnsupported || (sawOverview ? st.overviewUnsupported : st.overviewUnsupported), mode, data: full })
+  return done(full)
+}
+
 function runQuery(id, enabled = true) {
   return {
     queryKey: [...Q, 'run', id],
-    queryFn: () => api(`/runs/${id}`).then(translateRun),
+    queryFn: () => (typeof loadRunData === 'function'
+      ? loadRunData(id)
+      : api(`/runs/${id}`).then(translateRun)),
     enabled: enabled && !!id && ID_OK.test(String(id)),
-    refetchInterval: q => (q.state.data && !runIsTerminal(q.state.data) ? 4000 : false)
+    // Pinned cadence law (4 s live, false terminal) and the paced slow-down:
+    // an answer that took time pushes the next request out (4x, capped 60 s).
+    refetchInterval: q => {
+      const data = q.state.data
+      if (!(data && !runIsTerminal(data))) return false
+      const last = typeof pollLastMs === 'function' ? pollLastMs(id) : null
+      return last == null ? 4000 : pacedDelay(last, 4000, 60000)
+    }
   }
 }
 
@@ -1562,6 +1945,7 @@ function DirectiveBody({ id }) {
   const { data, error, isFetching } = useQuery(runQuery(id))
   const fanOpen = useValue($fanOpen)
   const fanItem = useValue($fanItem)
+  const askedGate = useValue($askGate)
   const [open, setOpen] = useState(false)
   // RC-11 (09): set once the operator presses Retry read — the receipt below
   // reports THAT read, and it never claims anything about work.
@@ -1649,7 +2033,9 @@ function DirectiveBody({ id }) {
   const openDef = fanOpenFor(data, fanOpen)
   const rows = openDef ? fanItems(openDef, (data.nodes || {})[openDef.id], data.events) : null
   const picked = fanPickedRow(data, openDef, fanItem, rows)
-  const gate = data.status === 'held' ? data.gate : null
+  const gate = largeHeldGate(data) || (data.status === 'held' ? (data.gate && typeof data.gate === 'object' ? data.gate : null) : null)
+  const doorRun = graphDoorRun(data, askedGate)
+  const large = data._large || isLargeRun(data)
   const holds = gate ? nodes.filter(n => (n.after || []).includes(gate.id)).map(n => n.id) : []
   const thinking = picked ? picked.metrics?.thinking : data.thinking
   // M4 (spec 18:74): the expanded card is inset 8px relative to the collapsed
@@ -1668,17 +2054,31 @@ function DirectiveBody({ id }) {
       ]),
       line('meta', directiveMeta(data)),
       line('note', note, 'wf-dcard-note'),
-      nodes.length ? jsx('span', { className: 'wf-dcard-rule', 'aria-hidden': true }, 'rule') : null,
-      nodes.length ? jsx(DirectiveStrip, { detail: data }, 'strip') : null,
-      // P04: the strip is VISIBLY labelled, and the caption
-      // says what holding means here — viewing changes no run state.
-      nodes.length ? jsx('span', { className: 'wf-dcard-caption', children: `Dependency strip · ${gate
-        ? `${gate.id} holds ${holds.length ? holds.join(', ') : 'the run'}; ` : ''}viewing changes no run state` }, 'cap') : null,
-      gate?.question ? jsx('span', { className: 'wf-dcard-line is-strong', children: gate.question }, 'q') : null,
-      gate && Array.isArray(gate.options) && gate.options.length
+      large
+        ? jsxs(Fragment, { children: [
+            jsx('span', { className: 'wf-dcard-rule', 'aria-hidden': true }, 'rule'),
+            jsx(LargeRunSummary, {
+              detail: data, compact: true,
+              onOpenNode: nodeId => { $selRun.set(data.id); $selNode.set({ runId: data.id, nodeId }); host.navigate('/workflows') }
+            }, 'large-summary'),
+            jsx('span', { className: 'wf-dcard-caption', children: `${gate
+              ? `${gate.id} holds ${holds.length ? holds.join(', ') : 'the run'}; ` : ''}summary of ${data.nodes_total ?? nodes.length} nodes — viewing changes no run state` }, 'cap'),
+            doorRun ? jsx(GateModal, { run: doorRun, onClose: () => $askGate.set(null) },
+              `chat-door:${String(doorRun.held_gate.id)}`) : null
+          ] })
+        : [
+            nodes.length ? jsx('span', { className: 'wf-dcard-rule', 'aria-hidden': true }, 'rule') : null,
+            nodes.length ? jsx(DirectiveStrip, { detail: data }, 'strip') : null,
+            // P04: the strip is VISIBLY labelled, and the caption
+            // says what holding means here — viewing changes no run state.
+            nodes.length ? jsx('span', { className: 'wf-dcard-caption', children: `Dependency strip · ${gate
+              ? `${gate.id} holds ${holds.length ? holds.join(', ') : 'the run'}; ` : ''}viewing changes no run state` }, 'cap') : null
+          ],
+      gate?.question && !large ? jsx('span', { className: 'wf-dcard-line is-strong', children: gate.question }, 'q') : null,
+      gate && !large && Array.isArray(gate.options) && gate.options.length
         ? jsx('span', { className: 'wf-dcard-line is-muted', children: `Options ${gate.options.join(' · ')} · answered in Workflows` }, 'opts')
         : null,
-      rows ? jsx(FanStrip, { runId: data.id, def: openDef, rows, picked }, 'fan') : null,
+      rows && !large ? jsx(FanStrip, { runId: data.id, def: openDef, rows, picked }, 'fan') : null,
       // N04 in the expanded card: captured Thinking rows inside the SAME
       // disclosure law as the dive — only when rows exist; zero rows read
       // once, as words, on the meta line.
@@ -2018,7 +2418,14 @@ export function MiniGraph({ detail }) {
     // attempt ticks (a "more behind this card" hint) stand down for it.
     return jsx(FanStack, { count: (items ?? 1) + 1, pill: true, tone, expanded: !!barRows, children: barRows ? miniFanCard(label, barRows, isOpen) : label })
   }
-  const cols = columnGroups(nodes, depthMap(nodes))
+  if (detail?._large || detail?._largeModel) {
+    // Rail/tray miniature of a large run: the same summary, never the whole graph.
+    return jsx(LargeRunSummary, {
+      detail, compact: true, mini: true,
+      onOpenNode: id => { $selRun.set(detail.id); $selNode.set({ runId: detail.id, nodeId: id }); host.navigate('/workflows') }
+    })
+  }
+  const cols = detail?._layout?.cols || columnGroups(nodes, depthMap(nodes))
   // Mini canvas: measured width minus padding; pills fall back to MINI.pillW
   // until measured. Each band is its own left-anchored flex row, so a column
   // dropped by bandRows always starts below the previous band; the reserved
@@ -2056,6 +2463,321 @@ export function MiniGraph({ detail }) {
       )
     ]
   })
+}
+
+// -- 1a. large-run summary: attention first, folded phases, node search -------
+// The first view for a run above LARGE_RUN_NODES. It draws no graph canvas: the
+// nodes that run, wait or failed sit at the top (a windowed list — only the
+// visible rows are in the DOM), finished parts are folded by phase/prefix with
+// counts and open with one click, and the search box finds a node by name.
+// Node details are fetched only when a row is opened (LargeNodePanel).
+const LG_ROW_H = 46
+const LG_MICRO = 'var(--wf-micro-label)'
+const largeStateOf = n => String(n?.state || n?.status || 'pending')
+const largeToneOf = st => {
+  const t = NODE_TONE[st] || NODE_TONE.pending
+  return t.color || 'var(--wf-status-neutral)'
+}
+const largeRowCounts = g => [
+  g.finished ? `${g.finished} finished` : null,
+  g.held ? `${g.held} held` : null,
+  g.waiting ? `${g.waiting} waiting` : null,
+  g.active ? `${g.active} running` : null,
+  g.failed ? `${g.failed} failed` : null,
+  g.total === (g.finished + g.held + g.waiting + g.active + g.failed) ? null : `${g.total} nodes`
+].filter(Boolean).join(' · ')
+
+export function LargeNodeRow({ node, selected = false, compact = false, onOpen }) {
+  const st = largeStateOf(node)
+  const tone = largeToneOf(st)
+  const when = node.ms != null ? fmtDur(node.ms) : (node.started ? ago(node.started) : '')
+  const reason = typeof node.reason === 'string' ? node.reason : ''
+  const model = node.model
+  return jsxs('button', {
+    type: 'button', 'data-large-node': node.id, 'aria-pressed': selected ? 'true' : 'false',
+    title: `${node.id}${reason ? ' · ' + reason : ''}`,
+    onClick: () => onOpen && onOpen(node.id),
+    style: {
+      display: 'flex', alignItems: 'center', gap: 8, width: '100%', height: compact ? 34 : LG_ROW_H - 4,
+      padding: compact ? '0 8px' : '0 10px', boxSizing: 'border-box', textAlign: 'left', cursor: onOpen ? 'pointer' : 'default',
+      border: `1px solid ${selected ? 'var(--wf-rule, var(--ui-accent))' : 'var(--ui-stroke-secondary)'}`,
+      borderRadius: 'var(--wf-radius-control, 6px)',
+      background: selected ? 'var(--wf-tertiary-fill, #232a3b)' : 'transparent', color: 'var(--ui-text-secondary)', font: 'inherit'
+    },
+    children: [
+      jsx('span', { 'aria-hidden': true, style: { flexShrink: 0, width: 14, textAlign: 'center', color: tone, fontWeight: 600 }, children: statusGlyph(st) }, 'g'),
+      jsx('span', { style: { minWidth: 0, flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ui-text-primary)' }, children: node.title && node.title !== node.id ? `${node.id} · ${node.title}` : node.id }, 'n'),
+      model ? jsx('span', { style: { flexShrink: 0, fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)', maxWidth: '34%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: model, children: model }, 'm') : null,
+      jsx('span', { style: { flexShrink: 0, fontSize: LG_MICRO, color: tone, minWidth: 52, textAlign: 'right' }, children: st }, 's'),
+      when ? jsx('span', { style: { flexShrink: 0, fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' }, children: when }, 't') : null,
+      reason && reason !== st && !(st === 'pending' && reason === 'pending') && !compact
+        ? jsx('span', { style: { flexShrink: 1, minWidth: 0, maxWidth: '28%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)' }, title: reason, children: reason }, 'r')
+        : null
+    ]
+  }, node.id)
+}
+
+/** Windowed list: only rows in (and just outside) the scrollport exist in the
+ *  DOM. Used for attention rows, search results and opened phase groups. */
+export function VirtualList({ items, rowH = LG_ROW_H, maxH = 420, renderRow, resetKey = '', ariaLabel = 'nodes' }) {
+  const ref = useRef(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewH, setViewH] = useState(maxH)
+  useEffect(() => {
+    const el = ref.current
+    if (el) setViewH(el.clientHeight || maxH)
+  }, [maxH, resetKey])
+  useEffect(() => {
+    const el = ref.current
+    if (el && el.scrollTop) el.scrollTop = 0
+    setScrollTop(0)
+  }, [resetKey])
+  const n = items.length
+  const h = Math.min(maxH, Math.max(rowH, n * rowH))
+  const start = Math.max(0, Math.floor(scrollTop / rowH) - 2)
+  const end = Math.min(n, Math.ceil((scrollTop + viewH) / rowH) + 2)
+  const rows = []
+  for (let i = start; i < end; i++) {
+    rows.push(jsx('div', {
+      style: { position: 'absolute', top: i * rowH, left: 0, right: 0, height: rowH, padding: '2px 0' },
+      role: 'listitem', children: renderRow(items[i], i)
+    }, `${resetKey}:${items[i]?.key || items[i]?.id || i}`))
+  }
+  return jsx('div', {
+    ref, 'data-virtual-list': String(n), role: 'list', 'aria-label': ariaLabel,
+    onScroll: e => setScrollTop(e.currentTarget.scrollTop),
+    style: { position: 'relative', height: h, maxHeight: maxH, overflowY: 'auto', width: '100%', minWidth: 0 },
+    children: jsx('div', { style: { position: 'relative', height: n * rowH, width: '100%' }, children: rows })
+  })
+}
+
+const lgChip = (text, tone) => jsx('span', {
+  style: { fontSize: LG_MICRO, padding: '2px 8px', borderRadius: 9999, border: `1px solid ${tone || 'var(--ui-stroke-secondary)'}`, color: tone || 'var(--ui-text-secondary)', whiteSpace: 'nowrap' },
+  children: text
+})
+
+/** The held-gate answer surface for a large run: the same one answer path the
+ *  small-run graph card uses — declared options inline (GateActions, card
+ *  tier) when they hold one row, else the visible 'Answer in detail' control
+ *  that opens the one GateModal door. */
+export function LargeGateSurface({ detail, gate, compact = false, mini = false }) {
+  if (!gate || typeof gate !== 'object' || !gate.id) return null
+  const runId = detail.id
+  const requester = typeof gateRequester === 'function' ? gateRequester(gate) : null
+  const opts = (Array.isArray(gate.options) ? gate.options : []).filter(o => typeof o === 'string' && o.trim())
+  const ink = opts.reduce((n, o) => n + String(o).trim().length, 0)
+  const fits = opts.length > 0 && opts.length <= 3
+    && opts.every(o => String(o).trim().length <= 16) && ink <= 24
+  const askInDetail = () => {
+    if (typeof $askGate !== 'undefined' && $askGate) {
+      $askGate.set({ runId, gate, revision: detail.graph_revision || detail.revision || null })
+    }
+    if (mini) { $selRun.set(runId); host.navigate('/workflows') }
+  }
+  const tone = (NODE_TONE.held || NODE_TONE.pending).color
+  return jsxs('div', {
+    'data-large-gate': gate.id,
+    style: { display: 'flex', flexDirection: 'column', gap: 6,
+      padding: compact || mini ? '6px 8px' : '10px 12px',
+      border: '1px solid color-mix(in srgb, var(--wf-status-held) 45%, var(--ui-stroke-secondary))',
+      borderRadius: 'var(--wf-radius-control, 6px)', background: 'var(--wf-card-lift, transparent)', minWidth: 0 },
+    children: [
+      jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }, children: [
+        jsx('span', { 'aria-hidden': true, style: { color: tone, fontWeight: 600, flexShrink: 0 }, children: HELD_GLYPH }, 'g'),
+        jsx('span', { style: { color: tone, fontWeight: 600, fontSize: 12, flexShrink: 0 }, children: 'held' }, 'w'),
+        jsx('span', { style: { fontWeight: 600, color: 'var(--ui-text-primary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+          title: gate.question || gate.id, children: gate.id }, 'id'),
+        requester ? jsx('span', { style: { fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)', marginLeft: 'auto', whiteSpace: 'nowrap' }, children: `asked by ${requester}` }, 'r') : null
+      ] }, 'head'),
+      gate.question ? jsx('div', {
+        style: { fontSize: compact || mini ? 12 : 14, color: 'var(--ui-text-secondary)', lineHeight: 1.4,
+          overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' },
+        title: gate.question, children: gate.question
+      }, 'q') : null,
+      fits
+        ? jsx(GateActions, {
+            card: true, runId, owner: detail.owner, events: detail.events || [], answered: null,
+            gate: { id: gate.id, question: gate.question, options: opts, context: gate.context, requester: gate.requester }
+          })
+        : jsx('button', {
+            type: 'button', 'data-gate-detail': gate.id,
+            title: gate.question || `gate ${gate.id}`,
+            'aria-label': `Answer in detail: ${gate.id}${gate.question ? ` — ${gate.question}` : ''}`,
+            onClick: askInDetail,
+            style: { cursor: 'pointer', height: 'var(--wf-touch)', width: '100%', borderRadius: 'var(--wf-radius-control)',
+              padding: '0 12px', fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', textAlign: 'left',
+              background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
+              color: 'var(--ui-text-primary, #dbe0e5)' },
+            children: 'Answer in detail ▸'
+          })
+    ]
+  })
+}
+
+export function LargeRunSummary({ detail, compact = false, mini = false, onOpenNode }) {
+  const gate = largeHeldGate(detail)
+  const built = detail?._largeModel
+  const builtHasGate = !gate || (built?.nodes || []).some(n => n.id === gate.id && largeStateOf(n) === 'held')
+  const model = built && builtHasGate ? built : largeModel(detail?._ovNodes || [], gate)
+  const [query, setQuery] = useState('')
+  const [openGroup, setOpenGroup] = useState(null)
+  const cacheRef = useRef(new Map())
+  const sel = useValue($selNode)
+  const runId = detail.id
+  const selId = sel?.runId === runId ? sel.nodeId : null
+  const openNode = id => {
+    if (onOpenNode) return onOpenNode(id)
+    $selNode.set({ runId, nodeId: id })
+    $fanItem.set(null)
+  }
+  const rowFor = (node, selected) => {
+    const cache = cacheRef.current || (cacheRef.current = new Map())
+    const key = `${node.id}|${largeStateOf(node)}|${node.ms ?? ''}|${node.started || ''}|${node.reason || ''}|${node.title || ''}|${node.model || ''}|${selected ? 1 : 0}|${compact ? 1 : 0}|${mini ? 1 : 0}`
+    const hit = cache.get(node.id)
+    if (hit && hit.key === key) return hit.el
+    const el = jsx(LargeNodeRow, { node, selected, compact: compact || mini, onOpen: openNode }, node.id)
+    cache.set(node.id, { key, el })
+    return el
+  }
+  const c = model.counts
+  const countsLine = jsxs('div', { className: 'wf-lg-counts', style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }, children: [
+    jsx('span', { style: { fontWeight: 600, fontSize: 13 }, children: `${c.total} nodes` }, 'total'),
+    c.running ? lgChip(`${c.running} running`, largeToneOf('running')) : null,
+    c.held ? lgChip(`${c.held} held`, largeToneOf('held')) : null,
+    c.waiting ? lgChip(`${c.waiting} waiting`, largeToneOf('pending')) : null,
+    c.failed ? lgChip(`${c.failed} failed`, largeToneOf('failed')) : null,
+    jsx('span', { style: { marginLeft: 'auto', fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)' }, children: `${c.finished} finished` }, 'done')
+  ] })
+  const q = query.trim().toLowerCase()
+  const matches = q ? model.nodes.filter(n => String(n.id).toLowerCase().includes(q) || String(n.title || '').toLowerCase().includes(q)) : []
+  const attention = model.attention
+  const groups = model.groups
+  const openSection = (key, title, items, maxH) => jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }, children: [
+    jsx('div', { style: { fontSize: LG_MICRO, letterSpacing: 'var(--wf-micro-track, 0.04em)', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }, children: `${title}${items.length > 12 ? ' · scroll for all' : ''}` }, 't'),
+    jsx(VirtualList, { items, rowH: compact || mini ? 36 : LG_ROW_H, maxH, resetKey: `${runId}:${key}:${q}`, ariaLabel: title, renderRow: (n) => rowFor(n, selId === n.id) }, 'v')
+  ] }, key)
+  const groupEl = g => {
+    const open = openGroup === g.key
+    const head = jsxs('button', {
+      type: 'button', 'data-large-group': g.key, 'aria-expanded': open ? 'true' : 'false',
+      onClick: () => setOpenGroup(open ? null : g.key),
+      style: { display: 'flex', alignItems: 'center', gap: 8, width: '100%', minHeight: 34, padding: '4px 8px', boxSizing: 'border-box', cursor: 'pointer',
+        border: '1px solid var(--ui-stroke-secondary)', borderRadius: 'var(--wf-radius-control, 6px)', background: open ? 'var(--wf-tertiary-fill, #232a3b)' : 'transparent',
+        color: 'var(--ui-text-secondary)', font: 'inherit', textAlign: 'left' },
+      children: [
+        jsx('span', { 'aria-hidden': true, style: { width: 12, flexShrink: 0 }, children: open ? '▾' : '▸' }, 'chev'),
+        jsx('span', { style: { fontWeight: 600, color: 'var(--ui-text-primary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: g.key }, 'k'),
+        jsx('span', { style: { marginLeft: 'auto', fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)', whiteSpace: 'nowrap' }, children: `${g.total} nodes` }, 'n'),
+        jsx('span', { style: { fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)', whiteSpace: 'nowrap' }, children: largeRowCounts(g) }, 'c')
+      ]
+    }, g.key)
+    if (!open) return jsx('div', { children: head }, `g-${g.key}`)
+    return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }, children: [
+      head,
+      jsx(VirtualList, { items: g.nodes, rowH: compact || mini ? 36 : LG_ROW_H, maxH: compact || mini ? 180 : 320, resetKey: `${runId}:${g.key}`, ariaLabel: `${g.key} nodes`,
+        renderRow: n => rowFor(n, selId === n.id) }, 'rows')
+    ] }, `g-${g.key}`)
+  }
+  const searchBox = compact || mini ? null : jsx('input', {
+    type: 'search', 'data-large-search': '', value: query, placeholder: 'Search nodes by name',
+    'aria-label': 'Search nodes by name',
+    onChange: e => setQuery(e.target.value),
+    style: { width: '100%', height: 32, padding: '0 10px', boxSizing: 'border-box', fontSize: 12, font: 'inherit',
+      color: 'var(--ui-text-primary)', background: 'var(--ui-bg-secondary, transparent)',
+      border: '1px solid var(--ui-stroke-secondary)', borderRadius: 'var(--wf-radius-control, 6px)' }
+  }, 'search')
+  let body
+  if (q) {
+    body = matches.length
+      ? openSection('search', `Search · ${matches.length} match${matches.length === 1 ? '' : 'es'}`, matches, compact || mini ? 180 : 420)
+      : jsx('div', { style: { fontSize: 12, color: 'var(--ui-text-tertiary)', padding: '8px 2px' }, children: `No node matches “${query.trim()}”.` }, 'no-match')
+  } else if (compact || mini) {
+    body = jsxs(Fragment, { children: [
+      attention.length ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 }, children: [
+        jsx('div', { style: { fontSize: LG_MICRO, textTransform: 'uppercase', letterSpacing: 'var(--wf-micro-track, 0.04em)', color: 'var(--ui-text-tertiary)' }, children: `Runs, waits or failed · ${attention.length}` }, 'ah'),
+        ...attention.slice(0, mini ? 3 : 4).map(n => jsx('div', { key: n.id, children: rowFor(n, selId === n.id) }))
+      ] }, 'att') : null,
+      groups.length ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 }, children: [
+        jsx('div', { style: { fontSize: LG_MICRO, textTransform: 'uppercase', letterSpacing: 'var(--wf-micro-track, 0.04em)', color: 'var(--ui-text-tertiary)' }, children: `Phases · ${groups.length}` }, 'gh'),
+        ...groups.slice(0, mini ? 3 : 5).map(g => {
+          const open = openGroup === g.key
+          return jsx('div', { children: jsx('button', {
+            type: 'button', 'data-large-group': g.key, 'aria-expanded': open ? 'true' : 'false',
+            onClick: () => setOpenGroup(open ? null : g.key),
+            style: { display: 'flex', alignItems: 'center', gap: 6, width: '100%', minHeight: 32, padding: '4px 8px', boxSizing: 'border-box', cursor: 'pointer',
+              border: '1px solid var(--ui-stroke-secondary)', borderRadius: 'var(--wf-radius-control, 6px)', background: 'transparent', color: 'var(--ui-text-secondary)', font: 'inherit', textAlign: 'left' },
+            children: [
+              jsx('span', { 'aria-hidden': true, children: open ? '▾' : '▸' }),
+              jsx('span', { style: { fontWeight: 600, color: 'var(--ui-text-primary)' }, children: g.key }),
+              jsx('span', { style: { marginLeft: 'auto', fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)' }, children: `${g.total} · ${largeRowCounts(g)}` })
+            ]
+          }) }, g.key)
+        }),
+        groups.length > (mini ? 3 : 5)
+          ? jsx('div', { style: { fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)' }, children: `+${groups.length - (mini ? 3 : 5)} more phases in the full view` }, 'more')
+          : null
+      ] }, 'groups') : null,
+      openGroup ? (() => {
+        const g = groups.find(x => x.key === openGroup)
+        if (!g) return null
+        return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 }, children: [
+          jsx('div', { style: { fontSize: LG_MICRO, color: 'var(--ui-text-tertiary)' }, children: `${g.key} · ${g.total} nodes` }),
+          jsx(VirtualList, { items: g.nodes, rowH: 36, maxH: 180, resetKey: `${runId}:${g.key}`, ariaLabel: `${g.key} nodes`, renderRow: n => rowFor(n, selId === n.id) })
+        ] }, 'open-group')
+      })() : null
+    ] })
+  } else {
+    body = jsxs(Fragment, { children: [
+      attention.length ? openSection('attention', `Runs, waits or failed · ${attention.length}`, attention,
+        attention.length <= 12 ? attention.length * LG_ROW_H : 420) : null,
+      groups.length ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }, children: [
+        jsx('div', { style: { fontSize: LG_MICRO, textTransform: 'uppercase', letterSpacing: 'var(--wf-micro-track, 0.04em)', color: 'var(--ui-text-tertiary)' }, children: `Phases · ${groups.length} · finished parts folded` }, 'gh'),
+        ...groups.map(groupEl)
+      ] }, 'groups') : null
+    ] })
+  }
+  return jsxs('div', {
+    'data-large-run': detail.id, 'data-large-compact': compact ? '1' : undefined,
+    style: { display: 'flex', flexDirection: 'column', gap: compact || mini ? 8 : 12, padding: compact || mini ? '8px 10px' : '16px 20px', minWidth: 0, maxWidth: 1100 },
+    children: [gate ? jsx(LargeGateSurface, { detail, gate, compact, mini }, 'gate') : null,
+      jsx('div', { className: 'wf-lg-head', style: { display: 'flex', flexDirection: 'column', gap: 6 }, children: countsLine }, 'head'), searchBox, body]
+  })
+}
+
+/** True when a large-run detail already carries the full graph defs/nodes for
+ *  this node (an old gateway's fallback answer) — the node opens from it with
+ *  no /nodes/<id>/detail request. */
+export function largeNodeHasFull(detail, nodeId) {
+  return !!detail && !detail._overview
+    && Array.isArray(detail.graph?.nodes)
+    && detail.graph.nodes.some(d => d && d.id === nodeId)
+}
+
+/** One node opened from the summary: fetch its detail on open, merge it into
+ *  the overview-shaped record and render the existing NodePanel unchanged. */
+export function LargeNodePanel({ detail, nodeId }) {
+  const row = (detail._ovNodes || []).find(n => n.id === nodeId)
+  const sig = row ? `${largeStateOf(row)}|${row.ms ?? ''}|${row.started || ''}|${row.reason || ''}` : ''
+  // An old gateway's fallback read is the FULL run answer: its graph defs and
+  // node facts are already here, so the node opens from it without asking for
+  // /nodes/<id>/detail (a route that gateway does not serve).
+  const hasFull = largeNodeHasFull(detail, nodeId)
+  const q = useQuery({
+    queryKey: [...Q, 'node', detail.id, nodeId, sig],
+    enabled: !hasFull && ID_OK.test(String(nodeId)),
+    queryFn: () => api(`/runs/${encodeURIComponent(detail.id)}/nodes/${encodeURIComponent(nodeId)}/detail`),
+    refetchInterval: false
+  })
+  if (hasFull) return jsx(NodePanel, { detail }, `${detail.id}:${nodeId}:full`)
+  if (q.error && !q.data) {
+    return jsx('div', { className: 'wf-readfail-page', children: readFailBanner({ subject: `Node ${nodeId}`, error: q.error, busy: !!q.isFetching, onRetry: () => q.refetch?.() }) }, 'node-detail-error')
+  }
+  if (!q.data) {
+    return box('flex flex-col gap-2 p-4',
+      jsx('div', { className: 'wf-micro text-(--ui-text-tertiary)', children: `Reading node ${nodeId}…` }))
+  }
+  const view = mergeNodeDetail(detail, q.data)
+  return jsx(NodePanel, { detail: view }, `${detail.id}:${nodeId}:${q.data.revision || ''}`)
 }
 
 // -- 1b. composer session strip (composer.underside, fallback composer.top) -----
@@ -5943,6 +6665,7 @@ export function GraphView({ detail }) {
   const fanPicked = useValue($fanItem)
   const expanded = useValue($fanExpanded)
   const canvasRef = useRef(null)
+  const cardCacheRef = useRef(new Map())
   const nodes = detail.graph?.nodes || []
   const states = detail.nodes || {}
   const isExpanded = def => !!expanded && expanded.runId === detail.id && expanded.nodeId === def.id
@@ -5972,7 +6695,7 @@ export function GraphView({ detail }) {
       box('wf-body font-semibold', 'No graph yet'),
       box('wf-micro text-(--ui-text-tertiary)', 'The run has not published a graph.'))
   }
-  const cols = columnGroups(nodes, depthMap(nodes))
+  const cols = detail._layout?.cols || columnGroups(nodes, depthMap(nodes))
   // #48: items_from data-flow edges (producer card -> fan-out consumer card).
   const dataEdges = nodes.filter(n => n.fanout?.items_from)
     .map(n => ({ from: String(n.fanout.items_from).split('.')[0], to: n.id }))
@@ -6016,20 +6739,39 @@ export function GraphView({ detail }) {
           $fanExpanded.set(exp ? null : { runId: detail.id, nodeId: def.id })
           $fanItem.set(null)
         }
-        const card = jsx('div', {
-          'data-node': def.id,
-          onMouseEnter: () => setHoverId(def.id),
-          onMouseLeave: () => setHoverId(h => (h === def.id ? null : h)),
-          children: jsx(NodeCard, {
+        // A refresh changes only the nodes that changed: the shared node/def
+        // objects (reconcileDetail) plus this element cache let React reuse
+        // every untouched card subtree on the next render.
+        const selected = sel?.runId === detail.id && sel?.nodeId === def.id
+        const hovered = hoverId === def.id
+        const answered = def.type === 'gate' ? gateAnswerFor(detail, def, st) : null
+        const rev = detail.graph_revision ?? null
+        const cache = cardCacheRef.current || (cardCacheRef.current = new Map())
+        const hit = cache.get(def.id)
+        const sameAnswered = hit && (hit.answered === answered || JSON.stringify(hit.answered) === JSON.stringify(answered))
+        let cardChild
+        if (hit && hit.def === def && hit.st === st && hit.gate === detail.gate && hit.owner === detail.owner
+            && hit.events === detail.events && hit.revision === rev && hit.selected === selected
+            && hit.hovered === hovered && sameAnswered) {
+          cardChild = hit.el
+        } else {
+          cardChild = jsx(NodeCard, {
             runId: detail.id, def, st, gate: detail.gate, owner: detail.owner, events: detail.events,
             // The revision the card is drawing this gate at: the door request
             // fences it against the same read, so a refresh can never pair this
             // question with a later graph revision (est-iryzk stale door).
-            revision: detail.graph_revision ?? null,
-            answered: def.type === 'gate' ? gateAnswerFor(detail, def, st) : null,
-            hovered: hoverId === def.id,
+            revision: rev,
+            answered,
+            hovered,
             selected: sel?.runId === detail.id && sel?.nodeId === def.id
           })
+          cache.set(def.id, { def, st, gate: detail.gate, owner: detail.owner, events: detail.events, revision: rev, selected, hovered, answered, el: cardChild })
+        }
+        const card = jsx('div', {
+          'data-node': def.id,
+          onMouseEnter: () => setHoverId(def.id),
+          onMouseLeave: () => setHoverId(h => (h === def.id ? null : h)),
+          children: cardChild
         }, def.id)
         if (!fm) return [card]
         const stack = jsx(FanStack, {
@@ -7050,11 +7792,22 @@ function RunSummary({ detail, variant = 'strip' }) {
     // a claim about — the honest end fact is the record's actual closing time.
     : terminal ? (emptyGraph ? `finished ${whenText}` : `Done · finished ${whenText}`)
     : String(detail.status) === 'interrupted' ? 'Interrupted — no runner attached' : `${statusLabel(detail.status)} — nothing running`
+  const barTone = st0 => (NODE_TONE[st0] || NODE_TONE.pending).fill || (NODE_TONE[st0] || NODE_TONE.pending).color
   const bar = defs.length ? jsx('div', { className: 'wf-rec-bar', 'aria-hidden': true,
-    children: defs.map(d0 => {
-      const st0 = stateOf(d0)
-      return jsx('span', { style: { background: (NODE_TONE[st0] || NODE_TONE.pending).fill || (NODE_TONE[st0] || NODE_TONE.pending).color } }, d0.id)
-    }) }) : null
+    // Large runs fold the one-tick-per-node bar into one tick per state so the
+    // first view never adds a thousand invisible spans to the DOM.
+    children: defs.length > 120
+      ? (() => {
+          const order = ['running', 'failed', 'held', 'partial', 'pending', 'done', 'skipped', 'stopped', 'cancelled']
+          const bins = new Map()
+          for (const d0 of defs) { const st0 = stateOf(d0); bins.set(st0, (bins.get(st0) || 0) + 1) }
+          return [...bins].sort((a, b) => (order.indexOf(a[0]) < 0 ? 99 : order.indexOf(a[0])) - (order.indexOf(b[0]) < 0 ? 99 : order.indexOf(b[0])))
+            .map(([st0, n]) => jsx('span', { style: { flexGrow: n, background: barTone(st0) } }, st0))
+        })()
+      : defs.map(d0 => {
+          const st0 = stateOf(d0)
+          return jsx('span', { style: { background: barTone(st0) } }, d0.id)
+        }) }) : null
   // r4:record: a run whose runner is gone has not been running since its
   // last recorded activity — its clock freezes THERE and says why, instead
   // of counting a dead run's wall to now.
@@ -7203,16 +7956,24 @@ function RecordSurface({ detail }) {
   // centred statement on the canvas axis — title tier over a primary-ink
   // reason — not as a corner label flush against the pane edge.
   const noGraph = !(detail.graph?.nodes || []).length
+  // Same law as isLargeRun (LARGE_RUN_NODES), inline so the source-grab
+  // harnesses that slice this component keep their fixed dependency list.
+  const largeRun = !!detail._large || Number(detail.nodes_total ?? detail.graph?.nodes?.length ?? 0) > 120
   if (typeof NEVER_LAUNCHED !== 'undefined') {
     const nl = Array.isArray(detail.budget?.never_launched) ? detail.budget.never_launched.map(String) : []
     if (nl.length) NEVER_LAUNCHED.set(detail.id, new Set(nl)); else NEVER_LAUNCHED.delete(detail.id)
   }
-  const canvas = view === 'Timeline' ? jsx(Timeline, { detail }, 'v-timeline')
+  const canvas = view === 'Timeline' ? (largeRun
+      ? box('flex flex-col items-start gap-1 py-6',
+          box('wf-body font-semibold', 'Timeline not loaded in the large-run view'),
+          box('wf-micro text-(--ui-text-tertiary)', 'Open a node for its times and facts; the summary lists what runs, waits or failed.'))
+      : jsx(Timeline, { detail }, 'v-timeline'))
     : view === 'Conversation' ? jsx(ConversationPane, { detail }, 'v-conversation')
     : noGraph ? jsxs('div', { className: 'wf-graph-empty', role: 'status', children: [
         jsx('span', { className: 'wf-graph-empty-title', children: 'No graph yet.' }),
         jsx('span', { className: 'wf-graph-empty-why', children: 'The run has not published a graph.' })
       ] }, 'v-empty')
+    : largeRun ? jsx(LargeRunSummary, { detail }, detail.id)
     : jsx(GraphView, { detail }, detail.id)
   return jsxs(Fragment, { children: [
     // r4:record: the 1px run-accent strip that rode above the header is
@@ -7271,7 +8032,9 @@ function RecordSurface({ detail }) {
           // facts land inside the fold instead of under the last band (O-2's
           // 'selected-node panel inside the fold' at every tier). Exactly one
           // panel and exactly one summary exist at every tier.
-          drawerUp ? null : jsx(Drawer, { detail: detail }),
+          drawerUp ? null : (largeRun && pickedNode
+            ? jsx(LargeNodePanel, { detail: detail, nodeId: pickedNode })
+            : jsx(Drawer, { detail: detail })),
           canvas
         ] }, 'rec-canvas'),
         // At the three-region tier the right column is never empty: a selected
@@ -7285,7 +8048,9 @@ function RecordSurface({ detail }) {
           // inline so the golden-pinned stylesheet bytes stay untouched.
           ...(overlay ? { style: { gridColumn: '2', gridRow: '1', position: 'sticky', top: 0, alignSelf: 'start', minWidth: 0, maxHeight: 'calc(100vh - 96px)', overflowY: 'auto', boxSizing: 'border-box', background: 'var(--wf-canvas)', borderLeft: '1px solid var(--wf-rule)', zIndex: 4 } } : {}),
           children: [
-            pickedNode ? jsx(Drawer, { detail: detail }) : jsx(RunSummary, { detail: detail, variant: 'drawer' }, 'drawer-summary')
+            pickedNode
+              ? (largeRun ? jsx(LargeNodePanel, { detail: detail, nodeId: pickedNode }) : jsx(Drawer, { detail: detail }))
+              : jsx(RunSummary, { detail: detail, variant: 'drawer' }, 'drawer-summary')
           ] }, 'rec-drawer')
           : null
       ]

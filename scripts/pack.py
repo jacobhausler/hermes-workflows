@@ -494,17 +494,21 @@ DENIED_PATHS = frozenset({
 # no removals or mode changes. Merged with main (est-l2ngj): both additive; 768 members.
 # est-043wk: one added member tests/test_read_side_043wk.py (read-side: memo, bounded
 # cache, delta amend rows, overview + node detail); no removals or mode changes.
+# est-043wk part 3: one added member tests/test_large_run_page_043wk.mjs (large-run page:
+# overview first, detail on open, folded phases + search, windowed rows, paced refresh,
+# old-gateway fallback); no removals or mode changes.
 # est-obiqe: one added member tests/test_terminal_handoff_spawn_race_obiqe.py
 # (slow door spawn over the terminal-handoff fence emits no duplicate
 # run.resumed/run.done); no removals or mode changes.
 # est-043wk: one added member tests/test_runner_043wk.py (runner waiting cost: shared
 # efp memo + read cache, idle-pass skip, face/inbox stamp caches); no removals or mode
 # changes.
-# Merged with main (est-043wk read side + est-obiqe): all additive; 771 members.
+# Merged with main (est-043wk read side + est-obiqe + est-043wk runner): all additive; 772 members.
 # est-x9utz rework: one added member tests/test_pr_compliance_edited_gate.py
 # (behavioral lock on the pr-compliance edited gate: a failed decision is never
-# a skip basis); no removals or mode changes; 772 members.
-APPROVED_MEMBERS_SHA256 = "e528e3f63df3490107b2f49478a8af51d7a9a7385ba7dab8cfb5304e0646dd8a"
+# a skip basis); no removals or mode changes. Merged with main (est-043wk part 3):
+# both additive; 773 members.
+APPROVED_MEMBERS_SHA256 = "2263d2a7bf14ee8e1d4bd9215a6df4cfab593b8de6c3486c44de9f7dd362a9c1"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
