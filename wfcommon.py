@@ -7899,6 +7899,11 @@ class ReadCtx:
         # per-request only: legacy-chain verdicts depend on the on-disk record
         # files, so they are never carried across requests.
         self.legacy_memo = {}
+        # per-request only: run_state's ONE events.jsonl read for this request
+        # (est-pz7hm / wsr C5) — derived readers inside the same read_scope
+        # (steer_states' tool-boundary projection) reuse it instead of opening
+        # the file a second time.
+        self.events_text = None
 
     # -- graph identity -----------------------------------------------------
     def graph(self):
@@ -10269,11 +10274,42 @@ _STEER_TB_CACHE = {}
 _STEER_TB_CACHE_CAP = 64
 
 
-def _steer_tool_boundary_delivered(r):
+def _steer_tb_projection(events_text):
+    """{node: [steer_line_id]} projected from ONE events.jsonl text."""
+    out = {}
+    for line in events_text.splitlines():
+        if "steer.delivered" not in line or "tool-boundary" not in line:
+            continue
+        try:
+            ev = json.loads(line)
+        except Exception:
+            continue
+        if (not isinstance(ev, dict) or ev.get("event") != "steer.delivered"
+                or ev.get("mechanism") != "tool-boundary"):
+            continue
+        node = ev.get("node")
+        lid = ev.get("steer_line_id")
+        if not (isinstance(lid, str) and len(lid) == 32
+                and all(c in "0123456789abcdef" for c in lid)):
+            continue
+        if isinstance(node, str):
+            ids = out.setdefault(node, [])
+            if lid not in ids:
+                ids.append(lid)
+    return out
+
+
+def _steer_tool_boundary_delivered(r, events_text=None):
     """{node: [steer_line_id]} for tool-boundary steer.delivered events only.
-    One bounded events.jsonl read per file signature (a memo so the dashboard's
-    per-node facts do not re-open the log for every node); legacy/gateway
-    deliveries carry no mechanism=tool-boundary and stay out of this projection."""
+    `events_text` is the caller's OWN single read of events.jsonl (run_state's
+    snapshot on the request ReadCtx, handed through steer_states): when given
+    the file is never opened again (est-pz7hm / wsr C5 — status reads events
+    once per call). Absent stays the bounded memoized read per file signature
+    (so the dashboard's per-node facts do not re-open the log for every node);
+    legacy/gateway deliveries carry no mechanism=tool-boundary and stay out of
+    this projection."""
+    if events_text is not None:
+        return _steer_tb_projection(events_text)
     p = Path(r) / "events.jsonl"
     try:
         st = os.stat(p)
@@ -10282,28 +10318,9 @@ def _steer_tool_boundary_delivered(r):
     key = (str(p), st.st_ino, st.st_size, st.st_mtime_ns)
     if key in _STEER_TB_CACHE:
         return _STEER_TB_CACHE[key]
-    out = {}
     try:
         with open(p, encoding="utf-8") as f:
-            for line in f:
-                if "steer.delivered" not in line or "tool-boundary" not in line:
-                    continue
-                try:
-                    ev = json.loads(line)
-                except Exception:
-                    continue
-                if (not isinstance(ev, dict) or ev.get("event") != "steer.delivered"
-                        or ev.get("mechanism") != "tool-boundary"):
-                    continue
-                node = ev.get("node")
-                lid = ev.get("steer_line_id")
-                if not (isinstance(lid, str) and len(lid) == 32
-                        and all(c in "0123456789abcdef" for c in lid)):
-                    continue
-                if isinstance(node, str):
-                    ids = out.setdefault(node, [])
-                    if lid not in ids:
-                        ids.append(lid)
+            out = _steer_tb_projection(f.read())
     except OSError:
         return {}
     if len(_STEER_TB_CACHE) >= _STEER_TB_CACHE_CAP:
@@ -11372,6 +11389,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         events_text = events_bytes.decode("utf-8")
     except UnicodeError:
         events_text = ""
+    if isinstance(ctx, ReadCtx):
+        ctx.events_text = events_text   # the ONE read this request hands on (wsr C5)
     outputs, states, nodes, recs = {}, {}, {}, {}
     for n in graph["nodes"]:
         st, rec = node_rec(r, n, byid, fp_memo, legacy_memo, ctx=ctx)
@@ -12960,18 +12979,22 @@ def steer_receipt_index(r, names):
     return out
 
 
-def steer_states(r, names, inbox_msgs=None, receipts=None):
+def steer_states(r, names, inbox_msgs=None, receipts=None, events_text=None):
     """{name: steer state-or-None} for MANY node/item names in ONE read of the
     inbox and ONE listing of the steer dir (est-043wk: act_status called
     _steer_state per node and paid a glob per node — 344 globs, 0.49 s on the
     340-node frozen run). Every per-name answer is byte-identical to
     _steer_state's single-name read: same addressed count law, same latest
     `<name>.a<k>.jsonl` pick, same baked/consumed reads, same absent-inbox law.
+    `events_text` is the response's ONE events.jsonl read (run_state's snapshot
+    on the request ReadCtx — the door hands it in so the tool-boundary
+    projection never opens the log a second time, wsr C5); None keeps the
+    standalone read.
 
     See _steer_state for the evidence law (queued/baked/consumed + receipts)."""
     r = Path(r)
     receipts = receipts or {}
-    tb_delivered = _steer_tool_boundary_delivered(r)
+    tb_delivered = _steer_tool_boundary_delivered(r, events_text=events_text)
     if inbox_msgs is _INBOX_ABSENT:
         msgs = None
     elif inbox_msgs is None:

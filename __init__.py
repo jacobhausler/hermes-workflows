@@ -6238,7 +6238,12 @@ def _act_status_core(args, _derived=None):
                 continue
     # est-043wk: ONE inbox pass and ONE steer-dir listing for every node of
     # this response (was a glob per node: 344 globs, 0.49 s on a 340-node run).
-    _steer_by_name = _common.steer_states(r, list(st["nodes"]), inbox_msgs=_inbox_msgs)
+    # est-pz7hm / wsr C5: the tool-boundary projection rides the SAME events
+    # text run_state read for this request — events.jsonl is never opened a
+    # second time per status call.
+    _steer_by_name = _common.steer_states(
+        r, list(st["nodes"]), inbox_msgs=_inbox_msgs,
+        events_text=getattr(_common.read_ctx(r), "events_text", None))
     for nid, v in st["nodes"].items():
         rec = recmap.get(nid)
         # est-2ek.1.95: the stop_reason's class rides ONLY off the via node's own
