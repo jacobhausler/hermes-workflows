@@ -512,7 +512,11 @@ DENIED_PATHS = frozenset({
 # (stop asks every session at once, the cancel works inside a running loop, and
 # the watchdog follows turns still running past the bound); no removals or mode
 # changes. Merged with main (est-x9utz): both additive; 774 members.
-APPROVED_MEMBERS_SHA256 = "108917f81a41804d97a084336c0dc084b8ccb313504a1f823fb76dfe88e40a51"
+# est-bbb8x: one added member tests/test_wfcommon_contract_pins_batch17.py
+# (direct contract pins for command_approval_descriptor + command_approval_hash +
+# exec_env_missing_names + approval_row_matches + steer_line_is_addressed); no
+# removals or mode changes. Merged with main (est-pz7hm): both additive; 775 members.
+APPROVED_MEMBERS_SHA256 = "77fd6fd726d0b6160ecef8f306cbfebfc56eb76bed5f6e429ce1b36e16a0a8d7"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
