@@ -8017,9 +8017,18 @@ def _end_run_turns(meta, why="term"):
         try:
             c = wfcommon.state_db_ro(db)
             try:
-                rows = c.execute("select id, title, runtime_generation from sessions "
-                                 "where ended_at is null and title >= ? and title < ?",
-                                 (lo, lo[:-1] + ";")).fetchall()
+                try:
+                    rows = c.execute("select id, title, runtime_generation from sessions "
+                                     "where ended_at is null and title >= ? and title < ?",
+                                     (lo, lo[:-1] + ";")).fetchall()
+                except Exception as e:
+                    if "no such column" not in str(e).lower():
+                        raise
+                    # an older seat DB has no runtime_generation: the snapshot's
+                    # own generation stays the fence, as before
+                    rows = [tuple(r) + (None,) for r in c.execute(
+                        "select id, title from sessions where ended_at is null "
+                        "and title >= ? and title < ?", (lo, lo[:-1] + ";")).fetchall()]
             finally:
                 c.close()
             break

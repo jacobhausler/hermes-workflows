@@ -980,8 +980,8 @@ rid18, _r18 = make_run("gsu", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
                                "c": lambda i, g: rec(i, g, "c", f"wf:{i}:c#a0",
                                                      pid=stub_child(f"wf:{i}:c#a0"))})
 wipe_sessions()
-seed_session(f"wf:{rid18}:b#a0", "sess-b")
-seed_session(f"wf:{rid18}:c#a0", "sess-c")
+seed_session(f"wf:{rid18}:b#a0", "sess-b", gen=5)
+seed_session(f"wf:{rid18}:c#a0", "sess-c", gen=7)
 _db_hold = sqlite3.connect(str(DB), isolation_level=None,
                            check_same_thread=False)  # SQLite contention at the seam
 _db_hold.execute("begin exclusive")

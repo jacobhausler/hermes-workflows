@@ -303,6 +303,35 @@ check("D a fenced pass settles the exact generation it named",
       _res_f2["sessions"][0].get("outcome") == "settled"
       and _fake_f2.sent.get("sess-g") is not None, _res_f2)
 
+# ======================== G: the gateway refuses the row generation ==========
+#: The early interrupt carries the state.db row's runtime_generation and the
+#: gateway fences it. stale_generation = our row is not the turn running now:
+#: the pass falls back to the snapshot's own generation, as it always did.
+class GatewayRPCError(Exception):
+    pass
+
+
+class _StaleGateway(ScaledGateway):
+    async def rpc(self, method, **kw):
+        if method == "session.interrupt" and kw.get("execution_generation") == 9:
+            raise GatewayRPCError("stale_generation")
+        return await super().rpc(method, **kw)
+
+
+_ent_g = [{"session_id": "sess-s", "title": "wf:r:s#a0", "node": "s", "row_generation": 9},
+          {"session_id": "sess-o", "title": "wf:r:o#a0", "node": "o", "row_generation": 1}]
+_fake_g = _StaleGateway([e["session_id"] for e in _ent_g], 0.05, gen=1)
+with patch.object(WN, "CANCEL_RPC_TIMEOUT_S", RPC_S), \
+     patch.object(WN, "CANCEL_POLL_S", POLL_S):
+    with dialing(_fake_g):
+        _res_g = WN.cancel_attempts(_ent_g, _SCRATCH / "home", budget_s=BUDGET_S)
+_rg = {x["session_id"]: x for x in _res_g["sessions"]}
+check("G a refused row generation (stale_generation) falls back to the snapshot generation and settles",
+      _rg["sess-s"].get("outcome") == "settled"
+      and _rg["sess-s"].get("interrupted_generations") == [1]
+      and _fake_g.sent.get("sess-s") is not None
+      and _rg["sess-o"].get("outcome") == "settled", _rg)
+
 # =========================== C: follow-up + the watchdog tick =================
 _wd_home = _SCRATCH / "tick-home"
 os.environ["HERMES_HOME"] = str(_wd_home / "home")

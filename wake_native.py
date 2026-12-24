@@ -537,6 +537,7 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             pass records; the answer is collected beside the poll, and only a
             failed answer is read (_check_interrupt)."""
             task = asyncio.create_task(_interrupt_rpc(gen))
+            task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
             rep["interrupted_generations"].append(gen)
             await asyncio.sleep(0)          # let the frame leave before the next RPC
             return task
@@ -608,8 +609,13 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             # queued. The generation is the caller's own state.db row one and
             # the gateway fences it itself (stale_generation, on the interrupt
             # lane, which the serial read lane cannot block).
+            # A pass with SEVERAL sessions asks first: the gateway's serial read
+            # lane is what starved the later sessions' first read. One session
+            # has no queue to lose its interrupt to — its read is first in an
+            # empty lane and answers at once, so the snapshot's own generation
+            # stays the fence there (the single-session behavior unchanged).
             row_gen = entry.get("row_generation")
-            early_gen = (row_gen if fence is None and isinstance(row_gen, int)
+            early_gen = (row_gen if fence is None and len(entries) > 1 and isinstance(row_gen, int)
                          and not isinstance(row_gen, bool) else None)
             early = await _send_interrupt(early_gen) if early_gen is not None else None
             _mark("early_left", "early", sid)
