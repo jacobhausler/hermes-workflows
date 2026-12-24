@@ -210,10 +210,10 @@ ALLOWED_ABS = {"/dev/null"}
 # est-5k3dv.11.16: ci-image.yml runs on the dispatched kaniko builder image
 # (hwci-img, no container: block, no host mount). Kaniko 1.23.2 keeps only its
 # /kaniko tree and mounted paths across stages and needs the runner image's HOME
-# kept with --ignore-path, so those container-image paths (and the apt conf
-# written for the first stage) are not host paths. The literal-host-path
-# mutation below still uses a path outside these prefixes and stays red.
-CONTAINER_IMAGE_KEEP = ("/kaniko", "/home/ubuntu", "/etc/apt/apt.conf.d")
+# kept with --ignore-path, so those container-image paths are not host paths.
+# The literal-host-path mutation below still uses a path outside these prefixes
+# and stays red.
+CONTAINER_IMAGE_KEEP = ("/kaniko", "/home/ubuntu")
 
 
 def _container_image_path(p):

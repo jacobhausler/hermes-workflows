@@ -70,12 +70,6 @@ jobs:
           AUTH=$(printf '%s:%s' "$REGISTRY_USER" "$REGISTRY_TOKEN" | base64 | tr -d '\n')
           ( umask 077; printf '{"auths":{"%s":{"auth":"%s"}}}' "$HOST" "$AUTH" > /kaniko/docker/config.json )
           DOCKER_CONFIG=/kaniko/docker; export DOCKER_CONFIG
-          # stage 0 unpacks over the builder container's own root: keep the
-          # first-stage apt non-interactive (conffile conflict class)
-          DEBIAN_FRONTEND=noninteractive; export DEBIAN_FRONTEND
-          mkdir -p /etc/apt/apt.conf.d
-          printf '%s\n' 'Dpkg::Options { "--force-confdef"; "--force-confold"; };' \
-            > /etc/apt/apt.conf.d/99-flhwci-noninteractive
           DIGFILE=/kaniko/hwci.digest; rm -f "$DIGFILE"
           "$KANIKO_BIN" --context dir://. --dockerfile .forgejo/image/Dockerfile \
             --build-arg HERMES_PIN="$PIN" --build-arg VCS_REF="$GITHUB_SHA" \
