@@ -831,7 +831,7 @@ finally:
     reset_db(HOME)
 
 # ---- 9. a done node an open rework round will spawn again keeps the line (est-pz7hm 09:47Z) ----
-# Live 2026-12-24 09:42Z (run 20261224-071027-night-stop-and-restarts, node stop_review):
+# Live 2026-12-24 09:42Z, a run's reviewer node:
 # the reviewer's committed verdict (hold) opened its rework round; its record reads
 # done while the loop still owes the re-review, and `steer` refused the line with
 # "a done node never spawns again" although the round spawns it again.

@@ -7450,8 +7450,8 @@ def _rework_after_cone(byid, tgt):
 def _rework_respawn_by(run_dir, byid, nid):
     """The open rework round that WILL spawn `nid` again -> {carrier, to, round, role} | None.
 
-    est-pz7hm 09:47Z (live run 20261224-071027-night-stop-and-restarts, node
-    stop_review): a reviewer whose committed verdict (hold) opened its rework
+    est-pz7hm 09:47Z (seen live on a night run's reviewer node): a reviewer
+    whose committed verdict (hold) opened its rework
     round reads `done` on disk while the loop still owes the re-review, and the
     round re-spawns the carrier, re-drives the target and re-runs the round
     chain (the carrier's own ancestors inside the target's cone). A steer line
