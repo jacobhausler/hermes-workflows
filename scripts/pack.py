@@ -501,7 +501,10 @@ DENIED_PATHS = frozenset({
 # efp memo + read cache, idle-pass skip, face/inbox stamp caches); no removals or mode
 # changes.
 # Merged with main (est-043wk read side + est-obiqe): all additive; 771 members.
-APPROVED_MEMBERS_SHA256 = "b5a34c281424072ad08564694efbd72b1d6a8c03ffd2a06a34832e50a38941e0"
+# est-x9utz rework: one added member tests/test_pr_compliance_edited_gate.py
+# (behavioral lock on the pr-compliance edited gate: a failed decision is never
+# a skip basis); no removals or mode changes; 772 members.
+APPROVED_MEMBERS_SHA256 = "e528e3f63df3490107b2f49478a8af51d7a9a7385ba7dab8cfb5304e0646dd8a"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

@@ -48,6 +48,10 @@ def extract_gate():
 GATE = extract_gate()
 checks = []
 
+if not WORKFLOW.is_file():
+    print("SKIP .forgejo/ absent (the publish tree ships tests/ without the forge lane)")
+    sys.exit(0)
+
 
 def check(label, cond, detail=""):
     checks.append(bool(cond))
