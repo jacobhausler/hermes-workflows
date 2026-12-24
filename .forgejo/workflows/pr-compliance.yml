@@ -39,11 +39,19 @@ jobs:
       # as body/base edits, and its payload carries changes=null for both (49
       # runs / 35 heads re-decided in 24 h). The decision reads only the PR
       # body and the base-changed file list, so compare this edit's body and
-      # base ref with any earlier run of this workflow on the same head sha:
-      # when both are unchanged, skip the checkout and the decision (the
-      # diagram-check result from the opened/synchronize pass stays on the
-      # head). Job-level `if` cannot express this because the payload gives no
-      # changed-field signal.
+      # base ref with an earlier run of this workflow on the same head sha
+      # that actually ran the decision and PASSED it: when both inputs are
+      # unchanged, skip the checkout and the decision (that passing result
+      # stays on the head). Job-level `if` cannot express this because the
+      # payload gives no changed-field signal.
+      #
+      # A failed earlier run is never a skip basis: its status must be
+      # `success`, AND its decision step must have status `success` (a run
+      # whose steps were skipped reports job success without having decided).
+      # So a title edit after a failed diagram-check re-runs the decision (and
+      # fails again) instead of laundering the failure to green, and a
+      # historical skip run can never become the basis for another skip. Any
+      # API error while checking the earlier run fails closed (re-decide).
       - name: Skip unchanged decision inputs (title-only edit)
         id: gate
         if: github.event.action == 'edited'
@@ -74,6 +82,21 @@ jobs:
               if not rows:
                   break
               runs += rows
+          def decision_passed(rid):
+              """True only when this run's diagram-check job actually ran the
+              decision step and it ended success (not skipped/failed)."""
+              try:
+                  jobs = get(f'/repos/{repo}/actions/runs/{rid}/jobs') or []
+                  for j in jobs:
+                      if j.get('name') != 'diagram-check':
+                          continue
+                      d = get(f"/repos/{repo}/actions/jobs/{j.get('id')}") or {}
+                      for s in d.get('steps') or []:
+                          if (s.get('name') or '').startswith('diagram or two-claim exemption'):
+                              return s.get('status') == 'success'
+              except Exception:
+                  return False
+              return False
           same = False
           for r in runs:
               if r.get('workflow_id') != 'pr-compliance.yml' or r.get('event') != 'pull_request':
@@ -81,11 +104,11 @@ jobs:
               if r.get('commit_sha') != sha:
                   continue
               # never match this run itself, whichever id Forgejo puts in
-              # GITHUB_RUN_ID (database id vs index), and only completed runs
-              # whose decision really was made.
+              # GITHUB_RUN_ID (database id vs index), and only a completed run
+              # that PASSED counts.
               if cur_id and cur_id in (str(r.get('id')), str(r.get('index_in_repo', ''))):
                   continue
-              if r.get('status') not in ('success', 'failure'):
+              if r.get('status') != 'success':
                   continue
               try:
                   p = json.loads(r.get('event_payload') or '{}')
@@ -93,8 +116,9 @@ jobs:
                   continue
               pr = p.get('pull_request') or {}
               if (pr.get('body') or '') == body and (pr.get('base') or {}).get('ref', '') == ref:
-                  same = True
-                  break
+                  if decision_passed(r.get('id')):
+                      same = True
+                      break
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('skip=%s\n' % ('true' if same else 'false'))
           print('edited gate: same_body_and_base=%s cur_run_id=%s' % (same, cur_id))

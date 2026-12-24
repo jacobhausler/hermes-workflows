@@ -2291,6 +2291,13 @@
     "after": []
   },
   {
+    "case": "test_pr_compliance_edited_gate.py",
+    "tier": 1,
+    "burn": "est-x9utz",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_pr_compliance_forge_mwm7b16.py",
     "tier": 1,
     "burn": "est-mwm7b.16",
