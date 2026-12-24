@@ -389,7 +389,13 @@ def parent_main():
         {"id": "chk_op", "type": "gate",
          "wait": {"until_argv": probe_pid(pf, home / "OP_READY", 25), "every_s": 0.5,
                   "check_timeout_s": 30, "timeout_s": 60}},
-        {"id": "op_worker", "type": "agent", "goal": "OK"},
+        # The follow-on node is a gate the test releases only AFTER it has seen the
+        # probe die: with an always-ready agent node the close raced the 50 ms pid
+        # poll under CI load (run.done landed in the same poll window: hosted red on
+        # shard 5 three times); the window is under test control now.
+        {"id": "op_worker", "type": "gate", "after": ["chk_op"],
+         "wait": {"until_argv": probe_cmd(str(home / "OP_GO"), 0), "every_s": 0.5,
+                  "check_timeout_s": 3, "timeout_s": 30}},
     ]}
     run = mkrun("op-release", g)
     cp = start_engine(run)
@@ -408,6 +414,7 @@ def parent_main():
     check(died and not ev_names(events(run), "run.done"),
           f"operator release killed the in-flight probe before the run closed "
           f"(pid {op_pid}, run.done={'run.done' and bool(ev_names(events(run), 'run.done'))})")
+    (home / "OP_GO").write_text("1")          # now let the run close
     reason = finish(cp, run)
     check(reason == "done", f"op-release run closed done ({reason})")
     check(pid_dead(op_pid), f"operator release probe stays dead (pid {op_pid})")

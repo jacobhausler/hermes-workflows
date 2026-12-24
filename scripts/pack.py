@@ -503,11 +503,24 @@ DENIED_PATHS = frozenset({
 # est-043wk: one added member tests/test_runner_043wk.py (runner waiting cost: shared
 # efp memo + read cache, idle-pass skip, face/inbox stamp caches); no removals or mode
 # changes.
+# Merged with main (est-043wk read side + est-obiqe + est-043wk runner): all additive; 772 members.
+# est-x9utz rework: one added member tests/test_pr_compliance_edited_gate.py
+# (behavioral lock on the pr-compliance edited gate: a failed decision is never
+# a skip basis); no removals or mode changes. Merged with main (est-043wk part 3):
+# both additive; 773 members.
 # est-ouq67: one added member tests/test_successor_retire_runner_exit_ouq67.py (pins
 # the boot-admission runner_exit outcome guard: missing and mismatched verdicts
 # finalize, a matching verdict retires silently); no removals or mode changes.
-# Merged with main (est-043wk read side + est-obiqe + est-043wk runner + est-ouq67): all additive; 773 members.
-APPROVED_MEMBERS_SHA256 = "240855660d88d134531f05e60bc79b019473edcf4df7ec71098aaaf65b44cd7d"
+# Merged with main (est-ouq67 + the main set): all additive; 776 members.
+# est-pz7hm: one added member tests/test_est_pz7hm_turn_cancel_parallel.py
+# (stop asks every session at once, the cancel works inside a running loop, and
+# the watchdog follows turns still running past the bound); no removals or mode
+# changes. Merged with main (est-x9utz): both additive; 774 members.
+# est-bbb8x: one added member tests/test_wfcommon_contract_pins_batch17.py
+# (direct contract pins for command_approval_descriptor + command_approval_hash +
+# exec_env_missing_names + approval_row_matches + steer_line_is_addressed); no
+# removals or mode changes. Merged with main (est-pz7hm): both additive; 775 members.
+APPROVED_MEMBERS_SHA256 = "1f109022e17b2c241de19159764e8f055ca0bd442e76708ee398890480cf10ae"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
