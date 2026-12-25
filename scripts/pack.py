@@ -526,7 +526,11 @@ DENIED_PATHS = frozenset({
 # est-043wk: one added member tests/test_shared_fp_memo_043wk.py (shared efp memo per
 # read + bound on diamond def_hash calls; dashboard reads never park every slot); no
 # removals or mode changes. Merged with main: both additive; 778 members.
-APPROVED_MEMBERS_SHA256 = "1a977371ad802d0395a77e5dc79170393db61603d95bf08f350591aae856de47"
+# est-pz7hm: one added member tests/test_est_pz7hm_follow_state.py (watchdog follow
+# settles finished turns from read-only state.db, writes each outcome at once, skips a
+# foreign-profile record, never dials a moved generation); no removals or mode changes.
+# 779 members.
+APPROVED_MEMBERS_SHA256 = "37492cb5af504eab34ea2a12f60cbba4b8dfa8e4d1e72bc6dbf6dceeef8e8171"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

@@ -446,6 +446,15 @@ TURN_CANCEL_FOLLOW_BUDGET_S = 5.0
 _TURN_FOLLOW_DONE = ("settled", "revived_settled", "stale")
 
 
+def _same_home(a, b):
+    """Resolved-home equality for the record owner check (never raises)."""
+    try:
+        return (os.path.normcase(str(Path(a).expanduser().resolve()))
+                == os.path.normcase(str(Path(b).expanduser().resolve())))
+    except Exception:
+        return os.path.normcase(str(a)) == os.path.normcase(str(b))
+
+
 def _follow_turn_cancels(r, now=None):
     """One tick's pass over a run's persisted cancel follow-up (est-pz7hm).
 
@@ -456,10 +465,30 @@ def _follow_turn_cancels(r, now=None):
     per result; a turn that settled, or a session whose generation moved
     (started again for something else), is dropped — never touched again. The
     record is removed when nothing remains, and the cron job stays armed while
-    any record is pending (`pending_follow`)."""
+    any record is pending (`pending_follow`).
+
+    A tick of another profile (the tick is also armed in profiles whose
+    `settings.runs_root` points at the shared root) must NOT mint its ticket
+    under that profile's HERMES_HOME — it leaves the record to the profile
+    named by `doc["home"]`.
+
+    state.db is read first (one read-only connection): a turn whose admission
+    is terminal and has no live admission/worker row is settled without a
+    slow gateway `session.resume` each; a moved `runtime_generation` is stale
+    without touching the session. Each result is written to the persisted
+    report as soon as it is known, so status clears inside the tick, not
+    after a whole 24-session pass."""
     doc = _COMMON.turn_cancel_follow(r)
     if not isinstance(doc, dict):
         return None
+    doc_home = doc.get("home")
+    if doc_home:
+        try:
+            own_home = _COMMON.hermes_home()
+        except Exception:
+            own_home = None
+        if own_home is not None and not _same_home(doc_home, own_home):
+            return None
     now = time.time() if now is None else now
     sessions = [s for s in (doc.get("sessions") or [])
                 if isinstance(s, dict) and isinstance(s.get("session_id"), str)
@@ -481,9 +510,35 @@ def _follow_turn_cancels(r, now=None):
         return {"expired": [s.get("title") or s["session_id"] for s in sessions + unfenced]}
     home = doc.get("home") or _COMMON.hermes_home()
     remaining, results = [], []
-    if sessions:
+    # Cheap truth first: state.db turn state (read-only, one connection).
+    try:
+        states = _COMMON.session_turn_states(
+            [{"session_id": s["session_id"], "generation": s["generation"]}
+             for s in sessions], home) or {}
+    except Exception:
+        states = {}
+    to_dial = []
+    for s in sessions:
+        st = states.get(s["session_id"])
+        if st == "moved":
+            row = {"title": s.get("title"), "session_id": s["session_id"],
+                   "node": s.get("node"), "generation": s["generation"],
+                   "outcome": "stale", "reason": "generation_moved"}
+        elif st == "done":
+            row = {"title": s.get("title"), "session_id": s["session_id"],
+                   "node": s.get("node"), "generation": s["generation"],
+                   "outcome": "settled", "reason": "state_db_idle"}
+        else:
+            to_dial.append(s)
+            continue
+        results.append(row)
+        append_event(r, "watchdog.turn_cancel_follow", **row)
+        # status reads the persisted report (turn_cancel.json): write each
+        # settled session down as soon as it is known.
+        _COMMON.turn_cancel_settle(r, [row])
+    if to_dial:
         entries = [{"session_id": s["session_id"], "title": s.get("title"),
-                    "node": s.get("node"), "generation": s["generation"]} for s in sessions]
+                    "node": s.get("node"), "generation": s["generation"]} for s in to_dial]
         try:
             reports = _WAKE.cancel_attempts(entries, Path(home),
                                             budget_s=TURN_CANCEL_FOLLOW_BUDGET_S) or {}
@@ -492,7 +547,7 @@ def _follow_turn_cancels(r, now=None):
             reports = {"endpoint": None, "sessions": [], "error": type(exc).__name__}
         got = {s.get("session_id"): s for s in (reports.get("sessions") or [])
                if isinstance(s, dict) and s.get("session_id")}
-        for s in sessions:
+        for s in to_dial:
             rep = got.get(s["session_id"]) or {}
             outcome = rep.get("outcome") or "not_dialled"
             reason = rep.get("reason") or ("no_endpoint" if reports.get("endpoint") is False else None)
@@ -500,11 +555,11 @@ def _follow_turn_cancels(r, now=None):
                    "generation": s["generation"], "outcome": outcome, "reason": reason}
             results.append(row)
             append_event(r, "watchdog.turn_cancel_follow", **row)
+            # Write each proved outcome as soon as the pass returns it, so a
+            # later crash/timeout cannot throw away an earlier settled row.
+            _COMMON.turn_cancel_settle(r, [row])
             if outcome not in _TURN_FOLLOW_DONE:
                 remaining.append(dict(s))
-        # status reads the persisted report (turn_cancel.json) — write back what
-        # this pass proved over, so status shows the present truth (review 690).
-        _COMMON.turn_cancel_settle(r, results)
     # A session that cannot be fenced (no generation on the report, no open
     # state.db row) is NEVER dialled; it is named in an event once and kept,
     # and turn_cancel_done is never written over it (HOLD 2026-12-24).
