@@ -290,6 +290,14 @@ tail (never a whole-file read) yields the signal: `red` = >=3 storm events
 arm red); `amber` = >=1; else `green`.
 Future-stamped lines (clock rollback) are ignored, torn lines skipped, and an
 unreadable ledger reads `unknown` — fail-open, blind spawn like today.
+est-ouq67: each row carries `gw` = `admission_broker_gateway_id(<seat home>)`
+(sha256 of the normalized home path, 12 hex) and the estimator counts only
+rows of the reading gateway: the stamp takes the run's recorded `launch_home`
+(est-aice1), the gate point the same, so a shared runs root written by runners
+of several homes (one gateway per home in core) never closes a healthy
+gateway's door — five create failures from another gateway did, for six
+minutes, on 2026-12-24. A row with no `gw` is a pre-tag writer of a
+mixed-version fleet and still counts for every gateway.
 
 At the ONE gate point (before the seat, before Popen — a park never holds a
 global seat): `red` parks wall-clamped (`min(remaining wall x 0.5, 120 s)`,

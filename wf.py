@@ -6370,6 +6370,21 @@ def _meter_record(run, node, index, attempt):
         pass
 
 
+def _admission_broker_run_gateway(run=None):
+    """est-ouq67: the door-ledger gateway id THIS run belongs to — the seat home
+    run.json records as launch_home (est-aice1), else this process's own resolved
+    home (a pre-stamp run, or the dispatch-gate arm's fake run object, which has
+    no run.json). A shared runs root holds runs from several homes; the gate must
+    count the outcomes of the gateway these children dial, never another one's."""
+    home = None
+    if run is not None:
+        try:
+            home = wfcommon.run_launch_home(run)
+        except Exception:
+            home = None
+    return wfcommon.admission_broker_gateway_id(home)
+
+
 def _admission_broker_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
     """The ONE gate point, before Popen and before the seat acquire (a door
     wait must never hold a global agent seat hostage). Returns a typed refusal
@@ -6460,7 +6475,8 @@ def _admission_broker_gate_wait(run, node, index, spawn_no, wall, abort, reserve
                              "run's create-failure backoff",
                     "error_class": "cancelled",
                     "ms": int((time.time() - _w0) * 1000)}
-    view = wfcommon.admission_broker_view(_seats_dir() / wfcommon.ADMISSION_BROKER_FILE_NAME)
+    view = wfcommon.admission_broker_view(_seats_dir() / wfcommon.ADMISSION_BROKER_FILE_NAME,
+                                          gateway=_admission_broker_run_gateway(run))
     sig = view.get("signal")
     if sig not in ("red", "amber"):
         return _admit()                              # green/unknown: spacing at the pass
@@ -6513,7 +6529,8 @@ def _admission_broker_gate_wait(run, node, index, spawn_no, wall, abort, reserve
                     "error": "cancelled while parked at the admission door",
                     "error_class": "cancelled",
                     "ms": int((time.time() - w0) * 1000)}
-        view = wfcommon.admission_broker_view(_seats_dir() / wfcommon.ADMISSION_BROKER_FILE_NAME)
+        view = wfcommon.admission_broker_view(_seats_dir() / wfcommon.ADMISSION_BROKER_FILE_NAME,
+                                              gateway=_admission_broker_run_gateway(run))
         if view.get("signal") != "red":
             return _admit()                           # the park bought a cooler door
         # est-sy342.59: the park is shorter than ADMISSION_BROKER_STORM_WINDOW_S and the
@@ -12963,7 +12980,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                              or _lane_killed(run, node["id"])) else
                  "convoy")
         wfcommon.admission_broker_stamp(_seats_dir() / wfcommon.ADMISSION_BROKER_FILE_NAME,
-                            run.name, _dout, ms=ms)
+                            run.name, _dout, ms=ms,
+                            home=wfcommon.run_launch_home(run, meta))
         if _scf_death:
             # The hold duration is the rung THIS death's attempt draws on the
             # run's own backoff schedule — deterministic (no rate-limit jitter
@@ -17097,6 +17115,30 @@ def _boot_lane_assert(run, nodes, skip_committed=False):
     return wfcommon.lane_wreckage_scan(run, nodes, run_cmd=_aux_run,
                                        skip_committed=skip_committed)
 
+def _prestart_failure_duplicate(run, reason, detail=None):
+    """est-ouq67: True when the LAST durable runner verdict on disk is already
+    this exact pre-start failure — same reason, same detail text, same graph
+    fingerprint. Two runners started together on a really broken graph both
+    validated the same bytes; the loser of the flock retires quietly
+    (est-aice1), but a late second runner that takes the lock after the first
+    EXITED re-validated and printed WORKFLOW_FAILED a second time (8/8 at
+    2.9.5, 5/8 at 2.9.6). The printed line is the only duplicate — the durable
+    verdict and the owner wake dedupe already — so this suppresses only the
+    repeat line. A different error, a different detail or an amended graph
+    (another fingerprint) is new information and prints as before."""
+    try:
+        prev = jload(run / "runner_exit.json", {}) or {}
+        if not isinstance(prev, dict) or prev.get("reason") != reason:
+            return False
+        want_detail = str(detail)[:300] if detail else None
+        if (prev.get("detail") or None) != want_detail:
+            return False
+        graph = jload(run / "graph.json", {}) or {}
+        return prev.get("graph_fingerprint") == wfcommon.graph_fingerprint(graph)
+    except Exception:
+        return False
+
+
 def write_runner_exit(run, reason, detail=None, graph=None):
     """Write one verdict per runner process, tied to the graph snapshot it ran.
     An amended graph makes this record visibly stale until a fresh runner exits.
@@ -17414,13 +17456,15 @@ def main(run_id):
     except Exception:
         pass
     if not jload(run / "graph.json", {}):
-        emit(f"WORKFLOW_FAILED {run_id} (no graph.json)")
+        if not _prestart_failure_duplicate(run, "crashed: no graph.json"):
+            emit(f"WORKFLOW_FAILED {run_id} (no graph.json)")
         _notify_terminal(run, "run.failed", key="pre-start: no graph.json")
         write_runner_exit(run, "crashed: no graph.json"); sys.exit(2)
     _exit_errors = wfcommon.on_exit_errors(jload(run / "graph.json"))
     err = validate_graph(jload(run / "graph.json")["nodes"]) or (_exit_errors[0]["msg"] if _exit_errors else None)
     if err:
-        emit(f"WORKFLOW_FAILED {run_id} (graph invalid: {err})")
+        if not _prestart_failure_duplicate(run, "crashed: graph invalid", err):
+            emit(f"WORKFLOW_FAILED {run_id} (graph invalid: {err})")
         _notify_terminal(run, "run.failed", key="pre-start: graph invalid")
         write_runner_exit(run, "crashed: graph invalid", err); return
     # #85: re-measure the artifact-admission guard against the RUN DIR at runner
