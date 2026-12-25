@@ -9011,6 +9011,28 @@ PROBE_BUDGET_FLOOR_S = 30
 VOLATILE_PATH_SEGMENTS = {".worktrees", "worktrees", "grafts", "lanes", "scratch", "tmp", "cache", "workflows"}
 
 
+def run_launch_home(run, meta=None):
+    """The Hermes home that accepted this run, from run.json's `launch_home`.
+
+    The door records the resolved accepting home unconditionally at run
+    creation (est-aice1). A runner started by another profile's watchdog, or a
+    watchdog tick acting on a shared runs root (#42), must take run-scoped
+    paths from that recorded home, never from its own HERMES_HOME. A pre-stamp
+    run has no stamp: return None so the caller keeps its own resolved home.
+    Never infer a home from launch_root's parent (wrong on a shared root) and
+    never substitute the starting process's hermes_root() here.
+    """
+    try:
+        if meta is None:
+            meta = jload(Path(run) / "run.json", {}) or {}
+        home = meta.get("launch_home") if isinstance(meta, dict) else None
+        if isinstance(home, str) and home:
+            return Path(home)
+        return None
+    except Exception:
+        return None
+
+
 def stable_argv_roots():
     home = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
     roots = [Path("/usr"), Path("/bin"), Path("/sbin"), Path("/opt")]

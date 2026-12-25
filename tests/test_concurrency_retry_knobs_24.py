@@ -145,7 +145,7 @@ def wait_dead(rid, budget=15.0):
 # bare top-level run carries no parent_run_id (honest absence, the `binding` law);
 # the nested-stamp law is proven by tests/test_nested_depth_knob_sy342110.py.
 LEGACY = {"hermes_bin", "name", "started", "fp_rule_version", "owner", "plugin_version",
-          "depth"}
+          "depth", "launch_home"}
 r = call(action="run", graph=NARROW)
 rid = r.get("run_id"); check("bare run launches", bool(rid), r)
 if rid:

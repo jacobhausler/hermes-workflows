@@ -1409,7 +1409,8 @@ def _wake_deliver(rec, sid, text, tid, owner=None, run=None):
             attempts = _wake_native_attempts()
             out, oc, attempt = {"outcome": "retry", "reason": ""}, "retry", 0
             for attempt in range(1, attempts + 1):
-                out = nw.deliver(sid, text, tid, wfcommon.hermes_home())
+                _home = (wfcommon.run_launch_home(run) if run is not None else None)
+                out = nw.deliver(sid, text, tid, _home or wfcommon.hermes_home())
                 oc = out.get("outcome")
                 if oc == "delivered":
                     rec["wake_attempts"] = attempt
@@ -17352,6 +17353,26 @@ def main(run_id):
     # a direct CLI invocation — the owner-resume shape, always allowed to run.
     _spawned_by = os.environ.pop("HERMES_WF_SPAWNED_BY", None)
     meta = jload(run / "run.json", {}) or {}
+    if not run.is_dir():
+        # No run folder to lock (nor to write into): keep the pre-start
+        # no-graph refusal the pre-lock position answered.
+        emit(f"WORKFLOW_FAILED {run_id} (no graph.json)")
+        _notify_terminal(run, "run.failed", key="pre-start: no graph.json")
+        write_runner_exit(run, "crashed: no graph.json"); sys.exit(2)
+    # Admission FIRST: a runner that does not hold runner.lock must validate,
+    # notify and write nothing — acquire_lock's loss path emits the known
+    # WORKFLOW_BUSY line and exits quietly before any run-folder write.
+    acquire_lock(run)
+    # This run belongs to the home that accepted it (run.json launch_home),
+    # not to the profile whose watchdog started this process. Boot validation
+    # and every run-scoped path follow the recorded home, so an accepted graph
+    # boots under every profile of the same seat and its argv-residency check
+    # still runs against the roots the door checked. A pre-stamp run has no
+    # stamp: leave HERMES_HOME exactly as started (never infer from
+    # launch_root or substitute the starter's hermes_root()).
+    _run_home = wfcommon.run_launch_home(run, meta)
+    if _run_home is not None:
+        os.environ["HERMES_HOME"] = str(_run_home)
     # est-sy342.110 (#447): this process IS a run at its stamped level. Export
     # the depth (and this run's id) into the runner's own environment at boot,
     # and — below, at every spawn seam — into every child's env, so a `wf.py
@@ -17446,7 +17467,6 @@ def main(run_id):
         meta["hermes_bin"] = wfcommon.hermes_bin()
     (run / "nodes").mkdir(exist_ok=True)
     (run / "gates").mkdir(exist_ok=True)
-    acquire_lock(run)
     # #152 T3 (stop/release TOCTOU class, admission cut): a stop landing while a
     # held runner sits in its terminal-handoff fence races the door's
     # spawn-to-consume. The fence sees the marker, re-acquires, and consumes it
