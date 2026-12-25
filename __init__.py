@@ -867,7 +867,8 @@ def _runner_spawn_env(r):
     (est-8r2kd.3); a legacy-location run keeps the inherited HERMES_HOME."""
     env = {k: v for k, v in os.environ.items() if k != "HERMES_SESSION_ID"}
     if r.parent == _common.runs_root():
-        env["HERMES_HOME"] = str(_common.hermes_home())
+        _home = _common.run_launch_home(r)
+        env["HERMES_HOME"] = str(_home if _home is not None else _common.hermes_home())
     return env
 
 

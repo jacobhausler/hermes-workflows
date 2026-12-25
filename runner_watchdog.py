@@ -227,7 +227,8 @@ def _notify_reap(r, pid, lanes, plan):
             rec["error"] = "no owner session"
         else:
             try:
-                out = _WAKE.deliver(sid, text, tid, _COMMON.hermes_home())
+                home = _COMMON.run_launch_home(r, meta) or _COMMON.hermes_home()
+                out = _WAKE.deliver(sid, text, tid, home)
                 rec["delivered"] = isinstance(out, dict) and out.get("outcome") == "delivered"
                 if not rec["delivered"]:
                     rec["error"] = (f"native {out.get('outcome')}: {out.get('reason', '')}"

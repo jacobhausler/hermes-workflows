@@ -529,8 +529,12 @@ DENIED_PATHS = frozenset({
 # est-pz7hm: one added member tests/test_est_pz7hm_follow_state.py (watchdog follow
 # settles finished turns from read-only state.db, writes each outcome at once, skips a
 # foreign-profile record, never dials a moved generation); no removals or mode changes.
-# 779 members.
-APPROVED_MEMBERS_SHA256 = "37492cb5af504eab34ea2a12f60cbba4b8dfa8e4d1e72bc6dbf6dceeef8e8171"
+# est-aice1: one added member tests/test_runner_lock_home_aice1.py (lock loser writes
+# nothing/notifies nothing; accepted graph boots under another profile via recorded
+# launch home while a tampered graph stays refused; two-home concurrent runners);
+# no removals or mode changes.
+# 780 members.
+APPROVED_MEMBERS_SHA256 = "5b4dbd318cb3e69536421b1b624b66db93dba69911d8e87a4c40457215c9d76b"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

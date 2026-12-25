@@ -9011,6 +9011,28 @@ PROBE_BUDGET_FLOOR_S = 30
 VOLATILE_PATH_SEGMENTS = {".worktrees", "worktrees", "grafts", "lanes", "scratch", "tmp", "cache", "workflows"}
 
 
+def run_launch_home(run, meta=None):
+    """The Hermes home this run belongs to, read from the run's own record.
+
+    The door records the runs root it accepted the run under in run.json
+    `launch_root`; a `<home>/workflows` root names that accepting home (its
+    parent). Without the stamp the run belongs to this seat's root. A runner
+    started by another profile's watchdog must take its run-scoped paths from
+    this home, never from the starter's HERMES_HOME.
+    """
+    try:
+        if meta is None:
+            meta = jload(Path(run) / "run.json", {}) or {}
+        lr = meta.get("launch_root") if isinstance(meta, dict) else None
+        if isinstance(lr, str) and lr:
+            p = Path(lr)
+            if p.name == "workflows":
+                return p.parent
+        return hermes_root()
+    except Exception:
+        return None
+
+
 def stable_argv_roots():
     home = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
     roots = [Path("/usr"), Path("/bin"), Path("/sbin"), Path("/opt")]
