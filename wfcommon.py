@@ -7965,13 +7965,19 @@ class _RunRead:
         g = jload(self.dir / "graph.json")
         byid, wf = None, None
         if isinstance(g, dict) and isinstance(g.get("nodes"), list):
-            byid = {n["id"]: n for n in g["nodes"] if isinstance(n, dict) and n.get("id")}
+            # est-043wk: the table carries this read's ONE shared efp memo
+            # (MemoById) so own_table_memo(byid, n) hands it to every record
+            # validator, spawn check and node_rec of the read. A plain dict
+            # here made own_table_memo answer None and re-walked a diamond
+            # graph's ancestor paths on every running spawn record.
+            byid = MemoById({n["id"]: n for n in g["nodes"]
+                             if isinstance(n, dict) and n.get("id")})
             wf = workflow_nodes(g)
         with self.lock:
             if self.graph_key != key or self._graph is None:
                 self.graph_key = key
                 self._graph, self._byid, self._wf_nodes = g, byid, wf
-                self._fp_memo = {}
+                self._fp_memo = byid.fp_memo if byid is not None else {}
                 self._timeline = None    # amends.jsonl moved (or graph did)
                 self.reasons = {}
                 self.def_hashes = {}
@@ -10503,7 +10509,7 @@ def _foreign_ns_spawn(r, n, byid, rec, ledger=None):
     fails identity (zombie, skey absent from argv: PID reuse) is never relaxed.
     Returns the identity marked verified=False, or None."""
     if not isinstance(rec, dict) or rec.get("status") != "running" \
-            or not record_efp_valid(rec, byid, n):
+            or not record_efp_valid(rec, byid, n, memo=own_table_memo(byid, n)):
         return None
     pid, skey = rec.get("pid"), rec.get("skey")
     if not isinstance(pid, int) or pid <= 0 or not isinstance(skey, str) or not skey:
@@ -11134,7 +11140,8 @@ def _active_park(r, byid):
         for name in ("parked", "held"):
             rec = jload(Path(r) / "gates" / f"{gate['id']}.{name}.json")
             if (isinstance(rec, dict) and isinstance(rec.get("watch"), dict)
-                    and record_efp_valid(rec, byid, gate, "_def")):
+                    and record_efp_valid(rec, byid, gate, "_def",
+                                         memo=own_table_memo(byid, gate))):
                 return gate["id"], name, rec, rec["watch"]
     return None
 
@@ -11737,7 +11744,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                              for key in ("done", "partial", "failed", "cancelled", "unknown")}}
                 for index in range(len(items)) if isinstance(items, list) else ():
                     item = jload(r / "nodes" / f"{nid}.{index}.json", {}) or {}
-                    state = item.get("status") if record_efp_valid(item, byid, n) else None
+                    state = item.get("status") if record_efp_valid(
+                        item, byid, n, memo=own_table_memo(byid, n)) else None
                     if state in ("failed", "partial") and item.get("error_class") in ("seat_wait", "timeout", "cap_exhausted"):
                         reason = EXHAUSTION_REASONS[item["error_class"]]
                         group = clock.setdefault("item_expirations", {}).setdefault(reason, {"count": 0})

@@ -2109,11 +2109,14 @@ def _notify_node_failure(run, node_id, handoff=False):
         with (run / "graph.lock").open("a+b") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             graph = jload(run / "graph.json", {}) or {}
-            byid = {n["id"]: n for n in graph.get("nodes", [])}
+            # est-043wk: one shared efp memo for this read, carried on the
+            # table (MemoById). A plain dict walked the diamond graph's
+            # ancestor paths unmemoized inside graph.lock, holding amends off.
+            byid = wfcommon.MemoById({n["id"]: n for n in graph.get("nodes", [])})
             node = byid.get(node_id)
             if node is None:
                 return
-            status, rec = node_rec(run, node, byid)
+            status, rec = node_rec(run, node, byid, memo=wfcommon.table_memo(byid))
             if status != "failed" or rec.get("error_class") in (
                     "cancelled", "stale_graph", "budget_exhausted"):
                 return
