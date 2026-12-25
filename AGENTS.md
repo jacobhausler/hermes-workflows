@@ -254,13 +254,18 @@ publication guards, and crash recovery.
   (dirty-tree RED ban, pre-cap WIP commit); `scripts/lane_recover.py` replays a
   lost lane's journaled tool calls. Folded for the hint cap:
   [references/example-tour.md](references/example-tour.md) §Lane hygiene.
-- Steering: `steer` DELIVERS to a verified live child through the gateway's
-  `session.steer` RPC — the gateway accepts the text for that session's running
-  turn and it joins the turn at its next tool-result boundary, and the
-  run logs `steer.delivered` with the gateway's `ack`; everything else queues
-  (`steer.queued`, with the push's reason when a push was tried and did not
-  deliver) and a running child pulls it via `inbox` at its next seam. It does
-  not interrupt a child mid-turn.
+- Steering: `steer` never interrupts a running child; a line joins at its next
+  tool-result boundary. One verified live managed child gets it through the plugin's
+  `transform_tool_result` hook (`steer.queued`, then `steer.delivered` or
+  `steer.not_delivered`), under a marker with a token that only this child's first
+  order names. One verified live child inside the gateway gets it through
+  `session.steer` (`steer.delivered` with the gateway's `ack`). A line that fits
+  several live managed children is addressed to none and waits for the node's next
+  start. Gate nodes refuse steering (use `release`); ended runs and nodes that will
+  not start again refuse it (use `amend`). Everything else queues for the child's
+  `inbox` call or the node's next start. Delivered is not followed: a managed child
+  names the line id once it has read it, and only then does `status` count it as
+  `followed`. Details: [operations](references/operations.md).
 - Unhandled node failures wake before sibling drain. Live-run steer and amend timing (continuous scheduler, bd_2026-11-13-oaro): [operations](references/operations.md).
 
 ### 3e. Reporting a finished run
