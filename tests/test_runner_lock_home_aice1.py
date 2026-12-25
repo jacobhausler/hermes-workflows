@@ -10,13 +10,16 @@ one started by another profile's watchdog):
      with WORKFLOW_BUSY, writes nothing in the run folder and sends no notice,
      while the lock holder with a really broken graph still reports it.
   B  wfcommon.stable_argv_roots() read the starter process's HERMES_HOME. The
-     run records its accepting home in run.json launch_root; boot validation
-     uses that home, so the door-accepted graph boots under every profile of
-     the same seat. The check stays at door strength: a graph.json edited on
-     disk after acceptance to point at another profile's script is still
-     refused at boot.
+     door records the resolved accepting home unconditionally in run.json
+     `launch_home`; boot validation uses that recorded home, so the
+     door-accepted graph boots under every profile of the same seat. The check
+     stays at door strength: a graph.json edited on disk after acceptance to
+     point at another profile's script, or at a script under a shared runs
+     root's parent, is still refused at boot.
   C  Two runners started at the same moment from two homes: one holder, one
      quiet WORKFLOW_BUSY loser, no graph-invalid / run.failed from either.
+  D  An absent run dir still answers the graceful no-graph refusal (no lock
+     FileNotFoundError).
 
 Run: WF_RUNS_ROOT=$(mktemp -d) /opt/hermes/.venv/bin/python tests/test_runner_lock_home_aice1.py
 """
@@ -91,13 +94,16 @@ tamper.chmod(0o755)
 probe_hold = root / "scripts" / "aice1-hold.sh"
 probe_hold.write_text("#!/bin/sh\nexit 1\n")
 probe_hold.chmod(0o755)
+alpha_probe = root / "profiles" / "alpha" / "scripts" / "aice1-alpha.sh"
+alpha_probe.write_text("#!/bin/sh\nexit 0\n")
+alpha_probe.chmod(0o755)
 runs.mkdir(parents=True)
 FAKE = str(ROOT / "tests" / "fake")
 
 
-def env_for(home, sink_port=None):
+def env_for(home, sink_port=None, runs_root=None):
     e = dict(upstream_env)
-    e.update(HERMES_HOME=str(home), WF_RUNS_ROOT=str(runs),
+    e.update(HERMES_HOME=str(home), WF_RUNS_ROOT=str(runs_root or runs),
              HERMES_WF_HERMES_BIN=FAKE)
     if sink_port is not None:
         e["WF_WAKE_SINK_PORT"] = str(sink_port)
@@ -111,7 +117,7 @@ def mkrun(rid, graph, owner=None):
     (r / "graph.json").write_text(json.dumps(graph))
     meta = {"name": graph.get("name", rid), "hermes_bin": FAKE,
             "concurrency": 1, "node_timeout": 30,
-            "launch_root": str(runs)}
+            "launch_root": str(runs), "launch_home": str(root)}
     if owner is not None:
         meta["owner"] = owner
     (r / "run.json").write_text(json.dumps(meta))
@@ -176,6 +182,18 @@ try:
           and "no goal" in (rec.get("detail") or ""),
           (out[-400:], rec))
 
+    # ---------- D: absent run dir keeps the graceful no-graph refusal ----------
+    p = subprocess.run(
+        [sys.executable, str(ROOT / "wf.py"), "run", "aice1-absent"],
+        env=env_for(root), capture_output=True, text=True, timeout=60)
+    out = (p.stdout or "") + (p.stderr or "")
+    check("D absent run dir answers the no-graph refusal (no lock traceback)",
+          p.returncode == 2
+          and "WORKFLOW_FAILED aice1-absent (no graph.json)" in out
+          and "FileNotFoundError" not in out
+          and not (runs / "aice1-absent").exists(),
+          (p.returncode, out[-400:]))
+
     # ---------- B: door-accepted graph boots under another profile ----------
     os.environ.update(HERMES_HOME=str(root), WF_RUNS_ROOT=str(runs),
                       WF_TEST_SCRATCH="1", HERMES_WF_HERMES_BIN=FAKE,
@@ -201,8 +219,9 @@ try:
 
     rid, graph = accept("aice1-accepted", probe)
     meta = jload(runs / rid / "run.json")
-    check("B setup: door recorded the runs root as launch_root",
-          meta.get("launch_root") == str(runs), meta)
+    check("B setup: door recorded the runs root as launch_root and the home as launch_home",
+          meta.get("launch_root") == str(runs)
+          and meta.get("launch_home") == str(root), meta)
     p = subprocess.run(
         [sys.executable, str(ROOT / "wf.py"), "run", rid],
         env=env_for(root / "profiles" / "beta"),
@@ -232,6 +251,91 @@ try:
           "WORKFLOW_FAILED" in out and "graph invalid" in out
           and rec2.get("reason") == "crashed: graph invalid",
           (out[-500:], rec2))
+
+    def _with_env(home, rr, fn):
+        saved = {k: os.environ.get(k) for k in ("HERMES_HOME", "WF_RUNS_ROOT")}
+        os.environ["HERMES_HOME"] = str(home)
+        os.environ["WF_RUNS_ROOT"] = str(rr)
+        try:
+            return fn()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    # B2: shared runs root (#42) NOT named workflows: the accepting profile's
+    # own scripts/ graph boots under another profile of the same seat.
+    shared = TMP / "shared-runs"
+    shared.mkdir()
+    alpha_home = root / "profiles" / "alpha"
+
+    def _accept_shared():
+        g = {"name": "aice1-shared-alpha", "nodes": [
+            {"id": "probe", "type": "gate",
+             "wait": {"until_argv": [str(alpha_probe)], "every_s": 0.1, "timeout_s": 15}}]}
+        o = door.act_run({"graph": g, "name": "aice1-shared-alpha"})
+        assert o.get("run_id"), o
+        return o["run_id"]
+
+    rid_s = _with_env(alpha_home, shared, _accept_shared)
+    meta_s = jload(shared / rid_s / "run.json")
+    check("B2 setup: shared root run records the accepting profile home",
+          meta_s.get("launch_root") == str(shared)
+          and meta_s.get("launch_home") == str(alpha_home), meta_s)
+    p = subprocess.run(
+        [sys.executable, str(ROOT / "wf.py"), "run", rid_s],
+        env=env_for(root / "profiles" / "beta", runs_root=shared),
+        capture_output=True, text=True, timeout=60)
+    out = (p.stdout or "") + (p.stderr or "")
+    rec_s = jload(shared / rid_s / "runner_exit.json")
+    events_s = [json.loads(x) for x in (shared / rid_s / "events.jsonl").read_text().splitlines()
+                if x.strip()] if (shared / rid_s / "events.jsonl").exists() else []
+    check("B2 shared root not named workflows: accepted profile graph boots under beta",
+          "graph invalid" not in out and "WORKFLOW_FAILED" not in out
+          and rec_s.get("reason") == "done"
+          and any(e.get("event") == "gate.released" for e in events_s),
+          (out[-500:], rec_s, [e.get("event") for e in events_s]))
+
+    # B3: shared runs root NAMED workflows: the recorded home (not
+    # launch_root.parent) governs boot residency, so an edited graph.json
+    # pointing at <parent>/scripts is still refused.
+    team = TMP / "team"
+    (team / "scripts").mkdir(parents=True)
+    ok_script = team / "scripts" / "ok.sh"
+    ok_script.write_text("#!/bin/sh\nexit 0\n")
+    ok_script.chmod(0o755)
+    shared_wf = team / "workflows"
+    shared_wf.mkdir()
+
+    def _accept_team():
+        g = {"name": "aice1-team-wf", "nodes": [
+            {"id": "probe", "type": "gate",
+             "wait": {"until_argv": [str(probe)], "every_s": 0.1, "timeout_s": 15}}]}
+        o = door.act_run({"graph": g, "name": "aice1-team-wf"})
+        assert o.get("run_id"), o
+        return o["run_id"]
+
+    rid_t = _with_env(root, shared_wf, _accept_team)
+    meta_t = jload(shared_wf / rid_t / "run.json")
+    check("B3 setup: shared root named workflows records the accepting home, not its parent",
+          meta_t.get("launch_root") == str(shared_wf)
+          and meta_t.get("launch_home") == str(root), meta_t)
+    tampered_t = {"name": "aice1-team-wf", "nodes": [
+        {"id": "probe", "type": "gate",
+         "wait": {"until_argv": [str(ok_script)], "every_s": 0.1, "timeout_s": 15}}]}
+    (shared_wf / rid_t / "graph.json").write_text(json.dumps(tampered_t))
+    p = subprocess.run(
+        [sys.executable, str(ROOT / "wf.py"), "run", rid_t],
+        env=env_for(root / "profiles" / "beta", runs_root=shared_wf),
+        capture_output=True, text=True, timeout=60)
+    out = (p.stdout or "") + (p.stderr or "")
+    rec_t = jload(shared_wf / rid_t / "runner_exit.json")
+    check("B3 shared root named workflows: edited graph to <parent>/scripts refused at boot",
+          "WORKFLOW_FAILED" in out and "graph invalid" in out
+          and rec_t.get("reason") == "crashed: graph invalid",
+          (out[-500:], rec_t))
 
     # ---------- C: two runners at the same moment from two homes ----------
     # The failing, slow check gate keeps the winner alive across the loser's

@@ -199,6 +199,12 @@ def normalize(value, paths):
                                         # plugin.yaml version (bumps every release), so pinning it would
                                         # re-freeze a volatile; its PRESENCE is proven by the coarse
                                         # tests/test_unconditional_version_stamp.py, not by the golden.
+                 'launch_home',         # est-aice1 sanctioned delta: the accepting HOME, recorded
+                                        # unconditionally on every door-created run.json so a runner
+                                        # or watchdog tick of another profile boots the accepted
+                                        # graph against the home whose folders the door checked.
+                                        # Presence + boot law are proven by
+                                        # tests/test_runner_lock_home_aice1.py, not by the golden.
                  'ephemeral_test',      # est-xfcps sanctioned delta: env-gated test-scratch marker — a
                                         # per-test opt-in (the golden harness does not set it; the suite
                                         # strips an ambient value), so this exclusion is belt-and-
@@ -413,7 +419,7 @@ def capture(root, after_save=None):
                     'verdict':verdict,
                     'run_json_keys':[k for k in sorted(files['run.json'])
                                      if k not in ('plugin_version', 'depth',
-                                                  'parent_run_id')],  # est-ciin: same sanctioned delta —
+                                                  'parent_run_id', 'launch_home')],  # est-ciin: same sanctioned delta —
                                                                      # the frozen baseline predates the
                                                                      # unconditional stamp; presence is
                                                                      # proven by the coarse test

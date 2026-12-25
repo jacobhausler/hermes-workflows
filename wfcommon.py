@@ -9012,23 +9012,23 @@ VOLATILE_PATH_SEGMENTS = {".worktrees", "worktrees", "grafts", "lanes", "scratch
 
 
 def run_launch_home(run, meta=None):
-    """The Hermes home this run belongs to, read from the run's own record.
+    """The Hermes home that accepted this run, from run.json's `launch_home`.
 
-    The door records the runs root it accepted the run under in run.json
-    `launch_root`; a `<home>/workflows` root names that accepting home (its
-    parent). Without the stamp the run belongs to this seat's root. A runner
-    started by another profile's watchdog must take its run-scoped paths from
-    this home, never from the starter's HERMES_HOME.
+    The door records the resolved accepting home unconditionally at run
+    creation (est-aice1). A runner started by another profile's watchdog, or a
+    watchdog tick acting on a shared runs root (#42), must take run-scoped
+    paths from that recorded home, never from its own HERMES_HOME. A pre-stamp
+    run has no stamp: return None so the caller keeps its own resolved home.
+    Never infer a home from launch_root's parent (wrong on a shared root) and
+    never substitute the starting process's hermes_root() here.
     """
     try:
         if meta is None:
             meta = jload(Path(run) / "run.json", {}) or {}
-        lr = meta.get("launch_root") if isinstance(meta, dict) else None
-        if isinstance(lr, str) and lr:
-            p = Path(lr)
-            if p.name == "workflows":
-                return p.parent
-        return hermes_root()
+        home = meta.get("launch_home") if isinstance(meta, dict) else None
+        if isinstance(home, str) and home:
+            return Path(home)
+        return None
     except Exception:
         return None
 

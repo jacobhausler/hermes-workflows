@@ -71,9 +71,10 @@ class ConcurrencyBake100(unittest.TestCase):
         # run also stamps depth (the nesting level, 1 for a top-level launch), so
         # it joins the sanctioned key set exactly like plugin_version before it.
         self.assertEqual(set(meta), {"name", "hermes_bin", "started", "fp_rule_version",
-                                     "owner", "launch_root", "plugin_version",
+                                     "owner", "launch_root", "launch_home", "plugin_version",
                                      "depth"}, meta)
         self.assertEqual(meta["launch_root"], str(self.root / "runs"))
+        self.assertEqual(meta["launch_home"], str(self.root / "home"))
         self.assertNotIn("concurrency", meta)
         self.assertNotIn("item_concurrency", meta)
 

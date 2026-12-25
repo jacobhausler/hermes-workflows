@@ -63,7 +63,7 @@ s = s.replace(needle,
               "            resume_self = False\n")
 
 # B. successor latch: a door-spawned boot holds before acquire_lock.
-needle2 = "    acquire_lock(run)\n    # #152 T3"
+needle2 = "    acquire_lock(run)\n    # This run belongs to the home"
 assert s.count(needle2) == 1
 s = s.replace(needle2,
               "    if _spawned_by == run_id and (run / 'a-slow-boot').exists():\n"
@@ -73,7 +73,7 @@ s = s.replace(needle2,
               "        while not _sgo.exists() and time.monotonic() < _sdl:\n"
               "            time.sleep(0.02)\n"
               "    acquire_lock(run)\n"
-              "    # #152 T3")
+              "    # This run belongs to the home")
 p.write_text(s)
 
 run = work / "workflows" / "handoff-spawn-race"

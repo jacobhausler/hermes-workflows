@@ -4517,17 +4517,21 @@ def _team_args_error(args):
 
 def _identity_stamps(args, graph, lib_name=None):
     """1.1 (RATIFY F1): run.json identity keys, emitted ONLY when derivable — a no-team run
-    under the default profile without WF_RUNS_ROOT adds NOTHING (1.0.15 key set).
+    under the default profile without WF_RUNS_ROOT adds NOTHING except launch_home (1.0.15
+    key set plus the unconditional est-aice1 accepting-home stamp).
       dispatched_by  launcher profile name (door HERMES_HOME under <root>/profiles/, else the
                      owner's settings.profile — #41); omitted for default
       launch_root    the runs root the run was created under; recorded when it is not the
                      launcher's own default (WF_RUNS_ROOT or settings.runs_root set — #42)
                      or the launcher is a named profile
+      launch_home    the resolved accepting Hermes home; ALWAYS recorded (est-aice1) so a
+                     runner or watchdog tick from another profile of the same seat boots
+                     the accepted graph against the home whose folders the door checked
       team/lane_key  run args, verbatim
       targets[]      distinct node `profile` names (sorted)
       graph_source   {name, owner, source, source_digest} when a library graph carries provenance
     """
-    out = {}
+    out = {"launch_home": str(_common.hermes_home())}
     launcher = _common.launcher_profile()
     if launcher != "default":
         out["dispatched_by"] = launcher
