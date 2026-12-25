@@ -5,6 +5,20 @@ release it describes. Paths named below (`tests/…`, `scripts/…`) are that tr
 addresses, not members of the current release ZIP; links are still resolved by
 tests/test_docs_surface_drift.py. -->
 
+## 2.9.6
+
+- AGENTS.md: the steering paragraph names the ways a line reaches a worker today,
+  when a line is refused or waits, and that `status` counts a line as followed only
+  after the worker has named its id.
+
+- watchdog: the turn-cancel follow-up reads the turn state from state.db first
+  (finished turns settle without a slow gateway read each), writes each settled
+  outcome into the persisted report as soon as it is known, marks a moved
+  generation stale without dialling, and a tick running under another profile
+  leaves the follow-up record to the home it names.
+
+- runner: acquire runner.lock before boot validation, so a second runner that loses the flock ends quietly with WORKFLOW_BUSY and writes no runner_exit.json, sends no notice and changes nothing in the run folder; a lock holder with a broken graph still reports it, and an absent run dir keeps the no-graph refusal. The door records the accepting home in run.json `launch_home` and boot plus watchdog paths use only that recorded home, so a door-accepted graph boots under every profile of the seat (including a shared runs root) while a graph changed on disk outside that home is still refused.
+
 ## 2.9.5
 
 - Steering: a message that fits more than one running worker no longer says the
