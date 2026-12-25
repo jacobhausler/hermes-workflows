@@ -532,9 +532,13 @@ DENIED_PATHS = frozenset({
 # est-aice1: one added member tests/test_runner_lock_home_aice1.py (lock loser writes
 # nothing/notifies nothing; accepted graph boots under another profile via recorded
 # launch home while a tampered graph stays refused; two-home concurrent runners);
-# no removals or mode changes.
-# 780 members.
-APPROVED_MEMBERS_SHA256 = "5b4dbd318cb3e69536421b1b624b66db93dba69911d8e87a4c40457215c9d76b"
+# no removals or mode changes. Merged with main (est-zb59m): both additive; 780 members.
+# est-zb59m: one added member tests/test_wfcommon_contract_pins_batch18.py (direct
+# contract pins for graph_content_sha_bytes + retry_window_generation +
+# gate_when_ref_issue + work_outlived_answer + delivered_steer_ids); no removals or
+# mode changes.
+# 781 members.
+APPROVED_MEMBERS_SHA256 = "92c02c30fd6741f42e2813c21a70d0641ad4a7c643dd878b559927e9590ddf04"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
