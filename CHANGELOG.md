@@ -5,6 +5,44 @@ release it describes. Paths named below (`tests/…`, `scripts/…`) are that tr
 addresses, not members of the current release ZIP; links are still resolved by
 tests/test_docs_surface_drift.py. -->
 
+## 2.9.5
+
+- Steering: a message that fits more than one running worker no longer says the
+  child will pull it at its next inbox call. The reply now says the line is
+  queued, is addressed to none of the running children, and waits for the next
+  start of that node.
+  * Steering: two identical inbox rows carrying the same line id are handed to a
+  child once and record one delivery.
+  * Steering: a message to a done node that an open rework round will start again
+  (the reviewer whose hold verdict opened the round, the round's target, a node
+  of its chain) is kept for that next start instead of refused; the reply names
+  the round.
+  * Status: after a stop, `turns_running` stops naming a turn once the watchdog
+  follow-up has settled it; the report `status` reads is kept current, with no
+  gateway call per status.
+
+- Dashboard read model: a diamond graph with running spawn records no longer
+  walks its ancestor paths again for every record. The read's node table now
+  carries its one shared fingerprint memo (a 388-node frozen run copy: one
+  status read dropped from 418,721 to 388 definition hashes and 26.3 s to
+  0.53 s; a warm overview re-hashes nothing).
+  * Runner: the failed-node notice check shares that memo under graph.lock
+  (41,704 to 110 hashes, 2.7 s to 0.007 s on the same copy), so a start or
+  reload no longer holds amends off while a diamond graph's paths are walked.
+  * Dashboard: one slow runs census scan no longer parks every worker thread. A
+  warm cache answers its last snapshot at once and a cold cache lets at most 8
+  readers wait for the scan (the rest answer a warming record), so /api/status
+  answers while the runs page polls.
+
+- fix(steer): a managed worker's own first order states that lines under the
+  `[WORKFLOW STEER — ...]` marker carrying the token minted for that spawn count
+  as part of the order; the marker carries the token and line id, the hook reads
+  the token back from that spawn's prompt, quotes marker lookalikes (ours and any
+  OUT-OF-BAND shape) and fails closed without it. The token never appears in
+  events, the spawn log, status or the inbox. Status and the steer reply report a
+  delivered line as delivered, not followed, until the worker names its line id
+  in NOTES.md or its answer.
+
 ## 2.9.4
 
 - Stop now ends the gateway turns of running workflow children even when a
