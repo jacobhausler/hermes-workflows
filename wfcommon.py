@@ -14285,6 +14285,106 @@ def _open_row_generation(sid, home=None):
     return g if isinstance(g, int) and not isinstance(g, bool) else None
 
 
+def session_turn_states(entries, home=None):
+    """Cheap read-only turn truth from state.db for followed sessions.
+
+    The gateway's `session.resume` is one serial read per socket (~1 s each
+    under load), so asking 24 settled turns costs 24 s. state.db already
+    carries the turn state the generation fence reads:
+      * `sessions.runtime_generation` moved -> "moved" (never touch);
+      * a closed session (`ended_at`) or a terminal admission/worker row for
+        the followed generation with NO live admission/worker row -> "done";
+      * a live admission/worker row -> "live" (the gateway is still needed);
+      * no db / old schema / no evidence -> absent (caller falls back to the
+        gateway).
+    ONE read-only connection, bounded timeout; any fault returns {} so the
+    caller keeps the gateway path. Only `sessions`, `session_admissions` and
+    `worker_executions` columns the readers already own are touched."""
+    out = {}
+    ents = []
+    for e in entries or []:
+        if not isinstance(e, dict):
+            continue
+        sid, gen = e.get("session_id"), e.get("generation")
+        if (isinstance(sid, str) and sid and isinstance(gen, int)
+                and not isinstance(gen, bool)):
+            ents.append((sid, gen))
+    if not ents:
+        return out
+    try:
+        db = state_db(home)
+        if not db.exists():
+            return out
+        c = state_db_ro(db, timeout=0.5)
+        try:
+            tables = {r[0] for r in c.execute(
+                "select name from sqlite_master where type='table'")}
+            scols = set()
+            if "sessions" in tables:
+                scols = {r[1] for r in c.execute("pragma table_info(sessions)")}
+            has_rg = "runtime_generation" in scols
+            has_ended = "ended_at" in scols
+            for sid, gen in ents:
+                state = "unknown"
+                if "sessions" in tables and "id" in scols:
+                    cols = []
+                    if has_rg:
+                        cols.append("runtime_generation")
+                    if has_ended:
+                        cols.append("ended_at")
+                    row = None
+                    if cols:
+                        row = c.execute(
+                            "select " + ",".join(cols) + " from sessions where id=?",
+                            (sid,)).fetchone()
+                    if row is not None:
+                        idx = 0
+                        if has_rg:
+                            rg = row[idx]
+                            idx += 1
+                            if (isinstance(rg, int) and not isinstance(rg, bool)
+                                    and rg != gen):
+                                out[sid] = "moved"
+                                continue
+                        if has_ended and row[idx] is not None:
+                            out[sid] = "done"
+                            continue
+                live = False
+                terminal = False
+                if "session_admissions" in tables:
+                    if c.execute(
+                            "select 1 from session_admissions where target_session_id=? "
+                            "and status in ('queued','started','unknown') limit 1",
+                            (sid,)).fetchone():
+                        live = True
+                    elif c.execute(
+                            "select 1 from session_admissions where target_session_id=? "
+                            "and status='terminal' and generation=? limit 1",
+                            (sid, gen)).fetchone():
+                        terminal = True
+                if not live and not terminal and "worker_executions" in tables:
+                    if c.execute(
+                            "select 1 from worker_executions where session_id=? "
+                            "and status in ('registered','running','unknown') limit 1",
+                            (sid,)).fetchone():
+                        live = True
+                    elif c.execute(
+                            "select 1 from worker_executions where session_id=? "
+                            "and generation=? and status='terminal' limit 1",
+                            (sid, gen)).fetchone():
+                        terminal = True
+                if live:
+                    state = "live"
+                elif terminal:
+                    state = "done"
+                out[sid] = state
+        finally:
+            c.close()
+    except Exception:
+        return out
+    return out
+
+
 def record_turn_cancel_follow(run, why, reports, home=None):
     """Persist the canonical turns a cancel pass left RUNNING (est-pz7hm).
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import re
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 SCHEMA = "wake-native-admission/v1"
 DISCOVER_TIMEOUT_S = 2.0
@@ -100,6 +100,32 @@ async def _connect(endpoint):
     from hermes_cli.gateway_client import connect_gateway
     async with connect_gateway(endpoint=endpoint) as client:
         yield client
+
+
+@contextmanager
+def _ticket_home(home):
+    """Mint the session ticket under the gateway home we dialled, not the
+    watcher process's HERMES_HOME. A tick armed in another profile's cron
+    (shared runs_root) otherwise looks for that profile's gateway.sock.path
+    (FileNotFoundError in gateway_client._session_ticket) although the record
+    names the right home. Context-local and reset on exit; absent core API or
+    any fault leaves the process's own home untouched."""
+    token = reset = None
+    try:
+        from hermes_constants import set_hermes_home_override, reset_hermes_home_override
+        if home:
+            token = set_hermes_home_override(str(home))
+            reset = reset_hermes_home_override
+    except Exception:
+        token = None
+    try:
+        yield
+    finally:
+        if token is not None and reset is not None:
+            try:
+                reset(token)
+            except Exception:
+                pass
 
 
 def _caller_has_running_loop():
@@ -628,6 +654,21 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             rep["generation_seen"] = snap.get("execution_generation")
             gen = snap.get("execution_generation")
             intr = None
+            # A fenced follow-up pass touches ONLY the exact turn it named:
+            # a moved generation is stale and never dialled; an already-idle
+            # first read is settled AT ONCE (the first-read barrier must not
+            # throw away reads that already answered before the budget ends).
+            if fence is not None and gen != fence:
+                _consume(early)
+                rep.update(outcome="stale", reason="generation_moved")
+                return
+            if fence is not None and not snap.get("running"):
+                _consume(early)
+                if snap.get("running") is not False or not isinstance(snap.get("pending"), list):
+                    rep.update(outcome="unresolved", reason="settlement_unproven")
+                    return
+                rep.update(outcome="settled", reason="readback_idle")
+                return
             if early is not None and early.done() and not early.cancelled():
                 exc = early.exception()
                 if exc is not None and _reason(exc) == "stale_generation":
@@ -754,16 +795,17 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             _mark("first_left", "first", entry["session_id"])
 
     async def _pass(endpoint):
-        async with _connect(endpoint) as client:
-            loop = asyncio.get_running_loop()
-            deadline = loop.time() + budget_s
-            # Every session is dialled AT THE SAME TIME (live 2026-12-24: one
-            # worker's slow interrupt answer cost the next worker its interrupt):
-            # each mutates only its own report dict, and the client answers by
-            # request id. Entry order is the ask order. The two barriers inside
-            # `_cancel_one` order the wire: asks first, then one read at a time.
-            await asyncio.gather(*[_one(client, e, deadline, loop)
-                                   for e in entries], return_exceptions=True)
+        with _ticket_home(home):
+            async with _connect(endpoint) as client:
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + budget_s
+                # Every session is dialled AT THE SAME TIME (live 2026-12-24: one
+                # worker's slow interrupt answer cost the next worker its interrupt):
+                # each mutates only its own report dict, and the client answers by
+                # request id. Entry order is the ask order. The two barriers inside
+                # `_cancel_one` order the wire: asks first, then one read at a time.
+                await asyncio.gather(*[_one(client, e, deadline, loop)
+                                       for e in entries], return_exceptions=True)
 
     try:
         endpoint = discover(home)
