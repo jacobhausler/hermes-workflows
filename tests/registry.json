@@ -3544,6 +3544,13 @@
     "after": []
   },
   {
+    "case": "test_steer_order_token_followed.py",
+    "tier": 1,
+    "burn": "est-pz7hm",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_steer_push_sy3426.py",
     "tier": 1,
     "burn": "est-sy342.6",
