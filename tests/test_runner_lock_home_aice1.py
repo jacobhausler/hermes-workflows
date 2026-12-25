@@ -80,12 +80,12 @@ seat = TMP / "seat"
 root = seat
 runs = root / "workflows"
 (root / "scripts").mkdir(parents=True)
-for prof in ("zap", "clankville", "default"):
+for prof in ("alpha", "beta", "gamma"):
     (root / "profiles" / prof / "scripts").mkdir(parents=True)
 probe = root / "scripts" / "aice1-probe.sh"
 probe.write_text("#!/bin/sh\nexit 0\n")
 probe.chmod(0o755)
-tamper = root / "profiles" / "zap" / "scripts" / "aice1-tamper.sh"
+tamper = root / "profiles" / "beta" / "scripts" / "aice1-tamper.sh"
 tamper.write_text("#!/bin/sh\nexit 0\n")
 tamper.chmod(0o755)
 probe_hold = root / "scripts" / "aice1-hold.sh"
@@ -205,7 +205,7 @@ try:
           meta.get("launch_root") == str(runs), meta)
     p = subprocess.run(
         [sys.executable, str(ROOT / "wf.py"), "run", rid],
-        env=env_for(root / "profiles" / "zap"),
+        env=env_for(root / "profiles" / "beta"),
         capture_output=True, text=True, timeout=60)
     out = (p.stdout or "") + (p.stderr or "")
     rec = jload(runs / rid / "runner_exit.json")
@@ -224,7 +224,7 @@ try:
     (runs / rid2 / "graph.json").write_text(json.dumps(tampered))
     p = subprocess.run(
         [sys.executable, str(ROOT / "wf.py"), "run", rid2],
-        env=env_for(root / "profiles" / "zap"),
+        env=env_for(root / "profiles" / "beta"),
         capture_output=True, text=True, timeout=60)
     out = (p.stdout or "") + (p.stderr or "")
     rec2 = jload(runs / rid2 / "runner_exit.json")
@@ -241,12 +241,12 @@ try:
         {"id": "probe", "type": "gate",
          "wait": {"until_argv": [str(probe_hold)], "every_s": 0.2, "timeout_s": 20}}]}
     r_race = mkrun("aice1-race", hold_graph, owner={})
-    l1, l2 = TMP / "race-root.log", TMP / "race-zap.log"
+    l1, l2 = TMP / "race-root.log", TMP / "race-beta.log"
     with open(l1, "w") as f1, open(l2, "w") as f2:
         p1 = subprocess.Popen([sys.executable, str(ROOT / "wf.py"), "run", r_race.name],
                               env=env_for(root), stdout=f1, stderr=subprocess.STDOUT)
         p2 = subprocess.Popen([sys.executable, str(ROOT / "wf.py"), "run", r_race.name],
-                              env=env_for(root / "profiles" / "zap"),
+                              env=env_for(root / "profiles" / "beta"),
                               stdout=f2, stderr=subprocess.STDOUT)
         deadline = time.time() + 30
         while time.time() < deadline:
@@ -255,6 +255,13 @@ try:
                     and ("WORKFLOW_BUSY" in t1 or "WORKFLOW_BUSY" in t2):
                 break
             time.sleep(0.1)
+        # The losing runner prints WORKFLOW_BUSY and then exits; give that exit
+        # a bounded window so the alive count is not read mid-teardown.
+        exit_deadline = time.time() + 5
+        while time.time() < exit_deadline:
+            if sum(1 for p in (p1, p2) if p.poll() is None) <= 1:
+                break
+            time.sleep(0.05)
         t1, t2 = l1.read_text(), l2.read_text()
         alive = [p for p in (p1, p2) if p.poll() is None]
         check("C two homes race: exactly one WORKFLOW_BUSY loser",
