@@ -678,9 +678,25 @@ def _list_runs(offset=0, limit=100, *, _record=None):
 # the cached census; callers page from one scan record without sharing a
 # mutable response.
 RUNS_CACHE_TTL = 6.0
+# est-043wk: one slow census scan must never take every worker slot of the
+# serve process (then /api/status, /api/health and every other sync route queue
+# behind it). The scanner holds no lock waiters block on: a warm cache serves
+# its last snapshot immediately while a scan runs (stale-while-revalidate), and
+# a cold cache lets at most this many worker threads wait for the one scan to
+# finish — the rest answer a cheap warming record instead of piling onto the
+# threadpool.
+RUNS_CACHE_MAX_WAITERS = 8
 _monotonic = time.monotonic  # seam for time-free tests (behaviour, not source)
 _RUNS_CACHE = {"ts": 0.0, "data": None}
 _RUNS_CACHE_LOCK = threading.Lock()
+_RUNS_CACHE_READY = threading.Event()          # set when the cold scan lands
+_RUNS_CACHE_WAIT_SLOTS = threading.BoundedSemaphore(RUNS_CACHE_MAX_WAITERS)
+
+
+def _runs_warming_record():
+    return {"_roots": [], "runs": [], "total": 0,
+            "counts": {"running": 0, "executed": 0, "live": 0},
+            "warming": True}
 
 
 def _runs_snapshot():
@@ -688,20 +704,39 @@ def _runs_snapshot():
     now = _monotonic()
     if c["data"] is not None and now - c["ts"] < RUNS_CACHE_TTL:
         return c["data"]
-    with _RUNS_CACHE_LOCK:
-        now = _monotonic()
-        if c["data"] is not None and now - c["ts"] < RUNS_CACHE_TTL:
-            return c["data"]
-        rec = _scan_runs()
-        # est-fj629: stamp the WINDOW START (the `now` above, read before the
-        # scan), not the scan's end — a snapshot must never be fresher than
-        # its own age claims.
-        _RUNS_CACHE.update(ts=now, data=rec)
-        return rec
+    if _RUNS_CACHE_LOCK.acquire(blocking=False):
+        try:
+            now = _monotonic()
+            if c["data"] is not None and now - c["ts"] < RUNS_CACHE_TTL:
+                return c["data"]
+            # est-fj629: stamp the WINDOW START (the `now` above, read before
+            # the scan), not the scan's end — a snapshot must never be fresher
+            # than its own age claims.
+            try:
+                rec = _scan_runs()
+                _RUNS_CACHE.update(ts=now, data=rec)
+            finally:
+                _RUNS_CACHE_READY.set()
+            return rec
+        finally:
+            _RUNS_CACHE_LOCK.release()
+    # Another caller is scanning. A previous snapshot answers at once; only a
+    # cold cache has nothing to serve, so at most RUNS_CACHE_MAX_WAITERS
+    # threads wait for that one scan and every other caller returns cheaply.
+    if c["data"] is not None:
+        return c["data"]
+    if not _RUNS_CACHE_WAIT_SLOTS.acquire(blocking=False):
+        return _runs_warming_record()
+    try:
+        _RUNS_CACHE_READY.wait()
+        return c["data"] if c["data"] is not None else _runs_warming_record()
+    finally:
+        _RUNS_CACHE_WAIT_SLOTS.release()
 
 
 def _runs_cache_invalidate():
     _RUNS_CACHE["data"] = None
+    _RUNS_CACHE_READY.clear()
 
 
 if router is not None:

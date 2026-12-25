@@ -3257,6 +3257,13 @@
     "after": []
   },
   {
+    "case": "test_shared_fp_memo_043wk.py",
+    "tier": 1,
+    "burn": "est-043wk",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_shelf_census_husk_hw0y7.py",
     "tier": 1,
     "burn": "hw0y7",
