@@ -520,7 +520,13 @@ DENIED_PATHS = frozenset({
 # (direct contract pins for command_approval_descriptor + command_approval_hash +
 # exec_env_missing_names + approval_row_matches + steer_line_is_addressed); no
 # removals or mode changes. Merged with main (est-pz7hm): both additive; 775 members.
-APPROVED_MEMBERS_SHA256 = "1f109022e17b2c241de19159764e8f055ca0bd442e76708ee398890480cf10ae"
+# est-pz7hm 19:15Z: one added member tests/test_steer_order_token_followed.py
+# (per-spawn steer token in the first order, lookalike quoting, delivered/
+# followed status receipt); no removals or mode changes.
+# est-043wk: one added member tests/test_shared_fp_memo_043wk.py (shared efp memo per
+# read + bound on diamond def_hash calls; dashboard reads never park every slot); no
+# removals or mode changes. Merged with main: both additive; 778 members.
+APPROVED_MEMBERS_SHA256 = "1a977371ad802d0395a77e5dc79170393db61603d95bf08f350591aae856de47"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

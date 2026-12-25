@@ -213,9 +213,12 @@ if spawn_lists:
               "(capability-probed, appended only when measured)",
               "--managed" not in argv)
 
-managed_probe = re.search(r"_managed = _child_managed_requested\(meta\)\s*\n"
-                          r"\s*if _managed:\s*\n\s*cmd \+= \[\"--managed\"\]", wf_src)
-check("1 --managed is appended only behind the measured probe", bool(managed_probe))
+managed_probe = re.search(r"_managed = _child_managed_requested\(meta\)\s*\n", wf_src)
+managed_append = re.search(r"if _managed:\s*\n\s*cmd \+= \[\"--managed\"\]", wf_src)
+check("1 --managed is appended only behind the measured probe "
+      "(decision computed before prompt assembly, flag added only inside `if _managed:`)",
+      bool(managed_probe) and bool(managed_append)
+      and len(re.findall(r"cmd \+= \[\"--managed\"\]", wf_src)) == 1)
 
 # --- 2. imports: nothing core-ward at module import time -------------------
 eager = []

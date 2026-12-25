@@ -3257,6 +3257,13 @@
     "after": []
   },
   {
+    "case": "test_shared_fp_memo_043wk.py",
+    "tier": 1,
+    "burn": "est-043wk",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_shelf_census_husk_hw0y7.py",
     "tier": 1,
     "burn": "hw0y7",
@@ -3533,6 +3540,13 @@
     "case": "test_steer_live_40.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_steer_order_token_followed.py",
+    "tier": 1,
+    "burn": "est-pz7hm",
     "order_group": null,
     "after": []
   },
