@@ -538,7 +538,13 @@ DENIED_PATHS = frozenset({
 # gate_when_ref_issue + work_outlived_answer + delivered_steer_ids); no removals or
 # mode changes.
 # 781 members.
-APPROVED_MEMBERS_SHA256 = "92c02c30fd6741f42e2813c21a70d0641ad4a7c643dd878b559927e9590ddf04"
+# est-ouq67: three added members tests/test_admission_broker_gateway_scope_ouq67.py
+# (door outcomes count per gateway home), tests/test_door_verbs_launch_home_ouq67.py
+# (cancel/steer/dispatch resolve the run's launch_home) and
+# tests/test_broken_graph_single_failed_line_ouq67.py (one WORKFLOW_FAILED line);
+# no removals or mode changes.
+# 784 members.
+APPROVED_MEMBERS_SHA256 = "eca1f187f38fd92ed72fe6d29fea42e494b02bcb232e9b7957383ef0662fdbe8"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the

@@ -56,6 +56,13 @@
     "after": []
   },
   {
+    "case": "test_admission_broker_gateway_scope_ouq67.py",
+    "tier": 1,
+    "burn": "est-ouq67",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_admission_broker_ilnvx.py",
     "tier": 1,
     "burn": "est-ilnvx",
@@ -325,6 +332,13 @@
     "case": "test_boolean_schema_0924.py",
     "tier": 1,
     "burn": "0924",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_broken_graph_single_failed_line_ouq67.py",
+    "tier": 1,
+    "burn": "est-ouq67",
     "order_group": null,
     "after": []
   },
@@ -815,6 +829,13 @@
     "case": "test_door_ux_509.py",
     "tier": 1,
     "burn": "est-key",
+    "order_group": null,
+    "after": []
+  },
+  {
+    "case": "test_door_verbs_launch_home_ouq67.py",
+    "tier": 1,
+    "burn": "est-ouq67",
     "order_group": null,
     "after": []
   },

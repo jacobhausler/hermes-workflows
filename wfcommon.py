@@ -15252,6 +15252,35 @@ ADMISSION_BROKER_LINE_CAP_B = 256            # one write() below PIPE_BUF: kerne
 # while the live gateway failed creates in bursts (field incident 2026-12-06
 # 14:06Z-14:14Z: 13 failed creates across three runs, door green throughout).
 ADMISSION_BROKER_OUTCOMES = frozenset({"accepted", "convoy", "create_failed", "other"})
+# est-ouq67: which GATEWAY an outcome came from. A shared runs root (#42) gathers
+# runners from several Hermes homes — profile gateways pin settings.runs_root to
+# the estate root — and the ledger is one file, so without a tag a test gateway's
+# five create_failed outcomes closed the HEALTHY live gateway's door for minutes
+# (2026-12-24 13:50Z-13:56Z). Core allows one gateway per home (gateway.lock), so
+# the accepting HOME is the gateway identity; the gate point and the stamp both
+# resolve it from run.json's launch_home (est-aice1) with no RPC. Rows without
+# the field are pre-tag writers of a mixed-version fleet and still count for all.
+ADMISSION_BROKER_GATEWAY_FIELD = "gw"
+ADMISSION_BROKER_GATEWAY_ID_LEN = 12
+
+
+def admission_broker_gateway_id(home=None):
+    """Short stable id of the Hermes home (the gateway) a door outcome came
+    from, or None when no home resolves. sha256 of the lexically normalized
+    home path, first ADMISSION_BROKER_GATEWAY_ID_LEN hex chars: deterministic
+    across the stamping runner and the gating runner without any discovery
+    RPC, and bounded so the fixed-size ledger line stays in its 256 B cap."""
+    try:
+        h = Path(home) if home is not None else hermes_home()
+        s = os.path.normpath(os.path.expanduser(str(h)))
+        if not s or s == ".":
+            return None
+        return hashlib.sha256(s.encode("utf-8")).hexdigest()[:ADMISSION_BROKER_GATEWAY_ID_LEN]
+    except Exception:
+        return None
+
+
+_ADMISSION_BROKER_GATEWAY_UNSET = object()
 
 
 def admission_broker_ledger_path():
@@ -15262,8 +15291,14 @@ def admission_broker_ledger_path():
     return base / ADMISSION_BROKER_FILE_NAME
 
 
-def admission_broker_estimate(lines, now):
+def admission_broker_estimate(lines, now, gateway=None):
     """PURE EWMA + storm-window estimator over raw ledger lines at clock `now`.
+
+    gateway: the reading gateway's id (admission_broker_gateway_id). When set,
+    a row carrying a DIFFERENT `gw` is another gateway's outcome and is skipped
+    whole — it counts for nothing here (not the storm, not the accepted EWMA,
+    not the thin-data tally). A row with no `gw` (pre-tag writer) or gateway
+    None counts, which is the mixed-version fleet's shared ledger as before.
 
     lines: iterable of raw str lines (whatever the tail read yielded — torn,
     unparseable and future-stamped lines are skipped, never fatal). now: epoch
@@ -15321,6 +15356,10 @@ def admission_broker_estimate(lines, now):
         out = rec.get("outcome")
         if not isinstance(out, str) or out not in ADMISSION_BROKER_OUTCOMES:
             continue
+        if gateway is not None:
+            gw = rec.get(ADMISSION_BROKER_GATEWAY_FIELD)
+            if isinstance(gw, str) and gw and gw != gateway:
+                continue                   # another gateway's outcome: not this one's
         age = now - float(ts)
         if age < -ADMISSION_BROKER_FUTURE_SKEW_S:
             continue                       # future-stamped: ignored
@@ -15388,17 +15427,24 @@ def admission_broker_tail(path, cap=ADMISSION_BROKER_SIZE_CAP):
 _ADMISSION_BROKER_DEGRADED = {}
 
 
-def admission_broker_view(path=None, now=None):
+def admission_broker_view(path=None, now=None, gateway=_ADMISSION_BROKER_GATEWAY_UNSET):
     """The canonical read surface — one canonical answer to "is the door
     open?": {signal, ewma_per_min, convoy_recent, ledger_path} (plus
     lines_in_window and est-sy342.59's storm_newest_ts/storm_newest_count —
     the newest in-window storm-arm outcome's ts and how many rows carry it,
     None when none or unknown). Unreadable ledger or a degraded writer for
     this process => signal "unknown" with un-derivable numbers as None —
-    honest absence, never a fabricated value (4c.8)."""
+    honest absence, never a fabricated value (4c.8).
+    est-ouq67: the view counts only THIS gateway's outcomes. `gateway` defaults
+    to admission_broker_gateway_id() for this process's resolved home; a caller
+    holding a run passes admission_broker_gateway_id(run's launch home) so the
+    gate judges the gateway the run's children dial. An explicit None disables
+    the filter (all rows count, the pre-tag behavior)."""
     import time as _t
     p = Path(path) if path is not None else admission_broker_ledger_path()
     now = _t.time() if now is None else float(now)
+    if gateway is _ADMISSION_BROKER_GATEWAY_UNSET:
+        gateway = admission_broker_gateway_id()
     out = {"signal": "unknown", "ewma_per_min": None, "convoy_recent": None,
            "create_recent": None, "storm_newest_ts": None,
            "storm_newest_count": None,
@@ -15409,7 +15455,7 @@ def admission_broker_view(path=None, now=None):
         lines = admission_broker_tail(p)
     except OSError:
         return out                          # missing/unreadable: fail-open
-    est = admission_broker_estimate(lines, now)
+    est = admission_broker_estimate(lines, now, gateway=gateway)
     out.update({"signal": est["signal"],
                 "ewma_per_min": round(est["ewma_per_min"], 4),
                 "convoy_recent": est["convoy_recent"],
@@ -15520,7 +15566,7 @@ def _admission_broker_stamp_blob(line):
     return blob[:ADMISSION_BROKER_LINE_CAP_B - 1] + b"\n"
 
 
-def admission_broker_stamp(path, runner, outcome, ms=None, now=None):
+def admission_broker_stamp(path, runner, outcome, ms=None, now=None, home=None):
     """Append ONE ledger line {"ts","runner","outcome"[,"ms"]} in a single
     write() below PIPE_BUF — kernel-atomic between the many writer processes,
     no lock anywhere. Appenders hold no long-lived fd: open, write, close, per
@@ -15535,7 +15581,10 @@ def admission_broker_stamp(path, runner, outcome, ms=None, now=None):
     no state in which the broker grows the file while unable to bound it.
 
     NEVER raises — a broker that cannot write must not cost a spawn
-    (fail-open)."""
+    (fail-open). est-ouq67: `home` is the seat home (gateway) this outcome
+    came from — the run's recorded launch_home; None resolves this process's
+    own home. The row carries its gateway id as `gw` so the gate point counts
+    only outcomes from the gateway it dials."""
     import time as _t
     try:
         p = Path(path)
@@ -15578,6 +15627,9 @@ def admission_broker_stamp(path, runner, outcome, ms=None, now=None):
                 "outcome": str(outcome)[:16]}
         if isinstance(ms, (int, float)) and not isinstance(ms, bool):
             line["ms"] = int(ms)
+        _gw = admission_broker_gateway_id(home)
+        if _gw:
+            line[ADMISSION_BROKER_GATEWAY_FIELD] = _gw
         blob = _admission_broker_stamp_blob(line)
         fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
         try:

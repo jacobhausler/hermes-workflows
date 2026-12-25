@@ -4515,6 +4515,14 @@ def _team_args_error(args):
                 return err
     return None
 
+def _accepting_home():
+    """The Hermes home this door accepts runs under: the ONE value
+    _identity_stamps records as run.json `launch_home` and the dispatch probe
+    child pins as HERMES_HOME, so the runs a batch admits and the probe that
+    gates it always name the same gateway (est-aice1, est-ouq67)."""
+    return _common.hermes_home()
+
+
 def _identity_stamps(args, graph, lib_name=None):
     """1.1 (RATIFY F1): run.json identity keys, emitted ONLY when derivable — a no-team run
     under the default profile without WF_RUNS_ROOT adds NOTHING except launch_home (1.0.15
@@ -4531,7 +4539,7 @@ def _identity_stamps(args, graph, lib_name=None):
       targets[]      distinct node `profile` names (sorted)
       graph_source   {name, owner, source, source_digest} when a library graph carries provenance
     """
-    out = {"launch_home": str(_common.hermes_home())}
+    out = {"launch_home": str(_accepting_home())}
     launcher = _common.launcher_profile()
     if launcher != "default":
         out["dispatched_by"] = launcher
@@ -7114,7 +7122,7 @@ def _wake_native():
                                             "_hermes_workflows_wake_native", memo=False)
     return _WAKE_NATIVE
 
-def _steer_session_row(title):
+def _steer_session_row(title, home=None):
     """The state.db half of the steer-push fence (est-sy342.6 R2): exactly one
     open (ended_at null) sessions row under the launched title, carrying its
     runtime_generation. Returns ((session_id, generation), None) or
@@ -7123,9 +7131,11 @@ def _steer_session_row(title):
     owns the wording); any DB failure is a reason, never a raise — a locked or
     unreadable seat DB means the push does not happen and the queue path serves
     (a profile-routed child's row lives in another home: no row here, same safe
-    degradation to the queue)."""
+    degradation to the queue). est-ouq67: `home` is the RUN's seat home
+    (run.json launch_home, see _run_seat_home) — a door serving another profile
+    must read the run's state.db, not its own."""
     try:
-        rows = _common.session_open_rows(title, timeout=STEER_PUSH_DB_TIMEOUT_S)
+        rows = _common.session_open_rows(title, home=home, timeout=STEER_PUSH_DB_TIMEOUT_S)
     except Exception as exc:
         return None, f"state.db lookup failed ({type(exc).__name__})"
     if rows is None:
@@ -7163,6 +7173,20 @@ def _steer_session_row(title):
 #: per VERIFIED live spawn record of THIS run, so nothing pattern-matched
 #: ever enters the dial list.
 GATEWAY_CANCEL_BUDGET_S = 12.0
+
+def _run_seat_home(r):
+    """The Hermes home the run in `r` belongs to: run.json's recorded
+    launch_home (est-aice1), else this door's own resolved home (a pre-stamp
+    run, or no run in hand: the run dir vanished). A shared runs root (#42)
+    holds runs accepted by other homes — a profile gateway pinned to the estate
+    root, a test gateway — so the run-scoped verbs (cancel dial, state.db
+    session lookup, steer push) must use the RUN's home, never the caller's
+    (est-ouq67)."""
+    try:
+        home = _common.run_launch_home(r) if r is not None else None
+    except Exception:
+        home = None
+    return Path(home) if home is not None else _common.hermes_home()
 
 def _stop_custody(r, node=None):
     """The gateway-cancel custody list, captured at the stop/kill seam BEFORE
@@ -7240,7 +7264,7 @@ def _stop_custody(r, node=None):
     # resume snapshot for the exact execution_generation — the pin fixes the
     # session identity, the fence still comes from the authority being dialled.
     for e in out:
-        ident, why = _steer_session_row(e["title"])
+        ident, why = _steer_session_row(e["title"], _run_seat_home(r))
         if ident is None:
             e["refuse"] = why
         else:
@@ -7261,6 +7285,7 @@ def _gateway_cancel_suffix(custody, run=None, why="stop"):
     is a bounded reason on its report)."""
     if not custody:
         return ""
+    _home = _run_seat_home(run)
     entries, refused, dead = [], [], []
     for e in custody:
         if e.get("dead_cli"):
@@ -7269,7 +7294,7 @@ def _gateway_cancel_suffix(custody, run=None, why="stop"):
         if e.get("refuse"):
             refused.append(e["refuse"])
             continue
-        ident, why_row = _steer_session_row(e["title"])
+        ident, why_row = _steer_session_row(e["title"], _home)
         if ident is None:
             refused.append(why_row)
             continue
@@ -7285,7 +7310,7 @@ def _gateway_cancel_suffix(custody, run=None, why="stop"):
         if cancel is None:
             refused.append("wake_native unavailable")
         else:
-            reports = cancel(entries, _common.hermes_home(),
+            reports = cancel(entries, _home,
                              budget_s=GATEWAY_CANCEL_BUDGET_S) or {}
     node_by_title = {e.get("title"): e.get("node") for e in entries if e.get("title")}
     reports = reports or {}
@@ -7299,7 +7324,7 @@ def _gateway_cancel_suffix(custody, run=None, why="stop"):
             # after the runner is gone (bounded 15 min, fenced to the exact
             # generation this pass saw).
             _common.record_turn_cancel_follow(run, why, reports,
-                                              home=_common.hermes_home())
+                                              home=_home)
         except Exception:
             pass
     parts = []
@@ -7386,11 +7411,12 @@ def _steer_push(r, node_id, text):
         wn = _wake_native()
         if wn is None:
             return {"delivered": False, "reason": "wake_native unavailable"}
-        ident, why = _steer_session_row(titles[0])
+        _home = _run_seat_home(r)
+        ident, why = _steer_session_row(titles[0], _home)
         if ident is None:
             return {"delivered": False, "reason": why}
         sid, gen = ident
-        res = wn.steer_push(sid, text, gen, _common.hermes_home(),
+        res = wn.steer_push(sid, text, gen, _home,
                             timeout=STEER_PUSH_TIMEOUT_S)
         if res.get("delivered"):
             return {"delivered": True, "session_id": sid, "ack": res.get("status")}
@@ -8852,7 +8878,7 @@ DISPATCH_SEAT_REFRESH_S = 1.5    # min gap between the batch's in-child seat
 # refreshes the fan rides the last honest view, and each item's own runner
 # still meters admission through the same gate.
 
-def _dispatch_gate_child(req):
+def _dispatch_gate_child(req, home=None):
     """Ask the runner's own admission code (the `dispatch-gate` arm beside this
     verb's CLI arm) in a short-lived child. Returns (answer, None) on a
     well-formed reply, (None, "absent") when no wf.py sits beside this door — a
@@ -8863,6 +8889,10 @@ def _dispatch_gate_child(req):
     carries no in-process copy of a runner law that could answer instead.
     The child's env pins the resolution the door already made (HERMES_HOME,
     WF_RUNS_ROOT), so the child's `_seats_dir()` is the ledger this door reads.
+    est-ouq67: `home` is the accepting home the batch's new runs get recorded
+    with as launch_home (est-aice1), so the probe counts the door outcomes of
+    the same gateway the dispatched runs will; it defaults to this door's own
+    resolved home, which is what act_run stamps when the caller has none.
     Timeout = the park budget plus a margin: a child that outran the gate's own
     bound is a dead child, not a slow one."""
     wf = Path(__file__).resolve().parent / "wf.py"
@@ -8875,7 +8905,8 @@ def _dispatch_gate_child(req):
                             capture_output=True, text=True, timeout=timeout,
                             cwd=str(HERE),
                             env={**os.environ,
-                                 "HERMES_HOME": str(_common.hermes_home()),
+                                 "HERMES_HOME": str(Path(home) if home is not None
+                                                   else _accepting_home()),
                                  "WF_RUNS_ROOT": str(runs_root())})
     except Exception as exc:            # timeout, OSError, decode fault
         return None, f"{type(exc).__name__}: {exc}"
