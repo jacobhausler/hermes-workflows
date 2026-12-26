@@ -544,7 +544,12 @@ DENIED_PATHS = frozenset({
 # tests/test_broken_graph_single_failed_line_ouq67.py (one WORKFLOW_FAILED line);
 # no removals or mode changes.
 # 784 members.
-APPROVED_MEMBERS_SHA256 = "eca1f187f38fd92ed72fe6d29fea42e494b02bcb232e9b7957383ef0662fdbe8"
+# est-g60zt: one added member tests/test_wfcommon_contract_pins_batch19.py (direct
+# contract pins for runs_root_overridden + run_launch_home +
+# admission_broker_ledger_path + exec_approval_ok + turn_cancel_settle); no
+# removals or mode changes.
+# 785 members.
+APPROVED_MEMBERS_SHA256 = "4ed384299d85206d6d904f9001456d1d889bc4b452188cf648cc3751ee71211d"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
