@@ -551,8 +551,11 @@ DENIED_PATHS = frozenset({
 # est-pwuzo: one added member tests/test_wfcommon_contract_pins_batch20.py (direct
 # contract pins for wake_http_endpoint + read_only_profile_errors + held_since +
 # sweep_undelivered_steer + session_turn_states); no removals or mode changes.
-# 786 members.
-APPROVED_MEMBERS_SHA256 = "d27658ca2edea42258e6d8c1e36b1fb6192fce13196126102b2a66c65c427192"
+# est-oi9ho: one added member tests/test_wfcommon_contract_pins_batch21.py (direct
+# contract pins for workflow_session_family + revive_prune_skips + census_scan +
+# gate_wait_timeout_s + exec_approval_env_names); no removals or mode changes.
+# 787 members.
+APPROVED_MEMBERS_SHA256 = "c2d0c96dc6711e24311e0aaa0c627754d27eb887455baaa201cae14a7a540d0b"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
