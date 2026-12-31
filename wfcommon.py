@@ -1488,11 +1488,14 @@ def settings_profile():
 # One operator-owned command the runner starts when a run is over, with one
 # JSON object of run facts on stdin. Absent/empty setting = off: no claim, no
 # event, no child. The plugin knows nothing about what the command does with
-# the facts. One claim per end lives in <run>/end_command/<epoch>-<state>.json
-# and moves pending -> started -> finished | failed; a claim still pending or
-# started (the runner died before or during the call) is settled by the next
+# the facts. One claim per end lives in <run>/end_command/<epoch>-<state>.json,
+# written BEFORE the verdict record (so a runner killed right after the end
+# never loses the end) and moving pending -> started -> finished | failed. A
+# claim still pending or started when its runner is gone is settled by the next
 # sweep (the next runner boot on the host, or the watchdog tick) with the SAME
-# facts bytes, so a consumer that keys on the facts' `at` sees one event.
+# facts bytes, so a consumer that keys on the facts' `at` sees one event — but
+# only when the claim still matches the run's committed verdict: a claim whose
+# runner died before the verdict landed is not an end and fires nothing.
 END_COMMAND_DIR = "end_command"
 END_COMMAND_TIMEOUT_S = 10.0           # a hanging command is killed after this; WF_END_COMMAND_TIMEOUT_S overrides
 END_COMMAND_TIMEOUT_RANGE = (0.1, 60.0)
@@ -1731,11 +1734,28 @@ def end_command_claims(run):
     return sorted(d.glob("*.json"))
 
 
+def end_command_claim_is_verdict(run, facts):
+    """True when the claim's (state, at) is the run's committed terminal
+    verdict (graph-bound: a stale record is not a verdict, and a silent death
+    reads no outcome — both False). The sweep's one gate: an end that never
+    landed fires nothing."""
+    try:
+        rec = runner_exit_read(Path(run))
+    except Exception:
+        return False
+    if not isinstance(rec, dict) or rec.get("reason") == "stale":
+        return False
+    state = end_command_state(rec.get("outcome") or verdict_outcome(rec.get("reason")))
+    return bool(state) and state == facts.get("state") and rec.get("at") == facts.get("at")
+
+
 def end_command_sweep(where=None):
     """Call the operator's command for every unsettled claim at `where`: a run
     dir, or None for the whole runs root. One run at a time under its claim
-    lock (a run another process holds is left to that process). Off setting:
-    no work, no writes. Never raises."""
+    lock (a run another process holds is left to that process). A claim is
+    settled only while it still matches the run's committed verdict (same
+    state, same at); one whose runner died before the verdict landed is left
+    alone. Off setting: no work, no writes. Never raises."""
     out = {"called": [], "phases": {}}
     try:
         if where is None:
@@ -1745,8 +1765,13 @@ def end_command_sweep(where=None):
             base = Path(where)
             dirs = [base] if (base / END_COMMAND_DIR).is_dir() else []
         for run in list(dict.fromkeys(dirs)):
-            pending = [p for p in end_command_claims(run)
-                       if (jload(p, {}) or {}).get("phase") in ("pending", "started")]
+            pending = []
+            for p in end_command_claims(run):
+                rec = jload(p, {}) or {}
+                if rec.get("phase") not in ("pending", "started"):
+                    continue
+                if end_command_claim_is_verdict(run, rec.get("facts") or {}):
+                    pending.append(p)
             if not pending:
                 continue
             argv, err = end_command_argv()

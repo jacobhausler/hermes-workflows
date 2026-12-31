@@ -27,6 +27,8 @@ Legs (each drives the real runner over a fixture child CLI, no provider):
   KILLED   the runner is SIGKILLed while its command is in flight: the claim
            stays started; the next boot re-drives it with the SAME bytes
   AGAIN    a failed run redriven and ended again: a second claim, a second at
+  NOEND    a claim whose runner died before the verdict landed: left alone,
+           never called (it was not an end)
   RACE     two processes sweeping one pending claim: one invocation
 """
 import fcntl
@@ -403,10 +405,13 @@ cli = subprocess.run([sys.executable, str(BUILD / "wf.py"), "redrive", "again-ru
                      env=fx.env, capture_output=True, text=True, timeout=120)
 deadline = time.monotonic() + 60
 status = ""
-while time.monotonic() < deadline:
+while time.monotonic() < deadline:      # the redrive runner settles its end in its own process
     st = wfcommon.run_state(r, telemetry=False)
     status = (st or {}).get("status") or ""
-    if status in ("done", "failed"):
+    cs_now = fx.claims(r)
+    if (status in ("done", "failed") and len(cs_now) >= 2
+            and all((wfcommon.jload(c) or {}).get("phase") in ("finished", "failed")
+                    for c in cs_now) and len(fx.calls()) >= 2):
         break
     time.sleep(0.2)
 cs = fx.claims(r)
@@ -418,12 +423,34 @@ check("AGAIN two claims: one per end, with different at and different states",
       len(cs) == 2 and len(set(ats)) == 2 and states == ["done", "failed"], {"ats": ats, "states": states})
 check("AGAIN two invocations, one per end", len(fx.calls()) == 2, len(fx.calls()))
 
+# ---------------- NOEND: a claim whose verdict never landed fires nothing ----------------
+fx = Fixture()
+fx.set_command([str(fx.cmd), str(fx.log)])
+r = fx.make("noend-run")
+facts = wfcommon.end_command_facts(r, "done", "2026-12-31T06:00:00+00:00")
+claim = wfcommon.end_command_claim_write(r, facts)     # the runner died before the verdict
+p = fx.boot("noend-run")                               # this boot ends the run for real
+first = wfcommon.jload(claim)
+other_claims = [c for c in fx.claims(r) if c != claim]
+check("NOEND the real end ran its own command once", len(fx.calls()) == 1
+      and len(other_claims) == 1, {"calls": len(fx.calls()), "claims": [c.name for c in fx.claims(r)]})
+check("NOEND the uncommitted claim is left alone, never called",
+      first.get("phase") == "pending", first)
+
 # ---------------- RACE: two processes sweeping one pending claim ----------------
 fx = Fixture()
 fx.set_command([str(fx.cmd), str(fx.log)])
 r = fx.make("race-run")
-facts = wfcommon.end_command_facts(r, "done", wfcommon.now_iso())
-claim = wfcommon.end_command_claim_write(r, facts)
+d = r / "end_command"
+d.mkdir()
+lock_fh = open(d / ".lock", "a+")
+fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+p = fx.boot("race-run")                # ends; the claim stays pending under the held lock
+fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+lock_fh.close()
+claim = fx.claims(r)[0]
+check("RACE setup: one pending claim matching the verdict, nothing called yet",
+      wfcommon.jload(claim).get("phase") == "pending" and fx.calls() == [], wfcommon.jload(claim))
 sweep = ("import sys; sys.path.insert(0, sys.argv[1]); import wfcommon; "
          "wfcommon.end_command_sweep(sys.argv[2])")
 procs = [subprocess.Popen([sys.executable, "-c", sweep, str(BUILD), str(r)], env=fx.env,

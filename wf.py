@@ -17152,33 +17152,61 @@ def write_runner_exit(run, reason, detail=None, graph=None):
     _EXIT_WRITTEN[0] = True
     snapshot = graph if graph is not None else jload(run / "graph.json")
     rec = wfcommon.runner_exit_record(reason, snapshot, detail)
+    # the end's claim lands BEFORE the verdict record: a runner killed right
+    # after the end leaves the claim on disk for the next boot's sweep
+    claim = _end_command_claim(run, rec)
     wfcommon.write_runner_exit_record(run, rec)
     # an exit record is diagnostics, never a reason to die differently
-    _end_command_after_exit(run, rec)
+    _end_command_after_exit(run, rec, claim)
 
 
-def _end_command_after_exit(run, rec):
-    """The operator's end command (settings.end_command), started once per end
-    — AFTER the verdict is committed, so the run's own outcome never waits on
-    it. Off setting (absent/empty): nothing at all — no claim, no event, no
-    child, and the run directory's bytes are as before. A crash here is logged
-    and swallowed (it never changes the verdict)."""
+def _end_command_claim(run, rec):
+    """Write this end's claim (settings.end_command); (claim_path, argv) or
+    None. Off setting, a non-end verdict, a malformed setting or any failure:
+    None — nothing is written and nothing runs."""
     try:
         state = wfcommon.end_command_state(
             rec.get("outcome") or wfcommon.verdict_outcome(rec.get("reason")))
         run = Path(run)
         if not state or not run.is_dir():
-            return
+            return None
         argv, err = wfcommon.end_command_argv()
         if err:
             print(f"end_command: {err}", file=sys.stderr)
-            return
+            return None
         if argv is None:
-            return
+            return None
         facts = wfcommon.end_command_facts(run, state,
                                            rec.get("at") or wfcommon.now_iso())
-        wfcommon.end_command_claim_write(run, facts)
-        wfcommon.end_command_sweep(run)
+        return wfcommon.end_command_claim_write(run, facts), argv
+    except Exception as exc:
+        try:
+            print(f"end_command: {type(exc).__name__}: {exc}", file=sys.stderr)
+        except Exception:
+            pass
+        return None
+
+
+def _end_command_after_exit(run, rec, claim):
+    """Start the operator's end command once for this end, AFTER the verdict
+    is committed, so the run's own outcome never waits on it: its own process
+    and time limit, under the run's claim lock (a concurrent sweep holding the
+    lock settles the same claim from the same bytes). Never raises."""
+    if not claim:
+        return
+    try:
+        claim_path, argv = claim
+        fh = wfcommon._end_command_lock(run)
+        if fh is None:
+            return                 # another process is settling this run's claims
+        try:
+            wfcommon.end_command_call(run, claim_path, argv=argv)
+        finally:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass
+            fh.close()
     except Exception as exc:
         try:
             print(f"end_command: {type(exc).__name__}: {exc}", file=sys.stderr)
