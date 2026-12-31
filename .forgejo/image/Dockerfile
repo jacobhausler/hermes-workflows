@@ -23,7 +23,7 @@ FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd3190
 ARG HERMES_PIN
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.revision="$VCS_REF" \
-      org.opencontainers.image.description="hermes-workflows CI: python 3.14, node 22, uv, gh, hermes-agent at HERMES_PIN"
+      org.opencontainers.image.description="hermes-workflows CI: python 3.14, node 22, bun 1.5.0, uv, gh, hermes-agent at HERMES_PIN"
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl procps libstdc++6 gh \
@@ -46,6 +46,18 @@ RUN curl -fsSL -o /usr/local/bin/forgejo-runner \
  && useradd -m -u 1000 -s /bin/bash runner
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
+
+# Bun 1.5.0, checksum-pinned to the upstream release zip. Nothing here runs
+# bun: the image builder gives build steps no real /proc.
+ARG BUN_VERSION=1.5.0
+ARG BUN_SHA256=a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
+RUN curl -fsSL -o /tmp/bun.zip \
+      "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip" \
+ && echo "${BUN_SHA256}  /tmp/bun.zip" | sha256sum -c - \
+ && python -c "import zipfile; zipfile.ZipFile('/tmp/bun.zip').extract('bun-linux-x64/bun', '/tmp')" \
+ && install -m 0755 /tmp/bun-linux-x64/bun /usr/local/bin/bun \
+ && ln -s bun /usr/local/bin/bunx \
+ && rm -rf /tmp/bun.zip /tmp/bun-linux-x64
 
 RUN test -n "$HERMES_PIN" \
  && python -m pip install -q --no-cache-dir uv \
