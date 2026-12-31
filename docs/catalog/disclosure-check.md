@@ -3,7 +3,7 @@
 Verification of the catalog submission disclosure for `hermes-workflows`
 (fix for NousResearch/hermes-agent#122099). Every clause below is checked
 against the source at this commit. Every `file:line` cite below was re-read and
-re-pinned at the 2.9.7 release cut (after main's #169, #170, #171, #172 and #173); AGENTS.md
+re-pinned at the 2.9.8 release cut (after main's #175, #176 and #178); AGENTS.md
 4d requires that at each release cut.
 
 **Verdict: verified — with three corrections to earlier text.**
@@ -58,9 +58,9 @@ The catalog PR body must quote the corrected text below.
 - A run ends at a graph boundary (`held`/`done`/`failed`/`stopped`) or on
   `workflow stop`: the door writes `stop.request` (`act_stop`,
   `__init__.py:8487-8534`, write at 8506), the runner's stop watcher sees it and
-  killpgs every registered child group (`wf.py:17677-17723`, killpg at
-  17709), and the stop Event is re-checked at every boundary
-  (`wf.py:17762-17892`, stop branch at `17804-17869`, killpg at 17837) and at the launch instant of every agent spawn
+  killpgs every registered child group (`wf.py:17745-17791`, killpg at
+  17777), and the stop Event is re-checked at every boundary
+  (`wf.py:17830-17960`, stop branch at `17894-17959`, killpg at 17905) and at the launch instant of every agent spawn
   (`wf.py:12542-12546`, `wf.py:12593-12600`). An `exec` command already running
   is not in that child registry: it ends on its own or at its `timeout`
   (300 s at most).
@@ -74,10 +74,10 @@ The catalog PR body must quote the corrected text below.
   unresolved, never claimed stopped. A turn the cancel pass left running is
   followed by the two-minute watchdog tick (`_follow_turn_cancels`,
   `runner_watchdog.py:459-583`; record `wfcommon.record_turn_cancel_follow`,
-  `wfcommon.py:14410-14484`), fenced to the generation the stop saw, until the
-  turn has ended or 15 minutes pass (`wfcommon.py:14272`). Each outcome the
+  `wfcommon.py:14732-14806`), fenced to the generation the stop saw, until the
+  turn has ended or 15 minutes pass (`wfcommon.py:14594`). Each outcome the
   follow-up proves over is written back to that cancel report
-  (`wfcommon.turn_cancel_settle`, `wfcommon.py:14221-14265`, called at
+  (`wfcommon.turn_cancel_settle`, `wfcommon.py:14543-14587`, called at
   `runner_watchdog.py:539` from the state.db read and `561` after a gateway
   dial), so `status` stops naming a turn once it has
   ended; the list is otherwise read from the last saved report
@@ -100,7 +100,7 @@ The catalog PR body must quote the corrected text below.
   when the node names a teammate); conditional
   `--continue/--create-if-missing` at `wf.py:12032-12033` and `-m`/`--provider` at
   `wf.py:12084-12085`. A `mode: "single_call"` node adds `-t ,`, the CLI's empty
-  toolset selection (`wf.py:12024-12025`, `wfcommon.py:2642`).
+  toolset selection (`wf.py:12024-12025`, `wfcommon.py:2964`).
 - Four flags ride only when the child CLI's `chat --help` probe succeeds and
   its exact help table lists them: `--display-title` (`wf.py:12057`),
   `--max-provider-requests` (`wf.py:12063-12081`), `--managed`
@@ -113,7 +113,7 @@ The catalog PR body must quote the corrected text below.
   open to the in-process argv. A managed child's first order (the prompt) also
   states the steer order and carries the per-spawn steer token (`_steer_token`,
   `wf.py:11935-11937`, appended at `wf.py:11971-11972`; `wfcommon.steer_order_note`,
-  `wfcommon.py:10277`), which the steer hook reads back (section 5); the token is
+  `wfcommon.py:10599`), which the steer hook reads back (section 5); the token is
   written only into that spawn's prompt file and never enters events, the spawn
   log, status or the inbox.
 - The creation flags `-m`, `--provider` and `-t` are dropped from the argv when
@@ -156,22 +156,22 @@ The catalog PR body must quote the corrected text below.
 > forge the approval record, as with Hermes' own terminal approval."
 
 - Gate, verified: validation requires a non-empty argv LIST, never a shell string
-  (`wfcommon.py:9308-9354` `wait_spec_ok`); execution is
+  (`wfcommon.py:9630-9676` `wait_spec_ok`); execution is
   `_aux_run(w["until_argv"], timeout=budget, cwd=str(run), env=<probe env>)`
   in-process at `wf.py:17047-17049` — a `subprocess.run`-shaped helper that
   opens no shell and runs the probe in its own group (`wf.py:9120-9167`).
 - `exec` node, verified (new in 2.9.0; approval added in 2.9.2): the same
   argv-list rule and the same check that the program lives under a stable
-  install root (`wfcommon.py:3953-3962`, `argv_residency` at
-  `wfcommon.py:9085`); `cwd` and `read_file` must stay inside the run directory
-  (`wfcommon.py:9148`, validated at `wfcommon.py:3945-3995`, re-checked at run
+  install root (`wfcommon.py:4275-4284`, `argv_residency` at
+  `wfcommon.py:9407`); `cwd` and `read_file` must stay inside the run directory
+  (`wfcommon.py:9470`, validated at `wfcommon.py:4267-4317`, re-checked at run
   time at `wf.py:16190-16195` and `wf.py:16243-16252`). The command is a plain
   `Popen(argv, …)` in its own process group with `env=child_env`
   (`wf.py:16202-16205`), bounded by `timeout` (default 60 s, at most 300 s,
-  `wfcommon.py:2273-2274`).
+  `wfcommon.py:2595-2596`).
 - Exec approval, verified (new in 2.9.2): the door gate `_gate_exec_approvals`
   (`__init__.py:5234-5331`) builds a descriptor per exec node (kind, exact
-  argv, cwd, sorted env NAMES, stdin sha256 — `wfcommon.py:9178-9200`) and asks
+  argv, cwd, sorted env NAMES, stdin sha256 — `wfcommon.py:9500-9522`) and asks
   once per distinct hash through `approval.gate.request_tool_approval`
   (fallback `tools.approval`, both lazily guarded at
   `__init__.py:5167-5212`; an unavailable/raising gate fails closed). The
@@ -180,7 +180,7 @@ The catalog PR body must quote the corrected text below.
   auto-approves a plain non-interactive process: `tests/test_exec_approval_core_contract.py`
   pins manual-no-context blocked vs. check-dangerous approved). Approved rows
   land in `<run>/approvals.json` before `graph.json`
-  (`__init__.py:5730`; atomic helper `wfcommon.py:9262-9267`, fsynced in the
+  (`__init__.py:5730`; atomic helper `wfcommon.py:9584-9589`, fsynced in the
   durability proof at `__init__.py:5586-5589`); `act_run` calls the gate
   (`__init__.py:5471`), `act_amend` asks only the delta before its write
   lock (`__init__.py:8279-8284`, rows written before `graph.json` at
@@ -193,11 +193,11 @@ The catalog PR body must quote the corrected text below.
   admitted before this gate existed, a resumed run whose rows are gone, and a
   `graph.json` edited on disk after approval (`tests/test_exec_approval_runner.py`).
 - Child environment, verified (new in 2.9.2): `exec_child_env`
-  (`wfcommon.py:9217-9239`) returns ONLY the fixed list `PATH, HOME, TMPDIR,
+  (`wfcommon.py:9539-9561`) returns ONLY the fixed list `PATH, HOME, TMPDIR,
   LANG, LC_ALL, TZ, HERMES_HOME, HERMES_WF_RUN_DIR, HERMES_WF_RUN_ID`
-  (`wfcommon.py:2264-2265`, the two run pins always set to this run) plus the
+  (`wfcommon.py:2586-2587`, the two run pins always set to this run) plus the
   node's declared `env` names (`exec.env` nested floor `2.9.2`,
-  `wfcommon.py:4484`; validated at `wfcommon.py:3987-3995`). A declared name
+  `wfcommon.py:4806`; validated at `wfcommon.py:4309-4317`). A declared name
   absent at the door refuses launch (`exec_env_missing`); absent at the runner
   fails the node `precondition`. Runner-environment secrets never reach the
   command (pinned by the `/usr/bin/env` leg in `tests/test_exec_approval_runner.py`).
@@ -225,7 +225,7 @@ The catalog PR body must quote the corrected text below.
 > "Run state is stored under `$HERMES_HOME/workflows/`."
 
 - Verified: `runs_root()` resolves owner `settings.runs_root` > `WF_RUNS_ROOT`
-  > `$HERMES_HOME/workflows` (`wfcommon.py:1683-1688`; the same resolver serves
+  > `$HERMES_HOME/workflows` (`wfcommon.py:2005-2010`; the same resolver serves
   the runner and the dashboard read model, `dashboard/plugin_api.py:37-40`);
   the clause names the default location.
 
@@ -318,7 +318,7 @@ The catalog PR body must quote the corrected text below.
   (`wf.py:12247`; the shorter list for `profile` nodes is in section 2), and ping
   error notes are key-redacted (`_PING_KEYISH`, `__init__.py:1566`; `_ping_note` at `1595-1604`, used at `1797`; subprocess note redaction at `1753`).
   `exec` commands do NOT inherit it: 2.9.2 passes only the fixed env list plus
-  node-declared names (`wfcommon.py:9217-9239`), and env values never enter
+  node-declared names (`wfcommon.py:9539-9561`), and env values never enter
   `graph.json`, the approval row or the prompt (section 3).
 - Watchdog tick cron: ONE core cron job keyed by name (`cron_bridge.py:49`
   `TICK_NAME`), `no_agent=True`, `prompt=None` — the job's stdout is its result;
@@ -329,14 +329,14 @@ The catalog PR body must quote the corrected text below.
   importable: a failed arm never fails a launch, and a core-less host degrades
   to `armed:false` so explicit `wait` remains the revival fallback. The job runs an
   argument-free bash shim under `$HERMES_HOME/scripts/` that execs
-  `wf.py tick` (`cron_bridge.py:147` `write_shim`, `wf.py:20485-20490`). Cadence
+  `wf.py tick` (`cron_bridge.py:147` `write_shim`, `wf.py:20553-20558`). Cadence
   `every 2m` by default (`cron_bridge.py:50`), overridable by
   `WF_TICK_SCHEDULE` env or config `workflows.tick_schedule`
   (`cron_bridge.py:100-137`). The tick body automatically revives eligible
   interrupted runs (pending or interrupted with no verified live runner; a red
   admission door defers the respawn to the next tick), re-arms while any run
   stays active or a cancel follow-up is pending, and deletes the job itself at drain — deletion, never disable
-  (`runner_watchdog.py:660-661`, `cron_bridge.py:207-218` `teardown_tick`). Between
+  (`runner_watchdog.py:667-668`, `cron_bridge.py:207-218` `teardown_tick`). Between
   runs there is no job row to fire: zero idle wakes is structural, not a polling
   promise. A host without core cron degrades to `armed:false`
   (`cron_bridge.py:76-90`) and explicit `wait` remains the fallback.
