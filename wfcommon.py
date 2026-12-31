@@ -28,7 +28,7 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import contextvars, fcntl, hashlib, importlib.util, json, math, mmap, os, re, shlex, subprocess, sys, threading, time, uuid
+import contextvars, fcntl, hashlib, importlib.util, json, math, mmap, os, re, shlex, signal, subprocess, sys, threading, time, uuid
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
@@ -1482,6 +1482,328 @@ def settings_profile():
         raise ValueError(f"settings.profile {raw!r} does not exist: no profile home at {ph} "
                          "(create the profile or fix plugins.entries.hermes-workflows.settings.profile)")
     return raw
+
+
+# ---------- run-end command (settings.end_command) ----------
+# One operator-owned command the runner starts when a run is over, with one
+# JSON object of run facts on stdin. Absent/empty setting = off: no claim, no
+# event, no child. The plugin knows nothing about what the command does with
+# the facts. One claim per end lives in <run>/end_command/<epoch>-<state>.json,
+# written BEFORE the verdict record (so a runner killed right after the end
+# never loses the end) and moving pending -> started -> finished | failed. A
+# claim still pending or started when its runner is gone is settled by the next
+# sweep (the next runner boot on the host, or the watchdog tick) with the SAME
+# facts bytes, so a consumer that keys on the facts' `at` sees one event — but
+# only when the claim still matches the run's committed verdict: a claim whose
+# runner died before the verdict landed is not an end and fires nothing.
+END_COMMAND_DIR = "end_command"
+END_COMMAND_TIMEOUT_S = 10.0           # a hanging command is killed after this; WF_END_COMMAND_TIMEOUT_S overrides
+END_COMMAND_TIMEOUT_RANGE = (0.1, 60.0)
+END_COMMAND_OUTPUT_CAP_B = 16 * 1024   # captured output kept in the claim's .log
+
+
+def end_command_state(outcome):
+    """The end command's word for a typed run verdict (done|failed|partial|
+    stopped), or None when the verdict is not an end (interrupted work still
+    has a run ahead of it; an untyped reason claims nothing)."""
+    if outcome in ("done", "stopped", "partial"):
+        return outcome
+    if outcome in ("failed", "crashed"):
+        return "failed"
+    return None
+
+
+def end_command_timeout_s():
+    raw = (os.environ.get("WF_END_COMMAND_TIMEOUT_S") or "").strip()
+    if raw:
+        try:
+            v = float(raw)
+            lo, hi = END_COMMAND_TIMEOUT_RANGE
+            return min(max(v, lo), hi)
+        except ValueError:
+            pass
+    return END_COMMAND_TIMEOUT_S
+
+
+def end_command_argv():
+    """(argv, error) for `settings.end_command`. A string is split like a
+    shell line but NEVER run through one; a list of strings is argv verbatim.
+    (None, None) is off; (None, error) is a malformed setting (nothing runs)."""
+    raw = owner_setting("end_command")
+    if raw is None:
+        return None, None
+    if isinstance(raw, str):
+        try:
+            argv = shlex.split(raw)
+        except ValueError as exc:
+            return None, f"settings.end_command is not a parsable command line: {exc}"
+    elif isinstance(raw, list):
+        if not all(isinstance(x, str) for x in raw):
+            return None, "settings.end_command list must hold strings only"
+        argv = list(raw)
+    else:
+        return None, "settings.end_command must be a string or a list of strings"
+    if not argv:
+        return None, None
+    if not argv[0].strip():
+        return None, "settings.end_command has an empty program name"
+    return argv, None
+
+
+def end_command_engine():
+    """The engine word of the facts: this plugin's own major.minor."""
+    parts = plugin_version().split(".")
+    if len(parts) >= 2 and all(p.isdigit() for p in parts[:2]):
+        return f"{parts[0]}.{parts[1]}"
+    return "2.9"
+
+
+def end_command_facts(run, state, at):
+    """The facts object for one run's end. engine, run_id, state, root and at
+    are always present; name, lane_key, team and owner ride only when the run
+    recorded them (honest absence — no invented empty strings)."""
+    run = Path(run)
+    meta = jload(run / "run.json", {}) or {}
+    graph = jload(run / "graph.json", {}) or {}
+    facts = {"engine": end_command_engine(), "run_id": run.name, "state": state,
+             "root": str(run), "at": str(at)}
+    name = meta.get("name") or (graph.get("name") if isinstance(graph, dict) else None)
+    if isinstance(name, str) and name.strip():
+        facts["name"] = name
+    for k in ("lane_key", "team"):
+        v = meta.get(k)
+        if isinstance(v, str) and v.strip():
+            facts[k] = v
+    own = meta.get("owner")
+    sid = own.get("session_id") if isinstance(own, dict) else own
+    if isinstance(sid, str) and sid.strip():
+        facts["owner"] = sid
+    return facts
+
+
+def end_command_payload(facts):
+    """The bytes the command reads on stdin: one canonical JSON object, the
+    same bytes on every attempt of the same claim."""
+    return (json.dumps(facts, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def end_command_claim_path(run, facts):
+    ep = _iso_epoch(facts.get("at"))
+    if ep is None:
+        ep = time.time()
+    return Path(run) / END_COMMAND_DIR / f"{int(ep)}-{facts.get('state') or 'end'}.json"
+
+
+def end_command_claim_write(run, facts):
+    """First-writer-wins claim for one end; returns its path. The same end
+    claimed twice is one file (same at, same state): the existing claim is
+    never overwritten, so a settled phase cannot be reset to pending."""
+    p = end_command_claim_path(run, facts)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"version": 1, "facts": facts, "phase": "pending", "attempts": 0}
+    tmp = p.with_name(p.name + f".tmp{os.getpid()}")
+    try:
+        tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+        try:
+            os.link(tmp, p)          # atomic publish; FileExistsError = already claimed
+        except FileExistsError:
+            pass
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+    return p
+
+
+def _end_command_log(run, claim_path, text):
+    try:
+        Path(claim_path).with_suffix(".log").write_text(text[:END_COMMAND_OUTPUT_CAP_B],
+                                                         encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _end_command_settle(run, claim_path, rec, phase, rc, error, ms):
+    rec = {**rec, "phase": phase, "rc": rc, "error": error, "ms": ms,
+           "finished_at": now_iso()}
+    try:
+        record_io.write(claim_path, json.dumps(rec, ensure_ascii=False))
+    except Exception:
+        pass
+    try:
+        append_event(Path(run), "end_command.finished" if phase == "finished"
+                     else "end_command.failed",
+                     state=(rec.get("facts") or {}).get("state"),
+                     at=(rec.get("facts") or {}).get("at"),
+                     rc=rc, ms=ms, error=error)
+    except Exception:
+        pass
+    return phase
+
+
+def end_command_call(run, claim_path, argv=None):
+    """Start the operator's command for ONE unsettled claim and settle it:
+    pending/started -> finished | failed. Own process and session (the runner
+    never waits on a grandchild, a kill group reaches the command alone), a
+    time limit, output kept beside the claim, errors on events + stderr.
+    Never raises. Returns the settled phase, or 'off' when nothing is set."""
+    run, claim_path = Path(run), Path(claim_path)
+    rec = jload(claim_path, {}) or {}
+    if rec.get("phase") not in ("pending", "started"):
+        return rec.get("phase")
+    facts = rec.get("facts") if isinstance(rec.get("facts"), dict) else {}
+    if argv is None:
+        argv, err = end_command_argv()
+        if err:
+            return _end_command_settle(run, claim_path, rec, "failed", None, err, 0)
+        if argv is None:
+            return "off"          # setting removed since the end: the claim waits
+    timeout = end_command_timeout_s()
+    payload = end_command_payload(facts)
+    rec = {**rec, "phase": "started", "attempts": int(rec.get("attempts") or 0) + 1,
+           "started_at": now_iso()}
+    record_io.write(claim_path, json.dumps(rec, ensure_ascii=False))
+    try:
+        append_event(run, "end_command.started", state=facts.get("state"),
+                     at=facts.get("at"))
+    except Exception:
+        pass
+    t0 = time.monotonic()
+    rc, error, out = None, None, b""
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, cwd=str(run),
+                                start_new_session=True)
+    except Exception as exc:
+        error = f"spawn: {type(exc).__name__}: {exc}"
+    else:
+        try:
+            out, _ = proc.communicate(payload, timeout=timeout)
+            rc = proc.returncode
+            if rc != 0:
+                error = f"exit {rc}"
+        except subprocess.TimeoutExpired:
+            error = f"timeout after {timeout:g}s"
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            try:
+                out, _ = proc.communicate(timeout=2.0)
+            except Exception:
+                out = b""
+    ms = int((time.monotonic() - t0) * 1000)
+    out = out or b""
+    if out:
+        _end_command_log(run, claim_path, out.decode("utf-8", "replace"))
+    if error:
+        try:
+            print(f"end_command: {error} ({Path(claim_path).name})", file=sys.stderr)
+        except Exception:
+            pass
+    return _end_command_settle(run, claim_path, rec,
+                               "finished" if not error else "failed", rc, error, ms)
+
+
+def _end_command_lock(run):
+    """Non-blocking per-run claim lock; None when another process holds it."""
+    d = Path(run) / END_COMMAND_DIR
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        fh = open(d / ".lock", "a+")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
+def end_command_claims(run):
+    """Every claim file of one run, oldest name first; [] when none."""
+    d = Path(run) / END_COMMAND_DIR
+    if not d.is_dir():
+        return []
+    return sorted(d.glob("*.json"))
+
+
+def end_command_claim_is_verdict(run, facts):
+    """True when the claim's (state, at) is the run's committed terminal
+    verdict (graph-bound: a stale record is not a verdict, and a silent death
+    reads no outcome — both False). The sweep's one gate: an end that never
+    landed fires nothing."""
+    try:
+        rec = runner_exit_read(Path(run))
+    except Exception:
+        return False
+    if not isinstance(rec, dict) or rec.get("reason") == "stale":
+        return False
+    state = end_command_state(rec.get("outcome") or verdict_outcome(rec.get("reason")))
+    return bool(state) and state == facts.get("state") and rec.get("at") == facts.get("at")
+
+
+def end_command_sweep(where=None):
+    """Call the operator's command for every unsettled claim at `where`: a run
+    dir, or None for the whole runs root. One run at a time under its claim
+    lock (a run another process holds is left to that process). A claim is
+    settled only while it still matches the run's committed verdict (same
+    state, same at); one whose runner died before the verdict landed is left
+    alone. Off setting: no work, no writes. Never raises."""
+    out = {"called": [], "phases": {}}
+    try:
+        if where is None:
+            dirs = [p.parent.parent for root in runs_root_list()
+                    for p in sorted(root.glob(f"*/{END_COMMAND_DIR}/*.json"))]
+        else:
+            base = Path(where)
+            dirs = [base] if (base / END_COMMAND_DIR).is_dir() else []
+        for run in list(dict.fromkeys(dirs)):
+            pending = []
+            for p in end_command_claims(run):
+                rec = jload(p, {}) or {}
+                if rec.get("phase") not in ("pending", "started"):
+                    continue
+                if end_command_claim_is_verdict(run, rec.get("facts") or {}):
+                    pending.append(p)
+            if not pending:
+                continue
+            argv, err = end_command_argv()
+            if err:
+                try:
+                    print(f"end_command: {err}", file=sys.stderr)
+                except Exception:
+                    pass
+                continue
+            if argv is None:
+                continue          # off: leave the claims as they are
+            fh = _end_command_lock(run)
+            if fh is None:
+                continue          # another process is settling this run's claims
+            try:
+                for p in pending:
+                    ph = end_command_call(run, p, argv=argv)
+                    out["phases"][p.name] = ph
+                    if ph in ("finished", "failed"):
+                        out["called"].append(str(p))
+            finally:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except Exception:
+                    pass
+                fh.close()
+    except Exception as exc:
+        try:
+            print(f"end_command: sweep: {type(exc).__name__}: {exc}", file=sys.stderr)
+        except Exception:
+            pass
+    return out
 
 
 def _env_runs_root():
