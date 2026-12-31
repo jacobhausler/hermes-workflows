@@ -233,6 +233,7 @@ plugins:
           manager: your-strong-model-id
         runs_root: /absolute/path/to/workflows
         hermes_bin: /absolute/path/to/hermes
+        end_command: /absolute/path/to/on-run-end
         tray: true
 
 workflows:
@@ -251,6 +252,11 @@ workflows:
 - `hermes_bin` is the absolute path to the `hermes` CLI. Set it when the
   serving process runs under a supervisor or app launch that cannot see your
   shell's `PATH`.
+- `end_command` is a command started once when a run is over (done, failed,
+  partial, stopped), after the verdict is written, with one JSON object of run
+  facts on stdin. It runs in its own process under a time limit; its errors
+  never change the run's verdict. Off when unset. Facts, the claim files and
+  recovery: [operations](references/operations.md#run-end-command-end_command).
 - `tray` controls the desktop live-run tray. It is off by default. The
   under-composer run strip is always on.
 - `workflows.tick_schedule` sets the watchdog cadence. `WF_TICK_SCHEDULE` in

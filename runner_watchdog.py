@@ -614,6 +614,13 @@ def tick(door=None):
                 follows.append({"run": r.name, **_fol})
         if _COMMON.run_is_terminal(st["status"]):
             pruned += _prune_run_corpses(r, st)
+            # a terminal run's unsettled end-command claim (settings.end_command)
+            # is settled here too: the tick is the sweep a dead end gets when no
+            # runner boots again (off setting = the sweep finds nothing).
+            try:
+                _COMMON.end_command_sweep(r)
+            except Exception:
+                pass
             continue
         active += 1
         # Revival follows the module's TICK scope (the same as act_wait).

@@ -17151,9 +17151,39 @@ def write_runner_exit(run, reason, detail=None, graph=None):
         return
     _EXIT_WRITTEN[0] = True
     snapshot = graph if graph is not None else jload(run / "graph.json")
-    wfcommon.write_runner_exit_record(
-        run, wfcommon.runner_exit_record(reason, snapshot, detail))
+    rec = wfcommon.runner_exit_record(reason, snapshot, detail)
+    wfcommon.write_runner_exit_record(run, rec)
     # an exit record is diagnostics, never a reason to die differently
+    _end_command_after_exit(run, rec)
+
+
+def _end_command_after_exit(run, rec):
+    """The operator's end command (settings.end_command), started once per end
+    — AFTER the verdict is committed, so the run's own outcome never waits on
+    it. Off setting (absent/empty): nothing at all — no claim, no event, no
+    child, and the run directory's bytes are as before. A crash here is logged
+    and swallowed (it never changes the verdict)."""
+    try:
+        state = wfcommon.end_command_state(
+            rec.get("outcome") or wfcommon.verdict_outcome(rec.get("reason")))
+        run = Path(run)
+        if not state or not run.is_dir():
+            return
+        argv, err = wfcommon.end_command_argv()
+        if err:
+            print(f"end_command: {err}", file=sys.stderr)
+            return
+        if argv is None:
+            return
+        facts = wfcommon.end_command_facts(run, state,
+                                           rec.get("at") or wfcommon.now_iso())
+        wfcommon.end_command_claim_write(run, facts)
+        wfcommon.end_command_sweep(run)
+    except Exception as exc:
+        try:
+            print(f"end_command: {type(exc).__name__}: {exc}", file=sys.stderr)
+        except Exception:
+            pass
 
 
 def close_budget_ledger(run, meta, capped, never):
@@ -17415,6 +17445,16 @@ def main(run_id):
     _run_home = wfcommon.run_launch_home(run, meta)
     if _run_home is not None:
         os.environ["HERMES_HOME"] = str(_run_home)
+    # Run-end command recovery: a run whose runner died between its end and the
+    # operator's end command (settings.end_command) left its claim pending (or
+    # started). Every runner boot finishes every unsettled claim under the
+    # runs roots with the SAME facts bytes — the next boot on the host is the
+    # sweep a dead end cannot miss; the watchdog tick sweeps too. Off setting:
+    # end_command_sweep finds nothing to do and writes nothing.
+    try:
+        wfcommon.end_command_sweep(None)
+    except Exception as exc:
+        print(f"end_command: sweep: {type(exc).__name__}: {exc}", file=sys.stderr)
     # est-sy342.110 (#447): this process IS a run at its stamped level. Export
     # the depth (and this run's id) into the runner's own environment at boot,
     # and — below, at every spawn seam — into every child's env, so a `wf.py

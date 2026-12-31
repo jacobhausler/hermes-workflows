@@ -868,6 +868,13 @@
     "after": []
   },
   {
+    "case": "test_end_command_settings.py",
+    "tier": 1,
+    "burn": "est-t0pxi.22",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_engine_join_seams.py",
     "tier": 1,
     "burn": "est-sy342.133",
