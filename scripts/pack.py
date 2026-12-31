@@ -564,8 +564,12 @@ DENIED_PATHS = frozenset({
 # est-t0pxi.22: one added member tests/test_end_command_settings.py (the run-end
 # command: settings.end_command starts one command per run end, its claims and
 # recovery sweeps); no removals or mode changes.
-# 790 members.
-APPROVED_MEMBERS_SHA256 = "1a5717cb471146f212220a4f36b2e68e45855bc162b14868c98d4b63dc72483b"
+# est-p6q54: one added member tests/test_wfcommon_contract_pins_batch24.py (direct
+# contract pins for end_command_state + end_command_timeout_s + end_command_argv +
+# end_command_engine + end_command_claim_path + end_command_claims +
+# end_command_claim_is_verdict + end_command_call); no removals or mode changes.
+# 791 members.
+APPROVED_MEMBERS_SHA256 = "36796c484b4ea55ebdc97adfae73ecd7bbacbb1f77c340f55bb008e9498366ce"
 # Executable members are TREE state, not a hand list: the ZIP mode is the git
 # index mode (the P41 law — core's extract restores modes only when the packed
 # mode is +x), and EXECUTABLE_FILES is the required MINIMUM, checked against the
