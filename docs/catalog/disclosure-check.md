@@ -59,8 +59,8 @@ The catalog PR body must quote the corrected text below.
   `workflow stop`: the door writes `stop.request` (`act_stop`,
   `__init__.py:8487-8534`, write at 8506), the runner's stop watcher sees it and
   killpgs every registered child group (`wf.py:17745-17791`, killpg at
-  17709), and the stop Event is re-checked at every boundary
-  (`wf.py:17830-17960`, stop branch at `17804-17869`, killpg at 17837) and at the launch instant of every agent spawn
+  17777), and the stop Event is re-checked at every boundary
+  (`wf.py:17830-17960`, stop branch at `17894-17959`, killpg at 17905) and at the launch instant of every agent spawn
   (`wf.py:12542-12546`, `wf.py:12593-12600`). An `exec` command already running
   is not in that child registry: it ends on its own or at its `timeout`
   (300 s at most).
