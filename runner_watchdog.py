@@ -604,7 +604,6 @@ def tick(door=None):
         st = door.run_state(r, telemetry=False, lock_state=lock_states.get(r))
         if not st:
             continue
-        states[r.name] = st
         # est-pz7hm: a stop/kill whose bounded cancel left a turn running leaves
         # a follow-up; with no live runner, THIS tick is what keeps asking.
         corpse_pid = None
@@ -624,9 +623,12 @@ def tick(door=None):
                 # grant-reset or woken over.
                 st = door.run_state(r, telemetry=False,
                                     lock_state=_COMMON.runner_lock_state(r))
-                states[r.name] = st
                 if not st:
                     continue
+        # One valid state in the map, written after both guards: the fresh read
+        # is the only truth, and a run whose directory/graph vanished mid-pass
+        # stays out of it (a stored None crashes _prune_lanes; review 1477).
+        states[r.name] = st
         if _COMMON.run_is_terminal(st["status"]):
             pruned += _prune_run_corpses(r, st)
             # a terminal run's unsettled end-command claim (settings.end_command)
