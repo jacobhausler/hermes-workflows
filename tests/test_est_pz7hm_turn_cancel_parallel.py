@@ -871,6 +871,55 @@ try:
                   for w in _wake7),
           {"revived": res_h7.get("revived"), "wake": _wake7[-1:]})
     wfcommon.drop_turn_cancel_follow(RG)
+    with (RG / "events.jsonl").open("a") as _f:
+        _f.write(json.dumps({"ts": "2026-12-31T14:25:00+00:00", "event": "run.stopped"}) + "\n")
+
+    # -- I (review 1477 follow-up, est-54f4y): the post-heal read keeps the
+    #    same one-valid-state guard as the post-follow read. A run whose
+    #    directory vanishes between the heal and that read must not store None
+    #    (which crashes _prune_lanes) and must not be respawned on a stale
+    #    pre-heal reading: the tick returns.
+    _lk_heal = "lk-est54f4y-postheal"
+    _la8 = _door.act_run({"graph": {**GRAPH, "name": "est54f4y-postheal"},
+                          "lane_key": _lk_heal})
+    RH = _cs_runs / str(_la8["run_id"])
+    (RH / "wf.pid").write_text("99999908")
+    del _spawns_cs[:]
+    _real_run_state_i = _door.run_state
+    _real_heal_i = _wd._COMMON.heal_wedged_runner_lock
+    _heal_i = {"calls": 0}
+
+    def _postheal_vanish(r, telemetry=True, lock_state=None, **kw):
+        if Path(r).name == RH.name:
+            _heal_i["calls"] += 1
+            if _heal_i["calls"] == 1:
+                return {"run_id": RH.name, "status": "pending", "runner_live": False,
+                        "runner_lock": "wedged", "runner_lock_detail": {}}
+            _heal_i["moved"] = _wd_home / ("quarantine-" + RH.name)
+            RH.rename(_heal_i["moved"])
+            return None
+        return _real_run_state_i(r, telemetry=telemetry, lock_state=lock_state, **kw)
+
+    def _postheal_heal(r, *a, **kw):
+        if Path(r).name == RH.name:
+            return {"ok": True, "reason": "healed"}
+        return _real_heal_i(r, *a, **kw)
+
+    _door.run_state = _postheal_vanish
+    _wd._COMMON.heal_wedged_runner_lock = _postheal_heal
+    try:
+        res_i = _wd.tick(door=_door)
+    finally:
+        _door.run_state = _real_run_state_i
+        _wd._COMMON.heal_wedged_runner_lock = _real_heal_i
+    _lane_i = _door._lane_paths(_lk_heal)[0]
+    check("I a run whose dir vanishes between the heal and the post-heal read: the tick returns, no respawn, orphaned lane pruned",
+          isinstance(res_i, dict) and _heal_i.get("calls") == 2
+          and _heal_i.get("moved") is not None
+          and str(_la8["run_id"]) not in (res_i.get("revived") or [])
+          and not _spawns_cs and not _lane_i.exists(),
+          {"calls": _heal_i.get("calls"), "lane_exists": _lane_i.exists(),
+           "revived": res_i.get("revived"), "res": res_i})
 
 finally:
     _door._spawn_runner = _real_door_spawn_cs
