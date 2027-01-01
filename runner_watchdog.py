@@ -604,14 +604,31 @@ def tick(door=None):
         st = door.run_state(r, telemetry=False, lock_state=lock_states.get(r))
         if not st:
             continue
-        states[r.name] = st
         # est-pz7hm: a stop/kill whose bounded cancel left a turn running leaves
         # a follow-up; with no live runner, THIS tick is what keeps asking.
+        corpse_pid = None
         if not st.get("runner_live"):
+            # est-cs51w: the death scene's pid is the one THIS reading names —
+            # an amend that boots a new runner rewrites wf.pid, and the wake
+            # must name the corpse, never the newcomer.
+            corpse_pid = _corpse_pid(r)
             _fol = _follow_turn_cancels(r)
             if _fol:
                 pending_follow += 1
                 follows.append({"run": r.name, **_fol})
+                # est-cs51w: that pass is budget-bound (it dials sessions), so
+                # an amend can start a new runner while it runs. Judge the
+                # death on a FRESH read with its own lock probe: a live
+                # newcomer is not a corpse and must not be respawned,
+                # grant-reset or woken over.
+                st = door.run_state(r, telemetry=False,
+                                    lock_state=_COMMON.runner_lock_state(r))
+                if not st:
+                    continue
+        # One valid state in the map, written after both guards: the fresh read
+        # is the only truth, and a run whose directory/graph vanished mid-pass
+        # stays out of it (a stored None crashes _prune_lanes; review 1477).
+        states[r.name] = st
         if _COMMON.run_is_terminal(st["status"]):
             pruned += _prune_run_corpses(r, st)
             # a terminal run's unsettled end-command claim (settings.end_command)
@@ -636,7 +653,8 @@ def tick(door=None):
             append_event(r, "watchdog.respawn_deferred", signal=broker_sig)
             continue
         _expired_redrive(r)                        # the continuation expires itself, receipts enforce
-        pid, lanes = _corpse_pid(r), _lost_lanes(r)
+        pid = corpse_pid if corpse_pid is not None else _corpse_pid(r)
+        lanes = _lost_lanes(r)
         if st.get("runner_lock") == "wedged":
             # Same single safety authority as the wait path: the heal refuses
             # on a live holder or a legacy lease shape; a refused heal falls

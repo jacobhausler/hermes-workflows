@@ -604,6 +604,281 @@ check("C it is named once in watchdog.turn_cancel_unfollowed, zero dials, no don
       and wfcommon.turn_cancel_follow(RDIR) is not None, _ev[-4:])
 wfcommon.drop_turn_cancel_follow(RDIR)
 
+# ================= H: an amend mid-follow-pass is not a death (est-cs51w) =====
+# tick() read run_state once, then _follow_turn_cancels() dialled sessions
+# (budget-bound) and dead_runner_candidate() judged the OLD reading. An amend
+# that boots a runner meanwhile was seen as a death: grant ledger reset,
+# respawn and a runner.reaped wake naming the NEW pid. The judgment must use a
+# fresh read with its own lock probe; the wake names the first reading's pid.
+import subprocess  # noqa: E402
+
+_cs_runs = _wd_home / "runs-cs51w"
+_cs_runs.mkdir(parents=True, exist_ok=True)
+_saved_runs_root = os.environ.get("WF_RUNS_ROOT")
+os.environ["WF_RUNS_ROOT"] = str(_cs_runs)
+_spawns_cs = []
+_real_door_spawn_cs = _door._spawn_runner
+_door._spawn_runner = lambda r: _spawns_cs.append(Path(r))
+
+_HOLDER_SRC = """
+import fcntl, os, sys
+from pathlib import Path
+run = Path(sys.argv[1])
+lock = (run / 'runner.lock').open('a+b')
+fcntl.flock(lock, fcntl.LOCK_EX)
+(run / 'wf.pid').write_text(str(os.getpid()))
+print('live', flush=True)
+sys.stdin.readline()
+"""
+
+
+def _cs_follow_doc(run_dir, sid):
+    return wfcommon.record_turn_cancel_follow(
+        run_dir, "stop", {"endpoint": True, "sessions": [
+            {"session_id": sid, "title": f"wf:r:{sid}#a0", "node": sid,
+             "outcome": "unresolved", "reason": "budget_exhausted",
+             "generation_seen": 1, "interrupted_generations": [1]}]},
+        home=_wd_home / "home")
+
+
+def _cs_rows(run_dir, name):
+    p = Path(run_dir) / name
+    if not p.exists():
+        return []
+    return [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+
+
+try:
+    # -- leg 1: the amend starts a runner DURING the follow pass -------------
+    _la1 = _door.act_run({"graph": {**GRAPH, "name": "cs51w-amend"}})
+    RA = _cs_runs / str(_la1["run_id"])
+    (RA / "wf.pid").write_text("99999901")      # the dead runner the census sees
+    _cs_follow_doc(RA, "sess-cs1")
+    del _spawns_cs[:]                            # the launch above is not a respawn
+    _cs1 = {}
+
+    def _amend_during_follow(entries, home, budget_s=None):
+        child = subprocess.Popen([sys.executable, "-c", _HOLDER_SRC, str(RA)],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        _cs1["child"] = child
+        if child.stdout.readline().strip() != "live":
+            raise AssertionError("the amended runner failed to take the lock")
+        _cs1["pid"] = int((RA / "wf.pid").read_text())
+        return {"schema": "wake-native-cancel/v1", "endpoint": True, "sessions": [
+            {"session_id": e["session_id"], "title": e["title"], "node": e.get("node"),
+             "outcome": "unresolved", "reason": "budget_exhausted"} for e in entries]}
+
+    _wd._WAKE.cancel_attempts = _amend_during_follow
+    try:
+        res_h1 = _wd.tick(door=_door)
+    finally:
+        _wd._WAKE.cancel_attempts = _real_cancel
+        if "child" in _cs1:
+            _cs1["child"].stdin.write("release\n")
+            _cs1["child"].stdin.flush()
+            _cs1["child"].wait(timeout=10)
+    _ev1 = _cs_rows(RA, "events.jsonl")
+    _wake1 = _cs_rows(RA, "wake.jsonl")
+    check("H1 the follow pass ran, then a live newcomer was judged live: no respawn, no wake, no grant reset",
+          _cs1.get("pid") and _cs1["pid"] != 99999901
+          and str(_la1["run_id"]) not in (res_h1.get("revived") or [])
+          and not _spawns_cs and not _wake1
+          and not any(e.get("event") == "watchdog.grant_ledger_reset" for e in _ev1)
+          and any(e.get("event") == "watchdog.turn_cancel_follow" for e in _ev1),
+          {"revived": res_h1.get("revived"), "spawns": [str(x) for x in _spawns_cs],
+           "wake": _wake1[-2:], "cs1": _cs1.get("pid")})
+
+    # -- leg 2: a real corpse woken after the pass names the FIRST pid --------
+    with (RA / "events.jsonl").open("a") as _f:
+        _f.write(json.dumps({"ts": "2026-12-31T14:00:00+00:00", "event": "run.stopped"}) + "\n")
+    wfcommon.drop_turn_cancel_follow(RA)
+    _la2 = _door.act_run({"graph": {**GRAPH, "name": "cs51w-pid"}})
+    RB = _cs_runs / str(_la2["run_id"])
+    (RB / "wf.pid").write_text("99999902")
+    _cs_follow_doc(RB, "sess-cs2")
+    del _spawns_cs[:]
+
+    def _new_pid_during_follow(entries, home, budget_s=None):
+        (RB / "wf.pid").write_text("99999903")
+        return {"endpoint": True, "sessions": [
+            {"session_id": e["session_id"], "title": e["title"], "node": e.get("node"),
+             "outcome": "unresolved", "reason": "budget_exhausted"} for e in entries]}
+
+    _wd._WAKE.cancel_attempts = _new_pid_during_follow
+    try:
+        res_h2 = _wd.tick(door=_door)
+    finally:
+        _wd._WAKE.cancel_attempts = _real_cancel
+    _wake2 = [w for w in _cs_rows(RB, "wake.jsonl") if w.get("event") == "runner.reaped"]
+    _tid = f"{_la2['run_id']}|runner.reaped|99999902"
+    check("H2 the revived run's wake names the first reading's pid, not the newcomer",
+          str(_la2["run_id"]) in (res_h2.get("revived") or [])
+          and any(w.get("id") == _tid and "pid 99999902" in (w.get("text") or "")
+                  and "99999903" not in (w.get("text") or "") for w in _wake2),
+          {"revived": res_h2.get("revived"), "wake": _wake2[-1:]})
+
+    # -- H3..H7: cure of review 1477 (est-cs51w cure): one valid state per run --
+    # The first two legs quiet RB (the H2 run) so its pending follow-up cannot
+    # dial or respawn during the legs below.
+    wfcommon.drop_turn_cancel_follow(RB)
+    with (RB / "events.jsonl").open("a") as _f:
+        _f.write(json.dumps({"ts": "2026-12-31T14:05:00+00:00", "event": "run.stopped"}) + "\n")
+
+    def _cs_unresolved(entries):
+        return {"schema": "wake-native-cancel/v1", "endpoint": True, "sessions": [
+            {"session_id": e["session_id"], "title": e["title"], "node": e.get("node"),
+             "outcome": "unresolved", "reason": "budget_exhausted"} for e in entries]}
+
+    # -- H3: a KEYED run directory vanishes mid-pass (quarantine shape) --------
+    _lk_vanish = "lk-cs51w-vanish"
+    _la3 = _door.act_run({"graph": {**GRAPH, "name": "cs51w-vanish"},
+                          "lane_key": _lk_vanish})
+    RC = _cs_runs / str(_la3["run_id"])
+    (RC / "wf.pid").write_text("99999904")
+    _cs_follow_doc(RC, "sess-cs3")
+    del _spawns_cs[:]
+    _cs3 = {}
+
+    def _vanish_during_follow(entries, home, budget_s=None):
+        _cs3["to"] = _wd_home / ("quarantine-" + RC.name)   # outside the census root
+        RC.rename(_cs3["to"])
+        return _cs_unresolved(entries)
+
+    _wd._WAKE.cancel_attempts = _vanish_during_follow
+    try:
+        res_h3 = _wd.tick(door=_door)
+    finally:
+        _wd._WAKE.cancel_attempts = _real_cancel
+    _lane3 = _door._lane_paths(_lk_vanish)[0]
+    check("H3 a keyed run directory that vanishes mid-pass: the tick returns and its orphaned lane is pruned",
+          isinstance(res_h3, dict) and _cs3.get("to") is not None
+          and str(_la3["run_id"]) not in (res_h3.get("revived") or [])
+          and not _spawns_cs and not _lane3.exists(),
+          {"lane_exists": _lane3.exists(), "res": res_h3})
+
+    # -- H4: an unreadable graph in an EXISTING keyed directory (keep lane) ----
+    _lk_nograph = "lk-cs51w-nograph"
+    _la4 = _door.act_run({"graph": {**GRAPH, "name": "cs51w-nograph"},
+                          "lane_key": _lk_nograph})
+    RD = _cs_runs / str(_la4["run_id"])
+    (RD / "wf.pid").write_text("99999905")
+    _cs_follow_doc(RD, "sess-cs4")
+    del _spawns_cs[:]
+
+    def _corrupt_during_follow(entries, home, budget_s=None):
+        (RD / "graph.json").write_text("{not json")
+        return _cs_unresolved(entries)
+
+    _wd._WAKE.cancel_attempts = _corrupt_during_follow
+    try:
+        res_h4 = _wd.tick(door=_door)
+    finally:
+        _wd._WAKE.cancel_attempts = _real_cancel
+    _lane4 = _door._lane_paths(_lk_nograph)[0]
+    check("H4 an unreadable graph in an existing directory: the tick returns (no crash), no revival, the lane is kept",
+          isinstance(res_h4, dict)
+          and str(_la4["run_id"]) not in (res_h4.get("revived") or [])
+          and not _spawns_cs and _lane4.exists(),
+          {"lane_exists": _lane4.exists(), "res": res_h4})
+    wfcommon.drop_turn_cancel_follow(RD)
+
+    # -- H5 (d): a run that becomes a live TERMINAL holder during the pass keeps
+    #    its lane: the map carries the fresh state, not the pre-follow reading.
+    _lk_live = "lk-cs51w-live-terminal"
+    _la5 = _door.act_run({"graph": {**GRAPH, "name": "cs51w-liveterm"},
+                          "lane_key": _lk_live})
+    RE = _cs_runs / str(_la5["run_id"])
+    with (RE / "events.jsonl").open("a") as _f:
+        _f.write(json.dumps({"ts": "2026-12-31T14:10:00+00:00", "event": "run.stopped"}) + "\n")
+    _cs_follow_doc(RE, "sess-cs5")
+    del _spawns_cs[:]
+    _cs5 = {}
+
+    def _holder_during_follow(entries, home, budget_s=None):
+        child = subprocess.Popen([sys.executable, "-c", _HOLDER_SRC, str(RE)],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        _cs5["child"] = child
+        if child.stdout.readline().strip() != "live":
+            raise AssertionError("the terminal holder failed to take the lock")
+        return _cs_unresolved(entries)
+
+    _wd._WAKE.cancel_attempts = _holder_during_follow
+    try:
+        res_h5 = _wd.tick(door=_door)
+    finally:
+        _wd._WAKE.cancel_attempts = _real_cancel
+        if "child" in _cs5:
+            _cs5["child"].stdin.write("release\n")
+            _cs5["child"].stdin.flush()
+            _cs5["child"].wait(timeout=10)
+    _lane5 = _door._lane_paths(_lk_live)[0]
+    check("H5 a run that becomes a live terminal holder during the pass keeps its lane (fresh map state)",
+          isinstance(res_h5, dict) and _cs5.get("child") is not None
+          and _lane5.exists() and not _spawns_cs,
+          {"lane_exists": _lane5.exists(), "res": res_h5})
+    wfcommon.drop_turn_cancel_follow(RE)
+
+    # -- H6 (d): a run that COMPLETES (dead terminal) during the pass drops its
+    #    lane: the fresh map state, not the pre-follow reading, is what prunes.
+    _lk_done = "lk-cs51w-completed"
+    _la6 = _door.act_run({"graph": {**GRAPH, "name": "cs51w-completed"},
+                          "lane_key": _lk_done})
+    RF = _cs_runs / str(_la6["run_id"])
+    (RF / "wf.pid").write_text("99999906")
+    _cs_follow_doc(RF, "sess-cs6")
+    del _spawns_cs[:]
+
+    def _stop_during_follow(entries, home, budget_s=None):
+        with (RF / "events.jsonl").open("a") as _f:
+            _f.write(json.dumps({"ts": "2026-12-31T14:20:00+00:00", "event": "run.stopped"}) + "\n")
+        return _cs_unresolved(entries)
+
+    _wd._WAKE.cancel_attempts = _stop_during_follow
+    try:
+        res_h6 = _wd.tick(door=_door)
+    finally:
+        _wd._WAKE.cancel_attempts = _real_cancel
+    _lane6 = _door._lane_paths(_lk_done)[0]
+    check("H6 a run that completes (dead terminal) during the pass has its lane pruned (fresh map state)",
+          isinstance(res_h6, dict) and not _lane6.exists()
+          and str(_la6["run_id"]) not in (res_h6.get("revived") or []),
+          {"lane_exists": _lane6.exists(), "res": res_h6})
+    wfcommon.drop_turn_cancel_follow(RF)   # H7 dials RG alone: no other pending follow doc
+
+    # -- H7: the fallback stays: no pid at the FIRST read and a dead pid appears
+    #    during the follow pass -> the wake names the later pid (not a first-read claim).
+    _la7 = _door.act_run({"graph": {**GRAPH, "name": "cs51w-pidfallback"}})
+    RG = _cs_runs / str(_la7["run_id"])
+    _cs_follow_doc(RG, "sess-cs7")
+    _cs7_pre = (RG / "wf.pid").exists()     # no first-read pid, by construction
+    del _spawns_cs[:]
+
+    def _pid_appears_during_follow(entries, home, budget_s=None):
+        (RG / "wf.pid").write_text("99999907")
+        return _cs_unresolved(entries)
+
+    _wd._WAKE.cancel_attempts = _pid_appears_during_follow
+    try:
+        res_h7 = _wd.tick(door=_door)
+    finally:
+        _wd._WAKE.cancel_attempts = _real_cancel
+    _wake7 = [w for w in _cs_rows(RG, "wake.jsonl") if w.get("event") == "runner.reaped"]
+    _tid7 = f"{_la7['run_id']}|runner.reaped|99999907"
+    check("H7 no pid at the first read + a dead pid appearing during the pass -> the wake names that pid (fallback kept)",
+          not _cs7_pre
+          and str(_la7["run_id"]) in (res_h7.get("revived") or [])
+          and any(w.get("id") == _tid7 and "pid 99999907" in (w.get("text") or "")
+                  for w in _wake7),
+          {"revived": res_h7.get("revived"), "wake": _wake7[-1:]})
+    wfcommon.drop_turn_cancel_follow(RG)
+
+finally:
+    _door._spawn_runner = _real_door_spawn_cs
+    if _saved_runs_root is None:
+        os.environ.pop("WF_RUNS_ROOT", None)
+    else:
+        os.environ["WF_RUNS_ROOT"] = _saved_runs_root
+
 _uninstall_cron()
 print("RESULT:", "FAILURES" if failures else "ALL PASS")
 sys.exit(1 if failures else 0)
