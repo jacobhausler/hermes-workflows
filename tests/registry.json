@@ -4204,6 +4204,13 @@
     "after": []
   },
   {
+    "case": "test_wfcommon_contract_pins_batch25.py",
+    "tier": 1,
+    "burn": "est-kuzx6",
+    "order_group": null,
+    "after": []
+  },
+  {
     "case": "test_wfcommon_contract_pins_batch3.py",
     "tier": 1,
     "burn": "est-ckxqk",
