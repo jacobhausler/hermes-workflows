@@ -663,6 +663,15 @@ def tick(door=None):
                 _schedule_redrive(r, "wedged runner lock: heal refused")
                 continue
             st = door.run_state(r, telemetry=False)
+            if not st:
+                # Review 1477 follow-up: same one-valid-state guard as the
+                # post-follow read above. The pre-heal reading is superseded;
+                # a run whose directory/graph vanished between the heal and
+                # this read stays out of the map (a stored None crashes
+                # _prune_lanes, and a stale pre-heal state is not the truth
+                # this tick acts on).
+                states.pop(r.name, None)
+                continue
             states[r.name] = st
             if st.get("runner_live") or st.get("status") not in ("pending", "interrupted"):
                 continue
