@@ -921,6 +921,45 @@ try:
           {"calls": _heal_i.get("calls"), "lane_exists": _lane_i.exists(),
            "revived": res_i.get("revived"), "res": res_i})
 
+    # -- J (review 1492 follow-up, est-uiymb): the VALID-heal positive path.
+    #    Pair I with a run whose wedged lock really heals: a real flock held on
+    #    runner.lock, a simulated empty kernel-lock ledger and a dead admission
+    #    lease. The real heal strands the old inode; the post-heal read returns
+    #    a valid interrupted/free state, so the tick must request exactly ONE
+    #    revival. An always-skip guard that passes leg I fails here.
+    import fcntl  # noqa: E402
+    _lk_heal_ok = "lk-estuiymb-valid-heal"
+    _la9 = _door.act_run({"graph": {**GRAPH, "name": "estuiymb-valid-heal"},
+                          "lane_key": _lk_heal_ok})
+    RJ = _cs_runs / str(_la9["run_id"])
+    (RJ / "wf.pid").write_text("99999909")
+    (RJ / "runner.lease").write_text(json.dumps(
+        {"pid": 99999909, "boottime": 0, "at": time.time() - 3600.0}))
+    _held_fd = (RJ / "runner.lock").open("a+b")
+    fcntl.flock(_held_fd.fileno(), fcntl.LOCK_EX)
+    del _spawns_cs[:]
+    _real_proc_locks_j = _door._common._proc_locks_index
+    _door._common._proc_locks_index = lambda: {}
+    try:
+        res_j = _wd.tick(door=_door)
+    finally:
+        _door._common._proc_locks_index = _real_proc_locks_j
+        try:
+            fcntl.flock(_held_fd.fileno(), fcntl.LOCK_UN)
+        finally:
+            _held_fd.close()
+    _stranded_j = [p for p in RJ.iterdir()
+                   if p.name.startswith("runner.lock.stranded-")]
+    _evj = _cs_rows(RJ, "events.jsonl")
+    check("J a valid heal (real flock, empty ledger, dead lease): the post-heal read is kept and the tick requests one revival",
+          isinstance(res_j, dict) and _stranded_j
+          and any(e.get("event") == "run.lock_healed" for e in _evj)
+          and str(_la9["run_id"]) in (res_j.get("revived") or [])
+          and len(_spawns_cs) == 1 and _spawns_cs[0] == RJ,
+          {"revived": res_j.get("revived"),
+           "spawns": [str(x) for x in _spawns_cs],
+           "stranded": [p.name for p in _stranded_j], "res": res_j})
+
 finally:
     _door._spawn_runner = _real_door_spawn_cs
     if _saved_runs_root is None:
